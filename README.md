@@ -52,7 +52,6 @@ Pure Dart: no Flutter SDK, no plugins. The same package runs in a phone app, a d
   - [Bring your own backend](#bring-your-own-backend)
 - [Error handling](#error-handling)
 - [Platform support](#platform-support)
-  - [Where the data lands](#where-the-data-lands)
 - [Not in the box](#not-in-the-box)
 - [Docs](#docs)
 
@@ -211,7 +210,14 @@ await cellar.deletePrefix('docs/');              // bulk delete by prefix
 
 `head` returns `null` for an absent key; `ObjectInfo.lastModified` is non-null on every backend.
 
+<details>
+<summary><b>🧰 the full facade — every method</b></summary>
+
+<br>
+
 The full facade, all the same shape: `write` / `writeStream`, `read` / `readStream` / `readRange`, `head`, `exists`, `list` / `listKeys`, `delete` / `deletePrefix`, `copy`, `move`, `copyAcrossPartitions` / `moveAcrossPartitions`, `wipePartition`, `movePartition`, `updateMetadata`, `materialize`, `totalSize`, `fileSize`.
+
+</details>
 
 
 ### Stream
@@ -391,6 +397,11 @@ try {
 }
 ```
 
+<details>
+<summary><b>🧰 every error type</b></summary>
+
+<br>
+
 | Error | Means |
 |---|---|
 | `FileNotFoundError` | Key doesn't exist |
@@ -402,9 +413,18 @@ try {
 | `InvalidKeyError` | Key violates the grammar |
 | `WriteError` | The write itself failed (disk full, quota) |
 
+</details>
+
+<details>
+<summary><b>🧩 what recovers silently, what throws</b></summary>
+
+<br>
+
 Recoverable situations recover silently instead of throwing: an unparseable metadata sidecar (the body is truth) is rebuilt on the next write; a failed backup-exclusion attribute degrades to the safe backed-up state.
 
 Plain `throw`s are reserved for programmer error — `StateError` for using a closed cellar, `ArgumentError` for invalid configuration.
+
+</details>
 
 ---
 
@@ -414,11 +434,16 @@ Plain `throw`s are reserved for programmer error — `StateError` for using a cl
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | ✅ | ✅ via [`cellar_flutter`](https://github.com/whuppi/cellar_flutter) | ✅ | ✅ | ✅ | ✅ IndexedDB | ✅ |
 
-### Where the data lands
+<details>
+<summary><b>🧩 where the data lands</b></summary>
+
+<br>
 
 Exactly where you said. On native, `roots.support` holds persistent partitions and `roots.cache` holds `osManaged` ones (`<root>/<name>/<partition>/…`); `Cellar.atPath` puts everything under the one directory you gave. On web, storage is IndexedDB — one database per partition, no directories involved.
 
 Flutter apps don't pick paths at all: [`cellar_flutter`](https://github.com/whuppi/cellar_flutter)'s `openCellar` supplies the app's official support and cache directories on every platform.
+
+</details>
 
 ---
 
