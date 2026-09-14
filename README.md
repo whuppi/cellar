@@ -23,7 +23,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="license: MIT"></a>
 </p>
 
-Cross-platform storage for files and data in Dart & Flutter. Save, read, stream, and cache by key — over the native filesystem, IndexedDB, or your own backend. Partitions with self-cleaning rules, per-user scoping, bring-your-own encryption, and streaming that never loads a whole file into memory.
+An object store for Dart & Flutter: buckets, keys and prefixes, over the native filesystem, IndexedDB, or a backend you bring yourself. Buckets clean themselves up on rules you set, keys can be scoped per user, encryption is yours to plug in, and every read and write streams, so a large object never sits in memory whole.
 
 Pure Dart: no Flutter SDK, no plugins. The same package runs in a phone app, a desktop tool, a CLI, and a server. Writes are atomic, errors are typed values, streams never buffer a whole object, and nothing in your code ever branches on platform.
 
@@ -40,7 +40,7 @@ Pure Dart: no Flutter SDK, no plugins. The same package runs in a phone app, a d
 - [Quick start](#quick-start)
 - [The model](#the-model)
   - [Keys](#keys)
-  - [Partitions](#partitions)
+  - [Buckets](#buckets)
   - [Tenant scoping with `keyPrefix`](#tenant-scoping-with-keyprefix)
 - [Usage](#usage)
   - [Store](#store)
@@ -48,6 +48,7 @@ Pure Dart: no Flutter SDK, no plugins. The same package runs in a phone app, a d
   - [Lifecycle](#lifecycle)
   - [Encrypt](#encrypt)
   - [Materialize](#materialize)
+  - [Database files](#database-files)
   - [Bring your own path — `Cellar.atPath`](#bring-your-own-path--cellaratpath)
   - [Bring your own backend](#bring-your-own-backend)
 - [Error handling](#error-handling)
@@ -82,8 +83,8 @@ import 'package:cellar/cellar.dart';
 final cellar = Cellar(
   name: 'my_tool',
   roots: StorageRoots(
-    support: '/var/lib/my_tool',   // persistent partitions
-    cache: '/var/cache/my_tool',   // evictable partitions
+    support: '/var/lib/my_tool',   // persistent buckets
+    cache: '/var/cache/my_tool',   // evictable buckets
   ),
 );
 await cellar.open();
@@ -106,7 +107,7 @@ Same code on every platform: native lands in real files under the app's private 
 <br>
 
 1. **Construct** — `Cellar(...)`. Synchronous. Validates the configuration, stores it. No IO.
-2. **Open** — `await cellar.open()`. Creates partition directories, applies OS attributes (backup exclusion), sweeps Windows tombstones, runs `wipeOnOpen` rules, starts the lifecycle timer. Idempotent.
+2. **Open** — `await cellar.open()`. Creates bucket directories, applies OS attributes (backup exclusion), sweeps Windows tombstones, runs `wipeOnOpen` rules, starts the lifecycle timer. Idempotent.
 3. **Use** — every data method, all async.
 4. **Close** — `await cellar.close()`. Stops the timer, disposes the backends it built. A closed cellar can't reopen — construct a new one.
 
@@ -126,32 +127,32 @@ Keys are a grammar, not file paths: `/`-separated segments of `[a-zA-Z0-9][a-zA-
 
 Listing and bulk deletion use **raw string prefixes**, S3-style: `list('photos')` matches `photos/a` *and* `photos_old/b` — end with `/` to scope to a pseudo-directory.
 
-### Partitions
+### Buckets
 
-A partition is a **named category of data with optional rules attached** — permanent vs cache vs scratch, backed-up vs excluded. Apps that don't need them use the default partition implicitly.
+A bucket is a **named category of data with optional rules attached** — permanent vs cache vs scratch, backed-up vs excluded. Apps that don't need them use the default bucket implicitly.
 
 ```dart
 final cellar = Cellar(
   name: 'my_app',
   roots: myRoots,   // your StorageRoots — see Quick start
-  partitions: {
-    'main': PartitionConfig(),                                    // permanent, backed up
-    'image_cache': PartitionConfig(
+  buckets: {
+    'main': BucketConfig(),                                    // permanent, backed up
+    'image_cache': BucketConfig(
       lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),    // 100 MB cap
       osBackup: false,                                            // skip iCloud / Time Machine
     ),
-    'pending_uploads': PartitionConfig(lifecycle: Lifecycle.scratch()), // wipe on open
+    'pending_uploads': BucketConfig(lifecycle: Lifecycle.scratch()), // wipe on open
   },
-  defaultPartition: 'main',
+  defaultBucket: 'main',
 );
 await cellar.open();
 
-await cellar.write('messages/abc', bytes);                        // default partition
-await cellar.write('thumb/abc', smallBytes, partition: 'image_cache');
-await cellar.wipePartition('image_cache');                        // one atomic wipe
+await cellar.write('messages/abc', bytes);                        // default bucket
+await cellar.write('thumb/abc', smallBytes, bucket: 'image_cache');
+await cellar.wipeBucket('image_cache');                        // one atomic wipe
 ```
 
-Cross-partition `copyAcrossPartitions` / `moveAcrossPartitions` stream through with metadata; `movePartition` migrates whole partitions (optionally filtered by key).
+Cross-bucket `copyAcrossBuckets` / `moveAcrossBuckets` stream through with metadata; `moveBucket` migrates whole buckets (optionally filtered by key).
 
 ### Tenant scoping with `keyPrefix`
 
@@ -167,20 +168,20 @@ final all = await cellar.list('');         // keys come back scope-relative: pho
 Results speak the same scope-relative keys you write with — a listed key round-trips into `read()` unchanged. The prefix exists only at rest.
 
 <details>
-<summary><b>🧩 partitions vs keyPrefix — which one do i want?</b></summary>
+<summary><b>🧩 buckets vs keyPrefix — which one do i want?</b></summary>
 
 <br>
 
-They're different axes. **Partitions** divide data by *kind* — what rules it lives under (does it expire? is it backed up? can I wipe it wholesale?). **keyPrefix** divides data by *owner* — whose data it is.
+They're different axes. **Buckets** divide data by *kind* — what rules it lives under (does it expire? is it backed up? can I wipe it wholesale?). **keyPrefix** divides data by *owner* — whose data it is.
 
-One cellar has one `keyPrefix`; all its partitions share it. Need multiple namespaces alive at once — per-user data AND device-wide data? Open multiple cellars; each is its own closed universe, and there's no API that can accidentally cross tenants:
+One cellar has one `keyPrefix`; all its buckets share it. Need multiple namespaces alive at once — per-user data AND device-wide data? Open multiple cellars; each is its own closed universe, and there's no API that can accidentally cross tenants:
 
 ```dart
 final accountCellar = Cellar(name: 'my_app', roots: myRoots, keyPrefix: 'user/\$uid');
 final deviceCellar = Cellar(name: 'my_app_device', roots: myRoots);
 ```
 
-The one crossover: `wipePartition` ignores the prefix — wiping is a partition-level operation, across all tenants. Per-tenant cleanup is `deletePrefix('')`, which honors it. Cross-namespace transfers aren't built in — stream-read from one cellar, stream-write to the other.
+The one crossover: `wipeBucket` ignores the prefix — wiping is a bucket-level operation, across all tenants. Per-tenant cleanup is `deletePrefix('')`, which honors it. Cross-namespace transfers aren't built in — stream-read from one cellar, stream-write to the other.
 
 </details>
 
@@ -215,7 +216,7 @@ await cellar.deletePrefix('docs/');              // bulk delete by prefix
 
 <br>
 
-The full facade, all the same shape: `write` / `writeStream`, `read` / `readStream` / `readRange`, `head`, `exists`, `list` / `listKeys`, `delete` / `deletePrefix`, `copy`, `move`, `copyAcrossPartitions` / `moveAcrossPartitions`, `wipePartition`, `movePartition`, `updateMetadata`, `materialize`, `totalSize`, `fileSize`.
+The full facade, all the same shape: `write` / `writeStream`, `read` / `readStream` / `readRange`, `head`, `exists`, `list` / `listKeys`, `delete` / `deletePrefix`, `copy`, `move`, `copyAcrossBuckets` / `moveAcrossBuckets`, `wipeBucket`, `moveBucket`, `updateMetadata`, `materialize`, `totalSize`, `objectSize`.
 
 </details>
 
@@ -254,16 +255,16 @@ The flip side you own: cellar takes no locks, so two concurrent writes to the *s
 
 ### Lifecycle
 
-Self-cleaning partitions. Rules run identically on every backend; a background timer per cellar evaluates them, and `runLifecycleNow()` runs a pass on demand:
+Self-cleaning buckets. Rules run identically on every backend; a background timer per cellar evaluates them, and `runLifecycleNow()` runs a pass on demand:
 
 ```dart
-'image_cache': PartitionConfig(
+'image_cache': BucketConfig(
   lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),  // oldest evicted first
 ),
-'downloads': PartitionConfig(
+'downloads': BucketConfig(
   lifecycle: Lifecycle(maxAge: Duration(days: 30), runInterval: Duration(hours: 6)),
 ),
-'scratch': PartitionConfig(lifecycle: Lifecycle.scratch()), // wiped on every open()
+'scratch': BucketConfig(lifecycle: Lifecycle.scratch()), // wiped on every open()
 ```
 
 Eviction failures surface through the cellar's `onEvictionError` callback and never wedge the pass.
@@ -273,7 +274,7 @@ Eviction failures surface through the cellar's `onEvictionError` callback and ne
 
 <br>
 
-`Lifecycle.cache` defaults to `osManaged: true`: the partition is placed where the OS may *also* evict under storage pressure. That's real on iOS and Android (the cache directory's documented contract) and a documented no-op on desktop, web, and `Cellar.atPath` — desktop OSes don't sweep caches, IndexedDB evicts per-origin, and a path you brought is yours.
+`Lifecycle.cache` defaults to `osManaged: true`: the bucket is placed where the OS may *also* evict under storage pressure. That's real on iOS and Android (the cache directory's documented contract) and a documented no-op on desktop, web, and `Cellar.atPath` — desktop OSes don't sweep caches, IndexedDB evicts per-origin, and a path you brought is yours.
 
 Your `maxBytes` / `maxAge` rules run everywhere regardless; OS eviction is a bonus on the two platforms that offer it.
 
@@ -339,6 +340,36 @@ Deleting a key never invalidates a live handle. POSIX systems give this for free
 
 </details>
 
+### Database files
+
+Cellar stores objects: bytes by key, streamed whole. A database is not that. An engine opens it where it sits and pages through it, and nobody streams it. A **database file** is a key cellar names for an engine to open:
+
+```dart
+final file = await cellar.databaseFile('profiles/ada/profile.db', bucket: 'profiles');
+
+final database = switch (file) {
+  DatabaseFilePath(:final path) => openDatabaseAtPath(path),           // native
+  DatabaseFileIndexedDb(:final databaseName) => openDatabaseIn(databaseName),  // web
+};
+```
+
+Cellar names the file, lists it, copies it and deletes it. It never reads or writes the bytes — the engine owns those, which is also why database files are outside cellar's encryption.
+
+That one switch is the only place your app names a platform. Everything above it holds a `DatabaseFile`, so a profile becomes an ordinary prefix — a database beside its objects — and moving, backing up or evicting the whole profile is `copyPrefixAcrossBuckets` and `deletePrefix`, identical on every platform.
+
+<details>
+<summary><b>🧩 what a key means on each substrate</b></summary>
+
+<br>
+
+On a filesystem the key IS a file, so nothing special happens: `list` sees it, reading it reads its bytes, and any extra files the engine keeps beside it (a journal, a lock file) are ordinary sibling keys — which is why a prefix with no trailing slash deletes the file and its companions together.
+
+On web the key names a whole IndexedDB database that an engine with an IndexedDB-backed virtual filesystem opens. Cellar tracks those keys in a registry, so `exists`, `head`, `list`, `delete` and `copy` treat them as members of the key space — but there is no object body to read, so `read` answers `FileNotFoundError`. `head.size` there is the summed byte length of the database's records, and it is zero until the engine first opens it.
+
+Close the engine before deleting its file. On web the delete completes once the last connection to the database closes; on native an open handle behaves as the OS says it does.
+
+</details>
+
 ### Bring your own path — `Cellar.atPath`
 
 For directories cellar doesn't resolve itself — Downloads, external storage, anything you obtained from the platform:
@@ -347,8 +378,8 @@ For directories cellar doesn't resolve itself — Downloads, external storage, a
 final cellar = Cellar.atPath(
   '/var/lib/my_service/data',
   name: 'exports',
-  partitions: {'exports': PartitionConfig()},
-  defaultPartition: 'exports',
+  buckets: {'exports': BucketConfig()},
+  defaultBucket: 'exports',
 );
 await cellar.open();
 ```
@@ -371,13 +402,13 @@ final backend = EncryptedBackend(
 
 final cellar = Cellar.withBackends(
   {'main': backend},
-  defaultPartition: 'main',
+  defaultBucket: 'main',
   keyPrefix: 'user/alice',
 );
 await cellar.open();
 ```
 
-A brand-new substrate (GCS, DynamoDB, an in-memory test double) is one class implementing `StorageBackend` — the whole facade (partitions, scoping, lifecycle, encryption) runs on top of it unchanged. The [example app](https://github.com/whuppi/cellar_flutter/tree/dev/example)'s Custom tab ships a complete in-memory backend; the conformance battery in `test/batteries/` is the contract a new backend must pass.
+A brand-new substrate (GCS, DynamoDB, an in-memory test double) is one class implementing `StorageBackend` — the whole facade (buckets, scoping, lifecycle, encryption) runs on top of it unchanged. The [example app](https://github.com/whuppi/cellar_flutter/tree/dev/example)'s Custom tab ships a complete in-memory backend; the conformance battery in `test/batteries/` is the contract a new backend must pass.
 
 ---
 
@@ -439,7 +470,7 @@ Plain `throw`s are reserved for programmer error — `StateError` for using a cl
 
 <br>
 
-Exactly where you said. On native, `roots.support` holds persistent partitions and `roots.cache` holds `osManaged` ones (`<root>/<name>/<partition>/…`); `Cellar.atPath` puts everything under the one directory you gave. On web, storage is IndexedDB — one database per partition, no directories involved.
+Exactly where you said. On native, `roots.support` holds persistent buckets and `roots.cache` holds `osManaged` ones (`<root>/<name>/<bucket>/…`); `Cellar.atPath` puts everything under the one directory you gave. On web, storage is IndexedDB — one database per bucket, no directories involved.
 
 Flutter apps don't pick paths at all: [`cellar_flutter`](https://github.com/whuppi/cellar_flutter)'s `openCellar` supplies the app's official support and cache directories on every platform.
 
@@ -453,7 +484,7 @@ Scope edges, each with a reasoned WONT_DO row in the [capability roadmap](docs/C
 
 - **Queries / indexes** — use a database ([`drift`](https://pub.dev/packages/drift), [`hive`](https://pub.dev/packages/hive)) and map queries → cellar keys.
 - **Small key-value prefs** — [`shared_preferences`](https://pub.dev/packages/shared_preferences); cellar is for bytes.
-- **Per-key TTL** — give expiring data its own partition (`maxAge`), or evict by key prefix.
+- **Per-key TTL** — give expiring data its own bucket (`maxAge`), or evict by key prefix.
 - **User-visible files** (Files app, Downloads, pickers, share sheets) — [`device_io`](https://pub.dev/packages/device_io); cellar stores the bytes those flows produce.
 - **Sync and remote backends** — implement `StorageBackend` over your remote of choice and run the same conformance battery the built-ins pass.
 - **Compression** — `gzip.encode` before write (and before encrypting — ciphertext doesn't compress).

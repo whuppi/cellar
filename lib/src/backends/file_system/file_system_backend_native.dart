@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/core/database_file.dart';
+import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
@@ -40,12 +42,14 @@ import 'package:cellar/src/core/write_options.dart';
 /// on macOS (the supported Time Machine mechanism). On Android / Linux /
 /// Windows the flag is a no-op. Applied lazily on the first write —
 /// there's no async setup step in the constructor.
-class FileSystemBackend with DisposeGuard implements StorageBackend {
+class FileSystemBackend
+    with DisposeGuard
+    implements StorageBackend, DatabaseFileHost {
   /// Create a backend rooted at `baseDir`.
   ///
   /// [osBackup] (default `true`) controls whether the directory
   /// participates in OS backup (iCloud on iOS, Time Machine on macOS).
-  /// Pass `false` for partitions whose contents are regenerable (cache,
+  /// Pass `false` for buckets whose contents are regenerable (cache,
   /// scratch) so they don't waste the user's backup quota. No-op on
   /// platforms without the concept.
   /// [os] overrides the per-OS behavior seam — tests inject a specific
@@ -496,6 +500,52 @@ class FileSystemBackend with DisposeGuard implements StorageBackend {
         }
       },
     );
+  }
+
+  // ── Database files ──
+  //
+  // On a filesystem a database file is simply a file at the key's path, so
+  // every object operation already covers it: `list` sees it (and the
+  // companion files an engine keeps beside it — a journal, a lock file —
+  // as sibling keys), `deletePrefix(key)` with no trailing slash removes
+  // the file and its companions by the raw-prefix rule, and a stream copy
+  // is a valid copy of its bytes. Nothing here tracks which keys are
+  // database files, and nothing has to.
+
+  @override
+  Future<DatabaseFile> databaseFile(String key) async {
+    checkNotDisposed();
+    await _ensureBackupAttribute();
+    final file = _file(key);
+    await file.parent.create(recursive: true);
+    return DatabaseFilePath(key: key, path: file.path);
+  }
+
+  @override
+  Future<bool> isDatabaseFile(String key) async {
+    checkNotDisposed();
+    return false;
+  }
+
+  @override
+  Future<void> copyDatabaseFile(
+    String sourceKey,
+    DatabaseFileHost dest,
+    String destKey,
+  ) async {
+    checkNotDisposed();
+    final source = _file(sourceKey);
+    if (!await source.exists()) throw FileNotFoundError(sourceKey);
+    final target = await dest.databaseFile(destKey);
+    if (target is! DatabaseFilePath) {
+      throw ArgumentError.value(
+        dest,
+        'dest',
+        'a filesystem database file can only be copied to a host that '
+            'answers a filesystem path',
+      );
+    }
+    await source.copy(target.path);
   }
 
   // ── Lifecycle ──

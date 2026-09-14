@@ -1,0 +1,281 @@
+/// Database files on the filesystem substrate: a key an engine opens in
+/// place, addressed like any other key. The web substrate's suite is
+/// `test/platform/web/database_file_battery.dart`.
+library;
+
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+import 'package:cellar/cellar_lowlevel.dart';
+import 'package:test/test.dart';
+
+import '../../harness/fake_encryptor.dart';
+import '../../harness/in_memory_backend.dart';
+import '../../harness/temp_dir.dart';
+
+void main() {
+  late Directory tempDir;
+
+  setUp(() async {
+    tempDir = await makeTempDir('cellar_dbfile_');
+  });
+  tearDown(() async {
+    if (tempDir.existsSync()) await tempDir.delete(recursive: true);
+  });
+
+  /// What an engine does: write bytes at the path cellar handed it.
+  Future<void> databaseFileWrites(DatabaseFile file, List<int> bytes) async {
+    final path = (file as DatabaseFilePath).path;
+    await File(path).writeAsBytes(bytes, flush: true);
+  }
+
+  group('FileSystemBackend as a DatabaseFileHost', () {
+    test(
+      'databaseFile answers a path under the key and creates its parent',
+      () async {
+        final backend = FileSystemBackend('${tempDir.path}/main');
+        final file = await backend.databaseFile('profiles/p1/profile.sqlite');
+        expect(file, isA<DatabaseFilePath>());
+        final native = file as DatabaseFilePath;
+        expect(native.key, 'profiles/p1/profile.sqlite');
+        expect(native.path, '${tempDir.path}/main/profiles/p1/profile.sqlite');
+        expect(
+          Directory('${tempDir.path}/main/profiles/p1').existsSync(),
+          isTrue,
+        );
+        expect(
+          File(native.path).existsSync(),
+          isFalse,
+          reason: 'cellar never writes the bytes',
+        );
+        expect(await backend.databaseFile('profiles/p1/profile.sqlite'), file);
+        await backend.dispose();
+      },
+    );
+
+    test(
+      'a filesystem cannot tell a database file apart — isDatabaseFile is false',
+      () async {
+        final backend = FileSystemBackend('${tempDir.path}/main');
+        final file = await backend.databaseFile('db/a.sqlite');
+        await databaseFileWrites(file, [1, 2, 3]);
+        expect(await backend.isDatabaseFile('db/a.sqlite'), isFalse);
+        // …and the ordinary object doors already cover it.
+        expect(await backend.exists('db/a.sqlite'), isTrue);
+        expect((await backend.head('db/a.sqlite'))!.size, 3);
+        await backend.dispose();
+      },
+    );
+
+    test('copyDatabaseFile lands at the destination host\'s path', () async {
+      final source = FileSystemBackend('${tempDir.path}/a');
+      final dest = FileSystemBackend('${tempDir.path}/b');
+      await databaseFileWrites(await source.databaseFile('x.sqlite'), [
+        7,
+        7,
+        7,
+      ]);
+      await source.copyDatabaseFile('x.sqlite', dest, 'y.sqlite');
+      expect(await File('${tempDir.path}/b/y.sqlite').readAsBytes(), [7, 7, 7]);
+      await source.dispose();
+      await dest.dispose();
+    });
+
+    test('copyDatabaseFile of a missing source is FileNotFoundError', () async {
+      final source = FileSystemBackend('${tempDir.path}/a');
+      final dest = FileSystemBackend('${tempDir.path}/b');
+      await expectLater(
+        source.copyDatabaseFile('missing.sqlite', dest, 'y.sqlite'),
+        throwsA(isA<FileNotFoundError>()),
+      );
+      await source.dispose();
+      await dest.dispose();
+    });
+  });
+
+  group('Cellar over the filesystem', () {
+    late Cellar cellar;
+
+    setUp(() async {
+      cellar = Cellar.atPath(
+        tempDir.path,
+        name: 'home',
+        buckets: {
+          'profiles': const BucketConfig(),
+          'backups': const BucketConfig(),
+        },
+        defaultBucket: 'profiles',
+      );
+      await cellar.open();
+    });
+    tearDown(() => cellar.close());
+
+    test('a database file is a member of the key space', () async {
+      final file = await cellar.databaseFile('p1/profile.sqlite');
+      await databaseFileWrites(file, [1, 2, 3, 4]);
+      // A companion an engine keeps beside its file is a sibling key.
+      await File(
+        '${tempDir.path}/profiles/p1/profile.sqlite-wal',
+      ).writeAsBytes([9]);
+      await cellar.write('p1/files/avatar', Uint8List.fromList([5]));
+
+      final keys = await cellar.listKeys('p1/');
+      expect(keys.toSet(), {
+        'p1/profile.sqlite',
+        'p1/profile.sqlite-wal',
+        'p1/files/avatar',
+      });
+      expect(await cellar.exists('p1/profile.sqlite'), isTrue);
+      expect((await cellar.head('p1/profile.sqlite'))!.size, 4);
+    });
+
+    test(
+      'deletePrefix over the key takes the file and its companions',
+      () async {
+        final file = await cellar.databaseFile('p1/profile.sqlite');
+        await databaseFileWrites(file, [1]);
+        await File(
+          '${tempDir.path}/profiles/p1/profile.sqlite-wal',
+        ).writeAsBytes([9]);
+        await File(
+          '${tempDir.path}/profiles/p1/profile.sqlite-shm',
+        ).writeAsBytes([9]);
+        await cellar.write('p1/files/keep', Uint8List.fromList([5]));
+
+        await cellar.deletePrefix('p1/profile.sqlite');
+
+        expect((await cellar.listKeys('p1/')).toSet(), {'p1/files/keep'});
+      },
+    );
+
+    test(
+      'copyPrefixAcrossBuckets carries database file, companions and objects',
+      () async {
+        await databaseFileWrites(
+          await cellar.databaseFile('p1/profile.sqlite'),
+          [1, 2],
+        );
+        await File(
+          '${tempDir.path}/profiles/p1/profile.sqlite-wal',
+        ).writeAsBytes([3]);
+        await cellar.write(
+          'p1/files/a',
+          Uint8List.fromList([4]),
+          contentType: 'text/plain',
+        );
+
+        await cellar.copyPrefixAcrossBuckets(
+          fromBucket: 'profiles',
+          fromPrefix: 'p1/',
+          toBucket: 'backups',
+          toPrefix: 'p1.v3/',
+        );
+
+        final copied = await cellar.listKeys('p1.v3/', bucket: 'backups');
+        expect(copied.toSet(), {
+          'p1.v3/profile.sqlite',
+          'p1.v3/profile.sqlite-wal',
+          'p1.v3/files/a',
+        });
+        expect(
+          await File(
+            '${tempDir.path}/backups/p1.v3/profile.sqlite',
+          ).readAsBytes(),
+          [1, 2],
+        );
+        final head = await cellar.head('p1.v3/files/a', bucket: 'backups');
+        expect(head!.contentType, 'text/plain', reason: 'metadata travels');
+        // The source is untouched.
+        expect((await cellar.listKeys('p1/')).length, 3);
+      },
+    );
+
+    test('move adopts a file under a new key', () async {
+      await databaseFileWrites(await cellar.databaseFile('p1/world.sqlite'), [
+        1,
+      ]);
+      await cellar.move('p1/world.sqlite', 'p1/profile.sqlite');
+      expect(await cellar.exists('p1/world.sqlite'), isFalse);
+      expect(await cellar.exists('p1/profile.sqlite'), isTrue);
+    });
+
+    test('wipeBucket removes database files with everything else', () async {
+      await databaseFileWrites(await cellar.databaseFile('p1/profile.sqlite'), [
+        1,
+      ]);
+      await cellar.wipeBucket('profiles');
+      expect(await cellar.listKeys(''), isEmpty);
+    });
+  });
+
+  group('keyPrefix and decorators', () {
+    test(
+      'the returned key is scope-relative; the path carries the prefix',
+      () async {
+        final scope = StorageScope(
+          FileSystemBackend('${tempDir.path}/main'),
+          keyPrefix: 'tenant/t1',
+        );
+        final file = await scope.databaseFile('db.sqlite') as DatabaseFilePath;
+        expect(file.key, 'db.sqlite');
+        expect(file.path, '${tempDir.path}/main/tenant/t1/db.sqlite');
+      },
+    );
+
+    test(
+      'EncryptedBackend forwards untouched — database files are outside encryption',
+      () async {
+        final inner = FileSystemBackend('${tempDir.path}/main');
+        final encrypted = EncryptedBackend(
+          inner: inner,
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('k'),
+        );
+        expect(
+          await encrypted.databaseFile('db.sqlite'),
+          await inner.databaseFile('db.sqlite'),
+        );
+        expect(await encrypted.isDatabaseFile('db.sqlite'), isFalse);
+        await encrypted.dispose();
+        await inner.dispose();
+      },
+    );
+
+    test('ChunkedBackend forwards to a hosting backing', () async {
+      final backing = FileSystemBackend('${tempDir.path}/main');
+      final chunked = ChunkedBackend(backing: backing);
+      expect(
+        await chunked.databaseFile('db.sqlite'),
+        await backing.databaseFile('db.sqlite'),
+      );
+      await chunked.dispose();
+      await backing.dispose();
+    });
+
+    test(
+      'a backend with no substrate an engine can open refuses, typed',
+      () async {
+        final cellar = Cellar.withBackends({
+          'main': InMemoryBackend(),
+        }, defaultBucket: 'main');
+        await cellar.open();
+        await expectLater(
+          cellar.databaseFile('db.sqlite'),
+          throwsA(isA<DatabaseFileUnsupportedError>()),
+        );
+        final wrapped = EncryptedBackend(
+          inner: InMemoryBackend(),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('k'),
+        );
+        await expectLater(
+          wrapped.databaseFile('db.sqlite'),
+          throwsA(isA<DatabaseFileUnsupportedError>()),
+        );
+        expect(await wrapped.isDatabaseFile('db.sqlite'), isFalse);
+        await cellar.close();
+      },
+    );
+  });
+}

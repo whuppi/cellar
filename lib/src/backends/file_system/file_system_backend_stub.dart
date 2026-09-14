@@ -2,6 +2,8 @@
 // Conditional imports resolve to the real implementation on native.
 
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/database_file.dart';
+import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -16,7 +18,9 @@ import 'dart:typed_data';
 /// default branch. The one deliberate gap: the native constructor's
 /// `os:` seam parameter (its types are dart:io-typed and cannot compile
 /// here); white-box tests of the native impl import it directly.
-class FileSystemBackend with DisposeGuard implements StorageBackend {
+class FileSystemBackend
+    with DisposeGuard
+    implements StorageBackend, DatabaseFileHost {
   /// Throws [UnsupportedError]: the filesystem requires `dart:io`.
   FileSystemBackend(String baseDir, {bool osBackup = true}) {
     throw UnsupportedError(
@@ -87,6 +91,17 @@ class FileSystemBackend with DisposeGuard implements StorageBackend {
     bool decrypt = true,
     bool exclusive = false,
   }) => throw UnsupportedError('stub');
+  @override
+  Future<DatabaseFile> databaseFile(String key) =>
+      throw UnsupportedError('stub');
+  @override
+  Future<bool> isDatabaseFile(String key) => throw UnsupportedError('stub');
+  @override
+  Future<void> copyDatabaseFile(
+    String sourceKey,
+    DatabaseFileHost dest,
+    String destKey,
+  ) => throw UnsupportedError('stub');
   @override
   Future<void> dispose() => throw UnsupportedError('stub');
 }

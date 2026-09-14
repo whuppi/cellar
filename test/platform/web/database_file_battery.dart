@@ -1,0 +1,399 @@
+/// IndexedDB database files — browser-only by nature: a database file on
+/// this substrate IS a real IndexedDB database, and the assertions look
+/// at it through `package:web` directly. Invoked ONLY by the web runner.
+library;
+
+import 'dart:async';
+import 'dart:js_interop';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar_lowlevel.dart';
+import 'package:test/test.dart';
+import 'package:web/web.dart' as web;
+
+import '../../harness/fake_encryptor.dart';
+
+void runDatabaseFileBattery() {
+  group('IndexedDbBackend database files', () {
+    var counter = 0;
+    late IndexedDbBackend backend;
+
+    setUp(() {
+      backend = IndexedDbBackend(dbName: 'cellar_dbfile_${counter++}');
+    });
+
+    tearDown(() async {
+      // Delete before dispose: deleting a database file removes its
+      // database, and the registry that names it lives in the backend.
+      await backend.deletePrefix('');
+      await backend.dispose();
+    });
+
+    test('resolving a key registers it and answers a database name', () async {
+      final file = await backend.databaseFile('db/profile.db');
+
+      expect(file, isA<DatabaseFileIndexedDb>());
+      final indexedDb = file as DatabaseFileIndexedDb;
+      expect(indexedDb.key, 'db/profile.db');
+      expect(indexedDb.databaseName, endsWith('__engine__db/profile.db'));
+      expect(await backend.isDatabaseFile('db/profile.db'), isTrue);
+      expect(await backend.isDatabaseFile('db/other.db'), isFalse);
+    });
+
+    test('resolving twice answers the same file', () async {
+      final first = await backend.databaseFile('db/profile.db');
+      final second = await backend.databaseFile('db/profile.db');
+
+      expect(second, equals(first));
+    });
+
+    test('the key joins the key space — exists, head, list', () async {
+      await backend.databaseFile('db/profile.db');
+      await backend.write('db/notes.txt', Uint8List.fromList([1, 2, 3]));
+
+      expect(await backend.exists('db/profile.db'), isTrue);
+
+      final info = await backend.head('db/profile.db');
+      expect(info, isNotNull);
+      expect(info!.key, 'db/profile.db');
+      expect(info.contentType, isNull);
+      expect(info.metadata, isEmpty);
+      expect(info.lastModified, isNotNull);
+      // Registered but never opened: the engine creates the database on
+      // its first open, and until then there is nothing in it.
+      expect(info.size, 0);
+
+      final listed = await backend.list('db/');
+      expect(
+        listed.map((e) => e.key),
+        containsAll(<String>['db/profile.db', 'db/notes.txt']),
+      );
+    });
+
+    test('head.size sums the bytes of every record in the database', () async {
+      final file = await backend.databaseFile('db/profile.db');
+      await _writeFakeDatabaseFile(
+        (file as DatabaseFileIndexedDb).databaseName,
+      );
+
+      final info = await backend.head('db/profile.db');
+      // 100 + 4096 bytes of block records, plus 'abc' at two bytes per
+      // UTF-16 code unit. The two records in the `files` store are plain
+      // objects and count as zero.
+      expect(info!.size, 100 + 4096 + 6);
+    });
+
+    test('copy duplicates the whole database', () async {
+      final source = await backend.databaseFile('db/profile.db');
+      await _writeFakeDatabaseFile(
+        (source as DatabaseFileIndexedDb).databaseName,
+      );
+      final before = await _snapshotDatabase(source.databaseName);
+
+      await backend.copy('db/profile.db', 'db/copy.db');
+
+      expect(await backend.isDatabaseFile('db/copy.db'), isTrue);
+      final dest = await backend.databaseFile('db/copy.db');
+      final after = await _snapshotDatabase(
+        (dest as DatabaseFileIndexedDb).databaseName,
+      );
+      expect(after, equals(before));
+    });
+
+    test('copyDatabaseFile copies into another backend', () async {
+      final other = IndexedDbBackend(dbName: 'cellar_dbfile_dest_$counter');
+      addTearDown(() async {
+        await other.deletePrefix('');
+        await other.dispose();
+      });
+
+      final source = await backend.databaseFile('db/profile.db');
+      await _writeFakeDatabaseFile(
+        (source as DatabaseFileIndexedDb).databaseName,
+      );
+      final before = await _snapshotDatabase(source.databaseName);
+
+      await backend.copyDatabaseFile('db/profile.db', other, 'db/copy.db');
+
+      final dest =
+          await other.databaseFile('db/copy.db') as DatabaseFileIndexedDb;
+      expect(dest.databaseName, isNot(source.databaseName));
+      expect(await _snapshotDatabase(dest.databaseName), equals(before));
+    });
+
+    test(
+      'copyDatabaseFile refuses a key that is not a database file',
+      () async {
+        await backend.write('db/notes.txt', Uint8List.fromList([1]));
+
+        await expectLater(
+          backend.copyDatabaseFile('db/notes.txt', backend, 'db/copy.db'),
+          throwsA(isA<FileNotFoundError>()),
+        );
+      },
+    );
+
+    test('delete removes the registry entry and the database', () async {
+      final file = await backend.databaseFile('db/profile.db');
+      final databaseName = (file as DatabaseFileIndexedDb).databaseName;
+      await _writeFakeDatabaseFile(databaseName);
+      expect(await _databaseNames(), contains(databaseName));
+
+      await backend.delete('db/profile.db');
+
+      expect(await backend.isDatabaseFile('db/profile.db'), isFalse);
+      expect(await backend.exists('db/profile.db'), isFalse);
+      expect(await _databaseNames(), isNot(contains(databaseName)));
+    });
+
+    test(
+      'deletePrefix removes database files under it and leaves siblings',
+      () async {
+        final inside =
+            await backend.databaseFile('db/one.db') as DatabaseFileIndexedDb;
+        await _writeFakeDatabaseFile(inside.databaseName);
+        final sibling =
+            await backend.databaseFile('other/two.db') as DatabaseFileIndexedDb;
+        await _writeFakeDatabaseFile(sibling.databaseName);
+
+        await backend.deletePrefix('db/');
+
+        expect(await backend.isDatabaseFile('db/one.db'), isFalse);
+        expect(await _databaseNames(), isNot(contains(inside.databaseName)));
+        expect(await backend.isDatabaseFile('other/two.db'), isTrue);
+        expect(await _databaseNames(), contains(sibling.databaseName));
+      },
+    );
+
+    test('object reads of a database-file key are not found', () async {
+      final file =
+          await backend.databaseFile('db/profile.db') as DatabaseFileIndexedDb;
+      await _writeFakeDatabaseFile(file.databaseName);
+
+      const key = 'db/profile.db';
+      await expectLater(backend.read(key), throwsA(isA<FileNotFoundError>()));
+      await expectLater(
+        backend.readStream(key).toList(),
+        throwsA(isA<FileNotFoundError>()),
+      );
+      await expectLater(
+        backend.readRange(key, start: 0, length: 1),
+        throwsA(isA<FileNotFoundError>()),
+      );
+      await expectLater(
+        backend.materialize(key),
+        throwsA(isA<FileNotFoundError>()),
+      );
+      await expectLater(
+        backend.updateMetadata(key, contentType: 'text/plain'),
+        throwsA(isA<FileNotFoundError>()),
+      );
+    });
+
+    test('a database file with no registry record is swept', () async {
+      // The residue of a crash between naming a database file and writing
+      // its registry record. A fresh backend over the same bucket
+      // sweeps it on its first operation.
+      const bucket = 'cellar_dbfile_orphan';
+      final orphan = '${bucket}__engine__db/ghost.db';
+      await _writeFakeDatabaseFile(orphan);
+      expect(await _databaseNames(), contains(orphan));
+
+      final fresh = IndexedDbBackend(dbName: bucket);
+      addTearDown(fresh.dispose);
+      await fresh.exists('anything');
+
+      expect(await _databaseNames(), isNot(contains(orphan)));
+    });
+
+    test('the sweep leaves a registered database file alone', () async {
+      const bucket = 'cellar_dbfile_keeper';
+      final first = IndexedDbBackend(dbName: bucket);
+      final file =
+          await first.databaseFile('db/keep.db') as DatabaseFileIndexedDb;
+      await _writeFakeDatabaseFile(file.databaseName);
+      await first.dispose();
+
+      final second = IndexedDbBackend(dbName: bucket);
+      addTearDown(() async {
+        await second.deletePrefix('');
+        await second.dispose();
+      });
+      await second.exists('anything');
+
+      expect(await _databaseNames(), contains(file.databaseName));
+    });
+
+    test('a decorator forwards to the same database file', () async {
+      final encrypted = EncryptedBackend(
+        inner: backend,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('database-file-key'),
+      );
+
+      final direct = await backend.databaseFile('db/profile.db');
+      final throughDecorator = await encrypted.databaseFile('db/profile.db');
+
+      expect(throughDecorator, equals(direct));
+      expect(await encrypted.isDatabaseFile('db/profile.db'), isTrue);
+    });
+  });
+}
+
+// ── A fake engine: an arbitrary IndexedDB database under cellar's name ──
+//
+// Shaped like the database a virtual filesystem keeps: one store with an
+// in-line key path and an index, one out-of-line store holding the bytes
+// under array keys. Written through package:web directly, exactly as a
+// real engine would — cellar only ever names this database.
+
+const _fakeVersion = 3;
+
+Future<void> _writeFakeDatabaseFile(String name) async {
+  final db = await _open(
+    name,
+    version: _fakeVersion,
+    onUpgrade: (db) {
+      final files = db.createObjectStore(
+        'files',
+        web.IDBObjectStoreParameters(
+          keyPath: 'name'.toJS,
+          autoIncrement: false,
+        ),
+      );
+      files.createIndex(
+        'byLength',
+        'length'.toJS,
+        web.IDBIndexParameters(unique: false, multiEntry: false),
+      );
+      db.createObjectStore('blocks');
+    },
+  );
+
+  final filesTx = db.transaction('files'.toJS, 'readwrite');
+  final files = filesTx.objectStore('files');
+  files.put(<String, Object?>{'name': 'database', 'length': 4196}.jsify());
+  files.put(<String, Object?>{'name': 'journal', 'length': 0}.jsify());
+  await _transactionDone(filesTx);
+
+  final blocksTx = db.transaction('blocks'.toJS, 'readwrite');
+  final blocks = blocksTx.objectStore('blocks');
+  blocks.put(
+    Uint8List.fromList(List<int>.generate(100, (i) => i)).toJS,
+    <JSAny>['database'.toJS, 0.toJS].toJS,
+  );
+  blocks.put(Uint8List(4096).toJS, <JSAny>['database'.toJS, 4096.toJS].toJS);
+  blocks.put('abc'.toJS, 'label'.toJS);
+  await _transactionDone(blocksTx);
+
+  db.close();
+}
+
+/// Everything about a database that a faithful copy must reproduce.
+Future<Map<String, Object?>> _snapshotDatabase(String name) async {
+  final db = await _open(name);
+  try {
+    final stores = <Map<String, Object?>>[];
+    for (var i = 0; i < db.objectStoreNames.length; i++) {
+      final storeName = db.objectStoreNames.item(i)!;
+      final tx = db.transaction(storeName.toJS, 'readonly');
+      final store = tx.objectStore(storeName);
+
+      final indexes = <Map<String, Object?>>[];
+      for (var j = 0; j < store.indexNames.length; j++) {
+        final index = store.index(store.indexNames.item(j)!);
+        indexes.add(<String, Object?>{
+          'name': index.name,
+          'keyPath': index.keyPath.dartify(),
+          'unique': index.unique,
+          'multiEntry': index.multiEntry,
+        });
+      }
+
+      stores.add(<String, Object?>{
+        'name': storeName,
+        'keyPath': store.keyPath.dartify(),
+        'autoIncrement': store.autoIncrement,
+        'indexes': indexes,
+        'records': await _readRecords(db, storeName),
+      });
+    }
+    return <String, Object?>{'version': db.version, 'stores': stores};
+  } finally {
+    db.close();
+  }
+}
+
+Future<List<Map<String, Object?>>> _readRecords(
+  web.IDBDatabase db,
+  String storeName,
+) {
+  final tx = db.transaction(storeName.toJS, 'readonly');
+  final request = tx.objectStore(storeName).openCursor();
+
+  final records = <Map<String, Object?>>[];
+  final completer = Completer<List<Map<String, Object?>>>();
+  request.onsuccess = (web.Event event) {
+    final cursor = request.result;
+    if (cursor == null) {
+      completer.complete(records);
+      return;
+    }
+    final valueCursor = cursor as web.IDBCursorWithValue;
+    records.add(<String, Object?>{
+      'key': valueCursor.key.dartify(),
+      'value': _describe(valueCursor.value),
+    });
+    valueCursor.continue_();
+  }.toJS;
+  request.onerror = (web.Event event) {
+    completer.completeError(StateError('cursor failed on $storeName'));
+  }.toJS;
+  return completer.future;
+}
+
+Object? _describe(JSAny? value) {
+  if (value != null && value.isA<JSUint8Array>()) {
+    return (value as JSUint8Array).toDart.toList();
+  }
+  return value.dartify();
+}
+
+Future<List<String>> _databaseNames() async {
+  final infos = await web.window.self.indexedDB.databases().toDart;
+  return [for (final info in infos.toDart) info.name];
+}
+
+Future<web.IDBDatabase> _open(
+  String name, {
+  int? version,
+  void Function(web.IDBDatabase db)? onUpgrade,
+}) {
+  final completer = Completer<web.IDBDatabase>();
+  final request = version == null
+      ? web.window.self.indexedDB.open(name)
+      : web.window.self.indexedDB.open(name, version);
+  if (onUpgrade != null) {
+    request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
+      onUpgrade(request.result as web.IDBDatabase);
+    }.toJS;
+  }
+  request.onsuccess = (web.Event event) {
+    completer.complete(request.result as web.IDBDatabase);
+  }.toJS;
+  request.onerror = (web.Event event) {
+    completer.completeError(StateError('failed to open $name'));
+  }.toJS;
+  return completer.future;
+}
+
+Future<void> _transactionDone(web.IDBTransaction tx) {
+  final completer = Completer<void>();
+  tx.oncomplete = (web.Event event) {
+    completer.complete();
+  }.toJS;
+  tx.onerror = (web.Event event) {
+    completer.completeError(StateError('transaction failed'));
+  }.toJS;
+  return completer.future;
+}

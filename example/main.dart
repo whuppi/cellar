@@ -13,13 +13,13 @@ Future<void> main() async {
   final cellar = Cellar.atPath(
     root.path,
     name: 'demo',
-    partitions: {
-      'main': const PartitionConfig(),
-      'cache': const PartitionConfig(
+    buckets: {
+      'main': const BucketConfig(),
+      'cache': const BucketConfig(
         lifecycle: Lifecycle(maxBytes: 1024, runInterval: Duration(hours: 1)),
       ),
     },
-    defaultPartition: 'main',
+    defaultBucket: 'main',
   );
   await cellar.open();
 
@@ -40,10 +40,10 @@ Future<void> main() async {
   final slice = await cellar.readRange('big/data', start: 100, length: 4);
   print('range: $slice');
 
-  // Partitions + lifecycle.
-  await cellar.write('junk/a', Uint8List(2048), partition: 'cache');
+  // Buckets + lifecycle.
+  await cellar.write('junk/a', Uint8List(2048), bucket: 'cache');
   await cellar.runLifecycleNow();
-  print('evicted: ${!await cellar.exists('junk/a', partition: 'cache')}');
+  print('evicted: ${!await cellar.exists('junk/a', bucket: 'cache')}');
 
   // Typed errors.
   try {

@@ -1,6 +1,6 @@
 /// Runs the IDENTICAL batteries as native_runner_test.dart, in a real
-/// Chrome — plus the two suites only a browser can host: conformance
-/// over real IndexedDB and Blob-URL materialization.
+/// Chrome — plus the suites only a browser can host: conformance over
+/// real IndexedDB, Blob-URL materialization, and database files.
 ///
 /// Run with `dart test -p chrome test/runners/web_runner_test.dart`
 /// (never `flutter test --platform chrome` — see dart_test.yaml).
@@ -18,6 +18,7 @@ import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../platform/web/database_file_battery.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
 
 import 'package:cellar/cellar_lowlevel.dart';
@@ -55,4 +56,5 @@ void main() {
     supportsMaterialize: true,
   );
   runIndexedDbBlobBattery();
+  runDatabaseFileBattery();
 }

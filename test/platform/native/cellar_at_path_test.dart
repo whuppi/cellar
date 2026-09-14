@@ -18,7 +18,7 @@ void main() {
   });
 
   group('Cellar.atPath', () {
-    test('default partition writes to {path}/default', () async {
+    test('default bucket writes to {path}/default', () async {
       final cellar = Cellar.atPath(tempDir.path, name: 'exports');
       await cellar.open();
 
@@ -26,26 +26,23 @@ void main() {
       expect(
         File('${tempDir.path}/default/a').existsSync(),
         isTrue,
-        reason: 'default partition should land under {path}/default/',
+        reason: 'default bucket should land under {path}/default/',
       );
 
       await cellar.close();
     });
 
-    test('multi-partition lays out as {path}/{partition}/...', () async {
+    test('multi-bucket lays out as {path}/{bucket}/...', () async {
       final cellar = Cellar.atPath(
         tempDir.path,
         name: 'exports',
-        partitions: {
-          'main': const PartitionConfig(),
-          'cache': const PartitionConfig(),
-        },
-        defaultPartition: 'main',
+        buckets: {'main': const BucketConfig(), 'cache': const BucketConfig()},
+        defaultBucket: 'main',
       );
       await cellar.open();
 
       await cellar.write('a', Uint8List.fromList([1]));
-      await cellar.write('b', Uint8List.fromList([2]), partition: 'cache');
+      await cellar.write('b', Uint8List.fromList([2]), bucket: 'cache');
 
       expect(File('${tempDir.path}/main/a').existsSync(), isTrue);
       expect(File('${tempDir.path}/cache/b').existsSync(), isTrue);
@@ -53,25 +50,18 @@ void main() {
       await cellar.close();
     });
 
-    test('keyPrefix prefixes keys in every partition', () async {
+    test('keyPrefix prefixes keys in every bucket', () async {
       final cellar = Cellar.atPath(
         tempDir.path,
         name: 'exports',
-        partitions: {
-          'main': const PartitionConfig(),
-          'cache': const PartitionConfig(),
-        },
-        defaultPartition: 'main',
+        buckets: {'main': const BucketConfig(), 'cache': const BucketConfig()},
+        defaultBucket: 'main',
         keyPrefix: 'user/alice',
       );
       await cellar.open();
 
       await cellar.write('photos/x', Uint8List.fromList([1]));
-      await cellar.write(
-        'thumb/y',
-        Uint8List.fromList([2]),
-        partition: 'cache',
-      );
+      await cellar.write('thumb/y', Uint8List.fromList([2]), bucket: 'cache');
 
       expect(
         File('${tempDir.path}/main/user/alice/photos/x').existsSync(),
@@ -85,25 +75,25 @@ void main() {
       await cellar.close();
     });
 
-    test('rejects unknown defaultPartition', () {
+    test('rejects unknown defaultBucket', () {
       expect(
         () => Cellar.atPath(
           tempDir.path,
           name: 'exports',
-          partitions: {'main': const PartitionConfig()},
-          defaultPartition: 'cache',
+          buckets: {'main': const BucketConfig()},
+          defaultBucket: 'cache',
         ),
         throwsArgumentError,
       );
     });
 
-    test('rejects invalid partition names', () {
+    test('rejects invalid bucket names', () {
       expect(
         () => Cellar.atPath(
           tempDir.path,
           name: 'exports',
-          partitions: {'Main': const PartitionConfig()},
-          defaultPartition: 'Main',
+          buckets: {'Main': const BucketConfig()},
+          defaultBucket: 'Main',
         ),
         throwsArgumentError,
       );

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:cellar/src/core/database_file.dart';
+import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/materialized_file.dart';
@@ -63,7 +65,9 @@ import 'package:cellar/src/core/errors.dart';
 /// arbitrarily-large object as a platform-local handle is
 /// platform-specific (filesystem path on native, Blob URL on web).
 /// Subclasses or wrapping decorators provide it.
-class ChunkedBackend with DisposeGuard implements StorageBackend {
+class ChunkedBackend
+    with DisposeGuard
+    implements StorageBackend, DatabaseFileHost {
   /// Wrap [backing], splitting every object into [chunkSize]-byte records.
   ChunkedBackend({
     required StorageBackend backing,
@@ -443,6 +447,54 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       'Subclass it with a platform-specific materialize (Blob URL on '
       'web, file path on native) or wrap it in a decorator.',
     );
+  }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // DATABASE FILES — forwarded; a chunk is a thing this layer never sees
+  // ══════════════════════════════════════════════════════════════════════
+  //
+  // A database file is not chunked: the engine opens it where the backing
+  // put it. These forward to the backing when it can host one. A backend
+  // that extends this class over a substrate with its own database-file
+  // story (IndexedDB) overrides all three.
+
+  DatabaseFileHost _databaseFileHost(String key) {
+    final backing = _backing;
+    if (backing is! DatabaseFileHost) {
+      throw DatabaseFileUnsupportedError(
+        key,
+        backend: 'ChunkedBackend over ${backing.runtimeType}',
+      );
+    }
+    // `is` does not promote to an unrelated interface — the cast is the
+    // narrowing the check just proved safe.
+    return backing as DatabaseFileHost;
+  }
+
+  @override
+  Future<DatabaseFile> databaseFile(String key) async {
+    checkNotDisposed();
+    return _databaseFileHost(key).databaseFile(key);
+  }
+
+  @override
+  Future<bool> isDatabaseFile(String key) {
+    checkNotDisposed();
+    final backing = _backing;
+    if (backing is! DatabaseFileHost) return Future.value(false);
+    return (backing as DatabaseFileHost).isDatabaseFile(key);
+  }
+
+  @override
+  Future<void> copyDatabaseFile(
+    String sourceKey,
+    DatabaseFileHost dest,
+    String destKey,
+  ) async {
+    checkNotDisposed();
+    return _databaseFileHost(
+      sourceKey,
+    ).copyDatabaseFile(sourceKey, dest, destKey);
   }
 
   // ══════════════════════════════════════════════════════════════════════

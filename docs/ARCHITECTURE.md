@@ -27,12 +27,15 @@ The load-bearing promises:
    filesystem, IndexedDB, both decorators, and anything you implement.
    A capability that
    can't honor that lives on the concrete class, never the interface.
+   Database files (below) are the shipped example: `DatabaseFileHost` sits
+   BESIDE the contract, the 13 methods are unchanged, and a backend that
+   cannot host a file an engine opens simply is not a host.
 2. **Keys are a grammar, not paths.** `/`-separated segments matching
    `[a-zA-Z0-9][a-zA-Z0-9._-]*`; no traversal, no leading/trailing or
    doubled `/`, no Windows-unsafe characters. `validateKey` /
    `validatePrefix` (exported) are the single source of the rules.
    Backends never inspect the key string to make decisions — routing is
-   by partition, encryption is per-write via `WriteOptions`.
+   by bucket, encryption is per-write via `WriteOptions`.
 3. **Prefixes are RAW string prefixes, S3-style.** `list('photos')`
    matches `photos/a` AND `photos_old/b`; end with `/` to scope to a
    pseudo-directory. Same rule on every backend, pinned by conformance.
@@ -103,12 +106,12 @@ lib/
       cellar_encryption.dart  ← encryption config form
       lifecycle.dart          ← eviction rules + factory shortcuts
       lifecycle_runner.dart   ← the timer + eviction pass
-      partition_config.dart   ← per-partition config form + name validation
+      bucket_config.dart      ← per-bucket config form + name validation
       storage_scope.dart      ← tenant prefixing; results are scope-relative
     core/                     ← the contract every backend implements
-      dispose_guard.dart · errors.dart · key_validation.dart
-      materialized_file.dart · object_info.dart · storage_backend.dart
-      write_options.dart
+      dispose_guard.dart · database_file.dart · database_file_host.dart
+      errors.dart · key_validation.dart · materialized_file.dart
+      object_info.dart · storage_backend.dart · write_options.dart
     decorators/               ← wrap any backend
       chunked/                ← chunk-and-manifest (fixed-size records)
       encrypted/              ← transparent encryption + the two BYO interfaces
@@ -138,8 +141,8 @@ the entrypoint one level up); moving the crypto interfaces to `core/`
 (they're the encryption contract, not the storage contract — one
 folder is the entire seam); splitting `errors.dart` (a sealed hierarchy
 must live in one library); a fixed `Shelf` enum instead of named
-partitions (carried two dimensions in one enum and froze the taxonomy —
-apps name their own partitions and migrate freely via `movePartition`).
+buckets (carried two dimensions in one enum and froze the taxonomy —
+apps name their own buckets and migrate freely via `moveBucket`).
 
 ---
 
@@ -174,12 +177,12 @@ branch.
 | Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is written last for crash safety. |
 | Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (rename works with handles open) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and the key grammar (no `.`-leading segments) makes collision with real keys impossible. From the caller's view, `delete()` always succeeds immediately on every OS, and live materialize handles keep working (POSIX semantics; Windows-equivalent via the rename). POSIX pays nothing — plain `File.delete()`. |
 | Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap. The body is the source of truth; an unparseable sidecar is deleted and rebuilt silently on the next write (`head` meanwhile returns empty metadata). Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
-| Backup exclusion | iOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI) · macOS (`tmutil addexclusion`) | `PartitionConfig(osBackup: false)` excludes the partition root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `PartitionConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent partition can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
+| Backup exclusion | iOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI) · macOS (`tmutil addexclusion`) | `BucketConfig(osBackup: false)` excludes the bucket root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
 
 ### The IndexedDB record shape
 
-Each partition is its own database (`{name}__{partition}`), so
-`wipePartition` is one atomic `deleteDatabase`. Objects above the chunk
+Each bucket is its own database (`{name}__{bucket}`), so
+`wipeBucket` is one atomic `deleteDatabase`. Objects above the chunk
 size split into chunk records + a manifest. Per-record fields: `body`
 (ArrayBuffer), `contentType`, `metadata`, `writtenAt` (ms-epoch UTC,
 stamped on every put — IndexedDB tracks no timestamps, and this is what
@@ -187,17 +190,129 @@ makes `ObjectInfo.lastModified` non-null on web; a record without it is
 corruption, not a compat case). Schema changes bump `_dbVersion` with a
 migration in `onupgradeneeded`; a new null-defaulting field needs none.
 
+`_dbVersion` is 2. A bucket database holds two object stores: `files`
+(the object records above) and `engines` (the database-file registry, one
+record per key: `databaseName` and `openedAt`).
+
+Three rules govern how that schema moves and how tabs share it:
+
+- **Schema changes are rungs, not guards.** `onupgradeneeded` reads
+  `event.oldVersion` and runs an ordered ladder, each rung saying what
+  the version that introduced it changed. A database at version N runs
+  rungs N+1 upward; a fresh one runs all of them. A new rung is appended
+  and `_dbVersion` bumped — an earlier rung is never edited, because
+  installs have already run it. The versionchange transaction is passed
+  in, so a rung that transforms records rather than adding a store has
+  what it needs.
+- **A connection closes itself when another needs to upgrade.** Every
+  connection this package holds sets `onversionchange` to close, so a
+  newer build in another tab upgrades instead of waiting for this tab to
+  die. Operations reopen lazily, so a closed connection costs nothing,
+  and a `blocked` open is therefore not an error: it proceeds as soon as
+  the other connection lets go.
+- **Orpha database files are swept at open.** A crash between naming
+  a database file and writing its registry record would leave a database
+  no record claims. On its first operation a backend lists the origin's
+  databases, and deletes those under its own engine prefix that the
+  registry does not name — the same idea as the filesystem backend's
+  tombstone sweep. The reverse residue (a record whose database is
+  already gone) is harmless: it reports size zero and the next delete
+  clears it, which is why delete removes the database first and the
+  record second.
+
+---
+
+## Database files
+
+Cellar stores **objects**: bytes by key, streamed whole. Some things an
+app keeps are not objects. A database, a model file — an engine opens
+them where they sit and pages through them, and nobody streams them. A
+**database file** is cellar's second kind of key: cellar names it, lists
+it, copies it and deletes it, and hands the engine what the engine needs
+to open it. Cellar never reads or writes its bytes.
+
+`DatabaseFile` is sealed and has one form per substrate. `DatabaseFilePath`
+carries an absolute path inside the backend's directory for the key.
+`DatabaseFileIndexedDb` carries the name of an IndexedDB database cellar
+owns for the key, which an engine with an IndexedDB-backed virtual
+filesystem opens. A consumer switches on the type exactly once, where it
+opens the engine; everything above that holds a `DatabaseFile` and names
+no platform.
+
+`DatabaseFileHost` is the capability: `databaseFile` (resolve a key, doing
+whatever the substrate needs so an engine can open it), `isDatabaseFile`,
+and `copyDatabaseFile`. It is deliberately NOT part of `StorageBackend` —
+a remote object store cannot host a file an engine holds open, and the
+13-method contract is what every backend can honor. `FileSystemBackend`
+and `IndexedDbBackend` implement it; `ChunkedBackend` and
+`EncryptedBackend` implement it by forwarding to what they wrap and
+throw `DatabaseFileUnsupportedError` when that is not a host.
+
+**Database files bypass encryption.** The engine owns the bytes and reads
+them through its own file handle, so `EncryptedBackend` forwards the
+three calls untouched. An app that needs the contents encrypted asks the
+engine to encrypt them.
+
+The facade doors: `Cellar.databaseFile(key, bucket:)` answers the file
+with a scope-relative key. `copyAcrossBuckets` copies a database file
+as a database file when the source backend is a host and the key is one;
+`copyPrefixAcrossBuckets` walks a prefix through that same door,
+which is how a whole subtree of objects and database files moves in one
+call.
+
+### The per-substrate truths
+
+The one place the two substrates genuinely differ. A filesystem cannot
+tell a file's kind apart, because every key IS a file; IndexedDB keeps
+database files in a registry beside the object records, because an
+IndexedDB database is not a record.
+
+| | Filesystem (native) | IndexedDB (web) |
+|---|---|---|
+| `databaseFile(key)` | creates the parent directory, answers the path | records the key in the bucket's `engines` store, answers the database name `{bucket db}__engine__{key}` |
+| creates storage | no — the engine creates the file | no — the engine creates the database |
+| `isDatabaseFile` | always false: every key is a file already | registry lookup |
+| `exists` / `head` / `list` | the ordinary object operations, because it IS a file | object first, then the registry; a registered key lists with `size` summed from the database, `contentType` null, empty metadata, and `lastModified` from the last resolve |
+| object read (`read`, `readStream`, `readRange`, `materialize`, `updateMetadata`) | the file's bytes, like any object | `FileNotFoundError` — there is no object body |
+| `delete` | removes the file | removes the object, then the database, then the registry record |
+| `deletePrefix` | removes every matching file, companions included | removes matching objects and every registered database file under the prefix |
+| `copy` | a byte copy | a whole-database copy: stores, key paths, auto-increment, indexes, keys and values |
+| companion files | an engine's own extra files (a journal, a lock file) are ordinary sibling keys, so a prefix with no trailing slash removes the file and its companions together | the engine keeps everything inside its one database |
+
+Two rules follow from the table:
+
+- **Close the engine before deleting its file.** On web the delete waits
+  for the last connection to the database to close; IndexedDB reports
+  the wait as a `blocked` event and completes once the holder goes away.
+  On native an open handle behaves as the OS says it does.
+- **`head.size` on web is a byte count, not the engine's notion of file
+  size.** It sums every record of every object store: a record counts as
+  its `byteLength` when it is an ArrayBuffer or a view of one, as its
+  UTF-16 code units times two when it is a string, and as zero
+  otherwise. A virtual filesystem keeps a file's contents in one store
+  and its bookkeeping in another, and both are counted. Zero means the
+  engine has not created the database yet. This is the one place a
+  metadata call is not cheap: the size is read by cursoring the engine's
+  database, so `head` and `list` cost a connection per database-file key. There
+  is nowhere else to read it from — the engine writes without telling
+  cellar.
+
+`exists` answers true for a database-file key while `read` throws
+`FileNotFoundError` on web. That is deliberate, and it is the one place
+the "not-found is decided by existence" rule of the object contract does
+not carry: the key exists, and it is not an object.
+
 ---
 
 ## The facade
 
 `Cellar` composes everything. Construction is synchronous; `open()` is
-the explicit async step that does the real IO (partition directories,
+the explicit async step that does the real IO (bucket directories,
 backup attributes, tombstone sweep, `wipeOnOpen`). Same lifecycle for
 every constructor:
 
-- **`Cellar(name, partitions, …)`** — the platform default backend per
-  partition: `FileSystemBackend` on native, `IndexedDbBackend` on web
+- **`Cellar(name, buckets, …)`** — the platform default backend per
+  bucket: `FileSystemBackend` on native, `IndexedDbBackend` on web
   (built by `default_backend/`). Native roots are CALLER-SUPPLIED via
   `roots: StorageRoots(support:, cache:)` — required at open(). The
   core never guesses locations: no HOME/XDG/APPDATA conventions, no
@@ -210,7 +325,7 @@ every constructor:
 - **`Cellar.atPath(path, …)`** — the dev brings a filesystem root
   (Downloads, external storage, anywhere path_provider doesn't reach).
   Native-only; also the plugin-free door tests use.
-- **`Cellar.withBackends({...})`** — ready-made backends per partition
+- **`Cellar.withBackends({...})`** — ready-made backends per bucket
   (the low-level kit's entry; caller disposes what it provided).
 
 Decorator application per constructor: `Cellar(name:)` and
@@ -223,14 +338,14 @@ passing the stack to `Cellar.withBackends`.
 
 The structural model — exactly two organizational concepts:
 
-- **Partitions** divide data by category. A partition is a NAME with
-  optional rules attached (`PartitionConfig`: lifecycle, encryption
+- **Buckets** divide data by category. A bucket is a NAME with
+  optional rules attached (`BucketConfig`: lifecycle, encryption
   default, backup opt-out). Names match `[a-z][a-z0-9_]*`; `system_`
   is reserved; validated at construction. Backends know nothing about
-  partitions — the facade holds one `StorageScope` per partition and
-  routes by the optional `partition:` parameter (present on every data
-  method; defaults to `defaultPartition`). Cross-partition operations
-  (`copyAcrossPartitions`, `moveAcrossPartitions`, `movePartition`
+  buckets — the facade holds one `StorageScope` per bucket and
+  routes by the optional `bucket:` parameter (present on every data
+  method; defaults to `defaultBucket`). Cross-bucket operations
+  (`copyAcrossBuckets`, `moveAcrossBuckets`, `moveBucket`
   with optional key filter) stream through the facade, carrying
   metadata.
 - **keyPrefix** applies one namespace across the whole cellar (tenant
@@ -238,17 +353,17 @@ The structural model — exactly two organizational concepts:
   several open several cellars. `StorageScope` stamps the prefix on
   the way in and strips it on the way out — results speak the same
   scope-relative keys callers write with, so a listed key round-trips
-  into `read()` unchanged. `wipePartition` deliberately ignores the
-  prefix (wiping is a partition-level op; per-tenant cleanup is
+  into `read()` unchanged. `wipeBucket` deliberately ignores the
+  prefix (wiping is a bucket-level op; per-tenant cleanup is
   `deletePrefix('')`, which honors it).
 
-**Lifecycle.** Per-partition `Lifecycle(maxBytes, maxAge, wipeOnOpen,
+**Lifecycle.** Per-bucket `Lifecycle(maxBytes, maxAge, wipeOnOpen,
 runInterval, osManaged)` with `Lifecycle.cache(...)` and
 `Lifecycle.scratch()` shortcuts. One background timer per cellar
-evaluates every partition; oldest objects evict first under a size cap;
+evaluates every bucket; oldest objects evict first under a size cap;
 `runLifecycleNow()` runs a pass on demand; eviction errors surface
 through `onEvictionError` and never wedge the pass. `osManaged: true`
-(the `cache` default) places the partition where the OS may also evict
+(the `cache` default) places the bucket where the OS may also evict
 — real on iOS/Android (cache vs support directory), accepted-but-no-op
 on desktop, web, and `atPath` (documented, not faked). Cellar's own
 rules run everywhere regardless; OS eviction is a bonus, never the
@@ -286,11 +401,13 @@ test/
     native/     suites only a real disk can host: FileSystemBackend
                 (+ its conformance run), the OS seam, atPath, the
                 materialize matrix
-    web/        suites only a browser can host: Blob-URL materialization
+    web/        suites only a browser can host: Blob-URL materialization,
+                database files over real IndexedDB databases
   runners/
     native_runner_test.dart   every battery on the VM
     web_runner_test.dart      the IDENTICAL batteries in real Chrome,
-                              plus IndexedDB conformance + Blob suites
+                              plus IndexedDB conformance, Blob, and
+                              database-file suites
 ```
 
 The same assertion runs on the VM and in Chrome; a result that differs
@@ -318,9 +435,11 @@ tombstones, real Chrome IndexedDB) run in its full-test CI matrix.
 ## The one-line summary
 
 > **One 13-method contract, three substrates, two decorators, one
-> facade. Keys are a grammar; prefixes are raw; streams never buffer;
-> errors are typed values; writes are atomic; the creator disposes.
-> Partitions are names with rules; keyPrefix is one namespace per
+> facade — plus one capability beside the contract: a database file is a
+> key an engine opens in place, a path on native and a whole IndexedDB
+> database on web. Keys are a grammar; prefixes are raw; streams never
+> buffer; errors are typed values; writes are atomic; the creator
+> disposes. Buckets are names with rules; keyPrefix is one namespace per
 > cellar, invisible in results. Two worlds (native/web) behind
 > plain-named switch files with stub defaults; OS quirks live behind
 > one seam. The conformance battery IS the contract, and it runs

@@ -1,4 +1,4 @@
-/// The Cellar facade: open/close, partitions, config forms, lifecycle
+/// The Cellar facade: open/close, buckets, config forms, lifecycle
 /// eviction — pure, runs on every platform.
 library;
 
@@ -11,7 +11,7 @@ import 'package:test/test.dart';
 
 void runCellarBattery() {
   _facade();
-  _partitionConfig();
+  _bucketConfig();
   _lifecycleConfig();
   _lifecycleEviction();
 }
@@ -19,13 +19,13 @@ void runCellarBattery() {
 /// Test helper: construct + open an in-memory Cellar in one await.
 Future<Cellar> _build({
   Map<String, StorageBackend>? backends,
-  String defaultPartition = 'default',
+  String defaultBucket = 'default',
   String? keyPrefix,
   Map<String, Lifecycle>? lifecycles,
 }) async {
   final cellar = Cellar.withBackends(
     backends ?? {'default': InMemoryBackend()},
-    defaultPartition: defaultPartition,
+    defaultBucket: defaultBucket,
     keyPrefix: keyPrefix,
     lifecycles: lifecycles,
   );
@@ -36,20 +36,20 @@ Future<Cellar> _build({
 void _facade() {
   group('Cellar', () {
     group('introspection', () {
-      test('partitionNames lists every partition', () async {
+      test('bucketNames lists every bucket', () async {
         final cellar = await _build(
           backends: {'main': InMemoryBackend(), 'cache': InMemoryBackend()},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
         );
-        expect(cellar.partitionNames.toSet(), {'main', 'cache'});
+        expect(cellar.bucketNames.toSet(), {'main', 'cache'});
       });
 
-      test('defaultPartition is what was passed', () async {
+      test('defaultBucket is what was passed', () async {
         final cellar = await _build(
           backends: {'a': InMemoryBackend(), 'b': InMemoryBackend()},
-          defaultPartition: 'b',
+          defaultBucket: 'b',
         );
-        expect(cellar.defaultPartition, 'b');
+        expect(cellar.defaultBucket, 'b');
       });
 
       test('keyPrefix is null when unset', () async {
@@ -63,7 +63,7 @@ void _facade() {
       });
     });
 
-    group('partition routing', () {
+    group('bucket routing', () {
       late InMemoryBackend mainB;
       late InMemoryBackend cacheB;
       late Cellar cellar;
@@ -72,40 +72,39 @@ void _facade() {
         cacheB = InMemoryBackend();
         cellar = await _build(
           backends: {'main': mainB, 'cache': cacheB},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
         );
       });
 
-      test('write without partition goes to defaultPartition', () async {
+      test('write without bucket goes to defaultBucket', () async {
         await cellar.write('k', Uint8List.fromList([1]));
         expect(await mainB.exists('k'), isTrue);
         expect(await cacheB.exists('k'), isFalse);
       });
 
-      test('write with partition goes to that partition', () async {
-        await cellar.write('k', Uint8List.fromList([2]), partition: 'cache');
+      test('write with bucket goes to that bucket', () async {
+        await cellar.write('k', Uint8List.fromList([2]), bucket: 'cache');
         expect(await mainB.exists('k'), isFalse);
         expect(await cacheB.exists('k'), isTrue);
       });
 
-      test('read with partition reads from that partition', () async {
-        await cellar.write('k', Uint8List.fromList([3]), partition: 'cache');
-        final out = await cellar.read('k', partition: 'cache');
+      test('read with bucket reads from that bucket', () async {
+        await cellar.write('k', Uint8List.fromList([3]), bucket: 'cache');
+        final out = await cellar.read('k', bucket: 'cache');
         expect(out, Uint8List.fromList([3]));
       });
 
-      test('reading from the wrong partition misses', () async {
-        await cellar.write('k', Uint8List.fromList([4]), partition: 'cache');
+      test('reading from the wrong bucket misses', () async {
+        await cellar.write('k', Uint8List.fromList([4]), bucket: 'cache');
         expect(
-          () => cellar.read('k'), // default partition is 'main'
+          () => cellar.read('k'), // default bucket is 'main'
           throwsA(isA<FileNotFoundError>()),
         );
       });
 
-      test('unknown partition throws ArgumentError', () async {
+      test('unknown bucket throws ArgumentError', () async {
         expect(
-          () =>
-              cellar.write('k', Uint8List.fromList([1]), partition: 'missing'),
+          () => cellar.write('k', Uint8List.fromList([1]), bucket: 'missing'),
           throwsArgumentError,
         );
       });
@@ -116,12 +115,12 @@ void _facade() {
         final shared = InMemoryBackend();
         final alice = await _build(
           backends: {'main': shared},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
           keyPrefix: 'user/alice',
         );
         final bob = await _build(
           backends: {'main': shared},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
           keyPrefix: 'user/bob',
         );
         await alice.write('notes/draft', Uint8List.fromList([1]));
@@ -133,30 +132,30 @@ void _facade() {
         expect(shared.objectCount, 2);
       });
 
-      test('keyPrefix applies inside every partition', () async {
+      test('keyPrefix applies inside every bucket', () async {
         final mainB = InMemoryBackend();
         final cacheB = InMemoryBackend();
         final cellar = await _build(
           backends: {'main': mainB, 'cache': cacheB},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
           keyPrefix: 'user/alice',
         );
         await cellar.write('a', Uint8List.fromList([1]));
-        await cellar.write('b', Uint8List.fromList([2]), partition: 'cache');
+        await cellar.write('b', Uint8List.fromList([2]), bucket: 'cache');
 
         expect(await mainB.exists('user/alice/a'), isTrue);
         expect(await cacheB.exists('user/alice/b'), isTrue);
       });
     });
 
-    group('list + listKeys honor keyPrefix and partition', () {
+    group('list + listKeys honor keyPrefix and bucket', () {
       late InMemoryBackend mainB;
       late Cellar alice;
       setUp(() async {
         mainB = InMemoryBackend();
         alice = await _build(
           backends: {'main': mainB},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
           keyPrefix: 'user/alice',
         );
         await alice.write('photos/a', Uint8List(1));
@@ -165,7 +164,7 @@ void _facade() {
         // Bob writes to the same backend; he must NOT show up in alice's list.
         final bob = await _build(
           backends: {'main': mainB},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
           keyPrefix: 'user/bob',
         );
         await bob.write('photos/c', Uint8List(1));
@@ -188,7 +187,7 @@ void _facade() {
       });
     });
 
-    group('cross-partition operations', () {
+    group('cross-bucket operations', () {
       late InMemoryBackend mainB;
       late InMemoryBackend cacheB;
       late Cellar cellar;
@@ -197,55 +196,55 @@ void _facade() {
         cacheB = InMemoryBackend();
         cellar = await _build(
           backends: {'main': mainB, 'cache': cacheB},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
         );
       });
 
-      test('copyAcrossPartitions duplicates bytes', () async {
+      test('copyAcrossBuckets duplicates bytes', () async {
         await cellar.write(
           'thumb/x',
           Uint8List.fromList([7, 8, 9]),
-          partition: 'cache',
+          bucket: 'cache',
         );
-        await cellar.copyAcrossPartitions(
-          fromPartition: 'cache',
+        await cellar.copyAcrossBuckets(
+          fromBucket: 'cache',
           fromKey: 'thumb/x',
-          toPartition: 'main',
+          toBucket: 'main',
           toKey: 'final/x',
         );
         expect(await cellar.read('final/x'), Uint8List.fromList([7, 8, 9]));
         // Source still exists.
-        expect(await cellar.exists('thumb/x', partition: 'cache'), isTrue);
+        expect(await cellar.exists('thumb/x', bucket: 'cache'), isTrue);
       });
 
-      test('moveAcrossPartitions copies then deletes source', () async {
+      test('moveAcrossBuckets copies then deletes source', () async {
         await cellar.write(
           'thumb/x',
           Uint8List.fromList([1, 2]),
-          partition: 'cache',
+          bucket: 'cache',
         );
-        await cellar.moveAcrossPartitions(
-          fromPartition: 'cache',
+        await cellar.moveAcrossBuckets(
+          fromBucket: 'cache',
           fromKey: 'thumb/x',
-          toPartition: 'main',
+          toBucket: 'main',
           toKey: 'final/x',
         );
-        expect(await cellar.exists('thumb/x', partition: 'cache'), isFalse);
+        expect(await cellar.exists('thumb/x', bucket: 'cache'), isFalse);
         expect(await cellar.read('final/x'), Uint8List.fromList([1, 2]));
       });
 
-      test('cross-partition operations preserve metadata', () async {
+      test('cross-bucket operations preserve metadata', () async {
         await cellar.write(
           'src',
           Uint8List.fromList([1]),
           contentType: 'image/png',
           metadata: {'k': 'v'},
-          partition: 'cache',
+          bucket: 'cache',
         );
-        await cellar.copyAcrossPartitions(
-          fromPartition: 'cache',
+        await cellar.copyAcrossBuckets(
+          fromBucket: 'cache',
           fromKey: 'src',
-          toPartition: 'main',
+          toBucket: 'main',
           toKey: 'dst',
         );
         final info = await cellar.head('dst');
@@ -254,41 +253,38 @@ void _facade() {
       });
     });
 
-    group('wipePartition + movePartition', () {
-      test(
-        'wipePartition clears a partition entirely (cross-tenant)',
-        () async {
-          final shared = InMemoryBackend();
-          final alice = await _build(
-            backends: {'cache': shared},
-            defaultPartition: 'cache',
-            keyPrefix: 'user/alice',
-          );
-          final bob = await _build(
-            backends: {'cache': shared},
-            defaultPartition: 'cache',
-            keyPrefix: 'user/bob',
-          );
-          await alice.write('thumb/a', Uint8List(1));
-          await bob.write('thumb/b', Uint8List(1));
-          expect(shared.objectCount, 2);
+    group('wipeBucket + moveBucket', () {
+      test('wipeBucket clears a bucket entirely (cross-tenant)', () async {
+        final shared = InMemoryBackend();
+        final alice = await _build(
+          backends: {'cache': shared},
+          defaultBucket: 'cache',
+          keyPrefix: 'user/alice',
+        );
+        final bob = await _build(
+          backends: {'cache': shared},
+          defaultBucket: 'cache',
+          keyPrefix: 'user/bob',
+        );
+        await alice.write('thumb/a', Uint8List(1));
+        await bob.write('thumb/b', Uint8List(1));
+        expect(shared.objectCount, 2);
 
-          await alice.wipePartition('cache');
-          // Bob's key is gone too — wipe ignores keyPrefix.
-          expect(shared.objectCount, 0);
-        },
-      );
+        await alice.wipeBucket('cache');
+        // Bob's key is gone too — wipe ignores keyPrefix.
+        expect(shared.objectCount, 0);
+      });
 
       test('deletePrefix honors keyPrefix (per-tenant cleanup)', () async {
         final shared = InMemoryBackend();
         final alice = await _build(
           backends: {'cache': shared},
-          defaultPartition: 'cache',
+          defaultBucket: 'cache',
           keyPrefix: 'user/alice',
         );
         final bob = await _build(
           backends: {'cache': shared},
-          defaultPartition: 'cache',
+          defaultBucket: 'cache',
           keyPrefix: 'user/bob',
         );
         await alice.write('thumb/a', Uint8List(1));
@@ -300,69 +296,59 @@ void _facade() {
         expect(await bob.exists('thumb/b'), isTrue);
       });
 
-      test('movePartition migrates every key', () async {
+      test('moveBucket migrates every key', () async {
         final src = InMemoryBackend();
         final dst = InMemoryBackend();
         final cellar = await _build(
           backends: {'src': src, 'dst': dst},
-          defaultPartition: 'src',
+          defaultBucket: 'src',
         );
-        await cellar.write('a', Uint8List.fromList([1]), partition: 'src');
-        await cellar.write('b', Uint8List.fromList([2]), partition: 'src');
+        await cellar.write('a', Uint8List.fromList([1]), bucket: 'src');
+        await cellar.write('b', Uint8List.fromList([2]), bucket: 'src');
 
-        await cellar.movePartition(fromPartition: 'src', toPartition: 'dst');
+        await cellar.moveBucket(fromBucket: 'src', toBucket: 'dst');
         expect(src.objectCount, 0);
         expect(dst.objectCount, 2);
-        expect(
-          await cellar.read('a', partition: 'dst'),
-          Uint8List.fromList([1]),
-        );
-        expect(
-          await cellar.read('b', partition: 'dst'),
-          Uint8List.fromList([2]),
-        );
+        expect(await cellar.read('a', bucket: 'dst'), Uint8List.fromList([1]));
+        expect(await cellar.read('b', bucket: 'dst'), Uint8List.fromList([2]));
       });
 
-      test('movePartition with filter migrates only matching keys', () async {
+      test('moveBucket with filter migrates only matching keys', () async {
         final src = InMemoryBackend();
         final dst = InMemoryBackend();
         final cellar = await _build(
           backends: {'src': src, 'dst': dst},
-          defaultPartition: 'src',
+          defaultBucket: 'src',
         );
-        await cellar.write('img/a', Uint8List.fromList([1]), partition: 'src');
-        await cellar.write('img/b', Uint8List.fromList([2]), partition: 'src');
-        await cellar.write(
-          'audio/c',
-          Uint8List.fromList([3]),
-          partition: 'src',
-        );
+        await cellar.write('img/a', Uint8List.fromList([1]), bucket: 'src');
+        await cellar.write('img/b', Uint8List.fromList([2]), bucket: 'src');
+        await cellar.write('audio/c', Uint8List.fromList([3]), bucket: 'src');
 
-        await cellar.movePartition(
-          fromPartition: 'src',
-          toPartition: 'dst',
+        await cellar.moveBucket(
+          fromBucket: 'src',
+          toBucket: 'dst',
           filter: (key) => key.startsWith('img/'),
         );
-        expect(await cellar.exists('img/a', partition: 'src'), isFalse);
-        expect(await cellar.exists('img/b', partition: 'src'), isFalse);
-        expect(await cellar.exists('audio/c', partition: 'src'), isTrue);
+        expect(await cellar.exists('img/a', bucket: 'src'), isFalse);
+        expect(await cellar.exists('img/b', bucket: 'src'), isFalse);
+        expect(await cellar.exists('audio/c', bucket: 'src'), isTrue);
         expect(dst.objectCount, 2);
       });
     });
 
-    group('within-partition copy / move via the facade', () {
+    group('within-bucket copy / move via the facade', () {
       late InMemoryBackend backend;
       late Cellar cellar;
       setUp(() async {
         backend = InMemoryBackend();
         cellar = await _build(
           backends: {'main': backend},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
           keyPrefix: 'user/alice',
         );
       });
 
-      test('copy duplicates within the partition + honors keyPrefix', () async {
+      test('copy duplicates within the bucket + honors keyPrefix', () async {
         await cellar.write('photos/sunset', Uint8List.fromList([1, 2, 3]));
         await cellar.copy('photos/sunset', 'photos/sunset.bak');
 
@@ -399,13 +385,13 @@ void _facade() {
         expect(await cellar.read('dst'), Uint8List.fromList([42]));
       });
 
-      test('move into another partition is NOT what move does', () async {
-        // `move` is within-partition only. Cross-partition is a separate
-        // method (moveAcrossPartitions). This test documents the boundary.
+      test('move into another bucket is NOT what move does', () async {
+        // `move` is within-bucket only. Cross-bucket is a separate
+        // method (moveAcrossBuckets). This test documents the boundary.
         await cellar.write('src', Uint8List.fromList([1]));
-        // No way to express cross-partition via `move`; the partition: param
+        // No way to express cross-bucket via `move`; the bucket: param
         // applies to BOTH src and dst.
-        await cellar.move('src', 'dst', partition: 'main');
+        await cellar.move('src', 'dst', bucket: 'main');
         expect(await cellar.exists('src'), isFalse);
         expect(await cellar.exists('dst'), isTrue);
       });
@@ -418,7 +404,7 @@ void _facade() {
         backend = InMemoryBackend();
         cellar = await _build(
           backends: {'main': backend},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
           keyPrefix: 'user/alice',
         );
       });
@@ -445,7 +431,7 @@ void _facade() {
         expect(info.metadata['edited'], '2026-01-01');
       });
 
-      test('updateMetadata routes through the partition + keyPrefix', () async {
+      test('updateMetadata routes through the bucket + keyPrefix', () async {
         await cellar.write('a', Uint8List.fromList([1]));
         await cellar.updateMetadata(
           'a',
@@ -461,16 +447,16 @@ void _facade() {
     group('construction validation', () {
       test('withBackends rejects empty backend map', () {
         expect(
-          () => Cellar.withBackends(const {}, defaultPartition: 'x'),
+          () => Cellar.withBackends(const {}, defaultBucket: 'x'),
           throwsArgumentError,
         );
       });
 
-      test('withBackends rejects unknown defaultPartition', () {
+      test('withBackends rejects unknown defaultBucket', () {
         expect(
           () => Cellar.withBackends({
             'main': InMemoryBackend(),
-          }, defaultPartition: 'cache'),
+          }, defaultBucket: 'cache'),
           throwsArgumentError,
         );
       });
@@ -480,7 +466,7 @@ void _facade() {
       test('facade forwards progress from a chunked stack', () async {
         final cellar = Cellar.withBackends({
           'default': ChunkedBackend(backing: InMemoryBackend()),
-        }, defaultPartition: 'default');
+        }, defaultBucket: 'default');
         await cellar.open();
         final calls = <int>[];
         final payload = List<int>.generate(300, (i) => i & 0xFF);
@@ -509,7 +495,7 @@ void _facade() {
         final counting = _DeleteCountingBackend(InMemoryBackend());
         final cellar = Cellar.withBackends(
           {'scratch': counting},
-          defaultPartition: 'scratch',
+          defaultBucket: 'scratch',
           lifecycles: {'scratch': const Lifecycle(wipeOnOpen: true)},
         );
         await Future.wait([cellar.open(), cellar.open(), cellar.open()]);
@@ -542,7 +528,7 @@ void _facade() {
       test('close stops the lifecycle runner', () async {
         final cellar = await _build(
           backends: {'cache': InMemoryBackend()},
-          defaultPartition: 'cache',
+          defaultBucket: 'cache',
           lifecycles: {
             'cache': const Lifecycle(
               maxBytes: 1024,
@@ -572,29 +558,29 @@ class _DeleteCountingBackend extends ForwardingBackend {
   }
 }
 
-void _partitionConfig() {
-  group('PartitionConfig', () {
+void _bucketConfig() {
+  group('BucketConfig', () {
     test('default constructor produces no lifecycle', () {
-      const cfg = PartitionConfig();
+      const cfg = BucketConfig();
       expect(cfg.lifecycle, isNull);
     });
 
     test('accepts a lifecycle', () {
-      const cfg = PartitionConfig(lifecycle: Lifecycle.cache(maxBytes: 100));
+      const cfg = BucketConfig(lifecycle: Lifecycle.cache(maxBytes: 100));
       expect(cfg.lifecycle, isNotNull);
       expect(cfg.lifecycle!.maxBytes, 100);
     });
   });
 
-  group('defaultPartitionName', () {
+  group('defaultBucketName', () {
     test('is "default"', () {
-      expect(defaultPartitionName, 'default');
+      expect(defaultBucketName, 'default');
     });
   });
 
-  // Partition-name rules are enforced at Cellar construction time.
+  // Bucket-name rules are enforced at Cellar construction time.
   // Cellar.withBackends is the cheapest surface to exercise them.
-  group('partition name validation', () {
+  group('bucket name validation', () {
     test('accepts valid lowercase + digits + underscores', () {
       expect(
         () => Cellar.withBackends({
@@ -602,15 +588,14 @@ void _partitionConfig() {
           'image_cache': InMemoryBackend(),
           'cache_v2': InMemoryBackend(),
           'a': InMemoryBackend(),
-        }, defaultPartition: 'main'),
+        }, defaultBucket: 'main'),
         returnsNormally,
       );
     });
 
     test('rejects empty name', () {
       expect(
-        () =>
-            Cellar.withBackends({'': InMemoryBackend()}, defaultPartition: ''),
+        () => Cellar.withBackends({'': InMemoryBackend()}, defaultBucket: ''),
         throwsArgumentError,
       );
     });
@@ -619,7 +604,7 @@ void _partitionConfig() {
       expect(
         () => Cellar.withBackends({
           'Main': InMemoryBackend(),
-        }, defaultPartition: 'Main'),
+        }, defaultBucket: 'Main'),
         throwsArgumentError,
       );
     });
@@ -628,7 +613,7 @@ void _partitionConfig() {
       expect(
         () => Cellar.withBackends({
           '1main': InMemoryBackend(),
-        }, defaultPartition: '1main'),
+        }, defaultBucket: '1main'),
         throwsArgumentError,
       );
     });
@@ -637,7 +622,7 @@ void _partitionConfig() {
       expect(
         () => Cellar.withBackends({
           '_main': InMemoryBackend(),
-        }, defaultPartition: '_main'),
+        }, defaultBucket: '_main'),
         throwsArgumentError,
       );
     });
@@ -646,7 +631,7 @@ void _partitionConfig() {
       expect(
         () => Cellar.withBackends({
           'image-cache': InMemoryBackend(),
-        }, defaultPartition: 'image-cache'),
+        }, defaultBucket: 'image-cache'),
         throwsArgumentError,
       );
     });
@@ -655,7 +640,7 @@ void _partitionConfig() {
       expect(
         () => Cellar.withBackends({
           'image cache': InMemoryBackend(),
-        }, defaultPartition: 'image cache'),
+        }, defaultBucket: 'image cache'),
         throwsArgumentError,
       );
     });
@@ -664,7 +649,7 @@ void _partitionConfig() {
       expect(
         () => Cellar.withBackends({
           'system_internal': InMemoryBackend(),
-        }, defaultPartition: 'system_internal'),
+        }, defaultBucket: 'system_internal'),
         throwsArgumentError,
       );
     });
@@ -746,7 +731,7 @@ void _lifecycleEviction() {
         final backend = InMemoryBackend();
         final cellar = Cellar.withBackends(
           {'cache': backend},
-          defaultPartition: 'cache',
+          defaultBucket: 'cache',
           lifecycles: {'cache': const Lifecycle(maxBytes: 100)},
         );
         await cellar.open();
@@ -774,7 +759,7 @@ void _lifecycleEviction() {
         final backend = InMemoryBackend();
         final cellar = Cellar.withBackends(
           {'cache': backend},
-          defaultPartition: 'cache',
+          defaultBucket: 'cache',
           lifecycles: {'cache': const Lifecycle(maxBytes: 1000)},
         );
         await cellar.open();
@@ -792,7 +777,7 @@ void _lifecycleEviction() {
         final backend = InMemoryBackend();
         final cellar = Cellar.withBackends(
           {'cache': backend},
-          defaultPartition: 'cache',
+          defaultBucket: 'cache',
           lifecycles: {'cache': const Lifecycle(maxAge: Duration(days: 7))},
         );
         await cellar.open();
@@ -817,7 +802,7 @@ void _lifecycleEviction() {
         final backend = InMemoryBackend();
         final cellar = Cellar.withBackends(
           {'cache': backend},
-          defaultPartition: 'cache',
+          defaultBucket: 'cache',
           lifecycles: {'cache': const Lifecycle(maxAge: Duration(days: 7))},
         );
         await cellar.open();
@@ -834,7 +819,7 @@ void _lifecycleEviction() {
     });
 
     group('wipeOnOpen', () {
-      test('wipes the partition during cellar.open()', () async {
+      test('wipes the bucket during cellar.open()', () async {
         final backend = InMemoryBackend();
         // Pre-populate the backend before opening the Cellar.
         await backend.write('leftover', Uint8List(1));
@@ -842,7 +827,7 @@ void _lifecycleEviction() {
 
         final cellar = Cellar.withBackends(
           {'scratch': backend},
-          defaultPartition: 'scratch',
+          defaultBucket: 'scratch',
           lifecycles: {'scratch': const Lifecycle(wipeOnOpen: true)},
         );
         // open() runs wipeOnOpen before any user calls land.
@@ -854,13 +839,13 @@ void _lifecycleEviction() {
       });
     });
 
-    group('multiple partitions', () {
-      test('only partitions with rules are evaluated', () async {
+    group('multiple buckets', () {
+      test('only buckets with rules are evaluated', () async {
         final cacheB = InMemoryBackend();
         final mainB = InMemoryBackend();
         final cellar = Cellar.withBackends(
           {'cache': cacheB, 'main': mainB},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
           lifecycles: {
             // Only 'cache' has a lifecycle.
             'cache': const Lifecycle(maxBytes: 50),
@@ -868,8 +853,8 @@ void _lifecycleEviction() {
         );
         await cellar.open();
 
-        await cellar.write('a', Uint8List(100), partition: 'cache');
-        await cellar.write('b', Uint8List(100), partition: 'main');
+        await cellar.write('a', Uint8List(100), bucket: 'cache');
+        await cellar.write('b', Uint8List(100), bucket: 'main');
 
         await cellar.runLifecycleNow();
 
@@ -885,7 +870,7 @@ void _lifecycleEviction() {
       test('is a safe no-op', () async {
         final cellar = Cellar.withBackends({
           'main': InMemoryBackend(),
-        }, defaultPartition: 'main');
+        }, defaultBucket: 'main');
         await cellar.open();
 
         await cellar.runLifecycleNow(); // does not throw
@@ -902,7 +887,7 @@ void _lifecycleEviction() {
       final backing = InMemoryBackend();
       final cellar = Cellar.withBackends(
         {'cache': backing},
-        defaultPartition: 'cache',
+        defaultBucket: 'cache',
         lifecycles: {
           'cache': const Lifecycle(
             maxAge: Duration(days: 7),
@@ -930,7 +915,7 @@ void _lifecycleEviction() {
       final backing = InMemoryBackend();
       final cellar = Cellar.withBackends(
         {'cache': backing},
-        defaultPartition: 'cache',
+        defaultBucket: 'cache',
         lifecycles: {
           'cache': const Lifecycle(
             maxBytes: 25,
@@ -960,12 +945,12 @@ void _lifecycleEviction() {
       final errors = <(String, String?, Object)>[];
       final cellar = Cellar.withBackends(
         {'cache': backing},
-        defaultPartition: 'cache',
+        defaultBucket: 'cache',
         lifecycles: {
           'cache': const Lifecycle(maxBytes: 5, runInterval: Duration(days: 1)),
         },
-        onEvictionError: (partition, key, error) =>
-            errors.add((partition, key, error)),
+        onEvictionError: (bucket, key, error) =>
+            errors.add((bucket, key, error)),
       );
       await cellar.open();
 

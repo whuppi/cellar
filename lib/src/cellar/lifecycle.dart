@@ -1,7 +1,7 @@
-/// Lifecycle policy attached to a partition.
+/// Lifecycle policy attached to a bucket.
 ///
 /// Governs when stored items get evicted. Cellar runs a single background
-/// timer per `Cellar` instance; on each tick it evaluates each partition's
+/// timer per `Cellar` instance; on each tick it evaluates each bucket's
 /// lifecycle and evicts items that violate the rules.
 ///
 /// All rules run on every backend (local, IndexedDB, custom, atPath) — the
@@ -42,7 +42,7 @@ class Lifecycle {
     this.osManaged = true,
   }) : wipeOnOpen = false;
 
-  /// Scratch-style lifecycle. Wipes the partition every time `Cellar.open`
+  /// Scratch-style lifecycle. Wipes the bucket every time `Cellar.open`
   /// runs. For in-progress work that should never survive an app restart.
   const Lifecycle.scratch({this.osManaged = true})
     : maxBytes = null,
@@ -58,23 +58,23 @@ class Lifecycle {
   /// Null means no age cap.
   final Duration? maxAge;
 
-  /// Wipe the whole partition when `Cellar.open` runs. Useful for
-  /// scratch / temp partitions that should never survive an app restart.
+  /// Wipe the whole bucket when `Cellar.open` runs. Useful for
+  /// scratch / temp buckets that should never survive an app restart.
   final bool wipeOnOpen;
 
-  /// How often the lifecycle runner checks the partition. Default: 1 hour.
-  /// Multiple partitions share a single timer that fires at the shortest
-  /// `runInterval` across configured partitions.
+  /// How often the lifecycle runner checks the bucket. Default: 1 hour.
+  /// Multiple buckets share a single timer that fires at the shortest
+  /// `runInterval` across configured buckets.
   final Duration runInterval;
 
-  /// On iOS and Android, place the partition under a directory the OS may
+  /// On iOS and Android, place the bucket under a directory the OS may
   /// also evict (`getApplicationCacheDirectory()` / `getTemporaryDirectory()`).
   /// The OS *may* delete contents under storage pressure (it's a "may," not
   /// a "will" — see path_provider docs).
   ///
   /// **No-op on macOS, Linux, Windows, web, custom backends, atPath.** Those
   /// platforms either don't auto-evict (desktop, openAtPath), don't have
-  /// per-partition control (web's origin-wide IndexedDB quota), or don't
+  /// per-bucket control (web's origin-wide IndexedDB quota), or don't
   /// have an OS lifecycle concept (a remote store). The flag is accepted for API
   /// uniformity; it changes nothing on those platforms.
   ///
@@ -83,6 +83,6 @@ class Lifecycle {
   final bool osManaged;
 
   /// True if any rule is configured. Used internally to skip the runner
-  /// for partitions with no policy.
+  /// for buckets with no policy.
   bool get hasRules => maxBytes != null || maxAge != null || wipeOnOpen;
 }

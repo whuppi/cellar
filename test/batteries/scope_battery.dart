@@ -199,13 +199,13 @@ void runScopeBattery() {
         expect(await scope.totalSize('other/'), 30);
       });
 
-      test('fileSize returns the size of one file', () async {
+      test('objectSize returns the size of one file', () async {
         await scope.write('x', Uint8List(42));
-        expect(await scope.fileSize('x'), 42);
+        expect(await scope.objectSize('x'), 42);
       });
 
-      test('fileSize returns 0 for missing', () async {
-        expect(await scope.fileSize('missing'), 0);
+      test('objectSize returns 0 for missing', () async {
+        expect(await scope.objectSize('missing'), 0);
       });
     });
 

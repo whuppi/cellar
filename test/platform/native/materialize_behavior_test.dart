@@ -99,8 +99,9 @@ class _FakeFileEncryptor implements FileEncryptor {
     Uint8List chunk,
     Object key,
     Uint8List nonce,
-    int index,
-  ) async => chunk;
+    int index, {
+    required bool isFinalChunk,
+  }) async => chunk;
 
   @override
   ({

@@ -87,6 +87,25 @@ void runEncryptedBattery() {
           expect(await enc.read('size-$size'), plain, reason: 'size=$size');
         }
       });
+
+      test('zero-byte streamed write reads back empty everywhere', () async {
+        // An empty file's ciphertext is header + one empty final chunk
+        // (MAC only) — geometry must accept a final unit of exactly one
+        // MAC instead of rejecting it as short framing.
+        await enc.writeStream('empty', const Stream<List<int>>.empty());
+
+        final raw = await inner.read('empty');
+        expect(raw.length, greaterThan(0), reason: 'framing must exist');
+
+        expect(await enc.read('empty'), isEmpty);
+        final streamed = BytesBuilder(copy: false);
+        await for (final chunk in enc.readStream('empty')) {
+          streamed.add(chunk);
+        }
+        expect(streamed.takeBytes(), isEmpty);
+        expect(await enc.readRange('empty', start: 0, length: 16), isEmpty);
+        expect((await enc.head('empty'))!.size, 0);
+      });
     });
 
     group('head and list', () {

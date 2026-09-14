@@ -10,7 +10,7 @@ Report privately via [GitHub Security Advisories](https://github.com/whuppi/cell
 
 - **The encryption seam misbehaving** — cellar ships no cryptography, but it routes bytes through the caller's `FileEncryptor`. If the pipeline ever writes plaintext where the configuration said encrypt, returns ciphertext as if it were plaintext instead of throwing `EncryptionKeyMissingError`, or skips chunk-MAC verification on a read path, that's a security report.
 
-- **Tenant scoping leaks** — `keyPrefix` is a tenant boundary. Any operation that lets one scoped cellar read, list, or overwrite another scope's objects (other than the documented `wipePartition` cross-tenant wipe) is a security issue.
+- **Tenant scoping leaks** — `keyPrefix` is a tenant boundary. Any operation that lets one scoped cellar read, list, or overwrite another scope's objects (other than the documented `wipeBucket` cross-tenant wipe) is a security issue.
 
 - **Key-grammar bypass** — the key validator exists to make path traversal impossible. A key or prefix that reaches the filesystem with `..`, absolute segments, or Windows-reserved names got past a security control.
 

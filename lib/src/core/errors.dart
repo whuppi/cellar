@@ -135,3 +135,23 @@ class WriteError extends StorageError {
   String toString() =>
       'WriteError($key${cause != null ? ', cause: $cause' : ''})';
 }
+
+/// The backend stack cannot hold a database file.
+///
+/// Thrown by `DatabaseFileHost`'s doors when the bucket's backend is not
+/// a host — an in-memory backend, a remote store — or when a decorator
+/// wraps one that is not. Database files need a substrate an engine can
+/// open in place; not every backend has one, and that is the design, not
+/// a gap.
+class DatabaseFileUnsupportedError extends StorageError {
+  /// [key] is the database file asked for; [backend] names the stack that
+  /// refused, for the message a developer reads.
+  const DatabaseFileUnsupportedError(String key, {required this.backend})
+    : super('Database files are not supported by this backend', key: key);
+
+  /// A label for the refusing backend (its `disposeLabel` or class name).
+  final String backend;
+
+  @override
+  String toString() => 'DatabaseFileUnsupportedError($key): $backend';
+}

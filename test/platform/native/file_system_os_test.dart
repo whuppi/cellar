@@ -71,8 +71,8 @@ void main() {
     );
 
     test(
-      'backup exclusion survives a full-prefix wipe (the wipePartition '
-      'path) — the partition root keeps its attribute',
+      'backup exclusion survives a full-prefix wipe (the wipeBucket '
+      'path) — the bucket root keeps its attribute',
       () async {
         final dir = await makeTempDir('os_seam_wipe_');
         addTearDown(() => dir.delete(recursive: true));
@@ -89,7 +89,7 @@ void main() {
         expect(
           await os.isExcludedFromBackup(dir.path),
           isTrue,
-          reason: 'wipe must never cost the partition its backup exclusion',
+          reason: 'wipe must never cost the bucket its backup exclusion',
         );
 
         // And the store still works after.

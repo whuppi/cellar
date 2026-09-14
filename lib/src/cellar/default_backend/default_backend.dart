@@ -2,7 +2,7 @@
 // compile time. Native gets dart:io; web gets dart:js_interop; the stub
 // catches anything else and throws on first use.
 //
-// [Cellar.open] uses [initBackendForPartition] to build per-partition
+// [Cellar.open] uses [initBackendForBucket] to build per-bucket
 // raw backends; [initDefaultBackend] is the lower-level helper exposed
 // via `package:cellar/cellar_lowlevel.dart` for callers composing their
 // own backend stacks (e.g. a remote store + local cache).

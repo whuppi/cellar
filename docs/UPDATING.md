@@ -15,12 +15,42 @@ trust memory or docs):
 
 | Pinned behavior | Where it's relied on | Re-verify when |
 |---|---|---|
-| Native roots are caller-supplied — `initBackendForPartition` throws without them; the core reads no environment | `default_backend_native.dart` | if anyone proposes re-adding convention guessing: autos live in cellar_flutter, never here |
+| Native roots are caller-supplied — `initBackendForBucket` throws without them; the core reads no environment | `default_backend_native.dart` | if anyone proposes re-adding convention guessing: autos live in cellar_flutter, never here |
 | `package:web` IndexedDB surface (`indexedDB.open/deleteDatabase`, request event model) | `indexed_db_backend_web.dart` | any package:web major |
+| `indexedDB.databases()` reports every database of the origin — how a database file's copy and size answer "does this exist yet" without opening (and creating) it | `indexed_db_backend_web.dart`, database-file helpers | any package:web major; a browser that drops or gates the method would need an existence check that does not create the database as a side effect |
 | `kCFURLIsExcludedFromBackupKey` via `CFURLSetResourcePropertyForKey` (iOS, FFI) and `tmutil addexclusion` (macOS) as the backup-exclusion mechanism — the raw `com.apple.MobileBackup` xattr is deprecated since iOS 5.1 and must never come back | `os/ios_…` + `os/macos_…` | OS majors; both halves are observed end-to-end (roadmap) |
 | Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/windows_file_system_os.dart` tombstones | never expected to change; the CI Windows leg would catch it |
 | dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in lib, example, and test | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
 | `dart test -p chrome`, never `flutter test --platform chrome` | `make test-web` | flutter_test bumps — CanvasKit hangs headless Chrome (see dart_test.yaml) |
+
+## Renamed, not reformatted — 2.0.0
+
+The vocabulary moved to the object-store words the field already uses:
+buckets, keys, prefixes, objects. Every row below is a Dart identifier.
+Nothing on disk moved — a directory name, an IndexedDB database or store
+name, a metadata key and a sidecar filename all read byte-for-byte what
+they read before, and `test/frozen_strings_test.dart` pins every one of
+them.
+
+| Was | Is now |
+|---|---|
+| `PartitionConfig` | `BucketConfig` |
+| `defaultPartitionName` | `defaultBucketName` |
+| `Cellar(partitions:, defaultPartition:)` | `Cellar(buckets:, defaultBucket:)` |
+| `partition:` on every facade method | `bucket:` |
+| `copyAcrossPartitions` · `moveAcrossPartitions` | `copyAcrossBuckets` · `moveAcrossBuckets` |
+| `copyPrefixAcrossPartitions` | `copyPrefixAcrossBuckets` |
+| `wipePartition` · `movePartition` | `wipeBucket` · `moveBucket` |
+| `partitionNames` | `bucketNames` |
+| `validatePartitionName` | `validateBucketName` |
+| `initBackendForPartition` | `initBackendForBucket` |
+| `StorageScope.fileSize` · `Cellar.fileSize` | `objectSize` |
+| `EngineFile` · `EngineFilePath` · `EngineFileIndexedDb` | `DatabaseFile` · `DatabaseFilePath` · `DatabaseFileIndexedDb` |
+| `EngineFileHost` · `EngineFileUnsupportedError` | `DatabaseFileHost` · `DatabaseFileUnsupportedError` |
+| `engineFile()` · `isEngineFile` · `copyEngineFile` | `databaseFile()` · `isDatabaseFile` · `copyDatabaseFile` |
+| `src/core/engine_file.dart` · `engine_file_host.dart` | `database_file.dart` · `database_file_host.dart` |
+| `src/cellar/partition_config.dart` | `bucket_config.dart` |
+
 
 ## S1 — Upgrade a dependency
 
@@ -60,13 +90,50 @@ Conformance-run it over `InMemoryBackend` in both runners (the
 chunked/encrypted invocations are the template). If it composes with
 others, add a stack to `stack_battery.dart`.
 
+## S3b — Make a backend a database-file host
+
+A database file is a key an engine opens in place — see the database-file
+section of `ARCHITECTURE.md` for the kind and the per-substrate truths.
+A backend earns the capability only when its substrate can hand an
+engine something to open; a remote object store cannot, and stays a
+plain backend.
+
+1. `implements DatabaseFileHost` on the concrete backend, never on
+   `StorageBackend`. Answer the `DatabaseFile` form its substrate speaks,
+   or add a form to the sealed type when the substrate is genuinely a
+   third one (a path and an IndexedDB database are the two that ship).
+2. `databaseFile` prepares whatever the substrate needs so an engine can
+   open the key, and touches no bytes. Calling it twice answers the same
+   file. It does NOT create the storage — the engine does that on its
+   first open, and until then the key reads as empty.
+3. `isDatabaseFile` answers whether this backend TRACKS the key as one. A
+   substrate where every key is already a file answers false and lets
+   its ordinary object operations cover database files. A substrate that
+   keeps them apart answers from its own registry, and then owes
+   overrides of `exists`, `head`, `list`, `delete`, `deletePrefix` and
+   `copy` so the key is a member of the key space rather than a secret.
+4. `copyDatabaseFile` resolves the destination through
+   `dest.databaseFile(destKey)` — never by type-testing `dest`, which a
+   decorator wrapping the same substrate would fail. Check the answer's
+   form instead and throw `ArgumentError` when it belongs to another
+   substrate.
+5. The stub mirrors the surface, so the analyzer resolves real
+   signatures on every platform.
+6. Battery under `test/platform/<world>/`, invoked from that world's
+   runner. Cover the round trip, key-space membership, the copy's
+   fidelity, delete and deletePrefix, and what object reads do to a
+   database-file key — that last one is the sharpest edge and differs
+   by substrate.
+7. Roadmap row + changelog entry, and a row in the per-substrate truths
+   table if the new host answers any of them differently.
+
 ## S4 — Add a facade method
 
 1. If it belongs to the per-backend contract, it goes on
    `StorageBackend` — and then it must be implementable by EVERY
    backend, with conformance cases pinning it. If only some backends
    can honor it, it goes on the concrete class instead.
-2. Facade-level orchestration (cross-partition, lifecycle, scoping)
+2. Facade-level orchestration (cross-bucket, lifecycle, scoping)
    goes on `Cellar`, routed through `StorageScope`. Results must speak
    scope-relative keys (`storage_scope.dart` `_unscoped` is the rule).
 3. Battery coverage in `cellar_battery.dart` (or `scope_battery.dart`),
@@ -105,7 +172,7 @@ Done on a real iPhone (see the roadmap row for the verdict). The A/B
 that proved it, reproducible any time:
 
 1. Build + install the probe (plants ~8 MiB in an `osBackup: false`
-   partition + a 16 KiB control in a backed-up one; sanity-asserts the
+   bucket + a 16 KiB control in a backed-up one; sanity-asserts the
    exclusion via the OS resource layer on the way out):
    `fvm flutter build ios --release -t integration_test/backup_size_probe_test.dart`
    then `xcrun devicectl device install app --device <id>
@@ -116,7 +183,7 @@ that proved it, reproducible any time:
    only appear once they carry backup-eligible bytes).
 3. The control round: same steps with
    `backup_size_probe_control_test.dart` (adds ~8 MiB to the BACKED-UP
-   partition). After another backup the app appears at ~8 MB — proving
+   bucket). After another backup the app appears at ~8 MB — proving
    dev apps do show in that list, so step 2's absence was the exclusion
    working, and the excluded bytes (still on device) never entered.
 4. Clean up by uninstalling the app.

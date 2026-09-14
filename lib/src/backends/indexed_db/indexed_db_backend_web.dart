@@ -6,6 +6,8 @@ import 'package:web/web.dart' as web;
 
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/database_file.dart';
+import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -28,7 +30,20 @@ import 'package:cellar/src/core/errors.dart';
 ///
 /// Default chunk size is 64 KiB — see [ChunkedBackend] for the
 /// rationale; override via the constructor to change it.
-class IndexedDbBackend extends ChunkedBackend {
+///
+/// ## Database files
+///
+/// This backend is an [DatabaseFileHost]. A database file is not an object:
+/// it is a whole IndexedDB database cellar names for the key, which an
+/// engine with an IndexedDB-backed virtual filesystem opens and pages
+/// through. Cellar names, lists, copies and deletes that database and
+/// never reads what is inside it. The keys live in a registry object
+/// store beside the object records, so `exists`, `head`, `list`,
+/// `delete`, `deletePrefix` and `copy` see database files as members of
+/// the key space. Object reads of a database-file key throw
+/// [FileNotFoundError] — on this substrate a database file has no object
+/// body to read.
+class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   /// Create a backend over the IndexedDB database [dbName].
   IndexedDbBackend({
     required String dbName,
@@ -46,6 +61,132 @@ class IndexedDbBackend extends ChunkedBackend {
     await backing.dispose();
     await super.dispose();
   }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // DATABASE FILES — a whole IndexedDB database per key
+  // ══════════════════════════════════════════════════════════════════════
+  //
+  // These override [ChunkedBackend]'s forwarding: a database file on this
+  // substrate is not a record in the backing store, it is a database of
+  // its own with a registry entry beside the objects.
+
+  _RawIndexedDbBackend get _raw => backing as _RawIndexedDbBackend;
+
+  /// The database cellar owns for [key]. Deterministic, and derived from
+  /// the bucket's own database name, so the same key in two buckets
+  /// is two databases.
+  String _databaseFileDbName(String key) => '${_raw.dbName}__engine__$key';
+
+  @override
+  Future<DatabaseFile> databaseFile(String key) async {
+    final databaseName = _databaseFileDbName(key);
+    // Registering does not create the database — the engine does that on
+    // its first open. Until then the key exists with a size of zero.
+    await _raw.registerDatabaseFile(key, databaseName);
+    return DatabaseFileIndexedDb(key: key, databaseName: databaseName);
+  }
+
+  @override
+  Future<bool> isDatabaseFile(String key) async =>
+      await _raw.databaseFileRecord(key) != null;
+
+  @override
+  Future<void> copyDatabaseFile(
+    String sourceKey,
+    DatabaseFileHost dest,
+    String destKey,
+  ) async {
+    final source = await _raw.databaseFileRecord(sourceKey);
+    if (source == null) throw FileNotFoundError(sourceKey);
+
+    // Asking the destination host resolves destKey through whatever
+    // decorators wrap it and registers the key there. What comes back
+    // must be an IndexedDB database — a copy across substrates is a
+    // wiring mistake, not a conversion this can perform.
+    final target = await dest.databaseFile(destKey);
+    if (target is! DatabaseFileIndexedDb) {
+      throw ArgumentError.value(
+        dest,
+        'dest',
+        'an IndexedDB database file can only be copied to a host that '
+            'answers an IndexedDB database',
+      );
+    }
+    await _copyDatabaseFileDb(source.databaseName, target.databaseName);
+  }
+
+  // ── The key space — database files are members of it ──
+
+  @override
+  Future<bool> exists(String key) async =>
+      await super.exists(key) || await isDatabaseFile(key);
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final object = await super.head(key);
+    if (object != null) return object;
+    final record = await _raw.databaseFileRecord(key);
+    if (record == null) return null;
+    return _databaseFileInfo(record);
+  }
+
+  @override
+  Future<List<ObjectInfo>> list(String prefix) async {
+    final results = await super.list(prefix);
+    final listed = {for (final info in results) info.key};
+    for (final record in await _raw.databaseFilesWithPrefix(prefix)) {
+      // A key written as an object AND registered as a database file is
+      // caller confusion; list it once, as the object it can be read as.
+      if (listed.add(record.key)) results.add(await _databaseFileInfo(record));
+    }
+    return results;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    await super.delete(key);
+    final record = await _raw.databaseFileRecord(key);
+    if (record == null) return;
+    await _deleteDatabase(record.databaseName);
+    await _raw.unregisterDatabaseFile(key);
+  }
+
+  @override
+  Future<void> deletePrefix(String prefix) async {
+    await super.deletePrefix(prefix);
+    for (final record in await _raw.databaseFilesWithPrefix(prefix)) {
+      await _deleteDatabase(record.databaseName);
+      await _raw.unregisterDatabaseFile(record.key);
+    }
+  }
+
+  @override
+  Future<void> copy(String sourceKey, String destKey) async {
+    if (await isDatabaseFile(sourceKey)) {
+      await copyDatabaseFile(sourceKey, this, destKey);
+      return;
+    }
+    await super.copy(sourceKey, destKey);
+  }
+
+  // Object reads (read, readStream, readRange, materialize,
+  // updateMetadata) need no override: each starts from the chunk
+  // manifest, a database-file key has none, and every one of them already
+  // throws FileNotFoundError when the manifest is missing. That IS the
+  // documented behavior for a database-file key — do not add overrides that
+  // restate it.
+
+  // Sizing opens the engine's database and cursors it: the engine writes
+  // without telling cellar, so there is nowhere cheaper to read from.
+  // This is why head and list cost a connection per database-file key.
+  Future<ObjectInfo> _databaseFileInfo(_DatabaseFileRecord record) async =>
+      ObjectInfo(
+        key: record.key,
+        size: await _databaseFileDbSize(record.databaseName),
+        contentType: null,
+        metadata: const {},
+        lastModified: record.openedAt,
+      );
 
   // ══════════════════════════════════════════════════════════════════════
   // MATERIALIZE — Blob URL from chunked records
@@ -127,10 +268,22 @@ class IndexedDbBackend extends ChunkedBackend {
 class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
   _RawIndexedDbBackend({required String dbName}) : _dbName = dbName;
   final String _dbName;
+
+  /// The two object stores: objects, and the registry of database files.
+  /// Both identifiers track the store names already written to every
+  /// user's browser — rename either and the stores go missing.
   static const _storeName = 'files';
-  static const _dbVersion = 1;
+  static const _enginesStore = 'engines';
+
+  // The current schema version — the last rung of _upgrade.
+  static const _dbVersion = 2;
+
+  /// The bucket's database name — the stem every database file this
+  /// bucket owns is named from.
+  String get dbName => _dbName;
 
   web.IDBDatabase? _db;
+  bool _swept = false;
 
   @override
   String get disposeLabel => 'IndexedDbBackend';
@@ -152,15 +305,23 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
     final request = web.window.self.indexedDB.open(_dbName, _dbVersion);
 
     request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
-      final db = request.result as web.IDBDatabase;
-      if (!db.objectStoreNames.contains(_storeName)) {
-        db.createObjectStore(_storeName);
-      }
+      _upgrade(
+        request.result as web.IDBDatabase,
+        request.transaction!,
+        event.oldVersion,
+      );
     }.toJS;
 
+    // A blocked open is not a failure: another connection still holds an
+    // older version, and the open proceeds the moment that connection
+    // closes. Every connection this package holds closes itself on
+    // versionchange, so the wait ends on its own.
+
     request.onsuccess = (web.Event event) {
-      _db = request.result as web.IDBDatabase;
-      completer.complete(_db!);
+      final db = request.result as web.IDBDatabase;
+      _closeOnVersionChange(db, onClosed: () => _db = null);
+      _db = db;
+      completer.complete(db);
     }.toJS;
 
     request.onerror = (web.Event event) {
@@ -171,13 +332,57 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
       );
     }.toJS;
 
-    return completer.future;
+    final db = await completer.future;
+    await _sweepOrphanDatabaseFiles();
+    return db;
   }
 
-  Future<web.IDBObjectStore> _store(String mode) async {
+  /// The schema ladder. Every change is one rung, numbered by the version
+  /// that introduced it. A database at version N runs rungs N+1 through
+  /// [_dbVersion], in order; a fresh one runs all of them. Adding a rung
+  /// means appending here and bumping [_dbVersion] — never editing an
+  /// earlier rung, which installs have already run.
+  ///
+  /// [tx] is the versionchange transaction, for a rung that has to
+  /// transform records rather than only add a store.
+  static void _upgrade(
+    web.IDBDatabase db,
+    web.IDBTransaction tx,
+    int oldVersion,
+  ) {
+    if (oldVersion < 1) db.createObjectStore(_storeName);
+    if (oldVersion < 2) db.createObjectStore(_enginesStore);
+  }
+
+  /// Deletes database files this bucket names that no registry
+  /// record claims — the residue of a crash between registering a key
+  /// and writing its record, or of a build that predates the registry.
+  /// Runs once per instance, right after the connection opens, in the
+  /// spirit of the filesystem backend's tombstone sweep.
+  Future<void> _sweepOrphanDatabaseFiles() async {
+    if (_swept) return;
+    // Set before the first await: the registry read below re-enters
+    // _getDb, which must not start a second sweep.
+    _swept = true;
+
+    final prefix = '${_dbName}__engine__';
+    final orphans = <String>[];
+    for (final name in await _databaseNames()) {
+      if (!name.startsWith(prefix)) continue;
+      final key = name.substring(prefix.length);
+      if (await databaseFileRecord(key) == null) orphans.add(name);
+    }
+    for (final name in orphans) {
+      await _deleteDatabase(name);
+    }
+  }
+
+  Future<web.IDBObjectStore> _store(String mode) =>
+      _storeNamed(_storeName, mode);
+
+  Future<web.IDBObjectStore> _storeNamed(String name, String mode) async {
     final db = await _getDb();
-    final tx = db.transaction(_storeName.toJS, mode);
-    return tx.objectStore(_storeName);
+    return db.transaction(name.toJS, mode).objectStore(name);
   }
 
   Future<JSAny?> _request(web.IDBRequest request) {
@@ -379,6 +584,85 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
     );
   }
 
+  // ── Database-file registry — the keys this bucket hosts database files for ──
+
+  Future<void> registerDatabaseFile(String key, String databaseName) async {
+    final store = await _storeNamed(_enginesStore, 'readwrite');
+    final record =
+        <String, Object?>{
+              'databaseName': databaseName,
+              // Refreshed on every resolve, and reported as the engine
+              // file's lastModified — IndexedDB tracks no timestamps of
+              // its own, and the engine writes without telling cellar.
+              'openedAt': DateTime.now().toUtc().millisecondsSinceEpoch,
+            }.jsify()
+            as JSObject;
+    await _request(store.put(record, key.toJS));
+  }
+
+  Future<void> unregisterDatabaseFile(String key) async {
+    final store = await _storeNamed(_enginesStore, 'readwrite');
+    await _request(store.delete(key.toJS));
+  }
+
+  Future<_DatabaseFileRecord?> databaseFileRecord(String key) async {
+    final store = await _storeNamed(_enginesStore, 'readonly');
+    final result = await _request(store.get(key.toJS));
+    if (result == null) return null;
+    return _parseDatabaseFileRecord(key, result);
+  }
+
+  Future<List<_DatabaseFileRecord>> databaseFilesWithPrefix(
+    String prefix,
+  ) async {
+    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+    final store = await _storeNamed(_enginesStore, 'readonly');
+    final cursorRequest = store.openCursor(range);
+
+    final results = <_DatabaseFileRecord>[];
+    final completer = Completer<List<_DatabaseFileRecord>>();
+    cursorRequest.onsuccess = (web.Event event) {
+      final cursor = cursorRequest.result;
+      if (cursor == null) {
+        completer.complete(results);
+        return;
+      }
+      final valueCursor = cursor as web.IDBCursorWithValue;
+      final key = (valueCursor.key! as JSString).toDart;
+      final value = valueCursor.value;
+      if (value != null) results.add(_parseDatabaseFileRecord(key, value));
+      valueCursor.continue_();
+    }.toJS;
+    cursorRequest.onerror = (web.Event event) {
+      completer.completeError(
+        StateError('IndexedDB cursor failed: ${cursorRequest.error?.message}'),
+      );
+    }.toJS;
+    return completer.future;
+  }
+
+  _DatabaseFileRecord _parseDatabaseFileRecord(String key, JSAny record) {
+    final entry = record as _DatabaseFileIdbRecord;
+    final databaseName = entry.databaseName;
+    final openedAt = entry.openedAt;
+    if (!databaseName.isA<JSString>() || !openedAt.isA<JSNumber>()) {
+      // Here the record IS the truth — there is no body to rebuild it
+      // from, so a malformed one is corruption rather than a compat case.
+      throw CorruptedFileError(
+        key,
+        cause: 'Database-file registry record missing databaseName or openedAt',
+      );
+    }
+    return _DatabaseFileRecord(
+      key: key,
+      databaseName: (databaseName! as JSString).toDart,
+      openedAt: DateTime.fromMillisecondsSinceEpoch(
+        (openedAt! as JSNumber).toDartInt,
+        isUtc: true,
+      ),
+    );
+  }
+
   // ── Internal: compound record helpers ──
 
   JSObject _buildRecord(
@@ -472,4 +756,407 @@ extension type _IdbRecord._(JSObject _) implements JSObject {
   external JSAny? get contentType;
   external JSObject? get metadata;
   external JSAny? get writtenAt;
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// The IndexedDB database behind a database file — naming, sizing,
+// copying, deleting.
+//
+// Cellar owns the NAME of a database file and its lifecycle in the key
+// space. What lives inside is the engine's own schema, so everything
+// below is generic: stores, key paths, auto-increment, indexes, records.
+// The shapes it must survive are the ones a virtual filesystem builds —
+// stores with an in-line key path and a unique index beside out-of-line
+// stores keyed by array, holding binary and string values alike.
+// ══════════════════════════════════════════════════════════════════════════
+
+/// A key this bucket hosts a database file for.
+class _DatabaseFileRecord {
+  const _DatabaseFileRecord({
+    required this.key,
+    required this.databaseName,
+    required this.openedAt,
+  });
+
+  final String key;
+  final String databaseName;
+  final DateTime openedAt;
+}
+
+/// Typed view of an engine registry record. External getters compile to
+/// direct property access under both dart2js and dart2wasm; dynamic
+/// member access on a JS value crashes under dart2wasm.
+@JS()
+extension type _DatabaseFileIdbRecord._(JSObject _) implements JSObject {
+  external JSAny? get databaseName;
+  external JSAny? get openedAt;
+}
+
+/// The shape of one object store, enough to recreate it identically.
+class _StoreSchema {
+  const _StoreSchema({
+    required this.name,
+    required this.keyPath,
+    required this.autoIncrement,
+    required this.indexes,
+  });
+
+  final String name;
+
+  /// Null for an out-of-line store; a string or an array of strings
+  /// otherwise. Carried as-is — cellar never interprets it.
+  final JSAny? keyPath;
+  final bool autoIncrement;
+  final List<_IndexSchema> indexes;
+
+  /// Whether records carry their own key. Decides which `put` overload
+  /// the copy uses: an out-of-line store needs the key passed beside the
+  /// value, an in-line store refuses it.
+  bool get hasInlineKeys => keyPath != null;
+}
+
+/// The shape of one index on a store.
+class _IndexSchema {
+  const _IndexSchema({
+    required this.name,
+    required this.keyPath,
+    required this.unique,
+    required this.multiEntry,
+  });
+
+  final String name;
+  final JSAny keyPath;
+  final bool unique;
+  final bool multiEntry;
+}
+
+/// The shape of a whole database.
+class _DatabaseSchema {
+  const _DatabaseSchema({required this.version, required this.stores});
+
+  final int version;
+  final List<_StoreSchema> stores;
+}
+
+/// One record as the copy carries it. [key] is null for an in-line store,
+/// where the value carries its own key.
+class _StoredRecord {
+  const _StoredRecord({required this.key, required this.value});
+
+  final JSAny? key;
+  final JSAny? value;
+}
+
+/// Every IndexedDB database of this origin. Cellar reads it to answer
+/// "does this database file exist yet" WITHOUT opening it, since
+/// opening a name that does not exist creates it.
+Future<List<String>> _databaseNames() async {
+  final infos = await web.window.self.indexedDB.databases().toDart;
+  return [for (final info in infos.toDart) info.name];
+}
+
+Future<bool> _databaseExists(String name) async =>
+    (await _databaseNames()).contains(name);
+
+/// Closes [db] when another connection needs to upgrade it, so a newer
+/// build in another tab is never blocked by this one. Every operation
+/// reopens lazily, so a closed connection costs nothing.
+void _closeOnVersionChange(web.IDBDatabase db, {void Function()? onClosed}) {
+  db.onversionchange = (web.Event event) {
+    db.close();
+    onClosed?.call();
+  }.toJS;
+}
+
+Future<void> _deleteDatabase(String name) {
+  final completer = Completer<void>();
+  final request = web.window.self.indexedDB.deleteDatabase(name);
+  // A `blocked` event means another connection still holds the database.
+  // It is not a refusal: IndexedDB completes the delete once that
+  // connection closes, and `success` fires then. Nothing to handle here —
+  // close the engine before deleting its file, or this waits for it.
+  request.onsuccess = (web.Event event) {
+    completer.complete();
+  }.toJS;
+  request.onerror = (web.Event event) {
+    completer.completeError(
+      StateError(
+        'Failed to delete IndexedDB "$name": ${request.error?.message}',
+      ),
+    );
+  }.toJS;
+  return completer.future;
+}
+
+/// Opens [name] at its current version, without triggering an upgrade.
+Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name) {
+  final completer = Completer<web.IDBDatabase>();
+  final request = web.window.self.indexedDB.open(name);
+  request.onsuccess = (web.Event event) {
+    final db = request.result as web.IDBDatabase;
+    _closeOnVersionChange(db);
+    completer.complete(db);
+  }.toJS;
+  request.onerror = (web.Event event) {
+    completer.completeError(
+      StateError('Failed to open IndexedDB "$name": ${request.error?.message}'),
+    );
+  }.toJS;
+  return completer.future;
+}
+
+/// The bytes a database file holds, summed over every record of every
+/// object store. Zero when the engine has not created the database yet.
+///
+/// This is a byte count, not the engine's own notion of file size: a
+/// virtual filesystem keeps a file's contents in one store and its
+/// bookkeeping in another, and both are counted. A record counts as its
+/// `byteLength`
+/// when it is an ArrayBuffer or a view of one, as its UTF-16 code units
+/// times two when it is a string, and as zero otherwise — deterministic
+/// and documented, never a guess dressed as precision.
+Future<int> _databaseFileDbSize(String name) async {
+  if (!await _databaseExists(name)) return 0;
+  final db = await _openDatabaseAtCurrentVersion(name);
+  try {
+    var total = 0;
+    for (final store in _storeNames(db)) {
+      total += await _sumStoreBytes(db, store);
+    }
+    return total;
+  } finally {
+    db.close();
+  }
+}
+
+/// Copies the whole database [source] onto [dest], replacing whatever
+/// [dest] held. Nothing happens when [source] does not exist yet: a key
+/// registered but never opened has no database, and the destination gets
+/// one when its own engine first opens it.
+///
+/// Memory is one object store's records at a time — a database of N bytes
+/// costs about N bytes of JS heap while its largest store is in flight.
+Future<void> _copyDatabaseFileDb(String source, String dest) async {
+  if (!await _databaseExists(source)) return;
+
+  final from = await _openDatabaseAtCurrentVersion(source);
+  final _DatabaseSchema schema;
+  final records = <String, List<_StoredRecord>>{};
+  try {
+    schema = _readSchema(from);
+    for (final store in schema.stores) {
+      records[store.name] = await _readAllRecords(from, store.name);
+    }
+  } finally {
+    // A connection left open turns the next deleteDatabase on this name
+    // into an indefinite wait.
+    from.close();
+  }
+
+  await _deleteDatabase(dest);
+  final to = await _createDatabase(dest, schema);
+  try {
+    for (final store in schema.stores) {
+      await _writeAllRecords(to, store, records[store.name]!);
+    }
+  } finally {
+    to.close();
+  }
+}
+
+/// Reads the shape of every store in [db]. Synchronous on purpose: it
+/// runs inside one transaction, and awaiting anything would let that
+/// transaction commit out from under it.
+_DatabaseSchema _readSchema(web.IDBDatabase db) {
+  final names = _storeNames(db);
+  if (names.isEmpty) {
+    return _DatabaseSchema(version: db.version, stores: const []);
+  }
+
+  final tx = db.transaction(
+    names.map((name) => name.toJS).toList().toJS,
+    'readonly',
+  );
+  final stores = <_StoreSchema>[];
+  for (final name in names) {
+    final store = tx.objectStore(name);
+    final indexes = <_IndexSchema>[];
+    for (final indexName in _stringList(store.indexNames)) {
+      final index = store.index(indexName);
+      indexes.add(
+        _IndexSchema(
+          name: indexName,
+          keyPath: index.keyPath!,
+          unique: index.unique,
+          multiEntry: index.multiEntry,
+        ),
+      );
+    }
+    stores.add(
+      _StoreSchema(
+        name: name,
+        keyPath: store.keyPath,
+        autoIncrement: store.autoIncrement,
+        indexes: indexes,
+      ),
+    );
+  }
+  return _DatabaseSchema(version: db.version, stores: stores);
+}
+
+Future<web.IDBDatabase> _createDatabase(String name, _DatabaseSchema schema) {
+  final completer = Completer<web.IDBDatabase>();
+  final request = web.window.self.indexedDB.open(name, schema.version);
+  request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
+    final db = request.result as web.IDBDatabase;
+    for (final store in schema.stores) {
+      final created = db.createObjectStore(
+        store.name,
+        web.IDBObjectStoreParameters(
+          keyPath: store.keyPath,
+          autoIncrement: store.autoIncrement,
+        ),
+      );
+      for (final index in store.indexes) {
+        created.createIndex(
+          index.name,
+          index.keyPath,
+          web.IDBIndexParameters(
+            unique: index.unique,
+            multiEntry: index.multiEntry,
+          ),
+        );
+      }
+    }
+  }.toJS;
+  request.onsuccess = (web.Event event) {
+    final db = request.result as web.IDBDatabase;
+    _closeOnVersionChange(db);
+    completer.complete(db);
+  }.toJS;
+  request.onerror = (web.Event event) {
+    completer.completeError(
+      StateError(
+        'Failed to create IndexedDB "$name": ${request.error?.message}',
+      ),
+    );
+  }.toJS;
+  return completer.future;
+}
+
+Future<List<_StoredRecord>> _readAllRecords(
+  web.IDBDatabase db,
+  String storeName,
+) {
+  final tx = db.transaction(storeName.toJS, 'readonly');
+  final request = tx.objectStore(storeName).openCursor();
+
+  final records = <_StoredRecord>[];
+  final completer = Completer<List<_StoredRecord>>();
+  request.onsuccess = (web.Event event) {
+    final cursor = request.result;
+    if (cursor == null) {
+      completer.complete(records);
+      return;
+    }
+    final valueCursor = cursor as web.IDBCursorWithValue;
+    records.add(_StoredRecord(key: valueCursor.key, value: valueCursor.value));
+    valueCursor.continue_();
+  }.toJS;
+  request.onerror = (web.Event event) {
+    completer.completeError(
+      StateError('IndexedDB cursor failed: ${request.error?.message}'),
+    );
+  }.toJS;
+  return completer.future;
+}
+
+Future<void> _writeAllRecords(
+  web.IDBDatabase db,
+  _StoreSchema store,
+  List<_StoredRecord> records,
+) {
+  if (records.isEmpty) return Future<void>.value();
+
+  final tx = db.transaction(store.name.toJS, 'readwrite');
+  final objectStore = tx.objectStore(store.name);
+  for (final record in records) {
+    // Every put is issued synchronously. Awaiting between them lets the
+    // transaction auto-commit, and the next put then throws.
+    if (store.hasInlineKeys) {
+      objectStore.put(record.value);
+    } else {
+      objectStore.put(record.value, record.key);
+    }
+  }
+  return _transactionDone(tx, store.name);
+}
+
+Future<int> _sumStoreBytes(web.IDBDatabase db, String storeName) {
+  final tx = db.transaction(storeName.toJS, 'readonly');
+  final request = tx.objectStore(storeName).openCursor();
+
+  var total = 0;
+  final completer = Completer<int>();
+  request.onsuccess = (web.Event event) {
+    final cursor = request.result;
+    if (cursor == null) {
+      completer.complete(total);
+      return;
+    }
+    final valueCursor = cursor as web.IDBCursorWithValue;
+    total += _valueByteLength(valueCursor.value);
+    valueCursor.continue_();
+  }.toJS;
+  request.onerror = (web.Event event) {
+    completer.completeError(
+      StateError('IndexedDB cursor failed: ${request.error?.message}'),
+    );
+  }.toJS;
+  return completer.future;
+}
+
+Future<void> _transactionDone(web.IDBTransaction tx, String storeName) {
+  final completer = Completer<void>();
+  tx.oncomplete = (web.Event event) {
+    completer.complete();
+  }.toJS;
+  tx.onerror = (web.Event event) {
+    completer.completeError(
+      StateError('IndexedDB transaction on "$storeName" failed'),
+    );
+  }.toJS;
+  tx.onabort = (web.Event event) {
+    if (completer.isCompleted) return;
+    completer.completeError(
+      StateError('IndexedDB transaction on "$storeName" aborted'),
+    );
+  }.toJS;
+  return completer.future;
+}
+
+int _valueByteLength(JSAny? value) {
+  if (value == null) return 0;
+  if (value.isA<JSArrayBuffer>()) {
+    return (value as JSArrayBuffer).toDart.lengthInBytes;
+  }
+  if (_isArrayBufferView(value)) return (value as _ArrayBufferView).byteLength;
+  if (value.isA<JSString>()) return (value as JSString).toDart.length * 2;
+  return 0;
+}
+
+List<String> _storeNames(web.IDBDatabase db) =>
+    _stringList(db.objectStoreNames);
+
+List<String> _stringList(web.DOMStringList list) => [
+  for (var i = 0; i < list.length; i++) list.item(i)!,
+];
+
+@JS('ArrayBuffer.isView')
+external bool _isArrayBufferView(JSAny value);
+
+/// Any typed-array view over an ArrayBuffer, for its byte length alone.
+@JS()
+extension type _ArrayBufferView._(JSObject _) implements JSObject {
+  external int get byteLength;
 }
