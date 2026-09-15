@@ -107,26 +107,6 @@ CONTENT RULES (never change)
 
 <!-- Add new versions below, newest first. -->
 
-## 2.0.0
-
-- **Breaking:** the vocabulary is the object store's — a partition is a `bucket` (`PartitionConfig`→`BucketConfig`, `partitions:`/`defaultPartition:`→`buckets:`/`defaultBucket:`, `partition:`→`bucket:`, and the `copyAcrossPartitions`/`moveAcrossPartitions`/`copyPrefixAcrossPartitions`/`wipePartition`/`movePartition`/`partitionNames`/`validatePartitionName` family → their `Bucket` spellings), an engine file is a `DatabaseFile`, and one stored thing is an object (`fileSize`→`objectSize`)
-- **Breaking:** `FileEncryptor.decryptChunk` now takes a required
-  `isFinalChunk` named argument → add `{required bool isFinalChunk}` to your
-  implementation's signature; encryptors whose chunk authentication covers
-  finality (the STREAM construction, as in age and Tink's Streaming AEAD)
-  need it to verify a chunk at all, and can ignore it otherwise
-- Identifiers are unchanged — every directory name, IndexedDB database and store name, metadata key and sidecar filename is byte-for-byte what it was, pinned by `test/frozen_strings_test.dart`
-- `DatabaseFile*` (`EngineFile*`→`DatabaseFile*`, `engineFile`/`isEngineFile`/`copyEngineFile`→`databaseFile`/`isDatabaseFile`/`copyDatabaseFile`) is a second kind of key beside objects — one an engine holds open and rewrites in place (a database, a model)
-- Added `Cellar.databaseFile(key)` — a filesystem path on native, an IndexedDB database on web; `DatabaseFileHost` is the capability a backend implements beside the 13-method contract, decorators forward it, and `copyPrefixAcrossBuckets` copies a whole prefix, database files included
-- Added IndexedDB schema changes running as rungs on the stored version, with orphaned database files swept at open
-- `EncryptedBackend` passes `isFinalChunk` from the geometry it already
-  resolves — the header's chunk count for a finalized file, the
-  sidecar/ciphertext-length reconstruction for a streamed one — so a
-  truncated file now fails to decrypt instead of reading as a short file
-- Fixed zero-byte encrypted files failing to read — encryptors that frame an empty
-  file as one empty final chunk (MAC only) no longer trip the geometry
-  check, which now rejects only a final unit shorter than a bare MAC
-
 ## 1.0.0
 
 First stable release — cross-platform file and data storage for Dart & Flutter.
