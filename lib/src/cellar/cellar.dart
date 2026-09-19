@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/default_backend/default_backend.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
 import 'package:cellar/src/core/database_file.dart';
@@ -206,6 +208,10 @@ class Cellar {
   /// Lifecycle runner. Null if no bucket has rules, or before open.
   LifecycleRunner? _lifecycleRunner;
 
+  /// Broadcast sink for [changes]. Closed by [close].
+  final StreamController<CellarChange> _changes =
+      StreamController<CellarChange>.broadcast();
+
   bool _opened = false;
   bool _closed = false;
 
@@ -249,7 +255,10 @@ class Cellar {
   Future<void> _openOnce() async {
     final rawBackends = <String, StorageBackend>{};
     final scopes = <String, StorageScope>{};
-    final runner = LifecycleRunner(onEvictionError: onEvictionError);
+    final runner = LifecycleRunner(
+      onEvictionError: onEvictionError,
+      onEvicted: (bucket, key) => _announce(KeyChanged(bucket, key)),
+    );
 
     for (final entry in _buckets.entries) {
       final bucketName = entry.key;
@@ -308,6 +317,7 @@ class Cellar {
     _scopes = null;
     _rawBackends = null;
     _closed = true;
+    await _changes.close();
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -319,6 +329,22 @@ class Cellar {
 
   /// The default bucket name used when `bucket:` is omitted.
   String get defaultBucket => _defaultBucket;
+
+  // ══════════════════════════════════════════════════════════════════════
+  // CHANGES
+  // ══════════════════════════════════════════════════════════════════════
+
+  /// Every write this cellar makes, as it lands.
+  ///
+  /// Broadcast: each event is delivered after the backend call returned,
+  /// so a listener that re-reads the key sees the new bytes. Keys and
+  /// prefixes are unprefixed (as the caller spelled them) and the bucket
+  /// is the resolved one — match with [CellarChange.touches].
+  ///
+  /// A database file's bytes belong to the engine that holds it open, so
+  /// nothing this cellar does to them is announced here. The stream ends
+  /// at [close].
+  Stream<CellarChange> get changes => _changes.stream;
 
   // ══════════════════════════════════════════════════════════════════════
   // WRITE
@@ -336,15 +362,18 @@ class Cellar {
     String? contentType,
     Map<String, String> metadata = const {},
     bool? encrypt,
-  }) => _scopeFor(bucket).write(
-    key,
-    bytes,
-    WriteOptions(
-      contentType: contentType,
-      metadata: metadata,
-      encrypt: encrypt,
-    ),
-  );
+  }) async {
+    await _scopeFor(bucket).write(
+      key,
+      bytes,
+      WriteOptions(
+        contentType: contentType,
+        metadata: metadata,
+        encrypt: encrypt,
+      ),
+    );
+    _announce(KeyChanged(bucket ?? _defaultBucket, key));
+  }
 
   /// Stream bytes into [key]. Constant memory regardless of total size.
   ///
@@ -359,16 +388,19 @@ class Cellar {
     Map<String, String> metadata = const {},
     bool? encrypt,
     void Function(int bytesWritten, int? totalBytes)? onProgress,
-  }) => _scopeFor(bucket).writeStream(
-    key,
-    byteStream,
-    WriteOptions(
-      contentType: contentType,
-      metadata: metadata,
-      encrypt: encrypt,
-      onProgress: onProgress,
-    ),
-  );
+  }) async {
+    await _scopeFor(bucket).writeStream(
+      key,
+      byteStream,
+      WriteOptions(
+        contentType: contentType,
+        metadata: metadata,
+        encrypt: encrypt,
+        onProgress: onProgress,
+      ),
+    );
+    _announce(KeyChanged(bucket ?? _defaultBucket, key));
+  }
 
   // ══════════════════════════════════════════════════════════════════════
   // READ
@@ -409,22 +441,29 @@ class Cellar {
     String? contentType,
     Map<String, String> metadata = const {},
     String? bucket,
-  }) => _scopeFor(
-    bucket,
-  ).updateMetadata(key, contentType: contentType, metadata: metadata);
+  }) async {
+    await _scopeFor(
+      bucket,
+    ).updateMetadata(key, contentType: contentType, metadata: metadata);
+    _announce(KeyChanged(bucket ?? _defaultBucket, key));
+  }
 
   // ══════════════════════════════════════════════════════════════════════
   // DELETE
   // ══════════════════════════════════════════════════════════════════════
 
   /// Delete [key]. No-op if absent.
-  Future<void> delete(String key, {String? bucket}) =>
-      _scopeFor(bucket).delete(key);
+  Future<void> delete(String key, {String? bucket}) async {
+    await _scopeFor(bucket).delete(key);
+    _announce(KeyChanged(bucket ?? _defaultBucket, key));
+  }
 
   /// Delete every object whose key starts with [prefix] within the
   /// chosen bucket (honors [keyPrefix]).
-  Future<void> deletePrefix(String prefix, {String? bucket}) =>
-      _scopeFor(bucket).deletePrefix(prefix);
+  Future<void> deletePrefix(String prefix, {String? bucket}) async {
+    await _scopeFor(bucket).deletePrefix(prefix);
+    _announce(PrefixChanged(bucket ?? _defaultBucket, prefix));
+  }
 
   // ══════════════════════════════════════════════════════════════════════
   // LIST
@@ -444,18 +483,41 @@ class Cellar {
   // ══════════════════════════════════════════════════════════════════════
 
   /// Copy within a single bucket (honors keyPrefix).
-  Future<void> copy(String fromKey, String toKey, {String? bucket}) =>
-      _scopeFor(bucket).copy(fromKey, toKey);
+  Future<void> copy(String fromKey, String toKey, {String? bucket}) async {
+    await _scopeFor(bucket).copy(fromKey, toKey);
+    _announce(KeyChanged(bucket ?? _defaultBucket, toKey));
+  }
 
   /// Move (copy + delete source) within a single bucket.
-  Future<void> move(String fromKey, String toKey, {String? bucket}) =>
-      _scopeFor(bucket).move(fromKey, toKey);
+  Future<void> move(String fromKey, String toKey, {String? bucket}) async {
+    await _scopeFor(bucket).move(fromKey, toKey);
+    final resolved = bucket ?? _defaultBucket;
+    _announce(KeyChanged(resolved, fromKey));
+    _announce(KeyChanged(resolved, toKey));
+  }
 
   /// Copy from one bucket to another (both honor keyPrefix).
   ///
   /// A database file copies as a database file — a whole-database copy on
   /// web, a file copy on native — never as a stream of its bytes.
   Future<void> copyAcrossBuckets({
+    required String fromBucket,
+    required String fromKey,
+    required String toBucket,
+    required String toKey,
+  }) async {
+    await _copyAcrossBuckets(
+      fromBucket: fromBucket,
+      fromKey: fromKey,
+      toBucket: toBucket,
+      toKey: toKey,
+    );
+    _announce(KeyChanged(toBucket, toKey));
+  }
+
+  /// The copy itself, without announcing it. Bulk callers announce one
+  /// prefix change for the whole run instead of one event per key.
+  Future<void> _copyAcrossBuckets({
     required String fromBucket,
     required String fromKey,
     required String toBucket,
@@ -494,13 +556,14 @@ class Cellar {
   }) async {
     final keys = await _scopeFor(fromBucket).listKeys(fromPrefix);
     for (final key in keys) {
-      await copyAcrossBuckets(
+      await _copyAcrossBuckets(
         fromBucket: fromBucket,
         fromKey: key,
         toBucket: toBucket,
         toKey: '$toPrefix${key.substring(fromPrefix.length)}',
       );
     }
+    _announce(PrefixChanged(toBucket, toPrefix));
   }
 
   /// Move from one bucket to another (copy + delete source).
@@ -510,13 +573,15 @@ class Cellar {
     required String toBucket,
     required String toKey,
   }) async {
-    await copyAcrossBuckets(
+    await _copyAcrossBuckets(
       fromBucket: fromBucket,
       fromKey: fromKey,
       toBucket: toBucket,
       toKey: toKey,
     );
     await _scopeFor(fromBucket).delete(fromKey);
+    _announce(KeyChanged(fromBucket, fromKey));
+    _announce(KeyChanged(toBucket, toKey));
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -530,6 +595,7 @@ class Cellar {
   Future<void> wipeBucket(String bucket) async {
     final raw = _requireBucket(bucket);
     await raw.deletePrefix('');
+    _announce(PrefixChanged(bucket, ''));
   }
 
   /// Migrate keys from one bucket to another. Optional [filter]
@@ -547,7 +613,7 @@ class Cellar {
           ? info.key.substring(effectivePrefix.length)
           : info.key;
       if (filter != null && !filter(userKey)) continue;
-      await copyAcrossBuckets(
+      await _copyAcrossBuckets(
         fromBucket: fromBucket,
         fromKey: userKey,
         toBucket: toBucket,
@@ -555,6 +621,8 @@ class Cellar {
       );
       await src.delete(userKey);
     }
+    _announce(PrefixChanged(fromBucket, ''));
+    _announce(PrefixChanged(toBucket, ''));
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -628,6 +696,12 @@ class Cellar {
   // ══════════════════════════════════════════════════════════════════════
   // INTERNALS
   // ══════════════════════════════════════════════════════════════════════
+
+  /// Put a change on [changes] unless the cellar is already closed.
+  void _announce(CellarChange change) {
+    if (_changes.isClosed) return;
+    _changes.add(change);
+  }
 
   StorageScope _scopeFor(String? bucket) {
     _assertOpen();

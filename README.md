@@ -253,6 +253,24 @@ The flip side you own: cellar takes no locks, so two concurrent writes to the *s
 
 </details>
 
+### Watch
+
+`cellar.changes` carries every write this cellar makes, as it lands. A reader that holds a key open re-reads on the event instead of waiting to be told:
+
+```dart
+Stream<Uint8List> avatarOf(String userId) async* {
+  final key = 'avatars/$userId';
+  yield await cellar.read(key);
+  await for (final change in cellar.changes) {
+    if (change.touches(key, bucket: cellar.defaultBucket)) yield await cellar.read(key);
+  }
+}
+```
+
+Two shapes arrive. `KeyChanged` is one key: a write, a metadata update, a delete, the target of a copy, one object a lifecycle pass evicted — eviction names its victims, so nothing re-reads for a pass that deleted nothing. `PrefixChanged` is everything under a prefix: `deletePrefix`, `wipeBucket`, `moveBucket`; its prefix is empty when the whole bucket moved. Both answer `touches(key, bucket:)`, and both speak the key you passed, before `keyPrefix` was applied.
+
+The event is added after the backend call returned, so the bytes are already there when it arrives. Database files are the one gap: cellar never writes their bytes, so it cannot announce them — the engine that holds one open is the only thing that knows.
+
 ### Lifecycle
 
 Self-cleaning buckets. Rules run identically on every backend; a background timer per cellar evaluates them, and `runLifecycleNow()` runs a pass on demand:

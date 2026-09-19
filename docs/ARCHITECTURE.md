@@ -376,6 +376,15 @@ and shared), Blob URL on web — with `decrypt`/`exclusive` axes and
 invalidates a live handle. The full per-backend behavior matrix lives
 on `StorageBackend.materialize`'s doc comment.
 
+**Changes.** `changes` is a broadcast stream the facade adds to after
+each mutating call returns — `KeyChanged` for one key, `PrefixChanged`
+for a prefix delete, wipe or bucket move — carrying the unprefixed key
+and the resolved bucket, so a reader matching with `touches(key,
+bucket:)` re-reads for itself. A lifecycle pass announces each key it
+evicted, on the timer's tick as well as `runLifecycleNow()`, so a pass
+that deletes nothing wakes nobody; database files are outside it, since
+the facade never writes their bytes.
+
 Intentionally NOT in the facade: per-key TTL (design key names so
 eviction can target by prefix), user-visible file storage (device_io's
 job), queries beyond prefix listing, cross-cellar sync.

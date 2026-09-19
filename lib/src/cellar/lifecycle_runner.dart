@@ -10,6 +10,11 @@ import 'package:cellar/src/cellar/lifecycle.dart';
 typedef EvictionErrorCallback =
     void Function(String bucket, String? key, Object error);
 
+/// Callback for a successful eviction. [key] is unprefixed, as the caller
+/// that wrote it spelled it. Fires once per victim, on every pass —
+/// a timer tick and an on-demand run alike.
+typedef EvictionCallback = void Function(String bucket, String key);
+
 /// Background runner that evaluates bucket lifecycle policies and
 /// evicts items.
 ///
@@ -27,6 +32,7 @@ class LifecycleRunner {
   LifecycleRunner({
     DateTime Function() now = DateTime.now,
     this.onEvictionError,
+    this.onEvicted,
   }) : _now = now;
 
   final Map<String, _BucketLifecycle> _buckets = {};
@@ -38,6 +44,10 @@ class LifecycleRunner {
   /// Invoked once per eviction failure. Null = failures are silent
   /// (still retried next tick).
   final EvictionErrorCallback? onEvictionError;
+
+  /// Invoked once per object this runner actually deleted. Null = the
+  /// eviction is silent.
+  final EvictionCallback? onEvicted;
 
   Timer? _timer;
   Duration? _interval;
@@ -108,6 +118,9 @@ class LifecycleRunner {
       if (p.lifecycle.maxBytes == null && p.lifecycle.maxAge == null) return;
     }
 
+    // The scope strips its own keyPrefix on the way out, so every key
+    // below is already the one the writer spelled — what [onEvicted]
+    // hands on and what [StorageScope.delete] re-prefixes.
     final all = await p.scope.list('');
     if (all.isEmpty) return;
 
@@ -126,6 +139,7 @@ class LifecycleRunner {
         if (!info.lastModified.isBefore(cutoff)) continue;
         try {
           await p.scope.delete(info.key);
+          onEvicted?.call(p.name, info.key);
           sorted.remove(info);
         } catch (e) {
           onEvictionError?.call(p.name, info.key, e);
@@ -144,6 +158,7 @@ class LifecycleRunner {
         final victim = sorted[i];
         try {
           await p.scope.delete(victim.key);
+          onEvicted?.call(p.name, victim.key);
           total -= victim.size;
           sorted.removeAt(i);
         } catch (e) {
