@@ -181,6 +181,38 @@ class StorageScope {
     );
   }
 
+  /// Change the metadata at the scoped key: the metadata with the names in
+  /// [remove] taken out and the entries of [set] put in. The content type
+  /// and the bytes are untouched. A key in both [set] and [remove] ends up
+  /// set. Throws `FileNotFoundError` when there is no object, and
+  /// [ArgumentError] when [set] uses a name cellar keeps (see
+  /// [validateMetadata]).
+  ///
+  /// It reads the object's metadata and writes the merged map in one
+  /// [updateMetadata], so a crash leaves the old metadata or the new, never
+  /// a mix. Like every write to one key it is not safe against another
+  /// writer of the same key at the same time: a change made between the
+  /// read and the write is lost.
+  Future<void> patchMetadata(
+    String path, {
+    Map<String, String> set = const {},
+    Iterable<String> remove = const {},
+  }) async {
+    validateKey(path);
+    validateMetadata(set);
+    final info = await head(path);
+    if (info == null) throw FileNotFoundError(path);
+    await updateMetadata(
+      path,
+      contentType: info.contentType,
+      metadata: {
+        for (final entry in info.metadata.entries)
+          if (!remove.contains(entry.key)) entry.key: entry.value,
+        ...set,
+      },
+    );
+  }
+
   // ══════════════════════════════════════════════════════════════════════════
   // DELETE
   // ══════════════════════════════════════════════════════════════════════════

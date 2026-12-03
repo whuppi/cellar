@@ -450,6 +450,25 @@ class Cellar {
     _announce(KeyChanged(bucket ?? _defaultBucket, key));
   }
 
+  /// Change the metadata of [key]: the metadata with the names in [remove]
+  /// taken out and the entries of [set] put in. The content type and the
+  /// bytes are untouched. A key in both [set] and [remove] ends up set.
+  /// Throws `FileNotFoundError` when there is no object, and [ArgumentError]
+  /// when [set] uses a name cellar keeps (see `validateMetadata`).
+  ///
+  /// One step against a crash: the object has the old metadata or the new.
+  /// Like every write to one key it is not safe against another writer of
+  /// the same key at the same time.
+  Future<void> patchMetadata(
+    String key, {
+    Map<String, String> set = const {},
+    Iterable<String> remove = const {},
+    String? bucket,
+  }) async {
+    await _scopeFor(bucket).patchMetadata(key, set: set, remove: remove);
+    _announce(KeyChanged(bucket ?? _defaultBucket, key));
+  }
+
   // ══════════════════════════════════════════════════════════════════════
   // DELETE
   // ══════════════════════════════════════════════════════════════════════
