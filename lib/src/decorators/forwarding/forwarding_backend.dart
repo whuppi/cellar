@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:cellar/src/core/backend_capabilities.dart';
+import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -10,8 +11,9 @@ import 'package:cellar/src/core/write_options.dart';
 /// decorator of your own.
 ///
 /// Subclass it and override only the methods you change, to count, fail,
-/// delay, record or transform; the rest of the 13-method contract is
-/// already forwarded.
+/// delay, record or transform; the rest of the contract is already
+/// forwarded. A member you override calls [checkNotDisposed] first, as the
+/// forwarded ones do.
 ///
 /// ## Capabilities
 ///
@@ -24,13 +26,18 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// ## Disposal
 ///
-/// [dispose] disposes [inner].
-class ForwardingBackend implements StorageBackend {
+/// [dispose] never touches [inner]: the code that built the inner backend
+/// disposes it, as with every decorator in cellar. It marks this wrapper
+/// disposed, and from then on every forwarded member throws [StateError].
+class ForwardingBackend with DisposeGuard implements StorageBackend {
   /// Forward every call to [inner].
   ForwardingBackend(this.inner);
 
   /// The backend every call is forwarded to.
   final StorageBackend inner;
+
+  @override
+  String get disposeLabel => 'ForwardingBackend';
 
   @override
   BackendCapabilities get capabilities => const BackendCapabilities.none();
@@ -40,61 +47,105 @@ class ForwardingBackend implements StorageBackend {
     String key,
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
-  ]) => inner.write(key, bytes, options);
+  ]) async {
+    checkNotDisposed();
+    return inner.write(key, bytes, options);
+  }
 
   @override
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
-  ]) => inner.writeStream(key, byteStream, options);
+  ]) async {
+    checkNotDisposed();
+    return inner.writeStream(key, byteStream, options);
+  }
 
   @override
-  Stream<List<int>> readStream(String key) => inner.readStream(key);
+  Stream<List<int>> readStream(String key) {
+    checkNotDisposed();
+    return inner.readStream(key);
+  }
 
   @override
-  Future<Uint8List> read(String key) => inner.read(key);
+  Future<Uint8List> read(String key) async {
+    checkNotDisposed();
+    return inner.read(key);
+  }
 
   @override
   Future<Uint8List> readRange(
     String key, {
     required int start,
     required int length,
-  }) => inner.readRange(key, start: start, length: length);
+  }) async {
+    checkNotDisposed();
+    return inner.readRange(key, start: start, length: length);
+  }
 
   @override
-  Future<ObjectInfo?> head(String key) => inner.head(key);
+  Future<ObjectInfo?> head(String key) async {
+    checkNotDisposed();
+    return inner.head(key);
+  }
 
   @override
-  Future<bool> exists(String key) => inner.exists(key);
+  Future<bool> exists(String key) async {
+    checkNotDisposed();
+    return inner.exists(key);
+  }
 
   @override
-  Future<void> delete(String key) => inner.delete(key);
+  Future<void> delete(String key) async {
+    checkNotDisposed();
+    return inner.delete(key);
+  }
 
   @override
-  Future<void> deletePrefix(String prefix) => inner.deletePrefix(prefix);
+  Future<void> deletePrefix(String prefix) async {
+    checkNotDisposed();
+    return inner.deletePrefix(prefix);
+  }
 
   @override
-  Future<List<ObjectInfo>> list(String prefix) => inner.list(prefix);
+  Future<List<ObjectInfo>> list(String prefix) async {
+    checkNotDisposed();
+    return inner.list(prefix);
+  }
 
   @override
-  Future<void> copy(String sourceKey, String destKey) =>
-      inner.copy(sourceKey, destKey);
+  Future<void> copy(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    return inner.copy(sourceKey, destKey);
+  }
 
   @override
   Future<void> updateMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
-  }) => inner.updateMetadata(key, contentType: contentType, metadata: metadata);
+  }) async {
+    checkNotDisposed();
+    return inner.updateMetadata(
+      key,
+      contentType: contentType,
+      metadata: metadata,
+    );
+  }
 
   @override
   Future<MaterializedFile> materialize(
     String key, {
     bool decrypt = true,
     bool exclusive = false,
-  }) => inner.materialize(key, decrypt: decrypt, exclusive: exclusive);
+  }) async {
+    checkNotDisposed();
+    return inner.materialize(key, decrypt: decrypt, exclusive: exclusive);
+  }
 
   @override
-  Future<void> dispose() => inner.dispose();
+  Future<void> dispose() async {
+    markDisposed();
+  }
 }

@@ -656,6 +656,13 @@ fixed for the life of the backend and built once, in its constructor.
 | `EncryptedBackend(inner)` | the inner backend's | null |
 | `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise |
 
+`ForwardingBackend` (`lib/src/decorators/forwarding/forwarding_backend.dart`)
+is the public base for a decorator of one's own: it forwards the whole
+contract to `inner`, and it obeys the ownership law like the other
+decorators. Its `dispose()` marks the wrapper disposed and never touches
+`inner`, so every forwarded member then throws `StateError` while `inner`
+keeps working for whoever built it.
+
 Two rules:
 
 1. **A wrapper computes its value from its inner backend's, and never offers

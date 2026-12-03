@@ -308,7 +308,7 @@ await cellar.write('docs/report', bytes, metadata: {'revision': '3'});
 
 ### Custom backends
 
-**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host database files (`databaseFiles`) and offer the chunk layer atomic record steps (`chunkStore`). Each field is the object to call, or null. A backend that offers nothing extra answers `BackendCapabilities.none()`. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: when cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`.
+**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host database files (`databaseFiles`) and offer the chunk layer atomic record steps (`chunkStore`). Each field is the object to call, or null. A backend that offers nothing extra answers `BackendCapabilities.none()`. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: when cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`, and its `dispose()` leaves the inner backend to whoever built it.
 
 Before:
 ```dart

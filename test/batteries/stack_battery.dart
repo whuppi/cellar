@@ -160,7 +160,7 @@ void _forwardingDisposal() {
       final calls = <String, Future<Object?> Function()>{
         'write': () => wrapper.write('k', bytes),
         'writeStream': () => wrapper.writeStream('k', Stream.value(bytes)),
-        'readStream': () => wrapper.readStream('k').toList(),
+        'readStream': () async => wrapper.readStream('k').toList(),
         'read': () => wrapper.read('k'),
         'readRange': () => wrapper.readRange('k', start: 0, length: 1),
         'head': () => wrapper.head('k'),
