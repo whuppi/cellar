@@ -29,8 +29,8 @@ The vocabulary moved to the object-store words the field already uses:
 buckets, keys, prefixes, objects. Every row below is a Dart identifier.
 Nothing on disk moved — a directory name, an IndexedDB database or store
 name, a metadata key and a sidecar filename all read byte-for-byte what
-they read before, and `test/frozen_strings_test.dart` pins every one of
-them.
+they read before, and `test/platform/native/frozen_strings_test.dart` pins
+every one of them. Every row is a name 1.0.0 shipped.
 
 | Was | Is now |
 |---|---|
@@ -39,16 +39,11 @@ them.
 | `Cellar(partitions:, defaultPartition:)` | `Cellar(buckets:, defaultBucket:)` |
 | `partition:` on every facade method | `bucket:` |
 | `copyAcrossPartitions` · `moveAcrossPartitions` | `copyAcrossBuckets` · `moveAcrossBuckets` |
-| `copyPrefixAcrossPartitions` | `copyPrefixAcrossBuckets` |
 | `wipePartition` · `movePartition` | `wipeBucket` · `moveBucket` |
 | `partitionNames` | `bucketNames` |
 | `validatePartitionName` | `validateBucketName` |
 | `initBackendForPartition` | `initBackendForBucket` |
 | `StorageScope.fileSize` · `Cellar.fileSize` | `objectSize` |
-| `EngineFile` · `EngineFilePath` · `EngineFileIndexedDb` | `DatabaseFile` · `DatabaseFilePath` · `DatabaseFileIndexedDb` |
-| `EngineFileHost` · `EngineFileUnsupportedError` | `DatabaseFileHost` · `DatabaseFileUnsupportedError` |
-| `engineFile()` · `isEngineFile` · `copyEngineFile` | `databaseFile()` · `isDatabaseFile` · `copyDatabaseFile` |
-| `src/core/engine_file.dart` · `engine_file_host.dart` | `database_file.dart` · `database_file_host.dart` |
 | `src/cellar/partition_config.dart` | `bucket_config.dart` |
 
 
