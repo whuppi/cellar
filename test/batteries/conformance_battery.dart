@@ -339,6 +339,227 @@ void runStorageBackendConformance(
       });
     });
 
+    // ── listPage — a listing walked a page at a time ────────────────────
+    group('listPage', () {
+      // Keys chosen to trap an ordering assumption. `a`, `a_` and `a___z`
+      // are the keys whose chunk records (`a__manifest`, `a___manifest`)
+      // sort the other way round from the keys themselves; the siblings of
+      // the folders `b`, `dir` and `dir/sub` sort on both sides of the `/`
+      // that opens the folder, and a folder's names do not sort the way full
+      // keys do. A key and a folder of one name cannot share a filesystem,
+      // so no key here is a prefix of another at a `/`.
+      final trapKeys = <String>[
+        'a',
+        'a_',
+        'a-b',
+        'a.txt',
+        'a__gallery',
+        'a___z',
+        'b/x',
+        'b-b',
+        'b.txt',
+        'b_',
+        'dir/k',
+        'dir.k',
+        'dir/sub/k',
+        'dir/sub/deep/k',
+        'dir/sub.k',
+        'dir/sub-a/k',
+        'dir/sub_b',
+        'c/1',
+        'c/2',
+        'c/10',
+        'c/sub/1',
+        'x/y/z/w',
+        'm.json',
+        'n/o',
+        'z',
+      ];
+
+      // `z` spans three chunk records on a chunked store.
+      int sizeOf(String key) => key == 'z' ? 150 * 1024 : 10 + key.length;
+
+      Future<void> fill() async {
+        for (final key in trapKeys) {
+          await backend.write(
+            key,
+            sized(sizeOf(key)),
+            WriteOptions(contentType: 'text/plain', metadata: {'name': key}),
+          );
+        }
+      }
+
+      Future<List<ObjectEntry>> walk(
+        String prefix,
+        int limit, {
+        Future<void> Function(int pageNumber, List<ObjectEntry> seen)?
+        betweenPages,
+      }) async {
+        final entries = <ObjectEntry>[];
+        String? cursor;
+        var pages = 0;
+        do {
+          final page = await backend.listPage(
+            prefix,
+            cursor: cursor,
+            limit: limit,
+          );
+          expect(
+            page.entries.length,
+            lessThanOrEqualTo(limit),
+            reason: 'a page never holds more than its limit',
+          );
+          entries.addAll(page.entries);
+          cursor = page.cursor;
+          pages++;
+          expect(pages, lessThan(10000), reason: 'the walk must end');
+          if (cursor != null && betweenPages != null) {
+            await betweenPages(pages, entries);
+          }
+        } while (cursor != null);
+        return entries;
+      }
+
+      test('the fixture holds 25 keys in three folder depths', () {
+        expect(trapKeys.toSet(), hasLength(25));
+        expect(trapKeys.map((key) => key.split('/').length).toSet(), {
+          1,
+          2,
+          3,
+          4,
+        });
+      });
+
+      for (final limit in [1, 4, 7, 100]) {
+        test(
+          'a walk with limit $limit returns every key exactly once',
+          () async {
+            await fill();
+            final entries = await walk('', limit);
+            expect(
+              entries.map((entry) => entry.key).toList()..sort(),
+              [...trapKeys]..sort(),
+            );
+          },
+        );
+      }
+
+      test('an entry agrees with head for the same object', () async {
+        await fill();
+        for (final entry in await walk('', 4)) {
+          final info = (await backend.head(entry.key))!;
+          if (info.encrypted) {
+            expect(entry.storedBytes, greaterThanOrEqualTo(info.size));
+          } else {
+            expect(entry.storedBytes, info.size, reason: entry.key);
+          }
+          expect(entry.lastModified, info.lastModified, reason: entry.key);
+          expect(entry.lastModified.isUtc, isTrue, reason: entry.key);
+        }
+      });
+
+      test('a prefix narrows a walk to the keys list returns', () async {
+        await fill();
+        // `a__g` also begins the chunk records of `a`; `a__man` ends inside
+        // the chunk layer's suffix and names no object; `dir/` ends in `/`.
+        for (final prefix in ['', 'a_', 'a__g', 'a__man', 'dir/', 'b']) {
+          final listed = (await backend.list(
+            prefix,
+          )).map((info) => info.key).toList();
+          final walked = (await walk(
+            prefix,
+            4,
+          )).map((entry) => entry.key).toList();
+          expect(walked.toSet(), listed.toSet(), reason: 'prefix "$prefix"');
+          expect(walked, hasLength(listed.length), reason: 'prefix "$prefix"');
+        }
+      });
+
+      test('a limit below one is an ArgumentError', () async {
+        await expectLater(
+          backend.listPage('', limit: 0),
+          throwsA(isA<ArgumentError>()),
+        );
+        await expectLater(
+          backend.listPage('', limit: -3),
+          throwsA(isA<ArgumentError>()),
+        );
+      });
+
+      test('a cursor the backend cannot read is an ArgumentError', () async {
+        await fill();
+        await expectLater(
+          backend.listPage('', cursor: '!not a cursor', limit: 4),
+          throwsA(isA<ArgumentError>()),
+        );
+      });
+
+      test('an empty bucket gives no entries and no cursor', () async {
+        final page = await backend.listPage('', limit: 10);
+        expect(page.entries, isEmpty);
+        expect(page.cursor, isNull);
+        expect(await walk('nothing/here', 3), isEmpty);
+      });
+
+      test('a key deleted between two pages breaks no walk', () async {
+        await fill();
+        final deleted = <String>{};
+        final entries = await walk(
+          '',
+          4,
+          betweenPages: (pageNumber, seen) async {
+            if (pageNumber != 1) return;
+            final seenKeys = seen.map((entry) => entry.key).toSet();
+            final behind = seenKeys.first;
+            final ahead = trapKeys.firstWhere((key) => !seenKeys.contains(key));
+            deleted
+              ..add(behind)
+              ..add(ahead);
+            await backend.delete(behind);
+            await backend.delete(ahead);
+          },
+        );
+        final keys = entries.map((entry) => entry.key).toList();
+        expect(keys.toSet(), hasLength(keys.length), reason: 'no key twice');
+        expect(
+          keys.toSet().containsAll(trapKeys.toSet().difference(deleted)),
+          isTrue,
+          reason: 'every key that lived through the walk is returned',
+        );
+      });
+
+      test(
+        'a database file is returned once where the stack hosts it',
+        () async {
+          final host = backend.capabilities.databaseFiles;
+          if (host == null) return;
+          await fill();
+          const key = 'db/engine.sqlite';
+          final file = await host.databaseFile(key);
+          // On a filesystem the engine's file is a file at the key's path.
+          if (file is DatabaseFilePath) {
+            await backend.write(key, sized(32));
+          }
+          for (final limit in [1, 4, 100]) {
+            final keys = (await walk('', limit)).map((entry) => entry.key);
+            expect(
+              keys.where((candidate) => candidate == key),
+              hasLength(1),
+              reason: 'limit $limit',
+            );
+            expect(
+              keys.toSet(),
+              hasLength(keys.length),
+              reason: 'limit $limit',
+            );
+          }
+          final listed = (await backend.list('')).map((info) => info.key);
+          final walked = (await walk('', 4)).map((entry) => entry.key);
+          expect(walked.toSet(), listed.toSet());
+        },
+      );
+    });
+
     // ── copy ────────────────────────────────────────────────────────────
     group('copy', () {
       test('copies bytes + metadata; the source survives', () async {
@@ -511,6 +732,7 @@ void runStorageBackendConformance(
         expect(() => backend.delete('d'), throwsStateError);
         expect(() => backend.deletePrefix(''), throwsStateError);
         expect(() => backend.list(''), throwsStateError);
+        expect(() => backend.listPage('', limit: 1), throwsStateError);
         expect(() => backend.copy('d', 'e'), throwsStateError);
         expect(() => backend.updateMetadata('d'), throwsStateError);
         expect(() => backend.materialize('d'), throwsStateError);

@@ -41,6 +41,7 @@ library;
 // use — a custom backend must be writable against this entrypoint alone.
 export 'src/core/storage_backend.dart' show StorageBackend;
 export 'src/core/object_info.dart' show ObjectInfo;
+export 'src/core/list_page.dart' show ListPage, ObjectEntry;
 export 'src/core/materialized_file.dart' show MaterializedFile;
 export 'src/core/dispose_guard.dart' show DisposeGuard;
 export 'src/core/durability.dart' show Durability;

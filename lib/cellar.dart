@@ -70,6 +70,7 @@ export 'src/cellar/bucket_config.dart' show BucketConfig, defaultBucketName;
 
 // ── Result + handle types you'll touch in regular use ───────────────
 export 'src/core/object_info.dart' show ObjectInfo;
+export 'src/core/list_page.dart' show ListPage, ObjectEntry;
 export 'src/core/materialized_file.dart' show MaterializedFile;
 export 'src/core/database_file.dart'
     show DatabaseFile, DatabaseFilePath, DatabaseFileIndexedDb;
