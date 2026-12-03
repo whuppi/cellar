@@ -114,9 +114,10 @@ lint-shell:
 #                    - no *_test.dart outside test/runners/ and
 #                      test/platform/ — suites are batteries, runners
 #                      are the entry points
-#                    - every battery imported by the native runner (and
-#                      by the web runner, except test/platform/native/);
-#                      a test/platform/web/ battery is web-runner only
+#                    - every battery imported by the native runner and
+#                      the web runner; a test/platform/web/ battery is
+#                      web-runner only; a test/example/ battery is
+#                      example-runner only
 # ═══════════════════════════════════════════════════════════════════
 
 test-guards:
@@ -172,6 +173,15 @@ test-guards:
 	if [ -n "$$bad" ]; then \
 	  echo "battery/runner completeness violation:"; \
 	  printf "$$bad"; exit 1; fi
+	@bad=""; \
+	for f in $$(find test/example -name "*_battery.dart"); do \
+	  rel=$${f#test/}; \
+	  grep -q "$$rel" test/runners/example_runner_test.dart || bad="$$bad$$f (missing from example runner)\n"; \
+	  grep -q "$$rel" test/runners/web_runner_test.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
+	done; \
+	if [ -n "$$bad" ]; then \
+	  echo "example battery/runner violation:"; \
+	  printf "$$bad"; exit 1; fi
 	@echo "✓ test guards clean"
 
 # ═══════════════════════════════════════════════════════════════════
@@ -193,13 +203,15 @@ test-unit:
 	@mkdir -p $(TEST_RESULTS_DIR)
 	$(DART) test $(TIMEOUT) -p vm --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
 
-# The example is the integration surface for a pure-Dart package: run it
-# as a real program on a real OS (int tier), and prove a shipping binary
-# links against the package (verify tier). CI runs both on Linux, macOS,
+# The example is the integration surface for a pure-Dart package: its
+# output is pinned line by line by the example battery (every claim the
+# pub.dev Example tab makes is proven), and a shipping binary is proven to
+# link against the package (verify tier). CI runs both on Linux, macOS,
 # and Windows runners.
 test-example:
-	@$(DART) example/main.dart
-	@echo "✓ CLI example ran clean"
+	@echo "=== Example showcase (pinned output) ==="
+	@mkdir -p $(TEST_RESULTS_DIR)
+	@$(DART) test $(TIMEOUT) test/runners/example_runner_test.dart --file-reporter json:$(TEST_RESULTS_DIR)/example.json
 
 verify-example:
 	@mkdir -p build

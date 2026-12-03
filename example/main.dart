@@ -1,18 +1,115 @@
-// Pure-Dart cellar demo — runs anywhere `dart run` runs (server, CLI,
-// desktop). Flutter apps: see package:cellar_flutter instead.
+// cellar showcase — every capability, one file.
+//
+// The whole tour lives in this one file because pub.dev renders it on the
+// package's Example tab; splitting it would hide everything else from
+// that page.
+//
+// Sections, each a function returning `label: value` lines:
+//   store      write, read, head, list, copy, deletePrefix
+//   stream     writeStream and readRange
+//   buckets    lifecycle eviction and wipeBucket
+//   scope      keyPrefix tenant scoping
+//   watch      the changes stream
+//   encrypt    bring-your-own cipher, transparent to every call
+//   materialize  a real path for non-Dart code
+//   database   a database file an engine opens in place
+//   backend    a hand-built backend stack
+//   errors     typed errors
+//
+// `test/example/example_battery.dart` runs this exact showcase and pins
+// every line, so each one is proven, not aspirational.
+//
+// Run with: dart run example/main.dart
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
+import 'package:cellar/cellar_lowlevel.dart';
 
-Future<void> main() async {
-  // A throwaway root so the demo cleans up after itself; real tools
-  // use Cellar(name: ...) (OS-convention roots) or a path they own.
-  final root = Directory.systemTemp.createTempSync('cellar_demo_');
+/// Every section of the tour, as `label: value` lines. The example test
+/// asserts on these — keep labels stable.
+Future<List<String>> runShowcase() async {
+  // A throwaway root so the tour cleans up after itself; real tools use
+  // Cellar(name:, roots:) or a directory they own.
+  final root = Directory.systemTemp.createTempSync('cellar_example_');
+  try {
+    return [
+      ...await storeShowcase('${root.path}/store'),
+      ...await streamShowcase('${root.path}/stream'),
+      ...await bucketsShowcase('${root.path}/buckets'),
+      ...await scopeShowcase('${root.path}/scope'),
+      ...await watchShowcase('${root.path}/watch'),
+      ...await encryptShowcase('${root.path}/encrypt'),
+      ...await materializeShowcase('${root.path}/materialize'),
+      ...await databaseShowcase('${root.path}/database'),
+      ...await backendShowcase('${root.path}/backend'),
+      ...await errorShowcase('${root.path}/errors'),
+    ];
+  } finally {
+    root.deleteSync(recursive: true);
+  }
+}
+
+Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
+
+// ── store — bytes with a content type and metadata ─────────────────────
+
+Future<List<String>> storeShowcase(String path) async {
+  final cellar = Cellar.atPath(path, name: 'store');
+  await cellar.open();
+  await cellar.write(
+    'docs/report',
+    _bytes('Quarterly numbers'),
+    contentType: 'text/plain',
+    metadata: {'source': 'export', 'v': '2'},
+  );
+  final info = await cellar.head('docs/report');
+  await cellar.copy('docs/report', 'docs/report_backup');
+  final listed = await cellar.list('docs/');
+  final copied = utf8.decode(await cellar.read('docs/report_backup'));
+  await cellar.deletePrefix('docs/');
+  final lines = [
+    'store.copied: $copied',
+    'store.size: ${info?.size}',
+    'store.contentType: ${info?.contentType}',
+    'store.metadata: ${info?.metadata['source']}/${info?.metadata['v']}',
+    'store.listed: ${(listed.map((o) => o.key).toList()..sort()).join(',')}',
+    'store.afterDeletePrefix: ${(await cellar.list('docs/')).length}',
+  ];
+  await cellar.close();
+  return lines;
+}
+
+// ── stream — constant memory, byte ranges ──────────────────────────────
+
+Future<List<String>> streamShowcase(String path) async {
+  final cellar = Cellar.atPath(path, name: 'stream');
+  await cellar.open();
+  await cellar.writeStream(
+    'big/data',
+    Stream.value(List<int>.generate(64 * 1024, (i) => i % 251)),
+  );
+  final slice = await cellar.readRange('big/data', start: 250, length: 4);
+  var streamed = 0;
+  await for (final chunk in cellar.readStream('big/data')) {
+    streamed += chunk.length;
+  }
+  final lines = [
+    'stream.range: $slice',
+    'stream.bytes: $streamed',
+    'stream.size: ${await cellar.objectSize('big/data')}',
+  ];
+  await cellar.close();
+  return lines;
+}
+
+// ── buckets — rules per kind of data ───────────────────────────────────
+
+Future<List<String>> bucketsShowcase(String path) async {
   final cellar = Cellar.atPath(
-    root.path,
-    name: 'demo',
+    path,
+    name: 'buckets',
     buckets: {
       'main': const BucketConfig(),
       'cache': const BucketConfig(
@@ -22,36 +119,398 @@ Future<void> main() async {
     defaultBucket: 'main',
   );
   await cellar.open();
-
-  // Write / read / head.
-  await cellar.write(
-    'notes/hello',
-    Uint8List.fromList(utf8.encode('Hello from cellar!')),
-    contentType: 'text/plain',
-  );
-  print('read: ${utf8.decode(await cellar.read('notes/hello'))}');
-  print('head: ${await cellar.head('notes/hello')}');
-
-  // Streaming + range.
-  await cellar.writeStream(
-    'big/data',
-    Stream.value(List<int>.filled(64 * 1024, 7)),
-  );
-  final slice = await cellar.readRange('big/data', start: 100, length: 4);
-  print('range: $slice');
-
-  // Buckets + lifecycle.
+  await cellar.write('keep/a', _bytes('kept'));
   await cellar.write('junk/a', Uint8List(2048), bucket: 'cache');
   await cellar.runLifecycleNow();
-  print('evicted: ${!await cellar.exists('junk/a', bucket: 'cache')}');
+  final evicted = !await cellar.exists('junk/a', bucket: 'cache');
+  await cellar.write('junk/b', _bytes('wiped'), bucket: 'cache');
+  await cellar.wipeBucket('cache');
+  final lines = [
+    'buckets.evicted: $evicted',
+    'buckets.wiped: ${!await cellar.exists('junk/b', bucket: 'cache')}',
+    'buckets.mainSurvives: ${await cellar.exists('keep/a')}',
+  ];
+  await cellar.close();
+  return lines;
+}
 
-  // Typed errors.
+// ── scope — one prefix per tenant ──────────────────────────────────────
+
+Future<List<String>> scopeShowcase(String path) async {
+  final ada = Cellar.atPath(path, name: 'scope', keyPrefix: 'user/ada');
+  await ada.open();
+  await ada.write('photos/cat', _bytes('meow'));
+  final scoped = await ada.listKeys('');
+  await ada.close();
+
+  // The same directory without the prefix sees the key where it rests.
+  final whole = Cellar.atPath(path, name: 'scope');
+  await whole.open();
+  final stored = await whole.listKeys('');
+  await whole.close();
+  return [
+    'scope.scoped: ${scoped.join(',')}',
+    'scope.stored: ${stored.join(',')}',
+  ];
+}
+
+// ── watch — every write, as it lands ───────────────────────────────────
+
+Future<List<String>> watchShowcase(String path) async {
+  final cellar = Cellar.atPath(path, name: 'watch');
+  await cellar.open();
+  final events = <CellarChange>[];
+  final subscription = cellar.changes.listen(events.add);
+  await cellar.write('avatars/ada', _bytes('v1'));
+  await cellar.deletePrefix('avatars/');
+  await Future<void>.delayed(Duration.zero);
+  await subscription.cancel();
+  final key = events.whereType<KeyChanged>().first;
+  final prefix = events.whereType<PrefixChanged>().first;
+  final lines = [
+    'watch.events: ${events.length}',
+    'watch.key: ${key.key}',
+    'watch.keyTouches: ${key.touches('avatars/ada', bucket: cellar.defaultBucket)}',
+    'watch.prefix: ${prefix.prefix}',
+  ];
+  await cellar.close();
+  return lines;
+}
+
+// ── encrypt — bring your own cipher ────────────────────────────────────
+
+Future<List<String>> encryptShowcase(String path) async {
+  final encryptor = _XorEncryptor();
+  final cellar = Cellar.atPath(
+    path,
+    name: 'encrypt',
+    encryption: CellarEncryption(
+      encryptor: encryptor,
+      keyResolver: const _FixedKey('diary-key'),
+    ),
+  );
+  await cellar.open();
+  await cellar.write('diary/today', _bytes('Dear diary'));
+  await cellar.write('plain/note', _bytes('Dear diary'), encrypt: false);
+  final back = utf8.decode(await cellar.read('diary/today'));
+  final raw = await cellar.materialize('diary/today', decrypt: false);
+  final stored = File(raw.localPath).lengthSync();
+  await raw.release();
+  final lines = [
+    'encrypt.read: $back',
+    'encrypt.stored: $stored',
+    'encrypt.overhead: ${stored - 'Dear diary'.length}',
+    'encrypt.plainStored: ${(await cellar.head('plain/note'))?.size}',
+  ];
+  await cellar.close();
+  return lines;
+}
+
+// ── materialize — a real path for FFI and plugins ──────────────────────
+
+Future<List<String>> materializeShowcase(String path) async {
+  final cellar = Cellar.atPath(path, name: 'materialize');
+  await cellar.open();
+  await cellar.write('models/tiny.bin', _bytes('weights'));
+  final handle = await cellar.materialize('models/tiny.bin');
+  final lines = [
+    'materialize.exists: ${File(handle.localPath).existsSync()}',
+    'materialize.contents: ${File(handle.localPath).readAsStringSync()}',
+  ];
+  await handle.release();
+  await cellar.close();
+  return lines;
+}
+
+// ── database — a key an engine opens in place ──────────────────────────
+
+Future<List<String>> databaseShowcase(String path) async {
+  final cellar = Cellar.atPath(path, name: 'database');
+  await cellar.open();
+  final file = await cellar.databaseFile('profiles/ada/profile.db');
+  final opened = switch (file) {
+    DatabaseFilePath(:final path) => path,
+    DatabaseFileIndexedDb(:final databaseName) => databaseName,
+  };
+  // An engine owns the bytes; cellar only names the file.
+  File(opened).writeAsBytesSync([1, 2, 3, 4]);
+  final lines = [
+    'database.form: ${file.runtimeType}',
+    'database.exists: ${await cellar.exists('profiles/ada/profile.db')}',
+    'database.size: ${await cellar.objectSize('profiles/ada/profile.db')}',
+  ];
+  await cellar.deletePrefix('profiles/ada/');
+  lines.add('database.deleted: ${!File(opened).existsSync()}');
+  await cellar.close();
+  return lines;
+}
+
+// ── backend — hand-built stacks ────────────────────────────────────────
+
+Future<List<String>> backendShowcase(String path) async {
+  final cellar = Cellar.withBackends(
+    {'main': ChunkedBackend(backing: FileSystemBackend(path), chunkSize: 1024)},
+    defaultBucket: 'main',
+    keyPrefix: 'user/alice',
+  );
+  await cellar.open();
+  await cellar.write('blob', Uint8List(3000));
+  final lines = [
+    'backend.size: ${await cellar.objectSize('blob')}',
+    'backend.keys: ${(await cellar.listKeys('')).join(',')}',
+  ];
+  await cellar.close();
+  return lines;
+}
+
+// ── errors — typed, sealed ─────────────────────────────────────────────
+
+Future<List<String>> errorShowcase(String path) async {
+  final cellar = Cellar.atPath(path, name: 'errors');
+  await cellar.open();
+  var caught = 'none';
   try {
     await cellar.read('missing');
   } on FileNotFoundError catch (e) {
-    print('typed error: $e');
+    caught = e.runtimeType.toString();
+  }
+  var rejected = 'none';
+  try {
+    validateKey('../escape');
+  } on InvalidKeyError catch (e) {
+    rejected = e.runtimeType.toString();
+  }
+  await cellar.close();
+  return ['errors.missing: $caught', 'errors.badKey: $rejected'];
+}
+
+Future<void> main() async {
+  for (final line in await runShowcase()) {
+    print(line);
+  }
+}
+
+// ── A toy cipher, only to show the two seams ───────────────────────────
+//
+// XOR with the key and a checksum per chunk. NOT secure: use libsodium,
+// Web Crypto or a vetted cipher in real code.
+
+class _FixedKey implements EncryptionKeyResolver {
+  const _FixedKey(this.key);
+  final Object key;
+
+  @override
+  Future<Object?> resolveKey(String storageKey) async => key;
+
+  @override
+  void clearCache() {}
+}
+
+class _XorEncryptor implements FileEncryptor {
+  static const _magic = [0x58, 0x4F, 0x52, 0x21]; // "XOR!"
+
+  @override
+  int get headerSize => 32;
+
+  @override
+  int get chunkMacSize => 4;
+
+  Uint8List _xor(List<int> bytes, Object key) {
+    final k = utf8.encode(key.toString());
+    return Uint8List.fromList([
+      for (var i = 0; i < bytes.length; i++) bytes[i] ^ k[i % k.length],
+    ]);
   }
 
-  await cellar.close();
-  root.deleteSync(recursive: true);
+  Uint8List _mac(int chunkIndex, List<int> bytes) {
+    var sum = chunkIndex;
+    for (final b in bytes) {
+      sum = (sum + b) & 0xFFFFFFFF;
+    }
+    return Uint8List(4)..buffer.asByteData().setUint32(0, sum);
+  }
+
+  Uint8List _header(int originalSize, int chunkSize) {
+    final header = Uint8List(headerSize)..setRange(0, 4, _magic);
+    final view = header.buffer.asByteData();
+    view.setUint32(4, originalSize, Endian.little);
+    view.setUint32(12, chunkSize, Endian.little);
+    return header;
+  }
+
+  @override
+  Future<Uint8List> encryptBytes(
+    Uint8List plaintext,
+    Object key, {
+    int chunkSize = FileEncryptor.defaultChunkSize,
+  }) async {
+    final out = BytesBuilder()..add(_header(plaintext.length, chunkSize));
+    var index = 0;
+    for (var at = 0; at < plaintext.length || index == 0; at += chunkSize) {
+      final end = at + chunkSize < plaintext.length
+          ? at + chunkSize
+          : plaintext.length;
+      final sealed = _xor(plaintext.sublist(at, end), key);
+      out
+        ..add(sealed)
+        ..add(_mac(index++, sealed));
+    }
+    return out.takeBytes();
+  }
+
+  @override
+  Stream<List<int>> encryptStream(
+    Stream<List<int>> plaintext,
+    Object key, {
+    int chunkSize = FileEncryptor.defaultChunkSize,
+  }) async* {
+    // The size is unknown until the stream ends: the header says 0 and the
+    // cellar keeps the real size beside the object.
+    yield _header(0, chunkSize);
+    final pending = BytesBuilder();
+    var index = 0;
+    List<int> seal(List<int> chunk) {
+      final sealed = _xor(chunk, key);
+      return [...sealed, ..._mac(index++, sealed)];
+    }
+
+    await for (final piece in plaintext) {
+      pending.add(piece);
+      while (pending.length >= chunkSize) {
+        final all = pending.takeBytes();
+        yield seal(all.sublist(0, chunkSize));
+        pending.add(all.sublist(chunkSize));
+      }
+    }
+    if (pending.isNotEmpty || index == 0) yield seal(pending.takeBytes());
+  }
+
+  @override
+  ({
+    int chunkSize,
+    int originalSize,
+    Uint8List nonce,
+    int headerSize,
+    int chunkCount,
+  })
+  parseHeader(Uint8List headerBytes) {
+    if (!isEncrypted(headerBytes) || headerBytes.length < headerSize) {
+      throw InvalidHeaderError('(unknown)', cause: 'not an XOR! header');
+    }
+    final view = ByteData.sublistView(headerBytes);
+    final originalSize = view.getUint32(4, Endian.little);
+    final chunkSize = view.getUint32(12, Endian.little);
+    return (
+      chunkSize: chunkSize,
+      originalSize: originalSize,
+      nonce: Uint8List(16),
+      headerSize: headerSize,
+      chunkCount: (originalSize + chunkSize - 1) ~/ chunkSize,
+    );
+  }
+
+  @override
+  Future<Uint8List> decryptChunk(
+    Uint8List chunkWithMac,
+    Object key,
+    Uint8List nonce,
+    int chunkIndex, {
+    required bool isFinalChunk,
+  }) async {
+    final body = Uint8List.sublistView(
+      chunkWithMac,
+      0,
+      chunkWithMac.length - chunkMacSize,
+    );
+    final mac = Uint8List.sublistView(
+      chunkWithMac,
+      chunkWithMac.length - chunkMacSize,
+    );
+    final expected = _mac(chunkIndex, body);
+    for (var i = 0; i < chunkMacSize; i++) {
+      if (mac[i] != expected[i]) {
+        throw ChunkVerificationError('(unknown)', chunkIndex);
+      }
+    }
+    return _xor(body, key);
+  }
+
+  @override
+  Future<Uint8List> decryptBytes(Uint8List ciphertext, Object key) async {
+    final header = parseHeader(
+      Uint8List.sublistView(ciphertext, 0, headerSize),
+    );
+    final out = BytesBuilder();
+    var offset = headerSize;
+    for (var i = 0; i < header.chunkCount; i++) {
+      final remaining = header.originalSize - i * header.chunkSize;
+      final length = remaining < header.chunkSize
+          ? remaining
+          : header.chunkSize;
+      out.add(
+        await decryptChunk(
+          Uint8List.sublistView(
+            ciphertext,
+            offset,
+            offset + length + chunkMacSize,
+          ),
+          key,
+          header.nonce,
+          i,
+          isFinalChunk: i == header.chunkCount - 1,
+        ),
+      );
+      offset += length + chunkMacSize;
+    }
+    return out.takeBytes();
+  }
+
+  @override
+  Stream<List<int>> decryptStream(
+    Stream<List<int>> ciphertext,
+    Object key,
+  ) async* {
+    final pending = BytesBuilder();
+    int? frame;
+    var index = 0;
+    await for (final piece in ciphertext) {
+      pending.add(piece);
+      if (frame == null && pending.length >= headerSize) {
+        final all = pending.takeBytes();
+        frame =
+            parseHeader(Uint8List.sublistView(all, 0, headerSize)).chunkSize +
+            chunkMacSize;
+        pending.add(all.sublist(headerSize));
+      }
+      while (frame != null && pending.length >= frame) {
+        final all = pending.takeBytes();
+        yield await decryptChunk(
+          Uint8List.fromList(all.sublist(0, frame)),
+          key,
+          Uint8List(16),
+          index++,
+          isFinalChunk: false,
+        );
+        pending.add(all.sublist(frame));
+      }
+    }
+    if (pending.isNotEmpty) {
+      yield await decryptChunk(
+        pending.takeBytes(),
+        key,
+        Uint8List(16),
+        index,
+        isFinalChunk: true,
+      );
+    }
+  }
+
+  @override
+  bool isEncrypted(Uint8List bytes) {
+    if (bytes.length < 4) return false;
+    for (var i = 0; i < 4; i++) {
+      if (bytes[i] != _magic[i]) return false;
+    }
+    return true;
+  }
 }
