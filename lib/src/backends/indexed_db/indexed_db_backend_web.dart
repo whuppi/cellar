@@ -250,10 +250,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     // names the object, not the chunk record.
     final parts = <JSAny>[];
     for (var i = 0; i < manifest.chunkCount; i++) {
-      final bytes = await namingKey(
-        key,
-        () => backing.read(chunkKeyFor(key, manifest.generation, i)),
-      );
+      final bytes = await readChunk(key, manifest.generation, i);
       parts.add(bytes.toJS);
     }
 

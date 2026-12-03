@@ -166,7 +166,7 @@ class ChunkedBackend
   // (`k__manifest`, `k__g3__c7`) are this layer's own, so a [StorageError]
   // from the backing that names one is rethrown, as the same kind, naming
   // the object. Every public method that takes a key runs its body in
-  // [namingKey] (or [_namingPrefix]), and nothing else converts.
+  // [_naming] (or [_namingPrefix]), and nothing else converts.
 
   /// The key of the object that owns the record [recordKey], or null when
   /// it is not one of this layer's records.
@@ -189,14 +189,14 @@ class ChunkedBackend
         : error;
   }
 
-  /// Runs [body], an operation on the caller's [key]: a [StorageError] that
-  /// names one of the object's records is rethrown naming [key].
+  /// Reads one chunk record of [key] exactly as [read] does: a chunk the
+  /// manifest names and the backing lacks is a [CorruptedFileError], and any
+  /// other failure names [key].
   ///
-  /// For a subclass that reads the object's records itself (as the web
-  /// `materialize` does): its failures must name the object too.
+  /// For a subclass whose [materialize] reads chunk records itself.
   @protected
-  Future<T> namingKey<T>(String key, Future<T> Function() body) =>
-      _naming([key], body);
+  Future<Uint8List> readChunk(String key, int generation, int index) =>
+      _naming([key], () => _readChunk(key, generation, index));
 
   Future<T> _naming<T>(List<String> keys, Future<T> Function() body) async {
     try {

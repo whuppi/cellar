@@ -76,7 +76,7 @@ Each names the test, or says that none exists.
    supplied. An error names the key the CALLER used, never a record of a
    decorator's own: a `StorageError` from the store below that names an
    object's `k__manifest` or `k__g3__c7` is rethrown by `ChunkedBackend`
-   (`namingKey`, and `_namingPrefix` for `list` and `deletePrefix`, which
+   (`_naming`, and `_namingPrefix` for `list` and `deletePrefix`, which
    report the prefix) as the same type with the caller's key, and the
    original failure as its `cause` when the type has none (`rekeyed` in
    `lib/src/core/error_keys.dart`); `EncryptedBackend` passes keys through
