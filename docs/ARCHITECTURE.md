@@ -545,8 +545,10 @@ database files. The rule stops a conflict from being created, so a key that
 already holds an object (or a database file) is never refused: an overwrite
 creates nothing, and a store that an earlier version wrote on web, holding
 both `a` and `a/x`, keeps working for both keys. Only a new key that would
-join the conflict (`a/y` beside them) is refused. On the filesystem such a pair
-cannot exist. Each backend enforces the
+join the conflict (`a/y` beside them) is refused. The waiver is by kind: an
+object at the key waives an object write, a database file at the key waives
+registering that database file, and neither waives the other. On the
+filesystem such a pair cannot exist. Each backend enforces the
 rule where it costs least, and `runStorageBackendConformance` holds every
 backend and stack to it:
 
