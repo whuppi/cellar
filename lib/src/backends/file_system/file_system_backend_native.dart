@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io' show FileSystemException;
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
@@ -55,19 +56,33 @@ class FileSystemBackend
   /// platforms without the concept.
   /// [os] overrides the per-OS behavior seam — tests inject a specific
   /// OS to exercise its paths on any machine.
-  FileSystemBackend(this._baseDir, {bool osBackup = true, FileSystemOs? os})
-    : _osBackup = osBackup,
-      _os = os ?? FileSystemOs.current();
+  /// [tempName] supplies the 16 hex characters that name each write temp;
+  /// tests fix it, the default is random.
+  FileSystemBackend(
+    this._baseDir, {
+    bool osBackup = true,
+    FileSystemOs? os,
+    String Function()? tempName,
+  }) : _osBackup = osBackup,
+       _os = os ?? FileSystemOs.current(),
+       _tempName = tempName ?? _randomTempName;
 
   /// Suffix marking Windows delete-while-open leftovers — see
   /// [WindowsFileSystemOs], the quirk's home.
   static const String tombstoneSuffix = WindowsFileSystemOs.tombstoneSuffix;
 
-  /// Suffix for in-flight streaming-write temp files. The temp is renamed
-  /// over the destination only after the source stream completes, so a
-  /// failed or interrupted write never leaves a readable partial object.
+  /// Suffix for in-flight write temp files. A body is filled into a temp
+  /// and renamed over the destination only when it is whole, so a failed
+  /// or interrupted write never leaves a readable partial object.
   /// Filtered from listings like tombstones; a crash leftover is inert.
   static const String writeTempSuffix = '.cellar_write.';
+
+  static final Random _random = Random.secure();
+
+  static String _randomTempName() => [
+    for (var i = 0; i < 8; i++)
+      _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
 
   @override
   String get disposeLabel => 'FileSystemBackend';
@@ -75,6 +90,7 @@ class FileSystemBackend
   final String _baseDir;
   final bool _osBackup;
   final FileSystemOs _os;
+  final String Function() _tempName;
   bool _osBackupApplied = false;
 
   String _file(String key) => '$_baseDir/$key';
@@ -120,9 +136,25 @@ class FileSystemBackend
     await _os.sweepTombstones(_baseDir);
   }
 
-  String _writeTempPath(String filePath) {
-    final stamp = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
-    return '$filePath$writeTempSuffix$stamp';
+  /// Fills a temp beside [path] and renames it over [path]. A failure while
+  /// filling removes the temp and leaves [path] as it was.
+  Future<void> _replaceBody(
+    String path,
+    Future<void> Function(String tempPath) fill,
+  ) async {
+    final temp = '$path$writeTempSuffix${_tempName()}';
+    try {
+      await fill(temp);
+    } catch (_) {
+      try {
+        await _os.deleteFile(temp);
+      } on FileSystemException {
+        // The failure being reported is the fill's; a temp that cannot be
+        // removed now is removed by the sweep at the next open.
+      }
+      rethrow;
+    }
+    await _os.renameOver(temp, path);
   }
 
   // ── Write ──
@@ -138,31 +170,29 @@ class FileSystemBackend
     final file = _file(key);
     await _os.createFolder(_parentOf(file));
 
-    // Atomic write: stream into a sibling temp, promote by rename only
-    // after the source completes. A stream that errors (or a crash) must
-    // never leave a readable partial object at the key — a torn cache
-    // fill or interrupted upload would otherwise be served as complete.
-    final temp = _writeTempPath(file);
-    final sink = await _os.openWrite(temp);
-    var bytesWritten = 0;
-    try {
-      await for (final chunk in byteStream) {
-        sink.add(chunk);
-        bytesWritten += chunk.length;
-        options.onProgress?.call(bytesWritten, null);
-      }
-      await sink.close();
-    } catch (e) {
+    // A stream that errors (or a crash) must never leave a readable
+    // partial object at the key — a torn cache fill or interrupted upload
+    // would otherwise be served as complete.
+    await _replaceBody(file, (temp) async {
+      final sink = await _os.openWrite(temp);
+      var bytesWritten = 0;
       try {
+        await for (final chunk in byteStream) {
+          sink.add(chunk);
+          bytesWritten += chunk.length;
+          options.onProgress?.call(bytesWritten, null);
+        }
         await sink.close();
-      } on FileSystemException {
-        // The sink may already be broken; the temp delete below is what
-        // matters.
+      } catch (_) {
+        try {
+          await sink.close();
+        } on FileSystemException {
+          // The sink may already be broken; removing the temp is what
+          // matters.
+        }
+        rethrow;
       }
-      await _os.deleteFile(temp);
-      rethrow;
-    }
-    await _os.renameOver(temp, file);
+    });
     await _writeMeta(key, options.contentType, options.metadata);
   }
 
@@ -176,7 +206,7 @@ class FileSystemBackend
     await _ensureBackupAttribute();
     final file = _file(key);
     await _os.createFolder(_parentOf(file));
-    await _os.writeFile(file, bytes);
+    await _replaceBody(file, (temp) => _os.writeFile(temp, bytes));
     await _writeMeta(key, options.contentType, options.metadata);
   }
 
@@ -340,7 +370,8 @@ class FileSystemBackend
     checkNotDisposed();
     final dest = _file(destKey);
     await _os.createFolder(_parentOf(dest));
-    await _os.copyFile(_file(sourceKey), dest);
+    final source = _file(sourceKey);
+    await _replaceBody(dest, (temp) => _os.copyFile(source, temp));
     final srcMeta = _metaFile(sourceKey);
     if (await _os.fileExists(srcMeta)) {
       await _os.copyFile(srcMeta, _metaFile(destKey));
@@ -546,7 +577,7 @@ class FileSystemBackend
             'answers a filesystem path',
       );
     }
-    await _os.copyFile(source, target.path);
+    await _replaceBody(target.path, (temp) => _os.copyFile(source, temp));
   }
 
   // ── Lifecycle ──

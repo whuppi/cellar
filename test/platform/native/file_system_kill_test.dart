@@ -2,12 +2,14 @@
 /// old object or the new one, whole, and never a write temp in a listing.
 library;
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';
+import '../../harness/volatile_file_system.dart';
 
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
@@ -123,6 +125,34 @@ void main() {
         },
       );
     });
+  });
+
+  test('two streamed writes of one key started together both complete, '
+      'and the key holds one body whole', () async {
+    final disk = VolatileFileSystem();
+    var names = 0;
+    final backend = FileSystemBackend(
+      '/store',
+      os: disk,
+      tempName: () => (names++).toRadixString(16).padLeft(16, '0'),
+    );
+    final first = StreamController<List<int>>();
+    final second = StreamController<List<int>>();
+    final writes = Future.wait([
+      backend.writeStream('k', first.stream),
+      backend.writeStream('k', second.stream),
+    ]);
+    first.add(bytes('aaaa'));
+    second.add(bytes('bbbbbbbb'));
+    first.add(bytes('aaaa'));
+    await first.close();
+    await second.close();
+    await writes;
+
+    final read = String.fromCharCodes(await backend.read('k'));
+    expect(read, anyOf('aaaaaaaa', 'bbbbbbbb'));
+    expect([for (final info in await backend.list('')) info.key], ['k']);
+    expect(names, 2);
   });
 
   group('copy', () {
