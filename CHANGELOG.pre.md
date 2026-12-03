@@ -135,6 +135,11 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - Fixed a crash during a filesystem `write`, `writeStream`, `copy` or `updateMetadata` leaving new bytes under the old content type and metadata, or losing the metadata — the sidecar now names the bytes it describes and keeps the previous object's, so `head` and `list` return the old pair or the new pair, never a mix
 - Fixed a filesystem `copy` from an object with no metadata, and a `copyDatabaseFile`, keeping the destination's old content type and metadata — the destination now has the source's, or none
 - Fixed a power cut during a filesystem `delete` or `deletePrefix` leaving an object whose metadata was already gone — bodies are now deleted and flushed before their sidecars
+- Fixed deleting or writing a key on web destroying another object whose key began with that key followed by `__g` (`a__gallery` after `delete('a')`) — the chunk layer now deletes only records that are exactly the key's own, never by prefix
+- Fixed a failed overwrite on web leaving data that was never reclaimed — a failed write now removes what it put, a write replaces an object in one transaction, and the next write of a key removes what a dead tab left
+- Fixed a failed delete on web leaving a key that listed but could not be read — a delete is now one transaction
+- Fixed changing metadata on web moving the object's last-modified time and restarting its age — the time now stays, as on the filesystem
+- Fixed listing a bucket on web reading every stored byte — a listing now reads keys and each object's manifest once
 
 ## 1.0.0-dev.0
 

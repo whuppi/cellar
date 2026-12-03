@@ -83,6 +83,16 @@ Each names the test, or says that none exists.
     that transaction has completed, not when one of its requests has
     succeeded (**The IndexedDB write transaction**). Held by
     `test/platform/web/indexed_db_commit_battery.dart`.
+    The chunk layer changes an object in one step where the bytes are in
+    hand, deletes only records that are exactly an object's own, and leaves
+    no leftover a later write cannot reclaim (**The chunk layer**). Held by
+    `test/batteries/chunk_records_battery.dart`,
+    `test/batteries/chunked_commit_battery.dart`,
+    `test/batteries/chunked_atomic_battery.dart` and the "chunk layer over
+    the browser" group of `test/platform/web/indexed_db_commit_battery.dart`.
+    A metadata change keeps the object's `lastModified` on every backend,
+    held by the "does not move lastModified" case of
+    `conformance_battery.dart`.
    Process kills are tested at every mutation, and power cuts over every
    disk state the fake disk allows after each mutation (limits in
    **Durability mechanics**). A flush that fails fails the write and is
@@ -310,7 +320,7 @@ empty object under the key. `writeFile` does not flush; the caller does.
 | Temp + rename | filesystem writes | A crash mid-write leaves the previous object; readers never see a torn file. |
 | Flush | filesystem writes and deletes | A returned write is stored to the bucket's durability level, and a returned delete stays deleted. See the limits below. |
 | Transaction complete | IndexedDB writes | A returned write, delete, copy or metadata change is stored: the call returns on the transaction's `complete`, and a transaction that aborts fails the call. The transaction's `durability` option is the bucket's level. |
-| Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is written last for crash safety. |
+| Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is named by one step with its chunks (or written last, over a backing without one). See **The chunk layer**. |
 | Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (rename works with handles open) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and the key grammar (no `.`-leading segments) makes collision with real keys impossible. From the caller's view, `delete()` always succeeds immediately on every OS, and live materialize handles keep working (POSIX semantics; Windows-equivalent via the rename). POSIX pays nothing — plain `File.delete()`. |
 | Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
 | Backup exclusion | iOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI) · macOS (`tmutil addexclusion`) | `BucketConfig(osBackup: false)` excludes the bucket root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
@@ -442,6 +452,62 @@ cases make the browser abort a transaction after its last request succeeded
 or throw from `put`, which proves the waiting and the mapping.
 `navigator.storage.estimate()` is not used: its number is advisory. A
 browser may also evict an origin's data whatever the level.
+
+### The chunk layer
+
+`ChunkedBackend` (`lib/src/decorators/chunked/`) stores an object under a key
+`K` as a manifest record `K__manifest` (an empty body; its metadata holds
+`generation`, `chunkCount` and `totalSize`, then the caller's keys) and chunk
+records `K__g<generation>__c<index>`. A write puts the chunks of generation
+n+1, then the manifest naming n+1, then removes generation n.
+
+- **Exact keys, never a prefix.** The key grammar allows underscores, so the
+  prefix `a__g` also begins the records of an object stored as `a__gallery`.
+  Deleting or writing a key `a` that holds no object, by a prefix built from
+  `a`, destroyed `a__gallery`. The layer deletes exact record keys only, and
+  takes a record for `K` when it is exactly `K__g<digits>__c<digits>`
+  (`chunkRecordsOf`). Another object `U` owns `U__manifest` and
+  `U__g<n>__c<m>`, and the tail splits only one way, so none of them equals a
+  record of `K` unless `U` is `K`. `deletePrefix(prefix)` stays a raw prefix
+  delete of the backing: the prefix is the caller's own, as in S3.
+- **Garbage.** A chunk record of `K` is garbage when the manifest does not
+  name it: another generation, an index at or past `chunkCount`, or any chunk
+  when there is no manifest. A write or copy removes the destination's garbage
+  before it puts a chunk, so a shorter rewrite keeps no tail. A write that
+  fails removes the chunks it put, best effort. Garbage that neither removed
+  (a tab that died mid-stream, a failed removal) is removed by the next write
+  of that key; a `delete` of a key with a manifest removes only the
+  manifest and the chunks it names.
+- **The commit with the capability.** A backing may offer three steps beyond
+  the contract (`ChunkStoreBacking`, not exported): key-only listing, a
+  batch of puts and exact deletes applied all or nothing, and a metadata
+  change that keeps the written time. The raw IndexedDB backend offers them
+  (`getAllKeys`, and one `_write` transaction each). A buffered `write`
+  puts every chunk, the manifest and the removal of the previous generation
+  in one transaction. `writeStream` and `copy` put each chunk as it fills (a
+  transaction cannot stay open across a stream) and commit with one
+  transaction: the manifest and the removal of the previous generation.
+  `delete` and `updateMetadata` are one transaction each, and the metadata
+  change takes the generation, chunk count and size it finds in that
+  transaction, so a write that committed meanwhile keeps its pointer.
+  `list` reads keys, then each manifest record once, and no chunk.
+- **The commit without it.** Over any other backing the same work is ordered
+  single-record steps: chunks, manifest, removal of the previous generation;
+  a delete removes the manifest first, then the chunks; a metadata change
+  reads the manifest and calls the backing's `updateMetadata`. A reader still
+  sees the old object or the new one, never a mix. The limits: more garbage
+  after a failure, and a write that commits between a metadata change's read
+  and its write has its pointer overwritten with the old generation, whose
+  chunks are gone, so the object is unreadable.
+
+Held by `chunk_records_battery.dart` (which records are a key's),
+`chunked_commit_battery.dart` (a key never destroys another; every failure
+point of `write`, `writeStream`, `copy` and `delete` over a backing with no
+capability), `chunked_atomic_battery.dart` (the same layer over a backing with
+it) and the "chunk layer over the browser" group of
+`indexed_db_commit_battery.dart` (transactions counted in real Chrome, a
+listing that opens no value cursor, a commit that aborts leaves no record of
+the new object).
 
 ### The IndexedDB record shape
 
