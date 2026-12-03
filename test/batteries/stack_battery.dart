@@ -310,6 +310,34 @@ void _databaseFileClaims() {
     }
   });
 
+  group('The mover', () {
+    test('is offered by a backend that renames and by no layer that '
+        'rewrites records', () {
+      final memory = InMemoryBackend();
+      final atomic = AtomicBackend(InMemoryBackend());
+      final chunked = ChunkedBackend(backing: memory, chunkSize: 64);
+
+      expect(memory.capabilities.move, same(memory));
+      expect(atomic.capabilities.move, isNull);
+      expect(chunked.capabilities.move, isNull);
+      expect(
+        ChunkedBackend(backing: atomic, chunkSize: 64).capabilities.move,
+        isNull,
+      );
+    });
+
+    test('is none for a ForwardingBackend until a subclass passes it on', () {
+      final memory = InMemoryBackend();
+
+      expect(ForwardingBackend(memory).capabilities.move, isNull);
+      expect(CapabilityWrapper(memory).capabilities.move, isNull);
+      expect(
+        CapabilityWrapper(memory, passesOn: true).capabilities.move,
+        same(memory),
+      );
+    });
+  });
+
   group('A chunk store', () {
     test('is offered by the backend that is one and by no layer above', () {
       final atomic = AtomicBackend(InMemoryBackend());

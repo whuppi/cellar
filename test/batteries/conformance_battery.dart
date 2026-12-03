@@ -667,6 +667,162 @@ void runStorageBackendConformance(
       });
     });
 
+    // ── the move capability — the promise of ObjectMover ────────────────
+    group('the move capability', () {
+      /// The mover of this backend, or null when it offers none: a backend
+      /// that offers none is moved by `StorageScope` with a copy and a delete,
+      /// which the group above holds.
+      ObjectMover? mover() => backend.capabilities.move;
+
+      Future<void> run(Future<void> Function(ObjectMover mover) body) async {
+        final offered = mover();
+        if (offered == null) {
+          markTestSkipped('this backend offers no mover');
+          return;
+        }
+        await body(offered);
+      }
+
+      test('moves the bytes, the content type and the metadata', () async {
+        await run((mover) async {
+          final data = sized(150 * 1024);
+          await backend.write(
+            'from',
+            data,
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await mover.move('from', 'to');
+          expect(await backend.read('to'), equals(data));
+          final info = (await backend.head('to'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(info.size, data.length);
+        });
+      });
+
+      test('leaves no object at the source', () async {
+        await run((mover) async {
+          await backend.write('from', bytes('x'));
+          await backend.write('other', bytes('y'));
+          await mover.move('from', 'to');
+          expect(await backend.exists('from'), isFalse);
+          expect(await backend.head('from'), isNull);
+          expect(
+            (await backend.list('')).map((o) => o.key),
+            unorderedEquals(['to', 'other']),
+          );
+          await expectLater(
+            backend.read('from'),
+            throwsA(isA<FileNotFoundError>()),
+          );
+        });
+      });
+
+      test('replaces a destination, and its content type and metadata '
+          'with it', () async {
+        await run((mover) async {
+          await backend.write(
+            'from',
+            bytes('new'),
+            const WriteOptions(contentType: 'new/t', metadata: {'a': '1'}),
+          );
+          await backend.write(
+            'to',
+            bytes('old bytes'),
+            const WriteOptions(contentType: 'old/t', metadata: {'b': '2'}),
+          );
+          await mover.move('from', 'to');
+          expect(await backend.read('to'), equals(bytes('new')));
+          final info = (await backend.head('to'))!;
+          expect(info.contentType, 'new/t');
+          expect(info.metadata, {'a': '1'});
+        });
+      });
+
+      test('gives a destination with metadata the none of a source with '
+          'none', () async {
+        await run((mover) async {
+          await backend.write('from', bytes('new'));
+          await backend.write(
+            'to',
+            bytes('old'),
+            const WriteOptions(contentType: 'old/t', metadata: {'b': '2'}),
+          );
+          await mover.move('from', 'to');
+          expect(await backend.read('to'), equals(bytes('new')));
+          final info = (await backend.head('to'))!;
+          expect(info.contentType, isNull);
+          expect(info.metadata, isEmpty);
+        });
+      });
+
+      test('a missing source throws FileNotFoundError naming it, and the '
+          'destination stays as it was', () async {
+        await run((mover) async {
+          await backend.write(
+            'to',
+            bytes('before'),
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await expectLater(
+            mover.move('nope', 'to'),
+            throwsA(
+              isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope'),
+            ),
+          );
+          expect(await backend.read('to'), equals(bytes('before')));
+          final info = (await backend.head('to'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.exists('nope'), isFalse);
+        });
+      });
+
+      test('a destination below an object is a KeyConflictError, and the '
+          'source stays whole', () async {
+        await run((mover) async {
+          await backend.write(
+            'from',
+            bytes('payload'),
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await backend.write('a', bytes('x'));
+          await expectLater(
+            mover.move('from', 'a/y'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          expect(await backend.read('from'), equals(bytes('payload')));
+          final info = (await backend.head('from'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.exists('a/y'), isFalse);
+          expect(await backend.read('a'), equals(bytes('x')));
+        });
+      });
+
+      test('a destination that is the folder of an object is a '
+          'KeyConflictError, and the source stays whole', () async {
+        await run((mover) async {
+          await backend.write(
+            'from',
+            bytes('payload'),
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await backend.write('a/x', bytes('x'));
+          await expectLater(
+            mover.move('from', 'a'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          expect(await backend.read('from'), equals(bytes('payload')));
+          final info = (await backend.head('from'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.read('a/x'), equals(bytes('x')));
+          expect(await backend.exists('a'), isFalse);
+        });
+      });
+    });
+
     // ── readRange ───────────────────────────────────────────────────────
     group('readRange', () {
       final full = sized(300 * 1024); // spans several chunks on chunked stores

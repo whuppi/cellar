@@ -109,6 +109,9 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
          databaseFiles: backing.capabilities.databaseFiles,
          // A chunk layer is not a chunk store.
          chunkStore: null,
+         // Every chunk record's name carries the object's key, so a move
+         // rewrites every record, whatever lies below.
+         move: null,
        );
 
   /// Default chunk size — 64 KiB.

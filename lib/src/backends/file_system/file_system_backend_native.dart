@@ -111,6 +111,7 @@ class FileSystemBackend
   late final BackendCapabilities capabilities = BackendCapabilities(
     databaseFiles: this,
     chunkStore: null,
+    move: null,
   );
 
   /// What a power cut may take back from this backend's writes.

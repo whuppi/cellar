@@ -9,7 +9,7 @@ import 'package:cellar/src/core/list_page.dart';
 /// Implements the full StorageBackend contract. `materialize` throws —
 /// in-memory has no filesystem, so use a real FileSystemBackend in tests
 /// that exercise materialize.
-class InMemoryBackend with DisposeGuard implements StorageBackend {
+class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   final Map<String, Uint8List> _data = {};
   final Map<String, Map<String, String>> _metadata = {};
   final Map<String, String?> _contentType = {};
@@ -19,7 +19,11 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
   String get disposeLabel => 'InMemoryBackend';
 
   @override
-  BackendCapabilities get capabilities => const BackendCapabilities.none();
+  late final BackendCapabilities capabilities = BackendCapabilities(
+    databaseFiles: null,
+    chunkStore: null,
+    move: this,
+  );
 
   /// Test hook: total bytes currently stored.
   int get totalBytes => _data.values.fold(0, (a, b) => a + b.length);
@@ -192,6 +196,19 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
       ],
       cursor: keys.length > page.length ? 'm${page.last}' : null,
     );
+  }
+
+  /// Renames the object: its bytes, content type, metadata and
+  /// last-modified time go to [destKey].
+  @override
+  Future<void> move(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    if (!_data.containsKey(sourceKey)) throw FileNotFoundError(sourceKey);
+    requireFreeKey(destKey);
+    _data[destKey] = _data.remove(sourceKey)!;
+    _contentType[destKey] = _contentType.remove(sourceKey);
+    _metadata[destKey] = _metadata.remove(sourceKey) ?? {};
+    _lastModified[destKey] = _lastModified.remove(sourceKey)!;
   }
 
   @override

@@ -77,6 +77,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
          databaseFiles: inner.capabilities.databaseFiles,
          // An encryption layer is not a chunk store.
          chunkStore: null,
+         move: null,
        );
 
   @override

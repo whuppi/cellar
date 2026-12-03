@@ -73,6 +73,9 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   late final BackendCapabilities capabilities = BackendCapabilities(
     databaseFiles: this,
     chunkStore: null,
+    // Every chunk record's name carries the object's key, so a move rewrites
+    // every record: it is a copy.
+    move: null,
   );
 
   @override
@@ -409,6 +412,8 @@ class _RawIndexedDbBackend
   late final BackendCapabilities capabilities = BackendCapabilities(
     databaseFiles: null,
     chunkStore: this,
+    // IndexedDB has no rename.
+    move: null,
   );
 
   @override

@@ -1,5 +1,6 @@
 import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/object_mover.dart';
 
 /// What a backend can do beyond the `StorageBackend` contract, as a value.
 ///
@@ -18,6 +19,7 @@ final class BackendCapabilities {
   const BackendCapabilities({
     required this.databaseFiles,
     required this.chunkStore,
+    required this.move,
   });
 
   /// A backend that offers nothing beyond the contract.
@@ -25,7 +27,10 @@ final class BackendCapabilities {
   /// A wrapper that does not understand its inner backend's capabilities
   /// uses this: it then never offers what it cannot deliver, and keeps
   /// compiling when cellar adds a capability.
-  const BackendCapabilities.none() : databaseFiles = null, chunkStore = null;
+  const BackendCapabilities.none()
+    : databaseFiles = null,
+      chunkStore = null,
+      move = null;
 
   /// The host of database files, or null when this backend cannot hold a
   /// file an engine opens in place.
@@ -34,4 +39,8 @@ final class BackendCapabilities {
   /// The atomic record steps the chunk layer uses over this backend, or null
   /// when the layer must do the same work in ordered single-record steps.
   final ChunkStoreBacking? chunkStore;
+
+  /// The mover that renames an object to another key without copying it, or
+  /// null when a move must copy the object and delete the source.
+  final ObjectMover? move;
 }

@@ -297,7 +297,11 @@ class StorageScope {
     return _forCaller(() => _backend.copy(key(sourcePath), key(destPath)));
   }
 
-  /// Copy then delete the source. Not atomic across the two steps.
+  /// Move within this scope, metadata included.
+  ///
+  /// A backend that offers `capabilities.move` renames the object, which
+  /// costs no copy of its bytes. Any other backend copies, then deletes the
+  /// source, and a crash between the two steps leaves both.
   ///
   /// A move onto the same key does nothing to the object: it stays as it
   /// is, and a missing object still throws `FileNotFoundError`.
@@ -312,7 +316,13 @@ class StorageScope {
       return;
     }
     validateKeyForWrite(destPath);
-    await _forCaller(() => _backend.copy(source, key(destPath)));
+    final dest = key(destPath);
+    final mover = _backend.capabilities.move;
+    if (mover != null) {
+      await _forCaller(() => mover.move(source, dest));
+      return;
+    }
+    await _forCaller(() => _backend.copy(source, dest));
     await _forCaller(() => _backend.delete(source));
   }
 

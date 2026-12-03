@@ -53,6 +53,7 @@ export 'src/core/chunk_store_backing.dart' show ChunkStoreBacking;
 export 'src/core/database_file.dart'
     show DatabaseFile, DatabaseFilePath, DatabaseFileIndexedDb;
 export 'src/core/database_file_host.dart' show DatabaseFileHost;
+export 'src/core/object_mover.dart' show ObjectMover;
 
 // The typed errors every backend throws — part of the low-level contract.
 // A caller assembling backends directly catches these (FileNotFoundError,

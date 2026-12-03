@@ -13,6 +13,7 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
   late final BackendCapabilities capabilities = BackendCapabilities(
     databaseFiles: null,
     chunkStore: this,
+    move: null,
   );
 
   /// The calls to [write], in order, by record key.
