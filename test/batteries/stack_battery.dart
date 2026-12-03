@@ -20,6 +20,7 @@ void runStackBattery() {
   _callerMetadata();
   _reservedNames();
   _databaseFileClaims();
+  _forwardingDisposal();
   group('Decorator stacks', () {
     Uint8List seq(int n) =>
         Uint8List.fromList(List.generate(n, (i) => i % 256));
@@ -120,6 +121,65 @@ void runStackBattery() {
           expect(k, startsWith('user/alice/a'));
         }
       });
+    });
+  });
+}
+
+/// The base class for a decorator of one's own obeys the package's ownership
+/// law: whoever built the inner backend disposes it, the wrapper never does.
+void _forwardingDisposal() {
+  group('ForwardingBackend disposal', () {
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    late InMemoryBackend inner;
+    late ForwardingBackend wrapper;
+
+    setUp(() async {
+      inner = InMemoryBackend();
+      await inner.write('k', bytes);
+      wrapper = ForwardingBackend(inner);
+    });
+
+    test('dispose leaves the inner backend working', () async {
+      await wrapper.dispose();
+
+      expect(await inner.read('k'), bytes);
+      await inner.write('other', bytes);
+      expect(await inner.exists('other'), isTrue);
+    });
+
+    test('dispose twice is safe', () async {
+      await wrapper.dispose();
+      await wrapper.dispose();
+
+      expect(await inner.read('k'), bytes);
+    });
+
+    test('a disposed wrapper throws StateError from every member', () async {
+      await wrapper.dispose();
+
+      final calls = <String, Future<Object?> Function()>{
+        'write': () => wrapper.write('k', bytes),
+        'writeStream': () => wrapper.writeStream('k', Stream.value(bytes)),
+        'readStream': () => wrapper.readStream('k').toList(),
+        'read': () => wrapper.read('k'),
+        'readRange': () => wrapper.readRange('k', start: 0, length: 1),
+        'head': () => wrapper.head('k'),
+        'exists': () => wrapper.exists('k'),
+        'delete': () => wrapper.delete('k'),
+        'deletePrefix': () => wrapper.deletePrefix('k'),
+        'list': () => wrapper.list(''),
+        'copy': () => wrapper.copy('k', 'c'),
+        'updateMetadata': () => wrapper.updateMetadata('k'),
+        'materialize': () => wrapper.materialize('k'),
+      };
+      for (final entry in calls.entries) {
+        await expectLater(
+          entry.value(),
+          throwsA(isA<StateError>()),
+          reason: entry.key,
+        );
+      }
+      expect(await inner.read('k'), bytes, reason: 'the inner is untouched');
     });
   });
 }
