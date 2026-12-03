@@ -672,6 +672,99 @@ void runIndexedDbCommitBattery() {
       });
     });
 
+    // A write that fails with an `InvalidStateError` after another write
+    // failed may follow from that failure (Chrome closes the connections of
+    // the origin after a backing-store error), so the error says what is
+    // known: an earlier write failed. Once a write has committed, that failure
+    // is forgotten.
+    group('an InvalidStateError after an earlier failed write', () {
+      void throwInvalidStateOnTransaction() {
+        final proto = _prototype('IDBDatabase');
+        _patch(
+          proto,
+          'transaction',
+          _throwingFunction(
+            proto.getProperty<JSFunction>('transaction'.toJS),
+            'InvalidStateError',
+            null,
+          ),
+        );
+      }
+
+      Future<void> failOnePut() async {
+        _throwOnPut('DataError');
+        await expectLater(
+          raw.write('first', _bytes(8)),
+          throwsA(isA<WriteError>()),
+        );
+        _restorePatches();
+      }
+
+      test('names the earlier failure as a possible cause', () async {
+        await failOnePut();
+        throwInvalidStateOnTransaction();
+
+        await expectLater(
+          raw.write('second', _bytes(8)),
+          throwsA(
+            isA<WriteError>()
+                .having((e) => e.key, 'key', 'second')
+                .having(
+                  (e) => '${e.cause}',
+                  'cause',
+                  allOf(
+                    contains('earlier write failed'),
+                    contains('DataError'),
+                    contains('may follow'),
+                    contains('InvalidStateError'),
+                    isNot(contains('closed')),
+                  ),
+                ),
+          ),
+        );
+      });
+
+      test(
+        'does not mention the earlier failure once a write committed',
+        () async {
+          await failOnePut();
+          await raw.write('committed', _bytes(8));
+          throwInvalidStateOnTransaction();
+
+          await expectLater(
+            raw.write('second', _bytes(8)),
+            throwsA(
+              isA<WriteError>().having(
+                (e) => '${e.cause}',
+                'cause',
+                allOf(
+                  startsWith('InvalidStateError'),
+                  isNot(contains('DataError')),
+                  isNot(contains('earlier')),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
+      test('an InvalidStateError with no earlier failure is reported as it '
+          'is', () async {
+        throwInvalidStateOnTransaction();
+
+        await expectLater(
+          raw.write('second', _bytes(8)),
+          throwsA(
+            isA<WriteError>().having(
+              (e) => '${e.cause}',
+              'cause',
+              startsWith('InvalidStateError'),
+            ),
+          ),
+        );
+      });
+    });
+
     // A callback of a request that throws must settle the call that waits on
     // it, with a typed error, never leave it pending.
     group('a callback that throws settles its call', () {
