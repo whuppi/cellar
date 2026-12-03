@@ -29,6 +29,15 @@ final class SimulatedCrash implements Exception {
 /// pending work durable; [crashStates] builds every disk state the pending
 /// work allows, since a file system promises neither that unflushed
 /// operations persist together nor in the order they were issued.
+///
+/// A rename between two folders is a link in the destination folder and an
+/// unlink in the source folder. A file system never removes the old name
+/// before the new one exists on disk, so a crash leaves the old name, the new
+/// name, or both, and never neither: a crash state keeps the unlink only
+/// together with its link. Flushing the source folder therefore makes the
+/// link durable too, and flushing the destination folder makes the link
+/// durable and leaves the unlink pending. A rename inside one folder is a
+/// single operation, and every other operation persists on its own.
 class VolatileFileSystem implements FileSystemOs {
   /// An empty disk. [now] stamps modification times; the default is a
   /// counter that advances one millisecond per call.
@@ -176,9 +185,24 @@ class VolatileFileSystem implements FileSystemOs {
         picks[i] = rest % 3;
         rest ~/= 3;
       }
+      bool kept(_Folder f, int opIndex) => (masks[f] ?? 0) >> opIndex & 1 == 1;
+      final keptOps = <_EntryOp>{
+        for (final f in folderChoices)
+          for (var i = 0; i < f.pending.length; i++)
+            if (kept(f, i)) f.pending[i],
+      };
+      // A rename never removes the old name before the new one is on disk:
+      // a state that keeps the unlink and loses its link is not one.
+      final possible = [
+        for (final op in keptOps)
+          if (op is _Unlink && op.link != null)
+            keptOps.contains(op.link) ||
+                !op.linkFolder!.pending.contains(op.link),
+      ].every((ok) => ok);
+      if (!possible) continue;
       states.add(
         _copy(
-          keep: (f, opIndex) => (masks[f] ?? 0) >> opIndex & 1 == 1,
+          keep: kept,
           dataOf: (i) {
             final pending = i.pending;
             if (pending == null) return i.durable ?? Uint8List(0);
@@ -303,6 +327,14 @@ class VolatileFileSystem implements FileSystemOs {
     final node = _lookup(path);
     if (node is! _Folder) throw _missing(path);
     for (final op in node.pending) {
+      // An unlink that completes a rename makes its link durable first.
+      if (op is _Unlink) {
+        final link = op.link;
+        final folder = op.linkFolder;
+        if (link != null && folder != null && folder.pending.remove(link)) {
+          link.apply(folder.durable);
+        }
+      }
       op.apply(node.durable);
     }
     node.pending.clear();
@@ -331,8 +363,11 @@ class VolatileFileSystem implements FileSystemOs {
     if (identical(fromParent, toParent)) {
       fromParent.pending.add(_Rename(_nameOf(fromPath), _nameOf(toPath)));
     } else {
-      toParent.pending.add(_Link(_nameOf(toPath), node));
-      fromParent.pending.add(_Unlink(_nameOf(fromPath)));
+      final link = _Link(_nameOf(toPath), node);
+      toParent.pending.add(link);
+      fromParent.pending.add(
+        _Unlink(_nameOf(fromPath), link: link, linkFolder: toParent),
+      );
     }
   }
 
@@ -683,9 +718,14 @@ final class _Link extends _EntryOp {
 }
 
 final class _Unlink extends _EntryOp {
-  _Unlink(this.name);
+  _Unlink(this.name, {this.link, this.linkFolder});
 
   final String name;
+
+  /// For the unlink half of a rename between folders: the link half, and the
+  /// folder that holds it. Null for a plain unlink.
+  final _Link? link;
+  final _Folder? linkFolder;
 
   @override
   void apply(Map<String, _Node> entries) => entries.remove(name);
