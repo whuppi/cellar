@@ -122,7 +122,8 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - Changed `EncryptedBackend` to pass `isFinalChunk` from the geometry it already resolves — the header's chunk count for a finalized file, the sidecar/ciphertext-length reconstruction for a streamed one — so a truncated file now fails to decrypt instead of reading as a short file
 - Fixed zero-byte encrypted files failing to read — encryptors that frame an empty file as one empty final chunk (MAC only) no longer trip the geometry check, which now rejects only a final unit shorter than a bare MAC
 - Fixed a filesystem `write`, `copy` or `copyDatabaseFile` interrupted by a crash leaving a short or empty object that read as complete — each now fills a temp file and renames it over the key, so the old or the new object is always whole
-- Fixed a replaced object being briefly absent on Windows — the rename now replaces the file in one step — and write temps left by a crash being kept forever, now removed at open once a day old
+- Fixed a replaced object being briefly absent on Windows — the rename now replaces the file in one step
+- Fixed write temps left by a crash being kept forever — they are now removed at open once a day old
 
 ## 1.0.0-dev.0
 
