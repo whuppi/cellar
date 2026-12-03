@@ -1,4 +1,4 @@
-/// Windows quirk: files can't be deleted (or renamed over) while a
+/// Windows quirk: files can't be deleted (or replaced by a rename) while a
 /// handle is open — `ERROR_SHARING_VIOLATION`, where POSIX would
 /// succeed. Deletes rename to a tombstone first (rename-with-open-
 /// handles IS allowed), then reap; leftovers are swept later.
@@ -45,7 +45,17 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
 
   @override
   Future<void> renameOver(String fromPath, String toPath) async {
-    // Windows refuses rename-over-existing; clear the destination first.
+    // The SDK renames with MOVEFILE_REPLACE_EXISTING, so an existing
+    // destination is replaced in one step and the key is never absent.
+    // That fails while another handle holds the destination open without
+    // delete sharing; then the destination is tombstoned (rename is
+    // allowed with open handles) and the source takes its place.
+    try {
+      await File(fromPath).rename(toPath);
+      return;
+    } on FileSystemException {
+      // Fall through to the two-step replace.
+    }
     await deleteFile(toPath);
     await File(fromPath).rename(toPath);
   }
