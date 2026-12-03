@@ -145,7 +145,7 @@ lib/
         file_system_backend_native.dart   ← the dart:io impl, OS-BLIND
         file_system_backend_stub.dart     ← web stub (mirrors the surface)
         os/                               ← the FileSystemOs seam (see **The platform seam**)
-          file_system_os.dart             ← interface + POSIX default + current()
+          file_system_os.dart             ← the port + POSIX default + current()
           ios_file_system_os.dart         ← backup exclusion via CFURL FFI
           macos_file_system_os.dart       ← backup exclusion via tmutil
           windows_file_system_os.dart     ← tombstoned deletes + rename-over
@@ -243,8 +243,11 @@ two runtime worlds: **native** (`dart.library.io`) and **web**
 
 **The FileSystemOs seam** is the one place OS identity exists:
 `FileSystemOs.current()` holds the package's only `Platform.isX`
-branches. The interface names the four quirk points (delete,
-rename-over, tombstone sweep, backup exclusion); `DefaultFileSystemOs`
+branches. The interface is the port for every file operation of
+`FileSystemBackend`, the four OS quirk points (delete, rename-over,
+tombstone sweep, backup exclusion) among them. It speaks paths and small
+value types, never a `dart:io` type, so an implementation needs no real
+file: a test can stand an in-memory disk behind it. `DefaultFileSystemOs`
 is the POSIX behavior; Windows/macOS/iOS subclasses override ONLY their
 quirk. `FileSystemBackend` itself is OS-blind and takes `os:` for
 cross-OS testing. A new OS quirk is a new override, never an inline
@@ -560,7 +563,9 @@ test/
                 parameterized over any backend), core vocabulary, scope,
                 chunked, encrypted, cellar facade, decorator stacks
   harness/      in-memory backend, forwarding backend, fake encryptor,
-                temp dirs
+                temp dirs, and the volatile file system: an in-memory
+                FileSystemOs that keeps durable and pending state apart
+                and builds every disk state a crash may leave
   example/      the example battery: pins every line example/main.dart
                 prints
   platform/
@@ -586,6 +591,9 @@ bullet (the `test-guards` target in the `Makefile` holds each one):
 - Browser imports (`package:web/`, `dart:js_interop`) appear only in
   the web runner and `test/platform/web/`.
 - No `dart:ffi` in `test/`: tests drive the OS seam, not syscalls.
+- `dart:io` in `lib/src/backends/file_system/` only under `os/`; the
+  backend imports `FileSystemException` alone, to catch what the port
+  throws.
 - No empty directory in `lib/` or `test/`.
 - No 64-bit ByteData accessor in `lib/` or `test/` (dart2js has none).
 - No two test files share a name.
