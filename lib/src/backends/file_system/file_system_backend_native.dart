@@ -14,6 +14,7 @@ import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -85,14 +86,14 @@ class FileSystemBackend
 
   /// Suffix marking Windows delete-while-open leftovers — see
   /// [WindowsFileSystemOs], the quirk's home.
-  static const String tombstoneSuffix = WindowsFileSystemOs.tombstoneSuffix;
+  static const String tombstoneSuffix = keys.tombstoneSuffix;
 
   /// Suffix for in-flight write temp files. A body is filled into a temp
   /// and renamed over the destination only when it is whole, so a failed
   /// or interrupted write never leaves a readable partial object.
   /// Filtered from listings like tombstones; a crash leftover is removed
   /// by [sweepTombstones] once it is a day old.
-  static const String writeTempSuffix = '.cellar_write.';
+  static const String writeTempSuffix = keys.writeTempSuffix;
 
   static const Duration _writeTempMaxAge = Duration(days: 1);
 
@@ -122,9 +123,8 @@ class FileSystemBackend
   bool _osBackupApplied = false;
 
   String _file(String key) => '$_baseDir/$key';
-  static const String _sidecarSuffix = '.meta.json';
 
-  String _sidecarOf(String path) => '$path$_sidecarSuffix';
+  String _sidecarOf(String path) => '$path${keys.sidecarSuffix}';
 
   /// The folder that holds [path]: everything before its last separator
   /// (`\` counts on Windows paths).
@@ -664,7 +664,7 @@ class FileSystemBackend
   Future<void> _deleteFiles(List<String> files) async {
     final sidecars = {
       for (final file in files)
-        if (file.endsWith(_sidecarSuffix)) file,
+        if (file.endsWith(keys.sidecarSuffix)) file,
     };
     for (final phase in [
       [
@@ -946,7 +946,7 @@ class FileSystemBackend
   String _keyForm(String path) => path.replaceAll('\\', '/');
 
   bool _isUserFile(String path) {
-    if (path.endsWith(_sidecarSuffix)) return false;
+    if (path.endsWith(keys.sidecarSuffix)) return false;
     if (path.contains(tombstoneSuffix)) return false;
     if (path.contains(writeTempSuffix)) return false;
     return true;

@@ -52,10 +52,10 @@ void runKeyNamespaceBattery(
     setUp(() async {
       backend = create();
       other = create();
-      cellar = Cellar.withBackends(
-        {'main': backend, 'other': other},
-        defaultBucket: 'main',
-      );
+      cellar = Cellar.withBackends({
+        'main': backend,
+        'other': other,
+      }, defaultBucket: 'main');
       await cellar.open();
     });
 
@@ -98,29 +98,32 @@ void runKeyNamespaceBattery(
               );
             });
 
-            test('is refused as the destination of a cross-bucket call', () async {
-              await cellar.write('src', _bytes);
-              await expectLater(
-                cellar.copyAcrossBuckets(
-                  fromBucket: 'main',
-                  fromKey: 'src',
-                  toBucket: 'other',
-                  toKey: key,
-                ),
-                throwsA(refused),
-              );
-              await expectLater(
-                cellar.moveAcrossBuckets(
-                  fromBucket: 'main',
-                  fromKey: 'src',
-                  toBucket: 'other',
-                  toKey: key,
-                ),
-                throwsA(refused),
-              );
-              expect(await cellar.read('src'), _bytes);
-              expect(await other.list(''), isEmpty);
-            });
+            test(
+              'is refused as the destination of a cross-bucket call',
+              () async {
+                await cellar.write('src', _bytes);
+                await expectLater(
+                  cellar.copyAcrossBuckets(
+                    fromBucket: 'main',
+                    fromKey: 'src',
+                    toBucket: 'other',
+                    toKey: key,
+                  ),
+                  throwsA(refused),
+                );
+                await expectLater(
+                  cellar.moveAcrossBuckets(
+                    fromBucket: 'main',
+                    fromKey: 'src',
+                    toBucket: 'other',
+                    toKey: key,
+                  ),
+                  throwsA(refused),
+                );
+                expect(await cellar.read('src'), _bytes);
+                expect(await other.list(''), isEmpty);
+              },
+            );
 
             test('is refused by databaseFile', () async {
               await expectLater(cellar.databaseFile(key), throwsA(refused));
@@ -129,19 +132,22 @@ void runKeyNamespaceBattery(
         }
       }
 
-      test('is refused as the destination of copyPrefixAcrossBuckets', () async {
-        await cellar.write('src/ok', _bytes);
-        await expectLater(
-          cellar.copyPrefixAcrossBuckets(
-            fromBucket: 'main',
-            fromPrefix: 'src/',
-            toBucket: 'other',
-            toPrefix: 'dst/x.meta.json/',
-          ),
-          throwsA(isA<InvalidKeyError>()),
-        );
-        expect(await other.list(''), isEmpty);
-      });
+      test(
+        'is refused as the destination of copyPrefixAcrossBuckets',
+        () async {
+          await cellar.write('src/ok', _bytes);
+          await expectLater(
+            cellar.copyPrefixAcrossBuckets(
+              fromBucket: 'main',
+              fromPrefix: 'src/',
+              toBucket: 'other',
+              toPrefix: 'dst/x.meta.json/',
+            ),
+            throwsA(isA<InvalidKeyError>()),
+          );
+          expect(await other.list(''), isEmpty);
+        },
+      );
 
       test('is refused as the destination of copyToScope and '
           'copyDatabaseFileToScope', () async {
@@ -149,11 +155,11 @@ void runKeyNamespaceBattery(
         final target = StorageScope(other);
         await scope.write('src', _bytes);
         await expectLater(
-          scope.copyToScope('src', target, 'x.meta.json'),
+          () => scope.copyToScope('src', target, 'x.meta.json'),
           throwsA(isA<InvalidKeyError>()),
         );
         await expectLater(
-          scope.copyDatabaseFileToScope('src', target, 'x.meta.json'),
+          () => scope.copyDatabaseFileToScope('src', target, 'x.meta.json'),
           throwsA(isA<InvalidKeyError>()),
         );
         expect(await other.list(''), isEmpty);
@@ -165,7 +171,8 @@ void runKeyNamespaceBattery(
           final target = StorageScope(other);
           await scope.databaseFile('db/a.db');
           await expectLater(
-            scope.copyDatabaseFileToScope('db/a.db', target, 'x.meta.json'),
+            () =>
+                scope.copyDatabaseFileToScope('db/a.db', target, 'x.meta.json'),
             throwsA(isA<InvalidKeyError>()),
           );
         });
@@ -178,11 +185,9 @@ void runKeyNamespaceBattery(
           expect(await cellar.exists(key), isTrue, reason: key);
           expect(await cellar.read(key), _bytes, reason: key);
           expect(await cellar.head(key), isNotNull, reason: key);
-          expect(
-            await cellar.readRange(key, start: 1, length: 1),
-            [2],
-            reason: key,
-          );
+          expect(await cellar.readRange(key, start: 1, length: 1), [
+            2,
+          ], reason: key);
           await cellar.delete(key);
           expect(await cellar.exists(key), isFalse, reason: key);
         }

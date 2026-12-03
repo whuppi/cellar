@@ -6,6 +6,7 @@ import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
@@ -40,10 +41,10 @@ class FileSystemBackend
   final Durability durability;
 
   /// Mirrors the io variant's constant — see it for semantics.
-  static const String tombstoneSuffix = '.cellar_tombstone.';
+  static const String tombstoneSuffix = keys.tombstoneSuffix;
 
   /// Mirrors the io variant's constant — see it for semantics.
-  static const String writeTempSuffix = '.cellar_write.';
+  static const String writeTempSuffix = keys.writeTempSuffix;
 
   @override
   String get disposeLabel => 'FileSystemBackend';

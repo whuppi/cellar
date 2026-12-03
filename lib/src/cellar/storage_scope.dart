@@ -104,7 +104,7 @@ class StorageScope {
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
   ]) {
-    validateKey(path);
+    validateKeyForWrite(path);
     validateMetadata(options.metadata);
     return _backend.write(key(path), bytes, options);
   }
@@ -115,7 +115,7 @@ class StorageScope {
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
   ]) {
-    validateKey(path);
+    validateKeyForWrite(path);
     validateMetadata(options.metadata);
     return _backend.writeStream(key(path), byteStream, options);
   }
@@ -173,7 +173,7 @@ class StorageScope {
     String? contentType,
     Map<String, String> metadata = const {},
   }) {
-    validateKey(path);
+    validateKeyForWrite(path);
     validateMetadata(metadata);
     return _backend.updateMetadata(
       key(path),
@@ -199,7 +199,7 @@ class StorageScope {
     Map<String, String> set = const {},
     Iterable<String> remove = const {},
   }) async {
-    validateKey(path);
+    validateKeyForWrite(path);
     validateMetadata(set);
     final info = await head(path);
     if (info == null) throw FileNotFoundError(path);
@@ -287,7 +287,7 @@ class StorageScope {
   /// Copy within this scope, metadata included.
   Future<void> copy(String sourcePath, String destPath) {
     validateKey(sourcePath);
-    validateKey(destPath);
+    validateKeyForWrite(destPath);
     return _backend.copy(key(sourcePath), key(destPath));
   }
 
@@ -303,6 +303,7 @@ class StorageScope {
       if (!await _backend.exists(source)) throw FileNotFoundError(source);
       return;
     }
+    validateKeyForWrite(destPath);
     await _backend.copy(source, key(destPath));
     await _backend.delete(source);
   }
@@ -315,7 +316,7 @@ class StorageScope {
     String destPath,
   ) {
     validateKey(sourcePath);
-    validateKey(destPath);
+    validateKeyForWrite(destPath);
     return _backend.copy(key(sourcePath), dest.key(destPath));
   }
 
@@ -328,7 +329,7 @@ class StorageScope {
   /// The returned file's `key` is scope-relative again, like every other
   /// result this scope hands back.
   Future<DatabaseFile> databaseFile(String path) async {
-    validateKey(path);
+    validateKeyForWrite(path);
     final file = await _host(path).databaseFile(key(path));
     return _rekey(file, path);
   }
@@ -350,7 +351,7 @@ class StorageScope {
     String destPath,
   ) {
     validateKey(sourcePath);
-    validateKey(destPath);
+    validateKeyForWrite(destPath);
     return _host(sourcePath).copyDatabaseFile(
       key(sourcePath),
       dest._host(destPath),

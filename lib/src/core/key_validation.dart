@@ -67,6 +67,52 @@ void validateKey(String key) {
   }
 }
 
+/// Ends the name of the file that keeps an object's content type and metadata
+/// on the filesystem, beside the object. Frozen: stored names carry it.
+const String sidecarSuffix = '.meta.json';
+
+/// Marks the name of a file a write fills before it is renamed over its
+/// destination. Frozen: stored names carry it.
+const String writeTempSuffix = '.cellar_write.';
+
+/// Marks the name of a file a Windows delete renames the object to. Frozen:
+/// stored names carry it.
+const String tombstoneSuffix = '.cellar_tombstone.';
+
+/// Validate [key] as the key of an object about to be created or replaced.
+///
+/// Everything [validateKey] checks, and one more rule: no segment may end in
+/// [sidecarSuffix] or contain [writeTempSuffix] or [tombstoneSuffix]. The
+/// filesystem keeps its own files under those names, so an object stored
+/// under one would be overwritten by cellar's file, or hidden from listings.
+/// Every platform refuses them, so the same call gives the same result
+/// everywhere. Reading, `head`, `exists`, deleting and listing use
+/// [validateKey]: an object an earlier version stored under such a key stays
+/// reachable.
+///
+/// Throws [InvalidKeyError] naming the shape and the segment.
+void validateKeyForWrite(String key) {
+  validateKey(key);
+  for (final segment in key.split('/')) {
+    final shape = segment.endsWith(sidecarSuffix)
+        ? 'ends in "$sidecarSuffix", the end of the name of the file that '
+              'holds an object\'s content type and metadata on the filesystem'
+        : segment.contains(writeTempSuffix)
+        ? 'contains "$writeTempSuffix", which marks the name of a file '
+              'cellar fills while it writes an object on the filesystem'
+        : segment.contains(tombstoneSuffix)
+        ? 'contains "$tombstoneSuffix", which marks the name of a file '
+              'cellar leaves behind while it deletes an object on Windows'
+        : null;
+    if (shape != null) {
+      throw InvalidKeyError(
+        key,
+        'Segment "$segment" $shape; rename the segment',
+      );
+    }
+  }
+}
+
 /// Validate a prefix used for listing/deleting.
 ///
 /// Same rules as [validateKey] but allows trailing `/` (required for
