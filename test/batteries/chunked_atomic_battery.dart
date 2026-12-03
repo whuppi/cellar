@@ -205,6 +205,127 @@ void runChunkedAtomicBattery() {
 
         expect(await chunked.read('k'), older);
       });
+
+      test(
+        'removes the chunks of other generations in the same step',
+        () async {
+          await chunked.write('k__gallery', seq(200, 1));
+          await chunked.write('k', older);
+          await memory.write('k__g3__c0', seq(chunkSize, 4));
+          await memory.write('k__g0__c9', seq(chunkSize, 5));
+          forget();
+
+          await chunked.delete('k');
+
+          expect(backing.applied, hasLength(1));
+          expect(
+            backing.applied.single.deletes,
+            unorderedEquals({
+              ...recordsOf('k', 0, 6),
+              'k__g3__c0',
+              'k__g0__c9',
+            }),
+          );
+          expect(await recordKeys(), recordsOf('k__gallery', 0, 4));
+        },
+      );
+    });
+
+    group('deletePrefix', () {
+      Future<void> populate() async {
+        await chunked.write('a', older);
+        await chunked.write('a__gallery', seq(200, 1));
+        await chunked.write('a__man', seq(100, 2));
+        await chunked.write('b', seq(100, 3));
+        await memory.write('a__gtmp__g0__c0', seq(chunkSize, 4));
+        await memory.write('a__g7__c0', seq(chunkSize, 5));
+      }
+
+      test(
+        'a__g removes the objects it names in one step, never by prefix',
+        () async {
+          await populate();
+          forget();
+
+          await chunked.deletePrefix('a__g');
+
+          expect(backing.applied, hasLength(1));
+          expect(backing.deletedPrefixes, isEmpty);
+          expect(await chunked.read('a'), older);
+          expect(await chunked.exists('a__gallery'), isFalse);
+          expect(await chunked.read('a__man'), seq(100, 2));
+          expect(await recordKeys(), isNot(contains('a__gtmp__g0__c0')));
+          expect(await recordKeys(), contains('a__g7__c0'));
+        },
+      );
+
+      test('a removes every object and record that begins with it', () async {
+        await populate();
+
+        await chunked.deletePrefix('a');
+
+        expect(await recordKeys(), recordsOf('b', 0, 2));
+        expect(backing.deletedPrefixes, isEmpty);
+      });
+
+      test(
+        'a prefix that is empty or ends in a slash is one raw call',
+        () async {
+          await chunked.write('dir/x', seq(100, 1));
+          await chunked.write('other', seq(100, 3));
+          forget();
+
+          await chunked.deletePrefix('dir/');
+          await chunked.deletePrefix('');
+
+          expect(backing.deletedPrefixes, ['dir/', '']);
+          expect(backing.applied, isEmpty);
+          expect(await recordKeys(), isEmpty);
+        },
+      );
+
+      test('a failed step leaves every object whole', () async {
+        await populate();
+        backing.failNextApply();
+
+        await expectLater(
+          chunked.deletePrefix('a__g'),
+          throwsA(isA<WriteError>()),
+        );
+
+        expect(await chunked.read('a__gallery'), seq(200, 1));
+        expect(await chunked.read('a'), older);
+      });
+
+      test('small objects share one step', () async {
+        for (var i = 0; i < 10; i++) {
+          await chunked.write('p$i', seq(100, i));
+        }
+        forget();
+
+        await chunked.deletePrefix('p');
+
+        expect(backing.applied, hasLength(1));
+        expect(await recordKeys(), isEmpty);
+      });
+
+      test(
+        'objects too large to share a step each get their own, whole',
+        () async {
+          final large = seq(chunkSize * 520, 9);
+          await chunked.write('p1', large);
+          await chunked.write('p2', large);
+          forget();
+
+          await chunked.deletePrefix('p');
+
+          expect(backing.applied, hasLength(2));
+          for (final step in backing.applied) {
+            expect(step.deletes, hasLength(521));
+          }
+          expect(await recordKeys(), isEmpty);
+        },
+      );
     });
 
     group('updateMetadata', () {

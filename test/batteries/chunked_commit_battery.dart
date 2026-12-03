@@ -225,6 +225,129 @@ void runChunkedCommitBattery() {
       },
     );
 
+    group('delete leaves nothing behind', () {
+      test('not the chunks of another generation either', () async {
+        await chunked.write('k__gallery', seq(200, 1));
+        await chunked.write('k', older);
+        await memory.write('k__g3__c0', seq(chunkSize, 4));
+        await memory.write('k__g0__c9', seq(chunkSize, 5));
+
+        await chunked.delete('k');
+
+        expect(await recordKeys(), await recordsNamedBy('k__gallery'));
+        expect(await chunked.read('k__gallery'), seq(200, 1));
+        expect(backing.deletedPrefixes, isEmpty);
+      });
+    });
+
+    group('list', () {
+      test(
+        'a prefix that ends inside the manifest suffix names no object',
+        () async {
+          await chunked.write('a', newer);
+
+          expect(await chunked.list('a__man'), isEmpty);
+        },
+      );
+    });
+
+    group('deletePrefix', () {
+      Future<void> populate() async {
+        await chunked.write('a', older);
+        await chunked.write('a__gallery', seq(200, 1));
+        await chunked.write('a__man', seq(100, 2));
+        await chunked.write('b', seq(100, 3));
+        // Records of a key that has no manifest: a write that never
+        // committed, and a generation the manifest of `a` does not name.
+        await memory.write('a__gtmp__g0__c0', seq(chunkSize, 4));
+        await memory.write('a__g7__c0', seq(chunkSize, 5));
+      }
+
+      test('a__g removes the objects it names and leaves a whole', () async {
+        await populate();
+
+        await chunked.deletePrefix('a__g');
+
+        expect(await chunked.read('a'), older);
+        expect(await chunked.exists('a__gallery'), isFalse);
+        expect(await chunked.read('a__man'), seq(100, 2));
+        expect(await chunked.read('b'), seq(100, 3));
+        expect(await recordKeys(), isNot(contains('a__gtmp__g0__c0')));
+        expect(await recordKeys(), contains('a__g7__c0'));
+        expect(backing.deletedPrefixes, isEmpty);
+      });
+
+      test('a__man removes that object and leaves a whole', () async {
+        await populate();
+
+        await chunked.deletePrefix('a__man');
+
+        expect(await chunked.read('a'), older);
+        expect(await chunked.exists('a__man'), isFalse);
+        expect(await chunked.read('a__gallery'), seq(200, 1));
+        expect(backing.deletedPrefixes, isEmpty);
+      });
+
+      test(
+        'a removes every object and every record that begins with it',
+        () async {
+          await populate();
+
+          await chunked.deletePrefix('a');
+
+          expect(await recordKeys(), await recordsNamedBy('b'));
+          expect(await chunked.read('b'), seq(100, 3));
+          expect(backing.deletedPrefixes, isEmpty);
+        },
+      );
+
+      test(
+        'a prefix that is empty or ends in a slash is one raw call',
+        () async {
+          await chunked.write('dir/x', seq(100, 1));
+          await chunked.write('dir/y', seq(100, 2));
+          await chunked.write('other', seq(100, 3));
+
+          await chunked.deletePrefix('dir/');
+
+          expect(backing.deletedPrefixes, ['dir/']);
+          expect(await recordKeys(), await recordsNamedBy('other'));
+
+          await chunked.deletePrefix('');
+
+          expect(backing.deletedPrefixes, ['dir/', '']);
+          expect(await recordKeys(), isEmpty);
+        },
+      );
+
+      test(
+        'a failed removal leaves a key that reads whole or is gone',
+        () async {
+          var reachedEnd = false;
+          for (var n = 1; n <= 40 && !reachedEnd; n++) {
+            reset();
+            await populate();
+            backing.failDeleteAt(n);
+            Object? error;
+            try {
+              await chunked.deletePrefix('a__g');
+            } on WriteError catch (e) {
+              error = e;
+            }
+            backing.heal();
+            reachedEnd = error == null;
+
+            final listed = (await chunked.list('')).map((i) => i.key).toSet();
+            for (final key in listed) {
+              await chunked.read(key); // never listed and unreadable
+            }
+            expect(await chunked.read('a'), older, reason: 'delete $n failing');
+          }
+          expect(reachedEnd, isTrue);
+        },
+      );
+    });
+
     group('a metadata change', () {
       test('between its read and its write keeps a write that committed in '
           'between no worse than a layer without an atomic step', () async {

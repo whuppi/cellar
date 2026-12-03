@@ -5,6 +5,23 @@ typedef ChunkRecord = ({String recordKey, int generation, int index});
 // where an `int` is a double and a longer one would parse to a rounded value.
 final _chunkTail = RegExp(r'^(0|[1-9][0-9]{0,14})__c(0|[1-9][0-9]{0,14})$');
 
+final _anyChunkRecord = RegExp(
+  r'^(.+)__g(0|[1-9][0-9]{0,14})__c(0|[1-9][0-9]{0,14})$',
+);
+
+/// The key a chunk record belongs to, and its generation and index, or null
+/// when [recordKey] is not a chunk record. The tail
+/// `__g<digits>__c<digits>` splits a record key only one way, so the owner
+/// is unique.
+({String key, int generation, int index})? chunkRecordOwner(String recordKey) {
+  final match = _anyChunkRecord.firstMatch(recordKey);
+  if (match == null) return null;
+  final generation = int.tryParse(match.group(2)!);
+  final index = int.tryParse(match.group(3)!);
+  if (generation == null || index == null) return null;
+  return (key: match.group(1)!, generation: generation, index: index);
+}
+
 /// The chunk records that belong to [key] among [recordKeys]: those that are
 /// exactly `<key>__g<digits>__c<digits>`, with the generation and index parsed.
 ///

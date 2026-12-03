@@ -292,6 +292,34 @@ List<_Opened> _recordTransactions() {
   return opened;
 }
 
+/// The `byteLength` of the buffer behind the body of the record [key] in the
+/// bucket database [dbName], read straight from the store through the
+/// browser: what the browser keeps, not what the backend reports.
+Future<int> _recordBufferLength(String dbName, String key) async {
+  final opened = Completer<web.IDBDatabase>();
+  final open = web.window.self.indexedDB.open(dbName);
+  open.onsuccess = (web.Event event) {
+    opened.complete(open.result as web.IDBDatabase);
+  }.toJS;
+  final db = await opened.future;
+  try {
+    final found = Completer<JSAny?>();
+    final request = db
+        .transaction('files'.toJS, 'readonly')
+        .objectStore('files')
+        .get(key.toJS);
+    request.onsuccess = (web.Event event) {
+      found.complete(request.result);
+    }.toJS;
+    final record = (await found.future)! as JSObject;
+    final body = record.getProperty<JSObject>('body'.toJS);
+    final buffer = body.getProperty<JSObject>('buffer'.toJS);
+    return buffer.getProperty<JSNumber>('byteLength'.toJS).toDartInt;
+  } finally {
+    db.close();
+  }
+}
+
 Uint8List _bytes(int length) =>
     Uint8List.fromList(List<int>.generate(length, (i) => i & 0xFF));
 
@@ -300,9 +328,11 @@ void runIndexedDbCommitBattery() {
     var counter = 0;
     late IndexedDbBackend backend;
     late StorageBackend raw;
+    late String dbName;
 
     setUp(() async {
-      backend = IndexedDbBackend(dbName: 'cellar_commit_${counter++}');
+      dbName = 'cellar_commit_${counter++}';
+      backend = IndexedDbBackend(dbName: dbName);
       raw = backend.backing;
       // Opening runs the one-time sweep, which opens transactions of its
       // own; do it before any patch is on.
@@ -535,6 +565,81 @@ void runIndexedDbCommitBattery() {
         await backend.writeStream('k', Stream.value(threeChunks));
 
         expect(opened.where((t) => t.mode == 'readwrite'), hasLength(4));
+      });
+
+      group('a record holds exactly its own bytes', () {
+        // A typed-array view is stored with its whole underlying buffer, so
+        // a record whose bytes are a slice of a larger buffer is as big as
+        // that buffer.
+        late IndexedDbBackend small;
+        late String smallName;
+
+        setUp(() async {
+          smallName = 'cellar_commit_${counter++}';
+          small = IndexedDbBackend(dbName: smallName, chunkSize: 100);
+          await small.backing.exists('warm-up');
+        });
+
+        tearDown(() async {
+          await small.deletePrefix('');
+          await small.dispose();
+        });
+
+        test('after a buffered write', () async {
+          await small.write('k', _bytes(380));
+
+          expect(
+            [
+              for (var i = 0; i < 4; i++)
+                await _recordBufferLength(smallName, 'k__g0__c$i'),
+            ],
+            [100, 100, 100, 80],
+          );
+          expect(await small.read('k'), _bytes(380));
+        });
+
+        test('after a streamed write', () async {
+          await small.writeStream('k', Stream.value(_bytes(380)));
+
+          expect(
+            [
+              for (var i = 0; i < 4; i++)
+                await _recordBufferLength(smallName, 'k__g0__c$i'),
+            ],
+            [100, 100, 100, 80],
+          );
+        });
+
+        test(
+          'for a view of a larger buffer handed to the raw backend',
+          () async {
+            final big = _bytes(500);
+
+            await small.backing.write(
+              'v',
+              Uint8List.sublistView(big, 100, 150),
+            );
+
+            expect(await _recordBufferLength(smallName, 'v'), 50);
+            expect(await small.backing.read('v'), big.sublist(100, 150));
+          },
+        );
+      });
+
+      test('deletePrefix on a prefix that ends inside a key leaves the shorter '
+          'key whole and merges the database-file registry', () async {
+        await backend.write('a', fiveChunks);
+        await backend.write('a__gallery', threeChunks);
+        await backend.databaseFile('a__gdb');
+        await backend.databaseFile('a__keep');
+
+        await backend.deletePrefix('a__g');
+
+        expect(await backend.read('a'), fiveChunks);
+        expect(await backend.exists('a__gallery'), isFalse);
+        expect(await backend.isDatabaseFile('a__gdb'), isFalse);
+        expect(await backend.isDatabaseFile('a__keep'), isTrue);
+        expect(await backend.head('a__keep'), isNotNull);
       });
 
       test('a metadata change keeps the written time', () async {
