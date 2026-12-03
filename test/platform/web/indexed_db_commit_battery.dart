@@ -336,6 +336,35 @@ void runIndexedDbCommitBattery() {
       );
     });
 
+    group('durability reaches the browser', () {
+      for (final level in Durability.values) {
+        test(
+          '${level.name} opens write transactions as ${level.name}',
+          () async {
+            final leveled = IndexedDbBackend(
+              dbName: 'cellar_commit_${counter++}',
+              durability: level,
+            );
+            addTearDown(() async {
+              _restorePatches();
+              await leveled.deletePrefix('');
+              await leveled.dispose();
+            });
+            await leveled.backing.exists('warm-up');
+
+            final opened = _recordTransactions();
+            await leveled.backing.write('k', _bytes(8));
+            await leveled.backing.delete('k');
+
+            expect(opened.map((t) => (t.mode, t.durability)), [
+              ('readwrite', level.name),
+              ('readwrite', level.name),
+            ]);
+          },
+        );
+      }
+    });
+
     group('mapWriteFailure', () {
       test('a DOMException named QuotaExceededError is a full store', () {
         final error = mapWriteFailure(

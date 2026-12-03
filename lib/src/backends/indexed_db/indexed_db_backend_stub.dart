@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -23,10 +24,11 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   /// Throws [UnsupportedError]: IndexedDB requires a browser.
   IndexedDbBackend({
     required String dbName,
+    Durability durability = Durability.relaxed,
     super.chunkSize = ChunkedBackend.defaultChunkSize,
   }) : super(backing: const _UnreachableBacking()) {
     throw UnsupportedError(
-      'IndexedDbBackend("$dbName") requires dart:js_interop and is web-only. '
+      'IndexedDbBackend("$dbName", durability: ${durability.name}) requires dart:js_interop and is web-only. '
       'On native, construct a Cellar with the default constructor — it '
       'selects the correct backend automatically — or use FileSystemBackend '
       'directly from cellar_lowlevel.dart.',

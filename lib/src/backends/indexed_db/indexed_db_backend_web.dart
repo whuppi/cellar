@@ -9,6 +9,7 @@ import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -46,10 +47,17 @@ import 'package:cellar/src/core/errors.dart';
 /// body to read.
 class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   /// Create a backend over the IndexedDB database [dbName].
+  ///
+  /// [durability] is the durability hint every write transaction is opened
+  /// with: `relaxed` lets the browser acknowledge a commit before it is on
+  /// the disk, `strict` waits for the disk. See [Durability].
   IndexedDbBackend({
     required String dbName,
+    Durability durability = Durability.relaxed,
     super.chunkSize = ChunkedBackend.defaultChunkSize,
-  }) : super(backing: _RawIndexedDbBackend(dbName: dbName));
+  }) : super(
+         backing: _RawIndexedDbBackend(dbName: dbName, durability: durability),
+       );
 
   @override
   String get disposeLabel => 'IndexedDbBackend';
@@ -267,8 +275,11 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
 // ══════════════════════════════════════════════════════════════════════════
 
 class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
-  _RawIndexedDbBackend({required String dbName}) : _dbName = dbName;
+  _RawIndexedDbBackend({required String dbName, required Durability durability})
+    : _dbName = dbName,
+      _durability = durability;
   final String _dbName;
+  final Durability _durability;
 
   /// The two object stores: objects, and the registry of database files.
   /// Both identifiers track the store names already written to every
@@ -378,15 +389,18 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
     }
   }
 
-  Future<web.IDBObjectStore> _store(String mode) =>
-      _storeNamed(_storeName, mode);
+  // Reads only. A write never reaches these: a request's `success` says
+  // nothing about whether its transaction commits, so every write goes
+  // through [_write].
 
-  Future<web.IDBObjectStore> _storeNamed(String name, String mode) async {
+  Future<web.IDBObjectStore> _readStore() => _readStoreNamed(_storeName);
+
+  Future<web.IDBObjectStore> _readStoreNamed(String name) async {
     final db = await _getDb();
-    return db.transaction(name.toJS, mode).objectStore(name);
+    return db.transaction(name.toJS, 'readonly').objectStore(name);
   }
 
-  Future<JSAny?> _request(web.IDBRequest request) {
+  Future<JSAny?> _readRequest(web.IDBRequest request) {
     final completer = Completer<JSAny?>();
     request.onsuccess = (web.Event event) {
       completer.complete(request.result);
@@ -399,6 +413,93 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
     return completer.future;
   }
 
+  // ── Write transactions ──
+
+  /// The first failure a write reported, kept as text. After a backing-store
+  /// error Chrome closes every connection of the origin, and the writes that
+  /// follow fail with an `InvalidStateError` that says nothing about why.
+  String? _firstWriteFailure;
+
+  /// The error a failed write to [key] is reported as. Records the first
+  /// failure, and ties a later `InvalidStateError` to it.
+  WriteError _writeFailed(String key, Object? failure) {
+    final mapped = mapWriteFailure(key, failure);
+    final earlier = _firstWriteFailure;
+    if (earlier != null && _jsErrorName(failure) == 'InvalidStateError') {
+      return WriteError(
+        key,
+        cause:
+            'the connection was closed after an earlier write failed '
+            '($earlier): ${mapped.cause}',
+      );
+    }
+    _firstWriteFailure ??= '${mapped.cause}';
+    return mapped;
+  }
+
+  /// Runs [body] in one read-write transaction over [stores] and completes
+  /// when the transaction has committed, never earlier: a request's `success`
+  /// does not mean the transaction will commit, and the transaction can still
+  /// fail after it.
+  ///
+  /// [body] is synchronous. It places requests, and may place more from the
+  /// callback of a request it read with [_WriteTx.read]. Nothing in it can be
+  /// awaited, so the transaction cannot commit early between two requests.
+  /// [key] names the object the write is for, in the errors.
+  ///
+  /// Fails with a [StorageFullError] when the browser refused the write for
+  /// lack of quota, and with a [WriteError] for any other failure of the
+  /// transaction or of [body]. An error [body] gives to [_WriteTx.fail] fails
+  /// the write as it is.
+  Future<T> _write<T>(
+    List<String> stores,
+    String key,
+    T Function(_WriteTx tx) body,
+  ) async {
+    final db = await _getDb();
+    final web.IDBTransaction tx;
+    try {
+      tx = db.transaction(
+        [for (final store in stores) store.toJS].toJS,
+        'readwrite',
+        web.IDBTransactionOptions(durability: _durability.name),
+      );
+    } catch (error) {
+      throw _writeFailed(key, error);
+    }
+
+    final handle = _WriteTx._(tx);
+    final completer = Completer<T>();
+    T? result;
+    tx.oncomplete = (web.Event event) {
+      completer.complete(result as T);
+    }.toJS;
+    // A failed request bubbles its error here, then aborts the transaction.
+    tx.onerror = (web.Event event) {
+      handle._requestError ??= (event.target as web.IDBRequest?)?.error;
+    }.toJS;
+    tx.onabort = (web.Event event) {
+      final typed = handle._failure;
+      completer.completeError(
+        typed is StorageError
+            ? typed
+            : _writeFailed(
+                key,
+                typed ??
+                    tx.error ??
+                    handle._requestError ??
+                    'the transaction was aborted',
+              ),
+      );
+    }.toJS;
+    try {
+      result = body(handle);
+    } catch (error) {
+      handle.fail(error);
+    }
+    return completer.future;
+  }
+
   // ── Write ──
 
   @override
@@ -406,11 +507,10 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
     String key,
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
-  ]) async {
-    final store = await _store('readwrite');
+  ]) => _write([_storeName], key, (tx) {
     final record = _buildRecord(bytes, options.contentType, options.metadata);
-    await _request(store.put(record, key.toJS));
-  }
+    tx.store(_storeName).put(record, key.toJS);
+  });
 
   @override
   Future<void> writeStream(
@@ -422,19 +522,19 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
     // above breaks large inputs into many small records BEFORE they
     // reach this method, so the buffered size here is bounded by the
     // chunking layer's chunkSize (default 64 KiB).
-    final chunks = <int>[];
+    final collected = BytesBuilder(copy: false);
     await for (final chunk in byteStream) {
-      chunks.addAll(chunk);
+      collected.add(chunk);
     }
-    await write(key, Uint8List.fromList(chunks), options);
+    await write(key, collected.takeBytes(), options);
   }
 
   // ── Read ──
 
   @override
   Future<Uint8List> read(String key) async {
-    final store = await _store('readonly');
-    final result = await _request(store.get(key.toJS));
+    final store = await _readStore();
+    final result = await _readRequest(store.get(key.toJS));
     if (result == null) throw FileNotFoundError(key);
     return _extractBody(key, result);
   }
@@ -459,16 +559,16 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
 
   @override
   Future<ObjectInfo?> head(String key) async {
-    final store = await _store('readonly');
-    final result = await _request(store.get(key.toJS));
+    final store = await _readStore();
+    final result = await _readRequest(store.get(key.toJS));
     if (result == null) return null;
     return _parseObjectInfo(key, result);
   }
 
   @override
   Future<bool> exists(String key) async {
-    final store = await _store('readonly');
-    final result = await _request(store.count(key.toJS));
+    final store = await _readStore();
+    final result = await _readRequest(store.count(key.toJS));
     if (result == null) return false;
     return (result as JSNumber).toDartInt > 0;
   }
@@ -476,42 +576,24 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
   // ── Delete ──
 
   @override
-  Future<void> delete(String key) async {
-    final store = await _store('readwrite');
-    await _request(store.delete(key.toJS));
-  }
+  Future<void> delete(String key) => _write([_storeName], key, (tx) {
+    tx.store(_storeName).delete(key.toJS);
+  });
 
   @override
-  Future<void> deletePrefix(String prefix) async {
+  Future<void> deletePrefix(String prefix) => _write([_storeName], prefix, (
+    tx,
+  ) {
     final keyRange = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
-    final store = await _store('readwrite');
-    final cursorRequest = store.openKeyCursor(keyRange);
-
-    final completer = Completer<void>();
-    cursorRequest.onsuccess = (web.Event event) {
-      final cursor = cursorRequest.result;
-      if (cursor != null) {
-        final keyCursor = cursor as web.IDBCursor;
-        store.delete(keyCursor.key!);
-        keyCursor.continue_();
-      } else {
-        completer.complete();
-      }
-    }.toJS;
-    cursorRequest.onerror = (web.Event event) {
-      completer.completeError(
-        StateError('IndexedDB cursor failed: ${cursorRequest.error?.message}'),
-      );
-    }.toJS;
-    await completer.future;
-  }
+    tx.store(_storeName).delete(keyRange);
+  });
 
   // ── List ──
 
   @override
   Future<List<ObjectInfo>> list(String prefix) async {
     final keyRange = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
-    final store = await _store('readonly');
+    final store = await _readStore();
     final cursorRequest = store.openCursor(keyRange);
 
     final results = <ObjectInfo>[];
@@ -543,13 +625,17 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
   // ── Copy ──
 
   @override
-  Future<void> copy(String sourceKey, String destKey) async {
-    final store = await _store('readonly');
-    final result = await _request(store.get(sourceKey.toJS));
-    if (result == null) throw FileNotFoundError(sourceKey);
-    final writeStore = await _store('readwrite');
-    await _request(writeStore.put(result, destKey.toJS));
-  }
+  Future<void> copy(String sourceKey, String destKey) =>
+      _write([_storeName], destKey, (tx) {
+        final store = tx.store(_storeName);
+        tx.read(store.get(sourceKey.toJS), (source) {
+          if (source == null) {
+            tx.fail(FileNotFoundError(sourceKey));
+            return;
+          }
+          store.put(source, destKey.toJS);
+        });
+      });
 
   // ── Metadata update ──
 
@@ -558,16 +644,17 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
-  }) async {
-    final store = await _store('readonly');
-    final result = await _request(store.get(key.toJS));
-    if (result == null) throw FileNotFoundError(key);
-
-    final bytes = _extractBody(key, result);
-    final writeStore = await _store('readwrite');
-    final record = _buildRecord(bytes, contentType, metadata);
-    await _request(writeStore.put(record, key.toJS));
-  }
+  }) => _write([_storeName], key, (tx) {
+    final store = tx.store(_storeName);
+    tx.read(store.get(key.toJS), (current) {
+      if (current == null) {
+        tx.fail(FileNotFoundError(key));
+        return;
+      }
+      final bytes = _extractBody(key, current);
+      store.put(_buildRecord(bytes, contentType, metadata), key.toJS);
+    });
+  });
 
   // ── Materialize — never called on this layer ──
 
@@ -587,28 +674,28 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
 
   // ── Database-file registry — the keys this bucket hosts database files for ──
 
-  Future<void> registerDatabaseFile(String key, String databaseName) async {
-    final store = await _storeNamed(_enginesStore, 'readwrite');
-    final record =
-        <String, Object?>{
-              'databaseName': databaseName,
-              // Refreshed on every resolve, and reported as the engine
-              // file's lastModified — IndexedDB tracks no timestamps of
-              // its own, and the engine writes without telling cellar.
-              'openedAt': DateTime.now().toUtc().millisecondsSinceEpoch,
-            }.jsify()
-            as JSObject;
-    await _request(store.put(record, key.toJS));
-  }
+  Future<void> registerDatabaseFile(String key, String databaseName) =>
+      _write([_enginesStore], key, (tx) {
+        final record =
+            <String, Object?>{
+                  'databaseName': databaseName,
+                  // Refreshed on every resolve, and reported as the engine
+                  // file's lastModified — IndexedDB tracks no timestamps of
+                  // its own, and the engine writes without telling cellar.
+                  'openedAt': DateTime.now().toUtc().millisecondsSinceEpoch,
+                }.jsify()
+                as JSObject;
+        tx.store(_enginesStore).put(record, key.toJS);
+      });
 
-  Future<void> unregisterDatabaseFile(String key) async {
-    final store = await _storeNamed(_enginesStore, 'readwrite');
-    await _request(store.delete(key.toJS));
-  }
+  Future<void> unregisterDatabaseFile(String key) =>
+      _write([_enginesStore], key, (tx) {
+        tx.store(_enginesStore).delete(key.toJS);
+      });
 
   Future<_DatabaseFileRecord?> databaseFileRecord(String key) async {
-    final store = await _storeNamed(_enginesStore, 'readonly');
-    final result = await _request(store.get(key.toJS));
+    final store = await _readStoreNamed(_enginesStore);
+    final result = await _readRequest(store.get(key.toJS));
     if (result == null) return null;
     return _parseDatabaseFileRecord(key, result);
   }
@@ -617,7 +704,7 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
     String prefix,
   ) async {
     final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
-    final store = await _storeNamed(_enginesStore, 'readonly');
+    final store = await _readStoreNamed(_enginesStore);
     final cursorRequest = store.openCursor(range);
 
     final results = <_DatabaseFileRecord>[];
@@ -743,6 +830,51 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
       metadata: metadata,
       lastModified: lastModified,
     );
+  }
+}
+
+/// The transaction a [_RawIndexedDbBackend._write] body works in.
+class _WriteTx {
+  _WriteTx._(this._tx);
+
+  final web.IDBTransaction _tx;
+
+  /// The first error handed to [fail], or thrown out of the body.
+  Object? _failure;
+
+  /// The error of the first request that failed.
+  web.DOMException? _requestError;
+
+  /// The object store [name], one of the stores the transaction was opened
+  /// over.
+  web.IDBObjectStore store(String name) => _tx.objectStore(name);
+
+  /// Calls [then] with the result of [request], which belongs to this
+  /// transaction, so a write can depend on what it read without a second
+  /// transaction. [then] is synchronous like the body, and may place more
+  /// requests. An error it throws fails the write.
+  void read(web.IDBRequest request, void Function(JSAny? value) then) {
+    request.onsuccess = (web.Event event) {
+      try {
+        then(request.result);
+      } catch (error) {
+        fail(error);
+      }
+    }.toJS;
+  }
+
+  /// Gives up the write: aborts the transaction, and the write fails with
+  /// [error], a typed [StorageError] as it is and anything else mapped to a
+  /// [WriteError]. The first error wins.
+  void fail(Object error) {
+    if (_failure != null) return;
+    _failure = error;
+    try {
+      _tx.abort();
+    } on Object {
+      // The transaction is already finishing; its own complete or abort
+      // event settles the write.
+    }
   }
 }
 

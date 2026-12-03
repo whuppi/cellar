@@ -15,7 +15,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 /// on web — IndexedDB quota is origin-wide, not per-DB.
 /// `osBackup` is also a no-op on web — there's no iCloud/Time Machine
 /// equivalent for IndexedDB.
-/// `durability` is accepted and not used on web yet.
+/// `durability` is the durability hint of every write transaction.
 Future<StorageBackend> initBackendForBucket({
   required String name,
   required String bucket,
@@ -24,7 +24,7 @@ Future<StorageBackend> initBackendForBucket({
   Durability durability = Durability.relaxed,
   StorageRoots? roots,
 }) async {
-  return IndexedDbBackend(dbName: '${name}__$bucket');
+  return IndexedDbBackend(dbName: '${name}__$bucket', durability: durability);
 }
 
 /// Return a platform-default [StorageBackend] suitable for consumers
