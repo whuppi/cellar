@@ -2,11 +2,17 @@
 /// handle is open — `ERROR_SHARING_VIOLATION`, where POSIX would
 /// succeed. Deletes rename to a tombstone first (rename-with-open-
 /// handles IS allowed), then reap; leftovers are swept later.
+///
+/// Flushing: a file's data is flushed through `dart:io` (the SDK calls
+/// `FlushFileBuffers`). A folder flush is a no-op: the SDK renames with
+/// `MOVEFILE_WRITE_THROUGH`, so a rename has reached the disk when it
+/// returns, and a delete is a rename to a tombstone first.
 library;
 
 import 'dart:io';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/core/durability.dart';
 
 /// See library doc — the delete/rename overrides.
 class WindowsFileSystemOs extends DefaultFileSystemOs {
@@ -58,6 +64,26 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     }
     await deleteFile(toPath);
     await File(fromPath).rename(toPath);
+  }
+
+  @override
+  Future<void> flush({
+    required List<String> files,
+    required List<String> folders,
+    required Durability level,
+  }) async {
+    for (final path in files) {
+      // Opening for append creates a missing file; a flush must not.
+      if (!await File(path).exists()) {
+        throw FileSystemException('flush failed: no such file', path);
+      }
+      final handle = await File(path).open(mode: FileMode.append);
+      try {
+        await handle.flush();
+      } finally {
+        await handle.close();
+      }
+    }
   }
 
   @override

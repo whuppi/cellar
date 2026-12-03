@@ -20,7 +20,9 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/core/durability.dart';
 
 /// Size and modification time of a file.
 final class FileFacts {
@@ -84,8 +86,9 @@ abstract interface class FileSystemOs {
   Future<bool> excludeFromBackup(String directoryPath);
 
   /// Create the folder at [path] and any missing parents; no-op when it
-  /// exists.
-  Future<void> createFolder(String path);
+  /// exists. Returns the folders it created, outermost first; empty when
+  /// the folder existed. The caller flushes the parent of each one.
+  Future<List<String>> createFolder(String path);
 
   /// Whether a file (a link to one included) exists at [path].
   Future<bool> fileExists(String path);
@@ -133,6 +136,15 @@ abstract interface class FileSystemOs {
   /// Create a new, uniquely named folder under the system temp folder
   /// whose name starts with [prefix]; returns its path.
   Future<String> createTempFolder(String prefix);
+
+  /// Makes the data of [files], then the entries of [folders], reach the disk
+  /// to [level]. Throws [FileSystemException] when a flush fails; the caller
+  /// must treat the write as failed and must not retry the flush.
+  Future<void> flush({
+    required List<String> files,
+    required List<String> folders,
+    required Durability level,
+  });
 }
 
 /// The common behavior — POSIX semantics, no backup concept. Linux and
@@ -162,8 +174,18 @@ class DefaultFileSystemOs implements FileSystemOs {
   Future<bool> excludeFromBackup(String directoryPath) async => false;
 
   @override
-  Future<void> createFolder(String path) async {
+  Future<List<String>> createFolder(String path) async {
+    final missing = <String>[];
+    var folder = Directory(path);
+    while (!await folder.exists()) {
+      missing.add(folder.path);
+      final parent = folder.parent;
+      if (parent.path == folder.path) break;
+      folder = parent;
+    }
+    if (missing.isEmpty) return missing;
     await Directory(path).create(recursive: true);
+    return missing.reversed.toList();
   }
 
   @override
@@ -238,6 +260,15 @@ class DefaultFileSystemOs implements FileSystemOs {
   @override
   Future<String> createTempFolder(String prefix) async =>
       (await Directory.systemTemp.createTemp(prefix)).path;
+
+  @override
+  Future<void> flush({
+    required List<String> files,
+    required List<String> folders,
+    required Durability level,
+  }) =>
+      // Linux and Android have one flush, `fsync`, for both levels.
+      flushPosix(files: files, folders: folders, how: PosixSync.fsync);
 }
 
 class _IoFileWriter implements FileWriter {

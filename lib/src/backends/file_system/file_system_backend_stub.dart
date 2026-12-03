@@ -2,6 +2,7 @@
 // Conditional imports resolve to the real implementation on native.
 
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -22,12 +23,19 @@ class FileSystemBackend
     with DisposeGuard
     implements StorageBackend, DatabaseFileHost {
   /// Throws [UnsupportedError]: the filesystem requires `dart:io`.
-  FileSystemBackend(String baseDir, {bool osBackup = true}) {
+  FileSystemBackend(
+    String baseDir, {
+    bool osBackup = true,
+    this.durability = Durability.relaxed,
+  }) {
     throw UnsupportedError(
       'FileSystemBackend($baseDir, osBackup: $osBackup) requires dart:io and is '
       'not available on web.',
     );
   }
+
+  /// Mirrors the io variant's field — see it for semantics.
+  final Durability durability;
 
   /// Mirrors the io variant's constant — see it for semantics.
   static const String tombstoneSuffix = '.cellar_tombstone.';

@@ -11,6 +11,9 @@
 /// through `CFURLCopyResourcePropertyForKey` — asking the system's own
 /// resource layer, the state the backup engine consults. Tests and the
 /// integration smoke assert it on the real runtime.
+///
+/// Flushing is Apple's, as on macOS: `F_BARRIERFSYNC` at `relaxed` and
+/// `F_FULLFSYNC` at `strict`.
 library;
 
 import 'dart:ffi';
@@ -18,6 +21,8 @@ import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
+import 'package:cellar/src/core/durability.dart';
 
 typedef _CFURLCreateC =
     Pointer<Void> Function(
@@ -111,6 +116,19 @@ final Pointer<Void> _kCFBooleanTrue = _process
 
 /// See library doc — the backup-exclusion override.
 class IosFileSystemOs extends DefaultFileSystemOs {
+  @override
+  Future<void> flush({
+    required List<String> files,
+    required List<String> folders,
+    required Durability level,
+  }) => flushPosix(
+    files: files,
+    folders: folders,
+    how: level == Durability.strict
+        ? PosixSync.fullFsync
+        : PosixSync.barrierFsync,
+  );
+
   /// Run [body] with a CFURL for [directoryPath], releasing it after.
   /// Returns null (callers degrade to the safe backed-up state) when
   /// the URL can't be created.

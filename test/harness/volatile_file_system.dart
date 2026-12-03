@@ -4,6 +4,7 @@ import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/core/durability.dart';
 
 /// Thrown by every call of a [VolatileFileSystem] once its crash point is
 /// reached: the process is gone.
@@ -250,19 +251,40 @@ class VolatileFileSystem implements FileSystemOs {
   }
 
   @override
-  Future<void> createFolder(String path) async {
+  Future<List<String>> createFolder(String path) async {
     _mutate();
+    final made = <String>[];
+    final names = _segments(path);
+    final lead = path.startsWith('/') ? '/' : '';
     var folder = _root;
-    for (final name in _segments(path)) {
-      final child = folder.view()[name];
+    for (var i = 0; i < names.length; i++) {
+      final child = folder.view()[names[i]];
       if (child is _Inode) throw _notAFolder(path);
       if (child is _Folder) {
         folder = child;
       } else {
         final created = _Folder();
-        folder.pending.add(_Link(name, created));
+        folder.pending.add(_Link(names[i], created));
         folder = created;
+        made.add('$lead${names.sublist(0, i + 1).join('/')}');
       }
+    }
+    return made;
+  }
+
+  /// Flushes each file with [flushFile], then each folder with
+  /// [flushFolder]. [level] does not change what the fake makes durable.
+  @override
+  Future<void> flush({
+    required List<String> files,
+    required List<String> folders,
+    required Durability level,
+  }) async {
+    for (final path in files) {
+      await flushFile(path);
+    }
+    for (final path in folders) {
+      await flushFolder(path);
     }
   }
 

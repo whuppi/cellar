@@ -7,6 +7,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
@@ -54,6 +55,8 @@ class FileSystemBackend
   /// Pass `false` for buckets whose contents are regenerable (cache,
   /// scratch) so they don't waste the user's backup quota. No-op on
   /// platforms without the concept.
+  /// [durability] is what a power cut may take back from a write; see
+  /// [Durability].
   /// [os] overrides the per-OS behavior seam — tests inject a specific
   /// OS to exercise its paths on any machine.
   /// [tempName] supplies the 16 hex characters that name each write temp;
@@ -61,6 +64,7 @@ class FileSystemBackend
   FileSystemBackend(
     this._baseDir, {
     bool osBackup = true,
+    this.durability = Durability.relaxed,
     FileSystemOs? os,
     String Function()? tempName,
   }) : _osBackup = osBackup,
@@ -89,6 +93,9 @@ class FileSystemBackend
 
   @override
   String get disposeLabel => 'FileSystemBackend';
+
+  /// What a power cut may take back from this backend's writes.
+  final Durability durability;
 
   final String _baseDir;
   final bool _osBackup;
