@@ -435,6 +435,29 @@ await cellar.open();
 
 A brand-new substrate (GCS, DynamoDB, an in-memory test double) is one class implementing `StorageBackend` — the whole facade (buckets, scoping, lifecycle, encryption) runs on top of it unchanged. The [example app](https://github.com/whuppi/cellar_flutter/tree/dev/example)'s Custom tab ships a complete in-memory backend; the conformance battery in `test/batteries/` is the contract a new backend must pass.
 
+What a backend can do beyond that contract is a value, `capabilities`. A backend that offers nothing extra answers `BackendCapabilities.none()`:
+
+```dart
+@override
+BackendCapabilities get capabilities => const BackendCapabilities.none();
+```
+
+A database file works through your stack only when every layer offers the host beneath it. `EncryptedBackend` and `ChunkedBackend` do; a decorator of your own, built on `ForwardingBackend`, offers nothing until you pass the capability on:
+
+```dart
+class AuditedBackend extends ForwardingBackend {
+  AuditedBackend(super.inner);
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    databaseFiles: inner.capabilities.databaseFiles,
+    chunkStore: inner.capabilities.chunkStore,
+  );
+}
+```
+
+Over a stack that offers no host, `cellar.databaseFile` throws `DatabaseFileUnsupportedError`.
+
 ---
 
 ## Error handling

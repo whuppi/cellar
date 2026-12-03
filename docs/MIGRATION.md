@@ -73,13 +73,14 @@ Each section covers one release that broke something, newest first; a release th
 
 ## From 1.0.0 to 2.0.0
 
-2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Five ideas changed shape:
+2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Six ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
 2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
 5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write that uses one of those names throws.
+6. [Custom backends](#custom-backends): `StorageBackend` has a new member, `capabilities`.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed](#renamed).
 
@@ -303,6 +304,61 @@ await cellar.write('docs/report', bytes, metadata: {'generation': '3'});
 After:
 ```dart
 await cellar.write('docs/report', bytes, metadata: {'revision': '3'});
+```
+
+### Custom backends
+
+**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host database files (`databaseFiles`) and offer the chunk layer atomic record steps (`chunkStore`). Each field is the object to call, or null. A backend that offers nothing extra answers `BackendCapabilities.none()`. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: when cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`.
+
+Before:
+```dart
+class CountingBackend implements StorageBackend {
+  CountingBackend(this.inner);
+  final StorageBackend inner;
+  int writes = 0;
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) {
+    writes++;
+    return inner.write(key, bytes, options);
+  }
+
+  // ... every other method, each forwarded to inner
+}
+```
+After:
+```dart
+class CountingBackend extends ForwardingBackend {
+  CountingBackend(super.inner);
+  int writes = 0;
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) {
+    writes++;
+    return super.write(key, bytes, options);
+  }
+}
+```
+A backend that implements the interface itself adds the member:
+```dart
+@override
+BackendCapabilities get capabilities => const BackendCapabilities.none();
+```
+A wrapper that keeps its inner backend's capabilities, because it changes no byte a capability depends on:
+```dart
+@override
+BackendCapabilities get capabilities => BackendCapabilities(
+  databaseFiles: inner.capabilities.databaseFiles,
+  chunkStore: inner.capabilities.chunkStore,
+);
 ```
 
 ### Behaviour that changes without a compile error

@@ -35,12 +35,16 @@ Each names the test, or says that none exists.
    implements: buffered, stream and range reads and writes, metadata,
    listing, copy, delete, `materialize` and `dispose`. Every method is
    implementable by every backend — filesystem, IndexedDB, both
-   decorators, and anything you implement. A capability that can't honor
-   that lives on the concrete class, never the interface. Database files
-   (below) are the shipped example: `DatabaseFileHost` sits BESIDE the
-   contract, the interface is unchanged, and a backend that cannot host a
-   file an engine opens simply is not a host. Held by
-   `runStorageBackendConformance` in `test/batteries/conformance_battery.dart`.
+   decorators, and anything you implement. A thing that can't honor that
+   is a capability, a value beside the contract: `StorageBackend.capabilities`
+   (`BackendCapabilities`, see [Capabilities](#capabilities)) holds the
+   object to call for each one, or null when the backend cannot. Database
+   files (below) are the shipped example. Nobody asks what type a backend
+   is. Held by `runStorageBackendConformance` in
+   `test/batteries/conformance_battery.dart`, and, for each stack the
+   package builds, by the capability tests of `test/batteries/stack_battery.dart`,
+   `test/platform/native/database_file_test.dart` and
+   `test/platform/web/database_file_battery.dart`.
 2. **Keys are a grammar, not paths.** `/`-separated segments matching
    `[a-zA-Z0-9][a-zA-Z0-9._-]*`; no traversal, no leading/trailing or
    doubled `/`, no Windows-unsafe characters. `validateKey` /
@@ -206,6 +210,7 @@ never used for another.
 | scope | `StorageScope` (`lib/src/cellar/storage_scope.dart`): the view of one backend that applies the key prefix and speaks scope-relative keys. |
 | object | Bytes stored under a key, with metadata; described by `ObjectInfo` (`lib/src/core/object_info.dart`). |
 | database file | The second kind of key: a file an engine opens in place. Sealed type `DatabaseFile` (`lib/src/core/database_file.dart`); capability `DatabaseFileHost`. |
+| capability | Something a backend can do beyond the contract, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`databaseFiles`, `chunkStore`). Read from `StorageBackend.capabilities`, never found by a type test. |
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
 | durability level | `Durability` (`lib/src/core/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned. |
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
@@ -252,12 +257,14 @@ lib/
       storage_roots.dart      ← the caller-supplied support and cache roots
       storage_scope.dart      ← tenant prefixing; results are scope-relative
     core/                     ← the contract every backend implements
+      backend_capabilities.dart · chunk_store_backing.dart
       dispose_guard.dart · database_file.dart · database_file_host.dart
       errors.dart · key_validation.dart · materialized_file.dart
       object_info.dart · storage_backend.dart · write_options.dart
     decorators/               ← wrap any backend
       chunked/                ← chunk-and-manifest (fixed-size records)
       encrypted/              ← transparent encryption + the two BYO interfaces
+      forwarding/             ← ForwardingBackend, the base for your own decorator
 test/                         ← batteries, runners, platform suites (see Test architecture)
 example/
   main.dart                   ← the runnable tour; its output is pinned by test-example
@@ -552,7 +559,7 @@ n+1, then the manifest naming n+1, then removes generation n.
   of that key. A `delete` removes the manifest and every chunk record of the
   key, whatever its generation, so a deleted key leaves nothing behind.
 - **The commit with the capability.** A backing may offer three steps beyond
-  the contract (`ChunkStoreBacking`, not exported): key-only listing, a
+  the contract (`ChunkStoreBacking`, offered as `capabilities.chunkStore`): key-only listing, a
   batch of puts and exact deletes applied all or nothing, and a metadata
   change that keeps the written time. The raw IndexedDB backend offers them
   (`getAllKeys`, and one `_write` transaction each). A buffered `write`
@@ -630,6 +637,44 @@ Three rules govern how that schema moves and how tabs share it:
 
 ---
 
+## Capabilities
+
+What a backend can do beyond the contract is a value, `BackendCapabilities`
+(`lib/src/core/backend_capabilities.dart`), read from
+`StorageBackend.capabilities`. Each field is the object to call, or
+null: `databaseFiles` (a `DatabaseFileHost`) and `chunkStore` (a
+`ChunkStoreBacking`, the atomic steps the chunk layer uses). The value is
+fixed for the life of the backend and built once, in its constructor.
+
+| Backend | `databaseFiles` | `chunkStore` |
+|---|---|---|
+| `FileSystemBackend` (native) | itself | null |
+| `FileSystemBackend` (web stub) | null | null |
+| the raw IndexedDB store inside `IndexedDbBackend` | null | itself |
+| `IndexedDbBackend` | itself | null |
+| `ChunkedBackend(backing)` | the backing's | null |
+| `EncryptedBackend(inner)` | the inner backend's | null |
+| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise |
+
+Two rules:
+
+1. **A wrapper computes its value from its inner backend's, and never offers
+   what it cannot deliver.** A wrapper that does not understand a capability
+   offers null for it. A layer is not what it wraps: a chunk layer is not a
+   chunk store, and a wrapper that changes the bytes a database file holds
+   would not offer the host.
+2. **The full constructor is the wall.** Every field of the
+   `BackendCapabilities` constructor is required, so a capability added later
+   stops every wrapper from compiling until it decides to offer or hide it.
+   `BackendCapabilities.none()` is the answer of a backend that offers
+   nothing, and the default of `ForwardingBackend`. `make test-guards`
+   refuses a type test or a cast to `DatabaseFileHost` or `ChunkStoreBacking`
+   anywhere in `lib/`.
+
+To add a capability, follow the recipe in [`UPDATING.md`](UPDATING.md).
+
+---
+
 ## Database files
 
 Cellar stores **objects**: bytes by key, streamed whole. Some things an
@@ -651,14 +696,16 @@ no platform.
 whatever the backend needs so an engine can open it), `isDatabaseFile`,
 and `copyDatabaseFile`. It is deliberately NOT part of `StorageBackend` —
 a remote object store cannot host a file an engine holds open, and the
-`StorageBackend` contract is what every backend can honor. `FileSystemBackend`
-and `IndexedDbBackend` implement it; `ChunkedBackend` and
-`EncryptedBackend` implement it by forwarding to what they wrap and
-throw `DatabaseFileUnsupportedError` when that is not a host.
+`StorageBackend` contract is what every backend can honor. A caller finds
+the host by reading `backend.capabilities.databaseFiles`: the host, or null.
+`FileSystemBackend` and `IndexedDbBackend` are hosts and offer themselves.
+`ChunkedBackend` and `EncryptedBackend` are not hosts: each offers the host
+of what it wraps, the same object, or null when that has none. `StorageScope`
+throws `DatabaseFileUnsupportedError` on a null.
 
 **Database files bypass encryption.** The engine owns the bytes and reads
-them through its own file handle, so `EncryptedBackend` forwards the
-three calls untouched. An app that needs the contents encrypted asks the
+them through its own file handle, so `EncryptedBackend` offers the inner
+host as it is. An app that needs the contents encrypted asks the
 engine to encrypt them.
 
 The facade doors: `Cellar.databaseFile(key, bucket:)` answers the file
@@ -890,7 +937,8 @@ test/
   batteries/    the specs: conformance (the StorageBackend contract,
                 parameterized over any backend), core vocabulary, scope,
                 chunked, encrypted, cellar facade, decorator stacks
-  harness/      in-memory backend, forwarding backend, fake encryptor,
+  harness/      in-memory backend, faulty and atomic backends, a capability
+                wrapper, fake encryptor,
                 temp dirs, and the volatile file system: an in-memory
                 FileSystemOs that keeps durable and pending state apart
                 and builds every disk state a crash may leave
@@ -953,4 +1001,4 @@ IndexedDB) run in its full-test CI matrix.
 
 ## The one-line summary
 
-> **One `StorageBackend` contract, pinned identically on the VM and in real Chrome by one conformance battery, is implemented by two backends and wrapped by two decorators under one `Cellar` facade that adds buckets, a key prefix and a lifecycle, with database files as a capability beside the contract.**
+> **One `StorageBackend` contract, pinned identically on the VM and in real Chrome by one conformance battery, is implemented by two backends and wrapped by two decorators under one `Cellar` facade that adds buckets, a key prefix and a lifecycle, with capabilities, database files the first, as a value beside the contract.**
