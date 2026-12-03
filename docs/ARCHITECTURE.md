@@ -411,6 +411,8 @@ listen for the transaction's `complete` event instead. So every write of
 the raw IndexedDB backend (`write`, `delete`, `deletePrefix`, `copy`,
 `updateMetadata` and the database-file registry's writes) goes through one
 private helper, `_write`, and no write reaches the request-level read helper.
+The records a database-file copy writes into the destination database use the
+same transaction code, with the destination key in their errors.
 
 - **One transaction per call.** The helper opens one read-write transaction
   over the stores the call needs and completes the call's future on the
@@ -420,7 +422,10 @@ private helper, `_write`, and no write reaches the request-level read helper.
 - **The body cannot await.** The helper takes a synchronous function that
   places requests. A Dart `await` between two requests would let the
   transaction commit before the second one was placed, so the helper's
-  parameter is a plain function: nothing in it can be awaited.
+  parameter is a plain function: nothing in it can be awaited. A body
+  written `async` still type-checks, so the helper refuses one at run time:
+  it aborts the transaction and throws a `StateError`. That check is not
+  covered by a test.
 - **Failures are typed.** An aborted transaction fails with the error the
   browser gave it, a request error, or what the body threw. A
   `QuotaExceededError` (by its `name`, however it arrives) becomes
