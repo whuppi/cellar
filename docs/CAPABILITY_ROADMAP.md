@@ -1,8 +1,11 @@
 # Capability Roadmap
 
+> **Type:** roadmap · **Scope:** cellar · **Status:** SHIPPED · **Last verified:** 2026-12-03
+
 Every capability the package offers or plans, with status. Nothing ships
 while an active row sits un-resolved. Statuses: **DONE** · **BUILDING** ·
-**PLANNED** · **WONT_DO**.
+**PLANNED** · **WONT_DO**. Every DONE row names the test, battery or make
+target that holds it; paths are under `test/`.
 
 **WONT_DO is a design decision, not a backlog.** Each such row is a
 capability cellar could technically ship but refuses to, because it
@@ -27,38 +30,38 @@ maintenance recipes see [`UPDATING.md`](UPDATING.md).
 
 | Capability | Status | Notes |
 |---|---|---|
-| 13-method interface, conformance-pinned | DONE | The conformance battery runs against every backend on the VM AND in real Chrome; a new backend's first test is one invocation per runner |
-| Raw string-prefix semantics (list / deletePrefix) | DONE | S3-style; pinned by dedicated conformance cases |
-| Typed `StorageError` family end to end | DONE | Not-found decided by existence, not exception subtype — dart:io-compatible substrates behave identically |
-| Dispose guards on every backend + facade | DONE | Idempotent `dispose`; every op throws `StateError` after; creator-disposes ownership rule |
+| 13-method interface, conformance-pinned | DONE | The conformance battery runs against every backend on the VM AND in real Chrome; a new backend's first test is one invocation per runner. Test: `batteries/conformance_battery.dart` |
+| Raw string-prefix semantics (list / deletePrefix) | DONE | S3-style; pinned by dedicated conformance cases. Test: the "raw string-prefix contract" group in `batteries/conformance_battery.dart` |
+| Typed `StorageError` family end to end | DONE | Not-found decided by existence, not exception subtype — dart:io-compatible substrates behave identically. Test: `batteries/core_battery.dart` (hierarchy), the "missing key" group in `batteries/conformance_battery.dart` |
+| Dispose guards on every backend + facade | DONE | Idempotent `dispose`; every op throws `StateError` after; creator-disposes ownership rule. Test: the "dispose" group in `batteries/conformance_battery.dart`, the "close" group in `batteries/cellar_battery.dart` |
 | Internal locking | WONT_DO | Only the app knows its write topology — a lock inside the package would serialize every caller to protect the few who race, and cross-isolate/cross-process races would still escape it. The atomic-write rule keeps crash-safety regardless; serialize same-key writes at the app layer |
 | Disk-space queries | WONT_DO | A faker method: IndexedDB can't report space at all, and native answers vary by OS quota policy — the same call would mean five different things and `null` on web. The honest contract is reactive: write, and handle the typed `WriteError` (disk full / quota) |
-| Database files (`DatabaseFileHost` beside the contract) | DONE | A key an engine opens in place: a path on the filesystem, a whole IndexedDB database on web. Hosts implement the three methods; decorators forward and throw `DatabaseFileUnsupportedError` when what they wrap is not a host; the 13 methods are unchanged |
+| Database files (`DatabaseFileHost` beside the contract) | DONE | A key an engine opens in place: a path on the filesystem, a whole IndexedDB database on web. Hosts implement the three methods; decorators forward and throw `DatabaseFileUnsupportedError` when what they wrap is not a host; the 13 methods are unchanged. Test: `platform/native/database_file_test.dart`, `platform/web/database_file_battery.dart` |
 | Filesystem paths on regular CRUD | WONT_DO | Paths are one backend's implementation detail — IndexedDB and remote objects have none, so a `path` getter would be null-on-web API poison and would invite direct-file mutation behind the store's back. `materialize` is the deliberate door: a real path on native, a Blob URL on web, released when done |
 
 ## FileSystemBackend (native)
 
 | Capability | Status | Notes |
 |---|---|---|
-| Atomic writes (temp + rename) | DONE | Crash mid-write leaves the previous object |
-| Sidecar metadata (`.meta.json`) with silent rebuild | DONE | Body is truth; unparseable sidecar deleted + rebuilt on next write |
-| Windows tombstoned deletes + `sweepTombstones` | DONE | Real-OS leg in the CI matrix; `delete()` succeeds immediately on every OS |
-| Backup exclusion (iOS `kCFURLIsExcludedFromBackupKey` via CFURL FFI · macOS tmutil) | DONE | Via the `FileSystemOs` seam; survives `wipeBucket` (the wipe deletes children, never the attributed root); failures degrade to backed-up, never fail a write |
-| Database files (path per key, companions as sibling keys) | DONE | `databaseFile` creates the parent directory and answers the path; `isDatabaseFile` is false because every key is already a file, so the ordinary object operations cover them |
-| OS seam (`FileSystemOs` + per-OS overrides, injectable) | DONE | The package's only `Platform.isX` branches live in `current()` |
-| Time Machine exclusion observed end-to-end (macOS) | DONE | Observed on real hardware at a real `~/Library` path: `osBackup: false` bucket → `tmutil isexcluded` reports **Excluded**, control bucket **Included**. `isexcluded` queries the same state backupd consults — the arbiter itself |
-| iCloud backup exclusion observed on the iOS runtime | DONE | Observed on the iOS 26.5 simulator via the integration smoke: the `osBackup: false` bucket reads back excluded from the OS resource layer — after a wipe. The observation caught two real bugs on arrival (the deprecated `com.apple.MobileBackup` mechanism, and wipe deleting the attributed root) |
-| Physical-device backup-size observation (iOS) | DONE | Observed on a real iPhone through real iCloud backup cycles, A/B: with ~8 MiB in the `osBackup: false` bucket the app was ABSENT from the backup app list; with ~8 MiB added to the backed-up bucket (excluded data still on device) the app appeared at 8.1 MB — exactly the included set. The excluded bytes never entered a backup. Probe targets: `cellar_flutter` example `integration_test/backup_size_probe*_test.dart`; recipe in `UPDATING.md` S7 |
+| Atomic writes (temp + rename) | DONE | Crash mid-write leaves the previous object. Test: the "failed writeStream" group in `batteries/conformance_battery.dart`, `platform/native/file_system_partial_state_test.dart` |
+| Sidecar metadata (`.meta.json`) with silent rebuild | DONE | Body is truth; unparseable sidecar deleted + rebuilt on next write. Test: the "sidecar self-heal" group in `platform/native/file_system_backend_test.dart` |
+| Windows tombstoned deletes + `sweepTombstones` | DONE | Real-OS leg in the CI matrix; `delete()` succeeds immediately on every OS. Test: `platform/native/file_system_os_test.dart` (the tombstone delete runs on any host), `platform/native/file_system_quirks_test.dart` (sweep, listings) |
+| Backup exclusion (iOS `kCFURLIsExcludedFromBackupKey` via CFURL FFI · macOS tmutil) | DONE | Via the `FileSystemOs` seam; survives `wipeBucket` (the wipe deletes children, never the attributed root); failures degrade to backed-up, never fail a write. Test: `platform/native/file_system_os_test.dart`, the "osBackup flag" group in `platform/native/file_system_quirks_test.dart` |
+| Database files (path per key, companions as sibling keys) | DONE | `databaseFile` creates the parent directory and answers the path; `isDatabaseFile` is false because every key is already a file, so the ordinary object operations cover them. Test: `platform/native/database_file_test.dart` |
+| OS seam (`FileSystemOs` + per-OS overrides, injectable) | DONE | The package's only `Platform.isX` branches live in `current()`. Test: the "FileSystemOs injection" group in `platform/native/file_system_os_test.dart` |
+| Time Machine exclusion observed end-to-end (macOS) | DONE | Observed on real hardware at a real `~/Library` path: `osBackup: false` bucket → `tmutil isexcluded` reports **Excluded**, control bucket **Included**. `isexcluded` queries the same state backupd consults — the arbiter itself. Test: the macOS case in `platform/native/file_system_os_test.dart` |
+| iCloud backup exclusion observed on the iOS runtime | DONE | Observed on the iOS 26.5 simulator via the integration smoke: the `osBackup: false` bucket reads back excluded from the OS resource layer — after a wipe. The observation caught two real bugs on arrival (the deprecated `com.apple.MobileBackup` mechanism, and wipe deleting the attributed root). Test: `integration_test/cellar_smoke_test.dart` in the `cellar_flutter` repo's example app |
+| Physical-device backup-size observation (iOS) | DONE | Observed on a real iPhone through real iCloud backup cycles, A/B: with ~8 MiB in the `osBackup: false` bucket the app was ABSENT from the backup app list; with ~8 MiB added to the backed-up bucket (excluded data still on device) the app appeared at 8.1 MB — exactly the included set. The excluded bytes never entered a backup. Test: `integration_test/backup_size_probe_test.dart` and `backup_size_probe_control_test.dart` in the `cellar_flutter` repo's example app, which hold the recipe |
 
 ## IndexedDbBackend (web)
 
 | Capability | Status | Notes |
 |---|---|---|
-| One database per bucket; atomic `wipeBucket` | DONE | `deleteDatabase` per bucket |
-| Chunked records + manifest-last crash safety | DONE | Generation-tagged so torn writes never mix generations |
-| `writtenAt` stamping (`lastModified` non-null on web) | DONE | Missing field = corruption, not compat |
-| Full conformance + Blob materialization in real Chrome | DONE | `make test-web`; Blob URLs verified via actual fetch |
-| Database files: registry store, key-space membership, whole-database copy | DONE | `_dbVersion` 2 adds the `engines` store in place; `exists` / `head` / `list` / `delete` / `deletePrefix` / `copy` see database-file keys; the copy reproduces stores, key paths, auto-increment, indexes, keys and values, verified in real Chrome against a database a virtual filesystem would build |
+| One database per bucket; atomic `wipeBucket` | DONE | `deleteDatabase` per bucket. Test: the "wipeBucket + moveBucket" group in `batteries/cellar_battery.dart`, run in real Chrome |
+| Chunked records + manifest-last crash safety | DONE | Generation-tagged so torn writes never mix generations. Test: the "failed writeStream" group in `batteries/conformance_battery.dart`, run over `IndexedDbBackend` in `runners/web_runner_test.dart` |
+| `writtenAt` stamping (`lastModified` non-null on web) | DONE | Missing field = corruption, not compat. Test: "head reports every non-null contract field" in `batteries/conformance_battery.dart` |
+| Full conformance + Blob materialization in real Chrome | DONE | `make test-web`; Blob URLs verified via actual fetch. Test: `runners/web_runner_test.dart`, `platform/web/indexed_db_blob_battery.dart` |
+| Database files: registry store, key-space membership, whole-database copy | DONE | `_dbVersion` 2 adds the `engines` store in place; `exists` / `head` / `list` / `delete` / `deletePrefix` / `copy` see database-file keys; the copy reproduces stores, key paths, auto-increment, indexes, keys and values, verified in real Chrome against a database a virtual filesystem would build. Test: `platform/web/database_file_battery.dart` |
 
 ## Remote backends
 
@@ -70,23 +73,24 @@ maintenance recipes see [`UPDATING.md`](UPDATING.md).
 
 | Capability | Status | Notes |
 |---|---|---|
-| `ChunkedBackend` (chunk + manifest over any backend) | DONE | Range reads touch only overlapping chunk records |
-| `EncryptedBackend` (BYO `FileEncryptor` + `EncryptionKeyResolver`) | DONE | Streaming chunks, per-chunk MACs, self-describing header, range reads decrypt only overlapping chunks, cross-key `copy` re-encrypts |
+| `ChunkedBackend` (chunk + manifest over any backend) | DONE | Range reads touch only overlapping chunk records. Test: `batteries/chunked_battery.dart` |
+| `EncryptedBackend` (BYO `FileEncryptor` + `EncryptionKeyResolver`) | DONE | Streaming chunks, per-chunk MACs, self-describing header, range reads decrypt only overlapping chunks, cross-key `copy` re-encrypts. Test: `batteries/encrypted_battery.dart`, `batteries/stack_battery.dart` |
 | Compression decorator | WONT_DO | Apps that store compressible data do it in two lines (`gzip.encode` before write) and own the trade; media is already compressed (~0% gain for the main payload class); transparent compression breaks the O(range) `readRange` promise unless cellar grows a block-compression format forever; S3/GCS made the same refusal. One rule to know: compress BEFORE encrypting — ciphertext doesn't compress |
 
 ## The facade — `Cellar`
 
 | Capability | Status | Notes |
 |---|---|---|
-| Three constructors (default / `atPath` / `withBackends`) | DONE | Sync construction, explicit async `open()` |
-| Pure-Dart package (no Flutter SDK, no plugins) | DONE | Native roots are caller-supplied (`roots:` / `atPath`) — the core never guesses; Flutter apps route through `cellar_flutter` |
-| Named buckets + `BucketConfig` | DONE | Name grammar validated at construction; `system_` reserved |
-| `keyPrefix` tenant scoping, scope-relative results | DONE | Listed keys round-trip into `read()` unchanged |
-| Lifecycle (maxBytes / maxAge / wipeOnOpen / runInterval / osManaged) | DONE | Eviction-error resilience via `onEvictionError`; `runLifecycleNow()` on demand; injectable clock |
-| Cross-bucket copy / move / `moveBucket` filter | DONE | Streams through, metadata carried |
-| `Cellar.databaseFile` + engine-aware cross-bucket copy (`copyPrefixAcrossBuckets`) | DONE | A prefix of objects and database files moves in one call; each key takes the door its kind needs |
-| Materialize with `decrypt` / `exclusive` axes | DONE | Path on native, Blob URL on web; live handles survive deletes |
-| `totalSize` / `objectSize` accounting | DONE | |
+| Three constructors (default / `atPath` / `withBackends`) | DONE | Sync construction, explicit async `open()`. Test: the "construction validation" and "open" groups in `batteries/cellar_battery.dart`, `platform/native/cellar_at_path_test.dart` |
+| Pure-Dart package (no Flutter SDK, no plugins) | DONE | Native roots are caller-supplied (`roots:` / `atPath`) — the core never guesses; Flutter apps route through `cellar_flutter`. Gate: `make platforms` (pana walks every platform) |
+| Named buckets + `BucketConfig` | DONE | Name grammar validated at construction; `system_` reserved. Test: the "bucket name validation" group in `batteries/cellar_battery.dart` |
+| `keyPrefix` tenant scoping, scope-relative results | DONE | Listed keys round-trip into `read()` unchanged. Test: the "keyPrefix tenant isolation" group in `batteries/cellar_battery.dart`, `batteries/scope_battery.dart` |
+| Lifecycle (maxBytes / maxAge / wipeOnOpen / runInterval / osManaged) | DONE | Eviction-error resilience via `onEvictionError`; `runLifecycleNow()` on demand; injectable clock. Test: the "Lifecycle rules" group in `batteries/cellar_battery.dart` |
+| Cross-bucket copy / move / `moveBucket` filter | DONE | Streams through, metadata carried. Test: the "cross-bucket operations" and "wipeBucket + moveBucket" groups in `batteries/cellar_battery.dart` |
+| `Cellar.databaseFile` + engine-aware cross-bucket copy (`copyPrefixAcrossBuckets`) | DONE | A prefix of objects and database files moves in one call; each key takes the door its kind needs. Test: "copyPrefixAcrossBuckets carries database file, companions and objects" in `platform/native/database_file_test.dart` |
+| `Cellar.changes` (`KeyChanged` / `PrefixChanged`) | DONE | A broadcast stream of every write as it lands, carrying the key the caller spelled and the resolved bucket; a lifecycle pass announces each evicted key; database-file bytes are outside it. Test: `batteries/changes_battery.dart`, run on the VM and in real Chrome |
+| Materialize with `decrypt` / `exclusive` axes | DONE | Path on native, Blob URL on web; live handles survive deletes. Test: `platform/native/materialize_behavior_test.dart`, `platform/web/indexed_db_blob_battery.dart` |
+| `totalSize` / `objectSize` accounting | DONE | Test: the "utilities" group in `batteries/scope_battery.dart` |
 | Key queries / secondary indexes | WONT_DO | Cellar lists by raw prefix, nothing more — search needs an index, an index needs a schema, and that's a database's job. Keep the query→key mapping in your DB (drift/hive) and fetch bytes here |
 | Per-key TTL | WONT_DO | Per-key expiry means a metadata scan (or an index) on every sweep and a second expiry vocabulary beside buckets — cost forever, for a need buckets already answer: give expiring data its own bucket (`maxAge`), or key it under a prefix and evict by prefix |
 | User-visible file storage (Files app, Downloads) | WONT_DO | A different product with different physics: user-visible files need OS dialogs, permissions, share sheets, and survive-the-app semantics. That's `device_io`'s whole job. Cellar is the app-private store; pipe bytes between them at the app layer |
@@ -96,11 +100,9 @@ maintenance recipes see [`UPDATING.md`](UPDATING.md).
 
 | Capability | Status | Notes |
 |---|---|---|
-| Strict lints + zero-issue analyzer | DONE | `analyze_core.sh` with `--fatal-infos`; suppression comments banned |
-| Makefile gates (format / analyze / analyze-floor / platforms / lint-shell / test-guards) | DONE | Shared gate scripts stamped from whuppi/ci |
-| Batteries × runners test suite | DONE | 399 VM + 339 real-Chrome executions; shape in `ARCHITECTURE.md`, the test-architecture section |
-| Runnable pure-Dart example (`example/main.dart`) | DONE | Full lifecycle as a CLI run; CI runs it (int) and its `dart compile exe` build (verify) per OS; the 7-tab Flutter showcase (journeys + smoke) lives with `cellar_flutter` |
-| CI via the shared workflow repo | BUILDING | Stock single-package callers (fast PR gate + label-triggered full-test + release lanes); first real run happens at repo go-live |
-| Repo go-live (GitHub whuppi/cellar, branch protection, release train) | DONE | Live: dev (default) + prod, device_io-parity protection (2 approvals + codeowners + the three required checks), dev/prod environments (prod release gated on maintainer review), labels seeded, maintainer + slopfairy team access. cellar_flutter is its own live repo pinning this one as a submodule |
-| Publish to pub.dev | PLANNED | Maintainer-gated; plausibly clears the publication bar (cellar_flutter publishes from its own repo) |
-| README banner image | DONE | Dark/light `<picture>` pair in `assets/` with the pub.dev flatten comment |
+| Strict lints + zero-issue analyzer | DONE | `analyze_core.sh` with `--fatal-infos`; suppression comments banned. Gate: `make analyze`, `make analyze-floor` |
+| Makefile gates (analyze / analyze-floor / platforms / lint-shell / test-guards / test / test-example) | DONE | Shared gate scripts stamped from whuppi/ci. Gate: `make check` |
+| Batteries × runners test suite | DONE | Shape in `ARCHITECTURE.md`, the test-architecture section. Gate: `make test-guards` rejects a test outside the shape, a battery a runner misses and a browser import in a VM suite |
+| Runnable pure-Dart example (`example/main.dart`) | DONE | Every capability as a CLI run, every output line pinned; CI runs the pinned test and the `dart compile exe` build (verify) per OS; the Flutter showcase (journeys + smoke) lives with `cellar_flutter`. Test: `example/example_battery.dart`, `make verify-example` |
+| CI via the shared workflow repo | DONE | Stock single-package callers (fast PR gate + label-triggered full-test + release lanes); each `ci.yml` job runs one `make check` prerequisite. Gate: `make check` |
+| Publish to pub.dev | DONE | 1.0.0 is on pub.dev; later releases are maintainer-gated through the release workflow. Gate: `make platforms` runs the pana that pub.dev runs |
