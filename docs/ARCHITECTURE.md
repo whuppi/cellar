@@ -73,12 +73,24 @@ Each names the test, or says that none exists.
    operating system's own, answered by `FileSystemOs.isStoreFull`. What
    stays a plain throw is a caller's mistake: the dispose guard's
    `StateError`, an `ArgumentError`, and the error of a stream the caller
-   supplied. Held by `core_battery.dart`, the "missing key" and "copy"
-   groups of `conformance_battery.dart`,
+   supplied. An error names the key the CALLER used, never a record of a
+   decorator's own: a `StorageError` from the store below that names an
+   object's `k__manifest` or `k__g3__c7` is rethrown by `ChunkedBackend`
+   (`namingKey`, and `_namingPrefix` for `list` and `deletePrefix`, which
+   report the prefix) as the same type with the caller's key, and the
+   original failure as its `cause` when the type has none (`rekeyed` in
+   `lib/src/core/error_keys.dart`); `EncryptedBackend` passes keys through
+   and rekeys only the plaintext copy of `materialize`. A materialized
+   copy that fails on the filesystem is a write of the key: a full volume
+   is a `StorageFullError`. Held by `core_battery.dart`, the "missing key"
+   and "copy" groups of `conformance_battery.dart`,
    `test/platform/native/file_system_errors_test.dart` (every mutation of
-   every write path fails once, and every read path), and the "a full
-   store is typed" and "a failure outside a write transaction is typed"
-   groups of `test/platform/web/indexed_db_commit_battery.dart`.
+   every write path fails once, and every read path), the "an error names
+   the key the caller used" groups of `chunked_commit_battery.dart` and
+   `encrypted_battery.dart`, and the "a full store is typed", "a failure
+   outside a write transaction is typed" and "a callback that throws
+   settles its call" groups of
+   `test/platform/web/indexed_db_commit_battery.dart`.
 6. **Writes are atomic.** Every filesystem body write (`write`,
    `writeStream`, `copy`, `copyDatabaseFile`) fills a randomly named temp
    beside the key and renames it over the key, so a process killed at any
@@ -458,6 +470,19 @@ same transaction code, with the destination key in their errors.
   later writes then fail with an `InvalidStateError`; the backend remembers
   the first failure and says in that error's cause that it follows the
   earlier one. It does not reconnect.
+- **A callback cannot strand its call.** A throw inside the handler of a
+  request or a transaction escapes into the page, and the future of the
+  call that waits on it never completes. Every such handler (`onsuccess`,
+  `onerror`, `oncomplete`, `onabort`, `onupgradeneeded`) is built by one
+  helper, `_guarded`, which completes the call's future with the error:
+  a `StorageError` or `StateError` as it is, anything else as a
+  `ReadError` or `WriteError` by the path the call is on; a handler of an
+  upgrade also aborts its transaction, so a half-built schema never
+  commits. The two exceptions have no future to settle: the connection's
+  `onversionchange` (it only closes the connection) and the read callback
+  of a write body, whose throw aborts the transaction and so fails the
+  write. Held by the "a callback that throws settles its call" group of
+  `test/platform/web/indexed_db_commit_battery.dart`.
 - **The level.** The transaction is opened with the bucket's `Durability`
   as its `durability` option (see **Durability mechanics**).
 
