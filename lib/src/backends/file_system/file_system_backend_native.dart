@@ -717,9 +717,14 @@ class FileSystemBackend
     return _reading(prefix, () async {
       final keys = await _walkKeys(prefix).toList();
       final results = <ObjectInfo>[];
-      for (final key in keys) {
-        final info = await head(key);
-        if (info != null) results.add(info);
+      for (var i = 0; i < keys.length; i += _batch) {
+        final infos = await Future.wait([
+          for (final key in keys.skip(i).take(_batch)) head(key),
+        ]);
+        results.addAll([
+          for (final info in infos)
+            if (info != null) info,
+        ]);
       }
       return results;
     });

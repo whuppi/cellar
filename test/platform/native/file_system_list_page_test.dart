@@ -98,10 +98,12 @@ void main() {
       () async {
         String? cursor;
         var seen = 0;
+        var pages = 0;
         do {
           final page = await backend.listPage('', cursor: cursor, limit: 10);
           seen += page.entries.length;
           cursor = page.cursor;
+          expect(++pages, lessThanOrEqualTo(101), reason: 'the walk must end');
         } while (cursor != null);
 
         expect(seen, 1000);
