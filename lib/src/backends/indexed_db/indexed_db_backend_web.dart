@@ -545,13 +545,16 @@ class _RawIndexedDbBackend
 
   // ── Write transactions ──
 
-  /// The first failure a write reported, kept as text. After a backing-store
-  /// error Chrome closes every connection of the origin, and the writes that
-  /// follow fail with an `InvalidStateError` that says nothing about why.
+  /// The first failure a write reported since a write last committed, kept as
+  /// text. A browser may close every connection of the origin after a
+  /// backing-store error (Chrome was observed to), and the writes that follow
+  /// then fail with an `InvalidStateError` that says nothing about why. The
+  /// failure is forgotten when a write commits: the connection works.
   String? _firstWriteFailure;
 
   /// The error a failed write to [key] is reported as. Records the first
-  /// failure, and ties a later `InvalidStateError` to it.
+  /// failure, and says of a later `InvalidStateError` that it may follow from
+  /// it: the error alone does not tell the cause.
   WriteError _writeFailed(String key, Object? failure) {
     final mapped = mapWriteFailure(key, failure);
     final earlier = _firstWriteFailure;
@@ -559,8 +562,8 @@ class _RawIndexedDbBackend
       return WriteError(
         key,
         cause:
-            'the connection was closed after an earlier write failed '
-            '($earlier): ${mapped.cause}',
+            'an earlier write failed ($earlier), and this failure may follow '
+            'from it: ${mapped.cause}',
       );
     }
     _firstWriteFailure ??= '${mapped.cause}';
@@ -577,14 +580,18 @@ class _RawIndexedDbBackend
     List<String> stores,
     String key,
     T Function(_WriteTx tx) body,
-  ) async => _commit(
-    await _getDb((failure) => _writeFailed(key, failure)),
-    stores,
-    key,
-    body,
-    durability: _durability,
-    failed: _writeFailed,
-  );
+  ) async {
+    final result = await _commit(
+      await _getDb((failure) => _writeFailed(key, failure)),
+      stores,
+      key,
+      body,
+      durability: _durability,
+      failed: _writeFailed,
+    );
+    _firstWriteFailure = null;
+    return result;
+  }
 
   // ── Write ──
 
