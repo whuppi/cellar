@@ -70,10 +70,14 @@ final class SidecarEntry {
   /// Whether this entry says nothing: no content type and no metadata.
   bool get isEmpty => contentType == null && metadata.isEmpty;
 
-  bool _sameAs(SidecarEntry other) =>
-      contentType == other.contentType &&
-      metadata.length == other.metadata.length &&
-      metadata.entries.every((e) => other.metadata[e.key] == e.value);
+  /// Whether this entry has exactly [otherContentType] and [otherMetadata].
+  bool hasContentOf(
+    String? otherContentType,
+    Map<String, String> otherMetadata,
+  ) =>
+      contentType == otherContentType &&
+      metadata.length == otherMetadata.length &&
+      metadata.entries.every((e) => otherMetadata[e.key] == e.value);
 
   Map<String, Object?> _toJson() => {
     'contentType': contentType,
@@ -156,7 +160,9 @@ final class Sidecar {
     final isPrevious = previousBody?.matches(size, modified) ?? false;
     final isCurrent = current.body?.matches(size, modified) ?? false;
     if (isPrevious && !isCurrent) return previous!;
-    if (isPrevious && isCurrent && !current._sameAs(previous!)) {
+    if (isPrevious &&
+        isCurrent &&
+        !current.hasContentOf(previous!.contentType, previous.metadata)) {
       final previousCrc = previousBody!.crc32;
       final currentCrc = current.body!.crc32;
       if (previousCrc != null && currentCrc != null) {

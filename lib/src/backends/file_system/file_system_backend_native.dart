@@ -113,7 +113,9 @@ class FileSystemBackend
   bool _osBackupApplied = false;
 
   String _file(String key) => '$_baseDir/$key';
-  String _sidecarOf(String path) => '$path.meta.json';
+  static const String _sidecarSuffix = '.meta.json';
+
+  String _sidecarOf(String path) => '$path$_sidecarSuffix';
 
   /// The folder that holds [path]: everything before its last separator
   /// (`\` counts on Windows paths).
@@ -250,18 +252,33 @@ class FileSystemBackend
         final old = oldFacts == null
             ? SidecarEntry.none
             : await _entryAt(path, oldFacts);
+        var newCrc = crc;
+        var oldCrc = oldFacts == null ? null : _crcIfSame(old, oldFacts);
+        // A body that cannot be told from the one it replaces by size and
+        // time can only be told by its bytes, and a crash between the
+        // sidecar and the body rename would otherwise read the wrong
+        // metadata. Each side's checksum is read from its file only in this
+        // case, and only when the writer does not already have it.
+        if (oldFacts != null &&
+            oldFacts.size == tempFacts.size &&
+            oldFacts.modified.microsecondsSinceEpoch ==
+                tempFacts.modified.microsecondsSinceEpoch &&
+            !old.hasContentOf(contentType, metadata)) {
+          newCrc ??= await _crcOf(temp);
+          oldCrc ??= await _crcOf(path);
+        }
         final sidecar = Sidecar(
           current: SidecarEntry(
             contentType: contentType,
             metadata: metadata,
-            body: _identityOf(tempFacts, crc32: crc),
+            body: _identityOf(tempFacts, crc32: newCrc),
           ),
           previous: SidecarEntry(
             contentType: old.contentType,
             metadata: old.metadata,
             body: oldFacts == null
                 ? null
-                : _identityOf(oldFacts, crc32: _crcIfSame(old, oldFacts)),
+                : _identityOf(oldFacts, crc32: oldCrc),
           ),
         );
         await _commitSidecar(sidecarPath, sidecar, temps);
@@ -481,16 +498,20 @@ class FileSystemBackend
     // backup exclusion) that a delete-and-recreate would silently lose.
     // Each folder that lost an entry is flushed once, after every delete,
     // so a returned delete cannot come back after a power cut.
+    // Loose files go through [_deleteFiles], which keeps a body from losing
+    // its sidecar before the body itself is gone.
     final changed = <String>{};
     if (prefix.isEmpty) {
       if (await _os.folderExists(_baseDir)) {
-        await for (final entry in _os.listFolder(_baseDir, recursive: false)) {
-          if (entry.isFile) {
-            await _os.deleteFile(entry.path);
-            changed.add(_parentOf(entry.path));
-          } else {
-            await _deleteSubtree(entry.path, changed);
-          }
+        final entries = await _os
+            .listFolder(_baseDir, recursive: false)
+            .toList();
+        await _deleteFiles([
+          for (final entry in entries)
+            if (entry.isFile) entry.path,
+        ]);
+        for (final entry in entries) {
+          if (!entry.isFile) await _deleteSubtree(entry.path, changed);
         }
       }
       await _flushFolders(changed);
@@ -510,23 +531,49 @@ class FileSystemBackend
         '$_baseDir/${prefix.substring(0, prefix.lastIndexOf('/') + 1)}';
     if (!await _os.folderExists(parent)) return;
     final fullPrefix = _keyForm('$_baseDir/$prefix');
-    await for (final entry in _os.listFolder(parent, recursive: false)) {
-      if (!_keyForm(entry.path).startsWith(fullPrefix)) continue;
-      if (entry.isFile) {
-        await _os.deleteFile(entry.path);
-        changed.add(_parentOf(entry.path));
-      } else {
-        await _deleteSubtree(entry.path, changed);
-      }
+    final entries = [
+      await for (final entry in _os.listFolder(parent, recursive: false))
+        if (_keyForm(entry.path).startsWith(fullPrefix)) entry,
+    ];
+    await _deleteFiles([
+      for (final entry in entries)
+        if (entry.isFile) entry.path,
+    ]);
+    for (final entry in entries) {
+      if (!entry.isFile) await _deleteSubtree(entry.path, changed);
     }
     await _flushFolders(changed);
   }
 
+  /// Deletes [files] in two phases, each ending with one flush of every
+  /// folder it removed from: first every file that is not a sidecar, then
+  /// the sidecars. A power cut then never keeps a sidecar's removal and
+  /// loses its body's, which would leave an object that lost its metadata,
+  /// and the cost is two flushes per folder, however many files there are.
+  Future<void> _deleteFiles(List<String> files) async {
+    final sidecars = {
+      for (final file in files)
+        if (file.endsWith(_sidecarSuffix)) file,
+    };
+    for (final phase in [
+      [
+        for (final file in files)
+          if (!sidecars.contains(file)) file,
+      ],
+      sidecars.toList(),
+    ]) {
+      for (final file in phase) {
+        await _os.deleteFile(file);
+      }
+      await _flushFolders({for (final file in phase) _parentOf(file)});
+    }
+  }
+
   /// Recursive directory delete honoring Windows tombstones: try the fast
   /// whole-tree delete; when held files block it (Windows), fall back to
-  /// per-file safe deletes and a best-effort rmdir. Adds to [changed] every
-  /// folder whose entries changed: [dir]'s parent, and each folder that
-  /// lost a file when the fallback ran.
+  /// per-file safe deletes and a best-effort rmdir. Adds [dir]'s parent to
+  /// [changed]; the folders that lost a file in the fallback are flushed by
+  /// [_deleteFiles].
   Future<void> _deleteSubtree(String dir, Set<String> changed) async {
     if (!await _os.folderExists(dir)) return;
     final parent = _parentOf(
@@ -539,12 +586,10 @@ class FileSystemBackend
     } on FileSystemException {
       // Fall through to per-file deletion with tombstone fallback.
     }
-    await for (final entry in _os.listFolder(dir, recursive: true)) {
-      if (entry.isFile) {
-        await _os.deleteFile(entry.path);
-        changed.add(_parentOf(entry.path));
-      }
-    }
+    await _deleteFiles([
+      await for (final entry in _os.listFolder(dir, recursive: true))
+        if (entry.isFile) entry.path,
+    ]);
     try {
       await _os.deleteFolder(dir, recursive: true);
     } on FileSystemException {
@@ -691,7 +736,7 @@ class FileSystemBackend
   String _keyForm(String path) => path.replaceAll('\\', '/');
 
   bool _isUserFile(String path) {
-    if (path.endsWith('.meta.json')) return false;
+    if (path.endsWith(_sidecarSuffix)) return false;
     if (path.contains(tombstoneSuffix)) return false;
     if (path.contains(writeTempSuffix)) return false;
     return true;

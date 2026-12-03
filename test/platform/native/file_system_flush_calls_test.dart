@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/write_options.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
@@ -135,6 +136,35 @@ void main() {
         disk.events.clear();
         await backend.deletePrefix('b/');
         expect(disk.events, ['flush ${level.name} files=[] folders=[/store]']);
+      });
+
+      test('deletePrefix of many objects with metadata flushes each folder '
+          'twice: bodies first, then sidecars', () async {
+        const options = WriteOptions(contentType: 'a/a');
+        for (var i = 0; i < 5; i++) {
+          await backend.write('p$i', bytes('x'), options);
+        }
+        disk.events.clear();
+        await backend.deletePrefix('p');
+        expect(disk.events, [
+          'flush ${level.name} files=[] folders=[/store]',
+          'flush ${level.name} files=[] folders=[/store]',
+        ]);
+      });
+
+      test('delete of an object with metadata flushes after the body and '
+          'after the sidecar', () async {
+        await backend.write(
+          'd/k',
+          bytes('x'),
+          const WriteOptions(contentType: 'a/a'),
+        );
+        disk.events.clear();
+        await backend.delete('d/k');
+        expect(disk.events, [
+          'flush ${level.name} files=[] folders=[/store/d]',
+          'flush ${level.name} files=[] folders=[/store/d]',
+        ]);
       });
 
       test('a failed flush fails the write and removes the temp', () async {
