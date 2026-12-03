@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:cellar/src/decorators/chunked/chunk_records.dart';
+import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -60,15 +61,23 @@ import 'package:cellar/src/core/errors.dart';
 /// ## Atomicity caveats
 ///
 /// The backing backend is not assumed to provide multi-key
-/// transactions, so a write is a sequence of single-record steps: chunks,
-/// then the manifest that names them, then the removal of the previous
-/// generation. A reader sees the old object or the new one, never a mix. A
-/// failure between steps leaves garbage, never a missing chunk under a
-/// manifest.
+/// transactions. Over a backing that applies a whole change at once
+/// (IndexedDB does), a buffered `write` puts every chunk and the manifest,
+/// and removes the previous generation, in one step; a streamed `write` and
+/// `copy` put their chunks as they fill and commit with one step; `delete`
+/// and a metadata change are one step each. Nothing of a failed step is
+/// visible, and what a dead process leaves is garbage that no manifest
+/// names.
 ///
-/// A metadata change reads the manifest, then writes it back. A write that
-/// commits a new generation between the two has its pointer overwritten, and
-/// the object is then unreadable.
+/// Over any other backing the layer does the same work as ordered
+/// single-record steps: chunks, then the manifest that names them, then the
+/// removal of the previous generation. A reader still sees the old object or
+/// the new one, never a mix, and a failure between steps leaves garbage,
+/// never a missing chunk under a manifest. Two limits remain there. A
+/// metadata change reads the manifest and writes it back, so a write that
+/// commits a new generation between the two has its pointer overwritten and
+/// the object is then unreadable. And a delete or a write that fails midway
+/// leaves more garbage, removed by the next write of the key.
 ///
 /// Two callers writing to the SAME key concurrently can
 /// interleave each other's chunk writes; that's a caller-side
@@ -88,7 +97,12 @@ class ChunkedBackend
   ChunkedBackend({
     required StorageBackend backing,
     this.chunkSize = defaultChunkSize,
-  }) : _backing = backing;
+  }) : _backing = backing,
+       // `is` does not promote to an unrelated interface — the cast is the
+       // narrowing the check just proved safe.
+       _store = backing is ChunkStoreBacking
+           ? backing as ChunkStoreBacking
+           : null;
 
   /// Default chunk size — 64 KiB.
   ///
@@ -118,6 +132,9 @@ class ChunkedBackend
   static const String _metaTotalSize = 'totalSize';
 
   final StorageBackend _backing;
+
+  /// The backing's atomic steps, when it offers them.
+  final ChunkStoreBacking? _store;
 
   /// Plaintext bytes per chunk record.
   final int chunkSize;
@@ -153,10 +170,43 @@ class ChunkedBackend
     final previous = await _readManifest(key);
     await _removeGarbage(key, previous);
     final generation = (previous?.generation ?? -1) + 1;
+    final store = _store;
+    if (store != null) {
+      // Every chunk, the manifest and the removal of the previous generation
+      // become visible together, or not at all.
+      final puts = <String, ({Uint8List bytes, WriteOptions options})>{};
+      var chunkCount = 0;
+      for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+        final end = offset + chunkSize > bytes.length
+            ? bytes.length
+            : offset + chunkSize;
+        puts[chunkKeyFor(key, generation, chunkCount)] = (
+          bytes: Uint8List.sublistView(bytes, offset, end),
+          options: const WriteOptions(),
+        );
+        chunkCount++;
+      }
+      puts[_manifestKey(key)] = _manifestPut(
+        generation: generation,
+        chunkCount: chunkCount,
+        totalSize: bytes.length,
+        contentType: options.contentType,
+        metadata: options.metadata,
+      );
+      await store.applyAtomically(
+        puts: puts,
+        deletes: _chunkKeys(key, previous),
+      );
+      return;
+    }
     final put = <String>[];
-    final int chunkCount;
     try {
-      chunkCount = await _writeChunksFromBytes(key, generation, bytes, put);
+      final chunkCount = await _writeChunksFromBytes(
+        key,
+        generation,
+        bytes,
+        put,
+      );
       await _writeManifest(
         key,
         generation: generation,
@@ -241,19 +291,36 @@ class ChunkedBackend
         put.add(chunkKeyFor(key, generation, index));
         return _putChunk(key, generation, index, bytes);
       });
-      await _writeManifest(
-        key,
-        generation: generation,
-        chunkCount: written.chunkCount,
-        totalSize: written.totalSize,
-        contentType: contentType,
-        metadata: metadata,
-      );
+      final store = _store;
+      if (store != null) {
+        await store.applyAtomically(
+          puts: {
+            _manifestKey(key): _manifestPut(
+              generation: generation,
+              chunkCount: written.chunkCount,
+              totalSize: written.totalSize,
+              contentType: contentType,
+              metadata: metadata,
+            ),
+          },
+          deletes: _chunkKeys(key, previous),
+        );
+      } else {
+        await _writeManifest(
+          key,
+          generation: generation,
+          chunkCount: written.chunkCount,
+          totalSize: written.totalSize,
+          contentType: contentType,
+          metadata: metadata,
+        );
+      }
     } on Object {
       await _discard(put);
       rethrow;
     }
-    await _deleteChunks(key, previous);
+    // With the atomic step the previous generation went with the commit.
+    if (_store == null) await _deleteChunks(key, previous);
   }
 
   /// Puts the chunks of [bytes] under [generation], recording each record
@@ -377,19 +444,33 @@ class ChunkedBackend
       await _removeGarbage(key, null);
       return;
     }
+    final store = _store;
+    if (store != null) {
+      await store.applyAtomically(
+        puts: const {},
+        deletes: [_manifestKey(key), ..._chunkKeys(key, manifest)],
+      );
+      return;
+    }
     // The manifest goes first: with it gone the key reads as absent, and a
     // failure after it leaves garbage, never a manifest without its chunks.
     await _backing.delete(_manifestKey(key));
     await _deleteChunks(key, manifest);
   }
 
+  /// The record keys of the chunks [manifest] names; none for no manifest.
+  List<String> _chunkKeys(String key, ChunkedManifest? manifest) => [
+    if (manifest != null)
+      for (var i = 0; i < manifest.chunkCount; i++)
+        chunkKeyFor(key, manifest.generation, i),
+  ];
+
   /// Removes the chunks of [manifest]'s generation, by exact record key.
   /// Called after the manifest swap or delete, so a failure here can only
   /// leave garbage, never a torn object.
   Future<void> _deleteChunks(String key, ChunkedManifest? manifest) async {
-    if (manifest == null) return;
-    for (var i = 0; i < manifest.chunkCount; i++) {
-      await _backing.delete(chunkKeyFor(key, manifest.generation, i));
+    for (final recordKey in _chunkKeys(key, manifest)) {
+      await _backing.delete(recordKey);
     }
   }
 
@@ -401,12 +482,21 @@ class ChunkedBackend
       key,
       await _listKeys('$key$generationPrefix'),
     );
-    for (final record in records) {
-      final named =
-          manifest != null &&
-          record.generation == manifest.generation &&
-          record.index < manifest.chunkCount;
-      if (!named) await _backing.delete(record.recordKey);
+    final garbage = [
+      for (final record in records)
+        if (manifest == null ||
+            record.generation != manifest.generation ||
+            record.index >= manifest.chunkCount)
+          record.recordKey,
+    ];
+    if (garbage.isEmpty) return;
+    final store = _store;
+    if (store != null) {
+      await store.applyAtomically(puts: const {}, deletes: garbage);
+      return;
+    }
+    for (final recordKey in garbage) {
+      await _backing.delete(recordKey);
     }
   }
 
@@ -425,9 +515,11 @@ class ChunkedBackend
 
   /// The keys of the backing records that begin with [prefix]. The prefix
   /// only narrows what is read: nothing is ever deleted by it.
-  Future<List<String>> _listKeys(String prefix) async => [
-    for (final info in await _backing.list(prefix)) info.key,
-  ];
+  Future<List<String>> _listKeys(String prefix) async {
+    final store = _store;
+    if (store != null) return store.listKeys(prefix);
+    return [for (final info in await _backing.list(prefix)) info.key];
+  }
 
   @override
   Future<void> deletePrefix(String prefix) async {
@@ -518,9 +610,27 @@ class ChunkedBackend
     Map<String, String> metadata = const {},
   }) async {
     checkNotDisposed();
-    final manifest = await _readManifest(key);
-    if (manifest == null) throw FileNotFoundError(key);
+    final store = _store;
     try {
+      if (store != null) {
+        // Read and written in one step: a write that commits a new
+        // generation meanwhile keeps its pointer.
+        await store.changeMetadata(_manifestKey(key), (_, current) {
+          final counts = _manifestCounts(current);
+          return (
+            contentType: contentType,
+            metadata: _manifestMetadata(
+              generation: counts.generation,
+              chunkCount: counts.chunkCount,
+              totalSize: counts.totalSize,
+              metadata: metadata,
+            ),
+          );
+        });
+        return;
+      }
+      final manifest = await _readManifest(key);
+      if (manifest == null) throw FileNotFoundError(key);
       await _backing.updateMetadata(
         _manifestKey(key),
         contentType: contentType,
@@ -636,20 +746,34 @@ class ChunkedBackend
     // Backings store metadata via WriteOptions — same path everything else
     // already goes through. Reading is symmetric: head() returns the
     // metadata back out.
-    await _backing.write(
-      _manifestKey(key),
-      Uint8List(0),
-      WriteOptions(
-        contentType: contentType,
-        metadata: _manifestMetadata(
-          generation: generation,
-          chunkCount: chunkCount,
-          totalSize: totalSize,
-          metadata: metadata,
-        ),
-      ),
+    final put = _manifestPut(
+      generation: generation,
+      chunkCount: chunkCount,
+      totalSize: totalSize,
+      contentType: contentType,
+      metadata: metadata,
     );
+    await _backing.write(_manifestKey(key), put.bytes, put.options);
   }
+
+  ({Uint8List bytes, WriteOptions options}) _manifestPut({
+    required int generation,
+    required int chunkCount,
+    required int totalSize,
+    String? contentType,
+    Map<String, String> metadata = const {},
+  }) => (
+    bytes: Uint8List(0),
+    options: WriteOptions(
+      contentType: contentType,
+      metadata: _manifestMetadata(
+        generation: generation,
+        chunkCount: chunkCount,
+        totalSize: totalSize,
+        metadata: metadata,
+      ),
+    ),
+  );
 
   Map<String, String> _manifestMetadata({
     required int generation,
@@ -669,19 +793,25 @@ class ChunkedBackend
     return _decodeManifest(info);
   }
 
+  ({int generation, int chunkCount, int totalSize}) _manifestCounts(
+    Map<String, String> raw,
+  ) => (
+    generation: int.tryParse(raw[_metaGeneration] ?? '') ?? 0,
+    chunkCount: int.tryParse(raw[_metaChunkCount] ?? '') ?? 0,
+    totalSize: int.tryParse(raw[_metaTotalSize] ?? '') ?? 0,
+  );
+
   ChunkedManifest _decodeManifest(ObjectInfo info) {
     final raw = info.metadata;
-    final generation = int.tryParse(raw[_metaGeneration] ?? '') ?? 0;
-    final chunkCount = int.tryParse(raw[_metaChunkCount] ?? '') ?? 0;
-    final totalSize = int.tryParse(raw[_metaTotalSize] ?? '') ?? 0;
+    final counts = _manifestCounts(raw);
     final userMeta = Map<String, String>.from(raw)
       ..remove(_metaGeneration)
       ..remove(_metaChunkCount)
       ..remove(_metaTotalSize);
     return ChunkedManifest(
-      generation: generation,
-      chunkCount: chunkCount,
-      totalSize: totalSize,
+      generation: counts.generation,
+      chunkCount: counts.chunkCount,
+      totalSize: counts.totalSize,
       contentType: info.contentType,
       metadata: userMeta,
       lastModified: info.lastModified,

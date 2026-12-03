@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
+import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/database_file.dart';
@@ -279,7 +280,9 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
 // backing — no JS runtime required for unit tests.
 // ══════════════════════════════════════════════════════════════════════════
 
-class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
+class _RawIndexedDbBackend
+    with DisposeGuard
+    implements StorageBackend, ChunkStoreBacking {
   _RawIndexedDbBackend({required String dbName, required Durability durability})
     : _dbName = dbName,
       _durability = durability;
@@ -605,15 +608,73 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
-  }) => _write([_storeName], key, (tx) {
+  }) => changeMetadata(
+    key,
+    (_, _) => (contentType: contentType, metadata: metadata),
+  );
+
+  // ── The chunk layer's steps ──
+
+  @override
+  Future<List<String>> listKeys(String prefix) async {
+    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+    final store = await _readStore();
+    final keys = await _readRequest(store.getAllKeys(range));
+    return [
+      for (final key in (keys! as JSArray<JSAny?>).toDart)
+        (key! as JSString).toDart,
+    ];
+  }
+
+  @override
+  Future<void> applyAtomically({
+    required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
+    required List<String> deletes,
+  }) => _write(
+    [_storeName],
+    puts.keys.firstOrNull ?? deletes.firstOrNull ?? '',
+    (tx) {
+      final store = tx.store(_storeName);
+      for (final entry in puts.entries) {
+        final record = _buildRecord(
+          entry.value.bytes,
+          entry.value.options.contentType,
+          entry.value.options.metadata,
+        );
+        store.put(record, entry.key.toJS);
+      }
+      for (final key in deletes) {
+        store.delete(key.toJS);
+      }
+    },
+  );
+
+  @override
+  Future<void> changeMetadata(
+    String key,
+    ({String? contentType, Map<String, String> metadata}) Function(
+      String? contentType,
+      Map<String, String> metadata,
+    )
+    change,
+  ) => _write([_storeName], key, (tx) {
     final store = tx.store(_storeName);
     tx.read(store.get(key.toJS), (current) {
       if (current == null) {
         tx.fail(FileNotFoundError(key));
         return;
       }
-      final bytes = _extractBody(key, current);
-      store.put(_buildRecord(bytes, contentType, metadata), key.toJS);
+      final info = _parseObjectInfo(key, current);
+      final changed = change(info.contentType, info.metadata);
+      store.put(
+        _buildRecord(
+          _extractBody(key, current),
+          changed.contentType,
+          changed.metadata,
+          writtenAt: info.lastModified,
+        ),
+        key.toJS,
+      );
     });
   });
 
@@ -717,8 +778,9 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
   JSObject _buildRecord(
     Uint8List bytes,
     String? contentType,
-    Map<String, String> metadata,
-  ) {
+    Map<String, String> metadata, {
+    DateTime? writtenAt,
+  }) {
     return <String, Object?>{
           'body': bytes.toJS,
           'contentType': contentType?.toJS,
@@ -726,7 +788,12 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
           // Cellar-maintained write timestamp. IndexedDB has no native
           // last-modified tracking; we write it on every put so ObjectInfo
           // can return a non-null lastModified on web. Stored as ms-since-epoch.
-          'writtenAt': DateTime.now().toUtc().millisecondsSinceEpoch.toJS,
+          // A metadata change passes the existing time on: age is the age of
+          // the bytes.
+          'writtenAt': (writtenAt ?? DateTime.now())
+              .toUtc()
+              .millisecondsSinceEpoch
+              .toJS,
         }.jsify()
         as JSObject;
   }

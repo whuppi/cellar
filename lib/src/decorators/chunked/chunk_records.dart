@@ -1,7 +1,9 @@
 /// One chunk record of an object, as named by its backing-record key.
 typedef ChunkRecord = ({String recordKey, int generation, int index});
 
-final _chunkTail = RegExp(r'^(0|[1-9][0-9]*)__c(0|[1-9][0-9]*)$');
+// At most 15 digits: every such number is an exact integer on the web too,
+// where an `int` is a double and a longer one would parse to a rounded value.
+final _chunkTail = RegExp(r'^(0|[1-9][0-9]{0,14})__c(0|[1-9][0-9]{0,14})$');
 
 /// The chunk records that belong to [key] among [recordKeys]: those that are
 /// exactly `<key>__g<digits>__c<digits>`, with the generation and index parsed.
