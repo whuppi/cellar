@@ -6,6 +6,7 @@ import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -90,6 +91,12 @@ class FileSystemBackend
   @override
   Future<List<ObjectInfo>> list(String prefix) =>
       throw UnsupportedError('stub');
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) => throw UnsupportedError('stub');
   @override
   Future<void> copy(String sourceKey, String destKey) =>
       throw UnsupportedError('stub');

@@ -12,6 +12,7 @@ import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -169,6 +170,82 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
       if (listed.add(record.key)) results.add(await _databaseFileInfo(record));
     }
     return results;
+  }
+
+  // A walk covers two sources, objects first and then the database-file
+  // registry, with one cursor: its first character says which source the
+  // walk is in. `o<cursor of the chunk layer>` is in the objects. `d<key>` is
+  // in the registry and resumes after that registry key; a bare `d` is the
+  // start of the registry. A page whose objects end inside it goes on into
+  // the registry for the room it has left; when it has none left, its cursor
+  // is the bare `d`. A registry key that is also an object is returned with
+  // the objects, as [list] returns it, and skipped here.
+  static const String _objectsTag = 'o';
+  static const String _registryTag = 'd';
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    checkNotDisposed();
+    validatePageLimit(limit);
+    var entries = <ObjectEntry>[];
+    var after = '';
+    if (cursor == null || cursor.startsWith(_objectsTag)) {
+      final page = await super.listPage(
+        prefix,
+        cursor: cursor?.substring(_objectsTag.length),
+        limit: limit,
+      );
+      final next = page.cursor;
+      if (next != null) {
+        return ListPage(entries: page.entries, cursor: '$_objectsTag$next');
+      }
+      if (page.entries.length >= limit) {
+        return ListPage(entries: page.entries, cursor: _registryTag);
+      }
+      entries = [...page.entries];
+    } else if (!cursor.startsWith(_registryTag)) {
+      throw ArgumentError.value(
+        cursor,
+        'cursor',
+        'not a cursor this backend made for the prefix "$prefix"',
+      );
+    } else {
+      after = cursor.substring(_registryTag.length);
+      if (after.isNotEmpty && !after.startsWith(prefix)) {
+        throw ArgumentError.value(
+          cursor,
+          'cursor',
+          'not a cursor this backend made for the prefix "$prefix"',
+        );
+      }
+    }
+    final room = limit - entries.length;
+    final records = await _raw.databaseFilesPage(
+      prefix,
+      after: after.isEmpty ? null : after,
+      limit: room,
+    );
+    for (final record in records) {
+      if (await super.exists(record.key)) continue;
+      entries.add(
+        ObjectEntry(
+          key: record.key,
+          storedBytes: await _databaseFileDbSize(
+            record.databaseName,
+            record.key,
+          ),
+          lastModified: record.openedAt,
+        ),
+      );
+    }
+    return ListPage(
+      entries: entries,
+      cursor: records.length < room ? null : '$_registryTag${records.last.key}',
+    );
   }
 
   @override
@@ -660,15 +737,67 @@ class _RawIndexedDbBackend
 
   // ── The chunk layer's steps ──
 
+  /// The range of the keys that begin with [prefix] and, when [after] is
+  /// given, come after it. The browser keeps keys in UTF-16 code-unit order,
+  /// the order Dart compares strings in.
+  web.IDBKeyRange _recordRange(String prefix, String? after) => after == null
+      ? web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS)
+      : web.IDBKeyRange.bound(after.toJS, '$prefix\uffff'.toJS, true);
+
   @override
-  Future<List<String>> listKeys(String prefix) => _reading(prefix, () async {
-    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+  Future<List<String>> listKeys(String prefix, {String? after, int? limit}) =>
+      _reading(prefix, () async {
+        if (limit != null) validatePageLimit(limit);
+        final range = _recordRange(prefix, after);
+        final store = await _readStore(prefix);
+        final request = limit == null
+            ? store.getAllKeys(range)
+            : store.getAllKeys(range, limit);
+        final keys = await _readRequest(request, prefix);
+        return [
+          for (final key in (keys! as JSArray<JSAny?>).toDart)
+            (key! as JSString).toDart,
+        ];
+      });
+
+  /// Records of this store as entries, `r` plus the last key as the cursor.
+  /// The keys and the values come from two requests of one transaction over
+  /// the same range and count, so they are the same records in the same
+  /// order. Every record is an entry here: this layer knows no suffixes.
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) => _reading(prefix, () async {
+    validatePageLimit(limit);
+    final range = _recordRange(prefix, cursorKey(cursor, 'r', prefix));
     final store = await _readStore(prefix);
-    final keys = await _readRequest(store.getAllKeys(range), prefix);
-    return [
-      for (final key in (keys! as JSArray<JSAny?>).toDart)
-        (key! as JSString).toDart,
-    ];
+    final keysRequest = store.getAllKeys(range, limit);
+    final valuesRequest = store.getAll(range, limit);
+    final keys = (await _readRequest(keysRequest, prefix))! as JSArray<JSAny?>;
+    final values =
+        (await _readRequest(valuesRequest, prefix))! as JSArray<JSAny?>;
+    final entries = <ObjectEntry>[];
+    final dartKeys = keys.toDart;
+    final dartValues = values.toDart;
+    for (var i = 0; i < dartKeys.length; i++) {
+      final key = (dartKeys[i]! as JSString).toDart;
+      final info = _parseObjectInfo(key, dartValues[i]!);
+      entries.add(
+        ObjectEntry(
+          key: key,
+          storedBytes: info.size,
+          lastModified: info.lastModified,
+        ),
+      );
+    }
+    return ListPage(
+      entries: entries,
+      cursor: dartKeys.length < limit
+          ? null
+          : 'r${(dartKeys.last! as JSString).toDart}',
+    );
   });
 
   @override
@@ -770,6 +899,32 @@ class _RawIndexedDbBackend
 
   Future<List<_DatabaseFileRecord>> databaseFilesWithPrefix(String prefix) =>
       _reading(prefix, () => _databaseFilesWithPrefix(prefix));
+
+  /// At most [limit] registry records whose key begins with [prefix] and
+  /// comes after [after], in key order. The keys and the values come from two
+  /// requests of one transaction over the same range and count.
+  Future<List<_DatabaseFileRecord>> databaseFilesPage(
+    String prefix, {
+    required String? after,
+    required int limit,
+  }) => _reading(prefix, () async {
+    final range = _recordRange(prefix, after);
+    final store = await _readStoreNamed(_enginesStore, prefix);
+    final keysRequest = store.getAllKeys(range, limit);
+    final valuesRequest = store.getAll(range, limit);
+    final keys = (await _readRequest(keysRequest, prefix))! as JSArray<JSAny?>;
+    final values =
+        (await _readRequest(valuesRequest, prefix))! as JSArray<JSAny?>;
+    final dartKeys = keys.toDart;
+    final dartValues = values.toDart;
+    return [
+      for (var i = 0; i < dartKeys.length; i++)
+        _parseDatabaseFileRecord(
+          (dartKeys[i]! as JSString).toDart,
+          dartValues[i]!,
+        ),
+    ];
+  });
 
   Future<List<_DatabaseFileRecord>> _databaseFilesWithPrefix(
     String prefix,
@@ -1124,14 +1279,17 @@ ReadError mapReadFailure(String key, Object? failure) {
 
 /// Runs [body], a read for [key]. What the browser fails with, a thrown JS
 /// error included, is a [ReadError]; a [StorageError] the body raised passes
-/// through, and so does a [StateError], which is a caller's mistake (a use
-/// after dispose), never the store's failure.
+/// through, and so do a [StateError] (a use after dispose) and an
+/// [ArgumentError] (a bad page limit or cursor), which are a caller's
+/// mistakes, never the store's failure.
 Future<T> _reading<T>(String key, Future<T> Function() body) async {
   try {
     return await body();
   } on StorageError {
     rethrow;
   } on StateError {
+    rethrow;
+  } on ArgumentError {
     rethrow;
   } catch (error, stack) {
     Error.throwWithStackTrace(mapReadFailure(key, error), stack);

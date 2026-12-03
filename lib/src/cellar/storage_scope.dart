@@ -5,6 +5,7 @@ import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/key_validation.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -238,6 +239,38 @@ class StorageScope {
     validatePrefix(pathPrefix);
     final objects = await _backend.list(prefix(pathPrefix));
     return objects.map(_unscoped).toList();
+  }
+
+  /// One page of the scoped keys under [pathPrefix] (raw string prefix): see
+  /// [StorageBackend.listPage]. Keys are scope-relative, as in [list], and a
+  /// cursor is for the same [pathPrefix] and the same scope that made it.
+  Future<ListPage> listPage(
+    String pathPrefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    validatePrefix(pathPrefix);
+    final page = await _backend.listPage(
+      prefix(pathPrefix),
+      cursor: cursor,
+      limit: limit,
+    );
+    return ListPage(
+      entries: [for (final entry in page.entries) _unscopedEntry(entry)],
+      cursor: page.cursor,
+    );
+  }
+
+  ObjectEntry _unscopedEntry(ObjectEntry entry) {
+    final p = keyPrefix;
+    if (p == null) return entry;
+    final scoped = '$p/';
+    if (!entry.key.startsWith(scoped)) return entry;
+    return ObjectEntry(
+      key: entry.key.substring(scoped.length),
+      storedBytes: entry.storedBytes,
+      lastModified: entry.lastModified,
+    );
   }
 
   /// Like [list] but returns just the keys.

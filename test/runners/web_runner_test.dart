@@ -46,6 +46,13 @@ void main() {
     ),
   );
   runStorageBackendConformance(
+    'ChunkedBackend over a chunk store',
+    create: () => ChunkedBackend(
+      backing: AtomicBackend(InMemoryBackend()),
+      chunkSize: 64 * 1024,
+    ),
+  );
+  runStorageBackendConformance(
     'EncryptedBackend over InMemory',
     create: () => EncryptedBackend(
       inner: InMemoryBackend(),

@@ -15,6 +15,33 @@ final class ListPage {
   final String? cursor;
 }
 
+/// Throws [ArgumentError] when [limit] cannot be a page size. Every backend
+/// calls it first, so a bad limit is refused the same way everywhere.
+void validatePageLimit(int limit) {
+  if (limit < 1) {
+    throw ArgumentError.value(limit, 'limit', 'must be at least 1');
+  }
+}
+
+/// The key a cursor of [tag] stands for, or null when [cursor] is null (the
+/// start of a walk).
+///
+/// A backend writes its cursors as one tag character followed by a key that
+/// begins with the walk's [prefix]; anything else is a cursor this backend
+/// did not make for this prefix, and throws [ArgumentError].
+String? cursorKey(String? cursor, String tag, String prefix) {
+  if (cursor == null) return null;
+  if (cursor.startsWith(tag)) {
+    final key = cursor.substring(tag.length);
+    if (key.startsWith(prefix)) return key;
+  }
+  throw ArgumentError.value(
+    cursor,
+    'cursor',
+    'not a cursor this backend made for the prefix "$prefix"',
+  );
+}
+
 /// One object of a [ListPage]: what a walk or a count needs, without the
 /// metadata that makes `list` slow.
 final class ObjectEntry {

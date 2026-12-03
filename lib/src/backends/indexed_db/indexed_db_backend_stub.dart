@@ -15,6 +15,7 @@ import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -106,6 +107,12 @@ class _UnreachableBacking implements StorageBackend {
   Future<void> deletePrefix(String prefix) => _unreachable();
   @override
   Future<List<ObjectInfo>> list(String prefix) => _unreachable();
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) => _unreachable();
   @override
   Future<void> copy(String sourceKey, String destKey) => _unreachable();
   @override

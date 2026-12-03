@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -13,7 +14,9 @@ import 'package:cellar/src/core/write_options.dart';
 /// Subclass it and override only the methods you change, to count, fail,
 /// delay, record or transform; the rest of the contract is already
 /// forwarded. A member you override calls [checkNotDisposed] first, as the
-/// forwarded ones do.
+/// forwarded ones do. A decorator that changes which keys exist (hides one,
+/// renames one) overrides `listPage` as well as `list`: the two are
+/// forwarded separately.
 ///
 /// ## Capabilities
 ///
@@ -112,6 +115,16 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
   Future<List<ObjectInfo>> list(String prefix) async {
     checkNotDisposed();
     return inner.list(prefix);
+  }
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    checkNotDisposed();
+    return inner.listPage(prefix, cursor: cursor, limit: limit);
   }
 
   @override

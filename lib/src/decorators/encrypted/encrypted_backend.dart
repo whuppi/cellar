@@ -8,6 +8,7 @@ import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -443,6 +444,27 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
           return info;
         })
         .toList();
+  }
+
+  /// A page of the inner backend's, with the same keys hidden as in [list].
+  /// An entry's [ObjectEntry.storedBytes] is what the inner backend stores,
+  /// ciphertext included: reading the plaintext size takes the object's
+  /// metadata, which a page does not read.
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    checkNotDisposed();
+    final page = await _inner.listPage(prefix, cursor: cursor, limit: limit);
+    return ListPage(
+      entries: [
+        for (final entry in page.entries)
+          if (!entry.key.contains(decryptTempMarker)) entry,
+      ],
+      cursor: page.cursor,
+    );
   }
 
   // ── Copy ──

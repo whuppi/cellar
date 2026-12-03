@@ -14,6 +14,7 @@ import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/write_options.dart';
@@ -714,7 +715,7 @@ class FileSystemBackend
   Future<List<ObjectInfo>> list(String prefix) async {
     checkNotDisposed();
     return _reading(prefix, () async {
-      final keys = await _listKeys(prefix);
+      final keys = await _walkKeys(prefix).toList();
       final results = <ObjectInfo>[];
       for (final key in keys) {
         final info = await head(key);
@@ -722,6 +723,92 @@ class FileSystemBackend
       }
       return results;
     });
+  }
+
+  /// A page walks the tree in a fixed order: within a folder, entry names
+  /// sorted by code unit, files and folders together, a folder's content
+  /// where its name falls. That is not key order (`dir.k` sorts before
+  /// `dir/k` as a key and after it in the walk), and no order is promised.
+  ///
+  /// The cursor is `k` and the key of the last entry examined. A resumed walk
+  /// compares that key with the names of each folder it reaches, one
+  /// component at a time: names before it are skipped without being entered,
+  /// the folder it passes through is entered, names after it are taken.
+  /// Folders that lie wholly before the cursor are never listed, so a resumed
+  /// page lists the folders on the path to the cursor, each once, plus the
+  /// folders it enters to fill the page.
+  ///
+  /// The cost is one `statFile` for each entry returned, issued in bounded
+  /// batches, and no sidecar is read. The memory is the names of one folder
+  /// for each level of depth the walk is in: a single folder that holds a very
+  /// large number of objects is held as that many names while it is walked.
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    checkNotDisposed();
+    validatePageLimit(limit);
+    final after = _cursorKey(cursor, prefix);
+    return _reading(prefix, () async {
+      final keys = <String>[];
+      var more = false;
+      await for (final key in _walkKeys(prefix, after: after)) {
+        if (keys.length == limit) {
+          more = true;
+          break;
+        }
+        keys.add(key);
+      }
+      final entries = <ObjectEntry>[];
+      for (var i = 0; i < keys.length; i += _batch) {
+        final batch = keys.skip(i).take(_batch).toList();
+        final facts = await Future.wait([
+          for (final key in batch) _os.statFile(_file(key)),
+        ]);
+        for (var j = 0; j < batch.length; j++) {
+          final fact = facts[j];
+          if (fact == null) continue; // deleted since the walk saw it
+          entries.add(
+            ObjectEntry(
+              key: batch[j],
+              storedBytes: fact.size,
+              lastModified: fact.modified.toUtc(),
+            ),
+          );
+        }
+      }
+      return ListPage(
+        entries: entries,
+        cursor: more ? '$_cursorTag${keys.last}' : null,
+      );
+    });
+  }
+
+  /// Entries read at once when a listing asks the disk about many objects:
+  /// each one holds at most one open file at a time, so 32 stays far below
+  /// the descriptor limit of every platform (256 on macOS by default), and
+  /// is enough requests in flight to hide the latency of a slow disk.
+  static const int _batch = 32;
+
+  static const String _cursorTag = 'k';
+
+  /// The key of [cursor], which must be a key this backend made for [prefix].
+  String? _cursorKey(String? cursor, String prefix) {
+    final key = cursorKey(cursor, _cursorTag, prefix);
+    if (key != null &&
+        (key.isEmpty ||
+            key.startsWith('/') ||
+            key.endsWith('/') ||
+            key.contains('//'))) {
+      throw ArgumentError.value(
+        cursor,
+        'cursor',
+        'not a cursor this backend made for the prefix "$prefix"',
+      );
+    }
+    return key;
   }
 
   // ── Copy ──
@@ -860,24 +947,74 @@ class FileSystemBackend
     return true;
   }
 
-  Future<List<String>> _listKeys(String prefix) async {
-    // RAW string-prefix contract: walk the deepest directory that fully
-    // contains every candidate (the prefix's last full segment), filter by
-    // raw path prefix. One pass covers subtree keys ('photos/'), siblings
-    // sharing a partial segment ('photos' matching photos_old/x, photos2),
-    // and arbitrarily deep keys under either.
-    final parent =
-        '$_baseDir/${prefix.substring(0, prefix.lastIndexOf('/') + 1)}';
-    if (!await _os.folderExists(parent)) return [];
-    final fullPrefix = _keyForm('$_baseDir/$prefix');
-    final keys = <String>[];
-    await for (final entry in _os.listFolder(parent, recursive: true)) {
-      final path = _keyForm(entry.path);
-      if (entry.isFile && path.startsWith(fullPrefix) && _isUserFile(path)) {
-        keys.add(path.substring(fullPrefix.length - prefix.length));
+  /// The keys under [prefix] in the order of [listPage], skipping the keys up
+  /// to and including [after] when it is given.
+  ///
+  /// RAW string-prefix contract: the walk starts in the deepest directory
+  /// that fully contains every candidate (the prefix's last full segment) and
+  /// takes the names there that begin with the rest of the prefix. One pass
+  /// covers subtree keys ('photos/'), siblings sharing a partial segment
+  /// ('photos' matching photos_old/x, photos2), and arbitrarily deep keys
+  /// under either.
+  Stream<String> _walkKeys(String prefix, {String? after}) async* {
+    final slash = prefix.lastIndexOf('/') + 1;
+    final relative = prefix.substring(0, slash);
+    final parent = '$_baseDir/$relative';
+    if (!await _os.folderExists(parent)) return;
+    yield* _walkFolder(
+      parent,
+      relative,
+      partial: prefix.substring(slash),
+      after: after?.substring(relative.length).split('/'),
+    );
+  }
+
+  /// The keys in the folder [folder], whose own key path is [relative] (empty
+  /// or ending in `/`), taking only the names that begin with [partial].
+  /// [after] is the rest of the cursor's components below this folder; null
+  /// when everything here comes after the cursor.
+  Stream<String> _walkFolder(
+    String folder,
+    String relative, {
+    required String partial,
+    required List<String>? after,
+  }) async* {
+    final entries = <(String, FolderEntry)>[];
+    try {
+      await for (final entry in _os.listFolder(folder, recursive: false)) {
+        final name = _keyForm(entry.path).split('/').last;
+        if (name.startsWith(partial)) entries.add((name, entry));
+      }
+    } on FileSystemException {
+      // A folder removed since the walk reached it holds no keys.
+      if (!await _os.folderExists(folder)) return;
+      rethrow;
+    }
+    entries.sort((a, b) => a.$1.compareTo(b.$1));
+    final resume = after?.first;
+    for (final (name, entry) in entries) {
+      List<String>? below;
+      if (resume != null) {
+        final order = name.compareTo(resume);
+        if (order < 0) continue;
+        if (order == 0) {
+          // The cursor's own name: a file was the cursor and is done; a folder
+          // on the path to the cursor is entered and resumed inside.
+          if (entry.isFile || after!.length == 1) continue;
+          below = after.sublist(1);
+        }
+      }
+      if (entry.isFile) {
+        if (_isUserFile(_keyForm(entry.path))) yield '$relative$name';
+      } else {
+        yield* _walkFolder(
+          entry.path,
+          '$relative$name/',
+          partial: '',
+          after: below,
+        );
       }
     }
-    return keys;
   }
 
   // ── Materialize ──

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/core/list_page.dart';
 
 /// In-memory [StorageBackend] for tests. No disk, no IndexedDB.
 ///
@@ -133,6 +134,36 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
       results.add((await head(key))!);
     }
     return results;
+  }
+
+  /// Pages in key order; the cursor is `m` and the last key returned.
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    checkNotDisposed();
+    validatePageLimit(limit);
+    final after = cursorKey(cursor, 'm', prefix);
+    final keys = [
+      for (final key in _data.keys)
+        if (key.startsWith(prefix) &&
+            (after == null || key.compareTo(after) > 0))
+          key,
+    ]..sort();
+    final page = keys.take(limit).toList();
+    return ListPage(
+      entries: [
+        for (final key in page)
+          ObjectEntry(
+            key: key,
+            storedBytes: _data[key]!.length,
+            lastModified: _lastModified[key]!,
+          ),
+      ],
+      cursor: keys.length > page.length ? 'm${page.last}' : null,
+    );
   }
 
   @override

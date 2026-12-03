@@ -18,9 +18,14 @@ import 'package:cellar/src/core/write_options.dart';
 /// forwards each call to a backing that does, since the chunk layer would
 /// then rely on a guarantee the wrapper cannot keep.
 abstract interface class ChunkStoreBacking {
-  /// Every record key that begins with [prefix], as a raw string prefix, with
-  /// no values read. The list is complete, not a page.
-  Future<List<String>> listKeys(String prefix);
+  /// The record keys that begin with [prefix], as a raw string prefix, in
+  /// code-unit order, with no values read.
+  ///
+  /// With neither argument the list is complete. [after] leaves out every key
+  /// up to and including it, and [limit] keeps at most that many of the
+  /// rest, so a walk reads one bounded page at a time. [after] need not be a
+  /// key that exists, and a [limit] below 1 throws [ArgumentError].
+  Future<List<String>> listKeys(String prefix, {String? after, int? limit});
 
   /// Applies every put and every exact-key delete in one step: afterwards
   /// either all of them are visible or none, and a failure leaves every

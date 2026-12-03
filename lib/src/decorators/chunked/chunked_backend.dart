@@ -8,6 +8,7 @@ import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -642,6 +643,18 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     return [for (final info in await _backing.list(prefix)) info.key];
   }
 
+  /// The logical key of the manifest record [recordKey], or null when it is
+  /// not a manifest record or its object's key does not begin with [prefix]:
+  /// a raw prefix that ends inside the manifest suffix names no object.
+  String? _manifestOwner(String recordKey, String prefix) {
+    if (!recordKey.endsWith(manifestSuffix)) return null;
+    final logicalKey = recordKey.substring(
+      0,
+      recordKey.length - manifestSuffix.length,
+    );
+    return logicalKey.startsWith(prefix) ? logicalKey : null;
+  }
+
   @override
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
@@ -760,9 +773,81 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     return results;
   }
 
-  /// Manifests read at once by [list]: bounded, so a large bucket never
-  /// opens thousands of requests together.
+  /// Manifests read at once by [list] and [listPage]: bounded, so a large
+  /// bucket never opens thousands of requests together.
   static const int _listBatch = 32;
+
+  /// A page is a page of the backing's RECORDS, not of objects: an object's
+  /// chunk records fill a page too. So a page may hold fewer than [limit]
+  /// entries, or none, and its cursor is non-null until the records run out.
+  ///
+  /// Over a chunk store the cursor is `r` and the last record key examined,
+  /// so a page of chunk records only still moves the walk on. Over any other
+  /// backing the backing's own cursor is passed through unchanged. Each
+  /// manifest of the page is read once; chunk records are never read.
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    checkNotDisposed();
+    validatePageLimit(limit);
+    return _namingPrefix(prefix, () => _listPage(prefix, cursor, limit));
+  }
+
+  Future<ListPage> _listPage(String prefix, String? cursor, int limit) async {
+    final store = _store;
+    final List<String> recordKeys;
+    final String? next;
+    if (store != null) {
+      final after = cursorKey(cursor, _recordCursorTag, prefix);
+      recordKeys = await store.listKeys(prefix, after: after, limit: limit);
+      next = recordKeys.length < limit
+          ? null
+          : '$_recordCursorTag${recordKeys.last}';
+    } else {
+      final page = await _backing.listPage(
+        prefix,
+        cursor: cursor,
+        limit: limit,
+      );
+      recordKeys = [for (final entry in page.entries) entry.key];
+      next = page.cursor;
+    }
+
+    final logicalKeys = [
+      for (final recordKey in recordKeys)
+        if (_manifestOwner(recordKey, prefix) case final owner?) owner,
+    ];
+    final entries = <ObjectEntry>[];
+    for (var i = 0; i < logicalKeys.length; i += _listBatch) {
+      final batch = logicalKeys.sublist(
+        i,
+        i + _listBatch < logicalKeys.length
+            ? i + _listBatch
+            : logicalKeys.length,
+      );
+      final manifests = await Future.wait([
+        for (final logicalKey in batch) _readManifest(logicalKey),
+      ]);
+      for (var j = 0; j < batch.length; j++) {
+        final manifest = manifests[j];
+        if (manifest == null) continue; // race with delete
+        entries.add(
+          ObjectEntry(
+            key: batch[j],
+            storedBytes: manifest.totalSize,
+            lastModified: manifest.lastModified,
+          ),
+        );
+      }
+    }
+    return ListPage(entries: entries, cursor: next);
+  }
+
+  /// Tag of a cursor over a chunk store: the key of the last record examined.
+  static const String _recordCursorTag = 'r';
 
   // ══════════════════════════════════════════════════════════════════════
   // COPY

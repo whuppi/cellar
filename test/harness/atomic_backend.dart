@@ -67,9 +67,20 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
   }
 
   @override
-  Future<List<String>> listKeys(String prefix) async {
+  Future<List<String>> listKeys(
+    String prefix, {
+    String? after,
+    int? limit,
+  }) async {
+    if (limit != null && limit < 1) {
+      throw ArgumentError.value(limit, 'limit', 'must be at least 1');
+    }
     listedKeys.add(prefix);
-    return [for (final info in await inner.list(prefix)) info.key];
+    final keys = [
+      for (final info in await inner.list(prefix))
+        if (after == null || info.key.compareTo(after) > 0) info.key,
+    ]..sort();
+    return limit == null ? keys : keys.take(limit).toList();
   }
 
   @override

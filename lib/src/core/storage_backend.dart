@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:cellar/src/core/backend_capabilities.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/write_options.dart';
@@ -42,7 +43,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// Reads are safe to perform concurrently with other reads but not
 /// with writes.
 ///
-/// ## Method surface (13 methods)
+/// ## Method surface (14 methods)
 ///
 /// ```
 /// write / writeStream    — store bytes at a key
@@ -50,7 +51,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// readRange              — partial read (byte range)
 /// head / exists          — metadata / presence without body
 /// delete / deletePrefix  — remove by key or prefix
-/// list                   — enumerate keys under prefix
+/// list / listPage        — enumerate keys under prefix, whole / a page
 /// copy                   — duplicate from one key to another
 /// updateMetadata         — change content-type / metadata in place
 /// materialize            — platform-local handle for non-Dart code
@@ -85,7 +86,7 @@ import 'package:cellar/src/core/write_options.dart';
 //    a specific key format. Now the caller says encrypt: true/false/null
 //    explicitly. The backend never inspects the key string.
 //
-// 5. 13 methods, not more. Every method must be implementable by local
+// 5. 14 methods, not more. Every method must be implementable by local
 //    filesystem, IndexedDB, a remote store. If a method only works on one
 //    backend, it doesn't belong here.
 abstract interface class StorageBackend {
@@ -161,6 +162,31 @@ abstract interface class StorageBackend {
   /// matches `photos/a`, `photos_old/b`, and `photos2`; `list('photos/')`
   /// matches only `photos/*`. The empty prefix lists everything.
   Future<List<ObjectInfo>> list(String prefix);
+
+  /// Up to [limit] objects whose key begins with [prefix] (the raw prefix
+  /// rule of [list]), and a cursor for the rest. Pass the cursor back, with
+  /// the same [prefix], to continue; a null cursor in the answer means the
+  /// walk is complete. This is the way to enumerate a large bucket: a page
+  /// holds at most [limit] entries, so a walk never holds the whole bucket.
+  ///
+  /// The cursor is opaque: it means something only to the backend that made
+  /// it, for the same prefix. A [limit] below 1, or a cursor this backend
+  /// cannot read, throws [ArgumentError].
+  ///
+  /// An object that exists for the whole walk is returned exactly once. One
+  /// written, replaced or deleted while the walk runs may be seen or missed.
+  /// No order is promised. A page may hold fewer than [limit] entries, and
+  /// may hold none while its cursor is not null.
+  ///
+  /// An entry carries the bytes the object occupies in the store, not its
+  /// logical size, and no metadata, so a page costs no read of an object's
+  /// metadata: use [head] for one object's size and metadata, or [list] for
+  /// a small bucket with metadata.
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  });
 
   // ── Copy ──
 

@@ -7,6 +7,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -494,6 +495,24 @@ class Cellar {
   /// with metadata.
   Future<List<ObjectInfo>> list(String prefix, {String? bucket}) =>
       _scopeFor(bucket).list(prefix);
+
+  /// One page of at most [limit] objects whose key starts with [prefix], and
+  /// a cursor for the rest: pass the cursor back, with the same [prefix] and
+  /// [bucket], to continue; a null cursor means the walk is complete.
+  ///
+  /// Use it instead of [list] to walk a bucket that is large, or whose
+  /// metadata you do not need: nothing holds the whole bucket, and a page
+  /// reads no object's metadata. An object that exists for the whole walk is
+  /// returned exactly once; one written or deleted during it may be seen or
+  /// missed. No order is promised, a page may hold fewer than [limit] entries,
+  /// and an entry's size is the bytes the object occupies in the store (for
+  /// an encrypted object, as stored): [head] gives the logical size.
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+    String? bucket,
+  }) => _scopeFor(bucket).listPage(prefix, cursor: cursor, limit: limit);
 
   /// Same as [list] but returns just the keys.
   Future<List<String>> listKeys(String prefix, {String? bucket}) =>
