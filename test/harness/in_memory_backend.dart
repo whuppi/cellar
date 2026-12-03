@@ -43,8 +43,10 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
   }
 
   /// Throws [KeyConflictError] when [key] cannot become an object: one of its
-  /// ancestors is an object, or it is the folder of an object.
+  /// ancestors is an object, or it is the folder of an object. A key that
+  /// already holds an object is never refused.
   void requireFreeKey(String key) {
+    if (_data.containsKey(key)) return;
     for (final ancestor in keyAncestors(key)) {
       if (_data.containsKey(ancestor)) {
         throw KeyConflictError(key, conflictsWith: ancestor);

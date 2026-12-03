@@ -814,23 +814,38 @@ class _RawIndexedDbBackend
     required List<String> deletes,
     List<String> absent = const [],
     String? noManifestUnder,
+    String? unlessExists,
   }) {
     final errorKey = puts.keys.firstOrNull ?? deletes.firstOrNull ?? '';
     final checked = absent.isNotEmpty || noManifestUnder != null;
     return _write([_storeName, if (checked) _enginesStore], errorKey, (tx) {
-      final store = tx.store(_storeName);
-      for (final entry in puts.entries) {
-        final record = _buildRecord(
-          entry.value.bytes,
-          entry.value.options.contentType,
-          entry.value.options.metadata,
+      void place() {
+        final store = tx.store(_storeName);
+        for (final entry in puts.entries) {
+          final record = _buildRecord(
+            entry.value.bytes,
+            entry.value.options.contentType,
+            entry.value.options.metadata,
+          );
+          store.put(record, entry.key.toJS);
+        }
+        for (final key in deletes) {
+          store.delete(key.toJS);
+        }
+      }
+
+      if (checked) {
+        _requireFreeKey(
+          tx,
+          errorKey,
+          absent,
+          noManifestUnder,
+          unlessExists,
+          place,
         );
-        store.put(record, entry.key.toJS);
+      } else {
+        place();
       }
-      for (final key in deletes) {
-        store.delete(key.toJS);
-      }
-      if (checked) _requireFreeKey(tx, errorKey, absent, noManifestUnder);
     });
   }
 
@@ -843,47 +858,87 @@ class _RawIndexedDbBackend
   /// [KeyConflictError], so nothing the transaction wrote becomes visible.
   /// The requests are placed nearest ancestor first, and their results are
   /// delivered in that order, so the first violation is the nearest.
+  ///
+  /// A violation is waived when the manifest record [unlessExists] (or the
+  /// registry key it names) exists: the write replaces an object that is
+  /// already there. That lookup is placed only when a violation is found.
+  ///
+  /// [whenFree] places what the transaction writes. It runs after every check
+  /// and every waiver lookup has answered and none failed, so the lookup of
+  /// [unlessExists] sees the store as it was before this transaction, and
+  /// nothing is written before the checks pass. With no violation the checks
+  /// are one round of requests, answered together.
   void _requireFreeKey(
     _WriteTx tx,
     String key,
     List<String> absent,
     String? noManifestUnder,
+    String? unlessExists,
+    void Function() whenFree,
   ) {
     const suffix = ChunkedBackend.manifestSuffix;
     String objectOf(String record) => record.endsWith(suffix)
         ? record.substring(0, record.length - suffix.length)
         : record;
-    void conflict(String object) =>
-        tx.fail(KeyConflictError(key, conflictsWith: object));
     bool found(JSAny? count) => (count! as JSNumber).toDartInt > 0;
-
     final files = tx.store(_storeName);
     final engines = tx.store(_enginesStore);
+
+    // Every request goes through [ask], which counts it until its answer has
+    // been handled, so the last answer places the writes.
+    var pending = 0;
+    void ask(web.IDBRequest request, void Function(JSAny? value) then) {
+      pending++;
+      tx.read(request, (value) {
+        then(value);
+        pending--;
+        if (pending == 0 && !tx.failed) whenFree();
+      });
+    }
+
+    void conflict(String object) {
+      final own = unlessExists;
+      if (own == null) {
+        tx.fail(KeyConflictError(key, conflictsWith: object));
+        return;
+      }
+      ask(files.count(own.toJS), (count) {
+        if (found(count)) return;
+        ask(engines.count(objectOf(own).toJS), (count) {
+          if (!found(count)) {
+            tx.fail(KeyConflictError(key, conflictsWith: object));
+          }
+        });
+      });
+    }
+
     for (final record in absent) {
       final object = objectOf(record);
-      tx.read(files.count(record.toJS), (count) {
+      ask(files.count(record.toJS), (count) {
         if (found(count)) conflict(object);
       });
-      tx.read(engines.count(object.toJS), (count) {
+      ask(engines.count(object.toJS), (count) {
         if (found(count)) conflict(object);
       });
     }
     final prefix = noManifestUnder;
-    if (prefix == null) return;
-    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
-    tx.read(files.getAllKeys(range), (keys) {
-      for (final record in (keys! as JSArray<JSAny?>).toDart) {
-        final recordKey = (record! as JSString).toDart;
-        if (recordKey.endsWith(suffix)) {
-          conflict(objectOf(recordKey));
-          return;
+    if (prefix != null) {
+      final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+      ask(files.getAllKeys(range), (keys) {
+        for (final record in (keys! as JSArray<JSAny?>).toDart) {
+          final recordKey = (record! as JSString).toDart;
+          if (recordKey.endsWith(suffix)) {
+            conflict(objectOf(recordKey));
+            return;
+          }
         }
-      }
-    });
-    tx.read(engines.getAllKeys(range, 1), (keys) {
-      final first = (keys! as JSArray<JSAny?>).toDart.firstOrNull;
-      if (first != null) conflict((first as JSString).toDart);
-    });
+      });
+      ask(engines.getAllKeys(range, 1), (keys) {
+        final first = (keys! as JSArray<JSAny?>).toDart.firstOrNull;
+        if (first != null) conflict((first as JSString).toDart);
+      });
+    }
+    if (pending == 0) whenFree();
   }
 
   @override
@@ -935,20 +990,29 @@ class _RawIndexedDbBackend
 
   Future<void> registerDatabaseFile(String key, String databaseName) =>
       _write([_enginesStore, _storeName], key, (tx) {
-        _requireFreeKey(tx, key, [
-          for (final ancestor in keyAncestors(key))
-            '$ancestor${ChunkedBackend.manifestSuffix}',
-        ], '$key/');
-        final record =
-            <String, Object?>{
-                  'databaseName': databaseName,
-                  // Refreshed on every resolve, and reported as the engine
-                  // file's lastModified — IndexedDB tracks no timestamps of
-                  // its own, and the engine writes without telling cellar.
-                  'openedAt': DateTime.now().toUtc().millisecondsSinceEpoch,
-                }.jsify()
-                as JSObject;
-        tx.store(_enginesStore).put(record, key.toJS);
+        _requireFreeKey(
+          tx,
+          key,
+          [
+            for (final ancestor in keyAncestors(key))
+              '$ancestor${ChunkedBackend.manifestSuffix}',
+          ],
+          '$key/',
+          '$key${ChunkedBackend.manifestSuffix}',
+          () {
+            final record =
+                <String, Object?>{
+                      'databaseName': databaseName,
+                      // Refreshed on every resolve, and reported as the
+                      // engine file's lastModified — IndexedDB tracks no
+                      // timestamps of its own, and the engine writes without
+                      // telling cellar.
+                      'openedAt': DateTime.now().toUtc().millisecondsSinceEpoch,
+                    }.jsify()
+                    as JSObject;
+            tx.store(_enginesStore).put(record, key.toJS);
+          },
+        );
       });
 
   Future<void> unregisterDatabaseFile(String key) =>
@@ -1229,6 +1293,9 @@ class _WriteTx {
 
   /// The first error handed to [fail], or thrown out of the body.
   Object? _failure;
+
+  /// Whether the write has been given up: the transaction is aborting.
+  bool get failed => _failure != null;
 
   /// The error of the first request that failed.
   web.DOMException? _requestError;

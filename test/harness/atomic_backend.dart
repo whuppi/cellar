@@ -89,6 +89,7 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
     required List<String> deletes,
     List<String> absent = const [],
     String? noManifestUnder,
+    String? unlessExists,
   }) async {
     if (_failNextApply) {
       _failNextApply = false;
@@ -96,15 +97,16 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
     }
     const suffix = ChunkedBackend.manifestSuffix;
     final errorKey = puts.keys.firstOrNull ?? '';
+    final waived = unlessExists != null && await inner.exists(unlessExists);
     for (final record in absent) {
-      if (await inner.exists(record)) {
+      if (!waived && await inner.exists(record)) {
         throw KeyConflictError(
           errorKey,
           conflictsWith: record.substring(0, record.length - suffix.length),
         );
       }
     }
-    if (noManifestUnder != null) {
+    if (noManifestUnder != null && !waived) {
       final under = [
         for (final info in await inner.list(noManifestUnder))
           if (info.key.endsWith(suffix)) info.key,

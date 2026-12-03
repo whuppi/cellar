@@ -43,11 +43,19 @@ abstract interface class ChunkStoreBacking {
   /// the suffix), and no record changes. The error's `key`
   /// is the first record of [puts]: the layer above names the keys the caller
   /// used. A backing that also hosts database files counts one as an object.
+  ///
+  /// [unlessExists] is the manifest record of the object the step writes. When
+  /// it exists, the two preconditions are waived: replacing an object creates
+  /// no conflict, and a store written by an earlier version may hold an object
+  /// and one below it. The record is looked up only when a precondition is
+  /// violated, inside the same step, so a step with no violation makes no
+  /// request for it.
   Future<void> applyAtomically({
     required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
     required List<String> deletes,
     List<String> absent = const [],
     String? noManifestUnder,
+    String? unlessExists,
   });
 
   /// Replaces [key]'s content type and metadata with what [change] returns

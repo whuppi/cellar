@@ -985,11 +985,23 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// counts. Without a chunk store it is the whole check, and two writers can
   /// pass each other: the first to commit wins and the second leaves both
   /// keys in the store.
+  ///
+  /// A key that already holds an object is never refused: replacing it
+  /// creates no conflict, and a store written by an earlier version may hold
+  /// an object and one below it. Its own manifest is looked up only when a
+  /// conflict is found.
   Future<void> _requireFreeKey(String key) async {
+    final conflict = await _conflictOf(key);
+    if (conflict == null) return;
+    if (await _backing.exists(_manifestKey(key))) return;
+    throw KeyConflictError(key, conflictsWith: conflict);
+  }
+
+  /// The key of an object that stands in the way of a new object at [key]:
+  /// its nearest ancestor that is an object, else an object below it.
+  Future<String?> _conflictOf(String key) async {
     for (final ancestor in keyAncestors(key)) {
-      if (await _backing.exists(_manifestKey(ancestor))) {
-        throw KeyConflictError(key, conflictsWith: ancestor);
-      }
+      if (await _backing.exists(_manifestKey(ancestor))) return ancestor;
     }
     final prefix = '$key/';
     final store = _store;
@@ -1015,19 +1027,16 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       }
       for (final recordKey in recordKeys) {
         if (recordKey.endsWith(manifestSuffix)) {
-          throw KeyConflictError(
-            key,
-            conflictsWith: recordKey.substring(
-              0,
-              recordKey.length - manifestSuffix.length,
-            ),
+          return recordKey.substring(
+            0,
+            recordKey.length - manifestSuffix.length,
           );
         }
       }
       final last = store != null
           ? recordKeys.length < _keyRulePage
           : cursor == null;
-      if (last) return;
+      if (last) return null;
     }
   }
 
@@ -1051,6 +1060,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
           for (final ancestor in keyAncestors(key)) _manifestKey(ancestor),
         ],
         noManifestUnder: '$key/',
+        unlessExists: _manifestKey(key),
       );
     } on KeyConflictError catch (error, stack) {
       Error.throwWithStackTrace(
