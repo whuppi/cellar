@@ -304,9 +304,9 @@ class StorageScope {
   /// when the backend cannot host database files at all.
   Future<bool> isDatabaseFile(String path) {
     validateKey(path);
-    final backend = _backend;
-    if (backend is! DatabaseFileHost) return Future.value(false);
-    return (backend as DatabaseFileHost).isDatabaseFile(key(path));
+    final host = _backend.capabilities.databaseFiles;
+    if (host == null) return Future.value(false);
+    return host.isDatabaseFile(key(path));
   }
 
   /// Copy the database file at the scoped [sourcePath] to [destPath] in
@@ -326,16 +326,14 @@ class StorageScope {
   }
 
   DatabaseFileHost _host(String path) {
-    final backend = _backend;
-    if (backend is! DatabaseFileHost) {
+    final host = _backend.capabilities.databaseFiles;
+    if (host == null) {
       throw DatabaseFileUnsupportedError(
         path,
-        backend: backend.runtimeType.toString(),
+        backend: _backend.runtimeType.toString(),
       );
     }
-    // `is` does not promote to an unrelated interface — the cast is the
-    // narrowing the check just proved safe.
-    return backend as DatabaseFileHost;
+    return host;
   }
 
   static DatabaseFile _rekey(DatabaseFile file, String path) => switch (file) {

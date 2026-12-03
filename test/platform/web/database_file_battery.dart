@@ -270,18 +270,50 @@ void runDatabaseFileBattery() {
       expect(await _databaseNames(), contains(file.databaseName));
     });
 
-    test('a decorator forwards to the same database file', () async {
+    test(
+      'a decorator offers the same host and the same database file',
+      () async {
+        final encrypted = EncryptedBackend(
+          inner: backend,
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('database-file-key'),
+        );
+        final host = encrypted.capabilities.databaseFiles!;
+        expect(host, same(backend));
+
+        final direct = await backend.databaseFile('db/profile.db');
+        final throughDecorator = await StorageScope(
+          encrypted,
+        ).databaseFile('db/profile.db');
+
+        expect(throughDecorator, equals(direct));
+        expect(await host.isDatabaseFile('db/profile.db'), isTrue);
+      },
+    );
+
+    test('every stack over IndexedDB says what it can do', () async {
+      final chunked = ChunkedBackend(backing: backend);
       final encrypted = EncryptedBackend(
         inner: backend,
         encryptor: FakeEncryptor(),
         keyResolver: const FixedKeyResolver('database-file-key'),
       );
+      final encryptedOverChunked = EncryptedBackend(
+        inner: chunked,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('database-file-key'),
+      );
 
-      final direct = await backend.databaseFile('db/profile.db');
-      final throughDecorator = await encrypted.databaseFile('db/profile.db');
-
-      expect(throughDecorator, equals(direct));
-      expect(await encrypted.isDatabaseFile('db/profile.db'), isTrue);
+      expect(backend.capabilities.databaseFiles, same(backend));
+      expect(backend.capabilities.chunkStore, isNull);
+      for (final stack in <StorageBackend>[
+        chunked,
+        encrypted,
+        encryptedOverChunked,
+      ]) {
+        expect(stack.capabilities.databaseFiles, same(backend));
+        expect(stack.capabilities.chunkStore, isNull);
+      }
     });
   });
 }

@@ -41,9 +41,9 @@ export 'src/core/materialized_file.dart' show MaterializedFile;
 export 'src/core/dispose_guard.dart' show DisposeGuard;
 export 'src/core/durability.dart' show Durability;
 
-// The database-file capability — beside the contract, not part of it. A
-// backend that can hold a file an engine opens in place implements this
-// too; the facade discovers it with `is DatabaseFileHost`.
+// What a backend can do beyond the contract, as a value read from
+// `StorageBackend.capabilities`. The database-file host is the first.
+export 'src/core/backend_capabilities.dart' show BackendCapabilities;
 export 'src/core/database_file.dart'
     show DatabaseFile, DatabaseFilePath, DatabaseFileIndexedDb;
 export 'src/core/database_file_host.dart' show DatabaseFileHost;

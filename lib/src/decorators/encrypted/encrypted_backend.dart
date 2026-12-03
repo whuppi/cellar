@@ -3,8 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/decorators/encrypted/file_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
-import 'package:cellar/src/core/database_file.dart';
-import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -57,9 +56,7 @@ import 'package:cellar/src/core/write_options.dart';
 // 3. copy() re-encrypts when source and destination resolve to
 //    different encryption keys (cross-tenant copies, key rotation).
 //    Same-key copies fall through to a raw byte copy.
-class EncryptedBackend
-    with DisposeGuard
-    implements StorageBackend, DatabaseFileHost {
+class EncryptedBackend with DisposeGuard implements StorageBackend {
   /// Wrap [inner] with transparent encryption via [encryptor], resolving
   /// per-object keys through [keyResolver] (or explicit per-write keys).
   EncryptedBackend({
@@ -71,7 +68,18 @@ class EncryptedBackend
   }) : _inner = inner,
        _encryptor = encryptor,
        _keyResolver = keyResolver,
-       _decryptCache = decryptCache;
+       _decryptCache = decryptCache,
+       capabilities = BackendCapabilities(
+         // The engine owns a database file's bytes and opens them in place,
+         // so cellar does not encrypt them: the inner host is offered as it
+         // is.
+         databaseFiles: inner.capabilities.databaseFiles,
+         // An encryption layer is not a chunk store.
+         chunkStore: null,
+       );
+
+  @override
+  final BackendCapabilities capabilities;
 
   /// Reserved marker for one-shot plaintext temps written by [materialize].
   /// Keys containing this marker are hidden from [list] and swept on the
@@ -114,51 +122,6 @@ class EncryptedBackend
 
   /// Default encryption policy when [WriteOptions.encrypt] is null.
   final bool encryptByDefault;
-
-  // ── Database files — outside encryption ──
-  //
-  // The engine owns the bytes of a database file and opens them in place;
-  // there is nothing here to encrypt or decrypt. The three doors forward
-  // to the wrapped backend untouched, and refuse when it is not a host.
-
-  DatabaseFileHost _databaseFileHost(String key) {
-    final inner = _inner;
-    if (inner is! DatabaseFileHost) {
-      throw DatabaseFileUnsupportedError(
-        key,
-        backend: 'EncryptedBackend over ${inner.runtimeType}',
-      );
-    }
-    // `is` does not promote to an unrelated interface — the cast is the
-    // narrowing the check just proved safe.
-    return inner as DatabaseFileHost;
-  }
-
-  @override
-  Future<DatabaseFile> databaseFile(String key) async {
-    checkNotDisposed();
-    return _databaseFileHost(key).databaseFile(key);
-  }
-
-  @override
-  Future<bool> isDatabaseFile(String key) {
-    checkNotDisposed();
-    final inner = _inner;
-    if (inner is! DatabaseFileHost) return Future.value(false);
-    return (inner as DatabaseFileHost).isDatabaseFile(key);
-  }
-
-  @override
-  Future<void> copyDatabaseFile(
-    String sourceKey,
-    DatabaseFileHost dest,
-    String destKey,
-  ) async {
-    checkNotDisposed();
-    return _databaseFileHost(
-      sourceKey,
-    ).copyDatabaseFile(sourceKey, dest, destKey);
-  }
 
   // ── Write ──
 

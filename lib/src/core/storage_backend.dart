@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/write_options.dart';
@@ -238,6 +239,16 @@ abstract interface class StorageBackend {
     bool decrypt = true,
     bool exclusive = false,
   });
+
+  // ── Capabilities ──
+
+  /// What this backend can do beyond this interface.
+  ///
+  /// Fixed for the life of the backend: read it once, never probe by
+  /// calling. A backend that offers nothing extra answers
+  /// `BackendCapabilities.none()`; a decorator builds its value from its
+  /// inner backend's.
+  BackendCapabilities get capabilities;
 
   // ── Lifecycle ──
 

@@ -10,6 +10,12 @@ import 'faulty_backend.dart';
 class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
   AtomicBackend(super.inner);
 
+  @override
+  late final BackendCapabilities capabilities = BackendCapabilities(
+    databaseFiles: null,
+    chunkStore: this,
+  );
+
   /// The calls to [write], in order, by record key.
   final List<String> writes = [];
 

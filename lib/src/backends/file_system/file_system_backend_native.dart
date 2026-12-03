@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
+import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
@@ -103,6 +104,12 @@ class FileSystemBackend
 
   @override
   String get disposeLabel => 'FileSystemBackend';
+
+  @override
+  late final BackendCapabilities capabilities = BackendCapabilities(
+    databaseFiles: this,
+    chunkStore: null,
+  );
 
   /// What a power cut may take back from this backend's writes.
   final Durability durability;

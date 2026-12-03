@@ -5,8 +5,7 @@ import 'package:meta/meta.dart';
 import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/decorators/chunked/chunk_records.dart';
 import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
-import 'package:cellar/src/core/database_file.dart';
-import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/materialized_file.dart';
@@ -95,19 +94,20 @@ import 'package:cellar/src/core/errors.dart';
 /// arbitrarily-large object as a platform-local handle is
 /// platform-specific (filesystem path on native, Blob URL on web).
 /// Subclasses or wrapping decorators provide it.
-class ChunkedBackend
-    with DisposeGuard
-    implements StorageBackend, DatabaseFileHost {
+class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// Wrap [backing], splitting every object into [chunkSize]-byte records.
   ChunkedBackend({
     required StorageBackend backing,
     this.chunkSize = defaultChunkSize,
   }) : _backing = backing,
-       // `is` does not promote to an unrelated interface — the cast is the
-       // narrowing the check just proved safe.
-       _store = backing is ChunkStoreBacking
-           ? backing as ChunkStoreBacking
-           : null;
+       _store = backing.capabilities.chunkStore,
+       _capabilities = BackendCapabilities(
+         // A database file is not chunked: the engine opens it where the
+         // backing put it, so this layer offers the backing's host itself.
+         databaseFiles: backing.capabilities.databaseFiles,
+         // A chunk layer is not a chunk store.
+         chunkStore: null,
+       );
 
   /// Default chunk size — 64 KiB.
   ///
@@ -131,6 +131,11 @@ class ChunkedBackend
   static const String chunkPrefix = '__c';
 
   final StorageBackend _backing;
+
+  final BackendCapabilities _capabilities;
+
+  @override
+  BackendCapabilities get capabilities => _capabilities;
 
   /// The backing's atomic steps, when it offers them.
   final ChunkStoreBacking? _store;
@@ -858,54 +863,6 @@ class ChunkedBackend
       'Subclass it with a platform-specific materialize (Blob URL on '
       'web, file path on native) or wrap it in a decorator.',
     );
-  }
-
-  // ══════════════════════════════════════════════════════════════════════
-  // DATABASE FILES — forwarded; a chunk is a thing this layer never sees
-  // ══════════════════════════════════════════════════════════════════════
-  //
-  // A database file is not chunked: the engine opens it where the backing
-  // put it. These forward to the backing when it can host one. A backend
-  // that extends this class over a substrate with its own database-file
-  // story (IndexedDB) overrides all three.
-
-  DatabaseFileHost _databaseFileHost(String key) {
-    final backing = _backing;
-    if (backing is! DatabaseFileHost) {
-      throw DatabaseFileUnsupportedError(
-        key,
-        backend: 'ChunkedBackend over ${backing.runtimeType}',
-      );
-    }
-    // `is` does not promote to an unrelated interface — the cast is the
-    // narrowing the check just proved safe.
-    return backing as DatabaseFileHost;
-  }
-
-  @override
-  Future<DatabaseFile> databaseFile(String key) async {
-    checkNotDisposed();
-    return _databaseFileHost(key).databaseFile(key);
-  }
-
-  @override
-  Future<bool> isDatabaseFile(String key) {
-    checkNotDisposed();
-    final backing = _backing;
-    if (backing is! DatabaseFileHost) return Future.value(false);
-    return (backing as DatabaseFileHost).isDatabaseFile(key);
-  }
-
-  @override
-  Future<void> copyDatabaseFile(
-    String sourceKey,
-    DatabaseFileHost dest,
-    String destKey,
-  ) async {
-    checkNotDisposed();
-    return _databaseFileHost(
-      sourceKey,
-    ).copyDatabaseFile(sourceKey, dest, destKey);
   }
 
   // ══════════════════════════════════════════════════════════════════════

@@ -289,7 +289,7 @@ void main() {
     );
 
     test(
-      'EncryptedBackend forwards untouched — database files are outside encryption',
+      'EncryptedBackend offers the inner host — database files are outside encryption',
       () async {
         final inner = FileSystemBackend('${tempDir.path}/main');
         final encrypted = EncryptedBackend(
@@ -297,25 +297,72 @@ void main() {
           encryptor: FakeEncryptor(),
           keyResolver: const FixedKeyResolver('k'),
         );
+        final host = encrypted.capabilities.databaseFiles!;
+        expect(host, same(inner));
         expect(
-          await encrypted.databaseFile('db.sqlite'),
+          await host.databaseFile('db.sqlite'),
           await inner.databaseFile('db.sqlite'),
         );
-        expect(await encrypted.isDatabaseFile('db.sqlite'), isFalse);
+        expect(await host.isDatabaseFile('db.sqlite'), isFalse);
         await encrypted.dispose();
         await inner.dispose();
       },
     );
 
-    test('ChunkedBackend forwards to a hosting backing', () async {
+    test('ChunkedBackend offers a hosting backing', () async {
       final backing = FileSystemBackend('${tempDir.path}/main');
       final chunked = ChunkedBackend(backing: backing);
-      expect(
-        await chunked.databaseFile('db.sqlite'),
-        await backing.databaseFile('db.sqlite'),
-      );
+      expect(chunked.capabilities.databaseFiles, same(backing));
       await chunked.dispose();
       await backing.dispose();
+    });
+
+    test('a database file opened through an encrypted stack works', () async {
+      final inner = FileSystemBackend('${tempDir.path}/main');
+      final encrypted = EncryptedBackend(
+        inner: ChunkedBackend(backing: inner),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      final scope = StorageScope(encrypted);
+      final file = await scope.databaseFile('db.sqlite');
+      await databaseFileWrites(file, [1, 2, 3]);
+      expect(await File('${tempDir.path}/main/db.sqlite').readAsBytes(), [
+        1,
+        2,
+        3,
+      ]);
+      await encrypted.dispose();
+      await inner.dispose();
+    });
+
+    test('every stack over the filesystem says what it can do', () async {
+      final inner = FileSystemBackend('${tempDir.path}/main');
+      final chunked = ChunkedBackend(backing: inner);
+      final encrypted = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      final encryptedOverChunked = EncryptedBackend(
+        inner: chunked,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      final chunkedOverEncrypted = ChunkedBackend(backing: encrypted);
+
+      expect(inner.capabilities.databaseFiles, same(inner));
+      expect(inner.capabilities.chunkStore, isNull);
+      for (final stack in <StorageBackend>[
+        chunked,
+        encrypted,
+        encryptedOverChunked,
+        chunkedOverEncrypted,
+      ]) {
+        expect(stack.capabilities.databaseFiles, same(inner));
+        expect(stack.capabilities.chunkStore, isNull);
+      }
+      await inner.dispose();
     });
 
     test(
@@ -334,11 +381,13 @@ void main() {
           encryptor: FakeEncryptor(),
           keyResolver: const FixedKeyResolver('k'),
         );
+        expect(wrapped.capabilities.databaseFiles, isNull);
+        final scope = StorageScope(wrapped);
         await expectLater(
-          wrapped.databaseFile('db.sqlite'),
+          scope.databaseFile('db.sqlite'),
           throwsA(isA<DatabaseFileUnsupportedError>()),
         );
-        expect(await wrapped.isDatabaseFile('db.sqlite'), isFalse);
+        expect(await scope.isDatabaseFile('db.sqlite'), isFalse);
         await cellar.close();
       },
     );

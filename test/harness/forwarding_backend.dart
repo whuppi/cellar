@@ -14,6 +14,9 @@ class ForwardingBackend implements StorageBackend {
   final StorageBackend inner;
 
   @override
+  BackendCapabilities get capabilities => const BackendCapabilities.none();
+
+  @override
   Future<void> write(
     String key,
     Uint8List bytes, [

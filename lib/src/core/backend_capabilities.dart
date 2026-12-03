@@ -1,0 +1,37 @@
+import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
+
+/// What a backend can do beyond the `StorageBackend` contract, as a value.
+///
+/// Each field is the object to call, or null when the backend cannot do it.
+/// A caller never asks what type a backend is: it reads
+/// `backend.capabilities.databaseFiles` and gets the host, or null.
+///
+/// Every field is required in the full constructor. A capability added to
+/// cellar later stops every caller of that constructor from compiling until
+/// it decides what to offer, which is what keeps a wrapper from hiding one
+/// by forgetting it. A wrapper builds its value from its inner backend's
+/// and never offers what it cannot deliver.
+final class BackendCapabilities {
+  /// A backend that offers each capability named here, or null for the ones
+  /// it does not.
+  const BackendCapabilities({
+    required this.databaseFiles,
+    required this.chunkStore,
+  });
+
+  /// A backend that offers nothing beyond the contract.
+  ///
+  /// A wrapper that does not understand its inner backend's capabilities
+  /// uses this: it then never offers what it cannot deliver, and keeps
+  /// compiling when cellar adds a capability.
+  const BackendCapabilities.none() : databaseFiles = null, chunkStore = null;
+
+  /// The host of database files, or null when this backend cannot hold a
+  /// file an engine opens in place.
+  final DatabaseFileHost? databaseFiles;
+
+  /// The atomic record steps the chunk layer uses over this backend, or null
+  /// when the layer must do the same work in ordered single-record steps.
+  final ChunkStoreBacking? chunkStore;
+}

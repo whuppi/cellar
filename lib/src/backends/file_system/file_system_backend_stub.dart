@@ -1,6 +1,7 @@
 // Stub for FileSystemBackend on platforms without dart:io (web).
 // Conditional imports resolve to the real implementation on native.
 
+import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/database_file.dart';
@@ -45,6 +46,11 @@ class FileSystemBackend
 
   @override
   String get disposeLabel => 'FileSystemBackend';
+
+  /// Offers nothing: the stub throws on every call, so it must not claim a
+  /// capability it cannot deliver.
+  @override
+  BackendCapabilities get capabilities => const BackendCapabilities.none();
 
   /// Throws [UnsupportedError] — see the io variant.
   Future<void> sweepTombstones() async {

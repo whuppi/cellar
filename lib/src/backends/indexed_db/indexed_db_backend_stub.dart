@@ -10,6 +10,7 @@
 
 import 'dart:typed_data';
 
+import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
@@ -119,6 +120,8 @@ class _UnreachableBacking implements StorageBackend {
     bool decrypt = true,
     bool exclusive = false,
   }) => _unreachable();
+  @override
+  BackendCapabilities get capabilities => const BackendCapabilities.none();
   @override
   Future<void> dispose() => _unreachable();
 }

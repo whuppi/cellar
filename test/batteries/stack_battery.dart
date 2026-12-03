@@ -5,6 +5,7 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:cellar/src/core/reserved_metadata.dart';
 
+import '../harness/atomic_backend.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 
@@ -123,7 +124,9 @@ void runStackBattery() {
 }
 
 /// A decorator is not a database-file host because it wraps a backend: over a
-/// backend that cannot host one, it must not say it can.
+/// backend that cannot host one, it must not say it can. The stacks over a
+/// host are pinned in the platform suites, since the hosts are platform
+/// backends.
 void _databaseFileClaims() {
   group('A stack over a backend with no database files', () {
     final stacks = <String, StorageBackend Function()>{
@@ -143,10 +146,43 @@ void _databaseFileClaims() {
     };
 
     for (final entry in stacks.entries) {
-      test('${entry.key} is not a DatabaseFileHost', () {
-        expect(entry.value(), isNot(isA<DatabaseFileHost>()));
+      group(entry.key, () {
+        test('is not a DatabaseFileHost', () {
+          expect(entry.value(), isNot(isA<DatabaseFileHost>()));
+        });
+
+        test('offers no capability', () {
+          final capabilities = entry.value().capabilities;
+          expect(capabilities.databaseFiles, isNull);
+          expect(capabilities.chunkStore, isNull);
+        });
+
+        test('refuses a database file with a typed error', () async {
+          final scope = StorageScope(entry.value());
+          expect(await scope.isDatabaseFile('db.sqlite'), isFalse);
+          await expectLater(
+            scope.databaseFile('db.sqlite'),
+            throwsA(isA<DatabaseFileUnsupportedError>()),
+          );
+        });
       });
     }
+  });
+
+  group('A chunk store', () {
+    test('is offered by the backend that is one and by no layer above', () {
+      final atomic = AtomicBackend(InMemoryBackend());
+      final chunked = ChunkedBackend(backing: atomic, chunkSize: 64);
+      final encrypted = EncryptedBackend(
+        inner: atomic,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('test-key'),
+      );
+
+      expect(atomic.capabilities.chunkStore, same(atomic));
+      expect(chunked.capabilities.chunkStore, isNull);
+      expect(encrypted.capabilities.chunkStore, isNull);
+    });
   });
 }
 

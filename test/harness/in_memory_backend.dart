@@ -16,6 +16,9 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
   @override
   String get disposeLabel => 'InMemoryBackend';
 
+  @override
+  BackendCapabilities get capabilities => const BackendCapabilities.none();
+
   /// Test hook: total bytes currently stored.
   int get totalBytes => _data.values.fold(0, (a, b) => a + b.length);
 

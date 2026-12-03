@@ -7,6 +7,7 @@ import 'package:web/web.dart' as web;
 
 import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
+import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
@@ -62,6 +63,15 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
 
   @override
   String get disposeLabel => 'IndexedDbBackend';
+
+  /// This backend hosts database files itself, through its registry; the
+  /// raw store beneath it is not offered, since the chunk layer above it is
+  /// this class.
+  @override
+  late final BackendCapabilities capabilities = BackendCapabilities(
+    databaseFiles: this,
+    chunkStore: null,
+  );
 
   @override
   Future<void> dispose() async {
@@ -316,6 +326,12 @@ class _RawIndexedDbBackend
 
   @override
   String get disposeLabel => 'IndexedDbBackend';
+
+  @override
+  late final BackendCapabilities capabilities = BackendCapabilities(
+    databaseFiles: null,
+    chunkStore: this,
+  );
 
   @override
   Future<void> dispose() async {
