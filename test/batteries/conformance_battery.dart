@@ -245,6 +245,18 @@ void runStorageBackendConformance(
           reason: 'head must still report the original size after update',
         );
       });
+
+      test(
+        'a missing key throws FileNotFoundError and creates nothing',
+        () async {
+          await expectLater(
+            backend.updateMetadata('missing', contentType: 'a/a'),
+            throwsA(isA<FileNotFoundError>()),
+          );
+          expect(await backend.head('missing'), isNull);
+          expect(await backend.list(''), isEmpty);
+        },
+      );
     });
 
     // ── list + deletePrefix — RAW string-prefix contract (S3-style) ─────

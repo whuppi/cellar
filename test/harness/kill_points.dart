@@ -48,14 +48,23 @@ Future<void> forEveryKillPoint({
 ///
 /// What [arrange] wrote is made durable before [act] runs, so a state
 /// differs from the arranged disk only by what [act] did.
+///
+/// [arrangeOnDisk] runs right after [arrange] on the same disk, for a
+/// fixture that must reach the disk without going through the backend, such
+/// as a file in a format the backend no longer writes. [now] is the disk's
+/// clock, for a test that needs two files to carry the same modification
+/// time.
 Future<void> forEveryCrashState({
   required Future<void> Function(FileSystemBackend backend) arrange,
+  Future<void> Function(VolatileFileSystem disk)? arrangeOnDisk,
+  DateTime Function()? now,
   required Future<void> Function(FileSystemBackend backend) act,
   required Future<void> Function(FileSystemBackend fresh, bool returned) check,
 }) async {
-  final probe = VolatileFileSystem();
+  final probe = VolatileFileSystem(now: now);
   final probed = FileSystemBackend(_root, os: probe);
   await arrange(probed);
+  await arrangeOnDisk?.call(probe);
   probe.settle();
   final before = probe.mutations;
   await act(probed);
@@ -66,9 +75,10 @@ Future<void> forEveryCrashState({
   }
 
   for (var kill = 1; kill <= points; kill++) {
-    final disk = VolatileFileSystem();
+    final disk = VolatileFileSystem(now: now);
     final backend = FileSystemBackend(_root, os: disk);
     await arrange(backend);
+    await arrangeOnDisk?.call(disk);
     disk.settle();
     disk.failAt(kill);
     await expectLater(

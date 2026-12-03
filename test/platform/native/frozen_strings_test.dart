@@ -75,6 +75,60 @@ void main() {
       expect(decoded['metadata'], {'album': 'trip'});
     });
 
+    test('a replaced object\'s sidecar adds "body" and "previous" to the '
+        'two frozen fields', () async {
+      final dir = await makeTempDir();
+      addTearDown(() => dir.delete(recursive: true));
+      final backend = FileSystemBackend(dir.path);
+      addTearDown(backend.dispose);
+      const options = WriteOptions(
+        contentType: 'image/png',
+        metadata: {'album': 'trip'},
+      );
+
+      Map<Object?, Object?> sidecar() =>
+          jsonDecode(File('${dir.path}/k.meta.json').readAsStringSync())
+              as Map<Object?, Object?>;
+      Set<Object?> keysOf(Object? map) => (map! as Map).keys.toSet();
+
+      await backend.write('k', Uint8List.fromList([1, 2, 3]), options);
+      var written = sidecar();
+      expect(keysOf(written), {'contentType', 'metadata', 'body', 'previous'});
+      expect(keysOf(written['body']), {'size', 'modified', 'crc32'});
+      expect(keysOf(written['previous']), {'contentType', 'metadata', 'body'});
+      expect((written['previous']! as Map)['body'], isNull);
+
+      await backend.write('k', Uint8List.fromList([4, 5]), options);
+      written = sidecar();
+      final previous = written['previous']! as Map;
+      expect(keysOf(previous['body']), {'size', 'modified', 'crc32'});
+
+      // The operating system copies a copy's bytes, so no checksum is taken.
+      await backend.write('src', Uint8List.fromList([9]), options);
+      await backend.copy('src', 'k');
+      expect(keysOf(sidecar()['body']), {'size', 'modified'});
+    });
+
+    test('a sidecar with only the two fields of version 1.0.0 still gives '
+        'its content type and metadata', () async {
+      final dir = await makeTempDir();
+      addTearDown(() => dir.delete(recursive: true));
+      File('${dir.path}/k').writeAsBytesSync([1, 2, 3]);
+      File('${dir.path}/k.meta.json').writeAsStringSync(
+        jsonEncode({
+          'contentType': 'image/png',
+          'metadata': {'album': 'trip'},
+        }),
+      );
+      final backend = FileSystemBackend(dir.path);
+      addTearDown(backend.dispose);
+
+      final info = (await backend.head('k'))!;
+      expect(info.contentType, 'image/png');
+      expect(info.metadata, {'album': 'trip'});
+      expect((await backend.list('')).single.metadata, {'album': 'trip'});
+    });
+
     test('chunk records are "<key>__g<gen>__c<index>" beside '
         '"<key>__manifest"', () async {
       final backing = InMemoryBackend();
