@@ -1,10 +1,11 @@
-import 'dart:convert';
 import 'dart:io' show FileSystemException;
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/sidecar.dart';
+import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/durability.dart';
@@ -24,6 +25,14 @@ import 'package:cellar/src/core/write_options.dart';
 /// Per-object metadata (content type, custom metadata) lives in sibling
 /// `.meta.json` sidecar files next to each object. Sidecars travel with
 /// the body on `copy`; no external database is involved.
+///
+/// A sidecar names the body it was written with by size, modification time
+/// and, for bytes that passed through Dart, CRC-32, and it also keeps the
+/// entry of the object it replaced. A replace commits the sidecar first and
+/// then renames the body, so after a crash [head] and [list] return the
+/// metadata of the bytes that are there: the new object's, or the previous
+/// one's, never a mix. A body that matches neither identity (changed or
+/// restored from outside) keeps the metadata last written.
 ///
 /// `dart:io` only — this class never compiles on web. The web build
 /// gets the throwing stub via the conditional re-export in
@@ -104,7 +113,7 @@ class FileSystemBackend
   bool _osBackupApplied = false;
 
   String _file(String key) => '$_baseDir/$key';
-  String _metaFile(String key) => '$_baseDir/$key.meta.json';
+  String _sidecarOf(String path) => '$path.meta.json';
 
   /// The folder that holds [path]: everything before its last separator
   /// (`\` counts on Windows paths).
@@ -181,27 +190,83 @@ class FileSystemBackend
     }
   }
 
-  /// Fills a temp beside [path], flushes it, renames it over [path] and
-  /// flushes the folders, so the call returns only when the new body is
-  /// stored to the bucket's [durability]. The folder of [path] is created
-  /// first, and the parent of each folder that creates is flushed with it.
+  /// Replaces the object at [path] with the bytes [fill] writes into a temp
+  /// beside it, and gives the new object [contentType] and [metadata]. It is
+  /// the one way a body is replaced, so a body never lands without its
+  /// sidecar. The call returns only when the new object is stored to the
+  /// bucket's [durability]. The folder of [path] is created first, and the
+  /// parent of each folder that creates is flushed with it.
   ///
-  /// The temp's data is flushed before the rename: otherwise the rename can
-  /// reach the disk first and leave a short or empty body under the key.
+  /// The order is what lets [head] tell old from new after a crash:
   ///
-  /// A failure before the rename removes the temp and leaves [path] as it
-  /// was. A flush that fails is never retried: the write has failed, and the
-  /// kernel may have dropped the data it could not write.
-  Future<void> _replaceBody(
+  /// 1. the body temp is filled and flushed, so its size and modification
+  ///    time are final before the rename;
+  /// 2. a sidecar is committed (temp, flush, rename, folder flush) that
+  ///    names the temp's identity as current and the identity of the body
+  ///    now at [path] as previous, with the metadata of each;
+  /// 3. the body temp is renamed over [path]: the one commit point;
+  /// 4. the folders are flushed;
+  /// 5. when the new object has no metadata, the sidecar is deleted. It
+  ///    needs no flush: with or without the delete, the reader answers the
+  ///    same.
+  ///
+  /// A sidecar is written only when the new object has metadata or when one
+  /// exists, which is what a read of the old object needs.
+  ///
+  /// [fill] returns the CRC-32 of the bytes it wrote, or null when the
+  /// operating system copied them.
+  ///
+  /// A failure before the body rename removes the temps and leaves [path]
+  /// as it was: its metadata is still answered, from the previous entry of
+  /// a sidecar that was committed or from the old sidecar. A flush that
+  /// fails is never retried: the write has failed, and the kernel may have
+  /// dropped the data it could not write.
+  Future<void> _replaceObject(
     String path,
-    Future<void> Function(String tempPath) fill,
-  ) async {
+    Future<int?> Function(String tempPath) fill, {
+    required String? contentType,
+    required Map<String, String> metadata,
+  }) async {
     final folder = _parentOf(path);
+    final sidecarPath = _sidecarOf(path);
     final created = await _os.createFolder(folder);
-    final temp = '$path$writeTempSuffix${_tempName()}';
+    final temps = <String>[];
+    var removeSidecar = false;
     try {
-      await fill(temp);
+      final temp = '$path$writeTempSuffix${_tempName()}';
+      temps.add(temp);
+      final crc = await fill(temp);
       await _os.flush(files: [temp], folders: const [], level: durability);
+      final tempFacts = await _os.statFile(temp);
+      if (tempFacts == null) {
+        throw FileSystemException('Write temp is gone', temp);
+      }
+
+      final hasMetadata = contentType != null || metadata.isNotEmpty;
+      final hadSidecar = await _os.fileExists(sidecarPath);
+      removeSidecar = !hasMetadata && hadSidecar;
+      if (hasMetadata || hadSidecar) {
+        final oldFacts = await _os.statFile(path);
+        final old = oldFacts == null
+            ? SidecarEntry.none
+            : await _entryAt(path, oldFacts);
+        final sidecar = Sidecar(
+          current: SidecarEntry(
+            contentType: contentType,
+            metadata: metadata,
+            body: _identityOf(tempFacts, crc32: crc),
+          ),
+          previous: SidecarEntry(
+            contentType: old.contentType,
+            metadata: old.metadata,
+            body: oldFacts == null
+                ? null
+                : _identityOf(oldFacts, crc32: _crcIfSame(old, oldFacts)),
+          ),
+        );
+        await _commitSidecar(sidecarPath, sidecar, temps);
+      }
+
       await _os.renameOver(temp, path);
       await _os.flush(
         files: const [],
@@ -209,14 +274,53 @@ class FileSystemBackend
         level: durability,
       );
     } catch (_) {
+      await _removeTemps(temps);
+      rethrow;
+    }
+    if (removeSidecar) await _os.deleteFile(sidecarPath);
+  }
+
+  /// Writes [sidecar] to [sidecarPath] the way a body is written: a temp,
+  /// flushed, renamed over, and the folder flushed. The temp joins [temps]
+  /// so a failure can remove it.
+  Future<void> _commitSidecar(
+    String sidecarPath,
+    Sidecar sidecar,
+    List<String> temps,
+  ) async {
+    final temp = '$sidecarPath$writeTempSuffix${_tempName()}';
+    temps.add(temp);
+    await _os.writeFile(temp, Uint8List.fromList(sidecar.encode()));
+    await _os.flush(files: [temp], folders: const [], level: durability);
+    await _os.renameOver(temp, sidecarPath);
+    await _flushFolders({_parentOf(sidecarPath)});
+  }
+
+  Future<void> _removeTemps(List<String> temps) async {
+    for (final temp in temps) {
       try {
         await _os.deleteFile(temp);
       } on FileSystemException {
         // The failure being reported is the write's; a temp that cannot be
         // removed now is removed by the sweep at the next open.
       }
-      rethrow;
     }
+  }
+
+  BodyIdentity _identityOf(FileFacts facts, {int? crc32}) => BodyIdentity(
+    size: facts.size,
+    modified: facts.modified.microsecondsSinceEpoch,
+    crc32: crc32,
+  );
+
+  /// The checksum [entry] holds for the body with [facts], when it is that
+  /// body.
+  int? _crcIfSame(SidecarEntry entry, FileFacts facts) {
+    final body = entry.body;
+    if (body == null) return null;
+    return body.matches(facts.size, facts.modified.microsecondsSinceEpoch)
+        ? body.crc32
+        : null;
   }
 
   // ── Write ──
@@ -234,27 +338,34 @@ class FileSystemBackend
     // A stream that errors (or a crash) must never leave a readable
     // partial object at the key — a torn cache fill or interrupted upload
     // would otherwise be served as complete.
-    await _replaceBody(file, (temp) async {
-      final sink = await _os.openWrite(temp);
-      var bytesWritten = 0;
-      try {
-        await for (final chunk in byteStream) {
-          sink.add(chunk);
-          bytesWritten += chunk.length;
-          options.onProgress?.call(bytesWritten, null);
-        }
-        await sink.close();
-      } catch (_) {
+    await _replaceObject(
+      file,
+      (temp) async {
+        final sink = await _os.openWrite(temp);
+        final crc = Crc32();
+        var bytesWritten = 0;
         try {
+          await for (final chunk in byteStream) {
+            sink.add(chunk);
+            crc.add(chunk);
+            bytesWritten += chunk.length;
+            options.onProgress?.call(bytesWritten, null);
+          }
           await sink.close();
-        } on FileSystemException {
-          // The sink may already be broken; removing the temp is what
-          // matters.
+        } catch (_) {
+          try {
+            await sink.close();
+          } on FileSystemException {
+            // The sink may already be broken; removing the temp is what
+            // matters.
+          }
+          rethrow;
         }
-        rethrow;
-      }
-    });
-    await _writeMeta(key, options.contentType, options.metadata);
+        return crc.value;
+      },
+      contentType: options.contentType,
+      metadata: options.metadata,
+    );
   }
 
   @override
@@ -266,8 +377,15 @@ class FileSystemBackend
     checkNotDisposed();
     await _ensureBackupAttribute();
     final file = _file(key);
-    await _replaceBody(file, (temp) => _os.writeFile(temp, bytes));
-    await _writeMeta(key, options.contentType, options.metadata);
+    await _replaceObject(
+      file,
+      (temp) async {
+        await _os.writeFile(temp, bytes);
+        return Crc32.of(bytes);
+      },
+      contentType: options.contentType,
+      metadata: options.metadata,
+    );
   }
 
   // ── Read ──
@@ -315,18 +433,15 @@ class FileSystemBackend
   @override
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
-    final stat = await _os.statFile(_file(key));
+    final path = _file(key);
+    final stat = await _os.statFile(path);
     if (stat == null) return null;
-    final meta = await _readMeta(key);
+    final entry = await _entryAt(path, stat);
     return ObjectInfo(
       key: key,
       size: stat.size,
-      // Tolerate a corrupt sidecar: non-string values degrade to absent
-      // instead of throwing a TypeError out of head().
-      contentType: meta?['contentType'] is String
-          ? meta!['contentType'] as String
-          : null,
-      metadata: _castMetadata(meta?['metadata']),
+      contentType: entry.contentType,
+      metadata: entry.metadata,
       lastModified: stat.modified.toUtc(),
     );
   }
@@ -343,12 +458,19 @@ class FileSystemBackend
   Future<void> delete(String key) async {
     checkNotDisposed();
     final file = _file(key);
-    final meta = _metaFile(key);
-    final existed = await _os.fileExists(file) || await _os.fileExists(meta);
-    await _os.deleteFile(file);
-    await _os.deleteFile(meta);
-    // Without this flush a returned delete can come back after a power cut.
-    if (existed) await _flushFolders({_parentOf(file)});
+    final sidecar = _sidecarOf(file);
+    // The body goes first and is flushed before the sidecar: a sidecar
+    // without a body is ignored, while a body without its sidecar would be
+    // an object that lost its metadata. Without the flushes a returned
+    // delete can come back after a power cut.
+    if (await _os.fileExists(file)) {
+      await _os.deleteFile(file);
+      await _flushFolders({_parentOf(file)});
+    }
+    if (await _os.fileExists(sidecar)) {
+      await _os.deleteFile(sidecar);
+      await _flushFolders({_parentOf(sidecar)});
+    }
   }
 
   @override
@@ -452,11 +574,19 @@ class FileSystemBackend
     checkNotDisposed();
     final dest = _file(destKey);
     final source = _file(sourceKey);
-    await _replaceBody(dest, (temp) => _os.copyFile(source, temp));
-    final srcMeta = _metaFile(sourceKey);
-    if (await _os.fileExists(srcMeta)) {
-      await _os.copyFile(srcMeta, _metaFile(destKey));
-    }
+    final sourceFacts = await _os.statFile(source);
+    final entry = sourceFacts == null
+        ? SidecarEntry.none
+        : await _entryAt(source, sourceFacts);
+    await _replaceObject(
+      dest,
+      (temp) async {
+        await _os.copyFile(source, temp);
+        return null;
+      },
+      contentType: entry.contentType,
+      metadata: entry.metadata,
+    );
   }
 
   // ── Metadata update ──
@@ -468,61 +598,88 @@ class FileSystemBackend
     Map<String, String> metadata = const {},
   }) async {
     checkNotDisposed();
-    await _writeMeta(key, contentType, metadata);
+    final path = _file(key);
+    final facts = await _os.statFile(path);
+    if (facts == null) throw FileNotFoundError(key);
+    await _replaceMetadata(
+      path,
+      facts,
+      contentType: contentType,
+      metadata: metadata,
+    );
   }
 
   // ── Internal: metadata sidecar ──
 
-  Future<void> _writeMeta(
-    String key,
-    String? contentType,
-    Map<String, String> metadata,
-  ) async {
+  /// The content type and metadata of the body at [path], which has
+  /// [facts]; the caller took them just now. A sidecar that is absent or is
+  /// not a JSON object says nothing, and is left where it is: the next
+  /// write of the key replaces it.
+  ///
+  /// The entry's body is the identity the sidecar gave the answer by: the
+  /// body's own when it matched, else the current entry's.
+  Future<SidecarEntry> _entryAt(String path, FileFacts facts) async {
+    final sidecarPath = _sidecarOf(path);
+    if (!await _os.fileExists(sidecarPath)) return SidecarEntry.none;
+    final Uint8List raw;
+    try {
+      raw = await _os.readFile(sidecarPath);
+    } on FileSystemException {
+      // Deleted between the check and the read.
+      if (!await _os.fileExists(sidecarPath)) return SidecarEntry.none;
+      rethrow;
+    }
+    final sidecar = Sidecar.parse(raw);
+    if (sidecar == null) return SidecarEntry.none;
+    return sidecar.resolve(
+      size: facts.size,
+      modified: facts.modified.microsecondsSinceEpoch,
+      bodyCrc32: () => _crcOf(path),
+    );
+  }
+
+  Future<int> _crcOf(String path) async {
+    final crc = Crc32();
+    await for (final chunk in _os.openRead(path)) {
+      crc.add(chunk);
+    }
+    return crc.value;
+  }
+
+  /// Commits a sidecar for the body at [path], which has [facts], giving it
+  /// [contentType] and [metadata]; the sidecar names no previous object. A
+  /// call with neither removes the sidecar and flushes the folder.
+  Future<void> _replaceMetadata(
+    String path,
+    FileFacts facts, {
+    required String? contentType,
+    required Map<String, String> metadata,
+  }) async {
+    final sidecarPath = _sidecarOf(path);
     if (contentType == null && metadata.isEmpty) {
-      await _os.deleteFile(_metaFile(key));
+      if (!await _os.fileExists(sidecarPath)) return;
+      await _os.deleteFile(sidecarPath);
+      await _flushFolders({_parentOf(sidecarPath)});
       return;
     }
-    final metaFile = _metaFile(key);
-    await _os.createFolder(_parentOf(metaFile));
-    await _os.writeFile(
-      metaFile,
-      utf8.encode(
-        jsonEncode({'contentType': contentType, 'metadata': metadata}),
-      ),
-    );
-    await _os.flush(files: [metaFile], folders: const [], level: durability);
-  }
-
-  Future<Map<String, dynamic>?> _readMeta(String key) async {
-    final metaFile = _metaFile(key);
-    if (!await _os.fileExists(metaFile)) return null;
+    final current = await _entryAt(path, facts);
+    final temps = <String>[];
     try {
-      return jsonDecode(utf8.decode(await _os.readFile(metaFile)))
-          as Map<String, dynamic>;
+      await _commitSidecar(
+        sidecarPath,
+        Sidecar(
+          current: SidecarEntry(
+            contentType: contentType,
+            metadata: metadata,
+            body: _identityOf(facts, crc32: _crcIfSame(current, facts)),
+          ),
+        ),
+        temps,
+      );
     } catch (_) {
-      // Sidecar holds derived metadata; the body is the source of truth.
-      // Delete the unparseable sidecar so the next write rebuilds it
-      // cleanly, and treat this read as if no metadata existed.
-      try {
-        await _os.deleteFile(metaFile);
-      } on FileSystemException {
-        // Sidecar cleanup is best-effort; the next write overwrites it.
-      }
-      return null;
+      await _removeTemps(temps);
+      rethrow;
     }
-  }
-
-  Map<String, String> _castMetadata(Object? raw) {
-    // Validate eagerly. A lazy `.cast<String, String>()` view would throw
-    // a TypeError at some distant read site the first time a corrupt
-    // sidecar carries a non-string value; dropping bad entries here keeps
-    // corruption degradation local, like the rest of the sidecar handling.
-    if (raw is! Map) return const {};
-    return {
-      for (final entry in raw.entries)
-        if (entry.key is String && entry.value is String)
-          entry.key as String: entry.value as String,
-    };
   }
 
   // ── Internal: key listing (excludes .meta.json sidecars + tombstones) ──
@@ -661,7 +818,17 @@ class FileSystemBackend
             'answers a filesystem path',
       );
     }
-    await _replaceBody(target.path, (temp) => _os.copyFile(source, temp));
+    // An engine's file carries no metadata, so none is kept from the object
+    // it replaces.
+    await _replaceObject(
+      target.path,
+      (temp) async {
+        await _os.copyFile(source, temp);
+        return null;
+      },
+      contentType: null,
+      metadata: const {},
+    );
   }
 
   // ── Lifecycle ──

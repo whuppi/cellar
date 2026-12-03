@@ -70,7 +70,9 @@ void main() {
       final sidecar = File('${dir.path}/photos/sunset.meta.json');
       expect(sidecar.existsSync(), isTrue);
       final decoded = jsonDecode(sidecar.readAsStringSync()) as Map;
-      expect(decoded.keys.toSet(), {'contentType', 'metadata'});
+      // Version 1.0.0 wrote these two fields and an older build reads
+      // them; the other fields are pinned in the next test.
+      expect(decoded.keys, containsAll(['contentType', 'metadata']));
       expect(decoded['contentType'], 'image/png');
       expect(decoded['metadata'], {'album': 'trip'});
     });
