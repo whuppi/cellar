@@ -120,6 +120,9 @@ lint-shell:
 #                    - the five metadata names a layer keeps in a record
 #                      written as a string only in
 #                      lib/src/core/reserved_metadata.dart
+#                    - no type test or cast to DatabaseFileHost or
+#                      ChunkStoreBacking in lib/ — what a backend can
+#                      do is read from its capabilities value
 #                    - no *_test.dart outside test/runners/ and
 #                      test/platform/ — suites are batteries, runners
 #                      are the entry points
@@ -206,6 +209,11 @@ test-guards:
 	if [ -n "$$bad" ]; then \
 	  echo "a reserved metadata name written as a string outside"; \
 	  echo "lib/src/core/reserved_metadata.dart — import the constant:"; \
+	  echo "$$bad"; exit 1; fi
+	@bad=$$(grep -rnE "(^|[^A-Za-z0-9_])(is!?|as)[[:space:]]+(DatabaseFileHost|ChunkStoreBacking)([^A-Za-z0-9_]|$$)" lib/ --include="*.dart" || true); \
+	if [ -n "$$bad" ]; then \
+	  echo "a type test or cast to a capability interface — read the"; \
+	  echo "backend's capabilities value instead:"; \
 	  echo "$$bad"; exit 1; fi
 	@echo "✓ test guards clean"
 
