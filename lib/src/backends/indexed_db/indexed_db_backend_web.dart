@@ -121,7 +121,12 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
             'answers an IndexedDB database',
       );
     }
-    await _copyDatabaseFileDb(source.databaseName, target.databaseName);
+    await _copyDatabaseFileDb(
+      source.databaseName,
+      target.databaseName,
+      destKey,
+      _raw._durability,
+    );
   }
 
   // ── The key space — database files are members of it ──
@@ -437,68 +442,24 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
     return mapped;
   }
 
-  /// Runs [body] in one read-write transaction over [stores] and completes
-  /// when the transaction has committed, never earlier: a request's `success`
-  /// does not mean the transaction will commit, and the transaction can still
-  /// fail after it.
+  /// Runs [body] in one read-write transaction over [stores] of this
+  /// bucket's database and completes when the transaction has committed
+  /// (see [_commit]). [key] names the object the write is for, in the errors.
   ///
-  /// [body] is synchronous. It places requests, and may place more from the
-  /// callback of a request it read with [_WriteTx.read]. Nothing in it can be
-  /// awaited, so the transaction cannot commit early between two requests.
-  /// [key] names the object the write is for, in the errors.
-  ///
-  /// Fails with a [StorageFullError] when the browser refused the write for
-  /// lack of quota, and with a [WriteError] for any other failure of the
-  /// transaction or of [body]. An error [body] gives to [_WriteTx.fail] fails
-  /// the write as it is.
+  /// [body] is synchronous and must stay so: a body written `async` is
+  /// refused at run time.
   Future<T> _write<T>(
     List<String> stores,
     String key,
     T Function(_WriteTx tx) body,
-  ) async {
-    final db = await _getDb();
-    final web.IDBTransaction tx;
-    try {
-      tx = db.transaction(
-        [for (final store in stores) store.toJS].toJS,
-        'readwrite',
-        web.IDBTransactionOptions(durability: _durability.name),
-      );
-    } catch (error) {
-      throw _writeFailed(key, error);
-    }
-
-    final handle = _WriteTx._(tx);
-    final completer = Completer<T>();
-    T? result;
-    tx.oncomplete = (web.Event event) {
-      completer.complete(result as T);
-    }.toJS;
-    // A failed request bubbles its error here, then aborts the transaction.
-    tx.onerror = (web.Event event) {
-      handle._requestError ??= (event.target as web.IDBRequest?)?.error;
-    }.toJS;
-    tx.onabort = (web.Event event) {
-      final typed = handle._failure;
-      completer.completeError(
-        typed is StorageError
-            ? typed
-            : _writeFailed(
-                key,
-                typed ??
-                    tx.error ??
-                    handle._requestError ??
-                    'the transaction was aborted',
-              ),
-      );
-    }.toJS;
-    try {
-      result = body(handle);
-    } catch (error) {
-      handle.fail(error);
-    }
-    return completer.future;
-  }
+  ) async => _commit(
+    await _getDb(),
+    stores,
+    key,
+    body,
+    durability: _durability,
+    failed: _writeFailed,
+  );
 
   // ── Write ──
 
@@ -833,7 +794,82 @@ class _RawIndexedDbBackend with DisposeGuard implements StorageBackend {
   }
 }
 
-/// The transaction a [_RawIndexedDbBackend._write] body works in.
+/// Runs [body] in one read-write transaction over [stores] of [db] and
+/// completes when the transaction has committed, never earlier: a request's
+/// `success` does not mean the transaction will commit, and the transaction
+/// can still fail after it.
+///
+/// [body] is synchronous. It places requests, and may place more from the
+/// callback of a request it read with [_WriteTx.read]. Nothing in it can be
+/// awaited, so the transaction cannot commit early between two requests. A
+/// body that returns a [Future] (one written `async`) is aborted and fails
+/// with a [StateError]: it has already let the transaction commit.
+///
+/// Fails with whatever [failed] makes of a failure of the transaction or of
+/// [body] for [key] (the mapping of [mapWriteFailure], a [StorageFullError]
+/// when the browser refused the write for lack of quota). An error [body]
+/// gives to [_WriteTx.fail] fails the write as it is when it is a
+/// [StorageError].
+Future<T> _commit<T>(
+  web.IDBDatabase db,
+  List<String> stores,
+  String key,
+  T Function(_WriteTx tx) body, {
+  required Durability durability,
+  required WriteError Function(String key, Object? failure) failed,
+}) {
+  final web.IDBTransaction tx;
+  try {
+    tx = db.transaction(
+      [for (final store in stores) store.toJS].toJS,
+      'readwrite',
+      web.IDBTransactionOptions(durability: durability.name),
+    );
+  } catch (error) {
+    return Future<T>.error(failed(key, error));
+  }
+
+  final handle = _WriteTx._(tx);
+  final completer = Completer<T>();
+  T? result;
+  tx.oncomplete = (web.Event event) {
+    completer.complete(result as T);
+  }.toJS;
+  // A failed request bubbles its error here, then aborts the transaction.
+  tx.onerror = (web.Event event) {
+    handle._requestError ??= (event.target as web.IDBRequest?)?.error;
+  }.toJS;
+  tx.onabort = (web.Event event) {
+    final typed = handle._failure;
+    completer.completeError(
+      typed is StorageError || typed is StateError
+          ? typed!
+          : failed(
+              key,
+              typed ??
+                  tx.error ??
+                  handle._requestError ??
+                  'the transaction was aborted',
+            ),
+    );
+  }.toJS;
+  try {
+    result = body(handle);
+    if ((result as Object?) is Future) {
+      handle.fail(
+        StateError(
+          'The body of a write transaction must be synchronous: an await '
+          'in it lets the transaction commit before its requests are placed.',
+        ),
+      );
+    }
+  } catch (error) {
+    handle.fail(error);
+  }
+  return completer.future;
+}
+
+/// The transaction a [_commit] body works in.
 class _WriteTx {
   _WriteTx._(this._tx);
 
@@ -864,8 +900,8 @@ class _WriteTx {
   }
 
   /// Gives up the write: aborts the transaction, and the write fails with
-  /// [error], a typed [StorageError] as it is and anything else mapped to a
-  /// [WriteError]. The first error wins.
+  /// [error]: a [StorageError] or a [StateError] as it is, anything else
+  /// mapped to a [WriteError]. The first error wins.
   void fail(Object error) {
     if (_failure != null) return;
     _failure = error;
@@ -1108,9 +1144,18 @@ Future<int> _databaseFileDbSize(String name) async {
 /// registered but never opened has no database, and the destination gets
 /// one when its own engine first opens it.
 ///
+/// [destKey] is the database file the copy writes, named in the errors of a
+/// failed write; [durability] is the level of the destination's write
+/// transactions.
+///
 /// Memory is one object store's records at a time — a database of N bytes
 /// costs about N bytes of JS heap while its largest store is in flight.
-Future<void> _copyDatabaseFileDb(String source, String dest) async {
+Future<void> _copyDatabaseFileDb(
+  String source,
+  String dest,
+  String destKey,
+  Durability durability,
+) async {
   if (!await _databaseExists(source)) return;
 
   final from = await _openDatabaseAtCurrentVersion(source);
@@ -1128,10 +1173,16 @@ Future<void> _copyDatabaseFileDb(String source, String dest) async {
   }
 
   await _deleteDatabase(dest);
-  final to = await _createDatabase(dest, schema);
+  final to = await _createDatabase(dest, schema, destKey);
   try {
     for (final store in schema.stores) {
-      await _writeAllRecords(to, store, records[store.name]!);
+      await _writeAllRecords(
+        to,
+        store,
+        records[store.name]!,
+        destKey,
+        durability,
+      );
     }
   } finally {
     to.close();
@@ -1178,7 +1229,13 @@ _DatabaseSchema _readSchema(web.IDBDatabase db) {
   return _DatabaseSchema(version: db.version, stores: stores);
 }
 
-Future<web.IDBDatabase> _createDatabase(String name, _DatabaseSchema schema) {
+/// Creates the database [name] with [schema], the one behind the database
+/// file [key]. A failure is a write failure for [key].
+Future<web.IDBDatabase> _createDatabase(
+  String name,
+  _DatabaseSchema schema,
+  String key,
+) {
   final completer = Completer<web.IDBDatabase>();
   final request = web.window.self.indexedDB.open(name, schema.version);
   request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
@@ -1210,8 +1267,9 @@ Future<web.IDBDatabase> _createDatabase(String name, _DatabaseSchema schema) {
   }.toJS;
   request.onerror = (web.Event event) {
     completer.completeError(
-      StateError(
-        'Failed to create IndexedDB "$name": ${request.error?.message}',
+      mapWriteFailure(
+        key,
+        request.error ?? 'Failed to create IndexedDB "$name"',
       ),
     );
   }.toJS;
@@ -1245,25 +1303,34 @@ Future<List<_StoredRecord>> _readAllRecords(
   return completer.future;
 }
 
+/// Writes [records] into [store] of [db], the database behind the database
+/// file [key], in one transaction, and completes when it has committed.
 Future<void> _writeAllRecords(
   web.IDBDatabase db,
   _StoreSchema store,
   List<_StoredRecord> records,
+  String key,
+  Durability durability,
 ) {
   if (records.isEmpty) return Future<void>.value();
 
-  final tx = db.transaction(store.name.toJS, 'readwrite');
-  final objectStore = tx.objectStore(store.name);
-  for (final record in records) {
-    // Every put is issued synchronously. Awaiting between them lets the
-    // transaction auto-commit, and the next put then throws.
-    if (store.hasInlineKeys) {
-      objectStore.put(record.value);
-    } else {
-      objectStore.put(record.value, record.key);
-    }
-  }
-  return _transactionDone(tx, store.name);
+  return _commit(
+    db,
+    [store.name],
+    key,
+    (tx) {
+      final objectStore = tx.store(store.name);
+      for (final record in records) {
+        if (store.hasInlineKeys) {
+          objectStore.put(record.value);
+        } else {
+          objectStore.put(record.value, record.key);
+        }
+      }
+    },
+    durability: durability,
+    failed: mapWriteFailure,
+  );
 }
 
 Future<int> _sumStoreBytes(web.IDBDatabase db, String storeName) {
@@ -1285,25 +1352,6 @@ Future<int> _sumStoreBytes(web.IDBDatabase db, String storeName) {
   request.onerror = (web.Event event) {
     completer.completeError(
       StateError('IndexedDB cursor failed: ${request.error?.message}'),
-    );
-  }.toJS;
-  return completer.future;
-}
-
-Future<void> _transactionDone(web.IDBTransaction tx, String storeName) {
-  final completer = Completer<void>();
-  tx.oncomplete = (web.Event event) {
-    completer.complete();
-  }.toJS;
-  tx.onerror = (web.Event event) {
-    completer.completeError(
-      StateError('IndexedDB transaction on "$storeName" failed'),
-    );
-  }.toJS;
-  tx.onabort = (web.Event event) {
-    if (completer.isCompleted) return;
-    completer.completeError(
-      StateError('IndexedDB transaction on "$storeName" aborted'),
     );
   }.toJS;
   return completer.future;
