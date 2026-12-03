@@ -74,8 +74,11 @@ class FileSystemBackend
   /// Suffix for in-flight write temp files. A body is filled into a temp
   /// and renamed over the destination only when it is whole, so a failed
   /// or interrupted write never leaves a readable partial object.
-  /// Filtered from listings like tombstones; a crash leftover is inert.
+  /// Filtered from listings like tombstones; a crash leftover is removed
+  /// by [sweepTombstones] once it is a day old.
   static const String writeTempSuffix = '.cellar_write.';
+
+  static const Duration _writeTempMaxAge = Duration(days: 1);
 
   static final Random _random = Random.secure();
 
@@ -129,11 +132,28 @@ class FileSystemBackend
     }
   }
 
-  /// Sweep up tombstone files (Windows delete-while-open leftovers).
-  /// Safe to call any time; no-op on POSIX.
+  /// Sweep up tombstone files (Windows delete-while-open leftovers) and
+  /// write temps that a crash left behind and that are over a day old.
+  /// Safe to call any time; a write in flight is never that old.
   Future<void> sweepTombstones() async {
     checkNotDisposed();
     await _os.sweepTombstones(_baseDir);
+    await _sweepWriteTemps();
+  }
+
+  Future<void> _sweepWriteTemps() async {
+    if (!await _os.folderExists(_baseDir)) return;
+    final cutoff = DateTime.now().subtract(_writeTempMaxAge);
+    final temps = [
+      await for (final entry in _os.listFolder(_baseDir, recursive: true))
+        if (entry.isFile && entry.path.contains(writeTempSuffix)) entry.path,
+    ];
+    for (final path in temps) {
+      final facts = await _os.statFile(path);
+      if (facts != null && facts.modified.isBefore(cutoff)) {
+        await _os.deleteFile(path);
+      }
+    }
   }
 
   /// Fills a temp beside [path] and renames it over [path]. A failure while
