@@ -22,6 +22,8 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/planted_objects.dart';
+
 JSObject _jsError(String name, [String message = 'm']) {
   final error = globalContext
       .getProperty<JSFunction>('Error'.toJS)
@@ -153,6 +155,25 @@ List<_StoreCall> _recordStoreCalls(String method) {
     }),
   );
   return calls;
+}
+
+/// Counts the steps of every cursor from now on (`IDBCursor.continue`); the
+/// returned function reads the count.
+int Function() _countCursorSteps() {
+  var steps = 0;
+  final proto = _prototype('IDBCursor');
+  _patch(
+    proto,
+    'continue',
+    _afterCall(proto.getProperty<JSFunction>('continue'.toJS), (
+      JSObject self,
+      JSAny? result,
+      JSObject args,
+    ) {
+      steps++;
+    }),
+  );
+  return () => steps;
 }
 
 /// A JS function that calls [original] with the caller's own `this` and
@@ -994,6 +1015,61 @@ void runIndexedDbCommitBattery() {
         expect(keyReads, hasLength(3));
         // Two stores for each of the three ancestors, and nothing more.
         expect(counts, hasLength(6));
+      });
+
+      group('looking for an object under a key', () {
+        const chunks = 300;
+
+        Future<void> putChunkRecords(String key) async {
+          for (var i = 0; i < chunks; i++) {
+            await raw.write(
+              '$key${ChunkedBackend.generationPrefix}0'
+              '${ChunkedBackend.chunkPrefix}$i',
+              _bytes(1),
+            );
+          }
+        }
+
+        test(
+          'walks the keys one at a time and stops at the manifest',
+          () async {
+            // The manifest sorts after its 300 chunk records.
+            await putChunkRecords('a/x');
+            await plantChunkedObject(raw, 'a/x', _bytes(1));
+            final keyReads = _recordStoreCalls('getAllKeys');
+            final cursors = _recordStoreCalls('openKeyCursor');
+            final steps = _countCursorSteps();
+
+            await expectLater(
+              backend.write('a', _bytes(8)),
+              throwsA(
+                isA<KeyConflictError>()
+                    .having((e) => e.key, 'key', 'a')
+                    .having((e) => e.conflictsWith, 'conflictsWith', 'a/x'),
+              ),
+            );
+
+            // The only key list of the objects store is the chunk layer's own
+            // look for leftovers of the key; the rest is a cursor.
+            expect(
+              keyReads.where((call) => call.store == 'files'),
+              hasLength(1),
+            );
+            expect(
+              cursors.where((call) => call.store == 'files'),
+              hasLength(1),
+            );
+            expect(steps(), inInclusiveRange(chunks, chunks + 2));
+          },
+        );
+
+        test('chunk records with no manifest are not a conflict', () async {
+          await putChunkRecords('b/x');
+
+          await backend.write('b', _bytes(8));
+
+          expect(await backend.read('b'), _bytes(8));
+        });
       });
 
       test('a delete commits in one read-write transaction', () async {
