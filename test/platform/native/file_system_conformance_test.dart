@@ -7,7 +7,7 @@ library;
 
 import 'dart:io';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/conformance_battery.dart';
