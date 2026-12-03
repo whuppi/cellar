@@ -18,7 +18,7 @@ import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
 import 'package:cellar/src/core/durability.dart';
 
 /// See library doc — the backup-exclusion and flush overrides.
-class MacosFileSystemOs extends DefaultFileSystemOs {
+class MacosFileSystemOs extends DefaultFileSystemOs with AppleStoreFull {
   @override
   Future<void> flush({
     required List<String> files,

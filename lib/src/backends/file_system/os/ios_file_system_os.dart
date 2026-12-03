@@ -115,7 +115,7 @@ final Pointer<Void> _kCFBooleanTrue = _process
     .value;
 
 /// See library doc — the backup-exclusion override.
-class IosFileSystemOs extends DefaultFileSystemOs {
+class IosFileSystemOs extends DefaultFileSystemOs with AppleStoreFull {
   @override
   Future<void> flush({
     required List<String> files,

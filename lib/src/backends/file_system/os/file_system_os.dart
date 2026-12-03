@@ -145,12 +145,32 @@ abstract interface class FileSystemOs {
     required List<String> folders,
     required Durability level,
   });
+
+  /// Whether [error] says the volume has no room left or the user is over
+  /// their quota, by the error number of this OS (see
+  /// [FileSystemException.osError]). The numbers differ between operating
+  /// systems, so each OS class answers for its own.
+  bool isStoreFull(FileSystemException error);
 }
 
 /// The common behavior — POSIX semantics, no backup concept. Linux and
 /// Android use it as-is; other OS classes extend it and override only
 /// what their OS does differently.
 class DefaultFileSystemOs implements FileSystemOs {
+  /// `ENOSPC`, "No space left on device", on Linux and Android
+  /// (`asm-generic/errno-base.h`: `#define ENOSPC 28`).
+  static const int linuxNoSpace = 28;
+
+  /// `EDQUOT`, "Quota exceeded", on Linux and Android
+  /// (`asm-generic/errno.h`: `#define EDQUOT 122`).
+  static const int linuxOverQuota = 122;
+
+  @override
+  bool isStoreFull(FileSystemException error) {
+    final code = error.osError?.errorCode;
+    return code == linuxNoSpace || code == linuxOverQuota;
+  }
+
   @override
   Future<void> deleteFile(String path) async {
     // POSIX unlink succeeds with open handles; the file persists until
@@ -269,6 +289,24 @@ class DefaultFileSystemOs implements FileSystemOs {
   }) =>
       // Linux and Android have one flush, `fsync`, for both levels.
       flushPosix(files: files, folders: folders, how: PosixSync.fsync);
+}
+
+/// The error numbers of a full volume on Apple platforms, which number them
+/// differently from Linux. Mixed into the macOS and iOS classes.
+mixin AppleStoreFull on DefaultFileSystemOs {
+  /// `ENOSPC`, "No space left on device" (xnu `bsd/sys/errno.h`:
+  /// `#define ENOSPC 28`).
+  static const int noSpace = 28;
+
+  /// `EDQUOT`, "Disc quota exceeded" (xnu `bsd/sys/errno.h`:
+  /// `#define EDQUOT 69`).
+  static const int overQuota = 69;
+
+  @override
+  bool isStoreFull(FileSystemException error) {
+    final code = error.osError?.errorCode;
+    return code == noSpace || code == overQuota;
+  }
 }
 
 class _IoFileWriter implements FileWriter {

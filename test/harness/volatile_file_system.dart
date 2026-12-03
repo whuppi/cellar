@@ -519,6 +519,13 @@ class VolatileFileSystem implements FileSystemOs {
     _alive();
   }
 
+  /// The fake numbers its errors as Linux does: `ENOSPC` 28, `EDQUOT` 122.
+  @override
+  bool isStoreFull(FileSystemException error) {
+    final code = error.osError?.errorCode;
+    return code == 28 || code == 122;
+  }
+
   @override
   Future<bool> excludeFromBackup(String directoryPath) async {
     _alive();

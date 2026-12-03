@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:test/test.dart';
 
@@ -177,7 +178,17 @@ void main() {
         );
         await expectLater(
           b.write('d/k', bytes('x')),
-          throwsA(isA<FileSystemException>()),
+          throwsA(
+            allOf(
+              isA<WriteError>().having((e) => e.key, 'key', 'd/k'),
+              isNot(isA<StorageFullError>()),
+              isA<WriteError>().having(
+                (e) => e.cause,
+                'cause',
+                isA<FileSystemException>(),
+              ),
+            ),
+          ),
         );
         expect(failing.flushes, 1, reason: 'a failed flush is never retried');
         expect(await failing.fileExists(temp), isFalse);

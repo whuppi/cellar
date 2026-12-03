@@ -22,6 +22,20 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   /// can't collide with real keys either.
   static const String tombstoneSuffix = '.cellar_tombstone.';
 
+  /// `ERROR_DISK_FULL`, "There is not enough space on the disk." (Win32
+  /// system error code 112, 0x70, in `winerror.h`).
+  static const int diskFull = 112;
+
+  /// `ERROR_HANDLE_DISK_FULL`, "The disk is full." (Win32 system error code
+  /// 39, 0x27, in `winerror.h`).
+  static const int handleDiskFull = 39;
+
+  @override
+  bool isStoreFull(FileSystemException error) {
+    final code = error.osError?.errorCode;
+    return code == diskFull || code == handleDiskFull;
+  }
+
   String _tombstonePath(String filePath) {
     final stamp = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
     return '$filePath$tombstoneSuffix$stamp';
