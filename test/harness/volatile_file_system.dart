@@ -60,6 +60,35 @@ class VolatileFileSystem implements FileSystemOs {
   /// How many mutating calls have been made, a crashed one included.
   int get mutations => _mutations;
 
+  /// How many times each read of the port was called, by method name:
+  /// `fileExists`, `folderExists`, `statFile`, `readFile`, `readFileRange`,
+  /// `openRead` and `listFolder`.
+  final Map<String, int> calls = {};
+
+  /// Every [listFolder] call, in order.
+  final List<({String path, bool recursive})> listings = [];
+
+  /// The most [readFile] calls that were running at once. A read finishes at
+  /// once unless [readLatency] is set, so a test that counts overlap sets it.
+  int maxReadsInFlight = 0;
+
+  /// How long a [readFile] takes. Null (the default) finishes it without
+  /// leaving the current microtask run; a duration, even zero, makes it wait
+  /// for the event loop, so reads that are issued together overlap and one
+  /// awaited after another does not.
+  Duration? readLatency;
+
+  int _readsInFlight = 0;
+
+  void _count(String method) => calls[method] = (calls[method] ?? 0) + 1;
+
+  /// Forgets the counts of calls made so far; the disk is untouched.
+  void resetCounts() {
+    calls.clear();
+    listings.clear();
+    maxReadsInFlight = 0;
+  }
+
   /// Crash at the [n]-th mutating call from now: that call throws
   /// [SimulatedCrash] before it does anything, and so does every call after.
   void failAt(int n) {
@@ -430,6 +459,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<bool> fileExists(String path) async {
+    _count('fileExists');
     _alive();
     _answerable(path);
     return _lookup(path) is _Inode;
@@ -437,6 +467,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<bool> folderExists(String path) async {
+    _count('folderExists');
     _alive();
     _answerable(path);
     return _lookup(path) is _Folder;
@@ -444,6 +475,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<FileFacts?> statFile(String path) async {
+    _count('statFile');
     _alive();
     _answerable(path);
     final node = _lookup(path);
@@ -453,15 +485,25 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<Uint8List> readFile(String path) async {
+    _count('readFile');
     _alive();
     _readable(path);
-    final node = _lookup(path);
-    if (node is! _Inode) throw _missing(path);
-    return Uint8List.fromList(node.visible);
+    _readsInFlight++;
+    if (_readsInFlight > maxReadsInFlight) maxReadsInFlight = _readsInFlight;
+    try {
+      final latency = readLatency;
+      if (latency != null) await Future<void>.delayed(latency);
+      final node = _lookup(path);
+      if (node is! _Inode) throw _missing(path);
+      return Uint8List.fromList(node.visible);
+    } finally {
+      _readsInFlight--;
+    }
   }
 
   @override
   Stream<List<int>> openRead(String path) async* {
+    _count('openRead');
     _alive();
     _readable(path);
     final node = _lookup(path);
@@ -476,6 +518,7 @@ class VolatileFileSystem implements FileSystemOs {
     required int start,
     required int length,
   }) async {
+    _count('readFileRange');
     _alive();
     _readable(path);
     final node = _lookup(path);
@@ -491,6 +534,8 @@ class VolatileFileSystem implements FileSystemOs {
     String path, {
     required bool recursive,
   }) async* {
+    _count('listFolder');
+    listings.add((path: path, recursive: recursive));
     _alive();
     _readable(path);
     final node = _lookup(path);
