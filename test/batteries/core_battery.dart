@@ -66,6 +66,17 @@ void _errors() {
       expect(e.toString(), 'StorageFullError(photos/x, cause: quota)');
     });
 
+    test('ReadError is a StorageError carrying key + cause', () {
+      const e = ReadError('photos/x', cause: 'device error');
+      expect(e, isA<StorageError>());
+      expect(e, isNot(isA<WriteError>()));
+      expect(e, isNot(isA<FileNotFoundError>()));
+      expect(e.key, 'photos/x');
+      expect(e.cause, 'device error');
+      expect(e.toString(), 'ReadError(photos/x, cause: device error)');
+      expect(const ReadError('k').toString(), 'ReadError(k)');
+    });
+
     test('CorruptedMetadataError carries key + cause', () {
       final e = CorruptedMetadataError('a/b', cause: 'bad json');
       expect(e.key, 'a/b');
@@ -83,6 +94,7 @@ void _errors() {
         InvalidKeyError('a', 'reason'),
         WriteError('a'),
         StorageFullError('a'),
+        ReadError('a'),
       ];
       for (final e in errs) {
         expect(e, isA<StorageError>());

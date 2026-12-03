@@ -51,6 +51,9 @@ class VolatileFileSystem implements FileSystemOs {
   int _mutations = 0;
   int? _crashAt;
   bool _crashed = false;
+  int? _throwAt;
+  FileSystemException? _throwError;
+  final Map<String, FileSystemException> _readErrors = {};
   int _tempCounter = 0;
 
   /// How many mutating calls have been made, a crashed one included.
@@ -61,6 +64,24 @@ class VolatileFileSystem implements FileSystemOs {
   void failAt(int n) {
     if (n < 1) throw ArgumentError.value(n, 'n', 'must be at least 1');
     _crashAt = _mutations + n;
+  }
+
+  /// Make the [n]-th mutating call from now throw [error] before it does
+  /// anything. Unlike [failAt] nothing else changes: the process lives on,
+  /// and the calls after it work, as they do after a real call that failed
+  /// with a full disk or a refused permission.
+  void throwAt(int n, FileSystemException error) {
+    if (n < 1) throw ArgumentError.value(n, 'n', 'must be at least 1');
+    _throwAt = _mutations + n;
+    _throwError = error;
+  }
+
+  /// Make every read of [path] throw [error]: its content, its existence,
+  /// its facts and, for a folder, its listing. A stream of the file that has
+  /// begun fails at its next chunk, so a read can be cut in the middle.
+  /// Nothing else changes.
+  void throwOnRead(String path, FileSystemException error) {
+    _readErrors[path] = error;
   }
 
   // ── Crash states ──
@@ -396,18 +417,21 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<bool> fileExists(String path) async {
     _alive();
+    _readable(path);
     return _lookup(path) is _Inode;
   }
 
   @override
   Future<bool> folderExists(String path) async {
     _alive();
+    _readable(path);
     return _lookup(path) is _Folder;
   }
 
   @override
   Future<FileFacts?> statFile(String path) async {
     _alive();
+    _readable(path);
     final node = _lookup(path);
     if (node is! _Inode) return null;
     return FileFacts(size: node.visible.length, modified: node.modified);
@@ -416,6 +440,7 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<Uint8List> readFile(String path) async {
     _alive();
+    _readable(path);
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
     return Uint8List.fromList(node.visible);
@@ -424,9 +449,11 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Stream<List<int>> openRead(String path) async* {
     _alive();
+    _readable(path);
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
     yield Uint8List.fromList(node.visible);
+    _readable(path);
   }
 
   @override
@@ -436,6 +463,7 @@ class VolatileFileSystem implements FileSystemOs {
     required int length,
   }) async {
     _alive();
+    _readable(path);
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
     final data = node.visible;
@@ -450,6 +478,7 @@ class VolatileFileSystem implements FileSystemOs {
     required bool recursive,
   }) async* {
     _alive();
+    _readable(path);
     final node = _lookup(path);
     if (node is! _Folder) throw _missing(path);
     yield* _list(node, path.endsWith('/') ? path : '$path/', recursive);
@@ -496,6 +525,17 @@ class VolatileFileSystem implements FileSystemOs {
       _crashed = true;
       throw SimulatedCrash(_mutations);
     }
+    final error = _throwError;
+    if (error != null && _mutations == _throwAt) {
+      _throwError = null;
+      _throwAt = null;
+      throw error;
+    }
+  }
+
+  void _readable(String path) {
+    final error = _readErrors[path];
+    if (error != null) throw error;
   }
 
   static List<String> _segments(String path) => [

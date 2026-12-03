@@ -152,6 +152,25 @@ class StorageFullError extends WriteError {
       'StorageFullError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
+/// A read operation failed: the store could not be read.
+///
+/// Thrown when the store itself refuses or fails the read: permission
+/// denied, a device error, a browser connection that was closed. A key that
+/// is not there is never this: that is [FileNotFoundError], decided by
+/// whether the key exists, not by the kind of failure the store reported.
+class ReadError extends StorageError {
+  /// [key] is the object (or prefix) whose read failed; [cause] the
+  /// transport or filesystem error underneath.
+  const ReadError(String key, {this.cause}) : super('Read failed', key: key);
+
+  /// The underlying failure.
+  final Object? cause;
+
+  @override
+  String toString() =>
+      'ReadError($key${cause != null ? ', cause: $cause' : ''})';
+}
+
 /// The backend stack cannot hold a database file.
 ///
 /// Thrown by `DatabaseFileHost`'s doors when the bucket's backend is not

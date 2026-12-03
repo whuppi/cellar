@@ -3,6 +3,7 @@
 /// point stops the work.
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -581,6 +582,101 @@ void main() {
       await fs.sweepTombstones('/d');
       expect(fs.mutations, 0);
       expect(fs, isA<FileSystemOs>());
+    });
+  });
+
+  group('throwAt', () {
+    final error = FileSystemException('No space left on device', '/d/a');
+
+    test('stops the n-th mutation with the error and nothing else', () async {
+      final fs = await diskWithFolder();
+      fs.throwAt(2, error);
+      await fs.createFolder('/d/a');
+      await expectLater(fs.createFolder('/d/b'), throwsA(same(error)));
+      await fs.createFolder('/d/c');
+      expect(await fs.folderExists('/d/a'), isTrue);
+      expect(await fs.folderExists('/d/b'), isFalse);
+      expect(await fs.folderExists('/d/c'), isTrue);
+    });
+
+    test('the call that throws did not happen', () async {
+      final fs = await diskWithFolder();
+      fs.throwAt(1, error);
+      await expectLater(fs.createFolder('/d/x'), throwsA(same(error)));
+      expect(await fs.folderExists('/d/x'), isFalse);
+      await fs.createFolder('/d/x');
+      expect(await fs.folderExists('/d/x'), isTrue);
+    });
+
+    test(
+      'counts mutations from now, a call with two mutations included',
+      () async {
+        final fs = await diskWithFolder();
+        fs.throwAt(2, error);
+        await expectLater(
+          fs.writeFile('/d/a', bytes('x')),
+          throwsA(same(error)),
+        );
+        expect((await files(fs))['/d/a'], '');
+      },
+    );
+
+    test('is not a crash: the disk lives on and no state is lost', () async {
+      final fs = await diskWithFolder();
+      fs.throwAt(1, error);
+      await expectLater(fs.writeFile('/d/a', bytes('x')), throwsA(same(error)));
+      await fs.writeFile('/d/b', bytes('y'));
+      expect((await files(fs))['/d/b'], 'y');
+    });
+
+    test('refuses n below 1', () {
+      expect(() => VolatileFileSystem().throwAt(0, error), throwsArgumentError);
+    });
+  });
+
+  group('throwOnRead', () {
+    final error = FileSystemException('Permission denied', '/d/a');
+
+    test('every read of the path throws, other paths read', () async {
+      final fs = await diskWithFolder();
+      await fs.writeFile('/d/a', bytes('abc'));
+      await fs.writeFile('/d/b', bytes('xyz'));
+      fs.throwOnRead('/d/a', error);
+      await expectLater(fs.readFile('/d/a'), throwsA(same(error)));
+      await expectLater(
+        fs.readFileRange('/d/a', start: 0, length: 1),
+        throwsA(same(error)),
+      );
+      await expectLater(fs.statFile('/d/a'), throwsA(same(error)));
+      await expectLater(fs.fileExists('/d/a'), throwsA(same(error)));
+      await expectLater(fs.openRead('/d/a').toList(), throwsA(same(error)));
+      expect(String.fromCharCodes(await fs.readFile('/d/b')), 'xyz');
+    });
+
+    test('a folder listing throws', () async {
+      final fs = await diskWithFolder();
+      fs.throwOnRead('/d', error);
+      await expectLater(fs.folderExists('/d'), throwsA(same(error)));
+      await expectLater(
+        fs.listFolder('/d', recursive: false).toList(),
+        throwsA(same(error)),
+      );
+    });
+
+    test('a stream that has begun fails at its next chunk', () async {
+      final fs = await diskWithFolder();
+      await fs.writeFile('/d/a', bytes('abc'));
+      final chunks = StreamIterator(fs.openRead('/d/a'));
+      expect(await chunks.moveNext(), isTrue);
+      fs.throwOnRead('/d/a', error);
+      await expectLater(chunks.moveNext(), throwsA(same(error)));
+    });
+
+    test('writes are not reads', () async {
+      final fs = await diskWithFolder();
+      fs.throwOnRead('/d/a', error);
+      await fs.writeFile('/d/a', bytes('abc'));
+      expect(fs.mutations, greaterThan(0));
     });
   });
 }
