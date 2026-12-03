@@ -824,6 +824,56 @@ void runIndexedDbCommitBattery() {
         },
       );
 
+      test('a page of 10 records opens no value cursor, reads no chunk record '
+          'and reads each manifest it returns once', () async {
+        // 100 objects of four chunk records and one manifest each: the keys
+        // of a page are records, so a page of 10 holds two objects.
+        final many = IndexedDbBackend(
+          dbName: 'cellar_commit_page_${counter++}',
+          chunkSize: 100,
+        );
+        try {
+          for (var i = 0; i < 100; i++) {
+            await many.write('o${'$i'.padLeft(3, '0')}', _bytes(350));
+          }
+          final cursors = _recordStoreCalls('openCursor');
+          final gets = _recordStoreCalls('get');
+          final valueReads = _recordStoreCalls('getAll');
+          final keyReads = _recordStoreCalls('getAllKeys');
+
+          final page = await many.listPage('', limit: 10);
+
+          expect(page.entries.map((entry) => entry.key), ['o000', 'o001']);
+          expect(page.entries.map((entry) => entry.storedBytes), [350, 350]);
+          expect(page.cursor, isNotNull);
+          expect(cursors.where((call) => call.store == 'files'), isEmpty);
+          expect(valueReads.where((call) => call.store == 'files'), isEmpty);
+          expect(keyReads.where((call) => call.store == 'files'), hasLength(1));
+          expect([
+            for (final call in gets)
+              if (call.store == 'files') call.key,
+          ], unorderedEquals(['o000__manifest', 'o001__manifest']));
+          _restorePatches();
+
+          // The whole walk returns each object once, at the same cost per
+          // page.
+          final seen = <String>[];
+          String? next;
+          do {
+            final more = await many.listPage('', cursor: next, limit: 10);
+            seen.addAll(more.entries.map((entry) => entry.key));
+            next = more.cursor;
+          } while (next != null);
+          expect(seen, [
+            for (var i = 0; i < 100; i++) 'o${'$i'.padLeft(3, '0')}',
+          ]);
+        } finally {
+          _restorePatches();
+          await many.deletePrefix('');
+          await many.dispose();
+        }
+      });
+
       test('a buffered write commits in one read-write transaction', () async {
         final opened = _recordTransactions();
 
