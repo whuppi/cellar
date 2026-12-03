@@ -462,7 +462,8 @@ try {
 | `ChunkVerificationError` | A chunk's MAC failed — carries the chunk index |
 | `InvalidHeaderError` | Encrypted-format header unparseable |
 | `InvalidKeyError` | Key violates the grammar |
-| `WriteError` | The write itself failed (disk full, quota) |
+| `WriteError` | The write itself failed (disk full, permission denied, the browser aborted the transaction) |
+| `StorageFullError` | A `WriteError` for a full store: on web, the origin's storage quota is used up. The write did not happen; free space or tell the user |
 
 </details>
 

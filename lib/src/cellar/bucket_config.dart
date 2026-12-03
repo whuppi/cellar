@@ -60,8 +60,10 @@ class BucketConfig {
   /// every write that has returned, at a higher cost per write on Apple
   /// platforms.
   ///
-  /// Native platforms only for now; the web backend accepts the level and
-  /// does not use it yet.
+  /// On web the level is the `durability` option of every write
+  /// transaction: `strict` asks the browser to wait for the disk before it
+  /// reports the commit, `relaxed` lets it answer sooner. A browser may
+  /// still evict an origin's data whatever the level.
   final Durability durability;
 }
 

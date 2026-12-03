@@ -61,8 +61,11 @@ Each names the test, or says that none exists.
    (`lib/src/core/errors.dart`) is the only failure vocabulary.
    Not-found is decided by existence, not by exception subtype, so
    dart:io-compatible backends behave identically. Nothing is silently
-   swallowed. Held by `core_battery.dart` and the "missing key" group of
-   `conformance_battery.dart`.
+   swallowed. A write refused for lack of space is a `StorageFullError`
+   (a `WriteError`); on web, any failed write is a `WriteError`, never a
+   bare `StateError`. Held by `core_battery.dart`, the "missing key" group of
+   `conformance_battery.dart`, and the "a full store is typed" group of
+   `test/platform/web/indexed_db_commit_battery.dart`.
 6. **Writes are atomic.** Every filesystem body write (`write`,
    `writeStream`, `copy`, `copyDatabaseFile`) fills a randomly named temp
    beside the key and renames it over the key, so a process killed at any
@@ -75,6 +78,11 @@ Each names the test, or says that none exists.
    temp is removed by `sweepTombstones` once it is a day old. IndexedDB
    chunked writes are generation-tagged so a torn write never mixes
    generations; a failed stream leaves the previous object fully intact.
+    A returned IndexedDB write is stored: each record write, delete,
+    copy and metadata change runs in one transaction and returns when
+    that transaction has completed, not when one of its requests has
+    succeeded (**The IndexedDB write transaction**). Held by
+    `test/platform/web/indexed_db_commit_battery.dart`.
    Process kills are tested at every mutation, and power cuts over every
    disk state the fake disk allows after each mutation (limits in
    **Durability mechanics**). A flush that fails fails the write and is
@@ -301,12 +309,18 @@ empty object under the key. `writeFile` does not flush; the caller does.
 |---|---|---|
 | Temp + rename | filesystem writes | A crash mid-write leaves the previous object; readers never see a torn file. |
 | Flush | filesystem writes and deletes | A returned write is stored to the bucket's durability level, and a returned delete stays deleted. See the limits below. |
+| Transaction complete | IndexedDB writes | A returned write, delete, copy or metadata change is stored: the call returns on the transaction's `complete`, and a transaction that aborts fails the call. The transaction's `durability` option is the bucket's level. |
 | Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is written last for crash safety. |
 | Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (rename works with handles open) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and the key grammar (no `.`-leading segments) makes collision with real keys impossible. From the caller's view, `delete()` always succeeds immediately on every OS, and live materialize handles keep working (POSIX semantics; Windows-equivalent via the rename). POSIX pays nothing — plain `File.delete()`. |
 | Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
 | Backup exclusion | iOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI) · macOS (`tmutil addexclusion`) | `BucketConfig(osBackup: false)` excludes the bucket root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
 
 ### Limits of the durability promise
+
+- On web the level is the transaction's `durability` option, which the
+  browser may treat as a hint: `relaxed` lets it report a commit before the
+  data is on the disk, `strict` asks it to wait. A browser may also evict an
+  origin's data whatever the level.
 
 - `relaxed` does not promise that the last writes before a power cut
   are still there. Each is gone whole, never corrupt. Only `strict`
@@ -388,6 +402,41 @@ first. `deletePrefix` removes the loose files it finds in two phases, every
 body and then every sidecar, with one flush of each folder after each
 phase, so the cost is two flushes per folder however many objects it
 removes. A prefix that ends with `/` removes a folder in one step.
+
+### The IndexedDB write transaction
+
+A request's `success` event does not mean its transaction will commit: the
+transaction can still fail after it, and the IndexedDB standard says to
+listen for the transaction's `complete` event instead. So every write of
+the raw IndexedDB backend (`write`, `delete`, `deletePrefix`, `copy`,
+`updateMetadata` and the database-file registry's writes) goes through one
+private helper, `_write`, and no write reaches the request-level read helper.
+
+- **One transaction per call.** The helper opens one read-write transaction
+  over the stores the call needs and completes the call's future on the
+  transaction's `complete`. `copy` and `updateMetadata` read and write inside
+  that transaction, so no other write can land between the two.
+  `deletePrefix` deletes the key range with one request.
+- **The body cannot await.** The helper takes a synchronous function that
+  places requests. A Dart `await` between two requests would let the
+  transaction commit before the second one was placed, so the helper's
+  parameter is a plain function: nothing in it can be awaited.
+- **Failures are typed.** An aborted transaction fails with the error the
+  browser gave it, a request error, or what the body threw. A
+  `QuotaExceededError` (by its `name`, however it arrives) becomes
+  `StorageFullError`; anything else becomes `WriteError`. After a
+  backing-store error Chrome may close every connection of the origin, and the
+  later writes then fail with an `InvalidStateError`; the backend remembers
+  the first failure and says in that error's cause that it follows the
+  earlier one. It does not reconnect.
+- **The level.** The transaction is opened with the bucket's `Durability`
+  as its `durability` option (see **Durability mechanics**).
+
+What the battery does not prove: a real quota abort in a real commit. Its
+cases make the browser abort a transaction after its last request succeeded
+or throw from `put`, which proves the waiting and the mapping.
+`navigator.storage.estimate()` is not used: its number is advisory. A
+browser may also evict an origin's data whatever the level.
 
 ### The IndexedDB record shape
 

@@ -6,8 +6,9 @@
 /// or mixed one. The levels differ in one promise only: whether a write
 /// that has returned is still there afterwards.
 ///
-/// Native only for now: the web backend accepts the level and does not use
-/// it yet.
+/// On web the level is the `durability` option of every write transaction.
+/// The browser may treat it as a hint, and may evict an origin's data
+/// whatever the level.
 enum Durability {
   /// Survives a process kill, an operating-system crash and a power cut
   /// without corrupting what it leaves. The default.

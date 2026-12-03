@@ -73,10 +73,11 @@ Each section covers one release that broke something, newest first; a release th
 
 ## From 1.0.0 to 2.0.0
 
-2.0.0 renames the vocabulary to the object store's own words, and changes one method every custom `FileEncryptor` implements. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Two ideas changed shape:
+2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed web write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Three ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
 2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`.
+3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed](#renamed).
 
@@ -191,6 +192,29 @@ Future<Uint8List> decryptChunk(
   required bool isFinalChunk,
 }) async {
   return myDecrypt(chunkWithMac, key, nonce, chunkIndex);
+}
+```
+
+### Web write errors
+
+**`WriteError`** — A write, delete, copy or metadata change that fails in the browser throws a `WriteError`, and a `StorageFullError` (a kind of `WriteError`) when the origin's storage is full. In 1.0.0 every such failure was a `StateError` with a message. The code compiles unchanged, so the compiler will not point at it: search for a `StateError` caught around a web write.
+
+Before:
+```dart
+try {
+  await cellar.write('photos/a', bytes);
+} on StateError catch (e) {
+  print('Could not save: ${e.message}');
+}
+```
+After:
+```dart
+try {
+  await cellar.write('photos/a', bytes);
+} on StorageFullError {
+  print('Storage is full. Free some space and try again.');
+} on WriteError catch (e) {
+  print('Could not save: ${e.cause}');
 }
 ```
 
