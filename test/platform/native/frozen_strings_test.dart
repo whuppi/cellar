@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/core/key_validation.dart';
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
@@ -33,6 +34,12 @@ void main() {
       expect(FileSystemBackend.tombstoneSuffix, '.cellar_tombstone.');
       expect(FileSystemBackend.writeTempSuffix, '.cellar_write.');
       expect(WindowsFileSystemOs.tombstoneSuffix, '.cellar_tombstone.');
+    });
+
+    test('the names a key may not carry in a segment, declared once', () {
+      expect(sidecarSuffix, '.meta.json');
+      expect(writeTempSuffix, '.cellar_write.');
+      expect(tombstoneSuffix, '.cellar_tombstone.');
     });
 
     test('chunk record markers', () {

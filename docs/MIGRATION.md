@@ -73,14 +73,15 @@ Each section covers one release that broke something, newest first; a release th
 
 ## From 1.0.0 to 2.0.0
 
-2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Six ideas changed shape:
+2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Seven ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
 2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
 5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write that uses one of those names throws.
-6. [Custom backends](#custom-backends): `StorageBackend` has a new member, `capabilities`.
+6. [Keys](#keys): a write refuses a key that names one of cellar's own files, and a key that would be both an object and a folder of objects.
+7. [Custom backends](#custom-backends): `StorageBackend` has a new member, `capabilities`.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed](#renamed).
 
@@ -305,6 +306,34 @@ After:
 ```dart
 await cellar.write('docs/report', bytes, metadata: {'revision': '3'});
 ```
+
+### Keys
+
+**`x.meta.json`** — On the filesystem cellar keeps three kinds of file beside your objects: the metadata of an object `x` in `x.meta.json`, the file a write fills before it replaces the object in a name that contains `.cellar_write.`, and the file a Windows delete leaves in a name that contains `.cellar_tombstone.`. A key with a segment that ends in `.meta.json` or contains one of the two markers could be overwritten by one of those files, and a listing hides it. Now a write, copy, move, `databaseFile` or metadata change onto such a key throws `InvalidKeyError` naming the segment, on every platform. Reading, `head`, `exists`, deleting and listing do not refuse such a key, so an object that an earlier version stored under one on web stays readable and deletable. On the filesystem such an object was already unreachable by listing, because a listing hides cellar's own files. The code compiles unchanged: search for keys that end in `.meta.json`.
+
+Before:
+```dart
+await cellar.write('exports/data.meta.json', bytes);
+```
+After:
+```dart
+await cellar.write('exports/data-meta.json', bytes);
+```
+
+**`KeyConflictError`** — An object lives at its key, so a key cannot be both an object and the folder of other objects. On the filesystem, `a` is a file and `a/x` needs a folder named `a`: one of them could never be written. Web stored both. Now every platform refuses the second write with a `KeyConflictError` that carries `key` and `conflictsWith`, and nothing is written. Overwriting an object is never a conflict, and a key is free again once the object that stood in its way is deleted. An app that holds both `a` and `a/x` on web (written by 1.0.0) can still read, list and delete both, but cannot write either again until one is deleted. The code compiles unchanged unless a `switch` over `StorageError` has no default branch: it needs a `KeyConflictError` case. Search for keys of one object that are a prefix, by `/`, of the key of another.
+
+Before:
+```dart
+await cellar.write('albums/summer', coverBytes);
+await cellar.write('albums/summer/1', photoBytes); // worked on web, WriteError on a phone
+```
+After:
+```dart
+await cellar.write('albums/summer/cover', coverBytes);
+await cellar.write('albums/summer/1', photoBytes);
+```
+
+A custom `StorageBackend` throws `KeyConflictError` in `write`, `writeStream` and `copy` when the key's ancestor is an object or the key is the folder of an object, and `runStorageBackendConformance` checks that. A custom `ChunkStoreBacking.applyAtomically` takes two more optional arguments, `absent` and `noManifestUnder`; see its documentation.
 
 ### Custom backends
 

@@ -98,6 +98,11 @@ abstract interface class StorageBackend {
   /// Primary write path — [write] delegates to this.
   ///
   /// [options] controls encryption, content type, and metadata.
+  ///
+  /// Throws `KeyConflictError`, and writes nothing, when [key] is below an
+  /// object (`a/x` while `a` is an object) or is the key of a folder of
+  /// objects (`a` while `a/x` is an object). Every backend applies this rule,
+  /// as does [write] and the destination of [copy].
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, [

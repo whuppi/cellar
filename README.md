@@ -125,6 +125,8 @@ Two organizational concepts. Everything else is a feature attached to them.
 
 Keys are a grammar, not file paths: `/`-separated segments of `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No traversal, no leading/trailing or doubled `/`, nothing Windows-unsafe. The same key works on every backend, and `validateKey` / `validatePrefix` are exported so you can pre-check user input.
 
+Two more rules apply to a write, and they are the same on every platform. A segment may not end in `.meta.json` or contain `.cellar_write.` or `.cellar_tombstone.`, because on the filesystem cellar keeps its own files under those names (`InvalidKeyError`). And a key cannot be both an object and a folder of other objects: while `albums/summer` is an object, `albums/summer/1` is refused, and the other way round (`KeyConflictError`, naming both keys). An object lives at its key's path, and a path is a file or a folder, never both. Overwriting is fine, and a key is free again after you delete the object in the way.
+
 Listing and bulk deletion use **raw string prefixes**, S3-style: `list('photos')` matches `photos/a` *and* `photos_old/b` — end with `/` to scope to a pseudo-directory.
 
 ### Buckets
@@ -504,7 +506,8 @@ try {
 | `CorruptedMetadataError` | Metadata present but broken, with no truth to rebuild from |
 | `ChunkVerificationError` | A chunk's MAC failed — carries the chunk index |
 | `InvalidHeaderError` | Encrypted-format header unparseable |
-| `InvalidKeyError` | Key violates the grammar |
+| `InvalidKeyError` | Key violates the grammar, or a write's key has a segment that names one of cellar's own filesystem files (`.meta.json`, `.cellar_write.`, `.cellar_tombstone.`) |
+| `KeyConflictError` | A write would make a key both an object and a folder of objects (`a` and `a/x`); carries `key` and `conflictsWith`, and nothing was written |
 | `WriteError` | The write itself failed (permission denied, a failed flush, a device error, the browser aborted the transaction); on the filesystem, any `FileSystemException` of a write, delete, copy or metadata change |
 | `StorageFullError` | A `WriteError` for a full store: on the filesystem, the volume has no room or the user is over their quota; on web, the origin's storage quota is used up. The write did not happen; free space or tell the user |
 | `ReadError` | The store could not be read (permission denied, a device error, a closed browser connection). A key that is not there is never this: it is `FileNotFoundError` |
