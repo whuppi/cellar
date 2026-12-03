@@ -320,7 +320,7 @@ After:
 await cellar.write('exports/data-meta.json', bytes);
 ```
 
-**`KeyConflictError`** — An object lives at its key, so a key cannot be both an object and the folder of other objects. On the filesystem, `a` is a file and `a/x` needs a folder named `a`: one of them could never be written. Web stored both. Now every platform refuses the second write with a `KeyConflictError` that carries `key` and `conflictsWith`, and nothing is written. Overwriting an object is never a conflict, and a key is free again once the object that stood in its way is deleted. An app that holds both `a` and `a/x` on web (written by 1.0.0) can still read, list and delete both, but cannot write either again until one is deleted. The code compiles unchanged unless a `switch` over `StorageError` has no default branch: it needs a `KeyConflictError` case. Search for keys of one object that are a prefix, by `/`, of the key of another.
+**`KeyConflictError`** — An object lives at its key, so a key cannot be both an object and the folder of other objects. On the filesystem, `a` is a file and `a/x` needs a folder named `a`: one of them could never be written. Web stored both. Now every platform refuses the second write with a `KeyConflictError` that carries `key` and `conflictsWith`, and nothing is written. Overwriting an object is never a conflict, and a key is free again once the object that stood in its way is deleted. A store that already holds both `a` and `a/x` on web (written by 1.0.0) keeps working for both keys: you can read, list, overwrite and delete each, and `databaseFile` of a database file that has an object above or below it still resolves. Only a new key that would join the conflict (`a/y` while `a` and `a/x` exist) is refused. The code compiles unchanged unless a `switch` over `StorageError` has no default branch: it needs a `KeyConflictError` case. Search for keys of one object that are a prefix, by `/`, of the key of another.
 
 Before:
 ```dart
@@ -333,7 +333,7 @@ await cellar.write('albums/summer/cover', coverBytes);
 await cellar.write('albums/summer/1', photoBytes);
 ```
 
-A custom `StorageBackend` throws `KeyConflictError` in `write`, `writeStream` and `copy` when the key's ancestor is an object or the key is the folder of an object, and `runStorageBackendConformance` checks that. A custom `ChunkStoreBacking.applyAtomically` takes two more optional arguments, `absent` and `noManifestUnder`; see its documentation.
+A custom `StorageBackend` throws `KeyConflictError` in `write`, `writeStream` and `copy` when the key's ancestor is an object or the key is the folder of an object, and `runStorageBackendConformance` checks that. A custom `ChunkStoreBacking.applyAtomically` takes three more optional arguments, `absent`, `noManifestUnder` and `unlessExists`; see its documentation.
 
 ### Custom backends
 
@@ -427,6 +427,8 @@ This one does not check that the cursor starts with `prefix`; a backend whose cu
 The first open of a bucket on web upgrades its IndexedDB database to version 2 in place. A 1.0.0 build opening an upgraded database fails with a version error, so ship every tab and deployment on 2.0.0 together.
 
 `updateMetadata` on a filesystem key that holds no object now throws `FileNotFoundError`. In 1.0.0 it wrote a metadata file for an object that did not exist. Web already threw, so code that runs on both platforms needs no change. Write the object first, or catch `FileNotFoundError`.
+
+With a `keyPrefix` on `Cellar` (or on a `StorageScope`), every `StorageError` now names the key you wrote. An error that came from the store used to name the stored key: `FileNotFoundError` from `read('x')` named `user/u1/x`, with the prefix. Code that compared `error.key` with the stored key, or cut the prefix off it, now gets the key without the prefix: remove the cutting.
 
 ### Renamed
 

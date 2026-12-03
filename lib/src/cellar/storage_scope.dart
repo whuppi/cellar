@@ -46,7 +46,8 @@ import 'package:cellar/src/core/write_options.dart';
 //
 // DESIGN NOTE — the scope is deliberately thin.
 //
-// One job: validate keys + prepend the tenant prefix. No encryption
+// One job: validate keys + prepend the tenant prefix, and strip it again from
+// the keys of results and errors. No encryption
 // decisions, no key resolution, no content-type guessing. Those live
 // in decorators (EncryptedBackend, ChunkedBackend) or in the caller.
 // If you're tempted to add behavior here, it almost always belongs in

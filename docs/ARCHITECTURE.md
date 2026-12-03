@@ -109,8 +109,19 @@ Each names the test, or says that none exists.
    report the prefix) as the same type with the caller's key, and the
    original failure as its `cause` when the type has none (`rekeyed` in
    `lib/src/core/error_keys.dart`; a `KeyConflictError` also maps the record
-   it names in `conflictsWith` to its object, and `StorageScope` maps both
-   keys back to scope-relative ones); `EncryptedBackend` passes keys through
+   it names in `conflictsWith` to its object). The tenant prefix of a
+   `StorageScope` (and of a `Cellar` with a `keyPrefix`) is how it stores
+   keys, never something a caller sees: every call of the scope that reaches
+   the backend runs in one wrapper (`_forCaller`, and `_forCallerStream` for a
+   stream), which rethrows any `StorageError` whose key lies under the prefix
+   as the same error, with its type, cause and stack, naming the key the caller
+   wrote (`rekeyed`; a `KeyConflictError` maps both its keys). A call across
+   two scopes (`copyToScope`, `copyDatabaseFileToScope`) names a source key by
+   the source scope and a destination key by the destination scope. An error
+   whose key is not under the prefix passes through as it is, and a scope with
+   no prefix adds nothing to the call. The errors the scope raises itself name
+   the caller's key already. Held by the "errors name the caller's key" group of
+   `scope_battery.dart`; `EncryptedBackend` passes keys through
    and rekeys only the plaintext copy of `materialize`. A materialized
    copy that fails on the filesystem is a write of the key: a full volume
    is a `StorageFullError`. Held by `core_battery.dart`, the "missing key"
@@ -530,7 +541,12 @@ an ancestor that is an object, or whose key is the folder of an object, throws
 `KeyConflictError` with the key and one conflicting key (the nearest ancestor
 that is an object, or one object below the key), and writes nothing. A
 database file's key follows the same rule against objects and against other
-database files. An overwrite is never a conflict. Each backend enforces the
+database files. The rule stops a conflict from being created, so a key that
+already holds an object (or a database file) is never refused: an overwrite
+creates nothing, and a store that an earlier version wrote on web, holding
+both `a` and `a/x`, keeps working for both keys. Only a new key that would
+join the conflict (`a/y` beside them) is refused. On the filesystem such a pair
+cannot exist. Each backend enforces the
 rule where it costs least, and `runStorageBackendConformance` holds every
 backend and stack to it:
 
@@ -548,10 +564,17 @@ backend and stack to it:
   filesystem refuses nothing there.
 - `ChunkedBackend` over a chunk store checks inside the commit.
   `ChunkStoreBacking.applyAtomically` takes `absent` (the manifest records of
-  the key's ancestors, which must not exist) and `noManifestUnder` (a record
-  prefix, `<key>/`, under which no manifest may exist); the raw IndexedDB
-  backend checks both in the same transaction and also checks the registry of
-  database files, and a violation aborts the transaction. A streamed write or
+  the key's ancestors, which must not exist), `noManifestUnder` (a record
+  prefix, `<key>/`, under which no manifest may exist) and `unlessExists` (the
+  key's own manifest record, whose presence waives both). The raw IndexedDB
+  backend places the checks first, in the same transaction, and places the
+  writes only after every check has answered, so nothing is written before
+  they pass and the waiver lookup sees the store as it was. It also checks the
+  registry of database files, looks under the prefix with a key cursor that
+  holds one key at a time and stops at the first manifest record (chunk
+  records and leftovers of a dead write are not objects), and looks for the
+  key's own record only when a check found a conflict. A violation aborts the
+  transaction. A streamed write or
   `copy` also checks once before its first chunk, so it fails early, and the
   commit's check is the one that counts. Without a chunk store the layer makes
   the same checks as separate calls before it writes, and two writers can pass
@@ -561,11 +584,17 @@ backend and stack to it:
 
 The cost, measured on 200 buffered writes of 4 KiB to a key four segments deep
 (`a/b/c/kNNN`), one write at a time, through `Cellar` with the default stack:
-in headless Chrome the median write took 0.8 ms without the check and 0.9 to
-1.0 ms with it, in three rounds each, and a write opened the same transactions
-(one read-write, two read-only) either way. Inside the read-write transaction
-the check adds two key-range reads, and two existence counts for each ancestor
-(6 at depth 4, 2 at depth 2, none at depth 1). On the filesystem the two
+in headless Chrome a write opened the same transactions (one read-write, two
+read-only) with and without the check. The median write took 0.8 ms without the
+check and 0.9 to 1.0 ms with it, in three rounds on a quiet machine. Two later
+runs of three rounds, on a machine with a load of about 25, gave 0.8 to 1.8 ms
+without and 1.0 to 2.0 ms with it, so the difference is smaller than the noise
+of that machine. The check does cost one more step of the transaction: the
+writes are placed after the checks have answered, so the transaction waits for
+one round of answers. Inside the read-write transaction the check adds one key
+cursor (it takes no step when nothing lies under the key), one key read of the
+registry, and two existence counts for each ancestor (6 at depth 4, 2 at
+depth 2, none at depth 1). On the filesystem the two
 medians were the same (the happy path runs the same calls, 2.6 to 4.2 ms with
 or without the rule, which is noise), and a write at depth 1, 2 and 4 makes
 the same calls to the disk as before. A chunk layer without a chunk store makes
@@ -576,11 +605,12 @@ buffered write makes no separate call, and a streamed write makes the same
 
 The limits: two writers at once can still create such a pair, since cellar does
 no locking, and the operating system then refuses the second on the filesystem,
-as a `WriteError`. A key written by an earlier version on web that has an
-ancestor or a descendant object cannot be written again until one of them is
-deleted; it can be read, listed and deleted. Looking for an object under a key
-reads the keys under `<key>/`, which on web means every record of an object
-that has one: that only happens while a write is being refused.
+as a `WriteError`. Looking for an object under a key steps a key cursor over
+the keys under `<key>/` until it meets a manifest record: with nothing under the
+key it takes no step, and with an object under it the steps are the keys that
+sort before the manifest (the chunk records of that object), one at a time.
+That is the cost of refusing a write, and a write that is not refused pays it
+only when something lies under its key.
 
 ### The filesystem listing
 
