@@ -1,5 +1,7 @@
 # cellar — Architecture
 
+> **Type:** architecture · **Scope:** cellar · **Status:** SHIPPED · **Last verified:** 2026-12-03
+
 How the package is wired. Two barrels, two backends, two decorators,
 one facade; one conformance contract pinning them all, on the VM and in
 real Chrome. For capability status see
@@ -103,10 +105,12 @@ lib/
       default_backend/        ← what the plain Cellar() builds:
                                 FileSystemBackend on native, IndexedDB on web
       cellar.dart             ← the facade (three constructors, one lifecycle)
+      cellar_change.dart      ← the events on `Cellar.changes`
       cellar_encryption.dart  ← encryption config form
       lifecycle.dart          ← eviction rules + factory shortcuts
       lifecycle_runner.dart   ← the timer + eviction pass
       bucket_config.dart      ← per-bucket config form + name validation
+      storage_roots.dart      ← the caller-supplied support and cache roots
       storage_scope.dart      ← tenant prefixing; results are scope-relative
     core/                     ← the contract every backend implements
       dispose_guard.dart · database_file.dart · database_file_host.dart
@@ -210,7 +214,7 @@ Three rules govern how that schema moves and how tabs share it:
   die. Operations reopen lazily, so a closed connection costs nothing,
   and a `blocked` open is therefore not an error: it proceeds as soon as
   the other connection lets go.
-- **Orpha database files are swept at open.** A crash between naming
+- **Orphaned database files are swept at open.** A crash between naming
   a database file and writing its registry record would leave a database
   no record claims. On its first operation a backend lists the origin's
   databases, and deletes those under its own engine prefix that the
@@ -406,10 +410,12 @@ test/
                 chunked, encrypted, cellar facade, decorator stacks
   harness/      in-memory backend, forwarding backend, fake encryptor,
                 temp dirs
+  example/      the example battery: pins every line example/main.dart
+                prints
   platform/
     native/     suites only a real disk can host: FileSystemBackend
                 (+ its conformance run), the OS seam, atPath, the
-                materialize matrix
+                materialize matrix, the frozen-strings pin
     web/        suites only a browser can host: Blob-URL materialization,
                 database files over real IndexedDB databases
   runners/
@@ -417,27 +423,33 @@ test/
     web_runner_test.dart      the IDENTICAL batteries in real Chrome,
                               plus IndexedDB conformance, Blob, and
                               database-file suites
+    example_runner_test.dart  the example battery, on the VM
 ```
 
 The same assertion runs on the VM and in Chrome; a result that differs
 by platform is a red build, not an unknown. What's ALLOWED to differ is
 quarantined in `platform/` where it can be listed by filename. A new
 backend's first test is one `runStorageBackendConformance` invocation
-in each runner. `make test-guards` mechanically enforces the shape:
-browser imports only in the web runner + `platform/web/`; no `dart:ffi`
-in tests (drive the OS seam, not syscalls); no 64-bit ByteData
-accessors anywhere (dart2js has none); no empty dirs; no duplicate test
-filenames.
+in each runner. `make test-guards` mechanically enforces the shape: the
+changelog shape check; browser imports only in the web runner +
+`platform/web/`; no `dart:ffi` in tests (drive the OS seam, not
+syscalls); `dart:io` only under `platform/native/` or in a file marked
+`vm-only:`; no `*_test.dart` outside `runners/` and `platform/`; every
+battery imported by both runners (a `platform/web/` battery by the web
+runner alone, an `example/` battery by the example runner alone); no
+64-bit ByteData accessors anywhere (dart2js has none); no empty dirs;
+no duplicate test filenames.
 
-This repo's `example/main.dart` is a runnable pure-Dart CLI walk of the
-full lifecycle — and the integration surface: CI runs it as a real
-program (`make test-example`) and as a compiled release executable
-(`make verify-example`) on Linux, macOS, and Windows runners. The Flutter showcase — the seven-tab example app, its
-host-VM journeys across six device profiles, and the per-platform
-integration smokes through the real path_provider — lives in the
-[cellar_flutter repo](https://github.com/whuppi/cellar_flutter), which
-pins this one as a submodule. Real-OS legs for THIS repo (Windows
-tombstones, real Chrome IndexedDB) run in its full-test CI matrix.
+This repo's `example/main.dart` is a runnable pure-Dart tour of every
+capability — and the integration surface: `make test-example` pins each
+line it prints, and `make verify-example` proves a compiled release
+executable runs against the package; CI runs both on Linux, macOS, and
+Windows runners. The Flutter showcase — the example app, its host-VM journeys
+and the per-platform integration smokes through the real path_provider —
+lives in the [cellar_flutter repo](https://github.com/whuppi/cellar_flutter),
+which depends on the published `cellar` release, never on a checkout of
+this repo. Real-OS legs for THIS repo (Windows tombstones, real Chrome
+IndexedDB) run in its full-test CI matrix.
 
 ---
 
