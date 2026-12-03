@@ -396,4 +396,98 @@ void main() {
       );
     });
   });
+
+  group('a body of the same size and time as the one it replaces', () {
+    // The disk's clock stands still, so every body, temp and replaced
+    // body, carries the same modification time. What tells the old object
+    // from the new one is the checksum of the bytes, which the writer must
+    // have for both sides, whichever path wrote them.
+    final tick = DateTime.fromMillisecondsSinceEpoch(1000, isUtc: true);
+    final first = Stored(bytes('aaaa'), 'a/a', const {'who': 'first'});
+    final second = Stored(bytes('bbbb'), 'b/b', const {'who': 'second'});
+    final legacy = Stored(bytes('aaaa'), oldType, oldMeta);
+
+    WriteOptions optionsOf(Stored s) =>
+        WriteOptions(contentType: s.contentType, metadata: s.metadata);
+
+    void sameTick(
+      String name, {
+      required Future<void> Function(FileSystemBackend b) arrange,
+      Future<void> Function(VolatileFileSystem disk)? arrangeOnDisk,
+      required Future<void> Function(FileSystemBackend b) act,
+      required Stored old,
+      required Stored next,
+    }) {
+      test(name, () async {
+        await forEveryCrashState(
+          now: () => tick,
+          arrange: arrange,
+          arrangeOnDisk: arrangeOnDisk,
+          act: act,
+          check: (fresh, returned) => expectOldOrNew(
+            fresh,
+            _key,
+            old: old,
+            next: next,
+            returned: returned,
+          ),
+        );
+      });
+    }
+
+    sameTick(
+      'a copy over an object a write made',
+      arrange: (b) async {
+        await b.write('src', second.body, optionsOf(second));
+        await b.write(_key, first.body, optionsOf(first));
+      },
+      act: (b) => b.copy('src', _key),
+      old: first,
+      next: second,
+    );
+
+    sameTick(
+      'a write over an object a copy made',
+      arrange: (b) async {
+        await b.write('src', first.body, optionsOf(first));
+        await b.copy('src', _key);
+      },
+      act: (b) => b.write(_key, second.body, optionsOf(second)),
+      old: first,
+      next: second,
+    );
+
+    sameTick(
+      'a copy over an object with a 1.0.0 sidecar',
+      arrange: (b) async {
+        await b.write('src', second.body, optionsOf(second));
+        await b.write(_key, legacy.body);
+      },
+      arrangeOnDisk: (disk) => writeLegacySidecar(disk, _key),
+      act: (b) => b.copy('src', _key),
+      old: legacy,
+      next: second,
+    );
+
+    sameTick(
+      'a write over an object with a 1.0.0 sidecar',
+      arrange: (b) => b.write(_key, legacy.body),
+      arrangeOnDisk: (disk) => writeLegacySidecar(disk, _key),
+      act: (b) => b.write(_key, second.body, optionsOf(second)),
+      old: legacy,
+      next: second,
+    );
+
+    sameTick(
+      'a write of the same bytes under different metadata',
+      arrange: (b) => b.write(_key, first.body, optionsOf(first)),
+      act: (b) => b.write(
+        _key,
+        first.body,
+        const WriteOptions(contentType: 'b/b', metadata: {'who': 'second'}),
+      ),
+      old: first,
+      next: Stored(first.body, 'b/b', const {'who': 'second'}),
+    );
+  });
 }
