@@ -1,0 +1,289 @@
+import 'dart:typed_data';
+
+import 'package:cellar/cellar_lowlevel.dart';
+import 'package:test/test.dart';
+
+import '../harness/atomic_backend.dart';
+import '../harness/in_memory_backend.dart';
+
+/// The chunked layer over a backing that can apply a whole change at once:
+/// one step per object, a listing that reads no chunk, a metadata change that
+/// cannot undo a write.
+void runChunkedAtomicBattery() {
+  group('ChunkedBackend over an atomic backing', () {
+    const chunkSize = 64;
+    late InMemoryBackend memory;
+    late AtomicBackend backing;
+    late ChunkedBackend chunked;
+
+    setUp(() {
+      memory = InMemoryBackend();
+      backing = AtomicBackend(memory);
+      chunked = ChunkedBackend(backing: backing, chunkSize: chunkSize);
+    });
+
+    Uint8List seq(int n, int salt) =>
+        Uint8List.fromList(List.generate(n, (i) => (i + salt) % 256));
+
+    final older = seq(chunkSize * 6, 0);
+    final newer = seq(chunkSize * 3 + 8, 7);
+
+    Future<Set<String>> recordKeys() async => {
+      for (final info in await memory.list('')) info.key,
+    };
+
+    Set<String> recordsOf(String key, int generation, int chunkCount) => {
+      '$key${ChunkedBackend.manifestSuffix}',
+      for (var i = 0; i < chunkCount; i++)
+        chunked.chunkKeyFor(key, generation, i),
+    };
+
+    void forget() {
+      backing.writes.clear();
+      backing.deleted.clear();
+      backing.heads.clear();
+      backing.lists.clear();
+      backing.applied.clear();
+      backing.listedKeys.clear();
+    }
+
+    group('write', () {
+      test('puts every chunk and the manifest, and removes the old '
+          'generation, in one step', () async {
+        await chunked.write('k', older);
+        forget();
+
+        await chunked.write('k', newer);
+
+        expect(backing.applied, hasLength(1));
+        final step = backing.applied.single;
+        expect(step.puts, [
+          for (var i = 0; i < 4; i++) chunked.chunkKeyFor('k', 1, i),
+          'k${ChunkedBackend.manifestSuffix}',
+        ]);
+        expect(step.deletes, [
+          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', 0, i),
+        ]);
+        expect(backing.writes, isEmpty);
+        expect(backing.deleted, isEmpty);
+        expect(await chunked.read('k'), newer);
+        expect(await recordKeys(), recordsOf('k', 1, 4));
+      });
+
+      test('a failed step leaves the old object and no new record', () async {
+        await chunked.write('k', older);
+        backing.failNextApply();
+
+        await expectLater(
+          chunked.write('k', newer),
+          throwsA(isA<WriteError>()),
+        );
+
+        expect(await chunked.read('k'), older);
+        expect(await recordKeys(), recordsOf('k', 0, 6));
+      });
+
+      test('removes the chunks no manifest names, and only those', () async {
+        await chunked.write('a__gallery', seq(200, 1));
+        await memory.write('a__g0__c0', seq(chunkSize, 4));
+        await memory.write('a__g3__c9', seq(chunkSize, 5));
+        forget();
+
+        await chunked.write('a', seq(10, 3));
+
+        expect(await chunked.read('a__gallery'), seq(200, 1));
+        expect(await recordKeys(), {
+          ...recordsOf('a__gallery', 0, 4),
+          ...recordsOf('a', 0, 1),
+        });
+        expect(backing.deletedPrefixes, isEmpty);
+      });
+    });
+
+    group('writeStream', () {
+      Stream<List<int>> pieces(Uint8List bytes) =>
+          Stream.fromIterable([bytes.sublist(0, 90), bytes.sublist(90)]);
+
+      test('puts each chunk as it fills, then commits in one step', () async {
+        await chunked.write('k', older);
+        forget();
+
+        await chunked.writeStream('k', pieces(newer));
+
+        expect(backing.writes, [
+          for (var i = 0; i < 4; i++) chunked.chunkKeyFor('k', 1, i),
+        ]);
+        expect(backing.applied, hasLength(1));
+        expect(backing.applied.single.puts, [
+          'k${ChunkedBackend.manifestSuffix}',
+        ]);
+        expect(backing.applied.single.deletes, [
+          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', 0, i),
+        ]);
+        expect(await chunked.read('k'), newer);
+        expect(await recordKeys(), recordsOf('k', 1, 4));
+      });
+
+      test('a failed commit removes the chunks it put', () async {
+        await chunked.write('k', older);
+        backing.failNextApply();
+
+        await expectLater(
+          chunked.writeStream('k', pieces(newer)),
+          throwsA(isA<WriteError>()),
+        );
+
+        expect(await chunked.read('k'), older);
+        expect(await recordKeys(), recordsOf('k', 0, 6));
+      });
+    });
+
+    group('copy', () {
+      test('a missing source writes nothing', () async {
+        forget();
+
+        await expectLater(
+          chunked.copy('missing', 'k'),
+          throwsA(isA<FileNotFoundError>()),
+        );
+
+        expect(backing.writes, isEmpty);
+        expect(backing.applied, isEmpty);
+        expect(await recordKeys(), isEmpty);
+      });
+
+      test('commits the destination in one step', () async {
+        await chunked.write('src', newer);
+        await chunked.write('k', older);
+        forget();
+
+        await chunked.copy('src', 'k');
+
+        expect(backing.applied, hasLength(1));
+        expect(await chunked.read('k'), newer);
+        expect(await recordKeys(), {
+          ...recordsOf('src', 0, 4),
+          ...recordsOf('k', 1, 4),
+        });
+      });
+    });
+
+    group('delete', () {
+      test('removes the manifest and its chunks in one step', () async {
+        await chunked.write('k', older);
+        forget();
+
+        await chunked.delete('k');
+
+        expect(backing.applied, hasLength(1));
+        expect(backing.applied.single.puts, isEmpty);
+        expect(
+          backing.applied.single.deletes,
+          unorderedEquals(recordsOf('k', 0, 6)),
+        );
+        expect(backing.deleted, isEmpty);
+        expect(await recordKeys(), isEmpty);
+      });
+
+      test('a key that was never written changes nothing', () async {
+        await chunked.write('a__gallery', seq(200, 1));
+        forget();
+
+        await chunked.delete('a');
+
+        expect(backing.applied, isEmpty);
+        expect(backing.deleted, isEmpty);
+        expect(backing.deletedPrefixes, isEmpty);
+        expect(await chunked.read('a__gallery'), seq(200, 1));
+      });
+
+      test('a failed step leaves the object whole', () async {
+        await chunked.write('k', older);
+        backing.failNextApply();
+
+        await expectLater(chunked.delete('k'), throwsA(isA<WriteError>()));
+
+        expect(await chunked.read('k'), older);
+      });
+    });
+
+    group('updateMetadata', () {
+      test(
+        'keeps the generation, count and size, and the written time',
+        () async {
+          await chunked.write(
+            'k',
+            older,
+            const WriteOptions(metadata: {'a': '1'}),
+          );
+          final before = (await chunked.head('k'))!.lastModified;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+
+          await chunked.updateMetadata(
+            'k',
+            contentType: 'x/y',
+            metadata: {'b': '2'},
+          );
+
+          final info = (await chunked.head('k'))!;
+          expect(info.metadata, {'b': '2'});
+          expect(info.contentType, 'x/y');
+          expect(info.size, older.length);
+          expect(info.lastModified, before);
+          expect(await chunked.read('k'), older);
+        },
+      );
+
+      test('a write that commits in between keeps its generation', () async {
+        await chunked.write('k', older);
+        backing.afterManifestHead = () => chunked.write('k', newer);
+
+        await chunked.updateMetadata('k', metadata: {'m': '1'});
+
+        expect(await chunked.read('k'), newer);
+        expect((await chunked.head('k'))!.metadata, {'m': '1'});
+        expect(await recordKeys(), recordsOf('k', 1, 4));
+      });
+
+      test(
+        'a missing key is a FileNotFoundError and creates nothing',
+        () async {
+          await expectLater(
+            chunked.updateMetadata('k', metadata: {'m': '1'}),
+            throwsA(isA<FileNotFoundError>()),
+          );
+          expect(await recordKeys(), isEmpty);
+        },
+      );
+    });
+
+    group('list', () {
+      test('reads each manifest once and no chunk', () async {
+        await chunked.write('a', older);
+        await chunked.write('b', newer);
+        await chunked.write('a__gallery', seq(10, 1));
+        forget();
+
+        final listed = await chunked.list('');
+
+        expect(listed.map((i) => i.key).toSet(), {'a', 'b', 'a__gallery'});
+        expect(backing.lists, isEmpty);
+        expect(backing.listedKeys, ['']);
+        expect(backing.heads, hasLength(3));
+        expect(backing.heads.toSet(), {
+          for (final key in ['a', 'b', 'a__gallery'])
+            '$key${ChunkedBackend.manifestSuffix}',
+        });
+      });
+
+      test(
+        'a prefix that ends inside the manifest suffix names no object',
+        () async {
+          await chunked.write('a', newer);
+
+          expect(await chunked.list('a__man'), isEmpty);
+        },
+      );
+    });
+  });
+}

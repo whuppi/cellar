@@ -55,7 +55,11 @@ void _restorePatches() {
     target.$1.setProperty(target.$2.toJS, original);
   });
   _originals.clear();
+  _commitAborted = false;
 }
+
+/// Whether [_abortAtCommit] has aborted the commit it waits for.
+bool _commitAborted = false;
 
 /// A JS function that calls [original], except on the object store
 /// [onlyStore] (every store when null), where it throws a `DOMException`
@@ -83,8 +87,10 @@ JSFunction _throwingFunction(
 /// when its last request has succeeded. The request's own `success` fires
 /// first, so a caller that waits for the request alone sees a stored write
 /// that the browser then throws away. With [onlyStore] set, only requests on
-/// that object store count.
-void _abortAtCommit({String? onlyStore}) {
+/// that object store count. With [commitKeySuffix] set, only a transaction
+/// that puts a record whose key ends with it aborts: the commit of an object
+/// (its manifest), not the transactions that put or remove chunks beside it.
+void _abortAtCommit({String? onlyStore, String? commitKeySuffix}) {
   final proto = _prototype('IDBObjectStore');
   for (final method in const [
     'put',
@@ -101,10 +107,52 @@ void _abortAtCommit({String? onlyStore}) {
         JSAny? result,
         JSObject args,
       ) {
-        _trackForAbort(result! as web.IDBRequest, onlyStore);
+        final request = result! as web.IDBRequest;
+        if (commitKeySuffix != null &&
+            method == 'put' &&
+            (_stringArgument(args, 1)?.endsWith(commitKeySuffix) ?? false)) {
+          request.transaction?.setProperty('cellarCommit'.toJS, true.toJS);
+        }
+        _trackForAbort(
+          request,
+          onlyStore,
+          requireCommit: commitKeySuffix != null,
+        );
       }),
     );
   }
+}
+
+/// The string at [index] of a call's `arguments`, or null when it is not one.
+String? _stringArgument(JSObject args, int index) {
+  final value = args.getProperty<JSAny?>(index.toJS);
+  return value.isA<JSString>() ? (value! as JSString).toDart : null;
+}
+
+/// One call to a method of an object store.
+typedef _StoreCall = ({String store, String? key});
+
+/// Records every call of `IDBObjectStore.prototype.[method]` into the
+/// returned list, with the store it was made on and its first argument when
+/// that is a string.
+List<_StoreCall> _recordStoreCalls(String method) {
+  final calls = <_StoreCall>[];
+  final proto = _prototype('IDBObjectStore');
+  _patch(
+    proto,
+    method,
+    _afterCall(proto.getProperty<JSFunction>(method.toJS), (
+      JSObject self,
+      JSAny? result,
+      JSObject args,
+    ) {
+      calls.add((
+        store: (self as web.IDBObjectStore).name,
+        key: _stringArgument(args, 0),
+      ));
+    }),
+  );
+  return calls;
 }
 
 /// A JS function that calls [original] with the caller's own `this` and
@@ -134,7 +182,11 @@ JSFunction _afterCall(
 bool _isCursor(JSAny? value) =>
     value.isA<JSObject>() && (value! as JSObject).has('continue');
 
-void _trackForAbort(web.IDBRequest request, String? onlyStore) {
+void _trackForAbort(
+  web.IDBRequest request,
+  String? onlyStore, {
+  bool requireCommit = false,
+}) {
   final tx = request.transaction;
   if (tx == null || tx.mode != 'readwrite') return;
   if (onlyStore != null &&
@@ -155,7 +207,18 @@ void _trackForAbort(web.IDBRequest request, String? onlyStore) {
       ((web.Event event) {
         if (_isCursor(request.result)) return;
         setPending(pending() - 1);
-        if (pending() == 0) tx.abort();
+        final isCommit =
+            tx.getProperty<JSBoolean?>('cellarCommit'.toJS)?.toDart ?? false;
+        if (pending() != 0) return;
+        if (!requireCommit) {
+          tx.abort();
+        } else if (isCommit || _commitAborted) {
+          // Once a commit has been lost, so is every write after it: the
+          // connection is gone, and a cleanup cannot repair what the commit
+          // left behind.
+          _commitAborted = true;
+          tx.abort();
+        }
       }).toJS,
     );
   });
@@ -405,6 +468,119 @@ void runIndexedDbCommitBattery() {
           final opened = _recordTransactions();
           await raw.updateMetadata('k', metadata: {'a': '1'});
           expect(opened.map((t) => t.mode), ['readwrite']);
+        },
+      );
+    });
+
+    group('the chunk layer over the browser', () {
+      const chunkSize = ChunkedBackend.defaultChunkSize;
+      final threeChunks = _bytes(chunkSize * 3 - 100);
+      final fiveChunks = _bytes(chunkSize * 5 - 100);
+
+      Future<List<String>> storedKeys() async => [
+        for (final info in await raw.list('')) info.key,
+      ];
+
+      test(
+        'a listing opens no value cursor and reads each manifest once',
+        () async {
+          await backend.write('a', threeChunks);
+          await backend.write('b', fiveChunks);
+          final cursors = _recordStoreCalls('openCursor');
+          final gets = _recordStoreCalls('get');
+
+          final listed = await backend.list('');
+
+          expect(listed.map((i) => i.key).toSet(), {'a', 'b'});
+          expect(cursors.where((c) => c.store == 'files'), isEmpty);
+          final objectGets = [
+            for (final call in gets)
+              if (call.store == 'files') call.key,
+          ];
+          expect(objectGets, unorderedEquals(['a__manifest', 'b__manifest']));
+        },
+      );
+
+      test('a buffered write commits in one read-write transaction', () async {
+        final opened = _recordTransactions();
+
+        await backend.write('k', threeChunks);
+
+        expect(opened.where((t) => t.mode == 'readwrite'), hasLength(1));
+      });
+
+      test('a delete commits in one read-write transaction', () async {
+        await backend.write('k', threeChunks);
+        final opened = _recordTransactions();
+
+        await backend.delete('k');
+
+        expect(opened.where((t) => t.mode == 'readwrite'), hasLength(1));
+        expect(await storedKeys(), isEmpty);
+      });
+
+      test('a metadata change commits in one read-write transaction', () async {
+        await backend.write('k', threeChunks);
+        final opened = _recordTransactions();
+
+        await backend.updateMetadata('k', metadata: {'a': '1'});
+
+        expect(opened.where((t) => t.mode == 'readwrite'), hasLength(1));
+      });
+
+      test('a streamed write opens one transaction per chunk and one to '
+          'commit', () async {
+        final opened = _recordTransactions();
+
+        await backend.writeStream('k', Stream.value(threeChunks));
+
+        expect(opened.where((t) => t.mode == 'readwrite'), hasLength(4));
+      });
+
+      test('a metadata change keeps the written time', () async {
+        await backend.write('k', threeChunks);
+        final before = (await backend.head('k'))!.lastModified;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        await backend.updateMetadata('k', metadata: {'a': '1'});
+
+        expect((await backend.head('k'))!.lastModified, before);
+      });
+
+      test('a write that does not commit leaves the old object and no record '
+          'of the new one', () async {
+        await backend.write('k', fiveChunks);
+        final before = await storedKeys();
+        _abortAtCommit(commitKeySuffix: ChunkedBackend.manifestSuffix);
+
+        await expectLater(
+          backend.write('k', threeChunks),
+          throwsA(isA<WriteError>()),
+        );
+        _restorePatches();
+
+        expect(await backend.read('k'), fiveChunks);
+        expect(await storedKeys(), unorderedEquals(before));
+      });
+
+      test(
+        'a streamed write that does not commit leaves the old object',
+        () async {
+          await backend.write('k', fiveChunks);
+          _abortAtCommit(commitKeySuffix: ChunkedBackend.manifestSuffix);
+
+          await expectLater(
+            backend.writeStream('k', Stream.value(threeChunks)),
+            throwsA(isA<WriteError>()),
+          );
+          _restorePatches();
+
+          expect(await backend.read('k'), fiveChunks);
+          await backend.write('k', _bytes(10));
+          expect(
+            await storedKeys(),
+            unorderedEquals(['k__g1__c0', 'k__manifest']),
+          );
         },
       );
     });
