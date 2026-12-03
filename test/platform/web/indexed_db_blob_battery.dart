@@ -3,6 +3,7 @@
 /// actual fetch(). Invoked ONLY by the web runner.
 library;
 
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
@@ -53,5 +54,54 @@ void runIndexedDbBlobBattery() {
         throwsA(anything),
       );
     });
+
+    test(
+      'a chunk the manifest names and the store lost is corruption',
+      () async {
+        const dbName = 'cellar_blob_lost_chunk';
+        final backend = IndexedDbBackend(dbName: dbName);
+        addTearDown(backend.dispose);
+        await backend.write(
+          'media/clip',
+          Uint8List.fromList(List<int>.generate(200 * 1024, (i) => i & 0xFF)),
+        );
+        await _deleteRecord(dbName, 'media/clip__g0__c1');
+
+        await expectLater(
+          backend.read('media/clip'),
+          throwsA(
+            isA<CorruptedFileError>().having((e) => e.key, 'key', 'media/clip'),
+          ),
+        );
+        await expectLater(
+          backend.materialize('media/clip'),
+          throwsA(
+            isA<CorruptedFileError>().having((e) => e.key, 'key', 'media/clip'),
+          ),
+        );
+      },
+    );
   });
+}
+
+/// Deletes the record [key] from the bucket database [dbName], straight
+/// through the browser, and waits for the transaction to commit.
+Future<void> _deleteRecord(String dbName, String key) async {
+  final opened = Completer<web.IDBDatabase>();
+  final open = web.window.self.indexedDB.open(dbName);
+  open.onsuccess = (web.Event event) {
+    opened.complete(open.result as web.IDBDatabase);
+  }.toJS;
+  final db = await opened.future;
+  try {
+    final tx = db.transaction('files'.toJS, 'readwrite');
+    final done = Completer<void>();
+    tx.oncomplete = (web.Event event) {
+      done.complete();
+    }.toJS;
+    tx.objectStore('files').delete(key.toJS);
+    await done.future;
+  } finally {
+    db.close();
+  }
 }
