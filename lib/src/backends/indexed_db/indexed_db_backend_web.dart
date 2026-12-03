@@ -562,8 +562,8 @@ class _RawIndexedDbBackend
       return WriteError(
         key,
         cause:
-            'an earlier write failed ($earlier), and this failure may follow '
-            'from it: ${mapped.cause}',
+            'an earlier write failed ($earlier), and this failure might '
+            'follow from it: ${mapped.cause}',
       );
     }
     _firstWriteFailure ??= '${mapped.cause}';

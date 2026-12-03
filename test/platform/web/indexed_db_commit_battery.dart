@@ -715,7 +715,7 @@ void runIndexedDbCommitBattery() {
                   allOf(
                     contains('earlier write failed'),
                     contains('DataError'),
-                    contains('may follow'),
+                    contains('might follow'),
                     contains('InvalidStateError'),
                     isNot(contains('closed')),
                   ),
