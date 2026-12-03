@@ -131,7 +131,7 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - Fixed a deleted object coming back after a power cut — a delete now flushes its folder before it returns
 - Fixed a crash during a filesystem `write`, `writeStream`, `copy` or `updateMetadata` leaving new bytes under the old content type and metadata, or losing the metadata — the sidecar now names the bytes it describes and keeps the previous object's, so `head` and `list` return the old pair or the new pair, never a mix
 - Fixed a filesystem `copy` from an object with no metadata, and a `copyDatabaseFile`, keeping the destination's old content type and metadata — the destination now has the source's, or none
-- Fixed a power cut during a filesystem `delete` leaving an object whose metadata was already gone — the body is now deleted and flushed first
+- Fixed a power cut during a filesystem `delete` or `deletePrefix` leaving an object whose metadata was already gone — bodies are now deleted and flushed before their sidecars
 
 ## 1.0.0-dev.0
 

@@ -335,14 +335,10 @@ empty object under the key. `writeFile` does not flush; the caller does.
 - A body changed or restored from outside cellar, so that it matches
   neither identity in its sidecar, keeps the metadata last written.
 - Two replaces of one key with the same size inside one tick of the file
-  system's clock and with different metadata cost one read of the body
-  (a checksum) when a crash falls between them. A `copy` has no checksum,
-  because the operating system copies the bytes, so a crash between the
-  sidecar and the body of such a copy can show the new metadata on the old
-  bytes.
-- `deletePrefix` with a prefix that is not a folder (`photos/img_`)
-  deletes a body and its sidecar as separate entries and flushes after
-  both, so a power cut can leave a body whose sidecar is gone.
+  system's clock and with different metadata cost one extra read of a body
+  to compute a checksum that is missing: in the writer for a side that was
+  copied by the operating system or written by 1.0.0, and in a reader that
+  meets a crash between the sidecar and the body.
 - On web the level is accepted and not used yet.
 
 ### The filesystem sidecar
@@ -377,7 +373,10 @@ no identity. Cellar never sets a modification time.
 **The writer** (`write`, `writeStream`, `copy`, `copyDatabaseFile`) fills
 and flushes a body temp, then commits a sidecar describing both outcomes
 (a temp, flushed, renamed over, its folder flushed), then renames the body
-temp over the key (the commit point) and flushes the folders. When the new
+temp over the key (the commit point) and flushes the folders. When the
+new body has the same size and modification time as the one it replaces
+and the metadata differs, the writer first computes the checksum of each
+side that has none, so the reader can always tell them apart. When the new
 object has no metadata and a sidecar existed, that sidecar is written first
 and deleted last, without a flush. A sidecar is never rewritten in place.
 `updateMetadata` commits a sidecar the same way, or deletes it and flushes
@@ -385,7 +384,10 @@ when the new metadata is empty, and throws `FileNotFoundError` for a key
 with no object. `delete` removes the body and flushes, then removes the
 sidecar and flushes. A sidecar without a body is ignored; a body without
 its sidecar would be an object that lost its metadata, so the body goes
-first.
+first. `deletePrefix` removes the loose files it finds in two phases, every
+body and then every sidecar, with one flush of each folder after each
+phase, so the cost is two flushes per folder however many objects it
+removes. A prefix that ends with `/` removes a folder in one step.
 
 ### The IndexedDB record shape
 
