@@ -6,6 +6,7 @@ import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/write_options.dart';
 
@@ -92,13 +93,18 @@ class StorageScope {
   // WRITE
   // ══════════════════════════════════════════════════════════════════════════
 
-  /// Validate [path], apply the prefix, write [bytes] at the scoped key.
+  /// Validate [path] and the metadata in [options], apply the prefix, write
+  /// [bytes] at the scoped key.
+  ///
+  /// Throws [ArgumentError] when the metadata uses a name cellar keeps (see
+  /// [validateMetadata]).
   Future<void> write(
     String path,
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
   ]) {
     validateKey(path);
+    validateMetadata(options.metadata);
     return _backend.write(key(path), bytes, options);
   }
 
@@ -109,6 +115,7 @@ class StorageScope {
     WriteOptions options = const WriteOptions(),
   ]) {
     validateKey(path);
+    validateMetadata(options.metadata);
     return _backend.writeStream(key(path), byteStream, options);
   }
 
@@ -157,12 +164,16 @@ class StorageScope {
   }
 
   /// Replace contentType + metadata at the scoped key, bytes untouched.
+  ///
+  /// Throws [ArgumentError] when the metadata uses a name cellar keeps (see
+  /// [validateMetadata]).
   Future<void> updateMetadata(
     String path, {
     String? contentType,
     Map<String, String> metadata = const {},
   }) {
     validateKey(path);
+    validateMetadata(metadata);
     return _backend.updateMetadata(
       key(path),
       contentType: contentType,

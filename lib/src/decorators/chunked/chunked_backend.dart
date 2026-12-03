@@ -10,7 +10,9 @@ import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/core/errors.dart';
 
@@ -128,12 +130,6 @@ class ChunkedBackend
   /// Per-chunk record marker. The chunk index follows it.
   static const String chunkPrefix = '__c';
 
-  /// Manifest-metadata keys this layer maintains. Constants because the
-  /// writer and the decoder must never drift.
-  static const String _metaGeneration = 'generation';
-  static const String _metaChunkCount = 'chunkCount';
-  static const String _metaTotalSize = 'totalSize';
-
   final StorageBackend _backing;
 
   /// The backing's atomic steps, when it offers them.
@@ -234,8 +230,20 @@ class ChunkedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseOwnNames(key, options.metadata);
     await _naming([key], () => _write(key, bytes, options));
   }
+
+  /// Refuses a name this layer keeps in the manifest: the manifest is
+  /// written from the caller's map plus these names, so a caller's value
+  /// could only replace the layer's own.
+  void _refuseOwnNames(String key, Map<String, String> metadata) =>
+      refuseOwnMetadataNames(
+        metadata,
+        chunkedMetadataNames,
+        key: key,
+        layer: 'ChunkedBackend',
+      );
 
   Future<void> _write(String key, Uint8List bytes, WriteOptions options) async {
     final previous = await _readManifest(key);
@@ -300,6 +308,7 @@ class ChunkedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseOwnNames(key, options.metadata);
     await _naming([key], () => _writeStream(key, byteStream, options));
   }
 
@@ -788,6 +797,7 @@ class ChunkedBackend
     Map<String, String> metadata = const {},
   }) async {
     checkNotDisposed();
+    _refuseOwnNames(key, metadata);
     await _naming([key], () => _updateMetadata(key, contentType, metadata));
   }
 
@@ -967,10 +977,10 @@ class ChunkedBackend
     required int totalSize,
     required Map<String, String> metadata,
   }) => {
-    _metaGeneration: '$generation',
-    _metaChunkCount: '$chunkCount',
-    _metaTotalSize: '$totalSize',
     ...metadata,
+    metaGeneration: '$generation',
+    metaChunkCount: '$chunkCount',
+    metaTotalSize: '$totalSize',
   };
 
   Future<ChunkedManifest?> _readManifest(String key) async {
@@ -982,18 +992,18 @@ class ChunkedBackend
   ({int generation, int chunkCount, int totalSize}) _manifestCounts(
     Map<String, String> raw,
   ) => (
-    generation: int.tryParse(raw[_metaGeneration] ?? '') ?? 0,
-    chunkCount: int.tryParse(raw[_metaChunkCount] ?? '') ?? 0,
-    totalSize: int.tryParse(raw[_metaTotalSize] ?? '') ?? 0,
+    generation: int.tryParse(raw[metaGeneration] ?? '') ?? 0,
+    chunkCount: int.tryParse(raw[metaChunkCount] ?? '') ?? 0,
+    totalSize: int.tryParse(raw[metaTotalSize] ?? '') ?? 0,
   );
 
   ChunkedManifest _decodeManifest(ObjectInfo info) {
     final raw = info.metadata;
     final counts = _manifestCounts(raw);
-    final userMeta = Map<String, String>.from(raw)
-      ..remove(_metaGeneration)
-      ..remove(_metaChunkCount)
-      ..remove(_metaTotalSize);
+    final userMeta = {
+      for (final entry in raw.entries)
+        if (!chunkedMetadataNames.contains(entry.key)) entry.key: entry.value,
+    };
     return ChunkedManifest(
       generation: counts.generation,
       chunkCount: counts.chunkCount,

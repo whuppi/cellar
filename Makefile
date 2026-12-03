@@ -117,6 +117,9 @@ lint-shell:
 #                      lib/
 #                    - dart:io only in test/platform/native/, the
 #                      runners, or a file marked 'vm-only: <reason>'
+#                    - the five metadata names a layer keeps in a record
+#                      written as a string only in
+#                      lib/src/core/reserved_metadata.dart
 #                    - no *_test.dart outside test/runners/ and
 #                      test/platform/ — suites are batteries, runners
 #                      are the entry points
@@ -198,6 +201,12 @@ test-guards:
 	if [ -n "$$bad" ]; then \
 	  echo "example battery/runner violation:"; \
 	  printf "$$bad"; exit 1; fi
+	@bad=$$(grep -rlE "['\"](generation|chunkCount|totalSize|encrypted|originalSize)['\"]" lib/ --include="*.dart" \
+	  | grep -v "^lib/src/core/reserved_metadata.dart$$" || true); \
+	if [ -n "$$bad" ]; then \
+	  echo "a reserved metadata name written as a string outside"; \
+	  echo "lib/src/core/reserved_metadata.dart — import the constant:"; \
+	  echo "$$bad"; exit 1; fi
 	@echo "✓ test guards clean"
 
 # ═══════════════════════════════════════════════════════════════════

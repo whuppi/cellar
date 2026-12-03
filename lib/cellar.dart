@@ -85,3 +85,4 @@ export 'src/core/errors.dart';
 
 // ── Helpers apps may want ───────────────────────────────────────────
 export 'src/core/key_validation.dart' show validateKey, validatePrefix;
+export 'src/core/metadata_validation.dart' show validateMetadata;

@@ -10,7 +10,9 @@ import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 /// Transparent encryption decorator for [StorageBackend].
@@ -80,12 +82,6 @@ class EncryptedBackend
   /// Marker separating the escaped object key from the version tag in
   /// reusable decrypt-cache entries.
   static const String _cacheEntryMarker = '.dec.';
-
-  /// Sidecar-metadata keys this decorator maintains. Constants because a
-  /// typo in one of the ten-plus sites would silently break encryption
-  /// detection or size reporting.
-  static const String _metaEncrypted = 'encrypted';
-  static const String _metaOriginalSize = 'originalSize';
 
   /// Monotonic disambiguator so concurrent fresh decrypts of the same key
   /// in the same microsecond never collide.
@@ -173,6 +169,7 @@ class EncryptedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
     if (!shouldEncrypt) {
@@ -186,8 +183,8 @@ class EncryptedBackend
       contentType: options.contentType,
       metadata: {
         ...options.metadata,
-        _metaEncrypted: 'true',
-        _metaOriginalSize: bytes.length.toString(),
+        metaEncrypted: 'true',
+        metaOriginalSize: bytes.length.toString(),
       },
     );
     return _inner.write(key, encrypted, encOptions);
@@ -200,6 +197,7 @@ class EncryptedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
     if (!shouldEncrypt) {
@@ -223,13 +221,13 @@ class EncryptedBackend
     final encryptedStream = _encryptor.encryptStream(countingStream, encKey);
 
     // Write encrypted stream to the inner backend.
-    // Initial metadata has _metaEncrypted flag but not originalSize
+    // Initial metadata has metaEncrypted flag but not originalSize
     // (we don't know it yet — the stream hasn't been fully consumed).
     // onProgress is deliberately absent: the counting stream above
     // already reports it in plaintext space.
     final encOptions = WriteOptions(
       contentType: options.contentType,
-      metadata: {...options.metadata, _metaEncrypted: 'true'},
+      metadata: {...options.metadata, metaEncrypted: 'true'},
     );
 
     await _inner.writeStream(key, encryptedStream, encOptions);
@@ -244,8 +242,8 @@ class EncryptedBackend
       contentType: options.contentType,
       metadata: {
         ...options.metadata,
-        _metaEncrypted: 'true',
-        _metaOriginalSize: totalPlainSize.toString(),
+        metaEncrypted: 'true',
+        metaOriginalSize: totalPlainSize.toString(),
       },
     );
   }
@@ -285,7 +283,7 @@ class EncryptedBackend
     final info = await _inner.head(key);
     if (info == null) throw FileNotFoundError(key);
 
-    if (info.metadata[_metaEncrypted] != 'true') {
+    if (info.metadata[metaEncrypted] != 'true') {
       yield* _inner.readStream(key);
       return;
     }
@@ -332,7 +330,7 @@ class EncryptedBackend
     final info = await _inner.head(key);
     if (info == null) throw FileNotFoundError(key);
 
-    if (info.metadata[_metaEncrypted] != 'true') {
+    if (info.metadata[metaEncrypted] != 'true') {
       return _inner.readRange(key, start: start, length: length);
     }
 
@@ -395,8 +393,8 @@ class EncryptedBackend
     // resolve from the header / ciphertext framing. A header that can't
     // even parse means the object can't be decrypted at all — surface
     // that as corruption instead of quietly reporting ciphertext size.
-    if (info.metadata[_metaEncrypted] == 'true') {
-      final sidecarSize = int.tryParse(info.metadata[_metaOriginalSize] ?? '');
+    if (info.metadata[metaEncrypted] == 'true') {
+      final sidecarSize = int.tryParse(info.metadata[metaOriginalSize] ?? '');
       if (sidecarSize != null) {
         return _asSeen(info, size: sidecarSize);
       }
@@ -408,7 +406,7 @@ class EncryptedBackend
   }
 
   /// [info] as a caller sees it: an encrypted object's metadata holds only
-  /// what the caller wrote, since [_metaEncrypted] and [_metaOriginalSize]
+  /// what the caller wrote, since [metaEncrypted] and [metaOriginalSize]
   /// are this layer's own, and [ObjectInfo.encrypted] says what they said.
   /// [size] replaces the stored (ciphertext) size.
   ObjectInfo _asSeen(ObjectInfo info, {required int size}) => info.copyWith(
@@ -419,9 +417,20 @@ class EncryptedBackend
 
   Map<String, String> _withoutOwnNames(Map<String, String> metadata) => {
     for (final entry in metadata.entries)
-      if (entry.key != _metaEncrypted && entry.key != _metaOriginalSize)
-        entry.key: entry.value,
+      if (!encryptedMetadataNames.contains(entry.key)) entry.key: entry.value,
   };
+
+  /// Refuses a name this layer keeps in the record: the record is written
+  /// from the caller's map plus these names, so a caller's value could only
+  /// replace the layer's own, and a plaintext object marked encrypted could
+  /// not be read.
+  void _refuseOwnNames(String key, Map<String, String> metadata) =>
+      refuseOwnMetadataNames(
+        metadata,
+        encryptedMetadataNames,
+        key: key,
+        layer: 'EncryptedBackend',
+      );
 
   @override
   Future<bool> exists(String key) {
@@ -462,9 +471,9 @@ class EncryptedBackend
         .where((info) => !info.key.contains(decryptTempMarker))
         // Correct sizes for encrypted files using sidecar metadata.
         .map((info) {
-          if (info.metadata[_metaEncrypted] == 'true') {
+          if (info.metadata[metaEncrypted] == 'true') {
             final originalSize = int.tryParse(
-              info.metadata[_metaOriginalSize] ?? '',
+              info.metadata[metaOriginalSize] ?? '',
             );
             return _asSeen(info, size: originalSize ?? info.size);
           }
@@ -481,7 +490,7 @@ class EncryptedBackend
     final info = await _inner.head(sourceKey);
     if (info == null) throw FileNotFoundError(sourceKey);
 
-    if (info.metadata[_metaEncrypted] != 'true') {
+    if (info.metadata[metaEncrypted] != 'true') {
       // Not encrypted — simple copy
       return _inner.copy(sourceKey, destKey);
     }
@@ -531,26 +540,27 @@ class EncryptedBackend
     Map<String, String> metadata = const {},
   }) async {
     checkNotDisposed();
+    _refuseOwnNames(key, metadata);
     // Preserve the internal encryption flags. metadata is REPLACED, not merged,
-    // so passing only user metadata would strip _metaEncrypted/_metaOriginalSize —
+    // so passing only user metadata would strip metaEncrypted/metaOriginalSize —
     // leaving readStream, readRange, and head unable to tell the object is
     // encrypted, handing back ciphertext as plaintext.
     final info = await _inner.head(key);
-    if (info == null || info.metadata[_metaEncrypted] != 'true') {
+    if (info == null || info.metadata[metaEncrypted] != 'true') {
       return _inner.updateMetadata(
         key,
         contentType: contentType,
         metadata: metadata,
       );
     }
-    final originalSize = info.metadata[_metaOriginalSize];
+    final originalSize = info.metadata[metaOriginalSize];
     return _inner.updateMetadata(
       key,
       contentType: contentType,
       metadata: {
         ...metadata,
-        _metaEncrypted: 'true',
-        _metaOriginalSize: ?originalSize,
+        metaEncrypted: 'true',
+        metaOriginalSize: ?originalSize,
       },
     );
   }
@@ -591,7 +601,7 @@ class EncryptedBackend
 
     var originalSize = header.originalSize > 0
         ? header.originalSize
-        : int.tryParse(info.metadata[_metaOriginalSize] ?? '') ?? 0;
+        : int.tryParse(info.metadata[metaOriginalSize] ?? '') ?? 0;
     var chunkCount = originalSize > 0
         ? (originalSize + header.chunkSize - 1) ~/ header.chunkSize
         : header.chunkCount;
@@ -646,7 +656,7 @@ class EncryptedBackend
     final info = await _inner.head(key);
     if (info == null) throw FileNotFoundError(key);
 
-    final isEncrypted = info.metadata[_metaEncrypted] == 'true';
+    final isEncrypted = info.metadata[metaEncrypted] == 'true';
 
     // Unencrypted or caller wants raw ciphertext — pass through.
     // `decrypt: false` on an encrypted file is a deliberate "give me the
