@@ -569,12 +569,19 @@ class Cellar {
   }
 
   /// Move from one bucket to another (copy + delete source).
+  ///
+  /// The same key in the same bucket is not a move: the object stays as it
+  /// is, and a missing object still throws `FileNotFoundError`.
   Future<void> moveAcrossBuckets({
     required String fromBucket,
     required String fromKey,
     required String toBucket,
     required String toKey,
   }) async {
+    if (fromBucket == toBucket && fromKey == toKey) {
+      await _scopeFor(fromBucket).move(fromKey, toKey);
+      return;
+    }
     await _copyAcrossBuckets(
       fromBucket: fromBucket,
       fromKey: fromKey,
@@ -602,11 +609,21 @@ class Cellar {
 
   /// Migrate keys from one bucket to another. Optional [filter]
   /// lets you move only matching keys (by unscoped key name).
+  ///
+  /// [fromBucket] and [toBucket] must differ: moving a bucket onto itself
+  /// throws [ArgumentError] before anything moves.
   Future<void> moveBucket({
     required String fromBucket,
     required String toBucket,
     bool Function(String key)? filter,
   }) async {
+    if (fromBucket == toBucket) {
+      throw ArgumentError.value(
+        toBucket,
+        'toBucket',
+        'must differ from fromBucket',
+      );
+    }
     final src = _scopeFor(fromBucket);
     final objects = await src.list('');
     final effectivePrefix = keyPrefix == null ? '' : '$keyPrefix/';

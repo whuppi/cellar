@@ -216,11 +216,19 @@ class StorageScope {
   }
 
   /// Copy then delete the source. Not atomic across the two steps.
+  ///
+  /// A move onto the same key does nothing to the object: it stays as it
+  /// is, and a missing object still throws `FileNotFoundError`.
   Future<void> move(String sourcePath, String destPath) async {
     validateKey(sourcePath);
     validateKey(destPath);
-    await _backend.copy(key(sourcePath), key(destPath));
-    await _backend.delete(key(sourcePath));
+    final source = key(sourcePath);
+    if (source == key(destPath)) {
+      if (!await _backend.exists(source)) throw FileNotFoundError(source);
+      return;
+    }
+    await _backend.copy(source, key(destPath));
+    await _backend.delete(source);
   }
 
   /// Copy into another scope — the backends must share a
