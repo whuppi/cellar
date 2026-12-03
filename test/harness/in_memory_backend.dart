@@ -154,7 +154,6 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
     }
     _contentType[key] = contentType;
     _metadata[key] = Map.of(metadata);
-    _lastModified[key] = DateTime.now().toUtc();
   }
 
   @override
