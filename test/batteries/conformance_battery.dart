@@ -354,6 +354,31 @@ void runStorageBackendConformance(
         expect(info.contentType, 'c/t');
         expect(info.metadata['m'], '1');
       });
+
+      test('a missing source throws FileNotFoundError with the source key', () {
+        expect(
+          backend.copy('nope', 'dst'),
+          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+        );
+      });
+
+      test('a missing source leaves the destination as it was', () async {
+        await backend.write('dst', bytes('before'));
+        await expectLater(
+          backend.copy('nope', 'dst'),
+          throwsA(isA<FileNotFoundError>()),
+        );
+        expect(await backend.read('dst'), equals(bytes('before')));
+        expect(await backend.exists('nope'), isFalse);
+      });
+
+      test('a missing source creates no destination', () async {
+        await expectLater(
+          backend.copy('nope', 'dst'),
+          throwsA(isA<FileNotFoundError>()),
+        );
+        expect(await backend.exists('dst'), isFalse);
+      });
     });
 
     // ── readRange ───────────────────────────────────────────────────────

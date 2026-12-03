@@ -1,6 +1,7 @@
 // vm-only: builds a FileSystemBackend over a VolatileFileSystem, whose port
 // file imports dart:io.
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:test/test.dart';
@@ -38,6 +39,59 @@ Future<void> forEveryKillPoint({
       reason: 'act survived a kill at mutation $kill of $points',
     );
     await check(FileSystemBackend(_root, os: disk.afterKill()), kill);
+  }
+}
+
+/// Runs [act] once per mutation it performs, making that mutation throw
+/// [error] while the process lives on, and hands [check] the disk the failure
+/// leaves and a fresh backend over it.
+///
+/// [act] must fail with something [thrown] matches at every point. With
+/// [mayComplete], a point where [act] swallows the failure and finishes is
+/// accepted, as the fallbacks of a recursive delete do.
+Future<void> forEveryThrowPoint({
+  required FileSystemException error,
+  required Future<void> Function(FileSystemBackend backend) arrange,
+  required Future<void> Function(FileSystemBackend backend) act,
+  required Matcher thrown,
+  bool mayComplete = false,
+  required Future<void> Function(
+    FileSystemBackend fresh,
+    VolatileFileSystem left,
+    int thrownAt,
+  )
+  check,
+}) async {
+  final probe = VolatileFileSystem();
+  final probed = FileSystemBackend(_root, os: probe);
+  await arrange(probed);
+  final before = probe.mutations;
+  await act(probed);
+  final points = probe.mutations - before;
+  expect(points, greaterThan(0), reason: 'act performed no mutation');
+
+  for (var point = 1; point <= points; point++) {
+    final disk = VolatileFileSystem();
+    final backend = FileSystemBackend(_root, os: disk);
+    await arrange(backend);
+    disk.throwAt(point, error);
+    Object? failure;
+    try {
+      await act(backend);
+    } catch (caught) {
+      failure = caught;
+    }
+    if (failure == null) {
+      expect(
+        mayComplete,
+        isTrue,
+        reason: 'act survived a failure at mutation $point of $points',
+      );
+    } else {
+      expect(failure, thrown, reason: 'failure at mutation $point of $points');
+    }
+    final left = disk.afterKill();
+    await check(FileSystemBackend(_root, os: left), left, point);
   }
 }
 

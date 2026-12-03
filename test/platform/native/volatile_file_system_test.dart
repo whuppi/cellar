@@ -637,7 +637,8 @@ void main() {
   group('throwOnRead', () {
     final error = FileSystemException('Permission denied', '/d/a');
 
-    test('every read of the path throws, other paths read', () async {
+    test('every read of the content throws, the file still exists, other '
+        'paths read', () async {
       final fs = await diskWithFolder();
       await fs.writeFile('/d/a', bytes('abc'));
       await fs.writeFile('/d/b', bytes('xyz'));
@@ -647,20 +648,31 @@ void main() {
         fs.readFileRange('/d/a', start: 0, length: 1),
         throwsA(same(error)),
       );
+      await expectLater(fs.openRead('/d/a').toList(), throwsA(same(error)));
+      expect(await fs.fileExists('/d/a'), isTrue);
+      expect((await fs.statFile('/d/a'))!.size, 3);
+      expect(String.fromCharCodes(await fs.readFile('/d/b')), 'xyz');
+    });
+
+    test('with existence, the existence checks and facts throw too', () async {
+      final fs = await diskWithFolder();
+      await fs.writeFile('/d/a', bytes('abc'));
+      fs.throwOnRead('/d/a', error, existence: true);
       await expectLater(fs.statFile('/d/a'), throwsA(same(error)));
       await expectLater(fs.fileExists('/d/a'), throwsA(same(error)));
-      await expectLater(fs.openRead('/d/a').toList(), throwsA(same(error)));
-      expect(String.fromCharCodes(await fs.readFile('/d/b')), 'xyz');
+      await expectLater(fs.readFile('/d/a'), throwsA(same(error)));
     });
 
     test('a folder listing throws', () async {
       final fs = await diskWithFolder();
       fs.throwOnRead('/d', error);
-      await expectLater(fs.folderExists('/d'), throwsA(same(error)));
       await expectLater(
         fs.listFolder('/d', recursive: false).toList(),
         throwsA(same(error)),
       );
+      expect(await fs.folderExists('/d'), isTrue);
+      fs.throwOnRead('/d', error, existence: true);
+      await expectLater(fs.folderExists('/d'), throwsA(same(error)));
     });
 
     test('a stream that has begun fails at its next chunk', () async {

@@ -54,6 +54,7 @@ class VolatileFileSystem implements FileSystemOs {
   int? _throwAt;
   FileSystemException? _throwError;
   final Map<String, FileSystemException> _readErrors = {};
+  final Map<String, FileSystemException> _existenceErrors = {};
   int _tempCounter = 0;
 
   /// How many mutating calls have been made, a crashed one included.
@@ -76,12 +77,25 @@ class VolatileFileSystem implements FileSystemOs {
     _throwError = error;
   }
 
-  /// Make every read of [path] throw [error]: its content, its existence,
-  /// its facts and, for a folder, its listing. A stream of the file that has
-  /// begun fails at its next chunk, so a read can be cut in the middle.
-  /// Nothing else changes.
-  void throwOnRead(String path, FileSystemException error) {
+  /// Make every read of the content of [path] throw [error]: [readFile],
+  /// [readFileRange], [openRead] and, for a folder, [listFolder]. The file
+  /// still exists and has its facts, as a file whose permission was taken
+  /// away does. A stream of the file that has begun fails at its next chunk,
+  /// so a read can be cut in the middle.
+  ///
+  /// With [existence], [fileExists], [folderExists] and [statFile] of [path]
+  /// throw too, as when the volume itself fails. Nothing else changes.
+  void throwOnRead(
+    String path,
+    FileSystemException error, {
+    bool existence = false,
+  }) {
     _readErrors[path] = error;
+    if (existence) {
+      _existenceErrors[path] = error;
+    } else {
+      _existenceErrors.remove(path);
+    }
   }
 
   // ── Crash states ──
@@ -417,21 +431,21 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<bool> fileExists(String path) async {
     _alive();
-    _readable(path);
+    _answerable(path);
     return _lookup(path) is _Inode;
   }
 
   @override
   Future<bool> folderExists(String path) async {
     _alive();
-    _readable(path);
+    _answerable(path);
     return _lookup(path) is _Folder;
   }
 
   @override
   Future<FileFacts?> statFile(String path) async {
     _alive();
-    _readable(path);
+    _answerable(path);
     final node = _lookup(path);
     if (node is! _Inode) return null;
     return FileFacts(size: node.visible.length, modified: node.modified);
@@ -535,6 +549,11 @@ class VolatileFileSystem implements FileSystemOs {
 
   void _readable(String path) {
     final error = _readErrors[path];
+    if (error != null) throw error;
+  }
+
+  void _answerable(String path) {
+    final error = _existenceErrors[path];
     if (error != null) throw error;
   }
 

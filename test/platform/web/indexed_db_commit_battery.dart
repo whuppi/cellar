@@ -239,6 +239,39 @@ void _throwOnPut(String name, {String? onlyStore}) {
   );
 }
 
+/// Makes `[className].prototype.[method]` (`IDBObjectStore` by default)
+/// answer a request that fails: a request that has an `error` and calls its
+/// `onerror` handler, as the browser does for a failed read. Only on the
+/// object store [onlyStore] when given. Built in JS so the request is not a
+/// Dart object.
+void _failRequests(
+  String method, {
+  String? onlyStore,
+  String className = 'IDBObjectStore',
+}) {
+  final proto = _prototype(className);
+  final factory = globalContext
+      .getProperty<JSFunction>('Function'.toJS)
+      .callAsConstructor<JSFunction>(
+        'original'.toJS,
+        'return function () {'
+                ' if (!(${onlyStore == null} || this.name === "$onlyStore")) {'
+                ' return original.apply(this, arguments); }'
+                ' var request = {'
+                ' error: new DOMException("simulated read failure",'
+                ' "UnknownError"), result: undefined };'
+                ' setTimeout(function () {'
+                ' if (request.onerror) request.onerror({}); }, 0);'
+                ' return request; };'
+            .toJS,
+      );
+  _patch(
+    proto,
+    method,
+    factory.callAsFunction(null, proto.getProperty<JSFunction>(method.toJS)),
+  );
+}
+
 /// Creates the database [name] with one object store, `records`, holding one
 /// record, the way an engine's database would exist before a copy.
 Future<void> _seedDatabase(String name) async {
@@ -481,6 +514,110 @@ void runIndexedDbCommitBattery() {
           );
         },
       );
+    });
+
+    group('a failure outside a write transaction is typed', () {
+      Matcher readError(String key) => isA<ReadError>()
+          .having((e) => e.key, 'key', key)
+          .having(
+            (e) => e.cause.toString(),
+            'cause',
+            contains('simulated read failure'),
+          );
+
+      test('read is a ReadError', () async {
+        await raw.write('k', _bytes(8));
+        _failRequests('get', onlyStore: 'files');
+        await expectLater(raw.read('k'), throwsA(readError('k')));
+      });
+
+      test('head is a ReadError', () async {
+        await raw.write('k', _bytes(8));
+        _failRequests('get', onlyStore: 'files');
+        await expectLater(raw.head('k'), throwsA(readError('k')));
+      });
+
+      test('readRange and readStream are ReadErrors', () async {
+        await raw.write('k', _bytes(8));
+        _failRequests('get', onlyStore: 'files');
+        await expectLater(
+          raw.readRange('k', start: 0, length: 2),
+          throwsA(readError('k')),
+        );
+        await expectLater(
+          raw.readStream('k').toList(),
+          throwsA(readError('k')),
+        );
+      });
+
+      test('exists is a ReadError', () async {
+        _failRequests('count', onlyStore: 'files');
+        await expectLater(raw.exists('k'), throwsA(readError('k')));
+      });
+
+      test('list is a ReadError naming the prefix', () async {
+        _failRequests('openCursor', onlyStore: 'files');
+        await expectLater(raw.list('p/'), throwsA(readError('p/')));
+      });
+
+      test('a database file lookup is a ReadError', () async {
+        _failRequests('get', onlyStore: 'engines');
+        await expectLater(
+          backend.isDatabaseFile('db/a.db'),
+          throwsA(readError('db/a.db')),
+        );
+      });
+
+      test('a database file listing is a ReadError', () async {
+        _failRequests('openCursor', onlyStore: 'engines');
+        await expectLater(backend.list('db/'), throwsA(isA<ReadError>()));
+      });
+
+      test('a failed read of a missing key is still a ReadError, never a '
+          'FileNotFoundError', () async {
+        _failRequests('get', onlyStore: 'files');
+        await expectLater(raw.read('missing'), throwsA(isA<ReadError>()));
+      });
+
+      test('a read through the chunk layer is a ReadError', () async {
+        await backend.write('k', _bytes(8));
+        _failRequests('get', onlyStore: 'files');
+        await expectLater(backend.read('k'), throwsA(isA<ReadError>()));
+        await expectLater(backend.head('k'), throwsA(isA<ReadError>()));
+      });
+
+      test(
+        'deleting the database of a database file is a WriteError',
+        () async {
+          await backend.databaseFile('db/a.db');
+          _failRequests('deleteDatabase', className: 'IDBFactory');
+          await expectLater(
+            backend.delete('db/a.db'),
+            throwsA(
+              allOf(
+                isA<WriteError>().having((e) => e.key, 'key', 'db/a.db'),
+                isNot(isA<StorageFullError>()),
+              ),
+            ),
+          );
+          _restorePatches();
+          expect(await backend.isDatabaseFile('db/a.db'), isTrue);
+        },
+      );
+
+      test('a closed connection is a ReadError', () async {
+        final proto = _prototype('IDBDatabase');
+        _patch(
+          proto,
+          'transaction',
+          _throwingFunction(
+            proto.getProperty<JSFunction>('transaction'.toJS),
+            'InvalidStateError',
+            null,
+          ),
+        );
+        await expectLater(raw.read('k'), throwsA(readError('k')));
+      });
     });
 
     group('one transaction', () {
