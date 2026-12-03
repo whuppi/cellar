@@ -1,12 +1,15 @@
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
+import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 
+import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
 
 /// StorageScope key-prefixing — pure, runs on every platform.
 void runScopeBattery() {
+  _errorKeys();
   group('StorageScope', () {
     late InMemoryBackend backend;
 
@@ -347,6 +350,293 @@ void runScopeBattery() {
       final scope = StorageScope(backend);
       await scope.write('a/b', Uint8List.fromList([9]));
       expect((await scope.list('')).single.key, 'a/b');
+    });
+  });
+}
+
+/// A backend that fails every read with the same error, which names a key
+/// that no scope prefix covers.
+class _ForeignKeyBackend extends ForwardingBackend {
+  _ForeignKeyBackend(super.inner, this.error);
+
+  final StorageError error;
+
+  @override
+  Future<Uint8List> read(String key) => Future.error(error);
+}
+
+/// An error that leaves a scope names the key the caller used: the tenant
+/// prefix is how a scope stores keys, and nothing the caller sees.
+void _errorKeys() {
+  group('StorageScope errors name the caller\'s key', () {
+    late FaultyBackend faulty;
+    late StorageScope scope;
+    late StorageScope other;
+    final one = Uint8List.fromList([1]);
+
+    setUp(() {
+      faulty = FaultyBackend(InMemoryBackend());
+      scope = StorageScope(faulty, keyPrefix: 'user/u1');
+      other = StorageScope(faulty, keyPrefix: 'tenant/t2');
+    });
+
+    Matcher named<T extends StorageError>(String key, {Object? cause}) =>
+        isA<T>()
+            .having((e) => e.key, 'key', key)
+            .having(
+              (e) => switch (e) {
+                ReadError() => e.cause,
+                WriteError() => e.cause,
+                _ => null,
+              },
+              'cause',
+              cause ?? anything,
+            );
+
+    group('a missing key', () {
+      test('read, readStream and readRange', () async {
+        await expectLater(
+          scope.read('missing'),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+        await expectLater(
+          scope.readStream('missing').toList(),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+        await expectLater(
+          scope.readRange('missing', start: 0, length: 1),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+      });
+
+      test('copy, move and move onto itself', () async {
+        await expectLater(
+          scope.copy('missing', 'dst'),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+        await expectLater(
+          scope.move('missing', 'dst'),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+        await expectLater(
+          scope.move('missing', 'missing'),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+      });
+
+      test('updateMetadata and patchMetadata', () async {
+        await expectLater(
+          scope.updateMetadata('missing', metadata: {'a': 'b'}),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+        await expectLater(
+          scope.patchMetadata('missing', set: {'a': 'b'}),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+      });
+
+      test(
+        'a caller key that begins like the prefix is not stripped twice',
+        () async {
+          final scope = StorageScope(faulty, keyPrefix: 'user');
+          await expectLater(
+            scope.read('user/x'),
+            throwsA(named<FileNotFoundError>('user/x')),
+          );
+        },
+      );
+    });
+
+    group('a refused key', () {
+      test('a reserved segment and the grammar', () async {
+        await expectLater(
+          () => scope.write('x.meta.json', one),
+          throwsA(named<InvalidKeyError>('x.meta.json')),
+        );
+        await expectLater(
+          () => scope.read('../x'),
+          throwsA(named<InvalidKeyError>('../x')),
+        );
+      });
+
+      test('a key below an object names both keys', () async {
+        await scope.write('a', one);
+        await expectLater(
+          scope.write('a/x', one),
+          throwsA(
+            isA<KeyConflictError>()
+                .having((e) => e.key, 'key', 'a/x')
+                .having((e) => e.conflictsWith, 'conflictsWith', 'a'),
+          ),
+        );
+      });
+    });
+
+    group('a failure of the store', () {
+      test('list, listPage, listKeys and totalSize name the prefix', () async {
+        for (final call in <Future<Object?> Function()>[
+          () => scope.list('p/'),
+          () => scope.listPage('p/', limit: 5),
+          () => scope.listKeys('p/'),
+          () => scope.totalSize('p/'),
+        ]) {
+          faulty.failListAt(1);
+          await expectLater(
+            call(),
+            throwsA(named<ReadError>('p/', cause: 'injected')),
+          );
+        }
+      });
+
+      test('a read, a write, a streamed write and a delete', () async {
+        await scope.write('present', one);
+        faulty.failReadAt(1);
+        await expectLater(
+          scope.read('present'),
+          throwsA(named<ReadError>('present', cause: 'injected')),
+        );
+        faulty.failWriteAt(1);
+        await expectLater(
+          scope.write('k', one),
+          throwsA(named<WriteError>('k', cause: 'injected')),
+        );
+        faulty.failWriteAt(1);
+        await expectLater(
+          scope.writeStream('k', Stream.value(one)),
+          throwsA(named<WriteError>('k', cause: 'injected')),
+        );
+        faulty.failDeleteAt(1);
+        await expectLater(
+          scope.delete('present'),
+          throwsA(named<WriteError>('present', cause: 'injected')),
+        );
+      });
+
+      test('deletePrefix names the prefix', () async {
+        faulty.failDeleteAt(1);
+        await expectLater(
+          scope.deletePrefix('p/'),
+          throwsA(named<WriteError>('p/', cause: 'injected')),
+        );
+        faulty.failDeleteAt(1);
+        await expectLater(
+          scope.deletePrefix(''),
+          throwsA(named<WriteError>('', cause: 'injected')),
+        );
+      });
+    });
+
+    group('a call across scopes', () {
+      test('names a source key by the source scope', () async {
+        await expectLater(
+          scope.copyToScope('missing', other, 'dst'),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+      });
+
+      test('names a destination key by the destination scope', () async {
+        await scope.write('present', one);
+        faulty.failWriteAt(1);
+        await expectLater(
+          scope.copyToScope('present', other, 'dst'),
+          throwsA(named<WriteError>('dst', cause: 'injected')),
+        );
+        await other.write('o', one);
+        await expectLater(
+          scope.copyToScope('present', other, 'o/x'),
+          throwsA(
+            isA<KeyConflictError>()
+                .having((e) => e.key, 'key', 'o/x')
+                .having((e) => e.conflictsWith, 'conflictsWith', 'o'),
+          ),
+        );
+      });
+    });
+
+    group('an error that is not under the prefix', () {
+      test('passes through as the same object', () async {
+        const error = ReadError('elsewhere/x', cause: 'c');
+        final scope = StorageScope(
+          _ForeignKeyBackend(InMemoryBackend(), error),
+          keyPrefix: 'user/u1',
+        );
+        Object? caught;
+        try {
+          await scope.read('k');
+        } catch (e) {
+          caught = e;
+        }
+        expect(caught, same(error));
+      });
+
+      test('passes through when the scope has no prefix', () async {
+        const error = ReadError('user/u1/k', cause: 'c');
+        final scope = StorageScope(
+          _ForeignKeyBackend(InMemoryBackend(), error),
+        );
+        Object? caught;
+        try {
+          await scope.read('k');
+        } catch (e) {
+          caught = e;
+        }
+        expect(caught, same(error));
+      });
+    });
+
+    group('Cellar with a keyPrefix', () {
+      late Cellar cellar;
+      setUp(() async {
+        cellar = Cellar.withBackends(
+          {'main': faulty, 'other': FaultyBackend(InMemoryBackend())},
+          defaultBucket: 'main',
+          keyPrefix: 'user/u1',
+        );
+        await cellar.open();
+      });
+
+      test('a missing key and a failed listing', () async {
+        await expectLater(
+          cellar.read('missing'),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+        await expectLater(
+          cellar.move('missing', 'dst'),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+        faulty.failListAt(1);
+        await expectLater(
+          cellar.list('p/'),
+          throwsA(named<ReadError>('p/', cause: 'injected')),
+        );
+      });
+
+      test('a copy across buckets that fails', () async {
+        await cellar.write('present', one);
+        await expectLater(
+          cellar.copyAcrossBuckets(
+            fromBucket: 'main',
+            fromKey: 'missing',
+            toBucket: 'other',
+            toKey: 'dst',
+          ),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+        await cellar.write('a', one, bucket: 'other');
+        await expectLater(
+          cellar.copyAcrossBuckets(
+            fromBucket: 'main',
+            fromKey: 'present',
+            toBucket: 'other',
+            toKey: 'a/x',
+          ),
+          throwsA(
+            isA<KeyConflictError>()
+                .having((e) => e.key, 'key', 'a/x')
+                .having((e) => e.conflictsWith, 'conflictsWith', 'a'),
+          ),
+        );
+      });
     });
   });
 }
