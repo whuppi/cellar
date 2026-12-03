@@ -18,6 +18,7 @@ import '../batteries/chunked_commit_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/key_namespace_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../harness/atomic_backend.dart';
@@ -79,6 +80,11 @@ void main() {
     'IndexedDbBackend',
     create: () => IndexedDbBackend(dbName: 'cellar_conformance_${dbCounter++}'),
     supportsMaterialize: true,
+  );
+  runKeyNamespaceBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(dbName: 'cellar_namespace_${dbCounter++}'),
+    databaseFiles: true,
   );
   runIndexedDbBlobBattery();
   runIndexedDbCommitBattery();

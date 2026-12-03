@@ -9,6 +9,7 @@ import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import 'key_namespace_battery.dart';
 
 /// Decorator composition tests. These exercise:
 ///   - Encrypted-over-chunked
@@ -21,6 +22,7 @@ void runStackBattery() {
   _reservedNames();
   _databaseFileClaims();
   _forwardingDisposal();
+  _keyNamespace();
   group('Decorator stacks', () {
     Uint8List seq(int n) =>
         Uint8List.fromList(List.generate(n, (i) => i % 256));
@@ -123,6 +125,20 @@ void runStackBattery() {
       });
     });
   });
+}
+
+/// The rules of the key namespace hold over every stack, whatever it is
+/// built from.
+void _keyNamespace() {
+  final stacks = <String, StorageBackend Function()>{
+    ..._encryptedStacks,
+    'InMemory': InMemoryBackend.new,
+    'Chunked over InMemory': () =>
+        ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
+  };
+  for (final entry in stacks.entries) {
+    runKeyNamespaceBattery(entry.key, entry.value);
+  }
 }
 
 /// The base class for a decorator of one's own obeys the package's ownership
