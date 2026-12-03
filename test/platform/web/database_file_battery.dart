@@ -121,6 +121,24 @@ void runDatabaseFileBattery() {
       expect(await _snapshotDatabase(dest.databaseName), equals(before));
     });
 
+    test('a copy or a move onto its own key keeps the database', () async {
+      final source = await backend.databaseFile('db/profile.db');
+      await _writeFakeDatabaseFile(
+        (source as DatabaseFileIndexedDb).databaseName,
+      );
+      final before = await _snapshotDatabase(source.databaseName);
+
+      await backend.copyDatabaseFile('db/profile.db', backend, 'db/profile.db');
+      expect(await _snapshotDatabase(source.databaseName), equals(before));
+
+      await backend.copy('db/profile.db', 'db/profile.db');
+      expect(await _snapshotDatabase(source.databaseName), equals(before));
+
+      await StorageScope(backend).move('db/profile.db', 'db/profile.db');
+      expect(await backend.isDatabaseFile('db/profile.db'), isTrue);
+      expect(await _snapshotDatabase(source.databaseName), equals(before));
+    });
+
     test(
       'copyDatabaseFile refuses a key that is not a database file',
       () async {

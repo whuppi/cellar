@@ -160,6 +160,23 @@ void _emissions() {
       await rec.stop();
     });
 
+    test('a move onto its own key announces nothing', () async {
+      final cellar = await _build();
+      await cellar.write('k', Uint8List.fromList([1]));
+      final rec = _Recorder(cellar.changes);
+
+      await cellar.move('k', 'k');
+      await cellar.moveAcrossBuckets(
+        fromBucket: 'default',
+        fromKey: 'k',
+        toBucket: 'default',
+        toKey: 'k',
+      );
+
+      expect(await rec.drain(), isEmpty);
+      await rec.stop();
+    });
+
     test('deletePrefix announces the prefix', () async {
       final cellar = await _build();
       await cellar.write('photos/a', Uint8List.fromList([1]));

@@ -92,6 +92,18 @@ void main() {
       await source.dispose();
       await dest.dispose();
     });
+
+    test('copyDatabaseFile onto its own key leaves the bytes', () async {
+      final backend = FileSystemBackend('${tempDir.path}/a');
+      await databaseFileWrites(await backend.databaseFile('x.sqlite'), [
+        7,
+        8,
+        9,
+      ]);
+      await backend.copyDatabaseFile('x.sqlite', backend, 'x.sqlite');
+      expect(await File('${tempDir.path}/a/x.sqlite').readAsBytes(), [7, 8, 9]);
+      await backend.dispose();
+    });
   });
 
   group('Cellar over the filesystem', () {
@@ -198,6 +210,31 @@ void main() {
       await cellar.move('p1/world.sqlite', 'p1/profile.sqlite');
       expect(await cellar.exists('p1/world.sqlite'), isFalse);
       expect(await cellar.exists('p1/profile.sqlite'), isTrue);
+    });
+
+    test('a move or a copy onto the same key keeps the file', () async {
+      await databaseFileWrites(await cellar.databaseFile('p1/profile.sqlite'), [
+        1,
+        2,
+      ]);
+      await cellar.move('p1/profile.sqlite', 'p1/profile.sqlite');
+      await cellar.copy('p1/profile.sqlite', 'p1/profile.sqlite');
+      await cellar.copyAcrossBuckets(
+        fromBucket: 'profiles',
+        fromKey: 'p1/profile.sqlite',
+        toBucket: 'profiles',
+        toKey: 'p1/profile.sqlite',
+      );
+      await cellar.moveAcrossBuckets(
+        fromBucket: 'profiles',
+        fromKey: 'p1/profile.sqlite',
+        toBucket: 'profiles',
+        toKey: 'p1/profile.sqlite',
+      );
+      expect(
+        await File('${tempDir.path}/profiles/p1/profile.sqlite').readAsBytes(),
+        [1, 2],
+      );
     });
 
     test('wipeBucket removes database files with everything else', () async {
