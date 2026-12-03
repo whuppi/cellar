@@ -58,6 +58,14 @@ void _errors() {
       expect(e.cause, 'disk full');
     });
 
+    test('StorageFullError is a WriteError carrying key + cause', () {
+      const e = StorageFullError('photos/x', cause: 'quota');
+      expect(e, isA<WriteError>());
+      expect(e.key, 'photos/x');
+      expect(e.cause, 'quota');
+      expect(e.toString(), 'StorageFullError(photos/x, cause: quota)');
+    });
+
     test('CorruptedMetadataError carries key + cause', () {
       final e = CorruptedMetadataError('a/b', cause: 'bad json');
       expect(e.key, 'a/b');
@@ -74,6 +82,7 @@ void _errors() {
         InvalidHeaderError('a'),
         InvalidKeyError('a', 'reason'),
         WriteError('a'),
+        StorageFullError('a'),
       ];
       for (final e in errs) {
         expect(e, isA<StorageError>());

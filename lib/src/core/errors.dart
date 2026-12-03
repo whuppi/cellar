@@ -136,6 +136,22 @@ class WriteError extends StorageError {
       'WriteError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
+/// A write failed because the store has no room left for it.
+///
+/// The write did not happen: the object holds what it held before, or does
+/// not exist. Free space, or tell the user, then write again. On web this
+/// is the browser refusing the write because the origin's storage quota is
+/// used up.
+class StorageFullError extends WriteError {
+  /// [key] is the object whose write was refused; [cause] the underlying
+  /// failure.
+  const StorageFullError(super.key, {super.cause});
+
+  @override
+  String toString() =>
+      'StorageFullError($key${cause != null ? ', cause: $cause' : ''})';
+}
+
 /// The backend stack cannot hold a database file.
 ///
 /// Thrown by `DatabaseFileHost`'s doors when the bucket's backend is not

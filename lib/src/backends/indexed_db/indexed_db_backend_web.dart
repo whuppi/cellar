@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
@@ -769,6 +770,47 @@ extension type _IdbRecord._(JSObject _) implements JSObject {
 // stores with an in-line key path and a unique index beside out-of-line
 // stores keyed by array, holding binary and string values alike.
 // ══════════════════════════════════════════════════════════════════════════
+
+// ══════════════════════════════════════════════════════════════════════════
+// Write failures — what a failed write is reported as.
+// ══════════════════════════════════════════════════════════════════════════
+
+/// The `name` and `message` of a thrown JS value or a request's error.
+/// Reads one property each, so it serves a `DOMException`, a JS `Error`
+/// and any object that carries them.
+@JS()
+extension type _NamedJsError._(JSObject _) implements JSObject {
+  external JSAny? get name;
+  external JSAny? get message;
+}
+
+/// The `name` of [error] when it is a JS object with a string `name`.
+String? _jsErrorName(Object? error) {
+  if (!error.isA<JSObject>()) return null;
+  final name = ((error as JSObject) as _NamedJsError).name;
+  return name.isA<JSString>() ? (name! as JSString).toDart : null;
+}
+
+String? _jsErrorMessage(Object error) {
+  final message = ((error as JSObject) as _NamedJsError).message;
+  return message.isA<JSString>() ? (message! as JSString).toDart : null;
+}
+
+/// Maps the failure of a write to the key [key] to the error the caller
+/// sees: [StorageFullError] when the browser refused the write for lack of
+/// quota (a JS error whose `name` is `QuotaExceededError`, however it
+/// reached us: a `DOMException` from `tx.error`, a request's `error`, or a
+/// thrown value), and a [WriteError] carrying what failed for anything else.
+@visibleForTesting
+WriteError mapWriteFailure(String key, Object? failure) {
+  final name = _jsErrorName(failure);
+  final cause = name == null
+      ? failure
+      : '$name: ${_jsErrorMessage(failure!) ?? ''}';
+  return name == 'QuotaExceededError'
+      ? StorageFullError(key, cause: cause)
+      : WriteError(key, cause: cause);
+}
 
 /// A key this bucket hosts a database file for.
 class _DatabaseFileRecord {
