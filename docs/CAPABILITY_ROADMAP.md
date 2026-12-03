@@ -43,7 +43,7 @@ maintenance recipes see [`UPDATING.md`](UPDATING.md).
 
 | Capability | Status | Notes |
 |---|---|---|
-| Atomic writes (temp + rename) | DONE | Crash mid-write leaves the previous object. Test: the "failed writeStream" group in `batteries/conformance_battery.dart`, `platform/native/file_system_partial_state_test.dart` |
+| Atomic writes (temp + rename) | DONE | A process killed mid-write, copy or database-file copy leaves the old body or the new one, whole; every body replace is a temp + rename, and Windows replaces in one step. Not covered yet: a power cut, and the sidecar's own write. Test: `platform/native/file_system_kill_test.dart`, the "failed writeStream" group in `batteries/conformance_battery.dart`, `platform/native/file_system_partial_state_test.dart` |
 | Sidecar metadata (`.meta.json`) with silent rebuild | DONE | Body is truth; unparseable sidecar deleted + rebuilt on next write. Test: the "sidecar self-heal" group in `platform/native/file_system_backend_test.dart` |
 | Windows tombstoned deletes + `sweepTombstones` | DONE | Real-OS leg in the CI matrix; `delete()` succeeds immediately on every OS. Test: `platform/native/file_system_os_test.dart` (the tombstone delete runs on any host), `platform/native/file_system_quirks_test.dart` (sweep, listings) |
 | Backup exclusion (iOS `kCFURLIsExcludedFromBackupKey` via CFURL FFI · macOS tmutil) | DONE | Via the `FileSystemOs` seam; survives `wipeBucket` (the wipe deletes children, never the attributed root); failures degrade to backed-up, never fail a write. Test: `platform/native/file_system_os_test.dart`, the "osBackup flag" group in `platform/native/file_system_quirks_test.dart` |

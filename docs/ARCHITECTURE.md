@@ -63,14 +63,21 @@ Each names the test, or says that none exists.
    dart:io-compatible backends behave identically. Nothing is silently
    swallowed. Held by `core_battery.dart` and the "missing key" group of
    `conformance_battery.dart`.
-6. **Writes are atomic.** Filesystem writes go temp + rename; IndexedDB
+6. **Writes are atomic.** Every filesystem body write (`write`,
+   `writeStream`, `copy`, `copyDatabaseFile`) fills a randomly named temp
+   beside the key and renames it over the key, so a process killed at any
+   point leaves the old body or the new one, whole, and never truncates a
+   body in place; on Windows the rename replaces in one step. A leftover
+   temp is removed by `sweepTombstones` once it is a day old. IndexedDB
    chunked writes are generation-tagged so a torn write never mixes
    generations; a failed stream leaves the previous object fully intact.
+   Process kills are tested at every mutation; power cuts are not yet.
    Metadata lives in sidecars so `head` and `list` never parse bodies.
    Every string cellar persists (directory, database and store names,
    metadata keys, sidecar filenames) is frozen, so a rename cannot orphan
    stored data. Held by the "failed writeStream" group of
    `conformance_battery.dart`,
+   `test/platform/native/file_system_kill_test.dart`,
    `test/platform/native/file_system_partial_state_test.dart` and
    `test/platform/native/frozen_strings_test.dart`.
 7. **Creator disposes.** A backend disposes only what it constructed.
