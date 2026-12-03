@@ -1,5 +1,5 @@
-# CI — every PR. Fast gate: format, analyze, floor-analyze, platform support,
-# test guards, unit (VM), and web (real Chrome). Each job runs a Makefile target
+# CI — every PR. Fast gate: analyze (which formats), floor-analyze, platform
+# support, test guards, unit (VM), web (real Chrome) and the example. Each job runs a Makefile target
 # through the shared make-target action, so the same commands run locally.
 # Runner-agnostic — all jobs run on one configurable runner (default ubuntu).
 name: CI
@@ -67,22 +67,7 @@ jobs:
               - 'Makefile'
               - '.github/**'
 
-  format:
-    name: Format
-    needs: [inputs, changes]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ needs.inputs.outputs.runner }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v2.9.1
-        with:
-          make-target: format
-
+  # Analyze also formats: under CI a formatting diff fails the job.
   analyze:
     name: Analyze
     needs: [inputs, changes]
@@ -186,10 +171,26 @@ jobs:
           chrome: 'true'
           headless-display: 'true'
 
+  test-example:
+    name: Example showcase
+    needs: [inputs, changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ needs.inputs.outputs.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: whuppi/ci/actions/make-target@v2.9.1
+        with:
+          make-target: test-example
+
   gate:
     name: CI Gate
     if: always()
-    needs: [inputs, changes, format, analyze, analyze-floor, platforms, test-guards, test-unit, test-web]
+    needs: [inputs, changes, analyze, analyze-floor, platforms, test-guards, test-unit, test-web, test-example]
     runs-on: ${{ needs.inputs.outputs.runner }}
     timeout-minutes: 5
     permissions: {}
@@ -199,13 +200,13 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
-          FORMAT: ${{ needs.format.result }}
           ANALYZE: ${{ needs.analyze.result }}
           FLOOR: ${{ needs.analyze-floor.result }}
           PLATFORMS: ${{ needs.platforms.result }}
           GUARDS: ${{ needs.test-guards.result }}
           UNIT: ${{ needs.test-unit.result }}
           WEB: ${{ needs.test-web.result }}
+          EXAMPLE: ${{ needs.test-example.result }}
         run: |
           # A failed (not skipped) changes job clears its outputs, so CODE
           # arrives empty — which must NOT read as "doc-only". Gate on the job
@@ -218,8 +219,8 @@ jobs:
             echo "Doc-only PR — CI gate passes"
             exit 0
           fi
-          if [[ "$FORMAT" != "success" ]] || [[ "$ANALYZE" != "success" ]] || [[ "$FLOOR" != "success" ]] || [[ "$PLATFORMS" != "success" ]] || [[ "$GUARDS" != "success" ]] || [[ "$UNIT" != "success" ]] || [[ "$WEB" != "success" ]]; then
-            echo "FAILED: format=$FORMAT analyze=$ANALYZE floor=$FLOOR platforms=$PLATFORMS guards=$GUARDS unit=$UNIT web=$WEB"
+          if [[ "$ANALYZE" != "success" ]] || [[ "$FLOOR" != "success" ]] || [[ "$PLATFORMS" != "success" ]] || [[ "$GUARDS" != "success" ]] || [[ "$UNIT" != "success" ]] || [[ "$WEB" != "success" ]] || [[ "$EXAMPLE" != "success" ]]; then
+            echo "FAILED: analyze=$ANALYZE floor=$FLOOR platforms=$PLATFORMS guards=$GUARDS unit=$UNIT web=$WEB example=$EXAMPLE"
             exit 1
           fi
           echo "All CI checks passed"

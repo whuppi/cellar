@@ -25,7 +25,7 @@ VERBOSE := $(if $(CI),--verbose,)
 #               Idempotent.
 # ═══════════════════════════════════════════════════════════════════
 
-check: format analyze analyze-floor lint-shell platforms test-guards test
+check: lint-shell analyze analyze-floor platforms test-guards test test-example
 
 hooks:
 	@git config core.hooksPath .githooks
@@ -34,12 +34,16 @@ hooks:
 # ═══════════════════════════════════════════════════════════════════
 # § 2 — Analyze
 #
-# make format         Formatter in check mode — fails on unformatted files
-#                     (CI is never the first place the formatter runs).
-# make analyze        Static analysis via the shared analyze_core.sh (canonical
-#                     in whuppi/ci, stamped into tool/) — a suppression-comment
-#                     ban + dart/flutter analyze --fatal-infos over lib, test,
-#                     tool, and example; an INFO fails like an error.
+# make format         Format in place (analyze also formats; this is the
+#                     standalone entry).
+# make analyze        Resolve, format, analyze at --fatal-infos. Resolve runs
+#                     FIRST because `dart format` reads the resolved language
+#                     version — an unresolved tree formats differently.
+#                     Locally format fixes in place; under CI a diff fails.
+#                     Analysis is the shared analyze_core.sh (canonical in
+#                     whuppi/ci, stamped into tool/) — a suppression-comment
+#                     ban + dart analyze --fatal-infos over lib, test, tool
+#                     and example; an INFO fails like an error.
 # make analyze-floor  Resolve to the OLDEST in-range dependencies and
 #                     analyze the shipped code (lib only). The lower bounds
 #                     are only honest if the code analyzes against them.
@@ -57,18 +61,30 @@ hooks:
 # ═══════════════════════════════════════════════════════════════════
 
 format:
-	$(DART) format --output=none --set-exit-if-changed .
+	@$(DART) format lib test tool example
 
+# analyze_core.sh requires FLUTTER even in a pure-Dart package (it analyzes
+# a Flutter example when one exists; ours is one bare file, EXAMPLE_DIR="").
 analyze:
-	@DART="$(DART)" FLUTTER="$(FLUTTER)" bash tool/analyze_core.sh
+	@echo "=== Dart: pub get ==="
+	@$(DART) pub get
+	@echo "=== Dart: format ==="
+	@if [ -n "$$CI" ]; then \
+	  $(DART) format --set-exit-if-changed lib test tool example; \
+	else \
+	  $(DART) format lib test tool example; \
+	fi
+	@echo "=== Dart: analyze (shared core) ==="
+	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="lib test tool example" EXAMPLE_DIR="" bash tool/analyze_core.sh
 
 analyze-floor:
-	@cp pubspec.lock .pubspec.lock.floor-backup
-	$(DART) pub downgrade
-	$(DART) analyze lib
-	@mv .pubspec.lock.floor-backup pubspec.lock
 	@$(DART) pub get >/dev/null
-	@echo "✓ floor analyze clean (lockfile restored)"
+	@cp pubspec.lock .pubspec.lock.floor-backup; \
+	$(DART) pub downgrade >/dev/null && $(DART) analyze --fatal-infos lib; rc=$$?; \
+	mv .pubspec.lock.floor-backup pubspec.lock; \
+	$(DART) pub get >/dev/null 2>&1 || true; \
+	if [ $$rc -eq 0 ]; then echo "✓ floor analyze clean (lockfile restored)"; fi; \
+	exit $$rc
 
 platforms:
 	@DART="$(DART)" EXPECTED_PLATFORMS="android ios linux macos windows web" bash tool/platforms_gate.sh
@@ -93,6 +109,14 @@ lint-shell:
 #                    - no same-named test files in different
 #                      directories — merge at the location mirroring
 #                      lib/
+#                    - dart:io only in test/platform/native/, the
+#                      runners, or a file marked 'vm-only: <reason>'
+#                    - no *_test.dart outside test/runners/ and
+#                      test/platform/ — suites are batteries, runners
+#                      are the entry points
+#                    - every battery imported by the native runner (and
+#                      by the web runner, except test/platform/native/);
+#                      a test/platform/web/ battery is web-runner only
 # ═══════════════════════════════════════════════════════════════════
 
 test-guards:
@@ -122,6 +146,32 @@ test-guards:
 	  echo "same-named test files in different directories — merge at the"; \
 	  echo "location mirroring lib/:"; \
 	  echo "$$dupes"; exit 1; fi
+	@bad=$$(grep -rlE "import 'dart:io'" test/ --include="*.dart" \
+	  | grep -v "^test/runners/" | grep -v "^test/platform/native/" \
+	  | while read -r f; do grep -qi "vm-only:" "$$f" || echo "$$f"; done); \
+	if [ -n "$$bad" ]; then \
+	  echo "dart:io outside test/platform/native/ without a 'vm-only: <reason>'"; \
+	  echo "marker — a battery must compile for the browser:"; \
+	  echo "$$bad"; exit 1; fi
+	@bad=$$(find test -name "*_test.dart" ! -path "test/runners/*" ! -path "test/platform/*"); \
+	if [ -n "$$bad" ]; then \
+	  echo "Test entry outside test/runners/ and test/platform/ — suites are"; \
+	  echo "batteries, runners are the only other *_test.dart entry points:"; \
+	  echo "$$bad"; exit 1; fi
+	@bad=""; \
+	for f in $$(find test -name "*_battery.dart" ! -path "test/example/*"); do \
+	  rel=$${f#test/}; \
+	  case "$$f" in \
+	    test/platform/web/*) \
+	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (web-only battery in native runner)\n"; ;; \
+	    *) \
+	      grep -q "$$rel" test/runners/native_runner_test.dart || bad="$$bad$$f (missing from native runner)\n"; ;; \
+	  esac; \
+	  grep -q "$$rel" test/runners/web_runner_test.dart || bad="$$bad$$f (missing from web runner)\n"; \
+	done; \
+	if [ -n "$$bad" ]; then \
+	  echo "battery/runner completeness violation:"; \
+	  printf "$$bad"; exit 1; fi
 	@echo "✓ test guards clean"
 
 # ═══════════════════════════════════════════════════════════════════

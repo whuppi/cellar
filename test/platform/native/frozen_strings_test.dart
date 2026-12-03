@@ -7,9 +7,9 @@ import 'package:cellar/cellar_lowlevel.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
-import 'harness/fake_encryptor.dart';
-import 'harness/in_memory_backend.dart';
-import 'harness/temp_dir.dart';
+import '../../harness/fake_encryptor.dart';
+import '../../harness/in_memory_backend.dart';
+import '../../harness/temp_dir.dart';
 
 /// Every string cellar persists, pinned.
 ///
