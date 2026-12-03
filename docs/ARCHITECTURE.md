@@ -308,6 +308,17 @@ empty object under the key. `writeFile` does not flush; the caller does.
   (`fsync + issue barrier to drive`). The promise that a rename cannot reach
   the drive before the data it names rests on that line and on the
   behavior of the drive, which no test here can observe.
+- On a volume that has no barrier command (FAT, a network share),
+  `relaxed` on Apple platforms is a plain `fsync` there: the call after a
+  failed `F_BARRIERFSYNC` is made on any failure, whatever the error
+  number. A plain `fsync` orders nothing in the drive's cache.
+- `strict` fails rather than promise what the volume cannot do: a failed
+  `F_FULLFSYNC` fails the flush, and the message says the volume could not
+  make the write durable to the `strict` level and names the path.
+- The error number in a flush failure's message is read after the call
+  returns and is best effort.
+- A failed flush surfaces as the `FileSystemException` it is today, like
+  every other native file failure; it is not wrapped in a `StorageError`.
 - The power-cut tests run on a fake disk (`VolatileFileSystem`) that
   builds every disk state the unflushed work allows. It proves the order
   of the calls cellar makes, not what a real disk or file system does with
