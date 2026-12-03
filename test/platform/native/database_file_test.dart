@@ -8,11 +8,14 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
+    as native;
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/volatile_file_system.dart';
 
 void main() {
   late Directory tempDir;
@@ -104,6 +107,31 @@ void main() {
       expect(await File('${tempDir.path}/a/x.sqlite').readAsBytes(), [7, 8, 9]);
       await backend.dispose();
     });
+
+    test('copyDatabaseFile onto its own key mutates nothing', () async {
+      final disk = VolatileFileSystem();
+      final backend = native.FileSystemBackend('/store', os: disk);
+      await backend.write('x.sqlite', Uint8List.fromList([7, 8, 9]));
+
+      final before = disk.mutations;
+      await backend.copyDatabaseFile('x.sqlite', backend, 'x.sqlite');
+
+      expect(disk.mutations, before);
+      expect(await backend.read('x.sqlite'), [7, 8, 9]);
+      await backend.dispose();
+    });
+
+    test(
+      'copyDatabaseFile of a missing source onto itself is not found',
+      () async {
+        final backend = FileSystemBackend('${tempDir.path}/a');
+        await expectLater(
+          backend.copyDatabaseFile('x.sqlite', backend, 'x.sqlite'),
+          throwsA(isA<FileNotFoundError>()),
+        );
+        await backend.dispose();
+      },
+    );
   });
 
   group('Cellar over the filesystem', () {

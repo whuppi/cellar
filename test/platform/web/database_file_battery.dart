@@ -5,6 +5,7 @@ library;
 
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
@@ -137,6 +138,33 @@ void runDatabaseFileBattery() {
       await StorageScope(backend).move('db/profile.db', 'db/profile.db');
       expect(await backend.isDatabaseFile('db/profile.db'), isTrue);
       expect(await _snapshotDatabase(source.databaseName), equals(before));
+    });
+
+    test('a copy onto its own key deletes no database', () async {
+      final source = await backend.databaseFile('db/profile.db');
+      await _writeFakeDatabaseFile(
+        (source as DatabaseFileIndexedDb).databaseName,
+      );
+
+      final deletes = _countDeleteDatabaseCalls();
+      try {
+        await backend.copyDatabaseFile(
+          'db/profile.db',
+          backend,
+          'db/profile.db',
+        );
+        await backend.copy('db/profile.db', 'db/profile.db');
+        expect(deletes.count(), 0);
+      } finally {
+        deletes.stop();
+      }
+    });
+
+    test('a copy onto its own key of a missing source is not found', () async {
+      await expectLater(
+        backend.copyDatabaseFile('db/none.db', backend, 'db/none.db'),
+        throwsA(isA<FileNotFoundError>()),
+      );
     });
 
     test(
@@ -305,6 +333,39 @@ Future<void> _writeFakeDatabaseFile(String name) async {
   await _transactionDone(blocksTx);
 
   db.close();
+}
+
+/// Counts the calls to `indexedDB.deleteDatabase` until `stop` is called.
+({int Function() count, void Function() stop}) _countDeleteDatabaseCalls() {
+  final eval = web.window.getProperty<JSFunction>('eval'.toJS);
+  eval.callAsFunction(
+    null,
+    '''
+(() => {
+  const proto = IDBFactory.prototype;
+  const original = proto.deleteDatabase;
+  globalThis.__cellarDeleteCalls = 0;
+  globalThis.__cellarDeleteOriginal = original;
+  proto.deleteDatabase = function (...args) {
+    globalThis.__cellarDeleteCalls += 1;
+    return original.apply(this, args);
+  };
+})()
+'''
+        .toJS,
+  );
+  return (
+    count: () => (web.window.getProperty<JSNumber>(
+      '__cellarDeleteCalls'.toJS,
+    )).toDartInt,
+    stop: () {
+      eval.callAsFunction(
+        null,
+        'IDBFactory.prototype.deleteDatabase = globalThis.__cellarDeleteOriginal'
+            .toJS,
+      );
+    },
+  );
 }
 
 /// Everything about a database that a faithful copy must reproduce.
