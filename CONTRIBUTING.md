@@ -34,15 +34,16 @@ make check DART=dart FLUTTER=flutter
 make check
 ```
 
-Runs `format` + `analyze` + `analyze-floor` (lowest allowed deps) +
-`lint-shell` + `platforms` (pana attribution) + `test-guards`
-(mechanical test-suite rules) + `test` (VM + real-Chrome batteries).
-Must pass. Don't suppress with `// ignore:` — fix the underlying
-issue.
+Runs `lint-shell` + `analyze` (which resolves, formats and analyzes) +
+`analyze-floor` (lowest allowed deps) + `platforms` (pana attribution) +
+`test-guards` (mechanical test-suite rules) + `test` (VM + real-Chrome
+batteries) + `test-example` (the example's pinned output). Must pass.
+Don't suppress with `// ignore:` — fix the underlying issue.
 
-Touching `cellar_flutter` too? It consumes this repo as a pinned
-submodule — after your change lands here, bump the pin there and run
-its `make check` as well.
+Touching `cellar_flutter` too? It depends on the published `cellar`
+release, never on a checkout of this repo — after your change is
+released here, `cellar_flutter` takes a bump PR and runs its own
+`make check` (recipe S7 in [`docs/UPDATING.md`](docs/UPDATING.md)).
 
 ---
 
@@ -72,18 +73,28 @@ The maintainer handles releases.
 - No `dart:io` reachable from `lib/cellar.dart` on web — the barrel
   stays web-safe via the conditional exports in `default_backend/`
   and the backend split. `dart:io` code lives behind `*_native.dart`
-  / `*_io.dart` files only.
+  files only. Held by `make platforms`, which fails when pana drops
+  the web platform.
 - **The core never guesses storage locations.** No environment reads,
   no conventions, no plugin asks. Locations arrive via `roots:` /
-  `atPath` — autos belong to `cellar_flutter`.
+  `atPath` — autos belong to `cellar_flutter`. Held by the "construction
+  validation" and "open" groups in `test/batteries/cellar_battery.dart`.
 - Backends implement `StorageBackend` completely and pass the
-  conformance battery — behavior is pinned there, not in per-backend
-  tests. Platform-bound quirks go in `test/platform/`.
+  conformance battery — behavior is pinned in
+  `test/batteries/conformance_battery.dart`, not in per-backend tests.
+  Platform-bound quirks go in `test/platform/`.
 - Tests are platform-blind batteries invoked by runners — read the
   test-architecture section of
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before adding any.
+  `make test-guards` rejects a `*_test.dart` outside `test/runners/` and
+  `test/platform/`, a battery a runner misses, and `dart:io` in a
+  battery.
 - No 64-bit `ByteData` accessors (`setUint64` / `getUint64`) —
-  dart2js has none; write two 32-bit halves (a guard enforces this).
+  dart2js has none; write two 32-bit halves (`make test-guards`
+  enforces this).
+- A string cellar persists (a suffix, a directory name, an IndexedDB
+  name, a metadata key) never changes with an identifier — held by
+  `test/platform/native/frozen_strings_test.dart`.
 
 ---
 
