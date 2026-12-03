@@ -9,7 +9,9 @@ import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/planted_objects.dart';
 import 'key_namespace_battery.dart';
+import 'legacy_pair_battery.dart';
 
 /// Decorator composition tests. These exercise:
 ///   - Encrypted-over-chunked
@@ -23,6 +25,7 @@ void runStackBattery() {
   _databaseFileClaims();
   _forwardingDisposal();
   _keyNamespace();
+  _legacyPairs();
   group('Decorator stacks', () {
     Uint8List seq(int n) =>
         Uint8List.fromList(List.generate(n, (i) => i % 256));
@@ -125,6 +128,67 @@ void runStackBattery() {
       });
     });
   });
+}
+
+/// A store written by an older version that holds `a` and `a/x` keeps working,
+/// over every stack that can hold such a store.
+void _legacyPairs() {
+  final stacks = <String, LegacyStack Function()>{
+    'InMemory': () {
+      final memory = InMemoryBackend();
+      return (
+        stack: memory,
+        plant: (String key, Uint8List bytes) async => memory.plant(key, bytes),
+        readable: true,
+      );
+    },
+    'Chunked over InMemory': () {
+      final memory = InMemoryBackend();
+      return (
+        stack: ChunkedBackend(backing: memory, chunkSize: 64),
+        plant: (String key, Uint8List bytes) =>
+            plantChunkedObject(memory, key, bytes),
+        readable: true,
+      );
+    },
+    'Chunked over a chunk store': () {
+      final store = AtomicBackend(InMemoryBackend());
+      return (
+        stack: ChunkedBackend(backing: store, chunkSize: 64),
+        plant: (String key, Uint8List bytes) =>
+            plantChunkedObject(store, key, bytes),
+        readable: true,
+      );
+    },
+    'Encrypted over InMemory': () {
+      final memory = InMemoryBackend();
+      return (
+        stack: EncryptedBackend(
+          inner: memory,
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('test-key'),
+        ),
+        plant: (String key, Uint8List bytes) async => memory.plant(key, bytes),
+        readable: false,
+      );
+    },
+    'Encrypted over Chunked': () {
+      final memory = InMemoryBackend();
+      return (
+        stack: EncryptedBackend(
+          inner: ChunkedBackend(backing: memory, chunkSize: 64),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('test-key'),
+        ),
+        plant: (String key, Uint8List bytes) =>
+            plantChunkedObject(memory, key, bytes),
+        readable: false,
+      );
+    },
+  };
+  for (final entry in stacks.entries) {
+    runLegacyPairBattery(entry.key, entry.value);
+  }
 }
 
 /// The rules of the key namespace hold over every stack, whatever it is

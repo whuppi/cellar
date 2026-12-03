@@ -975,6 +975,27 @@ void runIndexedDbCommitBattery() {
         expect(opened.where((t) => t.mode == 'readwrite'), hasLength(1));
       });
 
+      test('a write with no conflict makes the requests it made before a '
+          'conflict could be waived', () async {
+        final opened = _recordTransactions();
+        final puts = _recordStoreCalls('put');
+        final gets = _recordStoreCalls('get');
+        final counts = _recordStoreCalls('count');
+        final keyReads = _recordStoreCalls('getAllKeys');
+
+        await backend.write('a/b/c/k', _bytes(4096));
+
+        expect(
+          opened.map((t) => t.mode),
+          unorderedEquals(['readonly', 'readonly', 'readwrite']),
+        );
+        expect(puts, hasLength(2));
+        expect(gets, hasLength(1));
+        expect(keyReads, hasLength(3));
+        // Two stores for each of the three ancestors, and nothing more.
+        expect(counts, hasLength(6));
+      });
+
       test('a delete commits in one read-write transaction', () async {
         await backend.write('k', threeChunks);
         final opened = _recordTransactions();

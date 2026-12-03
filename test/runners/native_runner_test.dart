@@ -6,6 +6,8 @@
 /// in test/platform/ and never appear here.
 library;
 
+import 'dart:typed_data';
+
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
 import '../batteries/chunk_records_battery.dart';
@@ -16,6 +18,7 @@ import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/key_namespace_battery.dart';
+import '../batteries/legacy_pair_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../harness/atomic_backend.dart';
@@ -68,4 +71,12 @@ void main() {
   runChangesBattery();
   runStackBattery();
   runKeyNamespaceBattery('InMemoryBackend', InMemoryBackend.new);
+  runLegacyPairBattery('InMemoryBackend (runner)', () {
+    final memory = InMemoryBackend();
+    return (
+      stack: memory,
+      plant: (String key, Uint8List bytes) async => memory.plant(key, bytes),
+      readable: true,
+    );
+  });
 }

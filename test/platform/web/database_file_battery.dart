@@ -14,6 +14,7 @@ import 'package:web/web.dart' as web;
 
 import '../../harness/capability_wrapper.dart';
 import '../../harness/fake_encryptor.dart';
+import '../../harness/planted_objects.dart';
 
 void runDatabaseFileBattery() {
   group('IndexedDbBackend database files', () {
@@ -119,6 +120,34 @@ void runDatabaseFileBattery() {
           expect(await backend.isDatabaseFile('h'), isFalse);
         },
       );
+
+      test('a database file with an object below it, written by an earlier '
+          'version, resolves again', () async {
+        final file = await backend.databaseFile('j');
+        await plantChunkedObject(backend.backing, 'j/x', one);
+
+        expect(await backend.databaseFile('j'), file);
+        expect(await backend.isDatabaseFile('j'), isTrue);
+        expect(await backend.read('j/x'), one);
+        await expectLater(
+          backend.databaseFile('j/y'),
+          throwsA(conflict('j/y', 'j')),
+        );
+      });
+
+      test('a database file with an object above it, written by an earlier '
+          'version, resolves again', () async {
+        final file = await backend.databaseFile('k/db');
+        await plantChunkedObject(backend.backing, 'k', one);
+
+        expect(await backend.databaseFile('k/db'), file);
+        expect(await backend.isDatabaseFile('k/db'), isTrue);
+        expect(await backend.read('k'), one);
+        await expectLater(
+          backend.databaseFile('k/other'),
+          throwsA(conflict('k/other', 'k')),
+        );
+      });
 
       test('registering the same key again is not a conflict', () async {
         await backend.databaseFile('i/db');

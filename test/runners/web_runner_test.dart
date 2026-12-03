@@ -7,6 +7,8 @@
 @TestOn('browser')
 library;
 
+import 'dart:typed_data';
+
 import 'package:test/test.dart';
 
 import '../batteries/cellar_battery.dart';
@@ -19,12 +21,14 @@ import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/key_namespace_battery.dart';
+import '../batteries/legacy_pair_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/planted_objects.dart';
 import '../platform/web/database_file_battery.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
@@ -86,6 +90,15 @@ void main() {
     () => IndexedDbBackend(dbName: 'cellar_namespace_${dbCounter++}'),
     databaseFiles: true,
   );
+  runLegacyPairBattery('IndexedDbBackend', () {
+    final backend = IndexedDbBackend(dbName: 'cellar_legacy_${dbCounter++}');
+    return (
+      stack: backend,
+      plant: (String key, Uint8List bytes) =>
+          plantChunkedObject(backend.backing, key, bytes),
+      readable: true,
+    );
+  });
   runIndexedDbBlobBattery();
   runIndexedDbCommitBattery();
   runDatabaseFileBattery();

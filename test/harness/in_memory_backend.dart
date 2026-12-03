@@ -33,6 +33,15 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
     if (_data.containsKey(key)) _lastModified[key] = when.toUtc();
   }
 
+  /// Stores [bytes] at [key] without the key rule, as a store written by an
+  /// older version (which allowed both `a` and `a/x`) holds them.
+  void plant(String key, Uint8List bytes) {
+    _data[key] = Uint8List.fromList(bytes);
+    _contentType[key] = null;
+    _metadata[key] = {};
+    _lastModified[key] = DateTime.now().toUtc();
+  }
+
   /// Throws [KeyConflictError] when [key] cannot become an object: one of its
   /// ancestors is an object, or it is the folder of an object.
   void requireFreeKey(String key) {
