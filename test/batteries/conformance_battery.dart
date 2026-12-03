@@ -379,6 +379,71 @@ void runStorageBackendConformance(
         );
         expect(await backend.exists('dst'), isFalse);
       });
+
+      test('onto its own key leaves the object whole', () async {
+        final data = sized(150 * 1024);
+        await backend.write(
+          'same',
+          data,
+          const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+        );
+        await backend.copy('same', 'same');
+        expect(await backend.read('same'), equals(data));
+        final info = (await backend.head('same'))!;
+        expect(info.size, data.length);
+        expect(info.contentType, 'c/t');
+        expect(info.metadata['m'], '1');
+        expect(await backend.list(''), hasLength(1));
+      });
+    });
+
+    // ── move through a scope — copy, then delete the source ─────────────
+    group('move through a scope', () {
+      late StorageScope scope;
+      setUp(() => scope = StorageScope(backend));
+
+      test('to another key leaves the destination and no source', () async {
+        await scope.write(
+          'from',
+          bytes('payload'),
+          const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+        );
+        await scope.move('from', 'to');
+        expect(await scope.exists('from'), isFalse);
+        expect(await scope.read('to'), equals(bytes('payload')));
+        final info = (await scope.head('to'))!;
+        expect(info.contentType, 'c/t');
+        expect(info.metadata['m'], '1');
+      });
+
+      test('onto its own key leaves the object whole', () async {
+        final data = sized(150 * 1024);
+        await scope.write(
+          'same',
+          data,
+          const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+        );
+        await scope.move('same', 'same');
+        expect(await scope.exists('same'), isTrue);
+        expect(await scope.read('same'), equals(data));
+        final info = (await scope.head('same'))!;
+        expect(info.contentType, 'c/t');
+        expect(info.metadata['m'], '1');
+      });
+
+      test('a missing source throws FileNotFoundError', () {
+        expect(
+          scope.move('nope', 'to'),
+          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+        );
+      });
+
+      test('a missing key onto itself throws FileNotFoundError', () {
+        expect(
+          scope.move('nope', 'nope'),
+          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+        );
+      });
     });
 
     // ── readRange ───────────────────────────────────────────────────────

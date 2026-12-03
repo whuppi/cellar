@@ -233,6 +233,64 @@ void _facade() {
         expect(await cellar.read('final/x'), Uint8List.fromList([1, 2]));
       });
 
+      test('moveAcrossBuckets onto the same bucket and key keeps it', () async {
+        await cellar.write(
+          'a',
+          Uint8List.fromList([5]),
+          contentType: 'image/png',
+          metadata: {'k': 'v'},
+        );
+        await cellar.moveAcrossBuckets(
+          fromBucket: 'main',
+          fromKey: 'a',
+          toBucket: 'main',
+          toKey: 'a',
+        );
+        expect(await cellar.read('a'), Uint8List.fromList([5]));
+        final info = await cellar.head('a');
+        expect(info!.contentType, 'image/png');
+        expect(info.metadata['k'], 'v');
+      });
+
+      test('moveAcrossBuckets of a missing key onto itself throws', () {
+        expect(
+          cellar.moveAcrossBuckets(
+            fromBucket: 'main',
+            fromKey: 'a',
+            toBucket: 'main',
+            toKey: 'a',
+          ),
+          throwsA(isA<FileNotFoundError>()),
+        );
+      });
+
+      test('moveAcrossBuckets to another key of the bucket moves', () async {
+        await cellar.write('a', Uint8List.fromList([5]));
+        await cellar.moveAcrossBuckets(
+          fromBucket: 'main',
+          fromKey: 'a',
+          toBucket: 'main',
+          toKey: 'b',
+        );
+        expect(await cellar.exists('a'), isFalse);
+        expect(await cellar.read('b'), Uint8List.fromList([5]));
+      });
+
+      test('the same key in another bucket is a real move', () async {
+        await cellar.write('a', Uint8List.fromList([5]));
+        await cellar.moveAcrossBuckets(
+          fromBucket: 'main',
+          fromKey: 'a',
+          toBucket: 'cache',
+          toKey: 'a',
+        );
+        expect(await cellar.exists('a'), isFalse);
+        expect(
+          await cellar.read('a', bucket: 'cache'),
+          Uint8List.fromList([5]),
+        );
+      });
+
       test('cross-bucket operations preserve metadata', () async {
         await cellar.write(
           'src',
@@ -313,6 +371,21 @@ void _facade() {
         expect(await cellar.read('b', bucket: 'dst'), Uint8List.fromList([2]));
       });
 
+      test('moveBucket onto the same bucket is refused', () async {
+        final backend = InMemoryBackend();
+        final cellar = await _build(
+          backends: {'main': backend},
+          defaultBucket: 'main',
+        );
+        await cellar.write('a', Uint8List.fromList([1]));
+
+        await expectLater(
+          cellar.moveBucket(fromBucket: 'main', toBucket: 'main'),
+          throwsA(isA<ArgumentError>()),
+        );
+        expect(await cellar.read('a'), Uint8List.fromList([1]));
+      });
+
       test('moveBucket with filter migrates only matching keys', () async {
         final src = InMemoryBackend();
         final dst = InMemoryBackend();
@@ -383,6 +456,31 @@ void _facade() {
         await cellar.move('src', 'dst');
         expect(await cellar.exists('src'), isFalse);
         expect(await cellar.read('dst'), Uint8List.fromList([42]));
+      });
+
+      test('move onto its own key keeps the object', () async {
+        await cellar.write(
+          'a',
+          Uint8List.fromList([42]),
+          contentType: 'image/png',
+          metadata: {'k': 'v'},
+        );
+        await cellar.move('a', 'a');
+        expect(await cellar.exists('a'), isTrue);
+        expect(await cellar.read('a'), Uint8List.fromList([42]));
+        final info = await cellar.head('a');
+        expect(info!.contentType, 'image/png');
+        expect(info.metadata['k'], 'v');
+      });
+
+      test('move of a missing key onto itself throws FileNotFoundError', () {
+        expect(cellar.move('a', 'a'), throwsA(isA<FileNotFoundError>()));
+      });
+
+      test('copy onto its own key keeps the object', () async {
+        await cellar.write('a', Uint8List.fromList([42]));
+        await cellar.copy('a', 'a');
+        expect(await cellar.read('a'), Uint8List.fromList([42]));
       });
 
       test('move into another bucket is NOT what move does', () async {

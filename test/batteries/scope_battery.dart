@@ -183,6 +183,35 @@ void runScopeBattery() {
         expect(await scope.exists('a'), isFalse);
         expect(await scope.read('b'), Uint8List.fromList([9]));
       });
+
+      test('move onto its own key keeps the object', () async {
+        await scope.write(
+          'a',
+          Uint8List.fromList([9]),
+          const WriteOptions(contentType: 'image/png', metadata: {'k': 'v'}),
+        );
+        await scope.move('a', 'a');
+        expect(await scope.exists('a'), isTrue);
+        expect(await backend.exists('test/a'), isTrue);
+        expect(await scope.read('a'), Uint8List.fromList([9]));
+        final info = await scope.head('a');
+        expect(info!.contentType, 'image/png');
+        expect(info.metadata['k'], 'v');
+      });
+
+      test('move of a missing key onto itself throws FileNotFoundError', () {
+        expect(
+          scope.move('missing', 'missing'),
+          throwsA(isA<FileNotFoundError>()),
+        );
+      });
+
+      test('move of a missing key throws FileNotFoundError', () {
+        expect(
+          scope.move('missing', 'other'),
+          throwsA(isA<FileNotFoundError>()),
+        );
+      });
     });
 
     group('utilities', () {
