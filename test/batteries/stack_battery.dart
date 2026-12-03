@@ -17,6 +17,7 @@ import '../harness/in_memory_backend.dart';
 void runStackBattery() {
   _callerMetadata();
   _reservedNames();
+  _databaseFileClaims();
   group('Decorator stacks', () {
     Uint8List seq(int n) =>
         Uint8List.fromList(List.generate(n, (i) => i % 256));
@@ -118,6 +119,34 @@ void runStackBattery() {
         }
       });
     });
+  });
+}
+
+/// A decorator is not a database-file host because it wraps a backend: over a
+/// backend that cannot host one, it must not say it can.
+void _databaseFileClaims() {
+  group('A stack over a backend with no database files', () {
+    final stacks = <String, StorageBackend Function()>{
+      'InMemory': InMemoryBackend.new,
+      'Chunked over InMemory': () =>
+          ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
+      'Encrypted over InMemory': () => EncryptedBackend(
+        inner: InMemoryBackend(),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('test-key'),
+      ),
+      'Encrypted over Chunked over InMemory': () => EncryptedBackend(
+        inner: ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('test-key'),
+      ),
+    };
+
+    for (final entry in stacks.entries) {
+      test('${entry.key} is not a DatabaseFileHost', () {
+        expect(entry.value(), isNot(isA<DatabaseFileHost>()));
+      });
+    }
   });
 }
 
