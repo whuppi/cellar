@@ -12,6 +12,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
     as native;
 import 'package:test/test.dart';
 
+import '../../harness/capability_wrapper.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/temp_dir.dart';
@@ -333,6 +334,37 @@ void main() {
         3,
       ]);
       await encrypted.dispose();
+      await inner.dispose();
+    });
+
+    test('a wrapper that does not pass the host on hides it, typed', () async {
+      final inner = FileSystemBackend('${tempDir.path}/main');
+      final hidden = CapabilityWrapper(inner);
+      final encryptedOverHidden = EncryptedBackend(
+        inner: hidden,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+
+      for (final stack in <StorageBackend>[hidden, encryptedOverHidden]) {
+        expect(stack.capabilities.databaseFiles, isNull);
+        final scope = StorageScope(stack);
+        expect(await scope.isDatabaseFile('db.sqlite'), isFalse);
+        await expectLater(
+          scope.databaseFile('db.sqlite'),
+          throwsA(isA<DatabaseFileUnsupportedError>()),
+        );
+      }
+      await inner.dispose();
+    });
+
+    test('a wrapper that passes the host on offers it', () async {
+      final inner = FileSystemBackend('${tempDir.path}/main');
+      final open = CapabilityWrapper(inner, passesOn: true);
+
+      expect(open.capabilities.databaseFiles, same(inner));
+      final file = await StorageScope(open).databaseFile('db.sqlite');
+      expect(file, isA<DatabaseFilePath>());
       await inner.dispose();
     });
 

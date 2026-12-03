@@ -1,13 +1,32 @@
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/core/backend_capabilities.dart';
+import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/core/write_options.dart';
 
-/// A [StorageBackend] decorator that forwards every call to [inner].
+/// A [StorageBackend] that forwards every call to [inner]: the base for a
+/// decorator of your own.
 ///
-/// The base class for test observers: subclass and override just the
-/// methods you need to count, fail, delay, or record. Keeps each test's
-/// instrumentation to a few lines instead of 13 boilerplate overrides.
+/// Subclass it and override only the methods you change, to count, fail,
+/// delay, record or transform; the rest of the 13-method contract is
+/// already forwarded.
+///
+/// ## Capabilities
+///
+/// [capabilities] is [BackendCapabilities.none], whatever [inner] offers: a
+/// decorator that does not understand a capability must not offer it, since
+/// it may change what the capability's caller relies on. Override
+/// [capabilities] to pass one through, building the value from
+/// `inner.capabilities` with the full constructor so that a capability added
+/// to cellar later stops your decorator from compiling until you decide.
+///
+/// ## Disposal
+///
+/// [dispose] disposes [inner].
 class ForwardingBackend implements StorageBackend {
+  /// Forward every call to [inner].
   ForwardingBackend(this.inner);
 
   /// The backend every call is forwarded to.

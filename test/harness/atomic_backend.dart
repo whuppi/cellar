@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
-import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
 
 import 'faulty_backend.dart';
 

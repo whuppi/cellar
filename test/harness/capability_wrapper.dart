@@ -1,0 +1,20 @@
+import 'package:cellar/cellar_lowlevel.dart';
+
+/// A decorator of a test's own, built on [ForwardingBackend]: it offers what
+/// its inner backend offers only when [passesOn] is true, and nothing
+/// otherwise, as a third party's wrapper that does not know the capabilities
+/// would.
+class CapabilityWrapper extends ForwardingBackend {
+  CapabilityWrapper(super.inner, {this.passesOn = false});
+
+  /// Whether the wrapper offers its inner backend's capabilities.
+  final bool passesOn;
+
+  @override
+  BackendCapabilities get capabilities => passesOn
+      ? BackendCapabilities(
+          databaseFiles: inner.capabilities.databaseFiles,
+          chunkStore: inner.capabilities.chunkStore,
+        )
+      : super.capabilities;
+}

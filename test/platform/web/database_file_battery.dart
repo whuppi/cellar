@@ -12,6 +12,7 @@ import 'package:cellar/cellar_lowlevel.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/capability_wrapper.dart';
 import '../../harness/fake_encryptor.dart';
 
 void runDatabaseFileBattery() {
@@ -290,6 +291,33 @@ void runDatabaseFileBattery() {
         expect(await host.isDatabaseFile('db/profile.db'), isTrue);
       },
     );
+
+    test('a wrapper that does not pass the host on hides it, typed', () async {
+      final hidden = CapabilityWrapper(backend);
+      final encryptedOverHidden = EncryptedBackend(
+        inner: hidden,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('database-file-key'),
+      );
+
+      for (final stack in <StorageBackend>[hidden, encryptedOverHidden]) {
+        expect(stack.capabilities.databaseFiles, isNull);
+        final scope = StorageScope(stack);
+        expect(await scope.isDatabaseFile('db/profile.db'), isFalse);
+        await expectLater(
+          scope.databaseFile('db/profile.db'),
+          throwsA(isA<DatabaseFileUnsupportedError>()),
+        );
+      }
+    });
+
+    test('a wrapper that passes the host on offers it', () async {
+      final open = CapabilityWrapper(backend, passesOn: true);
+
+      expect(open.capabilities.databaseFiles, same(backend));
+      final file = await StorageScope(open).databaseFile('db/profile.db');
+      expect(file, isA<DatabaseFileIndexedDb>());
+    });
 
     test('every stack over IndexedDB says what it can do', () async {
       final chunked = ChunkedBackend(backing: backend);

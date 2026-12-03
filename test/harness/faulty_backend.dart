@@ -2,8 +2,6 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
 
-import 'forwarding_backend.dart';
-
 /// A [ForwardingBackend] that fails on purpose and lets a test act at a
 /// chosen moment, to prove what a layer above leaves behind.
 class FaultyBackend extends ForwardingBackend {

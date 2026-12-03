@@ -20,6 +20,8 @@ import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
+import '../harness/atomic_backend.dart';
+import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../platform/web/database_file_battery.dart';
@@ -35,6 +37,13 @@ void main() {
     'ChunkedBackend over InMemory',
     create: () =>
         ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
+  );
+  runStorageBackendConformance(
+    'ChunkedBackend over a wrapper that hides a chunk store',
+    create: () => ChunkedBackend(
+      backing: CapabilityWrapper(AtomicBackend(InMemoryBackend())),
+      chunkSize: 64 * 1024,
+    ),
   );
   runStorageBackendConformance(
     'EncryptedBackend over InMemory',

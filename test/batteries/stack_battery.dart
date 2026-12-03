@@ -6,6 +6,7 @@ import 'package:cellar/cellar_lowlevel.dart';
 import 'package:cellar/src/core/reserved_metadata.dart';
 
 import '../harness/atomic_backend.dart';
+import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 
@@ -183,6 +184,42 @@ void _databaseFileClaims() {
       expect(chunked.capabilities.chunkStore, isNull);
       expect(encrypted.capabilities.chunkStore, isNull);
     });
+
+    test('is hidden by a ForwardingBackend that does not pass it on', () async {
+      final atomic = AtomicBackend(InMemoryBackend());
+      final hidden = CapabilityWrapper(atomic);
+      final chunked = ChunkedBackend(backing: hidden, chunkSize: 64);
+      final bytes = Uint8List.fromList(List.generate(200, (i) => i % 256));
+
+      expect(hidden.capabilities.chunkStore, isNull);
+      expect(hidden.capabilities.databaseFiles, isNull);
+
+      await chunked.write('k', bytes);
+      await chunked.write('k', bytes);
+
+      expect(await chunked.read('k'), bytes);
+      expect(atomic.applied, isEmpty, reason: 'ordered steps, not one step');
+      expect(atomic.writes, isNotEmpty);
+    });
+
+    test(
+      'reaches the chunk layer through a wrapper that passes it on',
+      () async {
+        final atomic = AtomicBackend(InMemoryBackend());
+        final chunked = ChunkedBackend(
+          backing: CapabilityWrapper(atomic, passesOn: true),
+          chunkSize: 64,
+        );
+        final bytes = Uint8List.fromList(List.generate(200, (i) => i % 256));
+
+        await chunked.write('k', bytes);
+        await chunked.write('k', bytes);
+
+        expect(await chunked.read('k'), bytes);
+        expect(atomic.applied, hasLength(2));
+        expect(atomic.writes, isEmpty);
+      },
+    );
   });
 }
 
