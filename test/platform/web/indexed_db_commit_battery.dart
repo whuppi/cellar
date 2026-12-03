@@ -996,13 +996,15 @@ void runIndexedDbCommitBattery() {
         expect(opened.where((t) => t.mode == 'readwrite'), hasLength(1));
       });
 
-      test('a write with no conflict makes the requests it made before a '
-          'conflict could be waived', () async {
+      test('a write with no conflict makes only the requests of the checks and '
+          'no lookup for a waiver', () async {
         final opened = _recordTransactions();
         final puts = _recordStoreCalls('put');
         final gets = _recordStoreCalls('get');
         final counts = _recordStoreCalls('count');
         final keyReads = _recordStoreCalls('getAllKeys');
+        final cursors = _recordStoreCalls('openKeyCursor');
+        final steps = _countCursorSteps();
 
         await backend.write('a/b/c/k', _bytes(4096));
 
@@ -1012,7 +1014,11 @@ void runIndexedDbCommitBattery() {
         );
         expect(puts, hasLength(2));
         expect(gets, hasLength(1));
-        expect(keyReads, hasLength(3));
+        // The look for leftovers of the key, and one key of the registry; the
+        // look for an object under the key is a key cursor.
+        expect(keyReads, hasLength(2));
+        expect(cursors, hasLength(1));
+        expect(steps(), 0);
         // Two stores for each of the three ancestors, and nothing more.
         expect(counts, hasLength(6));
       });

@@ -887,12 +887,16 @@ class _RawIndexedDbBackend
     // Every request goes through [ask], which counts it until its answer has
     // been handled, so the last answer places the writes.
     var pending = 0;
+    void answered() {
+      pending--;
+      if (pending == 0 && !tx.failed) whenFree();
+    }
+
     void ask(web.IDBRequest request, void Function(JSAny? value) then) {
       pending++;
       tx.read(request, (value) {
         then(value);
-        pending--;
-        if (pending == 0 && !tx.failed) whenFree();
+        answered();
       });
     }
 
@@ -924,14 +928,23 @@ class _RawIndexedDbBackend
     final prefix = noManifestUnder;
     if (prefix != null) {
       final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
-      ask(files.getAllKeys(range), (keys) {
-        for (final record in (keys! as JSArray<JSAny?>).toDart) {
-          final recordKey = (record! as JSString).toDart;
-          if (recordKey.endsWith(suffix)) {
-            conflict(objectOf(recordKey));
-            return;
-          }
+      // A key cursor holds one key at a time, and stops at the first manifest
+      // record: chunk records and leftovers of a write that died have none
+      // and are not objects. The request answers once per key, so it counts
+      // as pending until the walk ends.
+      pending++;
+      tx.read(files.openKeyCursor(range), (cursor) {
+        if (cursor == null) {
+          answered();
+          return;
         }
+        final recordKey = ((cursor as web.IDBCursor).key! as JSString).toDart;
+        if (recordKey.endsWith(suffix)) {
+          conflict(objectOf(recordKey));
+          answered();
+          return;
+        }
+        cursor.continue_();
       });
       ask(engines.getAllKeys(range, 1), (keys) {
         final first = (keys! as JSArray<JSAny?>).toDart.firstOrNull;
