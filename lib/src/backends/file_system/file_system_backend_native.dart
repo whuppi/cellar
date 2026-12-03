@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
@@ -13,7 +13,8 @@ import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/write_options.dart';
 
-/// Native filesystem [StorageBackend] backed by `dart:io`.
+/// Native filesystem [StorageBackend]; every file operation goes through
+/// the [FileSystemOs] port, whose default implementation uses `dart:io`.
 ///
 /// Keys are `/`-separated paths resolved relative to a base directory:
 /// `"device/model/abc/gguf"` → `"{baseDir}/device/model/abc/gguf"`.
@@ -76,8 +77,19 @@ class FileSystemBackend
   final FileSystemOs _os;
   bool _osBackupApplied = false;
 
-  File _file(String key) => File('$_baseDir/$key');
-  File _metaFile(String key) => File('$_baseDir/$key.meta.json');
+  String _file(String key) => '$_baseDir/$key';
+  String _metaFile(String key) => '$_baseDir/$key.meta.json';
+
+  /// The folder that holds [path]: everything before its last separator
+  /// (`\` counts on Windows paths).
+  String _parentOf(String path) {
+    final slash = path.lastIndexOf('/');
+    final backslash = path.lastIndexOf('\\');
+    final cut = slash > backslash ? slash : backslash;
+    if (cut < 0) return '.';
+    if (cut == 0) return path.substring(0, 1);
+    return path.substring(0, cut);
+  }
 
   /// Apply the backup exclusion if needed. Called lazily from the first
   /// write so the constructor stays sync. Idempotent.
@@ -93,7 +105,7 @@ class FileSystemBackend
     if (_osBackup) return;
 
     try {
-      await Directory(_baseDir).create(recursive: true);
+      await _os.createFolder(_baseDir);
       await _os.excludeFromBackup(_baseDir);
     } catch (_) {
       // Best-effort: never fail a write because the backup flag couldn't
@@ -124,14 +136,14 @@ class FileSystemBackend
     checkNotDisposed();
     await _ensureBackupAttribute();
     final file = _file(key);
-    await file.parent.create(recursive: true);
+    await _os.createFolder(_parentOf(file));
 
     // Atomic write: stream into a sibling temp, promote by rename only
     // after the source completes. A stream that errors (or a crash) must
     // never leave a readable partial object at the key — a torn cache
     // fill or interrupted upload would otherwise be served as complete.
-    final temp = File(_writeTempPath(file.path));
-    final sink = temp.openWrite();
+    final temp = _writeTempPath(file);
+    final sink = await _os.openWrite(temp);
     var bytesWritten = 0;
     try {
       await for (final chunk in byteStream) {
@@ -150,7 +162,7 @@ class FileSystemBackend
       await _os.deleteFile(temp);
       rethrow;
     }
-    await _os.renameOver(temp, file.path);
+    await _os.renameOver(temp, file);
     await _writeMeta(key, options.contentType, options.metadata);
   }
 
@@ -163,8 +175,8 @@ class FileSystemBackend
     checkNotDisposed();
     await _ensureBackupAttribute();
     final file = _file(key);
-    await file.parent.create(recursive: true);
-    await file.writeAsBytes(bytes, flush: true);
+    await _os.createFolder(_parentOf(file));
+    await _os.writeFile(file, bytes);
     await _writeMeta(key, options.contentType, options.metadata);
   }
 
@@ -174,20 +186,20 @@ class FileSystemBackend
   Stream<List<int>> readStream(String key) async* {
     checkNotDisposed();
     final file = _file(key);
-    if (!await file.exists()) throw FileNotFoundError(key);
-    yield* file.openRead();
+    if (!await _os.fileExists(file)) throw FileNotFoundError(key);
+    yield* _os.openRead(file);
   }
 
   @override
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
     try {
-      return await _file(key).readAsBytes();
+      return await _os.readFile(_file(key));
     } on FileSystemException {
       // Subtype varies by substrate (PathNotFoundException on the real
       // filesystem, base FileSystemException on dart:io-compatible
       // stand-ins) — decide not-found by existence, then rethrow.
-      if (!await _file(key).exists()) throw FileNotFoundError(key);
+      if (!await _os.fileExists(_file(key))) throw FileNotFoundError(key);
       rethrow;
     }
   }
@@ -199,19 +211,12 @@ class FileSystemBackend
     required int length,
   }) async {
     checkNotDisposed();
-    final RandomAccessFile raf;
     try {
-      raf = await _file(key).open(mode: FileMode.read);
+      return await _os.readFileRange(_file(key), start: start, length: length);
     } on FileSystemException {
       // Same substrate-varying subtype as in read() — decide by existence.
-      if (!await _file(key).exists()) throw FileNotFoundError(key);
+      if (!await _os.fileExists(_file(key))) throw FileNotFoundError(key);
       rethrow;
-    }
-    try {
-      await raf.setPosition(start);
-      return await raf.read(length);
-    } finally {
-      await raf.close();
     }
   }
 
@@ -220,9 +225,8 @@ class FileSystemBackend
   @override
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
-    final file = _file(key);
-    if (!await file.exists()) return null;
-    final stat = await file.stat();
+    final stat = await _os.statFile(_file(key));
+    if (stat == null) return null;
     final meta = await _readMeta(key);
     return ObjectInfo(
       key: key,
@@ -240,7 +244,7 @@ class FileSystemBackend
   @override
   Future<bool> exists(String key) {
     checkNotDisposed();
-    return _file(key).exists();
+    return _os.fileExists(_file(key));
   }
 
   // ── Delete ──
@@ -259,13 +263,12 @@ class FileSystemBackend
     // the base directory itself: the root carries OS attributes (the
     // backup exclusion) that a delete-and-recreate would silently lose.
     if (prefix.isEmpty) {
-      final root = Directory(_baseDir);
-      if (await root.exists()) {
-        await for (final entity in root.list(followLinks: false)) {
-          if (entity is File) {
-            await _os.deleteFile(entity);
-          } else if (entity is Directory) {
-            await _deleteSubtree(entity);
+      if (await _os.folderExists(_baseDir)) {
+        await for (final entry in _os.listFolder(_baseDir, recursive: false)) {
+          if (entry.isFile) {
+            await _os.deleteFile(entry.path);
+          } else {
+            await _deleteSubtree(entry.path);
           }
         }
       }
@@ -274,23 +277,22 @@ class FileSystemBackend
     // '/'-terminated prefixes map exactly to a directory subtree —
     // recursive delete fast path.
     if (prefix.endsWith('/')) {
-      await _deleteSubtree(Directory('$_baseDir/$prefix'));
+      await _deleteSubtree('$_baseDir/$prefix');
       return;
     }
     // Bare prefix — RAW semantics: the object at `prefix` itself, the
     // subtree under `prefix/`, and every sibling entry sharing the
     // partial segment (photos → photos_old/, photos2, photos2.meta.json).
-    final parent = Directory(
-      '$_baseDir/${prefix.substring(0, prefix.lastIndexOf('/') + 1)}',
-    );
-    if (!await parent.exists()) return;
+    final parent =
+        '$_baseDir/${prefix.substring(0, prefix.lastIndexOf('/') + 1)}';
+    if (!await _os.folderExists(parent)) return;
     final fullPrefix = _keyForm('$_baseDir/$prefix');
-    await for (final entity in parent.list(followLinks: false)) {
-      if (!_keyForm(entity.path).startsWith(fullPrefix)) continue;
-      if (entity is File) {
-        await _os.deleteFile(entity);
-      } else if (entity is Directory) {
-        await _deleteSubtree(entity);
+    await for (final entry in _os.listFolder(parent, recursive: false)) {
+      if (!_keyForm(entry.path).startsWith(fullPrefix)) continue;
+      if (entry.isFile) {
+        await _os.deleteFile(entry.path);
+      } else {
+        await _deleteSubtree(entry.path);
       }
     }
   }
@@ -298,19 +300,19 @@ class FileSystemBackend
   /// Recursive directory delete honoring Windows tombstones: try the fast
   /// whole-tree delete; when held files block it (Windows), fall back to
   /// per-file safe deletes and a best-effort rmdir.
-  Future<void> _deleteSubtree(Directory dir) async {
-    if (!await dir.exists()) return;
+  Future<void> _deleteSubtree(String dir) async {
+    if (!await _os.folderExists(dir)) return;
     try {
-      await dir.delete(recursive: true);
+      await _os.deleteFolder(dir, recursive: true);
       return;
     } on FileSystemException {
       // Fall through to per-file deletion with tombstone fallback.
     }
-    await for (final entity in dir.list(recursive: true, followLinks: false)) {
-      if (entity is File) await _os.deleteFile(entity);
+    await for (final entry in _os.listFolder(dir, recursive: true)) {
+      if (entry.isFile) await _os.deleteFile(entry.path);
     }
     try {
-      await dir.delete(recursive: true);
+      await _os.deleteFolder(dir, recursive: true);
     } on FileSystemException {
       // Some files may have been tombstoned and still hold the dir open.
       // Sweep will pick them up later.
@@ -337,11 +339,11 @@ class FileSystemBackend
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
     final dest = _file(destKey);
-    await dest.parent.create(recursive: true);
-    await _file(sourceKey).copy(dest.path);
+    await _os.createFolder(_parentOf(dest));
+    await _os.copyFile(_file(sourceKey), dest);
     final srcMeta = _metaFile(sourceKey);
-    if (await srcMeta.exists()) {
-      await srcMeta.copy(_metaFile(destKey).path);
+    if (await _os.fileExists(srcMeta)) {
+      await _os.copyFile(srcMeta, _metaFile(destKey));
     }
   }
 
@@ -369,24 +371,27 @@ class FileSystemBackend
       return;
     }
     final metaFile = _metaFile(key);
-    await metaFile.parent.create(recursive: true);
-    await metaFile.writeAsString(
-      jsonEncode({'contentType': contentType, 'metadata': metadata}),
-      flush: true,
+    await _os.createFolder(_parentOf(metaFile));
+    await _os.writeFile(
+      metaFile,
+      utf8.encode(
+        jsonEncode({'contentType': contentType, 'metadata': metadata}),
+      ),
     );
   }
 
   Future<Map<String, dynamic>?> _readMeta(String key) async {
     final metaFile = _metaFile(key);
-    if (!await metaFile.exists()) return null;
+    if (!await _os.fileExists(metaFile)) return null;
     try {
-      return jsonDecode(await metaFile.readAsString()) as Map<String, dynamic>;
+      return jsonDecode(utf8.decode(await _os.readFile(metaFile)))
+          as Map<String, dynamic>;
     } catch (_) {
       // Sidecar holds derived metadata; the body is the source of truth.
       // Delete the unparseable sidecar so the next write rebuilds it
       // cleanly, and treat this read as if no metadata existed.
       try {
-        await metaFile.delete();
+        await _os.deleteFile(metaFile);
       } on FileSystemException {
         // Sidecar cleanup is best-effort; the next write overwrites it.
       }
@@ -428,18 +433,14 @@ class FileSystemBackend
     // raw path prefix. One pass covers subtree keys ('photos/'), siblings
     // sharing a partial segment ('photos' matching photos_old/x, photos2),
     // and arbitrarily deep keys under either.
-    final parent = Directory(
-      '$_baseDir/${prefix.substring(0, prefix.lastIndexOf('/') + 1)}',
-    );
-    if (!await parent.exists()) return [];
+    final parent =
+        '$_baseDir/${prefix.substring(0, prefix.lastIndexOf('/') + 1)}';
+    if (!await _os.folderExists(parent)) return [];
     final fullPrefix = _keyForm('$_baseDir/$prefix');
     final keys = <String>[];
-    await for (final entity in parent.list(
-      recursive: true,
-      followLinks: false,
-    )) {
-      final path = _keyForm(entity.path);
-      if (entity is File && path.startsWith(fullPrefix) && _isUserFile(path)) {
+    await for (final entry in _os.listFolder(parent, recursive: true)) {
+      final path = _keyForm(entry.path);
+      if (entry.isFile && path.startsWith(fullPrefix) && _isUserFile(path)) {
         keys.add(path.substring(fullPrefix.length - prefix.length));
       }
     }
@@ -464,37 +465,37 @@ class FileSystemBackend
   }) async {
     checkNotDisposed();
     final file = _file(key);
-    if (!file.existsSync()) {
+    if (!await _os.fileExists(file)) {
       throw FileNotFoundError(key);
     }
 
     if (!exclusive) {
       // Shared access — return the original path. Zero copy.
       return MaterializedFile(
-        localPath: file.path,
+        localPath: file,
         key: key,
         release: () async {}, // no-op — original stays
       );
     }
 
     // Exclusive — copy to a temp file the caller owns.
-    final tempDir = await Directory.systemTemp.createTemp('cellar_');
-    final tempFile = File('${tempDir.path}/${file.path.split('/').last}');
-    await file.copy(tempFile.path);
+    final tempDir = await _os.createTempFolder('cellar_');
+    final tempFile = '$tempDir/${file.split('/').last}';
+    await _os.copyFile(file, tempFile);
 
     return MaterializedFile(
-      localPath: tempFile.path,
+      localPath: tempFile,
       key: key,
       release: () async {
         // Best-effort: an undeletable temp is orphaned in systemTemp,
         // which the OS reclaims.
         try {
-          await tempFile.delete();
+          await _os.deleteFile(tempFile);
         } on FileSystemException {
           return;
         }
         try {
-          await tempDir.delete();
+          await _os.deleteFolder(tempDir, recursive: false);
         } on FileSystemException {
           // Non-empty or held — the OS temp reaper owns it now.
         }
@@ -517,8 +518,8 @@ class FileSystemBackend
     checkNotDisposed();
     await _ensureBackupAttribute();
     final file = _file(key);
-    await file.parent.create(recursive: true);
-    return DatabaseFilePath(key: key, path: file.path);
+    await _os.createFolder(_parentOf(file));
+    return DatabaseFilePath(key: key, path: file);
   }
 
   @override
@@ -535,7 +536,7 @@ class FileSystemBackend
   ) async {
     checkNotDisposed();
     final source = _file(sourceKey);
-    if (!await source.exists()) throw FileNotFoundError(sourceKey);
+    if (!await _os.fileExists(source)) throw FileNotFoundError(sourceKey);
     final target = await dest.databaseFile(destKey);
     if (target is! DatabaseFilePath) {
       throw ArgumentError.value(
@@ -545,7 +546,7 @@ class FileSystemBackend
             'answers a filesystem path',
       );
     }
-    await source.copy(target.path);
+    await _os.copyFile(source, target.path);
   }
 
   // ── Lifecycle ──

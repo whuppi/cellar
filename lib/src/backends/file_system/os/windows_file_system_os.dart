@@ -22,12 +22,13 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   }
 
   @override
-  Future<void> deleteFile(File file) async {
+  Future<void> deleteFile(String path) async {
+    final file = File(path);
     if (!await file.exists()) return;
     // Rename to tombstone (allowed even with open handles), then try to
     // delete. If the delete fails (handle held), leave the tombstone
     // for the next sweep.
-    final tombstone = File(_tombstonePath(file.path));
+    final tombstone = File(_tombstonePath(path));
     try {
       await file.rename(tombstone.path);
     } on FileSystemException {
@@ -43,10 +44,10 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   }
 
   @override
-  Future<void> renameOver(File from, String toPath) async {
+  Future<void> renameOver(String fromPath, String toPath) async {
     // Windows refuses rename-over-existing; clear the destination first.
-    await deleteFile(File(toPath));
-    await from.rename(toPath);
+    await deleteFile(toPath);
+    await File(fromPath).rename(toPath);
   }
 
   @override

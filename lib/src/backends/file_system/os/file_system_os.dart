@@ -1,21 +1,62 @@
-/// Per-OS behavior seam for `FileSystemBackend`.
+/// The file-system port of `FileSystemBackend`.
 ///
-/// The backend body is OS-blind: every operation whose semantics differ
-/// between operating systems goes through this interface. [DefaultFileSystemOs]
-/// carries the common (POSIX) behavior; each OS class extends it and
-/// overrides ONLY its own quirk. [FileSystemOs.current] is the single
-/// runtime platform branch in the entire package.
+/// Every file operation the backend performs goes through this interface,
+/// and it speaks paths and the small value types below, never a `dart:io`
+/// type, so an implementation needs no real file. The backend body is
+/// OS-blind: [DefaultFileSystemOs] carries the common (POSIX) behavior;
+/// each OS class extends it and overrides ONLY its own quirk.
+/// [FileSystemOs.current] is the single runtime platform branch in the
+/// entire package.
+///
+/// Errors are the ones `dart:io` throws, chiefly [FileSystemException];
+/// an implementation that is not backed by `dart:io` throws the same type
+/// for the same condition.
 ///
 /// `dart:io` only — imported solely by the native implementation.
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 
-/// The operations whose semantics differ per operating system.
+/// Size and modification time of a file.
+final class FileFacts {
+  /// Facts of one file.
+  const FileFacts({required this.size, required this.modified});
+
+  /// Length in bytes.
+  final int size;
+
+  /// Time of the last modification.
+  final DateTime modified;
+}
+
+/// One entry of a folder listing.
+final class FolderEntry {
+  /// An entry at [path]; a folder when [isFile] is false.
+  const FolderEntry({required this.path, required this.isFile});
+
+  /// The entry's path, as the listing reached it.
+  final String path;
+
+  /// True for a file, false for a folder.
+  final bool isFile;
+}
+
+/// A file opened for writing; bytes are buffered until [close] completes.
+abstract interface class FileWriter {
+  /// Append [bytes].
+  void add(List<int> bytes);
+
+  /// Finish the write; completes when every byte has been handed to the
+  /// file system.
+  Future<void> close();
+}
+
+/// Every file operation of `FileSystemBackend`, by path.
 abstract interface class FileSystemOs {
   /// The implementation for the OS this process is running on.
   static FileSystemOs current() {
@@ -25,13 +66,13 @@ abstract interface class FileSystemOs {
     return DefaultFileSystemOs();
   }
 
-  /// Delete [file] with POSIX-equivalent semantics: succeeds even while
-  /// another handle holds the file open. No-op when absent.
-  Future<void> deleteFile(File file);
+  /// Delete the file at [path] with POSIX-equivalent semantics: succeeds
+  /// even while another handle holds the file open. No-op when absent.
+  Future<void> deleteFile(String path);
 
-  /// Rename [from] onto [toPath], replacing any existing file — the
+  /// Rename [fromPath] onto [toPath], replacing any existing file — the
   /// promote step of an atomic write.
-  Future<void> renameOver(File from, String toPath);
+  Future<void> renameOver(String fromPath, String toPath);
 
   /// Reap deferred-delete leftovers under [baseDir], if this OS produces
   /// any. Safe to call any time.
@@ -41,6 +82,57 @@ abstract interface class FileSystemOs {
   /// Time Machine, …). Returns true when an exclusion was applied;
   /// false when this OS has no such concept.
   Future<bool> excludeFromBackup(String directoryPath);
+
+  /// Create the folder at [path] and any missing parents; no-op when it
+  /// exists.
+  Future<void> createFolder(String path);
+
+  /// Whether a file (a link to one included) exists at [path].
+  Future<bool> fileExists(String path);
+
+  /// Whether a folder (a link to one included) exists at [path].
+  Future<bool> folderExists(String path);
+
+  /// Size and modification time of the file at [path]; null when nothing
+  /// is there or it is not a file.
+  Future<FileFacts?> statFile(String path);
+
+  /// The whole content of the file at [path].
+  Future<Uint8List> readFile(String path);
+
+  /// The content of the file at [path] as a stream.
+  Stream<List<int>> openRead(String path);
+
+  /// [length] bytes of the file at [path] from byte [start]; fewer when
+  /// the file ends first.
+  Future<Uint8List> readFileRange(
+    String path, {
+    required int start,
+    required int length,
+  });
+
+  /// Create or truncate the file at [path], write [bytes] and flush the
+  /// file to the disk before completing.
+  Future<void> writeFile(String path, Uint8List bytes);
+
+  /// Open the file at [path] for writing, created or truncated. Does not
+  /// flush on close.
+  Future<FileWriter> openWrite(String path);
+
+  /// Copy the file at [fromPath] to [toPath], overwriting. Does not
+  /// flush the copy.
+  Future<void> copyFile(String fromPath, String toPath);
+
+  /// List the folder at [path] without following links. Files and folders
+  /// are reported; links are not.
+  Stream<FolderEntry> listFolder(String path, {required bool recursive});
+
+  /// Delete the folder at [path]; with [recursive], its content too.
+  Future<void> deleteFolder(String path, {required bool recursive});
+
+  /// Create a new, uniquely named folder under the system temp folder
+  /// whose name starts with [prefix]; returns its path.
+  Future<String> createTempFolder(String prefix);
 }
 
 /// The common behavior — POSIX semantics, no backup concept. Linux and
@@ -48,14 +140,18 @@ abstract interface class FileSystemOs {
 /// what their OS does differently.
 class DefaultFileSystemOs implements FileSystemOs {
   @override
-  Future<void> deleteFile(File file) async {
+  Future<void> deleteFile(String path) async {
     // POSIX unlink succeeds with open handles; the file persists until
     // the last one closes.
+    final file = File(path);
     if (await file.exists()) await file.delete();
   }
 
   @override
-  Future<void> renameOver(File from, String toPath) => from.rename(toPath); // POSIX rename replaces atomically.
+  Future<void> renameOver(String fromPath, String toPath) async {
+    // POSIX rename replaces atomically.
+    await File(fromPath).rename(toPath);
+  }
 
   @override
   Future<void> sweepTombstones(String baseDir) async {
@@ -64,4 +160,94 @@ class DefaultFileSystemOs implements FileSystemOs {
 
   @override
   Future<bool> excludeFromBackup(String directoryPath) async => false;
+
+  @override
+  Future<void> createFolder(String path) async {
+    await Directory(path).create(recursive: true);
+  }
+
+  @override
+  Future<bool> fileExists(String path) => File(path).exists();
+
+  @override
+  Future<bool> folderExists(String path) => Directory(path).exists();
+
+  @override
+  Future<FileFacts?> statFile(String path) async {
+    final stat = await File(path).stat();
+    if (stat.type != FileSystemEntityType.file) return null;
+    return FileFacts(size: stat.size, modified: stat.modified);
+  }
+
+  @override
+  Future<Uint8List> readFile(String path) => File(path).readAsBytes();
+
+  @override
+  Stream<List<int>> openRead(String path) => File(path).openRead();
+
+  @override
+  Future<Uint8List> readFileRange(
+    String path, {
+    required int start,
+    required int length,
+  }) async {
+    final raf = await File(path).open(mode: FileMode.read);
+    try {
+      await raf.setPosition(start);
+      return await raf.read(length);
+    } finally {
+      await raf.close();
+    }
+  }
+
+  @override
+  Future<void> writeFile(String path, Uint8List bytes) async {
+    await File(path).writeAsBytes(bytes, flush: true);
+  }
+
+  @override
+  Future<FileWriter> openWrite(String path) async =>
+      _IoFileWriter(File(path).openWrite());
+
+  @override
+  Future<void> copyFile(String fromPath, String toPath) async {
+    await File(fromPath).copy(toPath);
+  }
+
+  @override
+  Stream<FolderEntry> listFolder(
+    String path, {
+    required bool recursive,
+  }) async* {
+    await for (final entity in Directory(
+      path,
+    ).list(recursive: recursive, followLinks: false)) {
+      if (entity is File) {
+        yield FolderEntry(path: entity.path, isFile: true);
+      } else if (entity is Directory) {
+        yield FolderEntry(path: entity.path, isFile: false);
+      }
+    }
+  }
+
+  @override
+  Future<void> deleteFolder(String path, {required bool recursive}) async {
+    await Directory(path).delete(recursive: recursive);
+  }
+
+  @override
+  Future<String> createTempFolder(String prefix) async =>
+      (await Directory.systemTemp.createTemp(prefix)).path;
+}
+
+class _IoFileWriter implements FileWriter {
+  _IoFileWriter(this._sink);
+
+  final IOSink _sink;
+
+  @override
+  void add(List<int> bytes) => _sink.add(bytes);
+
+  @override
+  Future<void> close() => _sink.close();
 }
