@@ -193,6 +193,26 @@ works but `flutter drive` uninstalls the app afterwards — use the
 build + `devicectl install` + manual-launch path above so the data
 survives the backup cycle.
 
+## S8 — Keep the satellite `cellar_flutter` in step
+
+`cellar_flutter` is the one satellite: it depends on the published
+`cellar` release (`cellar: ^1.0.0` in its `pubspec.yaml`) and re-exports
+`package:cellar/cellar.dart`. It is never a submodule or a path
+dependency; local co-development uses its `pubspec_overrides.yaml`.
+
+1. A change to the `Cellar` default constructor, `StorageRoots` or any
+   name `cellar_flutter` re-exports lands here first and is released
+   here first.
+2. After the release, `cellar_flutter` takes a bump PR (its own recipe
+   "Bump the core"): its caret floor, its lock and the version-tagged
+   core links in its docs move together, and its `core_link_pin` test
+   fails the PR when a link is missed.
+3. A new constructor parameter is forwarded by `openCellar` in the same
+   `cellar_flutter` change, with a test that constructs with it.
+4. A breaking change here (a major) needs a `cellar_flutter` major or a
+   documented floor raise in the same bump PR; read its changelog
+   before you merge it.
+
 ---
 
 ## Troubleshooting
