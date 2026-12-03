@@ -1,0 +1,240 @@
+import 'dart:typed_data';
+
+import 'package:cellar/cellar_lowlevel.dart';
+import 'package:test/test.dart';
+
+import '../harness/faulty_backend.dart';
+import '../harness/in_memory_backend.dart';
+
+/// What the chunked layer leaves in its backing when an operation fails, and
+/// which records it takes for an object's own.
+void runChunkedCommitBattery() {
+  group('ChunkedBackend commit', () {
+    const chunkSize = 64;
+    late InMemoryBackend memory;
+    late FaultyBackend backing;
+    late ChunkedBackend chunked;
+
+    void reset() {
+      memory = InMemoryBackend();
+      backing = FaultyBackend(memory);
+      chunked = ChunkedBackend(backing: backing, chunkSize: chunkSize);
+    }
+
+    setUp(reset);
+
+    Uint8List seq(int n, int salt) =>
+        Uint8List.fromList(List.generate(n, (i) => (i + salt) % 256));
+
+    // The older object is the longer one, so a failed or half-reclaimed
+    // overwrite leaves chunks past the end of what replaces it.
+    final older = seq(chunkSize * 6, 0);
+    final newer = seq(chunkSize * 3 + 8, 7);
+    final shorter = seq(10, 3);
+
+    Future<Set<String>> recordKeys() async => {
+      for (final info in await memory.list('')) info.key,
+    };
+
+    /// The backing records the manifest of [key] names, and its manifest.
+    Future<Set<String>> recordsNamedBy(String key) async {
+      final manifest = await chunked.manifestFor(key);
+      if (manifest == null) return {};
+      return {
+        '$key${ChunkedBackend.manifestSuffix}',
+        for (var i = 0; i < manifest.chunkCount; i++)
+          chunked.chunkKeyFor(key, manifest.generation, i),
+      };
+    }
+
+    group('a key never destroys another', () {
+      test('deleting a key that was never written', () async {
+        await chunked.write('a__gallery', seq(200, 1));
+        await chunked.write('a__g0__c0', seq(100, 2));
+
+        await chunked.delete('a');
+        await chunked.write('a', shorter);
+        await chunked.delete('a');
+
+        expect(await chunked.read('a__gallery'), seq(200, 1));
+        expect(await chunked.read('a__g0__c0'), seq(100, 2));
+        expect(await chunked.exists('a'), isFalse);
+        expect(backing.deletedPrefixes, isEmpty);
+      });
+
+      for (final streamed in [false, true]) {
+        test('writing a key over a stray chunk record, '
+            '${streamed ? 'streamed' : 'buffered'}', () async {
+          await chunked.write('a__gallery', seq(200, 1));
+          // What a write of `a` that died after its first chunk leaves.
+          await memory.write('a__g0__c0', seq(chunkSize, 4));
+
+          if (streamed) {
+            await chunked.writeStream('a', Stream.value(shorter));
+          } else {
+            await chunked.write('a', shorter);
+          }
+
+          expect(await chunked.read('a'), shorter);
+          expect(await chunked.read('a__gallery'), seq(200, 1));
+          expect(backing.deletedPrefixes, isEmpty);
+          expect(await recordKeys(), {
+            ...await recordsNamedBy('a'),
+            ...await recordsNamedBy('a__gallery'),
+          });
+        });
+      }
+
+      test('overwriting, copying and deleting a key', () async {
+        await chunked.write('a__gallery', seq(200, 1));
+        await chunked.write('a', older);
+        await chunked.write('a', shorter);
+        await chunked.copy('a__gallery', 'a');
+        await chunked.delete('a');
+
+        expect(await chunked.read('a__gallery'), seq(200, 1));
+        expect(backing.deletedPrefixes, isEmpty);
+      });
+    });
+
+    group('a failed write leaves the old object and no leftovers', () {
+      Future<void> everyFailurePoint(
+        String label,
+        Future<void> Function() operation, {
+        required Uint8List replacement,
+        Future<void> Function()? beforeFailing,
+        Future<Set<String>> Function()? otherRecords,
+      }) async {
+        var reachedEnd = false;
+        for (var n = 1; n <= 30 && !reachedEnd; n++) {
+          reset();
+          await chunked.write('k', older);
+          await beforeFailing?.call();
+          backing.failWriteAt(n);
+
+          Object? error;
+          try {
+            await operation();
+          } on WriteError catch (e) {
+            error = e;
+          }
+          backing.heal();
+          reachedEnd = error == null;
+
+          final reason = '$label, write $n failing';
+          expect(
+            await chunked.read('k'),
+            anyOf(equals(older), equals(replacement)),
+            reason: reason,
+          );
+
+          await chunked.write('k', shorter);
+          expect(await chunked.read('k'), shorter, reason: reason);
+          expect(await recordKeys(), {
+            ...await recordsNamedBy('k'),
+            ...?await otherRecords?.call(),
+          }, reason: '$reason, then a shorter write');
+        }
+        expect(reachedEnd, isTrue, reason: '$label never completed');
+      }
+
+      test('write', () async {
+        await everyFailurePoint(
+          'write',
+          () => chunked.write('k', newer),
+          replacement: newer,
+        );
+      });
+
+      test('writeStream', () async {
+        await everyFailurePoint(
+          'writeStream',
+          () => chunked.writeStream(
+            'k',
+            Stream.fromIterable([newer.sublist(0, 90), newer.sublist(90)]),
+          ),
+          replacement: newer,
+        );
+      });
+
+      test('copy', () async {
+        await everyFailurePoint(
+          'copy',
+          () => chunked.copy('src', 'k'),
+          replacement: newer,
+          beforeFailing: () => chunked.write('src', newer),
+          otherRecords: () => recordsNamedBy('src'),
+        );
+      });
+
+      test('a source stream that fails midway', () async {
+        await chunked.write('k', older);
+        Stream<List<int>> failing() async* {
+          yield newer;
+          throw StateError('the source broke');
+        }
+
+        await expectLater(
+          chunked.writeStream('k', failing()),
+          throwsA(isA<StateError>()),
+        );
+
+        expect(await chunked.read('k'), older);
+        await chunked.write('k', shorter);
+        expect(await recordKeys(), await recordsNamedBy('k'));
+      });
+    });
+
+    group(
+      'a failed delete never leaves a key that lists but cannot be read',
+      () {
+        test('delete', () async {
+          var reachedEnd = false;
+          for (var n = 1; n <= 30 && !reachedEnd; n++) {
+            reset();
+            await chunked.write('k', older);
+            backing.failDeleteAt(n);
+
+            Object? error;
+            try {
+              await chunked.delete('k');
+            } on WriteError catch (e) {
+              error = e;
+            }
+            backing.heal();
+            reachedEnd = error == null;
+
+            final reason = 'delete $n failing';
+            final listed = (await chunked.list('')).any((i) => i.key == 'k');
+            expect(await chunked.exists('k'), listed, reason: reason);
+            if (listed) {
+              expect(await chunked.read('k'), older, reason: reason);
+            } else {
+              expect(await chunked.head('k'), isNull, reason: reason);
+            }
+
+            await chunked.delete('k');
+            expect(
+              await recordKeys(),
+              isEmpty,
+              reason: '$reason, then a retry',
+            );
+          }
+          expect(reachedEnd, isTrue, reason: 'delete never completed');
+        });
+      },
+    );
+
+    group('a metadata change', () {
+      test('between its read and its write keeps a write that committed in '
+          'between no worse than a layer without an atomic step', () async {
+        await chunked.write('k', older);
+        backing.afterManifestHead = () => chunked.write('k', newer);
+
+        await chunked.updateMetadata('k', metadata: {'m': '1'});
+
+        expect((await chunked.head('k'))!.metadata, {'m': '1'});
+      });
+    });
+  });
+}

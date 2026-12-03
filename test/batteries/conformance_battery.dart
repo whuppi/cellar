@@ -246,6 +246,22 @@ void runStorageBackendConformance(
         );
       });
 
+      test('does not move lastModified: age is the age of the bytes', () async {
+        await backend.write('u', bytes('body'));
+        final before = (await backend.head('u'))!.lastModified;
+        // The clocks differ by backend (milliseconds, file-system ticks), so
+        // the wait is real time, long enough to move every one of them.
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        await backend.updateMetadata('u', metadata: {'a': '1'});
+
+        expect((await backend.head('u'))!.lastModified, before);
+        final listed = (await backend.list(
+          '',
+        )).singleWhere((i) => i.key == 'u');
+        expect(listed.lastModified, before);
+      });
+
       test(
         'a missing key throws FileNotFoundError and creates nothing',
         () async {
