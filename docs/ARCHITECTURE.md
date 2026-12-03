@@ -16,85 +16,135 @@ path_provider and re-exports this API). It is not a database (no
 queries beyond prefix listing), not a file picker, not a sharing tool —
 for "give a file to the user," use device_io.
 
+The sections run from the contract to the file tree, then through the
+mechanisms, then to the CI and the tests. Each section says a thing once
+and names the file, type or test that holds it. A number that can change
+is not copied here: the name of what holds it is. A fact that lives in
+two files (a string a test pins) names both files and the test that
+compares them.
+
 ---
 
 ## The contract
 
-The load-bearing promises:
+Ten guarantees. Every decision in this document serves one of them.
+Each names the test, or says that none exists.
 
-1. **One interface, every backend.** `StorageBackend` is 13 methods
-   (write/writeStream · read/readStream/readRange · head/exists ·
-   delete/deletePrefix · list · copy · updateMetadata · materialize,
-   plus `dispose`). Every method is implementable by every backend —
-   filesystem, IndexedDB, both decorators, and anything you implement.
-   A capability that
-   can't honor that lives on the concrete class, never the interface.
-   Database files (below) are the shipped example: `DatabaseFileHost` sits
-   BESIDE the contract, the 13 methods are unchanged, and a backend that
-   cannot host a file an engine opens simply is not a host.
+1. **One interface, every backend.** `StorageBackend`
+   (`lib/src/core/storage_backend.dart`) is the whole surface a store
+   implements: buffered, stream and range reads and writes, metadata,
+   listing, copy, delete, `materialize` and `dispose`. Every method is
+   implementable by every backend — filesystem, IndexedDB, both
+   decorators, and anything you implement. A capability that can't honor
+   that lives on the concrete class, never the interface. Database files
+   (below) are the shipped example: `DatabaseFileHost` sits BESIDE the
+   contract, the interface is unchanged, and a backend that cannot host a
+   file an engine opens simply is not a host. Held by
+   `runStorageBackendConformance` in `test/batteries/conformance_battery.dart`.
 2. **Keys are a grammar, not paths.** `/`-separated segments matching
    `[a-zA-Z0-9][a-zA-Z0-9._-]*`; no traversal, no leading/trailing or
    doubled `/`, no Windows-unsafe characters. `validateKey` /
    `validatePrefix` (exported) are the single source of the rules.
    Backends never inspect the key string to make decisions — routing is
-   by bucket, encryption is per-write via `WriteOptions`.
-3. **Prefixes are RAW string prefixes, S3-style.** `list('photos')`
+   by bucket, encryption is per-write via `WriteOptions`. Held by
+   `test/batteries/core_battery.dart`.
+3. **Prefixes are raw string prefixes, S3-style.** `list('photos')`
    matches `photos/a` AND `photos_old/b`; end with `/` to scope to a
-   pseudo-directory. Same rule on every backend, pinned by conformance.
+   pseudo-directory. Same rule on every backend. Held by the "raw
+   string-prefix contract" group of `conformance_battery.dart`.
 4. **Stream-first, constant memory.** `writeStream`/`readStream` are
    the primary paths; buffered `write`/`read` are small-file sugar.
    `readRange` touches only the overlapping chunks (encrypted and
    chunked included). Nothing reads a whole object to do part of a job.
+   Held by the `readRange` group of `conformance_battery.dart`.
 5. **Typed errors end to end.** The sealed `StorageError` family
-   (`FileNotFoundError`, `EncryptionKeyMissingError`,
-   `CorruptedFileError`, `CorruptedMetadataError`,
-   `ChunkVerificationError`, `InvalidHeaderError`, `InvalidKeyError`,
-   `WriteError`) is the only failure vocabulary. Not-found is decided
-   by existence, not by exception subtype, so dart:io-compatible
-   substrates behave identically. Nothing is silently swallowed.
+   (`lib/src/core/errors.dart`) is the only failure vocabulary.
+   Not-found is decided by existence, not by exception subtype, so
+   dart:io-compatible backends behave identically. Nothing is silently
+   swallowed. Held by `core_battery.dart` and the "missing key" group of
+   `conformance_battery.dart`.
 6. **Writes are atomic.** Filesystem writes go temp + rename; IndexedDB
    chunked writes are generation-tagged so a torn write never mixes
-   generations; a failed stream leaves the previous object fully intact
-   (conformance-pinned). Metadata lives in sidecars so `head` and
-   `list` never parse bodies.
+   generations; a failed stream leaves the previous object fully intact.
+   Metadata lives in sidecars so `head` and `list` never parse bodies.
+   Every string cellar persists (directory, database and store names,
+   metadata keys, sidecar filenames) is frozen, so a rename cannot orphan
+   stored data. Held by the "failed writeStream" group of
+   `conformance_battery.dart`,
+   `test/platform/native/file_system_partial_state_test.dart` and
+   `test/platform/native/frozen_strings_test.dart`.
 7. **Creator disposes.** A backend disposes only what it constructed.
    Decorators never dispose the backend they wrap; `Cellar.close()`
    disposes the backends it built and leaves `withBackends`-provided
    ones to the caller. After `dispose`, every operation throws
-   `StateError` (enforced by `DisposeGuard`).
+   `StateError` (`DisposeGuard`, `lib/src/core/dispose_guard.dart`). Held
+   by the "dispose" group of `conformance_battery.dart` and
+   `cellar_battery.dart`.
 8. **No cryptography shipped.** Encryption is a seam: the app
    implements `FileEncryptor` + `EncryptionKeyResolver`, and the
    `EncryptedBackend` decorator applies them with streaming chunks and
    per-chunk MACs. Encrypted files are self-describing (magic header);
-   identifying a file never consults external state.
+   identifying a file never consults external state. Held by
+   `test/batteries/encrypted_battery.dart`, which runs against a fake
+   encryptor from `test/harness/`.
 9. **No internal locking.** Concurrent writes to the same key may
    corrupt that object; the caller serializes same-key writes. Reads
-   are safe with reads. Documented contract, not an accident.
+   are safe with reads. Documented contract, not an accident; no test
+   holds it, since the absence of a lock is not a behavior to pin.
 10. **No `kIsWeb` in consumer code.** Every method works on every
     backend; where a platform genuinely can't deliver a behavior (e.g.
     `osManaged` on web), the parameter is accepted and the no-op is
     documented. The one exception is `Cellar.atPath` — native-only by
     definition (the dev brought a filesystem path), throwing
-    `UnsupportedError` at `open()` on web so misuse fails loud.
+    `UnsupportedError` at `open()` on web so misuse fails loud. Held by
+    `test/platform/native/cellar_at_path_test.dart` for the native side;
+    no test holds the web throw.
+
+---
+
+## Glossary
+
+One name per concept. A name in this table means the same thing in the
+code, the tests and every document; a word that names one thing here is
+never used for another.
+
+| Name | Meaning |
+|---|---|
+| backend | A class implementing `StorageBackend` over one storage system: `FileSystemBackend`, `IndexedDbBackend`, a decorator, or one an app writes (`lib/src/core/storage_backend.dart`). |
+| decorator | A backend that wraps another backend and adds one behavior: `ChunkedBackend`, `EncryptedBackend` (`lib/src/decorators/`). |
+| facade | `Cellar`: the type apps use. It holds one backend per bucket and adds buckets, key prefixes, lifecycle and change events (`lib/src/cellar/cellar.dart`). |
+| bucket | A name with optional rules attached (`BucketConfig`, `lib/src/cellar/bucket_config.dart`). Backends do not know buckets; the facade routes by them. |
+| keyPrefix | One namespace applied to the whole cellar, stamped on the way in and stripped on the way out. |
+| scope | `StorageScope` (`lib/src/cellar/storage_scope.dart`): the view of one backend that applies the key prefix and speaks scope-relative keys. |
+| object | Bytes stored under a key, with metadata; described by `ObjectInfo` (`lib/src/core/object_info.dart`). |
+| database file | The second kind of key: a file an engine opens in place. Sealed type `DatabaseFile` (`lib/src/core/database_file.dart`); capability `DatabaseFileHost`. |
+| world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
+| seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
+| roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied support and cache directories of a native cellar. |
+| lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle.dart`): the eviction rules of one bucket. |
+| materialize | Turning a key into a handle a platform tool can use: a file path on native, a Blob URL on web (`MaterializedFile`, `lib/src/core/materialized_file.dart`). |
+| battery | A platform-blind test suite in `test/batteries/` that no runner file names as its own entry point. |
+| runner | A `*_test.dart` entry under `test/runners/` that executes batteries in one world. |
+| conformance | The exam every backend passes: `runStorageBackendConformance` in `test/batteries/conformance_battery.dart`. |
 
 ---
 
 ## The file tree
 
-Alpha-sorted as the IDE shows it; the order is the reading order.
-Three entrypoints, no kitchen-sink barrel:
+Alpha-sorted as the IDE shows it (folders first); the order is the
+reading order. Two entrypoints in `lib/`, no kitchen-sink barrel:
 
 ```
 lib/
   cellar.dart                ← the Cellar facade (most apps import this)
   cellar_lowlevel.dart       ← backend assembly kit (compose your own stack)
   src/
-    backends/                ← real substrates, nothing else
+    backends/                ← the real backends, nothing else
       file_system/
         file_system_backend.dart          ← conditional switch — import this
         file_system_backend_native.dart   ← the dart:io impl, OS-BLIND
         file_system_backend_stub.dart     ← web stub (mirrors the surface)
-        os/                               ← the FileSystemOs seam (see The platform seam)
+        os/                               ← the FileSystemOs seam (see **The platform seam**)
           file_system_os.dart             ← interface + POSIX default + current()
           ios_file_system_os.dart         ← backup exclusion via CFURL FFI
           macos_file_system_os.dart       ← backup exclusion via tmutil
@@ -104,12 +154,12 @@ lib/
     cellar/                   ← the product: facade + config + machinery
       default_backend/        ← what the plain Cellar() builds:
                                 FileSystemBackend on native, IndexedDB on web
+      bucket_config.dart      ← per-bucket config form + name validation
       cellar.dart             ← the facade (three constructors, one lifecycle)
       cellar_change.dart      ← the events on `Cellar.changes`
       cellar_encryption.dart  ← encryption config form
       lifecycle.dart          ← eviction rules + factory shortcuts
       lifecycle_runner.dart   ← the timer + eviction pass
-      bucket_config.dart      ← per-bucket config form + name validation
       storage_roots.dart      ← the caller-supplied support and cache roots
       storage_scope.dart      ← tenant prefixing; results are scope-relative
     core/                     ← the contract every backend implements
@@ -119,10 +169,32 @@ lib/
     decorators/               ← wrap any backend
       chunked/                ← chunk-and-manifest (fixed-size records)
       encrypted/              ← transparent encryption + the two BYO interfaces
+test/                         ← batteries, runners, platform suites (see Test architecture)
+example/
+  main.dart                   ← the runnable tour; its output is pinned by test-example
+  README.md
+tool/                         ← scripts; the stamped ones are listed in
+                                stamped-files.txt
+  analyze_core.sh             ← suppression-comment ban + dart analyze (stamped)
+  lint_shell.sh               ← shellcheck + bash 3.2 scan (stamped)
+  platforms_gate.sh           ← pana platform attribution (stamped)
+  verify_web_gate.sh          ← the web gate for a Flutter example (stamped)
+  verify_web_gate_dart.sh     ← the web gate for a pure Dart showcase (stamped)
+  upgrade_pana.sh             ← compares the pana pin with pub.dev (stamped)
+  check_changelog_shape.sh    ← the changelog shape wall (stamped)
+  check_migration.sh          ← the migration guide wall (this repo's own)
+  commit-types.txt            ← the commit types the commit-msg hook accepts
+  versions.env                ← PANA_VERSION, the one pin local to this repo
+  stamped-files.txt           ← the list of stamped scripts
+  ci/
+    upgrade.sh                ← CI-only, never run by make: bumps versions.env
+docs/                         ← this file, UPDATING, CAPABILITY_ROADMAP, MIGRATION
+assets/                       ← the README banner images
 ```
 
-Tree story: **backends** (substrates) → **cellar** (the assembled
-product) → **core** (the contract) → **decorators** (the wrappers).
+Tree story: **backends** (the storage systems) → **cellar** (the
+assembled product) → **core** (the contract) → **decorators** (the
+wrappers).
 
 Composition rules (inconsistencies are bugs):
 
@@ -148,12 +220,19 @@ must live in one library); a fixed `Shelf` enum instead of named
 buckets (carried two dimensions in one enum and froze the taxonomy —
 apps name their own buckets and migrate freely via `moveBucket`).
 
+What the package does not build, and what would reopen it: a
+first-party remote backend is not built, because `StorageBackend` and the
+conformance battery let an app bring its own; it returns only if a real
+consumer's read and write patterns drive it. Per-key TTL, key queries and
+cross-cellar sync are refused with no reopening condition; the reasons
+are the WONT_DO rows of [`CAPABILITY_ROADMAP.md`](CAPABILITY_ROADMAP.md).
+
 ---
 
 ## The platform seam
 
 The word "platform" does not appear inside `lib/src/`. There are
-exactly two runtime worlds: **native** (`dart.library.io`) and **web**
+two runtime worlds: **native** (`dart.library.io`) and **web**
 (`dart.library.js_interop`). Three rules wire them:
 
 | Rule | Detail |
@@ -194,9 +273,10 @@ makes `ObjectInfo.lastModified` non-null on web; a record without it is
 corruption, not a compat case). Schema changes bump `_dbVersion` with a
 migration in `onupgradeneeded`; a new null-defaulting field needs none.
 
-`_dbVersion` is 2. A bucket database holds two object stores: `files`
-(the object records above) and `engines` (the database-file registry, one
-record per key: `databaseName` and `openedAt`).
+A bucket database holds two object stores, `_storeName` (the object
+records above) and `_enginesStore` (the database-file registry, one
+record per key: `databaseName` and `openedAt`); `_dbVersion` names the
+schema version, all in `lib/src/backends/indexed_db/indexed_db_backend_web.dart`.
 
 Three rules govern how that schema moves and how tabs share it:
 
@@ -235,7 +315,7 @@ them where they sit and pages through them, and nobody streams them. A
 it, copies it and deletes it, and hands the engine what the engine needs
 to open it. Cellar never reads or writes its bytes.
 
-`DatabaseFile` is sealed and has one form per substrate. `DatabaseFilePath`
+`DatabaseFile` is sealed and has one form per backend kind. `DatabaseFilePath`
 carries an absolute path inside the backend's directory for the key.
 `DatabaseFileIndexedDb` carries the name of an IndexedDB database cellar
 owns for the key, which an engine with an IndexedDB-backed virtual
@@ -244,10 +324,10 @@ opens the engine; everything above that holds a `DatabaseFile` and names
 no platform.
 
 `DatabaseFileHost` is the capability: `databaseFile` (resolve a key, doing
-whatever the substrate needs so an engine can open it), `isDatabaseFile`,
+whatever the backend needs so an engine can open it), `isDatabaseFile`,
 and `copyDatabaseFile`. It is deliberately NOT part of `StorageBackend` —
 a remote object store cannot host a file an engine holds open, and the
-13-method contract is what every backend can honor. `FileSystemBackend`
+`StorageBackend` contract is what every backend can honor. `FileSystemBackend`
 and `IndexedDbBackend` implement it; `ChunkedBackend` and
 `EncryptedBackend` implement it by forwarding to what they wrap and
 throw `DatabaseFileUnsupportedError` when that is not a host.
@@ -264,9 +344,9 @@ as a database file when the source backend is a host and the key is one;
 which is how a whole subtree of objects and database files moves in one
 call.
 
-### The per-substrate truths
+### The per-backend truths
 
-The one place the two substrates genuinely differ. A filesystem cannot
+The one place the two backends genuinely differ. A filesystem cannot
 tell a file's kind apart, because every key IS a file; IndexedDB keeps
 database files in a registry beside the object records, because an
 IndexedDB database is not a record.
@@ -340,7 +420,7 @@ practical size cap) and that chunking is invisible above it. Wanting
 `ChunkedBackend` over any other backend means composing it yourself and
 passing the stack to `Cellar.withBackends`.
 
-The structural model — exactly two organizational concepts:
+The structural model — two organizational concepts:
 
 - **Buckets** divide data by category. A bucket is a NAME with
   optional rules attached (`BucketConfig`: lifecycle, encryption
@@ -395,6 +475,56 @@ job), queries beyond prefix listing, cross-cellar sync.
 
 ---
 
+## CI/CD architecture
+
+Every CI job runs one `make` target, so the same command runs locally
+and in a workflow. The shared mechanics live in `whuppi/ci`; this section
+holds only what is cellar's own. The shared doc is
+`docs/ARCHITECTURE.md` in the [whuppi/ci](https://github.com/whuppi/ci)
+repository, and the version a workflow uses is the tag in its `uses:` line.
+
+### Vocabulary
+
+| Word | Means here |
+|---|---|
+| `check` | The full gate before a pull request: the `check` target in the `Makefile` lists its parts. |
+| `analyze`, `analyze-floor`, `lint-shell`, `platforms` | The static gates: resolve, format and analyze; analyze `lib/` against the oldest allowed dependencies; shell lint; pana platform attribution. |
+| `test-guards` | The mechanical rules over the test suite and the changelogs (see **Test architecture**). |
+| `test`, `test-unit`, `test-web` | Run the batteries: on the VM, in real Chrome, or both. |
+| `test-example` | Run the example battery, which pins the output of `example/main.dart`. |
+| `verify-example` | Compile `example/main.dart` to a release executable and run it. |
+| `hooks`, `format`, `clean` | Local helpers; no workflow calls them. |
+| runner | In a workflow, the GitHub machine a job runs on. In the tests, a file under `test/runners/`. |
+| platform | In a gate or a workflow, an operating system or a pub.dev platform tag. In `lib/src/`, the word is not used: the code says world. |
+
+### Workflows
+
+| Workflow | Trigger | Kind |
+|---|---|---|
+| `ci.yml` | Pull request to `dev` or `prod`; manual dispatch with a runner choice | Local: one job per gate target through the `make-target` action, and a `CI Gate` job that evaluates them |
+| `full-test.yml` | The `ready-to-test` label on a pull request; manual dispatch with a portability toggle and a filter | Local: a matrix of `test-unit`, `test-web`, `test-example` and `verify-example` across Linux, macOS and Windows |
+| `debug-ssh.yml` | Manual dispatch | Local: opens an SSH session to a runner through a `whuppi/ci` action |
+| `upgrade-check.yml` | Daily at 08:00 UTC; manual dispatch | The `shared` job is a thin caller of the `whuppi/ci` reusable workflow; the `pins` job is local (see `docs/UPDATING.md`, **Flutter version pinning**) |
+| `release.yml` | A push to `dev` or `prod` that touches `CHANGELOG.pre.md` or `CHANGELOG.md`; manual dispatch | Thin caller of the `whuppi/ci` release workflow |
+| `pr-checks.yml` | Pull request to `dev` or `prod` opened, edited, pushed or reopened | Thin caller |
+| `triage.yml` | An issue opened; a pull request opened or pushed (`pull_request_target`) | Thin caller |
+| `retry.yml` | A `CI` or `Full Test` run completes (`workflow_run`) | Thin caller |
+| `auto-close.yml` | Daily at 09:00 UTC; an issue labeled or commented | Thin caller |
+| `labels.yml` | A push to `dev` that touches `.github/labels.json`; manual dispatch | Thin caller |
+
+A thin caller holds triggers, permissions and inputs; the jobs are in
+`whuppi/ci`. The privileged triggers (`pull_request_target`,
+`workflow_run`) are allowed by `.github/zizmor.yml` only while the shared
+workflow keeps its guards.
+
+The shared doc covers the rest, under these headings: "make-target — the
+orchestration contract" (how a job provisions a runner and runs a make
+target), "The repo guard" (why privileged workflows check the owner),
+"What stays consumer-side" (what a package owns) and "The release surface"
+(the changelog-driven release engine).
+
+---
+
 ## Test architecture
 
 Feature tests are written once as platform-blind **batteries**
@@ -402,6 +532,27 @@ Feature tests are written once as platform-blind **batteries**
 by thin **runners** on every world — the batteries×runners shape exists
 precisely for cellar's situation: ONE interface contract running under
 many configurations.
+
+The invariants every test keeps:
+
+1. **One assertion, every world.** The same assertion runs on the VM and
+   in Chrome; a result that differs by platform is a red build, not an
+   unknown.
+2. **What may differ is quarantined.** It lives in `test/platform/`,
+   where it can be listed by filename.
+3. **One charter per battery.** A battery owns one subject (the
+   conformance contract, the core vocabulary, the scope, one decorator,
+   the facade, the change stream, the decorator stacks) and a claim lives
+   in one battery.
+4. **A new backend starts with one call.** Its first test is one
+   `runStorageBackendConformance` invocation in each runner.
+5. **A persisted string is pinned.** A rename that reaches a stored name
+   fails `test/platform/native/frozen_strings_test.dart`, which compares
+   the public constants, the keys and filenames a real write produces,
+   and the source text of the browser-only literals.
+6. **A test must be able to fail.** Every assertion answers: if the
+   feature silently did nothing, does this go red? If not, it is not a
+   test.
 
 ```
 test/
@@ -426,19 +577,30 @@ test/
     example_runner_test.dart  the example battery, on the VM
 ```
 
-The same assertion runs on the VM and in Chrome; a result that differs
-by platform is a red build, not an unknown. What's ALLOWED to differ is
-quarantined in `platform/` where it can be listed by filename. A new
-backend's first test is one `runStorageBackendConformance` invocation
-in each runner. `make test-guards` mechanically enforces the shape: the
-changelog shape check; browser imports only in the web runner +
-`platform/web/`; no `dart:ffi` in tests (drive the OS seam, not
-syscalls); `dart:io` only under `platform/native/` or in a file marked
-`vm-only:`; no `*_test.dart` outside `runners/` and `platform/`; every
-battery imported by both runners (a `platform/web/` battery by the web
-runner alone, an `example/` battery by the example runner alone); no
-64-bit ByteData accessors anywhere (dart2js has none); no empty dirs;
-no duplicate test filenames.
+`make test-guards` enforces the shape mechanically, one guard per
+bullet (the `test-guards` target in the `Makefile` holds each one):
+
+- `tool/check_changelog_shape.sh`: the shape of every changelog entry.
+- `tool/check_migration.sh`: the newest entry with a **Breaking:** bullet
+  has its section in `docs/MIGRATION.md`, from version 2.0.0 on.
+- Browser imports (`package:web/`, `dart:js_interop`) appear only in
+  the web runner and `test/platform/web/`.
+- No `dart:ffi` in `test/`: tests drive the OS seam, not syscalls.
+- No empty directory in `lib/` or `test/`.
+- No 64-bit ByteData accessor in `lib/` or `test/` (dart2js has none).
+- No two test files share a name.
+- `dart:io` appears only under `test/platform/native/`, in the runners,
+  or in a file marked `vm-only:`.
+- No `*_test.dart` outside `test/runners/` and `test/platform/`.
+- Every battery is imported by both runners; a `test/platform/web/`
+  battery by the web runner alone, a `test/example/` battery by the
+  example runner alone.
+
+The failures an editor meets: a new battery missing from a runner →
+`test-guards` fails. A `dart:io` import outside `test/platform/native/`
+without `vm-only:` → fails. A 64-bit ByteData accessor → fails. A
+`*_test.dart` file outside the runner and platform folders → fails. A
+breaking changelog entry without its migration section → fails.
 
 This repo's `example/main.dart` is a runnable pure-Dart tour of every
 capability — and the integration surface: `make test-example` pins each
@@ -455,13 +617,4 @@ IndexedDB) run in its full-test CI matrix.
 
 ## The one-line summary
 
-> **One 13-method contract, three substrates, two decorators, one
-> facade — plus one capability beside the contract: a database file is a
-> key an engine opens in place, a path on native and a whole IndexedDB
-> database on web. Keys are a grammar; prefixes are raw; streams never
-> buffer; errors are typed values; writes are atomic; the creator
-> disposes. Buckets are names with rules; keyPrefix is one namespace per
-> cellar, invisible in results. Two worlds (native/web) behind
-> plain-named switch files with stub defaults; OS quirks live behind
-> one seam. The conformance battery IS the contract, and it runs
-> identically on the VM and in real Chrome.**
+> **One `StorageBackend` contract, pinned identically on the VM and in real Chrome by one conformance battery, is implemented by two backends and wrapped by two decorators under one `Cellar` facade that adds buckets, a key prefix and a lifecycle, with database files as a capability beside the contract.**
