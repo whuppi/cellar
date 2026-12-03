@@ -6,7 +6,7 @@
 #
 # Usage:
 #   gh workflow run debug-ssh.yml
-#   gh workflow run debug-ssh.yml -f runner=macos-14
+#   gh workflow run debug-ssh.yml -f runner=macos-15
 # ────────────────────────────────────────────────────────────────────
 name: Debug SSH
 
@@ -19,7 +19,7 @@ on:
         type: choice
         options:
           - ubuntu-24.04
-          - macos-14
+          - macos-15
           - windows-2025-vs2026
         default: ubuntu-24.04
 
@@ -39,11 +39,11 @@ jobs:
       contents: read  # checkout only; the SSH tunnel needs no token scope
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: whuppi/ci/actions/debug-ssh@v2.0.4
+      - uses: whuppi/ci/actions/debug-ssh@v2.9.1
 
       - name: Keep alive (touch /tmp/stop to end)
         shell: bash

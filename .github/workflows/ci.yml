@@ -12,7 +12,7 @@ on:
       runner:
         description: "Runner for all jobs"
         type: choice
-        options: [ubuntu-24.04, macos-14, windows-2025-vs2026]
+        options: [ubuntu-24.04, macos-15, windows-2025-vs2026]
         default: ubuntu-24.04
 
 permissions: {}
@@ -50,10 +50,10 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           filters: |
@@ -76,10 +76,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v2.0.4
+      - uses: whuppi/ci/actions/make-target@v2.9.1
         with:
           make-target: format
 
@@ -92,10 +92,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v2.0.4
+      - uses: whuppi/ci/actions/make-target@v2.9.1
         with:
           make-target: analyze
 
@@ -110,10 +110,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v2.0.4
+      - uses: whuppi/ci/actions/make-target@v2.9.1
         with:
           make-target: analyze-floor
 
@@ -129,10 +129,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v2.0.4
+      - uses: whuppi/ci/actions/make-target@v2.9.1
         with:
           make-target: platforms
 
@@ -145,10 +145,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v2.0.4
+      - uses: whuppi/ci/actions/make-target@v2.9.1
         with:
           make-target: test-guards
 
@@ -161,10 +161,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v2.0.4
+      - uses: whuppi/ci/actions/make-target@v2.9.1
         with:
           make-target: test-unit
 
@@ -177,10 +177,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v2.0.4
+      - uses: whuppi/ci/actions/make-target@v2.9.1
         with:
           make-target: test-web
           chrome: 'true'
