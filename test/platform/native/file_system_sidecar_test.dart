@@ -221,6 +221,12 @@ final acts = <Act>[
     source: Stored(newBody, null, const {}),
   ),
   Act(
+    'copyDatabaseFile',
+    (b, key) => b.copyDatabaseFile('src', b, key),
+    (_) => Stored(newBody, null, const {}),
+    source: Stored(newBody, null, const {}),
+  ),
+  Act(
     'updateMetadata',
     (b, key) => b.updateMetadata(key, contentType: newType, metadata: newMeta),
     (old) => Stored(old!.body, newType, newMeta),
