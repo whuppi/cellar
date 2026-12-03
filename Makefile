@@ -120,7 +120,8 @@ lint-shell:
 #                    - the five metadata names a layer keeps in a record
 #                      written as a string only in
 #                      lib/src/core/reserved_metadata.dart
-#                    - no type test or cast to DatabaseFileHost or
+#                    - no type test, cast or pattern (`case`, a switch
+#                      arm, an object pattern) naming DatabaseFileHost or
 #                      ChunkStoreBacking in lib/ — what a backend can
 #                      do is read from its capabilities value
 #                    - no *_test.dart outside test/runners/ and
@@ -210,10 +211,19 @@ test-guards:
 	  echo "a reserved metadata name written as a string outside"; \
 	  echo "lib/src/core/reserved_metadata.dart — import the constant:"; \
 	  echo "$$bad"; exit 1; fi
-	@bad=$$(grep -rnE "(^|[^A-Za-z0-9_])(is!?|as)[[:space:]]+(DatabaseFileHost|ChunkStoreBacking)([^A-Za-z0-9_]|$$)" lib/ --include="*.dart" || true); \
+	@name='(DatabaseFileHost|ChunkStoreBacking)'; \
+	pre='(^|[^A-Za-z0-9_])'; post='([^A-Za-z0-9_]|$$)'; \
+	bad=$$(grep -rnE \
+	  -e "$$pre(is!?|as)[[:space:]]+$$name$$post" \
+	  -e "$$pre"'case([^A-Za-z0-9_].*)?[^A-Za-z0-9_]'"$$name$$post" \
+	  -e "$$pre$$name[[:space:]]*\\(" \
+	  -e "^[[:space:]]*(final[[:space:]]+|var[[:space:]]+)?$$name[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*(when[[:space:]]|=>)" \
+	  -e "\\|\\|[[:space:]]*$$name$$post" \
+	  -e "$$pre$$name[[:space:]]*\\|\\|" \
+	  lib/ --include="*.dart" || true); \
 	if [ -n "$$bad" ]; then \
-	  echo "a type test or cast to a capability interface — read the"; \
-	  echo "backend's capabilities value instead:"; \
+	  echo "a type test, cast or pattern naming a capability interface —"; \
+	  echo "read the backend's capabilities value instead:"; \
 	  echo "$$bad"; exit 1; fi
 	@echo "✓ test guards clean"
 
