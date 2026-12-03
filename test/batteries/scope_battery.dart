@@ -217,6 +217,100 @@ void runScopeBattery() {
       });
     });
 
+    // A move gives one result whether the stack renames or copies: each
+    // case runs over a stack of each kind and checks what the move stores
+    // and what a read finds, not only what it returns.
+    final moveStacks = <String, StorageBackend Function()>{
+      'InMemoryBackend': InMemoryBackend.new,
+      'ChunkedBackend over InMemoryBackend': () =>
+          ChunkedBackend(backing: InMemoryBackend(), chunkSize: 4),
+    };
+    for (final MapEntry(key: label, value: create) in moveStacks.entries) {
+      group('move over $label', () {
+        late StorageBackend stack;
+        late StorageScope scope;
+        setUp(() {
+          stack = create();
+          scope = StorageScope(stack, keyPrefix: 'test');
+        });
+
+        Future<void> seed(
+          String key,
+          List<int> data,
+          String? contentType,
+          Map<String, String> metadata,
+        ) => scope.write(
+          key,
+          Uint8List.fromList(data),
+          WriteOptions(contentType: contentType, metadata: metadata),
+        );
+
+        test('keeps the bytes, the content type and the metadata', () async {
+          await seed('a', List.generate(11, (i) => i), 'image/png', {'k': 'v'});
+          await scope.move('a', 'b');
+          expect(await scope.read('b'), List.generate(11, (i) => i));
+          final info = (await scope.head('b'))!;
+          expect(info.contentType, 'image/png');
+          expect(info.metadata, {'k': 'v'});
+          expect(info.size, 11);
+        });
+
+        test('replaces the destination with the source whole', () async {
+          await seed('a', [1, 2, 3], 'a/type', {'from': 'a'});
+          await seed('b', [9, 9, 9, 9, 9], 'b/type', {'from': 'b', 'x': 'y'});
+          await scope.move('a', 'b');
+          expect(await scope.read('b'), [1, 2, 3]);
+          final info = (await scope.head('b'))!;
+          expect(info.contentType, 'a/type');
+          expect(info.metadata, {'from': 'a'});
+        });
+
+        test('replaces a destination that has metadata with a source that '
+            'has none', () async {
+          await seed('a', [1], null, const {});
+          await seed('b', [2, 2], 'b/type', {'from': 'b'});
+          await scope.move('a', 'b');
+          expect(await scope.read('b'), [1]);
+          final info = (await scope.head('b'))!;
+          expect(info.contentType, isNull);
+          expect(info.metadata, isEmpty);
+        });
+
+        test('leaves nothing of the source in any read', () async {
+          await seed('a', [1, 2], 'c/t', {'k': 'v'});
+          await seed('other', [3], null, const {});
+          await scope.move('a', 'b');
+          expect(await scope.exists('a'), isFalse);
+          expect(await scope.head('a'), isNull);
+          expect(await scope.listKeys(''), unorderedEquals(['b', 'other']));
+          final page = await scope.listPage('', limit: 10);
+          expect(
+            page.entries.map((e) => e.key),
+            unorderedEquals(['b', 'other']),
+          );
+          await expectLater(scope.read('a'), throwsA(isA<FileNotFoundError>()));
+        });
+
+        test('a refused destination leaves the source whole', () async {
+          await seed('a', [1, 2], 'c/t', {'k': 'v'});
+          await seed('dir/x', [3], null, const {});
+          await expectLater(
+            scope.move('a', 'dir'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          await expectLater(
+            scope.move('a', 'dir/x/y'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          expect(await scope.read('a'), [1, 2]);
+          final info = (await scope.head('a'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'k': 'v'});
+          expect(await scope.read('dir/x'), [3]);
+        });
+      });
+    }
+
     group('patchMetadata', () {
       late StorageScope scope;
       setUp(() async {
