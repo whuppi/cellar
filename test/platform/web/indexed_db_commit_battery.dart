@@ -57,13 +57,27 @@ void _restorePatches() {
   _originals.clear();
 }
 
-/// A JS function that throws a `DOMException` named [name]. Built in JS so
-/// the throw leaves the browser the way a real one does, not as a Dart throw.
-JSFunction _throwingFunction(String name) => globalContext
-    .getProperty<JSFunction>('Function'.toJS)
-    .callAsConstructor<JSFunction>(
-      'throw new DOMException("simulated", "$name");'.toJS,
-    );
+/// A JS function that calls [original], except on the object store
+/// [onlyStore] (every store when null), where it throws a `DOMException`
+/// named [name]. Built in JS so the throw leaves the browser the way a real
+/// one does, not as a Dart throw.
+JSFunction _throwingFunction(
+  JSFunction original,
+  String name,
+  String? onlyStore,
+) {
+  final factory = globalContext
+      .getProperty<JSFunction>('Function'.toJS)
+      .callAsConstructor<JSFunction>(
+        'original'.toJS,
+        'return function () {'
+                ' if (${onlyStore == null} || this.name === "$onlyStore") {'
+                ' throw new DOMException("simulated", "$name"); }'
+                ' return original.apply(this, arguments); };'
+            .toJS,
+      );
+  return factory.callAsFunction(null, original)! as JSFunction;
+}
 
 /// Makes every read-write transaction abort at the moment it would commit:
 /// when its last request has succeeded. The request's own `success` fires
@@ -147,9 +161,42 @@ void _trackForAbort(web.IDBRequest request, String? onlyStore) {
   });
 }
 
-/// Makes `IDBObjectStore.put` throw a `DOMException` named [name].
-void _throwOnPut(String name) =>
-    _patch(_prototype('IDBObjectStore'), 'put', _throwingFunction(name));
+/// Makes `IDBObjectStore.put` throw a `DOMException` named [name], on the
+/// object store [onlyStore] alone when given.
+void _throwOnPut(String name, {String? onlyStore}) {
+  final proto = _prototype('IDBObjectStore');
+  _patch(
+    proto,
+    'put',
+    _throwingFunction(
+      proto.getProperty<JSFunction>('put'.toJS),
+      name,
+      onlyStore,
+    ),
+  );
+}
+
+/// Creates the database [name] with one object store, `records`, holding one
+/// record, the way an engine's database would exist before a copy.
+Future<void> _seedDatabase(String name) async {
+  final opened = Completer<web.IDBDatabase>();
+  final request = web.window.self.indexedDB.open(name, 1);
+  request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
+    (request.result as web.IDBDatabase).createObjectStore('records');
+  }.toJS;
+  request.onsuccess = (web.Event event) {
+    opened.complete(request.result as web.IDBDatabase);
+  }.toJS;
+  final db = await opened.future;
+  final tx = db.transaction('records'.toJS, 'readwrite');
+  final done = Completer<void>();
+  tx.oncomplete = (web.Event event) {
+    done.complete();
+  }.toJS;
+  tx.objectStore('records').put('v'.toJS, 'k'.toJS);
+  await done.future;
+  db.close();
+}
 
 /// One transaction a test saw opened.
 typedef _Opened = ({String mode, String? durability});
@@ -294,6 +341,32 @@ void runIndexedDbCommitBattery() {
     });
 
     group('a full store is typed', () {
+      test(
+        'a database-file copy into a full store is a StorageFullError',
+        () async {
+          final source =
+              await backend.databaseFile('db/a.db') as DatabaseFileIndexedDb;
+          await _seedDatabase(source.databaseName);
+          final other = IndexedDbBackend(dbName: 'cellar_commit_${counter++}');
+          addTearDown(() async {
+            _restorePatches();
+            await other.deletePrefix('');
+            await other.dispose();
+          });
+          // Registered before the patch: copying registers the destination
+          // again, and that write is not the one under test.
+          await other.databaseFile('db/copy.db');
+
+          _throwOnPut('QuotaExceededError', onlyStore: 'records');
+          await expectLater(
+            backend.copyDatabaseFile('db/a.db', other, 'db/copy.db'),
+            throwsA(
+              isA<StorageFullError>().having((e) => e.key, 'key', 'db/copy.db'),
+            ),
+          );
+        },
+      );
+
       test(
         'a QuotaExceededError thrown by put is a StorageFullError',
         () async {
