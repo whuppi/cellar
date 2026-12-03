@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
-import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
+import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/dispose_guard.dart';

@@ -173,11 +173,11 @@ class ReadError extends StorageError {
 
 /// The backend stack cannot hold a database file.
 ///
-/// Thrown by `DatabaseFileHost`'s doors when the bucket's backend is not
-/// a host — an in-memory backend, a remote store — or when a decorator
-/// wraps one that is not. Database files need a substrate an engine can
-/// open in place; not every backend has one, and that is the design, not
-/// a gap.
+/// Thrown by the database-file doors of a scope or a `Cellar` when the
+/// bucket's `capabilities.databaseFiles` is null: the backend is not a host
+/// (an in-memory backend, a remote store), or a decorator wraps one that is
+/// not. Database files need a substrate an engine can open in place; not
+/// every backend has one, and that is the design, not a gap.
 class DatabaseFileUnsupportedError extends StorageError {
   /// [key] is the database file asked for; [backend] names the stack that
   /// refused, for the message a developer reads.

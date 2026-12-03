@@ -1,5 +1,5 @@
+import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/database_file_host.dart';
-import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
 
 /// What a backend can do beyond the `StorageBackend` contract, as a value.
 ///

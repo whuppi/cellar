@@ -4,8 +4,8 @@ import 'package:meta/meta.dart';
 
 import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/decorators/chunked/chunk_records.dart';
-import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
+import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/materialized_file.dart';

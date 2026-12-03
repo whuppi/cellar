@@ -30,7 +30,11 @@
 /// To plug in a brand-new backend (DynamoDB, GCS without S3 interop,
 /// an in-memory cache, …), implement `StorageBackend` and pass it to
 /// `Cellar.withBackends`. The Cellar surface is identical regardless
-/// of the backing store.
+/// of the backing store. A backend that offers nothing beyond the
+/// contract answers `BackendCapabilities.none()` from `capabilities`.
+///
+/// To wrap a backend, extend `ForwardingBackend` and override what you
+/// change. It offers no capability until you pass one through.
 library;
 
 // The contract every backend implements, plus the types its signatures
@@ -44,6 +48,7 @@ export 'src/core/durability.dart' show Durability;
 // What a backend can do beyond the contract, as a value read from
 // `StorageBackend.capabilities`. The database-file host is the first.
 export 'src/core/backend_capabilities.dart' show BackendCapabilities;
+export 'src/core/chunk_store_backing.dart' show ChunkStoreBacking;
 export 'src/core/database_file.dart'
     show DatabaseFile, DatabaseFilePath, DatabaseFileIndexedDb;
 export 'src/core/database_file_host.dart' show DatabaseFileHost;
@@ -78,7 +83,6 @@ export 'src/decorators/encrypted/encryption_key_resolver.dart'
 export 'src/decorators/encrypted/encrypted_backend.dart' show EncryptedBackend;
 export 'src/decorators/chunked/chunked_backend.dart'
     show ChunkedBackend, ChunkedManifest;
-export 'src/decorators/chunked/chunk_store_backing.dart' show ChunkStoreBacking;
 
 // The base for a decorator of your own: forwards the whole contract and
 // offers no capability until you pass one through.
