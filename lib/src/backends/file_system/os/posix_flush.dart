@@ -20,19 +20,15 @@ import 'package:ffi/ffi.dart';
 /// Which call makes a descriptor's data and entries reach the disk.
 enum PosixSync {
   /// `fsync(fd)`.
-  fsync('fsync'),
+  fsync,
 
-  /// `fcntl(fd, F_BARRIERFSYNC)`: Apple's "fsync + issue barrier to drive".
-  barrierFsync('fcntl(F_BARRIERFSYNC)'),
+  /// `fcntl(fd, F_BARRIERFSYNC)`: Apple's "fsync + issue barrier to drive",
+  /// then `fsync(fd)` when that call fails (see [syncDescriptor]).
+  barrierFsync,
 
   /// `fcntl(fd, F_FULLFSYNC)`: Apple's "fsync + ask the drive to flush to
-  /// the media".
-  fullFsync('fcntl(F_FULLFSYNC)');
-
-  const PosixSync(this.callName);
-
-  /// The call as the error message names it.
-  final String callName;
+  /// the media". No fallback.
+  fullFsync,
 }
 
 /// Make the data of [files], then the entries of [folders], reach the disk
@@ -40,7 +36,9 @@ enum PosixSync {
 ///
 /// Throws [FileSystemException] naming the path and the call at the first
 /// failure and flushes nothing after it. A failed flush is never retried:
-/// after one, the kernel may have dropped the data it could not write.
+/// after one, the kernel may have dropped the data it could not write. The
+/// error number in the exception is read after the call returns and is best
+/// effort.
 Future<void> flushPosix({
   required List<String> files,
   required List<String> folders,
@@ -59,6 +57,35 @@ void _flushNow(List<String> files, List<String> folders, PosixSync how) {
   }
 }
 
+/// Flushes one descriptor with [how], calling [barrier], [full] or [plain]
+/// (each returns 0 on success); true when the flush succeeded.
+///
+/// A level is never weakened silently, with one exception that does not
+/// depend on `errno`: when the barrier call fails for any reason (a volume
+/// without the command, such as FAT or a network share), `relaxed` falls
+/// back to [plain] on the same descriptor, and fails only if that fails
+/// too. [PosixSync.fullFsync] has no fallback.
+bool syncDescriptor(
+  PosixSync how, {
+  required int Function() barrier,
+  required int Function() full,
+  required int Function() plain,
+}) => switch (how) {
+  PosixSync.fsync => plain() == 0,
+  PosixSync.barrierFsync => barrier() == 0 || plain() == 0,
+  PosixSync.fullFsync => full() == 0,
+};
+
+/// The message of a flush that [syncDescriptor] reported as failed.
+String flushFailureMessage(PosixSync how) => switch (how) {
+  PosixSync.fsync => 'fsync failed',
+  PosixSync.barrierFsync =>
+    'fcntl(F_BARRIERFSYNC) and the fsync after it failed',
+  PosixSync.fullFsync =>
+    'fcntl(F_FULLFSYNC) failed: the volume could not make the write '
+        'durable to the strict level',
+};
+
 /// O_RDONLY is 0 in `fcntl.h` on Linux, Android and Apple platforms.
 const int _openReadOnly = 0;
 
@@ -71,14 +98,15 @@ void _sync(String path, PosixSync how) {
   final native = path.toNativeUtf8();
   try {
     final fd = _open(native.cast<Char>(), _openReadOnly);
-    if (fd < 0) throw _failure('open', path);
+    if (fd < 0) throw _failure('open failed', path);
     try {
-      final result = switch (how) {
-        PosixSync.fsync => _fsync(fd),
-        PosixSync.barrierFsync => _fcntl(fd, _fcntlBarrierFsync, 0),
-        PosixSync.fullFsync => _fcntl(fd, _fcntlFullFsync, 0),
-      };
-      if (result != 0) throw _failure(how.callName, path);
+      final flushed = syncDescriptor(
+        how,
+        barrier: () => _fcntl(fd, _fcntlBarrierFsync, 0),
+        full: () => _fcntl(fd, _fcntlFullFsync, 0),
+        plain: () => _fsync(fd),
+      );
+      if (!flushed) throw _failure(flushFailureMessage(how), path);
     } finally {
       // A close error on a read-only descriptor says nothing about the data.
       _close(fd);
@@ -88,12 +116,13 @@ void _sync(String path, PosixSync how) {
   }
 }
 
-/// The failure of [call] on [path], built at once: `errno` holds the code
-/// of the call that just failed only until the next call.
-FileSystemException _failure(String call, String path) {
+/// The failure [message] on [path], built at once, since `errno` is only
+/// meaningful until the next call. Even so, the number is read after the
+/// call has returned to Dart and is best effort.
+FileSystemException _failure(String message, String path) {
   final code = _errno();
   return FileSystemException(
-    '$call failed',
+    message,
     path,
     OSError(_strerror(code).toDartString(), code),
   );

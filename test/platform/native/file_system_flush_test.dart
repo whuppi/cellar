@@ -97,7 +97,7 @@ void main() {
     });
   }
 
-  test('a POSIX failure carries the call and the errno', () async {
+  test('a POSIX failure names the call and the path', () async {
     final missing = '${dir.path}/missing';
     await expectLater(
       DefaultFileSystemOs().flush(
@@ -108,7 +108,7 @@ void main() {
       throwsA(
         isA<FileSystemException>()
             .having((e) => e.message, 'message', 'open failed')
-            .having((e) => e.osError?.errorCode, 'errno', 2),
+            .having((e) => e.path, 'path', missing),
       ),
     );
   }, skip: Platform.isWindows ? 'POSIX only' : false);
