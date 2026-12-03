@@ -130,13 +130,31 @@ class FileSystemBackend
     // concept answer false from the seam's default implementation.
     if (_osBackup) return;
 
+    var created = const <String>[];
     try {
-      await _os.createFolder(_baseDir);
+      created = await _os.createFolder(_baseDir);
       await _os.excludeFromBackup(_baseDir);
     } catch (_) {
       // Best-effort: never fail a write because the backup flag couldn't
       // be set. The dev gets the safe (backed-up) outcome instead.
     }
+    await _flushCreated(created);
+  }
+
+  /// Flushes the parent of each folder in [created], so the new folders'
+  /// own entries are on the disk.
+  Future<void> _flushCreated(List<String> created) =>
+      _flushFolders({for (final folder in created) _parentOf(folder)});
+
+  /// Flushes [folders] at the bucket's level, skipping any that is gone:
+  /// a folder a delete removed has no entries left to flush.
+  Future<void> _flushFolders(Set<String> folders) async {
+    final present = [
+      for (final folder in folders)
+        if (await _os.folderExists(folder)) folder,
+    ];
+    if (present.isEmpty) return;
+    await _os.flush(files: const [], folders: present, level: durability);
   }
 
   /// Sweep up tombstone files (Windows delete-while-open leftovers) and
@@ -163,25 +181,42 @@ class FileSystemBackend
     }
   }
 
-  /// Fills a temp beside [path] and renames it over [path]. A failure while
-  /// filling removes the temp and leaves [path] as it was.
+  /// Fills a temp beside [path], flushes it, renames it over [path] and
+  /// flushes the folders, so the call returns only when the new body is
+  /// stored to the bucket's [durability]. The folder of [path] is created
+  /// first, and the parent of each folder that creates is flushed with it.
+  ///
+  /// The temp's data is flushed before the rename: otherwise the rename can
+  /// reach the disk first and leave a short or empty body under the key.
+  ///
+  /// A failure before the rename removes the temp and leaves [path] as it
+  /// was. A flush that fails is never retried: the write has failed, and the
+  /// kernel may have dropped the data it could not write.
   Future<void> _replaceBody(
     String path,
     Future<void> Function(String tempPath) fill,
   ) async {
+    final folder = _parentOf(path);
+    final created = await _os.createFolder(folder);
     final temp = '$path$writeTempSuffix${_tempName()}';
     try {
       await fill(temp);
+      await _os.flush(files: [temp], folders: const [], level: durability);
+      await _os.renameOver(temp, path);
+      await _os.flush(
+        files: const [],
+        folders: {folder, for (final c in created) _parentOf(c)}.toList(),
+        level: durability,
+      );
     } catch (_) {
       try {
         await _os.deleteFile(temp);
       } on FileSystemException {
-        // The failure being reported is the fill's; a temp that cannot be
+        // The failure being reported is the write's; a temp that cannot be
         // removed now is removed by the sweep at the next open.
       }
       rethrow;
     }
-    await _os.renameOver(temp, path);
   }
 
   // ── Write ──
@@ -195,7 +230,6 @@ class FileSystemBackend
     checkNotDisposed();
     await _ensureBackupAttribute();
     final file = _file(key);
-    await _os.createFolder(_parentOf(file));
 
     // A stream that errors (or a crash) must never leave a readable
     // partial object at the key — a torn cache fill or interrupted upload
@@ -232,7 +266,6 @@ class FileSystemBackend
     checkNotDisposed();
     await _ensureBackupAttribute();
     final file = _file(key);
-    await _os.createFolder(_parentOf(file));
     await _replaceBody(file, (temp) => _os.writeFile(temp, bytes));
     await _writeMeta(key, options.contentType, options.metadata);
   }
@@ -309,8 +342,13 @@ class FileSystemBackend
   @override
   Future<void> delete(String key) async {
     checkNotDisposed();
-    await _os.deleteFile(_file(key));
-    await _os.deleteFile(_metaFile(key));
+    final file = _file(key);
+    final meta = _metaFile(key);
+    final existed = await _os.fileExists(file) || await _os.fileExists(meta);
+    await _os.deleteFile(file);
+    await _os.deleteFile(meta);
+    // Without this flush a returned delete can come back after a power cut.
+    if (existed) await _flushFolders({_parentOf(file)});
   }
 
   @override
@@ -319,22 +357,28 @@ class FileSystemBackend
     // Empty prefix = wipe everything — but delete the CHILDREN, never
     // the base directory itself: the root carries OS attributes (the
     // backup exclusion) that a delete-and-recreate would silently lose.
+    // Each folder that lost an entry is flushed once, after every delete,
+    // so a returned delete cannot come back after a power cut.
+    final changed = <String>{};
     if (prefix.isEmpty) {
       if (await _os.folderExists(_baseDir)) {
         await for (final entry in _os.listFolder(_baseDir, recursive: false)) {
           if (entry.isFile) {
             await _os.deleteFile(entry.path);
+            changed.add(_parentOf(entry.path));
           } else {
-            await _deleteSubtree(entry.path);
+            await _deleteSubtree(entry.path, changed);
           }
         }
       }
+      await _flushFolders(changed);
       return;
     }
     // '/'-terminated prefixes map exactly to a directory subtree —
     // recursive delete fast path.
     if (prefix.endsWith('/')) {
-      await _deleteSubtree('$_baseDir/$prefix');
+      await _deleteSubtree('$_baseDir/$prefix', changed);
+      await _flushFolders(changed);
       return;
     }
     // Bare prefix — RAW semantics: the object at `prefix` itself, the
@@ -348,17 +392,25 @@ class FileSystemBackend
       if (!_keyForm(entry.path).startsWith(fullPrefix)) continue;
       if (entry.isFile) {
         await _os.deleteFile(entry.path);
+        changed.add(_parentOf(entry.path));
       } else {
-        await _deleteSubtree(entry.path);
+        await _deleteSubtree(entry.path, changed);
       }
     }
+    await _flushFolders(changed);
   }
 
   /// Recursive directory delete honoring Windows tombstones: try the fast
   /// whole-tree delete; when held files block it (Windows), fall back to
-  /// per-file safe deletes and a best-effort rmdir.
-  Future<void> _deleteSubtree(String dir) async {
+  /// per-file safe deletes and a best-effort rmdir. Adds to [changed] every
+  /// folder whose entries changed: [dir]'s parent, and each folder that
+  /// lost a file when the fallback ran.
+  Future<void> _deleteSubtree(String dir, Set<String> changed) async {
     if (!await _os.folderExists(dir)) return;
+    final parent = _parentOf(
+      dir.endsWith('/') ? dir.substring(0, dir.length - 1) : dir,
+    );
+    changed.add(parent);
     try {
       await _os.deleteFolder(dir, recursive: true);
       return;
@@ -366,7 +418,10 @@ class FileSystemBackend
       // Fall through to per-file deletion with tombstone fallback.
     }
     await for (final entry in _os.listFolder(dir, recursive: true)) {
-      if (entry.isFile) await _os.deleteFile(entry.path);
+      if (entry.isFile) {
+        await _os.deleteFile(entry.path);
+        changed.add(_parentOf(entry.path));
+      }
     }
     try {
       await _os.deleteFolder(dir, recursive: true);
@@ -396,7 +451,6 @@ class FileSystemBackend
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
     final dest = _file(destKey);
-    await _os.createFolder(_parentOf(dest));
     final source = _file(sourceKey);
     await _replaceBody(dest, (temp) => _os.copyFile(source, temp));
     final srcMeta = _metaFile(sourceKey);
@@ -436,6 +490,7 @@ class FileSystemBackend
         jsonEncode({'contentType': contentType, 'metadata': metadata}),
       ),
     );
+    await _os.flush(files: [metaFile], folders: const [], level: durability);
   }
 
   Future<Map<String, dynamic>?> _readMeta(String key) async {
@@ -576,7 +631,9 @@ class FileSystemBackend
     checkNotDisposed();
     await _ensureBackupAttribute();
     final file = _file(key);
-    await _os.createFolder(_parentOf(file));
+    // The engine writes the file itself; the folders that hold it are
+    // flushed here, since nothing later knows they were just created.
+    await _flushCreated(await _os.createFolder(_parentOf(file)));
     return DatabaseFilePath(key: key, path: file);
   }
 

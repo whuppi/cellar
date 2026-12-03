@@ -114,8 +114,8 @@ abstract interface class FileSystemOs {
     required int length,
   });
 
-  /// Create or truncate the file at [path], write [bytes] and flush the
-  /// file to the disk before completing.
+  /// Create or truncate the file at [path] and write [bytes]. Does not
+  /// flush: the data is pending until [flush] makes it durable.
   Future<void> writeFile(String path, Uint8List bytes);
 
   /// Open the file at [path] for writing, created or truncated. Does not
@@ -224,7 +224,7 @@ class DefaultFileSystemOs implements FileSystemOs {
 
   @override
   Future<void> writeFile(String path, Uint8List bytes) async {
-    await File(path).writeAsBytes(bytes, flush: true);
+    await File(path).writeAsBytes(bytes);
   }
 
   @override

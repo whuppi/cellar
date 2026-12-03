@@ -30,6 +30,17 @@ Future<VolatileFileSystem> diskWithFolder() async {
   return fs;
 }
 
+/// Writes [text] to [path] and flushes the file: its data is durable, its
+/// name still as pending as the call left it.
+Future<void> writeDurable(
+  VolatileFileSystem fs,
+  String path,
+  String text,
+) async {
+  await fs.writeFile(path, bytes(text));
+  await fs.flushFile(path);
+}
+
 /// A disk's files as one comparable line, names in order.
 String show(Map<String, String> disk) => [
   for (final name in disk.keys.toList()..sort()) '$name=${disk[name]}',
@@ -178,7 +189,7 @@ void main() {
 
     setUp(() async {
       fs = await diskWithFolder();
-      await fs.writeFile('/d/old', bytes('AAAA'));
+      await writeDurable(fs, '/d/old', 'AAAA');
       await fs.flushFolder('/d');
       final w = await fs.openWrite('/d/tmp');
       w.add(bytes('BBBBBBBB'));
@@ -234,28 +245,36 @@ void main() {
   });
 
   group('crash states and flushes', () {
-    test(
-      'writeFile data survives in every state where its name does',
-      () async {
-        final fs = await diskWithFolder();
-        await fs.writeFile('/d/a', bytes('data'));
-        final seen = <bool>{};
-        for (final state in fs.crashStates()) {
-          final disk = await files(state);
-          seen.add(disk.containsKey('/d/a'));
-          if (disk.containsKey('/d/a')) expect(disk['/d/a'], 'data');
-        }
-        expect(seen, {true, false});
-      },
-    );
+    test('writeFile leaves its data pending: a state may keep the name '
+        'with none, half or all of it', () async {
+      final fs = await diskWithFolder();
+      await fs.writeFile('/d/a', bytes('data'));
+      final contents = {
+        for (final state in fs.crashStates()) (await files(state))['/d/a'],
+      };
+      expect(contents, {null, '', 'da', 'data'});
+    });
+
+    test('writeFile data survives in every state where its name does, '
+        'once flushed', () async {
+      final fs = await diskWithFolder();
+      await writeDurable(fs, '/d/a', 'data');
+      final seen = <bool>{};
+      for (final state in fs.crashStates()) {
+        final disk = await files(state);
+        seen.add(disk.containsKey('/d/a'));
+        if (disk.containsKey('/d/a')) expect(disk['/d/a'], 'data');
+      }
+      expect(seen, {true, false});
+    });
 
     test(
       'copyFile onto an existing file changes its data in place, pending',
       () async {
         final fs = await diskWithFolder();
-        await fs.writeFile('/d/dest', bytes('OLD'));
+        await writeDurable(fs, '/d/dest', 'OLD');
         await fs.flushFolder('/d');
-        await fs.writeFile('/d/src', bytes('NEWNEW'));
+        await writeDurable(fs, '/d/src', 'NEWNEW');
         await fs.flushFolder('/d');
         await fs.copyFile('/d/src', '/d/dest');
         expect((await files(fs))['/d/dest'], 'NEWNEW');
@@ -269,7 +288,7 @@ void main() {
 
     test('copyFile to a new name leaves the data pending', () async {
       final fs = await diskWithFolder();
-      await fs.writeFile('/d/src', bytes('NEWNEW'));
+      await writeDurable(fs, '/d/src', 'NEWNEW');
       await fs.flushFolder('/d');
       await fs.copyFile('/d/src', '/d/dest');
       final contents = {
@@ -281,7 +300,7 @@ void main() {
     test('openWrite on an existing file truncates it at once, and a crash '
         'may keep the old data', () async {
       final fs = await diskWithFolder();
-      await fs.writeFile('/d/a', bytes('OLDOLD'));
+      await writeDurable(fs, '/d/a', 'OLDOLD');
       await fs.flushFolder('/d');
       final w = await fs.openWrite('/d/a');
       expect((await files(fs))['/d/a'], '');
@@ -296,8 +315,8 @@ void main() {
     group('writeFile and copyFile are two mutations', () {
       Future<VolatileFileSystem> diskWithOld() async {
         final fs = await diskWithFolder();
-        await fs.writeFile('/d/dest', bytes('OLDOLD'));
-        await fs.writeFile('/d/src', bytes('NEWNEW'));
+        await writeDurable(fs, '/d/dest', 'OLDOLD');
+        await writeDurable(fs, '/d/src', 'NEWNEW');
         await fs.flushFolder('/d');
         return fs;
       }
@@ -388,7 +407,7 @@ void main() {
 
     test('flushFolder makes the entry operations durable, in order', () async {
       final fs = await diskWithFolder();
-      await fs.writeFile('/d/a', bytes('x'));
+      await writeDurable(fs, '/d/a', 'x');
       await fs.renameOver('/d/a', '/d/b');
       await fs.flushFolder('/d');
       final states = fs.crashStates();
@@ -452,13 +471,13 @@ void main() {
     test('more than 4096 states throws, 4096 does not', () async {
       final ok = await diskWithFolder();
       for (var i = 0; i < 12; i++) {
-        await ok.writeFile('/d/f$i', bytes('x'));
+        await writeDurable(ok, '/d/f$i', 'x');
       }
       expect(ok.crashStates(), hasLength(4096));
 
       final tooMany = await diskWithFolder();
       for (var i = 0; i < 13; i++) {
-        await tooMany.writeFile('/d/f$i', bytes('x'));
+        await writeDurable(tooMany, '/d/f$i', 'x');
       }
       expect(
         tooMany.crashStates,

@@ -313,7 +313,7 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> writeFile(String path, Uint8List bytes) async {
     // Two mutations, as the real call has two: it truncates or creates the
-    // file, then writes and flushes the data.
+    // file, then writes the data, which stays pending until a flush.
     _mutate();
     final parent = _parentOf(path);
     if (parent == null) throw _missing(path);
@@ -328,8 +328,7 @@ class VolatileFileSystem implements FileSystemOs {
       parent.pending.add(_Link(_nameOf(path), inode));
     }
     _mutate();
-    inode.durable = Uint8List.fromList(bytes);
-    inode.pending = null;
+    inode.pending = Uint8List.fromList(bytes);
     inode.modified = _now();
   }
 

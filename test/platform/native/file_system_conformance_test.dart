@@ -8,6 +8,7 @@ library;
 import 'dart:io';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/core/durability.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/conformance_battery.dart';
@@ -27,11 +28,16 @@ void main() {
     }
   });
 
-  runStorageBackendConformance(
-    'FileSystemBackend',
-    create: () => FileSystemBackend('${tempRoot.path}/${counter++}'),
-    supportsMaterialize: true,
-  );
+  // Once per level: each runs its own flush calls against the real disk,
+  // which on this OS is the FFI path of `FileSystemOs.flush`.
+  for (final level in Durability.values) {
+    runStorageBackendConformance(
+      'FileSystemBackend at $level',
+      create: () =>
+          FileSystemBackend('${tempRoot.path}/${counter++}', durability: level),
+      supportsMaterialize: true,
+    );
+  }
 
   runStorageBackendConformance(
     'FileSystemBackend over VolatileFileSystem',

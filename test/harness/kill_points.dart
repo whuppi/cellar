@@ -43,7 +43,7 @@ Future<void> forEveryKillPoint({
 
 /// Like [forEveryKillPoint], and at each point also hands [check] a fresh
 /// backend over every disk state a power cut there could leave
-/// ([VolatileFileSystem.crashStates]). [returned] is true only for the
+/// (`VolatileFileSystem.crashStates`). Its `returned` argument is true only for the
 /// states after [act] completed.
 ///
 /// What [arrange] wrote is made durable before [act] runs, so a state
