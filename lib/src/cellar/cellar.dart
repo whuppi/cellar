@@ -491,8 +491,13 @@ class Cellar {
   }
 
   /// Move (copy + delete source) within a single bucket.
+  ///
+  /// A move onto the same key leaves the object as it is and announces
+  /// nothing on [changes]; a missing object still throws
+  /// `FileNotFoundError`.
   Future<void> move(String fromKey, String toKey, {String? bucket}) async {
     await _scopeFor(bucket).move(fromKey, toKey);
+    if (fromKey == toKey) return;
     final resolved = bucket ?? _defaultBucket;
     _announce(KeyChanged(resolved, fromKey));
     _announce(KeyChanged(resolved, toKey));
