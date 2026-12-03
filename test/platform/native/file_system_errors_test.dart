@@ -405,11 +405,58 @@ void main() {
       return expectLater(backend.materialize('k'), throwsA(readError('k')));
     });
 
-    test('a copy for exclusive materialize that fails is a ReadError', () {
-      disk.throwAt(1, noSpace());
+    test('the existence check of exclusive materialize is a ReadError', () {
+      disk.throwOnRead('/store/k', denied('/store/k'), existence: true);
       return expectLater(
         backend.materialize('k', exclusive: true),
         throwsA(readError('k')),
+      );
+    });
+  });
+
+  group('the temp copy of exclusive materialize is a write', () {
+    late VolatileFileSystem disk;
+    late FileSystemBackend backend;
+
+    setUp(() async {
+      disk = VolatileFileSystem();
+      backend = FileSystemBackend('/store', os: disk);
+      await backend.write('k', oldBody);
+    });
+
+    test('a full volume at any mutation is a StorageFullError naming the '
+        'key', () async {
+      final probe = disk.mutations;
+      await backend.materialize('k', exclusive: true);
+      final points = disk.mutations - probe;
+      expect(points, greaterThan(0));
+      for (var n = 1; n <= points; n++) {
+        disk.throwAt(n, noSpace());
+        await expectLater(
+          backend.materialize('k', exclusive: true),
+          throwsA(isA<StorageFullError>().having((e) => e.key, 'key', 'k')),
+          reason: 'failure at mutation $n of $points',
+        );
+      }
+    });
+
+    test('another failure is a WriteError that is not a full volume', () async {
+      disk.throwAt(2, denied());
+      await expectLater(
+        backend.materialize('k', exclusive: true),
+        throwsA(
+          allOf(
+            isA<WriteError>().having((e) => e.key, 'key', 'k'),
+            isNot(isA<StorageFullError>()),
+          ),
+        ),
+      );
+    });
+
+    test('a missing key is still a FileNotFoundError', () {
+      return expectLater(
+        backend.materialize('nope', exclusive: true),
+        throwsA(isA<FileNotFoundError>()),
       );
     });
   });

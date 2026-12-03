@@ -272,6 +272,47 @@ void _failRequests(
   );
 }
 
+/// Puts [value] under [key] in the object store [store] of the bucket
+/// database [dbName], straight through the browser, and waits for the
+/// transaction to commit.
+Future<void> _putRecord(
+  String dbName,
+  String store,
+  String key,
+  JSAny value,
+) async {
+  final opened = Completer<web.IDBDatabase>();
+  final open = web.window.self.indexedDB.open(dbName);
+  open.onsuccess = (web.Event event) {
+    opened.complete(open.result as web.IDBDatabase);
+  }.toJS;
+  final db = await opened.future;
+  try {
+    final tx = db.transaction(store.toJS, 'readwrite');
+    final done = Completer<void>();
+    tx.oncomplete = (web.Event event) {
+      done.complete();
+    }.toJS;
+    tx.objectStore(store).put(value, key.toJS);
+    await done.future;
+  } finally {
+    db.close();
+  }
+}
+
+/// A stored record whose body is [body], with the fields a record has.
+JSObject _recordWithBody(JSAny body) => JSObject()
+  ..setProperty('body'.toJS, body)
+  ..setProperty('writtenAt'.toJS, 1.toJS);
+
+/// [call], failing the test at once, and saying so, when it does not
+/// complete: a call that waits for ever is the failure under test.
+Future<T> _orHang<T>(Future<T> call, String what) => call.timeout(
+  const Duration(seconds: 5),
+  onTimeout: () =>
+      throw TestFailure('$what never completed: the call waits for ever'),
+);
+
 /// Creates the database [name] with one object store, `records`, holding one
 /// record, the way an engine's database would exist before a copy.
 Future<void> _seedDatabase(String name) async {
@@ -629,6 +670,103 @@ void runIndexedDbCommitBattery() {
           ),
         );
       });
+    });
+
+    // A callback of a request that throws must settle the call that waits on
+    // it, with a typed error, never leave it pending.
+    group('a callback that throws settles its call', () {
+      const patience = Timeout(Duration(seconds: 20));
+
+      test('list over a record whose body is not bytes is a '
+          'CorruptedFileError', () async {
+        await raw.write('good', _bytes(4));
+        await _putRecord(dbName, 'files', 'bad', _recordWithBody(42.toJS));
+        await expectLater(
+          _orHang(raw.list(''), 'list'),
+          throwsA(isA<CorruptedFileError>().having((e) => e.key, 'key', 'bad')),
+        );
+      }, timeout: patience);
+
+      test('read of that record is a CorruptedFileError', () async {
+        await _putRecord(dbName, 'files', 'bad', _recordWithBody(42.toJS));
+        await expectLater(
+          _orHang(raw.read('bad'), 'read'),
+          throwsA(isA<CorruptedFileError>()),
+        );
+      }, timeout: patience);
+
+      test('head of that record is a CorruptedFileError', () async {
+        await _putRecord(dbName, 'files', 'bad', _recordWithBody(42.toJS));
+        await expectLater(
+          _orHang(raw.head('bad'), 'head'),
+          throwsA(isA<CorruptedFileError>()),
+        );
+      }, timeout: patience);
+
+      test('list of a damaged database-file registry record is a '
+          'CorruptedFileError', () async {
+        await _putRecord(dbName, 'engines', 'db/a.db', JSObject());
+        await expectLater(
+          _orHang(backend.list('db/'), 'list'),
+          throwsA(
+            isA<CorruptedFileError>().having((e) => e.key, 'key', 'db/a.db'),
+          ),
+        );
+      }, timeout: patience);
+
+      test('a JS error thrown by a cursor step is a ReadError', () async {
+        await raw.write('a', _bytes(4));
+        await raw.write('b', _bytes(4));
+        _patch(
+          _prototype('IDBCursor'),
+          'continue',
+          _throwingFunction(
+            _prototype('IDBCursor').getProperty<JSFunction>('continue'.toJS),
+            'InvalidStateError',
+            null,
+          ),
+        );
+        await expectLater(
+          _orHang(raw.list(''), 'list'),
+          throwsA(
+            isA<ReadError>()
+                .having((e) => e.key, 'key', '')
+                .having(
+                  (e) => e.cause.toString(),
+                  'cause',
+                  startsWith('InvalidStateError'),
+                ),
+          ),
+        );
+      }, timeout: patience);
+
+      test(
+        'a JS error thrown while a database is created settles the open',
+        () async {
+          final fresh = IndexedDbBackend(dbName: 'cellar_commit_${counter++}');
+          addTearDown(() async {
+            _restorePatches();
+            await fresh.deletePrefix('');
+            await fresh.dispose();
+          });
+          _patch(
+            _prototype('IDBDatabase'),
+            'createObjectStore',
+            _throwingFunction(
+              _prototype(
+                'IDBDatabase',
+              ).getProperty<JSFunction>('createObjectStore'.toJS),
+              'ConstraintError',
+              null,
+            ),
+          );
+          await expectLater(
+            _orHang(fresh.backing.exists('k'), 'open'),
+            throwsA(isA<ReadError>()),
+          );
+        },
+        timeout: patience,
+      );
     });
 
     group('one transaction', () {

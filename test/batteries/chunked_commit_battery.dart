@@ -359,5 +359,151 @@ void runChunkedCommitBattery() {
         expect((await chunked.head('k'))!.metadata, {'m': '1'});
       });
     });
+
+    // The caller wrote `dir/k`; the records `dir/k__manifest` and
+    // `dir/k__g0__c3` are the layer's own, and a caller cannot use them.
+    group('an error names the key the caller used', () {
+      const key = 'dir/k';
+
+      Matcher writeFailure(String named) => allOf(
+        isA<WriteError>().having((e) => e.key, 'key', named),
+        isA<WriteError>().having((e) => e.cause, 'cause', 'injected'),
+      );
+
+      Matcher readFailure(String named) => allOf(
+        isA<ReadError>().having((e) => e.key, 'key', named),
+        isA<ReadError>().having((e) => e.cause, 'cause', 'injected'),
+      );
+
+      // Six chunks and the manifest are seven puts.
+      const puts = 7;
+
+      test('every put of write', () async {
+        for (var n = 1; n <= puts; n++) {
+          reset();
+          backing.failWriteAt(n);
+          await expectLater(
+            chunked.write(key, older),
+            throwsA(writeFailure(key)),
+            reason: 'put $n failing',
+          );
+        }
+      });
+
+      test('every put of writeStream', () async {
+        for (var n = 1; n <= puts; n++) {
+          reset();
+          backing.failWriteAt(n);
+          await expectLater(
+            chunked.writeStream(key, Stream.value(older)),
+            throwsA(writeFailure(key)),
+            reason: 'put $n failing',
+          );
+        }
+      });
+
+      test('every chunk read of read', () async {
+        for (var n = 1; n <= 6; n++) {
+          reset();
+          await chunked.write(key, older);
+          backing.failReadAt(n);
+          await expectLater(
+            chunked.read(key),
+            throwsA(readFailure(key)),
+            reason: 'read $n failing',
+          );
+        }
+      });
+
+      test('a chunk read of readRange and readStream', () async {
+        await chunked.write(key, older);
+        backing.failReadAt(1);
+        await expectLater(
+          chunked.readRange(key, start: 0, length: 10),
+          throwsA(readFailure(key)),
+        );
+        backing.failReadAt(1);
+        await expectLater(
+          chunked.readStream(key).toList(),
+          throwsA(readFailure(key)),
+        );
+      });
+
+      test('the manifest update of updateMetadata', () async {
+        await chunked.write(key, older);
+        backing.failUpdateMetadata();
+        await expectLater(
+          chunked.updateMetadata(key, metadata: {'a': '1'}),
+          throwsA(writeFailure(key)),
+        );
+      });
+
+      test('a record delete of delete', () async {
+        await chunked.write(key, older);
+        for (var n = 1; n <= puts; n++) {
+          backing.failDeleteAt(n);
+          await expectLater(
+            chunked.delete(key),
+            throwsA(writeFailure(key)),
+            reason: 'delete $n failing',
+          );
+          backing.heal();
+        }
+      });
+
+      test('copy names the source for a read and the destination for a '
+          'put', () async {
+        await chunked.write(key, older);
+        backing.failReadAt(2);
+        await expectLater(
+          chunked.copy(key, 'dir/copy'),
+          throwsA(readFailure(key)),
+        );
+        backing.heal();
+        backing.failWriteAt(2);
+        await expectLater(
+          chunked.copy(key, 'dir/copy'),
+          throwsA(writeFailure('dir/copy')),
+        );
+      });
+
+      test('deletePrefix and list name the prefix', () async {
+        await chunked.write('p1', older);
+        await chunked.write('p2', older);
+        backing.failDeleteAt(1);
+        await expectLater(
+          chunked.deletePrefix('p'),
+          throwsA(writeFailure('p')),
+        );
+      });
+
+      test('an error that already names the key is kept as it is', () async {
+        await expectLater(
+          chunked.read('missing'),
+          throwsA(
+            isA<FileNotFoundError>().having((e) => e.key, 'key', 'missing'),
+          ),
+        );
+        await expectLater(
+          chunked.updateMetadata('missing'),
+          throwsA(
+            isA<FileNotFoundError>().having((e) => e.key, 'key', 'missing'),
+          ),
+        );
+      });
+
+      test('a damaged chunk names the key and what is missing', () async {
+        await chunked.write(key, older);
+        await memory.delete(chunked.chunkKeyFor(key, 0, 2));
+        await expectLater(
+          chunked.read(key),
+          throwsA(
+            isA<CorruptedFileError>()
+                .having((e) => e.key, 'key', key)
+                .having((e) => e.cause, 'cause', contains('chunk 2')),
+          ),
+        );
+      });
+    });
   });
 }

@@ -11,8 +11,11 @@ class FaultyBackend extends ForwardingBackend {
 
   int _writes = 0;
   int _deletes = 0;
+  int _reads = 0;
   int? _failWriteAt;
   int? _failDeleteAt;
+  int? _failReadAt;
+  bool _failUpdateMetadata = false;
 
   /// Every prefix a [deletePrefix] call was made with.
   final List<String> deletedPrefixes = [];
@@ -22,8 +25,8 @@ class FaultyBackend extends ForwardingBackend {
   /// the gap between a read and the write that depends on it.
   Future<void> Function()? afterManifestHead;
 
-  /// Fails the [n]th [write] from now on (1 is the next one) with a
-  /// [WriteError] that stores nothing.
+  /// Fails the [n]th [write] or [writeStream] from now on (1 is the next
+  /// one) with a [WriteError] that stores nothing.
   void failWriteAt(int n) {
     _writes = 0;
     _failWriteAt = n;
@@ -36,16 +39,56 @@ class FaultyBackend extends ForwardingBackend {
     _failDeleteAt = n;
   }
 
+  /// Fails the [n]th [read] from now on (1 is the next one) with a
+  /// [ReadError].
+  void failReadAt(int n) {
+    _reads = 0;
+    _failReadAt = n;
+  }
+
+  /// Fails the next [updateMetadata] with a [WriteError] that changes
+  /// nothing.
+  void failUpdateMetadata() {
+    _failUpdateMetadata = true;
+  }
+
   /// Stops failing.
   void heal() {
     _failWriteAt = null;
     _failDeleteAt = null;
+    _failReadAt = null;
+    _failUpdateMetadata = false;
   }
 
   /// Whether the armed failure has fired.
   bool get failed =>
       (_failWriteAt != null && _writes >= _failWriteAt!) ||
-      (_failDeleteAt != null && _deletes >= _failDeleteAt!);
+      (_failDeleteAt != null && _deletes >= _failDeleteAt!) ||
+      (_failReadAt != null && _reads >= _failReadAt!);
+
+  @override
+  Future<Uint8List> read(String key) async {
+    _reads++;
+    if (_reads == _failReadAt) throw ReadError(key, cause: 'injected');
+    return inner.read(key);
+  }
+
+  @override
+  Future<void> updateMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+  }) async {
+    if (_failUpdateMetadata) {
+      _failUpdateMetadata = false;
+      throw WriteError(key, cause: 'injected');
+    }
+    await inner.updateMetadata(
+      key,
+      contentType: contentType,
+      metadata: metadata,
+    );
+  }
 
   @override
   Future<void> write(
@@ -56,6 +99,17 @@ class FaultyBackend extends ForwardingBackend {
     _writes++;
     if (_writes == _failWriteAt) throw WriteError(key, cause: 'injected');
     await inner.write(key, bytes, options);
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    _writes++;
+    if (_writes == _failWriteAt) throw WriteError(key, cause: 'injected');
+    await inner.writeStream(key, byteStream, options);
   }
 
   @override
