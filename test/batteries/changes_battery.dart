@@ -127,6 +127,17 @@ void _emissions() {
       await rec.stop();
     });
 
+    test('patchMetadata announces the key', () async {
+      final cellar = await _build();
+      await cellar.write('k', Uint8List.fromList([1]));
+      final rec = _Recorder(cellar.changes);
+
+      await cellar.patchMetadata('k', set: {'tag': 'x'});
+
+      expect(await rec.drain(), ['default k']);
+      await rec.stop();
+    });
+
     test('delete announces the key', () async {
       final cellar = await _build();
       await cellar.write('k', Uint8List.fromList([1]));

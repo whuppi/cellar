@@ -210,6 +210,36 @@ void _callerMetadata() {
           expect((await cellar.list('')).single.encrypted, isTrue);
         });
 
+        test('patchMetadata changes metadata only', () async {
+          final cellar = Cellar.withBackends(
+            {'main': stack},
+            defaultBucket: 'main',
+            keyPrefix: 'user/a',
+          );
+          await cellar.open();
+          await cellar.write(
+            'a',
+            bytes,
+            contentType: 'x/y',
+            metadata: {'keep': '1', 'drop': '2'},
+          );
+          final before = (await cellar.head('a'))!;
+
+          await cellar.patchMetadata('a', set: {'new': '3'}, remove: ['drop']);
+
+          final after = (await cellar.head('a'))!;
+          expect(after.metadata, {'keep': '1', 'new': '3'});
+          expect(after.contentType, 'x/y');
+          expect(after.size, before.size);
+          expect(after.encrypted, before.encrypted);
+          expect(after.lastModified, before.lastModified);
+          expect(await cellar.read('a'), bytes);
+          await expectLater(
+            cellar.patchMetadata('missing', set: {'k': 'v'}),
+            throwsA(isA<FileNotFoundError>()),
+          );
+        });
+
         test('what head returned can be written back', () async {
           await stack.write(
             'a',
@@ -389,32 +419,34 @@ void _reservedNames() {
         });
 
         for (final name in applicationRefused) {
-          test(
-            '$name is refused by write, writeStream and updateMetadata',
-            () async {
-              await expectLater(
-                cellar.write('a', bytes, metadata: {name: 'x'}),
-                throwsA(isA<ArgumentError>()),
-              );
-              await expectLater(
-                cellar.writeStream(
-                  'a',
-                  Stream.value(bytes),
-                  metadata: {name: 'x'},
-                ),
-                throwsA(isA<ArgumentError>()),
-              );
-              expect(await cellar.exists('a'), isFalse);
+          test('$name is refused by write, writeStream, updateMetadata and '
+              'patchMetadata', () async {
+            await expectLater(
+              cellar.write('a', bytes, metadata: {name: 'x'}),
+              throwsA(isA<ArgumentError>()),
+            );
+            await expectLater(
+              cellar.writeStream(
+                'a',
+                Stream.value(bytes),
+                metadata: {name: 'x'},
+              ),
+              throwsA(isA<ArgumentError>()),
+            );
+            expect(await cellar.exists('a'), isFalse);
 
-              await cellar.write('b', bytes, metadata: {'tag': '1'});
-              await expectLater(
-                cellar.updateMetadata('b', metadata: {name: 'x'}),
-                throwsA(isA<ArgumentError>()),
-              );
-              expect((await cellar.head('b'))!.metadata, {'tag': '1'});
-              expect(await cellar.read('b'), bytes);
-            },
-          );
+            await cellar.write('b', bytes, metadata: {'tag': '1'});
+            await expectLater(
+              cellar.updateMetadata('b', metadata: {name: 'x'}),
+              throwsA(isA<ArgumentError>()),
+            );
+            await expectLater(
+              cellar.patchMetadata('b', set: {name: 'x'}),
+              throwsA(isA<ArgumentError>()),
+            );
+            expect((await cellar.head('b'))!.metadata, {'tag': '1'});
+            expect(await cellar.read('b'), bytes);
+          });
         }
 
         test('an ordinary name is accepted everywhere', () async {

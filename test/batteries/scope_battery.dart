@@ -214,6 +214,71 @@ void runScopeBattery() {
       });
     });
 
+    group('patchMetadata', () {
+      late StorageScope scope;
+      setUp(() async {
+        scope = StorageScope(backend, keyPrefix: 'test');
+        await scope.write(
+          'a',
+          Uint8List.fromList([1, 2, 3]),
+          const WriteOptions(
+            contentType: 'image/png',
+            metadata: {'keep': '1', 'drop': '2', 'change': '3'},
+          ),
+        );
+      });
+
+      test('removes, then sets; content type and bytes stay', () async {
+        await scope.patchMetadata(
+          'a',
+          set: {'change': '30', 'new': '4'},
+          remove: ['drop'],
+        );
+        final info = (await scope.head('a'))!;
+        expect(info.metadata, {'keep': '1', 'change': '30', 'new': '4'});
+        expect(info.contentType, 'image/png');
+        expect(await scope.read('a'), Uint8List.fromList([1, 2, 3]));
+      });
+
+      test('a key in both set and remove is set', () async {
+        await scope.patchMetadata('a', set: {'drop': 'back'}, remove: ['drop']);
+        expect((await scope.head('a'))!.metadata['drop'], 'back');
+      });
+
+      test('removing a key that is not there changes nothing', () async {
+        await scope.patchMetadata('a', remove: ['absent']);
+        expect((await scope.head('a'))!.metadata, {
+          'keep': '1',
+          'drop': '2',
+          'change': '3',
+        });
+      });
+
+      test('a missing object throws FileNotFoundError', () async {
+        await expectLater(
+          scope.patchMetadata('missing', set: {'k': 'v'}),
+          throwsA(isA<FileNotFoundError>()),
+        );
+        expect(await scope.exists('missing'), isFalse);
+      });
+
+      test('refuses a name cellar keeps, and changes nothing', () async {
+        await expectLater(
+          scope.patchMetadata('a', set: {'generation': '1'}, remove: ['drop']),
+          throwsA(isA<ArgumentError>()),
+        );
+        await expectLater(
+          scope.patchMetadata('a', set: {'cellar.x': '1'}),
+          throwsA(isA<ArgumentError>()),
+        );
+        expect((await scope.head('a'))!.metadata, {
+          'keep': '1',
+          'drop': '2',
+          'change': '3',
+        });
+      });
+    });
+
     group('utilities', () {
       late StorageScope scope;
       setUp(() {
