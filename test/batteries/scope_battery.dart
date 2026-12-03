@@ -409,6 +409,17 @@ void _errorKeys() {
         );
       });
 
+      test('materialize', () async {
+        await expectLater(
+          scope.materialize('missing'),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+        await expectLater(
+          scope.materialize('missing', exclusive: true),
+          throwsA(named<FileNotFoundError>('missing')),
+        );
+      });
+
       test('copy, move and move onto itself', () async {
         await expectLater(
           scope.copy('missing', 'dst'),
@@ -508,6 +519,15 @@ void _errorKeys() {
         faulty.failDeleteAt(1);
         await expectLater(
           scope.delete('present'),
+          throwsA(named<WriteError>('present', cause: 'injected')),
+        );
+      });
+
+      test('a materialize that fails on the copy', () async {
+        await scope.write('present', one);
+        faulty.failMaterialize();
+        await expectLater(
+          scope.materialize('present', exclusive: true),
           throwsA(named<WriteError>('present', cause: 'injected')),
         );
       });

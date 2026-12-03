@@ -16,6 +16,7 @@ class FaultyBackend extends ForwardingBackend {
   int _lists = 0;
   int? _failListAt;
   bool _failUpdateMetadata = false;
+  bool _failMaterialize = false;
 
   /// Every prefix a [deletePrefix] call was made with.
   final List<String> deletedPrefixes = [];
@@ -59,8 +60,15 @@ class FaultyBackend extends ForwardingBackend {
     _failUpdateMetadata = true;
   }
 
+  /// Fails the next [materialize] of an object that exists with a
+  /// [WriteError], as a copy of the object that a full volume stops does.
+  void failMaterialize() {
+    _failMaterialize = true;
+  }
+
   /// Stops failing.
   void heal() {
+    _failMaterialize = false;
     _failWriteAt = null;
     _failDeleteAt = null;
     _failReadAt = null;
@@ -143,6 +151,22 @@ class FaultyBackend extends ForwardingBackend {
     _writes++;
     if (_writes == _failWriteAt) throw WriteError(destKey, cause: 'injected');
     await inner.copy(sourceKey, destKey);
+  }
+
+  /// A handle on the key itself: this backend has no files. A missing key is
+  /// a [FileNotFoundError], and an armed [failMaterialize] a [WriteError].
+  @override
+  Future<MaterializedFile> materialize(
+    String key, {
+    bool decrypt = true,
+    bool exclusive = false,
+  }) async {
+    if (!await inner.exists(key)) throw FileNotFoundError(key);
+    if (_failMaterialize) {
+      _failMaterialize = false;
+      throw WriteError(key, cause: 'injected');
+    }
+    return MaterializedFile(localPath: key, key: key, release: () async {});
   }
 
   @override

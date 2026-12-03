@@ -149,6 +149,33 @@ void runDatabaseFileBattery() {
         );
       });
 
+      test('a registered database file does not waive an object at its key, '
+          'whichever way the object is written', () async {
+        await backend.databaseFile('m');
+        await plantChunkedObject(backend.backing, 'm/x', one);
+
+        await expectLater(
+          backend.write('m', one),
+          throwsA(conflict('m', 'm/x')),
+        );
+        await expectLater(
+          backend.writeStream('m', Stream.value(one)),
+          throwsA(conflict('m', 'm/x')),
+        );
+        expect(await backend.exists('m/x'), isTrue);
+      });
+
+      test('an object does not waive a database file at its key', () async {
+        await plantChunkedObject(backend.backing, 'n', one);
+        await plantChunkedObject(backend.backing, 'n/x', one);
+
+        await expectLater(
+          backend.databaseFile('n'),
+          throwsA(conflict('n', 'n/x')),
+        );
+        expect(await backend.isDatabaseFile('n'), isFalse);
+      });
+
       test('registering the same key again is not a conflict', () async {
         await backend.databaseFile('i/db');
         await backend.databaseFile('i/db');

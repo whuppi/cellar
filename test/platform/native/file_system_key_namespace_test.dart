@@ -10,7 +10,9 @@ import 'package:cellar/cellar_lowlevel.dart'
     show
         ChunkedBackend,
         EncryptedBackend,
+        FileNotFoundError,
         KeyConflictError,
+        StorageScope,
         WriteError,
         WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
@@ -81,6 +83,26 @@ void main() {
 
         expect(await disk.fileExists('/s/d.meta.json'), isFalse);
         expect(await backend.read('d/x'), one);
+      },
+    );
+
+    test(
+      'a prefixed scope names the caller\'s key when materialize fails',
+      () async {
+        final scope = StorageScope(backend, keyPrefix: 'user/u1');
+        await expectLater(
+          scope.materialize('missing'),
+          throwsA(
+            isA<FileNotFoundError>().having((e) => e.key, 'key', 'missing'),
+          ),
+        );
+
+        await scope.write('present', one);
+        disk.throwAt(1, FileSystemException('No space left on device', '/tmp'));
+        await expectLater(
+          scope.materialize('present', exclusive: true),
+          throwsA(isA<WriteError>().having((e) => e.key, 'key', 'present')),
+        );
       },
     );
 

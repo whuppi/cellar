@@ -667,6 +667,17 @@ void runIndexedDbCommitBattery() {
         },
       );
 
+      test('a prefixed scope names the caller\'s key when materialize finds '
+          'nothing', () async {
+        final scope = StorageScope(backend, keyPrefix: 'user/u1');
+        await expectLater(
+          scope.materialize('missing'),
+          throwsA(
+            isA<FileNotFoundError>().having((e) => e.key, 'key', 'missing'),
+          ),
+        );
+      });
+
       test('a closed connection is a ReadError', () async {
         final proto = _prototype('IDBDatabase');
         _patch(
