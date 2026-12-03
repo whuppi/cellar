@@ -80,6 +80,13 @@ Each names the test, or says that none exists.
    **Durability mechanics**). A flush that fails fails the write and is
    never retried. Metadata lives in sidecars so `head` and `list` never
    parse bodies.
+   **Metadata never lies about its body.** `head` and `list` return the
+   content type and metadata that were written with the bytes that are
+   there now, or, when a crash interrupted a replace, those written with
+   the bytes before it. Never a mix of the two, never torn, never those of
+   a body that is gone. Held by
+   `test/platform/native/file_system_sidecar_test.dart`, which runs every
+   write path over every prior state of the key at every crash point.
    Every string cellar persists (directory, database and store names,
    metadata keys, sidecar filenames) is frozen, so a rename cannot orphan
    stored data. Held by the "failed writeStream" group of
@@ -87,7 +94,8 @@ Each names the test, or says that none exists.
    `test/platform/native/file_system_kill_test.dart`,
    `test/platform/native/file_system_power_cut_test.dart`,
    `test/platform/native/file_system_flush_calls_test.dart`,
-   `test/platform/native/file_system_partial_state_test.dart` and
+   `test/platform/native/file_system_partial_state_test.dart`,
+   `test/platform/native/file_system_sidecar_test.dart` and
    `test/platform/native/frozen_strings_test.dart`.
 7. **Creator disposes.** A backend disposes only what it constructed.
    Decorators never dispose the backend they wrap; `Cellar.close()`
@@ -295,7 +303,7 @@ empty object under the key. `writeFile` does not flush; the caller does.
 | Flush | filesystem writes and deletes | A returned write is stored to the bucket's durability level, and a returned delete stays deleted. See the limits below. |
 | Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is written last for crash safety. |
 | Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (rename works with handles open) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and the key grammar (no `.`-leading segments) makes collision with real keys impossible. From the caller's view, `delete()` always succeeds immediately on every OS, and live materialize handles keep working (POSIX semantics; Windows-equivalent via the rename). POSIX pays nothing — plain `File.delete()`. |
-| Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap. The body is the source of truth; an unparseable sidecar is deleted and rebuilt silently on the next write (`head` meanwhile returns empty metadata). Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
+| Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
 | Backup exclusion | iOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI) · macOS (`tmutil addexclusion`) | `BucketConfig(osBackup: false)` excludes the bucket root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
 
 ### Limits of the durability promise
@@ -324,9 +332,60 @@ empty object under the key. `writeFile` does not flush; the caller does.
   of the calls cellar makes, not what a real disk or file system does with
   them. Windows, iOS and Android run the real flush only in CI's full
   matrix or on a device.
-- The sidecar's own writes and deletes are flushed by file only, and the
-  order of sidecar and body is not yet protected against a power cut.
+- A body changed or restored from outside cellar, so that it matches
+  neither identity in its sidecar, keeps the metadata last written.
+- Two replaces of one key with the same size inside one tick of the file
+  system's clock and with different metadata cost one read of the body
+  (a checksum) when a crash falls between them. A `copy` has no checksum,
+  because the operating system copies the bytes, so a crash between the
+  sidecar and the body of such a copy can show the new metadata on the old
+  bytes.
+- `deletePrefix` with a prefix that is not a folder (`photos/img_`)
+  deletes a body and its sidecar as separate entries and flushes after
+  both, so a power cut can leave a body whose sidecar is gone.
 - On web the level is accepted and not used yet.
+
+### The filesystem sidecar
+
+`<key>.meta.json` is one JSON object. `contentType` and `metadata` at its
+top are the current object's, where version 1.0.0 put them. Two fields
+describe a replace:
+
+- `body` identifies the bytes the top fields were written with: `size`,
+  `modified` (microseconds since the epoch, UTC, as the file system reports
+  it for the flushed temp before it is renamed) and, for bytes that passed
+  through Dart, `crc32`.
+- `previous` holds `contentType`, `metadata` and `body` of the object that
+  was at the key when the replace began (`body` is null when the key held
+  none). `updateMetadata` writes no `previous`.
+
+A sidecar from 1.0.0 has the two top fields only and reads as current with
+no identity. Cellar never sets a modification time.
+
+**The reader** (`head`, `list` and `copy` use it) stats the body, then:
+
+1. no sidecar, or one that is not a JSON object: no content type, no
+   metadata, and nothing deleted;
+2. the body matches `previous`'s size and time and not the current
+   identity: the previous content type and metadata;
+3. the body matches both and they differ in content type or metadata: when
+   both carry a `crc32`, the one that matches the CRC-32 of the body, the
+   current one if neither does;
+4. anything else, a body that matches neither included: the current
+   content type and metadata.
+
+**The writer** (`write`, `writeStream`, `copy`, `copyDatabaseFile`) fills
+and flushes a body temp, then commits a sidecar describing both outcomes
+(a temp, flushed, renamed over, its folder flushed), then renames the body
+temp over the key (the commit point) and flushes the folders. When the new
+object has no metadata and a sidecar existed, that sidecar is written first
+and deleted last, without a flush. A sidecar is never rewritten in place.
+`updateMetadata` commits a sidecar the same way, or deletes it and flushes
+when the new metadata is empty, and throws `FileNotFoundError` for a key
+with no object. `delete` removes the body and flushes, then removes the
+sidecar and flushes. A sidecar without a body is ignored; a body without
+its sidecar would be an object that lost its metadata, so the body goes
+first.
 
 ### The IndexedDB record shape
 

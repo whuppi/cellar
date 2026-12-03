@@ -198,6 +198,8 @@ Future<Uint8List> decryptChunk(
 
 The first open of a bucket on web upgrades its IndexedDB database to version 2 in place. A 1.0.0 build opening an upgraded database fails with a version error, so ship every tab and deployment on 2.0.0 together.
 
+`updateMetadata` on a filesystem key that holds no object now throws `FileNotFoundError`. In 1.0.0 it wrote a metadata file for an object that did not exist. Web already threw, so code that runs on both platforms needs no change. Write the object first, or catch `FileNotFoundError`.
+
 ### Renamed
 
 | Old | New |
