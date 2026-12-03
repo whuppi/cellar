@@ -1,8 +1,25 @@
 # Updating cellar
 
+> **Type:** maintenance · **Scope:** cellar · **Status:** SHIPPED · **Last verified:** 2026-12-03
+
 Maintenance recipes. For architecture see
 [`ARCHITECTURE.md`](ARCHITECTURE.md). For capability status see
 [`CAPABILITY_ROADMAP.md`](CAPABILITY_ROADMAP.md).
+
+---
+
+## When to update
+
+| Trigger | Recipe |
+|---|---|
+| A dependency or SDK bump | S1 — Upgrade a dependency |
+| A new substrate (a backend) is wanted | S2 — Add a backend |
+| A new decorator is wanted | S3 — Add a decorator |
+| A backend can hold a file an engine opens in place | S3b — Make a backend a database-file host |
+| A new `Cellar` method or `StorageBackend` capability | S4 — Add a facade method |
+| An OS behaves differently for a file operation | S5 — Add an OS quirk |
+| Cutting a release | S6 — Release |
+| A change reaches what `cellar_flutter` re-exports or forwards | S7 — Keep the satellite `cellar_flutter` in step |
 
 ---
 
@@ -22,30 +39,7 @@ trust memory or docs):
 | Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/windows_file_system_os.dart` tombstones | never expected to change; the CI Windows leg would catch it |
 | dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in lib, example, and test | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
 | `dart test -p chrome`, never `flutter test --platform chrome` | `make test-web` | flutter_test bumps — CanvasKit hangs headless Chrome (see dart_test.yaml) |
-
-## Renamed, not reformatted — 2.0.0
-
-The vocabulary moved to the object-store words the field already uses:
-buckets, keys, prefixes, objects. Every row below is a Dart identifier.
-Nothing on disk moved — a directory name, an IndexedDB database or store
-name, a metadata key and a sidecar filename all read byte-for-byte what
-they read before, and `test/platform/native/frozen_strings_test.dart` pins
-every one of them. Every row is a name 1.0.0 shipped.
-
-| Was | Is now |
-|---|---|
-| `PartitionConfig` | `BucketConfig` |
-| `defaultPartitionName` | `defaultBucketName` |
-| `Cellar(partitions:, defaultPartition:)` | `Cellar(buckets:, defaultBucket:)` |
-| `partition:` on every facade method | `bucket:` |
-| `copyAcrossPartitions` · `moveAcrossPartitions` | `copyAcrossBuckets` · `moveAcrossBuckets` |
-| `wipePartition` · `movePartition` | `wipeBucket` · `moveBucket` |
-| `partitionNames` | `bucketNames` |
-| `validatePartitionName` | `validateBucketName` |
-| `initBackendForPartition` | `initBackendForBucket` |
-| `StorageScope.fileSize` · `Cellar.fileSize` | `objectSize` |
-| `src/cellar/partition_config.dart` | `bucket_config.dart` |
-
+| Every string cellar persists — filesystem suffixes, directory names, IndexedDB database and store names, metadata keys, sidecar filenames | `test/platform/native/frozen_strings_test.dart` | any rename sweep — a renamed identifier is free, a renamed stored string orphans every object already written |
 
 ## S1 — Upgrade a dependency
 
@@ -133,8 +127,9 @@ plain backend.
    scope-relative keys (`storage_scope.dart` `_unscoped` is the rule).
 3. Battery coverage in `cellar_battery.dart` (or `scope_battery.dart`),
    which runs on both worlds automatically.
-4. Consider the example: if the capability is user-visible, it earns an
-   op button on the matching tab + a journey step.
+4. If the capability is user-visible, it earns a section in
+   `example/main.dart` and its pinned lines in
+   `test/example/example_battery.dart`; the gate is `make check`.
 
 ## S5 — Add an OS quirk
 
@@ -161,34 +156,7 @@ surface".
 
 ---
 
-## S7 — Device backup-size observation (iOS) — OBSERVED
-
-Done on a real iPhone (see the roadmap row for the verdict). The A/B
-that proved it, reproducible any time:
-
-1. Build + install the probe (plants ~8 MiB in an `osBackup: false`
-   bucket + a 16 KiB control in a backed-up one; sanity-asserts the
-   exclusion via the OS resource layer on the way out):
-   `fvm flutter build ios --release -t integration_test/backup_size_probe_test.dart`
-   then `xcrun devicectl device install app --device <id>
-   build/ios/iphoneos/Runner.app`, from the `cellar_flutter` example.
-   Launch the app once by tapping its icon (the probe runs at launch).
-2. Settings → iCloud → Back Up Now; then Manage Account Storage →
-   Backups → this iPhone: the app should be absent or tiny (dev apps
-   only appear once they carry backup-eligible bytes).
-3. The control round: same steps with
-   `backup_size_probe_control_test.dart` (adds ~8 MiB to the BACKED-UP
-   bucket). After another backup the app appears at ~8 MB — proving
-   dev apps do show in that list, so step 2's absence was the exclusion
-   working, and the excluded bytes (still on device) never entered.
-4. Clean up by uninstalling the app.
-
-Notes for reruns: the phone needs Developer Mode on; wireless install
-works but `flutter drive` uninstalls the app afterwards — use the
-build + `devicectl install` + manual-launch path above so the data
-survives the backup cycle.
-
-## S8 — Keep the satellite `cellar_flutter` in step
+## S7 — Keep the satellite `cellar_flutter` in step
 
 `cellar_flutter` is the one satellite: it depends on the published
 `cellar` release (`cellar: ^1.0.0` in its `pubspec.yaml`) and re-exports
@@ -206,7 +174,7 @@ dependency; local co-development uses its `pubspec_overrides.yaml`.
    `cellar_flutter` change, with a test that constructs with it.
 4. A breaking change here (a major) needs a `cellar_flutter` major or a
    documented floor raise in the same bump PR; read its changelog
-   before you merge it.
+   before you merge it. The gate is `make check` in `cellar_flutter`.
 
 ---
 
