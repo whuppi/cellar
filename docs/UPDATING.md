@@ -12,14 +12,17 @@ Maintenance recipes. For architecture see
 
 | Trigger | Recipe |
 |---|---|
-| A dependency or SDK bump | S1 — Upgrade a dependency |
-| A new substrate (a backend) is wanted | S2 — Add a backend |
-| A new decorator is wanted | S3 — Add a decorator |
-| A backend can hold a file an engine opens in place | S3b — Make a backend a database-file host |
-| A new `Cellar` method or `StorageBackend` capability | S4 — Add a facade method |
-| An OS behaves differently for a file operation | S5 — Add an OS quirk |
-| Cutting a release | S6 — Release |
-| A change reaches what `cellar_flutter` re-exports or forwards | S7 — Keep the satellite `cellar_flutter` in step |
+| A dependency bump (a Dependabot or `chore/lockfiles` pull request) | [S1 — Upgrade a dependency](#s1--upgrade-a-dependency) |
+| A Flutter SDK pull request (`chore/flutter-sdk`) | [Flutter version pinning](#flutter-version-pinning) |
+| A pins pull request (`chore/pins`) | [The pins](#the-pins) |
+| A new backend is wanted | [S2 — Add a backend](#s2--add-a-backend) |
+| A new decorator is wanted | [S3 — Add a decorator](#s3--add-a-decorator) |
+| A backend can hold a file an engine opens in place | [S3b — Make a backend a database-file host](#s3b--make-a-backend-a-database-file-host) |
+| A new `Cellar` method or `StorageBackend` capability | [S4 — Add a facade method](#s4--add-a-facade-method) |
+| An OS behaves differently for a file operation | [S5 — Add an OS quirk](#s5--add-an-os-quirk) |
+| Before cutting a release | [S6 — Release](#s6--release) |
+| A change reaches what `cellar_flutter` re-exports or forwards | [S7 — Keep the satellite `cellar_flutter` in step](#s7--keep-the-satellite-cellar_flutter-in-step) |
+| A release run does not start, or fails | [Release mechanics](#release-mechanics), Failure recovery |
 
 ---
 
@@ -27,7 +30,7 @@ Maintenance recipes. For architecture see
 
 cellar leans on behaviors that are not part of anyone's semver-stable
 API. Every dependency or SDK bump re-verifies the affected rows against
-the NEW version's source (read the source in the pub cache — never
+the new version's source (read the source in the pub cache — never
 trust memory or docs):
 
 | Pinned behavior | Where it's relied on | Re-verify when |
@@ -40,6 +43,58 @@ trust memory or docs):
 | dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in lib, example, and test | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
 | `dart test -p chrome`, never `flutter test --platform chrome` | `make test-web` | flutter_test bumps — CanvasKit hangs headless Chrome (see dart_test.yaml) |
 | Every string cellar persists — filesystem suffixes, directory names, IndexedDB database and store names, metadata keys, sidecar filenames | `test/platform/native/frozen_strings_test.dart` | any rename sweep — a renamed identifier is free, a renamed stored string orphans every object already written |
+
+---
+
+## Flutter version pinning
+
+cellar is pure Dart and needs no Flutter SDK, but the repository pins
+one: `.fvmrc` names the Flutter release, and the `Makefile` runs every
+gate through `fvm dart`, so that release supplies the Dart SDK for the
+gates and for CI. `.fvmrc` is the only place the version is written; the
+`environment.sdk` range in `pubspec.yaml` is the floor consumers need and
+moves by hand only when the code needs a newer Dart.
+
+### The pins
+
+| Pin | Holds | Bumped by |
+|---|---|---|
+| `.fvmrc` | The Flutter SDK release | The `flutter-sdk` job of the shared `upgrade-check.yml`: a draft pull request from `chore/flutter-sdk`, daily at 08:00 UTC |
+| `pubspec.lock` | The resolved dependency versions | The `lockfiles` job of the same workflow (`chore/lockfiles`, in-range updates); Dependabot (weekly, pub only, into `dev`) for the constraints |
+| `tool/versions.env`, `PANA_VERSION` | The pana version the `platforms` gate runs | The local `pins` job of `upgrade-check.yml`, which runs `tool/ci/upgrade.sh apply` and opens a draft pull request from `chore/pins`; the script tracks the latest pana on pub.dev |
+| Every `uses:` ref in `.github/` | The `whuppi/ci` version and the third-party action SHAs | The `action-refs` sweep of the same workflow (`chore/action-refs`); Dependabot has no `github-actions` entry on purpose |
+| The fvm, Chrome and gate-binary pins | The tools the shared actions install | `whuppi/ci` itself; they arrive with a `whuppi/ci` release |
+
+The Flutter pin and `PANA_VERSION` move together. `tool/platforms_gate.sh`
+installs the pinned pana on the SDK `.fvmrc` selects, and pana needs a
+recent stable SDK: when the SDK cannot run the pinned pana, the install
+fails loudly and `make platforms` goes red. A `chore/pins` pull request
+that raises `PANA_VERSION` can therefore need the `chore/flutter-sdk`
+pull request first, and an SDK pull request is checked with
+`make platforms` for the same reason.
+
+### Upgrading Flutter
+
+A `chore/flutter-sdk` pull request changes only `.fvmrc`. What it can
+still break is code, which the steps below find.
+
+1. Read the Flutter and Dart release notes and breaking-change guides of
+   every release between the old pin and the new one.
+2. For each change, search this repository for what it touches and apply
+   its migration. Run the `dart fix` code a guide names, then
+   `fvm dart fix --apply` once more.
+3. Run `make platforms`. When it fails on the pana install, move
+   `PANA_VERSION` as the previous section says.
+4. Run `make check`. A failure of `analyze-floor` after a fix means the
+   fix uses an API newer than a lower bound in `pubspec.yaml`; raise the
+   bound (S1, step 3).
+5. Add the `ready-to-test` label and read every row of the Full Test run.
+6. Merge the pull request whole, or keep it open.
+
+There is no second pass over an app template: `example/` holds one Dart
+file and a README, with no platform folders to compare.
+
+---
 
 ## S1 — Upgrade a dependency
 
@@ -54,22 +109,21 @@ trust memory or docs):
 
 1. New sibling folder under `lib/src/backends/<name>/` implementing
    `StorageBackend`. Platform-variant code follows the seam rules
-   (`ARCHITECTURE.md`, the platform-seam section): plain-named switch, `_native`/`_web` impls,
-   stub default that mirrors the full surface.
+   (**The platform seam** in `ARCHITECTURE.md`): plain-named switch,
+   `_native`/`_web` impls, stub default that mirrors the full surface.
 2. `cellar/` and `core/` are not touched. If the backend needs a
    BYO seam (a transport or client interface), the interface lives in the backend's
    own folder.
 3. Entrypoint: export from `cellar_lowlevel.dart`, or give it its own
-   `lib/cellar_<name>.dart` barrel when its deps shouldn't ride along
-   (the `lib/cellar_<name>.dart` pattern).
+   `lib/cellar_<name>.dart` barrel when its deps shouldn't ride along.
 4. **Its first test is one `runStorageBackendConformance` invocation in
-   EACH runner** (`test/runners/`). Backend-specific behavior gets its
+   each runner** (`test/runners/`). Backend-specific behavior gets its
    own battery; anything genuinely platform-bound goes under
    `test/platform/`.
 5. `make platforms` — a new dependency can silently drop platforms
-   from pana's walk; check its pubspec and barrel imports BEFORE
+   from pana's walk; check its pubspec and barrel imports before
    importing it.
-6. Roadmap section + changelog entry.
+6. Roadmap section + changelog entry. The gate is `make check`.
 
 ## S3 — Add a decorator
 
@@ -77,44 +131,45 @@ Same as a backend but under `lib/src/decorators/<name>/`: implement
 `StorageBackend`, wrap `inner`, never dispose what you didn't create.
 Conformance-run it over `InMemoryBackend` in both runners (the
 chunked/encrypted invocations are the template). If it composes with
-others, add a stack to `stack_battery.dart`.
+others, add a stack to `stack_battery.dart`. The gate is `make check`.
 
 ## S3b — Make a backend a database-file host
 
-A database file is a key an engine opens in place — see the database-file
-section of `ARCHITECTURE.md` for the kind and the per-substrate truths.
-A backend earns the capability only when its substrate can hand an
-engine something to open; a remote object store cannot, and stays a
-plain backend.
+A database file is a key an engine opens in place — see **Database files**
+in `ARCHITECTURE.md` for the kind and **The per-backend truths** for how
+the two backends differ. A backend earns the capability only when it can
+hand an engine something to open; a remote object store cannot, and
+stays a plain backend.
 
 1. `implements DatabaseFileHost` on the concrete backend, never on
-   `StorageBackend`. Answer the `DatabaseFile` form its substrate speaks,
-   or add a form to the sealed type when the substrate is genuinely a
-   third one (a path and an IndexedDB database are the two that ship).
-2. `databaseFile` prepares whatever the substrate needs so an engine can
+   `StorageBackend`. Answer the `DatabaseFile` form the backend speaks,
+   or add a form to the sealed type when the backend is genuinely a
+   third kind (a path and an IndexedDB database are the two that ship).
+2. `databaseFile` prepares whatever the backend needs so an engine can
    open the key, and touches no bytes. Calling it twice answers the same
-   file. It does NOT create the storage — the engine does that on its
+   file. It does not create the storage — the engine does that on its
    first open, and until then the key reads as empty.
-3. `isDatabaseFile` answers whether this backend TRACKS the key as one. A
-   substrate where every key is already a file answers false and lets
-   its ordinary object operations cover database files. A substrate that
+3. `isDatabaseFile` answers whether this backend tracks the key as one. A
+   backend where every key is already a file answers false and lets
+   its ordinary object operations cover database files. A backend that
    keeps them apart answers from its own registry, and then owes
    overrides of `exists`, `head`, `list`, `delete`, `deletePrefix` and
    `copy` so the key is a member of the key space rather than a secret.
 4. `copyDatabaseFile` resolves the destination through
    `dest.databaseFile(destKey)` — never by type-testing `dest`, which a
-   decorator wrapping the same substrate would fail. Check the answer's
+   decorator wrapping the same backend would fail. Check the answer's
    form instead and throw `ArgumentError` when it belongs to another
-   substrate.
+   kind.
 5. The stub mirrors the surface, so the analyzer resolves real
    signatures on every platform.
 6. Battery under `test/platform/<world>/`, invoked from that world's
    runner. Cover the round trip, key-space membership, the copy's
    fidelity, delete and deletePrefix, and what object reads do to a
    database-file key — that last one is the sharpest edge and differs
-   by substrate.
-7. Roadmap row + changelog entry, and a row in the per-substrate truths
-   table if the new host answers any of them differently.
+   by backend.
+7. Roadmap row + changelog entry, and a row in the per-backend truths
+   table if the new host answers any of them differently. The gate is
+   `make check`.
 
 ## S4 — Add a facade method
 
@@ -138,28 +193,33 @@ subclass wired into `current()` — the package's only `Platform.isX`
 site). Never an inline branch in `file_system_backend_native.dart`.
 White-box tests import the native file directly and inject `os:`;
 cross-OS behavior is testable from any host that way, with the real-OS
-CI leg as the final proof.
+CI leg as the final proof. The gate is `make check`.
 
 ## S6 — Release
 
-Versions, tags, and publishing belong to the reusable `whuppi/ci`
-release workflow (`.github/workflows/release.yml` calls it):
-`version: 0.0.0` in pubspec is a placeholder stamped at publish time
-from the changelog's top untagged heading. You only write the changelog
-summary — one untagged version max per lane file (`CHANGELOG.pre.md`
-for dev/prereleases, `CHANGELOG.md` for prod/stable).
+A release is a changelog entry that reaches `dev` (a prerelease) or
+`prod` (a stable release). Versions, tags and publishing belong to the
+shared release workflow; **Release mechanics** below holds the rules and
+the failure table.
 
-The pipeline itself — gate → discover → publish across the two lanes,
-and the GitHub environment approval that gates every pub.dev push — is
-the shared engine; see whuppi/ci's architecture doc, "The release
-surface".
+1. Read the released floor: `git fetch --tags origin`, then the changelog
+   as it stands at the newest tag.
+2. Write the entry from the diff since that tag, in the changelog's own
+   standard (the comment block at the top of each file). A breaking
+   bullet also needs its section in `docs/MIGRATION.md`.
+3. Preview what pub.dev will show as the changelog (see **Release
+   mechanics**, "Preview the pub.dev changelog").
+4. Run `make test-guards`: it checks the entry's shape and its
+   migration section.
+5. Follow the prerelease or the stable steps in **Release mechanics**.
+   The gate is `make check` green on the pull request.
 
 ---
 
 ## S7 — Keep the satellite `cellar_flutter` in step
 
 `cellar_flutter` is the one satellite: it depends on the published
-`cellar` release (`cellar: ^1.0.0` in its `pubspec.yaml`) and re-exports
+`cellar` release (the caret floor of `cellar` in its `pubspec.yaml`) and re-exports
 `package:cellar/cellar.dart`. It is never a submodule or a path
 dependency; local co-development uses its `pubspec_overrides.yaml`.
 
@@ -178,6 +238,122 @@ dependency; local co-development uses its `pubspec_overrides.yaml`.
 
 ---
 
+## Release mechanics
+
+Versions, tags and publishing belong to the shared `whuppi/ci` release
+workflow, which `.github/workflows/release.yml` calls. The shared engine
+is described in `docs/ARCHITECTURE.md` of [whuppi/ci](https://github.com/whuppi/ci)
+under "The release surface"; the modes of its `tool/ci/release.sh` are
+listed in that script's header. This section holds what is cellar's own.
+
+### Branches and lanes
+
+| Branch | Changelog file | Releases | Approval environment |
+|---|---|---|---|
+| `dev` | `CHANGELOG.pre.md` | Prereleases, `X.Y.Z-dev.N` | `dev` |
+| `prod` | `CHANGELOG.md` | Stable releases, `X.Y.Z` | `prod` |
+
+Pull requests target `dev`. A stable release reaches `prod` through a
+pull request from `dev`. The publish job waits for the approval of the
+environment named after the branch. The two lanes are independent: each
+file keeps its own version sequence, the stable lane skips a prerelease
+heading, and the prerelease lane skips a stable heading.
+
+`version: 0.0.0` in `pubspec.yaml` is a placeholder. The release stamps
+the heading's version into the tagged commit only.
+
+### Rules
+
+- Change `dev` and `prod` through pull requests.
+- Never force-push `dev` or `prod`, and never skip a git hook.
+- Keep one untagged heading at the top of each changelog file. Every
+  heading below it already has its git tag. `PR Checks` and the release
+  gate reject a second untagged heading.
+
+### Prerelease
+
+1. Pull request: add `## X.Y.Z-dev.N` at the top of `CHANGELOG.pre.md`
+   with the summary, in the pull request that carries the change or in
+   its own.
+2. Pull request: wait for `CI` and `PR Checks` to pass, then
+   squash-merge into `dev`.
+3. Automatic: the push touches `CHANGELOG.pre.md`, so `Release` starts.
+   The gate fires when the push added a heading. `discover` stamps the
+   version over the `0.0.0` placeholder in a tag commit and creates the
+   GitHub release, then `git-install-note` adds the git install snippet.
+4. Manual: approve the `dev` environment. The publish job runs
+   `dart pub publish` and adds the pub.dev install snippet.
+
+### Stable
+
+1. Pull request: add `## X.Y.Z` at the top of `CHANGELOG.md`,
+   consolidating the prerelease entries that ship under it, and merge it
+   into `dev`. The push touches `CHANGELOG.md`, which the `dev` lane does
+   not read, so nothing is released.
+2. Pull request: open a pull request from `dev` to `prod` titled
+   `release: promote dev to prod — X.Y.Z` and merge it with a merge
+   commit. The `1.0.0` promotion is the model: `git log --merges origin/prod`.
+3. Automatic: the push to `prod` touches `CHANGELOG.md`, so `Release`
+   starts and runs the same gate, `discover` and `git-install-note`.
+4. Manual: approve the `prod` environment; publish runs.
+
+After a promotion the merge commit exists on `prod` only, so `prod` is one
+commit ahead of `dev`.
+
+### Run a release by hand
+
+Use this when `Release` did not start, or to repeat it. `--ref` is the
+branch the workflow runs on, `--field branch` is the input the release
+reads, and the two must match:
+
+```bash
+gh workflow run "Release" --repo whuppi/cellar --ref dev --field branch=dev
+```
+
+Without a before-commit, the gate falls back to a tag check: when the top
+heading already has a tag, the run is skipped.
+
+### Rebuild a release
+
+When the GitHub release exists but its notes or stamped content are wrong,
+and the version has not reached pub.dev, delete the release and the tag,
+then run the release by hand:
+
+```bash
+gh release delete vX.Y.Z --repo whuppi/cellar --yes
+git push origin --delete refs/tags/vX.Y.Z
+```
+
+`discover` skips a version whose release exists, which is why the delete
+comes first.
+
+### Preview the pub.dev changelog
+
+`release.sh --stamp-changelog` overwrites `CHANGELOG.md` in the folder it
+runs in, so run it in a copy. It needs `GITHUB_REPOSITORY` and a checkout
+of whuppi/ci:
+
+```bash
+mkdir -p "$TMPDIR/changelog-preview"
+cp CHANGELOG.md CHANGELOG.pre.md pubspec.yaml "$TMPDIR/changelog-preview/"
+cd "$TMPDIR/changelog-preview"
+GITHUB_REPOSITORY=whuppi/cellar bash <whuppi/ci checkout>/tool/ci/release.sh --stamp-changelog vX.Y.Z
+```
+
+The stamped file is `CHANGELOG.md` in the copy.
+
+### Failure recovery
+
+| Failure | Fix |
+|---|---|
+| `Release` did not start after a merge | The push did not touch the lane's changelog file, or it added no heading. Run the release by hand |
+| `Version sanity` failed | Two untagged headings sit in one file. Merge them into the higher version, open a pull request to the lane's branch, and the gate runs again |
+| `discover` failed, no release exists | Re-run the failed jobs; `discover` skips a version whose release exists |
+| A release exists, publish failed | Re-run the failed job. It uses the `PUB_CREDENTIALS` secret and the environment of the branch |
+| Wrong release notes or stamped content | Rebuild the release, as above |
+
+---
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -187,3 +363,7 @@ dependency; local co-development uses its `pubspec_overrides.yaml`.
 | A battery passes on VM but fails on Chrome | Backend behavior diverged between worlds | The conformance battery is the contract — fix the backend, never fork the battery per platform |
 | `git mv` of a case-only rename does nothing on macOS | Case-insensitive filesystem | Two-step rename: `git mv name tmp && git mv tmp Name` |
 | `make analyze` clean locally, red in CI | Analysis ran against a stale `.dart_tool` | `dart pub get` first; `make check` does this ordering for you |
+| `Release` did not start after a merge | The push touched neither changelog file, or added no heading | Run the release by hand (**Release mechanics**, Failure recovery) |
+| `Release` stops at `Version sanity` | A changelog file holds two untagged headings | Merge them into the higher version (**Release mechanics**, Failure recovery) |
+| `make platforms` fails on the pana install after a pins or SDK pull request | The pinned SDK cannot run the pinned pana | Merge the `chore/flutter-sdk` pull request first (see **The pins**) |
+| `make analyze-floor` fails after a Flutter SDK pull request | A fix for the new SDK uses an API newer than a lower bound in `pubspec.yaml` | Raise the bound (S1, step 3) |
