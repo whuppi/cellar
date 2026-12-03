@@ -468,16 +468,29 @@ n+1, then the manifest naming n+1, then removes generation n.
   takes a record for `K` when it is exactly `K__g<digits>__c<digits>`
   (`chunkRecordsOf`). Another object `U` owns `U__manifest` and
   `U__g<n>__c<m>`, and the tail splits only one way, so none of them equals a
-  record of `K` unless `U` is `K`. `deletePrefix(prefix)` stays a raw prefix
-  delete of the backing: the prefix is the caller's own, as in S3.
+  record of `K` unless `U` is `K`.
+- **`deletePrefix`.** A prefix is a raw string prefix of KEYS, not of
+  records. A prefix that is empty or ends in `/` is forwarded to the backing
+  as it is: a record is a key plus a suffix, a key cannot end in `/` and a
+  suffix holds none, so every record that begins with such a prefix belongs
+  to an object whose key begins with it. Any other prefix can end inside a
+  record's suffix or inside another key's `__g` (`a__g` begins the chunks of
+  `a` and the records of `a__gallery`; `a__man` begins the manifest of `a`).
+  The layer lists the records under it, takes those whose owner's key begins
+  with the prefix (a manifest's key, or a chunk record's, by
+  `chunkRecordOwner`), and removes each owner whole by exact record keys: the
+  manifest first, then its chunks. That includes chunk records no manifest
+  names. With the capability the owners go in atomic steps of at most 500
+  records, an owner never split across steps; one owner larger than that is a
+  step of its own.
 - **Garbage.** A chunk record of `K` is garbage when the manifest does not
   name it: another generation, an index at or past `chunkCount`, or any chunk
   when there is no manifest. A write or copy removes the destination's garbage
   before it puts a chunk, so a shorter rewrite keeps no tail. A write that
   fails removes the chunks it put, best effort. Garbage that neither removed
   (a tab that died mid-stream, a failed removal) is removed by the next write
-  of that key; a `delete` of a key with a manifest removes only the
-  manifest and the chunks it names.
+  of that key. A `delete` removes the manifest and every chunk record of the
+  key, whatever its generation, so a deleted key leaves nothing behind.
 - **The commit with the capability.** A backing may offer three steps beyond
   the contract (`ChunkStoreBacking`, not exported): key-only listing, a
   batch of puts and exact deletes applied all or nothing, and a metadata
@@ -502,8 +515,8 @@ n+1, then the manifest naming n+1, then removes generation n.
 
 Held by `chunk_records_battery.dart` (which records are a key's),
 `chunked_commit_battery.dart` (a key never destroys another; every failure
-point of `write`, `writeStream`, `copy` and `delete` over a backing with no
-capability), `chunked_atomic_battery.dart` (the same layer over a backing with
+point of `write`, `writeStream`, `copy`, `delete` and `deletePrefix` over a
+backing with no capability), `chunked_atomic_battery.dart` (the same layer over a backing with
 it) and the "chunk layer over the browser" group of
 `indexed_db_commit_battery.dart` (transactions counted in real Chrome, a
 listing that opens no value cursor, a commit that aborts leaves no record of
@@ -517,7 +530,11 @@ size split into chunk records + a manifest. Per-record fields: `body`
 (ArrayBuffer), `contentType`, `metadata`, `writtenAt` (ms-epoch UTC,
 stamped on every put — IndexedDB tracks no timestamps, and this is what
 makes `ObjectInfo.lastModified` non-null on web; a record without it is
-corruption, not a compat case). Schema changes bump `_dbVersion` with a
+corruption, not a compat case). A record's `body` is always all of its own
+buffer: the browser stores a typed-array view together with its whole
+underlying buffer, so `_buildRecord` copies bytes that are a slice of a
+larger buffer (a chunk cut from an object) before it hands them over, and no
+caller can reintroduce the copy per chunk. Schema changes bump `_dbVersion` with a
 migration in `onupgradeneeded`; a new null-defaulting field needs none.
 
 A bucket database holds two object stores, `_storeName` (the object

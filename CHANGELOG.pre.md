@@ -140,6 +140,9 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - Fixed a failed delete on web leaving a key that listed but could not be read — a delete is now one transaction
 - Fixed changing metadata on web moving the object's last-modified time and restarting its age — the time now stays, as on the filesystem
 - Fixed listing a bucket on web reading every stored byte — a listing now reads keys and each object's manifest once
+- Fixed a listing with a prefix that ended inside cellar's own record suffix (`a__man`) returning an object whose key did not begin with that prefix — it now returns only objects whose key does
+- Fixed deleting by a prefix on web damaging an object whose key was a shorter form of that prefix (`deletePrefix('a__g')` left `a` listed but unreadable, `deletePrefix('a__man')` removed it) — only objects whose key begins with the prefix are removed, whole
+- Fixed a large buffered write on web storing the whole object once per chunk — each record now holds only its own bytes
 
 ## 1.0.0-dev.0
 
