@@ -137,6 +137,28 @@ class VolatileFileSystem implements FileSystemOs {
     dataOf: (i) => i.pending ?? i.durable ?? Uint8List(0),
   );
 
+  /// Makes everything pending durable, as an orderly shutdown would, so a
+  /// test can set up a disk whose content a crash cannot touch. Counts no
+  /// mutation.
+  void settle() {
+    final folders = <_Folder>[];
+    final inodes = <_Inode>[];
+    _collect(_root, <_Node>{}, folders, inodes);
+    for (final folder in folders) {
+      for (final op in folder.pending) {
+        op.apply(folder.durable);
+      }
+      folder.pending.clear();
+    }
+    for (final inode in inodes) {
+      final pending = inode.pending;
+      if (pending != null) {
+        inode.durable = pending;
+        inode.pending = null;
+      }
+    }
+  }
+
   StateError _tooManyStates() => StateError(
     'more than $maxCrashStates crash states: crash a smaller unit of work',
   );

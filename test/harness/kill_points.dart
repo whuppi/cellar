@@ -41,4 +41,45 @@ Future<void> forEveryKillPoint({
   }
 }
 
+/// Like [forEveryKillPoint], and at each point also hands [check] a fresh
+/// backend over every disk state a power cut there could leave
+/// ([VolatileFileSystem.crashStates]). [returned] is true only for the
+/// states after [act] completed.
+///
+/// What [arrange] wrote is made durable before [act] runs, so a state
+/// differs from the arranged disk only by what [act] did.
+Future<void> forEveryCrashState({
+  required Future<void> Function(FileSystemBackend backend) arrange,
+  required Future<void> Function(FileSystemBackend backend) act,
+  required Future<void> Function(FileSystemBackend fresh, bool returned) check,
+}) async {
+  final probe = VolatileFileSystem();
+  final probed = FileSystemBackend(_root, os: probe);
+  await arrange(probed);
+  probe.settle();
+  final before = probe.mutations;
+  await act(probed);
+  final points = probe.mutations - before;
+  expect(points, greaterThan(0), reason: 'act performed no mutation');
+  for (final state in probe.crashStates()) {
+    await check(FileSystemBackend(_root, os: state), true);
+  }
+
+  for (var kill = 1; kill <= points; kill++) {
+    final disk = VolatileFileSystem();
+    final backend = FileSystemBackend(_root, os: disk);
+    await arrange(backend);
+    disk.settle();
+    disk.failAt(kill);
+    await expectLater(
+      act(backend),
+      throwsA(isA<SimulatedCrash>()),
+      reason: 'act survived a kill at mutation $kill of $points',
+    );
+    for (final state in disk.crashStates()) {
+      await check(FileSystemBackend(_root, os: state), false);
+    }
+  }
+}
+
 const String _root = '/store';
