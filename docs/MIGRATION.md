@@ -73,11 +73,12 @@ Each section covers one release that broke something, newest first; a release th
 
 ## From 1.0.0 to 2.0.0
 
-2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed web write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Three ideas changed shape:
+2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Four ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
 2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
+4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed](#renamed).
 
@@ -217,6 +218,54 @@ try {
   print('Could not save: ${e.cause}');
 }
 ```
+
+### Storage errors
+
+**`StorageError`** — Every failure of a cellar call is now one of the `StorageError` types, on every platform. In 1.0.0 a failed filesystem operation (a full disk, a refused permission, a failed flush, a read error) surfaced as the `FileSystemException` that `dart:io` threw, and a failed web read as a `StateError`. Now a failed write, delete, copy or metadata change throws `WriteError` (`StorageFullError` when the volume is full or over its quota), and a failed read, `head`, `exists`, `list` or `materialize` throws `ReadError`. The original exception is in `cause`. A missing key is still `FileNotFoundError`, and copying a missing key on the filesystem now throws it too, naming the source key. The code compiles unchanged, so the compiler will not point at it: search for a `FileSystemException` or a `StateError` caught around a cellar call.
+
+Before:
+```dart
+try {
+  await cellar.write('photos/a', bytes);
+} on FileSystemException catch (e) {
+  print('Could not save: ${e.osError?.message}');
+}
+try {
+  await cellar.read('photos/a');
+} on StateError catch (e) {
+  print('Could not read: ${e.message}');
+}
+```
+After:
+```dart
+try {
+  await cellar.write('photos/a', bytes);
+} on StorageFullError {
+  print('Storage is full. Free some space and try again.');
+} on WriteError catch (e) {
+  print('Could not save: ${e.cause}');
+}
+try {
+  await cellar.read('photos/a');
+} on FileNotFoundError {
+  print('No such object.');
+} on ReadError catch (e) {
+  print('Could not read: ${e.cause}');
+}
+```
+
+`StorageError` is sealed, so a `switch` over it that has no default branch no longer compiles until it handles `ReadError`:
+
+```dart
+final text = switch (error) {
+  FileNotFoundError() => 'not found',
+  ReadError() => 'could not read',
+  WriteError() => 'could not write', // also covers StorageFullError
+  // ... every other StorageError type
+};
+```
+
+A `StateError` that reports using a closed cellar, and an `ArgumentError` for a wrong argument, are programmer errors and are still thrown as they were.
 
 ### Behaviour that changes without a compile error
 

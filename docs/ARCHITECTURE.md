@@ -63,9 +63,22 @@ Each names the test, or says that none exists.
    dart:io-compatible backends behave identically. Nothing is silently
    swallowed. A write refused for lack of space is a `StorageFullError`
    (a `WriteError`); on web, any failed write is a `WriteError`, never a
-   bare `StateError`. Held by `core_battery.dart`, the "missing key" group of
-   `conformance_battery.dart`, and the "a full store is typed" group of
-   `test/platform/web/indexed_db_commit_battery.dart`.
+   bare `StateError`. A store that cannot be read is a `ReadError`, and a
+   missing key is still a `FileNotFoundError`, decided by existence. No
+   `FileSystemException` and no `StateError` that reports a storage failure
+   reaches a caller of either backend: on the filesystem two private
+   wrappers of `FileSystemBackend` (`_writing` and `_reading`) are the only
+   place a `FileSystemException` becomes a `StorageError`, and every public
+   method runs in one; the error number for "the volume is full" is the
+   operating system's own, answered by `FileSystemOs.isStoreFull`. What
+   stays a plain throw is a caller's mistake: the dispose guard's
+   `StateError`, an `ArgumentError`, and the error of a stream the caller
+   supplied. Held by `core_battery.dart`, the "missing key" and "copy"
+   groups of `conformance_battery.dart`,
+   `test/platform/native/file_system_errors_test.dart` (every mutation of
+   every write path fails once, and every read path), and the "a full
+   store is typed" and "a failure outside a write transaction is typed"
+   groups of `test/platform/web/indexed_db_commit_battery.dart`.
 6. **Writes are atomic.** Every filesystem body write (`write`,
    `writeStream`, `copy`, `copyDatabaseFile`) fills a randomly named temp
    beside the key and renames it over the key, so a process killed at any
@@ -349,8 +362,9 @@ empty object under the key. `writeFile` does not flush; the caller does.
   make the write durable to the `strict` level and names the path.
 - The error number in a flush failure's message is read after the call
   returns and is best effort.
-- A failed flush surfaces as the `FileSystemException` it is today, like
-  every other native file failure; it is not wrapped in a `StorageError`.
+- A failed flush fails the write with a `WriteError` (a `StorageFullError`
+  when the error number says the volume is full) whose `cause` is the
+  `FileSystemException`, like every other native file failure.
 - The power-cut tests run on a fake disk (`VolatileFileSystem`) that
   builds every disk state the unflushed work allows. It proves the order
   of the calls cellar makes, not what a real disk or file system does with

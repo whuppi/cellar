@@ -462,8 +462,9 @@ try {
 | `ChunkVerificationError` | A chunk's MAC failed — carries the chunk index |
 | `InvalidHeaderError` | Encrypted-format header unparseable |
 | `InvalidKeyError` | Key violates the grammar |
-| `WriteError` | The write itself failed (disk full, permission denied, the browser aborted the transaction) |
-| `StorageFullError` | A `WriteError` for a full store: on web, the origin's storage quota is used up. The write did not happen; free space or tell the user |
+| `WriteError` | The write itself failed (permission denied, a failed flush, a device error, the browser aborted the transaction); on the filesystem, any `FileSystemException` of a write, delete, copy or metadata change |
+| `StorageFullError` | A `WriteError` for a full store: on the filesystem, the volume has no room or the user is over their quota; on web, the origin's storage quota is used up. The write did not happen; free space or tell the user |
+| `ReadError` | The store could not be read (permission denied, a device error, a closed browser connection). A key that is not there is never this: it is `FileNotFoundError` |
 
 </details>
 
