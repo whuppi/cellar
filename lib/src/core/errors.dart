@@ -122,6 +122,29 @@ class InvalidKeyError extends StorageError {
   String toString() => 'InvalidKeyError($key): $message';
 }
 
+/// A key cannot be created because it would be both an object and a folder
+/// of objects.
+///
+/// An object is stored where its key says, so `a` and `a/x` cannot both hold
+/// an object: a store that keeps an object as a file at its key's path has
+/// one file named `a` or one folder named `a`, not both. Every platform
+/// applies the same limit, so an app that works in a browser works on a phone.
+/// The write did not happen and both objects are as they were. Delete one of
+/// them, or choose another key.
+class KeyConflictError extends StorageError {
+  /// [key] is the key that was refused; [conflictsWith] is the key of an
+  /// object that stands in its way: the nearest ancestor of [key] that is an
+  /// object, or, when [key] is the folder of other objects, one of them.
+  const KeyConflictError(String key, {required this.conflictsWith})
+    : super('Key conflicts with an existing object', key: key);
+
+  /// The key of the object that stands in the way of [key].
+  final String conflictsWith;
+
+  @override
+  String toString() => 'KeyConflictError($key): conflicts with $conflictsWith';
+}
+
 /// A write operation failed (disk full, permission denied, etc.).
 class WriteError extends StorageError {
   /// [key] is the object whose write failed; [cause] the transport or

@@ -72,6 +72,27 @@ void main() {
       },
     );
 
+    test('a database file whose file exists follows the key rule of every '
+        'object', () async {
+      final backend = FileSystemBackend('${tempDir.path}/main');
+      final file = await backend.databaseFile('d1');
+      await databaseFileWrites(file, [1, 2, 3]);
+
+      await expectLater(
+        backend.write('d1/x', Uint8List.fromList([1])),
+        throwsA(
+          isA<KeyConflictError>()
+              .having((e) => e.key, 'key', 'd1/x')
+              .having((e) => e.conflictsWith, 'conflictsWith', 'd1'),
+        ),
+      );
+      await expectLater(
+        backend.databaseFile('d1/db'),
+        throwsA(isA<KeyConflictError>()),
+      );
+      await backend.dispose();
+    });
+
     test('copyDatabaseFile lands at the destination host\'s path', () async {
       final source = FileSystemBackend('${tempDir.path}/a');
       final dest = FileSystemBackend('${tempDir.path}/b');

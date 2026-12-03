@@ -49,6 +49,84 @@ void runDatabaseFileBattery() {
       expect(second, equals(first));
     });
 
+    group('a database file follows the key rule of every object', () {
+      Matcher conflict(String key, String conflictsWith) =>
+          isA<KeyConflictError>()
+              .having((e) => e.key, 'key', key)
+              .having((e) => e.conflictsWith, 'conflictsWith', conflictsWith);
+
+      final one = Uint8List.fromList([1]);
+
+      test('a registered key refuses an object below it', () async {
+        await backend.databaseFile('d1');
+        await expectLater(
+          backend.write('d1/x', one),
+          throwsA(conflict('d1/x', 'd1')),
+        );
+        await expectLater(
+          backend.writeStream('d1/x', Stream.value(one)),
+          throwsA(conflict('d1/x', 'd1')),
+        );
+        expect(await backend.exists('d1/x'), isFalse);
+      });
+
+      test(
+        'a registered key below an object\'s key refuses that object',
+        () async {
+          await backend.databaseFile('d2/x');
+          await expectLater(
+            backend.write('d2', one),
+            throwsA(conflict('d2', 'd2/x')),
+          );
+          await expectLater(
+            backend.copy('d2/x', 'd2'),
+            throwsA(conflict('d2', 'd2/x')),
+          );
+          expect(await backend.exists('d2'), isFalse);
+        },
+      );
+
+      test('a registered key refuses another registered key below or above '
+          'it', () async {
+        await backend.databaseFile('e');
+        await expectLater(
+          backend.databaseFile('e/x'),
+          throwsA(conflict('e/x', 'e')),
+        );
+        await backend.databaseFile('f/x');
+        await expectLater(
+          backend.databaseFile('f'),
+          throwsA(conflict('f', 'f/x')),
+        );
+        expect(await backend.isDatabaseFile('e/x'), isFalse);
+        expect(await backend.isDatabaseFile('f'), isFalse);
+      });
+
+      test(
+        'an object refuses a database file below it, and above it',
+        () async {
+          await backend.write('g', one);
+          await backend.write('h/x', one);
+          await expectLater(
+            backend.databaseFile('g/db'),
+            throwsA(conflict('g/db', 'g')),
+          );
+          await expectLater(
+            backend.databaseFile('h'),
+            throwsA(conflict('h', 'h/x')),
+          );
+          expect(await backend.isDatabaseFile('g/db'), isFalse);
+          expect(await backend.isDatabaseFile('h'), isFalse);
+        },
+      );
+
+      test('registering the same key again is not a conflict', () async {
+        await backend.databaseFile('i/db');
+        await backend.databaseFile('i/db');
+        expect(await backend.isDatabaseFile('i/db'), isTrue);
+      });
+    });
+
     test('the key joins the key space — exists, head, list', () async {
       await backend.databaseFile('db/profile.db');
       await backend.write('db/notes.txt', Uint8List.fromList([1, 2, 3]));

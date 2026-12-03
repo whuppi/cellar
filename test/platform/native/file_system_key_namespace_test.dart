@@ -4,9 +4,15 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart'
-    show ChunkedBackend, EncryptedBackend;
+    show
+        ChunkedBackend,
+        EncryptedBackend,
+        KeyConflictError,
+        WriteError,
+        WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:test/test.dart';
 
@@ -25,6 +31,78 @@ void main() {
     } on FileSystemException {
       // Best-effort cleanup of a temp folder.
     }
+  });
+
+  group('FileSystemBackend over VolatileFileSystem', () {
+    late VolatileFileSystem disk;
+    late FileSystemBackend backend;
+    final one = Uint8List.fromList([1]);
+
+    setUp(() {
+      disk = VolatileFileSystem();
+      backend = FileSystemBackend('/s', os: disk);
+    });
+
+    test(
+      'a write at depth 4 asks the disk for nothing the rule needs',
+      () async {
+        await backend.write('d1/d2/d3/k', one);
+
+        expect(disk.calls, {'statFile': 1, 'fileExists': 1});
+        expect(disk.mutations, 10);
+        expect(disk.listings, isEmpty);
+      },
+    );
+
+    test('a folder that holds a file no object owns is not removed, and the '
+        'write fails as a write', () async {
+      await disk.createFolder('/s/a');
+      await disk.writeFile('/s/a/x.cellar_write.0123456789abcdef', one);
+
+      await expectLater(
+        backend.write('a', one),
+        throwsA(allOf(isA<WriteError>(), isNot(isA<KeyConflictError>()))),
+      );
+      expect(
+        await disk.fileExists('/s/a/x.cellar_write.0123456789abcdef'),
+        isTrue,
+      );
+    });
+
+    test(
+      'a refused write with metadata leaves no metadata file behind',
+      () async {
+        await backend.write('d/x', one);
+
+        await expectLater(
+          backend.write('d', one, const WriteOptions(metadata: {'m': '1'})),
+          throwsA(isA<KeyConflictError>()),
+        );
+
+        expect(await disk.fileExists('/s/d.meta.json'), isFalse);
+        expect(await backend.read('d/x'), one);
+      },
+    );
+
+    test('a refused write leaves no temp behind', () async {
+      await backend.write('a', one);
+      await backend.write('d/x', one);
+
+      await expectLater(
+        backend.write('a/x', one),
+        throwsA(isA<KeyConflictError>()),
+      );
+      await expectLater(
+        backend.write('d', one),
+        throwsA(isA<KeyConflictError>()),
+      );
+
+      final files = [
+        await for (final entry in disk.listFolder('/s', recursive: true))
+          if (entry.isFile) entry.path,
+      ];
+      expect(files, unorderedEquals(['/s/a', '/s/d/x']));
+    });
   });
 
   runKeyNamespaceBattery(

@@ -205,5 +205,118 @@ void runKeyNamespaceBattery(
         await cellar.delete(key);
       }
     });
+
+    group('a key that is both an object and a folder of objects', () {
+      late Cellar tenant;
+
+      setUp(() async {
+        tenant = Cellar.withBackends(
+          {'main': create(), 'other': create()},
+          defaultBucket: 'main',
+          keyPrefix: 'user/alice',
+        );
+        await tenant.open();
+      });
+
+      Matcher conflict(String key, String conflictsWith) =>
+          isA<KeyConflictError>()
+              .having((e) => e.key, 'key', key)
+              .having((e) => e.conflictsWith, 'conflictsWith', conflictsWith);
+
+      for (final facade in ['without a key prefix', 'with a key prefix']) {
+        group(facade, () {
+          late Cellar c;
+          setUp(() => c = facade == 'with a key prefix' ? tenant : cellar);
+
+          test('is refused by write and writeStream, naming the caller\'s '
+              'keys', () async {
+            await c.write('a', _bytes);
+            await expectLater(
+              c.write('a/x', _bytes),
+              throwsA(conflict('a/x', 'a')),
+            );
+            await expectLater(
+              c.writeStream('a/x', Stream.value(_bytes)),
+              throwsA(conflict('a/x', 'a')),
+            );
+            await c.write('d/x', _bytes);
+            await expectLater(
+              c.write('d', _bytes),
+              throwsA(conflict('d', 'd/x')),
+            );
+            expect(await c.listKeys(''), unorderedEquals(['a', 'd/x']));
+          });
+
+          test('is refused as the destination of copy and move', () async {
+            await c.write('a', _bytes);
+            await c.write('src', _bytes);
+            await expectLater(
+              c.copy('src', 'a/x'),
+              throwsA(conflict('a/x', 'a')),
+            );
+            await expectLater(
+              c.move('src', 'a/x'),
+              throwsA(conflict('a/x', 'a')),
+            );
+            expect(await c.read('src'), _bytes);
+            expect(await c.listKeys(''), unorderedEquals(['a', 'src']));
+          });
+
+          test('is refused across buckets, and the source stays', () async {
+            await c.write('a', _bytes, bucket: 'other');
+            await c.write('a/x', _bytes);
+            await expectLater(
+              c.copyAcrossBuckets(
+                fromBucket: 'main',
+                fromKey: 'a/x',
+                toBucket: 'other',
+                toKey: 'a/x',
+              ),
+              throwsA(conflict('a/x', 'a')),
+            );
+            await expectLater(
+              c.moveAcrossBuckets(
+                fromBucket: 'main',
+                fromKey: 'a/x',
+                toBucket: 'other',
+                toKey: 'a/x',
+              ),
+              throwsA(conflict('a/x', 'a')),
+            );
+            await expectLater(
+              c.moveBucket(fromBucket: 'main', toBucket: 'other'),
+              throwsA(isA<KeyConflictError>()),
+            );
+            expect(await c.read('a/x'), _bytes);
+            expect(await c.listKeys('', bucket: 'other'), ['a']);
+          });
+
+          test('is refused for the key of a database file', () async {
+            await c.write('a', _bytes);
+            await c.write('d/x', _bytes);
+            if (databaseFiles) {
+              await expectLater(
+                c.databaseFile('a/db'),
+                throwsA(conflict('a/db', 'a')),
+              );
+              await expectLater(
+                c.databaseFile('d'),
+                throwsA(conflict('d', 'd/x')),
+              );
+            }
+            expect(await c.listKeys(''), unorderedEquals(['a', 'd/x']));
+          });
+
+          test('is allowed again after the object is deleted', () async {
+            await c.write('a', _bytes);
+            await c.delete('a');
+            await c.write('a/x', _bytes);
+            await c.delete('a/x');
+            await c.write('a', _bytes);
+            expect(await c.listKeys(''), ['a']);
+          });
+        });
+      }
+    });
   });
 }
