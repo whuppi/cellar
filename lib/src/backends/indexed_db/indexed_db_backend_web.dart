@@ -841,6 +841,7 @@ class _RawIndexedDbBackend
           absent,
           noManifestUnder,
           unlessExists,
+          false,
           place,
         );
       } else {
@@ -859,9 +860,13 @@ class _RawIndexedDbBackend
   /// The requests are placed nearest ancestor first, and their results are
   /// delivered in that order, so the first violation is the nearest.
   ///
-  /// A violation is waived when the manifest record [unlessExists] (or the
-  /// registry key it names) exists: the write replaces an object that is
-  /// already there. That lookup is placed only when a violation is found.
+  /// A violation is waived when [unlessExists] exists in the store the write
+  /// is for: the manifest record of the object in the objects store, or the
+  /// key of the database file in the registry, when [inRegistry]. The waiver
+  /// is by kind: replacing an object creates no conflict, and neither does
+  /// reopening a database file, but a database file at the key does not waive
+  /// an object written there, nor an object a database file. That lookup is
+  /// placed only when a violation is found.
   ///
   /// [whenFree] places what the transaction writes. It runs after every check
   /// and every waiver lookup has answered and none failed, so the lookup of
@@ -874,6 +879,7 @@ class _RawIndexedDbBackend
     List<String> absent,
     String? noManifestUnder,
     String? unlessExists,
+    bool inRegistry,
     void Function() whenFree,
   ) {
     const suffix = ChunkedBackend.manifestSuffix;
@@ -906,13 +912,11 @@ class _RawIndexedDbBackend
         tx.fail(KeyConflictError(key, conflictsWith: object));
         return;
       }
-      ask(files.count(own.toJS), (count) {
-        if (found(count)) return;
-        ask(engines.count(objectOf(own).toJS), (count) {
-          if (!found(count)) {
-            tx.fail(KeyConflictError(key, conflictsWith: object));
-          }
-        });
+      final store = inRegistry ? engines : files;
+      ask(store.count(own.toJS), (count) {
+        if (!found(count)) {
+          tx.fail(KeyConflictError(key, conflictsWith: object));
+        }
       });
     }
 
@@ -1011,7 +1015,8 @@ class _RawIndexedDbBackend
               '$ancestor${ChunkedBackend.manifestSuffix}',
           ],
           '$key/',
-          '$key${ChunkedBackend.manifestSuffix}',
+          key,
+          true,
           () {
             final record =
                 <String, Object?>{
