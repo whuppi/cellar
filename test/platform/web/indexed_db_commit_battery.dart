@@ -712,6 +712,13 @@ void runIndexedDbCommitBattery() {
             isA<CorruptedFileError>().having((e) => e.key, 'key', 'db/a.db'),
           ),
         );
+        // The teardown lists the registry to clean up, and would meet it.
+        await _putRecord(
+          dbName,
+          'engines',
+          'db/a.db',
+          {'databaseName': 'x', 'openedAt': 1}.jsify()!,
+        );
       }, timeout: patience);
 
       test('a JS error thrown by a cursor step is a ReadError', () async {

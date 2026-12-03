@@ -5,6 +5,7 @@ import 'package:cellar/src/decorators/encrypted/file_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
@@ -655,10 +656,17 @@ class EncryptedBackend
     //    from list(), crash leftovers swept on the next materialize).
     //    Every call re-decrypts. Correct, just not reused.
     final cache = _decryptCache;
-    if (cache != null && !exclusive) {
-      return _materializeViaCache(cache, key, info);
+    try {
+      if (cache != null && !exclusive) {
+        return await _materializeViaCache(cache, key, info);
+      }
+      return await _materializeFresh(key);
+    } on StorageError catch (error, stack) {
+      // The plaintext copy lives under a key of this layer's own (a cache
+      // key, a temp under the reserved marker); the caller asked for [key].
+      if (error.key == null || error.key == key) rethrow;
+      Error.throwWithStackTrace(rekeyed(error, key), stack);
     }
-    return _materializeFresh(key);
   }
 
   /// Stream-decrypt into [cache] at a content-addressed key and materialize

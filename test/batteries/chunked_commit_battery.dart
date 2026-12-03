@@ -439,15 +439,15 @@ void runChunkedCommitBattery() {
       });
 
       test('a record delete of delete', () async {
-        await chunked.write(key, older);
         for (var n = 1; n <= puts; n++) {
+          reset();
+          await chunked.write(key, older);
           backing.failDeleteAt(n);
           await expectLater(
             chunked.delete(key),
             throwsA(writeFailure(key)),
             reason: 'delete $n failing',
           );
-          backing.heal();
         }
       });
 

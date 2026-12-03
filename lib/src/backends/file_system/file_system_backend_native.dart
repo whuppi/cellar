@@ -902,8 +902,9 @@ class FileSystemBackend
       );
     }
 
-    // Exclusive — copy to a temp file the caller owns.
-    final (tempDir, tempFile) = await _reading(key, () async {
+    // Exclusive — copy to a temp file the caller owns. The copy is a write:
+    // a full volume stops it as it stops any other.
+    final (tempDir, tempFile) = await _writing(key, () async {
       final dir = await _os.createTempFolder('cellar_');
       final copy = '$dir/${file.split('/').last}';
       await _os.copyFile(file, copy);

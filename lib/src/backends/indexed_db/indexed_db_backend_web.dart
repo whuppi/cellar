@@ -246,11 +246,13 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     // Read each chunk via the backing's raw record API, building a
     // JSAny[] for the Blob constructor. Per the Blob spec, parts are
     // referenced — not concatenated — until the blob's bytes are
-    // actually requested. End-to-end memory stays O(chunkSize).
+    // actually requested. End-to-end memory stays O(chunkSize). A failure
+    // names the object, not the chunk record.
     final parts = <JSAny>[];
     for (var i = 0; i < manifest.chunkCount; i++) {
-      final bytes = await backing.read(
-        chunkKeyFor(key, manifest.generation, i),
+      final bytes = await namingKey(
+        key,
+        () => backing.read(chunkKeyFor(key, manifest.generation, i)),
       );
       parts.add(bytes.toJS);
     }
@@ -340,31 +342,38 @@ class _RawIndexedDbBackend
       throw failed(error);
     }
 
-    request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
-      _upgrade(
-        request.result as web.IDBDatabase,
-        request.transaction!,
-        event.oldVersion,
-      );
-    }.toJS;
+    request.onupgradeneeded = _guarded(
+      completer,
+      failed,
+      (web.IDBVersionChangeEvent event) {
+        _upgrade(
+          request.result as web.IDBDatabase,
+          request.transaction!,
+          event.oldVersion,
+        );
+      },
+      // A rung that failed leaves the schema half built: the upgrade must
+      // not commit.
+      onFailure: () => request.transaction?.abort(),
+    ).toJS;
 
     // A blocked open is not a failure: another connection still holds an
     // older version, and the open proceeds the moment that connection
     // closes. Every connection this package holds closes itself on
     // versionchange, so the wait ends on its own.
 
-    request.onsuccess = (web.Event event) {
+    request.onsuccess = _guarded(completer, failed, (web.Event event) {
       final db = request.result as web.IDBDatabase;
       _closeOnVersionChange(db, onClosed: () => _db = null);
       _db = db;
       completer.complete(db);
-    }.toJS;
+    }).toJS;
 
-    request.onerror = (web.Event event) {
+    request.onerror = _guarded(completer, failed, (web.Event event) {
       completer.completeError(
         failed(request.error ?? 'Failed to open IndexedDB "$_dbName"'),
       );
-    }.toJS;
+    }).toJS;
 
     final db = await completer.future;
     await _sweepOrphanDatabaseFiles();
@@ -429,14 +438,13 @@ class _RawIndexedDbBackend
 
   Future<JSAny?> _readRequest(web.IDBRequest request, String key) {
     final completer = Completer<JSAny?>();
-    request.onsuccess = (web.Event event) {
+    StorageError failed(Object? failure) => mapReadFailure(key, failure);
+    request.onsuccess = _guarded(completer, failed, (web.Event event) {
       completer.complete(request.result);
-    }.toJS;
-    request.onerror = (web.Event event) {
-      completer.completeError(
-        mapReadFailure(key, request.error ?? 'the request failed'),
-      );
-    }.toJS;
+    }).toJS;
+    request.onerror = _guarded(completer, failed, (web.Event event) {
+      completer.completeError(failed(request.error ?? 'the request failed'));
+    }).toJS;
     return completer.future;
   }
 
@@ -582,7 +590,8 @@ class _RawIndexedDbBackend
     final results = <ObjectInfo>[];
     final completer = Completer<List<ObjectInfo>>();
 
-    cursorRequest.onsuccess = (web.Event event) {
+    StorageError failed(Object? failure) => mapReadFailure(prefix, failure);
+    cursorRequest.onsuccess = _guarded(completer, failed, (web.Event event) {
       final cursor = cursorRequest.result;
       if (cursor != null) {
         final valueCursor = cursor as web.IDBCursorWithValue;
@@ -595,12 +604,12 @@ class _RawIndexedDbBackend
       } else {
         completer.complete(results);
       }
-    }.toJS;
-    cursorRequest.onerror = (web.Event event) {
+    }).toJS;
+    cursorRequest.onerror = _guarded(completer, failed, (web.Event event) {
       completer.completeError(
-        mapReadFailure(prefix, cursorRequest.error ?? 'the cursor failed'),
+        failed(cursorRequest.error ?? 'the cursor failed'),
       );
-    }.toJS;
+    }).toJS;
 
     return completer.future;
   });
@@ -754,7 +763,8 @@ class _RawIndexedDbBackend
 
     final results = <_DatabaseFileRecord>[];
     final completer = Completer<List<_DatabaseFileRecord>>();
-    cursorRequest.onsuccess = (web.Event event) {
+    StorageError failed(Object? failure) => mapReadFailure(prefix, failure);
+    cursorRequest.onsuccess = _guarded(completer, failed, (web.Event event) {
       final cursor = cursorRequest.result;
       if (cursor == null) {
         completer.complete(results);
@@ -765,12 +775,12 @@ class _RawIndexedDbBackend
       final value = valueCursor.value;
       if (value != null) results.add(_parseDatabaseFileRecord(key, value));
       valueCursor.continue_();
-    }.toJS;
-    cursorRequest.onerror = (web.Event event) {
+    }).toJS;
+    cursorRequest.onerror = _guarded(completer, failed, (web.Event event) {
       completer.completeError(
-        mapReadFailure(prefix, cursorRequest.error ?? 'the cursor failed'),
+        failed(cursorRequest.error ?? 'the cursor failed'),
       );
-    }.toJS;
+    }).toJS;
     return completer.future;
   }
 
@@ -933,14 +943,15 @@ Future<T> _commit<T>(
   final handle = _WriteTx._(tx);
   final completer = Completer<T>();
   T? result;
-  tx.oncomplete = (web.Event event) {
+  StorageError failedWrite(Object? failure) => failed(key, failure);
+  tx.oncomplete = _guarded(completer, failedWrite, (web.Event event) {
     completer.complete(result as T);
-  }.toJS;
+  }).toJS;
   // A failed request bubbles its error here, then aborts the transaction.
-  tx.onerror = (web.Event event) {
+  tx.onerror = _guarded(completer, failedWrite, (web.Event event) {
     handle._requestError ??= (event.target as web.IDBRequest?)?.error;
-  }.toJS;
-  tx.onabort = (web.Event event) {
+  }).toJS;
+  tx.onabort = _guarded(completer, failedWrite, (web.Event event) {
     final typed = handle._failure;
     completer.completeError(
       typed is StorageError || typed is StateError
@@ -953,7 +964,7 @@ Future<T> _commit<T>(
                   'the transaction was aborted',
             ),
     );
-  }.toJS;
+  }).toJS;
   try {
     result = body(handle);
     if ((result as Object?) is Future) {
@@ -1109,6 +1120,43 @@ Future<T> _reading<T>(String key, Future<T> Function() body) async {
   }
 }
 
+// ── Callbacks ──
+//
+// Every handler this file attaches to a request or a transaction is built by
+// [_guarded], so a throw inside one settles the call that waits on it. Left
+// alone, the throw escapes into the page and the call's future never
+// completes. The one exception is [_closeOnVersionChange]'s handler, which
+// no call waits on, and the callback of [_WriteTx.read], which fails the
+// transaction and so its write.
+
+/// The handler of an event of a request or a transaction, running [body].
+///
+/// What [body] throws completes [completer], once, with the error: a
+/// [StorageError] or a [StateError] as it is, anything else as [failed]
+/// makes it. [onFailure] runs first, to undo what the handler left half
+/// done (it aborts a transaction the browser would otherwise commit).
+void Function(E) _guarded<E>(
+  Completer<Object?> completer,
+  StorageError Function(Object? failure) failed,
+  void Function(E event) body, {
+  void Function()? onFailure,
+}) => (E event) {
+  try {
+    body(event);
+  } catch (error, stack) {
+    try {
+      onFailure?.call();
+    } catch (_) {
+      // Already finishing; the error being reported is the handler's.
+    }
+    if (completer.isCompleted) return;
+    completer.completeError(
+      error is StorageError || error is StateError ? error : failed(error),
+      stack,
+    );
+  }
+};
+
 /// A key this bucket hosts a database file for.
 class _DatabaseFileRecord {
   const _DatabaseFileRecord({
@@ -1224,14 +1272,15 @@ Future<void> _deleteDatabase(String name, String key) {
   // It is not a refusal: IndexedDB completes the delete once that
   // connection closes, and `success` fires then. Nothing to handle here —
   // close the engine before deleting its file, or this waits for it.
-  request.onsuccess = (web.Event event) {
+  StorageError failed(Object? failure) => mapWriteFailure(key, failure);
+  request.onsuccess = _guarded(completer, failed, (web.Event event) {
     completer.complete();
-  }.toJS;
-  request.onerror = (web.Event event) {
+  }).toJS;
+  request.onerror = _guarded(completer, failed, (web.Event event) {
     completer.completeError(
-      mapWriteFailure(key, request.error ?? 'Failed to delete IndexedDB'),
+      failed(request.error ?? 'Failed to delete IndexedDB'),
     );
-  }.toJS;
+  }).toJS;
   return completer.future;
 }
 
@@ -1245,16 +1294,17 @@ Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name, String key) {
   } catch (error) {
     return Future<web.IDBDatabase>.error(mapReadFailure(key, error));
   }
-  request.onsuccess = (web.Event event) {
+  StorageError failed(Object? failure) => mapReadFailure(key, failure);
+  request.onsuccess = _guarded(completer, failed, (web.Event event) {
     final db = request.result as web.IDBDatabase;
     _closeOnVersionChange(db);
     completer.complete(db);
-  }.toJS;
-  request.onerror = (web.Event event) {
+  }).toJS;
+  request.onerror = _guarded(completer, failed, (web.Event event) {
     completer.completeError(
-      mapReadFailure(key, request.error ?? 'Failed to open IndexedDB'),
+      failed(request.error ?? 'Failed to open IndexedDB'),
     );
-  }.toJS;
+  }).toJS;
   return completer.future;
 }
 
@@ -1393,42 +1443,51 @@ Future<web.IDBDatabase> _createDatabase(
   String key,
 ) {
   final completer = Completer<web.IDBDatabase>();
-  final request = web.window.self.indexedDB.open(name, schema.version);
-  request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
-    final db = request.result as web.IDBDatabase;
-    for (final store in schema.stores) {
-      final created = db.createObjectStore(
-        store.name,
-        web.IDBObjectStoreParameters(
-          keyPath: store.keyPath,
-          autoIncrement: store.autoIncrement,
-        ),
-      );
-      for (final index in store.indexes) {
-        created.createIndex(
-          index.name,
-          index.keyPath,
-          web.IDBIndexParameters(
-            unique: index.unique,
-            multiEntry: index.multiEntry,
+  StorageError failed(Object? failure) => mapWriteFailure(key, failure);
+  final web.IDBOpenDBRequest request;
+  try {
+    request = web.window.self.indexedDB.open(name, schema.version);
+  } catch (error) {
+    return Future<web.IDBDatabase>.error(failed(error));
+  }
+  request.onupgradeneeded = _guarded(
+    completer,
+    failed,
+    (web.IDBVersionChangeEvent event) {
+      final db = request.result as web.IDBDatabase;
+      for (final store in schema.stores) {
+        final created = db.createObjectStore(
+          store.name,
+          web.IDBObjectStoreParameters(
+            keyPath: store.keyPath,
+            autoIncrement: store.autoIncrement,
           ),
         );
+        for (final index in store.indexes) {
+          created.createIndex(
+            index.name,
+            index.keyPath,
+            web.IDBIndexParameters(
+              unique: index.unique,
+              multiEntry: index.multiEntry,
+            ),
+          );
+        }
       }
-    }
-  }.toJS;
-  request.onsuccess = (web.Event event) {
+    },
+    // A store that failed to build leaves a copy that must not commit.
+    onFailure: () => request.transaction?.abort(),
+  ).toJS;
+  request.onsuccess = _guarded(completer, failed, (web.Event event) {
     final db = request.result as web.IDBDatabase;
     _closeOnVersionChange(db);
     completer.complete(db);
-  }.toJS;
-  request.onerror = (web.Event event) {
+  }).toJS;
+  request.onerror = _guarded(completer, failed, (web.Event event) {
     completer.completeError(
-      mapWriteFailure(
-        key,
-        request.error ?? 'Failed to create IndexedDB "$name"',
-      ),
+      failed(request.error ?? 'Failed to create IndexedDB "$name"'),
     );
-  }.toJS;
+  }).toJS;
   return completer.future;
 }
 
@@ -1442,7 +1501,8 @@ Future<List<_StoredRecord>> _readAllRecords(
 
   final records = <_StoredRecord>[];
   final completer = Completer<List<_StoredRecord>>();
-  request.onsuccess = (web.Event event) {
+  StorageError failed(Object? failure) => mapReadFailure(key, failure);
+  request.onsuccess = _guarded(completer, failed, (web.Event event) {
     final cursor = request.result;
     if (cursor == null) {
       completer.complete(records);
@@ -1451,12 +1511,10 @@ Future<List<_StoredRecord>> _readAllRecords(
     final valueCursor = cursor as web.IDBCursorWithValue;
     records.add(_StoredRecord(key: valueCursor.key, value: valueCursor.value));
     valueCursor.continue_();
-  }.toJS;
-  request.onerror = (web.Event event) {
-    completer.completeError(
-      mapReadFailure(key, request.error ?? 'the cursor failed'),
-    );
-  }.toJS;
+  }).toJS;
+  request.onerror = _guarded(completer, failed, (web.Event event) {
+    completer.completeError(failed(request.error ?? 'the cursor failed'));
+  }).toJS;
   return completer.future;
 }
 
@@ -1496,7 +1554,8 @@ Future<int> _sumStoreBytes(web.IDBDatabase db, String storeName, String key) {
 
   var total = 0;
   final completer = Completer<int>();
-  request.onsuccess = (web.Event event) {
+  StorageError failed(Object? failure) => mapReadFailure(key, failure);
+  request.onsuccess = _guarded(completer, failed, (web.Event event) {
     final cursor = request.result;
     if (cursor == null) {
       completer.complete(total);
@@ -1505,12 +1564,10 @@ Future<int> _sumStoreBytes(web.IDBDatabase db, String storeName, String key) {
     final valueCursor = cursor as web.IDBCursorWithValue;
     total += _valueByteLength(valueCursor.value);
     valueCursor.continue_();
-  }.toJS;
-  request.onerror = (web.Event event) {
-    completer.completeError(
-      mapReadFailure(key, request.error ?? 'the cursor failed'),
-    );
-  }.toJS;
+  }).toJS;
+  request.onerror = _guarded(completer, failed, (web.Event event) {
+    completer.completeError(failed(request.error ?? 'the cursor failed'));
+  }).toJS;
   return completer.future;
 }
 

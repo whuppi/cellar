@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
+import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/decorators/chunked/chunk_records.dart';
 import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
 import 'package:cellar/src/core/database_file.dart';
@@ -145,7 +148,8 @@ class ChunkedBackend
 
   /// The manifest for [key], or null when the object doesn't exist.
   /// For subclasses whose [materialize] reads chunk records directly.
-  Future<ChunkedManifest?> manifestFor(String key) => _readManifest(key);
+  Future<ChunkedManifest?> manifestFor(String key) =>
+      _naming([key], () => _readManifest(key));
 
   /// The backing-record key of chunk [index] in [generation] of [key].
   /// For subclasses whose [materialize] reads chunk records directly —
@@ -155,6 +159,69 @@ class ChunkedBackend
 
   // Internal record key builders.
   String _manifestKey(String key) => '$key$manifestSuffix';
+
+  // ── Whose key an error names ──
+  //
+  // An error names the key the CALLER used. The records of an object
+  // (`k__manifest`, `k__g3__c7`) are this layer's own, so a [StorageError]
+  // from the backing that names one is rethrown, as the same kind, naming
+  // the object. Every public method that takes a key runs its body in
+  // [namingKey] (or [_namingPrefix]), and nothing else converts.
+
+  /// The key of the object that owns the record [recordKey], or null when
+  /// it is not one of this layer's records.
+  String? _ownerOf(String recordKey) {
+    if (recordKey.endsWith(manifestSuffix)) {
+      return recordKey.substring(0, recordKey.length - manifestSuffix.length);
+    }
+    return chunkRecordOwner(recordKey)?.key;
+  }
+
+  /// [error], or the same error naming the one of [keys] whose record it
+  /// names. An error that names no record, or a key already among [keys],
+  /// is left as it is.
+  StorageError _named(StorageError error, List<String> keys) {
+    final named = error.key;
+    if (named == null || keys.contains(named)) return error;
+    final owner = _ownerOf(named);
+    return owner != null && keys.contains(owner)
+        ? rekeyed(error, owner)
+        : error;
+  }
+
+  /// Runs [body], an operation on the caller's [key]: a [StorageError] that
+  /// names one of the object's records is rethrown naming [key].
+  ///
+  /// For a subclass that reads the object's records itself (as the web
+  /// `materialize` does): its failures must name the object too.
+  @protected
+  Future<T> namingKey<T>(String key, Future<T> Function() body) =>
+      _naming([key], body);
+
+  Future<T> _naming<T>(List<String> keys, Future<T> Function() body) async {
+    try {
+      return await body();
+    } on StorageError catch (error, stack) {
+      final named = _named(error, keys);
+      if (identical(named, error)) rethrow;
+      Error.throwWithStackTrace(named, stack);
+    }
+  }
+
+  /// Runs [body], an operation on the key prefix [prefix]: a [StorageError]
+  /// that names any record of this layer is rethrown naming [prefix], since
+  /// the caller named no single key.
+  Future<T> _namingPrefix<T>(String prefix, Future<T> Function() body) async {
+    try {
+      return await body();
+    } on StorageError catch (error, stack) {
+      final named = error.key;
+      if (named == null || named == prefix || _ownerOf(named) == null) {
+        rethrow;
+      }
+      Error.throwWithStackTrace(rekeyed(error, prefix), stack);
+    }
+  }
 
   // ══════════════════════════════════════════════════════════════════════
   // WRITE
@@ -167,6 +234,10 @@ class ChunkedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    await _naming([key], () => _write(key, bytes, options));
+  }
+
+  Future<void> _write(String key, Uint8List bytes, WriteOptions options) async {
     final previous = await _readManifest(key);
     await _removeGarbage(key, previous);
     final generation = (previous?.generation ?? -1) + 1;
@@ -229,6 +300,14 @@ class ChunkedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    await _naming([key], () => _writeStream(key, byteStream, options));
+  }
+
+  Future<void> _writeStream(
+    String key,
+    Stream<List<int>> byteStream,
+    WriteOptions options,
+  ) async {
     await _writeChunkedStream(
       key,
       contentType: options.contentType,
@@ -359,22 +438,30 @@ class ChunkedBackend
   @override
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
-    final manifest = await _readManifest(key);
-    if (manifest == null) throw FileNotFoundError(key);
-    final builder = BytesBuilder(copy: false);
-    for (var i = 0; i < manifest.chunkCount; i++) {
-      builder.add(await _readChunk(key, manifest.generation, i));
-    }
-    return builder.takeBytes();
+    return _naming([key], () async {
+      final manifest = await _readManifest(key);
+      if (manifest == null) throw FileNotFoundError(key);
+      final builder = BytesBuilder(copy: false);
+      for (var i = 0; i < manifest.chunkCount; i++) {
+        builder.add(await _readChunk(key, manifest.generation, i));
+      }
+      return builder.takeBytes();
+    });
   }
 
   @override
   Stream<List<int>> readStream(String key) async* {
     checkNotDisposed();
-    final manifest = await _readManifest(key);
-    if (manifest == null) throw FileNotFoundError(key);
-    for (var i = 0; i < manifest.chunkCount; i++) {
-      yield await _readChunk(key, manifest.generation, i);
+    try {
+      final manifest = await _readManifest(key);
+      if (manifest == null) throw FileNotFoundError(key);
+      for (var i = 0; i < manifest.chunkCount; i++) {
+        yield await _readChunk(key, manifest.generation, i);
+      }
+    } on StorageError catch (error, stack) {
+      final named = _named(error, [key]);
+      if (identical(named, error)) rethrow;
+      Error.throwWithStackTrace(named, stack);
     }
   }
 
@@ -385,6 +472,10 @@ class ChunkedBackend
     required int length,
   }) async {
     checkNotDisposed();
+    return _naming([key], () => _readRange(key, start, length));
+  }
+
+  Future<Uint8List> _readRange(String key, int start, int length) async {
     final manifest = await _readManifest(key);
     if (manifest == null) throw FileNotFoundError(key);
 
@@ -414,21 +505,23 @@ class ChunkedBackend
   @override
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
-    final manifest = await _readManifest(key);
-    if (manifest == null) return null;
-    return ObjectInfo(
-      key: key,
-      size: manifest.totalSize,
-      contentType: manifest.contentType,
-      metadata: manifest.metadata,
-      lastModified: manifest.lastModified,
-    );
+    return _naming([key], () async {
+      final manifest = await _readManifest(key);
+      if (manifest == null) return null;
+      return ObjectInfo(
+        key: key,
+        size: manifest.totalSize,
+        contentType: manifest.contentType,
+        metadata: manifest.metadata,
+        lastModified: manifest.lastModified,
+      );
+    });
   }
 
   @override
   Future<bool> exists(String key) {
     checkNotDisposed();
-    return _backing.exists(_manifestKey(key));
+    return _naming([key], () => _backing.exists(_manifestKey(key)));
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -438,6 +531,10 @@ class ChunkedBackend
   @override
   Future<void> delete(String key) async {
     checkNotDisposed();
+    await _naming([key], () => _delete(key));
+  }
+
+  Future<void> _delete(String key) async {
     final manifest = await _readManifest(key);
     // Every chunk record of the key goes, not only the manifest's
     // generation: a deleted key leaves nothing behind. Without a manifest
@@ -533,6 +630,10 @@ class ChunkedBackend
   @override
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
+    await _namingPrefix(prefix, () => _deletePrefix(prefix));
+  }
+
+  Future<void> _deletePrefix(String prefix) async {
     // A prefix that is empty or ends in `/` is forwarded as it is. A record
     // is a key plus a suffix (`__manifest`, `__g<n>__c<m>`), a key cannot end
     // in `/`, and a suffix holds none, so every record that begins with such
@@ -602,6 +703,10 @@ class ChunkedBackend
   @override
   Future<List<ObjectInfo>> list(String prefix) async {
     checkNotDisposed();
+    return _namingPrefix(prefix, () => _list(prefix));
+  }
+
+  Future<List<ObjectInfo>> _list(String prefix) async {
     // Only manifest records contribute; chunks are skipped. The prefix is
     // raw, so it is matched against the logical key too: a prefix that ends
     // inside the manifest suffix names no object.
@@ -650,6 +755,10 @@ class ChunkedBackend
   @override
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
+    await _naming([sourceKey, destKey], () => _copy(sourceKey, destKey));
+  }
+
+  Future<void> _copy(String sourceKey, String destKey) async {
     final manifest = await _readManifest(sourceKey);
     if (manifest == null) throw FileNotFoundError(sourceKey);
 
@@ -677,6 +786,14 @@ class ChunkedBackend
     Map<String, String> metadata = const {},
   }) async {
     checkNotDisposed();
+    await _naming([key], () => _updateMetadata(key, contentType, metadata));
+  }
+
+  Future<void> _updateMetadata(
+    String key,
+    String? contentType,
+    Map<String, String> metadata,
+  ) async {
     final store = _store;
     try {
       if (store != null) {
