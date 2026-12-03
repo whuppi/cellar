@@ -3,12 +3,66 @@
 library;
 
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:test/test.dart';
 
 void runCoreBattery() {
   _errors();
   _keyValidation();
+  _metadataValidation();
   _objectInfo();
+}
+
+void _metadataValidation() {
+  group('reserved metadata names', () {
+    test('the stored names are the frozen strings', () {
+      expect(chunkedMetadataNames, {'generation', 'chunkCount', 'totalSize'});
+      expect(encryptedMetadataNames, {'encrypted', 'originalSize'});
+    });
+
+    test('the union is exactly the two layers\' sets', () {
+      expect(reservedMetadataNames, {
+        ...chunkedMetadataNames,
+        ...encryptedMetadataNames,
+      });
+      expect(
+        reservedMetadataNames.length,
+        chunkedMetadataNames.length + encryptedMetadataNames.length,
+        reason: 'two layers must never share a name',
+      );
+    });
+  });
+
+  group('validateMetadata', () {
+    test('accepts ordinary names, and the empty map', () {
+      validateMetadata(const {});
+      validateMetadata(const {'tag': '1', 'a.b': '2', 'my.cellar.x': '3'});
+    });
+
+    for (final name in reservedMetadataNames) {
+      test('refuses the reserved name $name, naming it', () {
+        expect(
+          () => validateMetadata({'ok': '1', name: 'x'}),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.toString(),
+              'message',
+              contains(name),
+            ),
+          ),
+        );
+      });
+    }
+
+    for (final name in ['cellar.x', 'cellar.', 'cellar.a.b']) {
+      test('refuses the name $name, which begins cellar.', () {
+        expect(
+          () => validateMetadata({name: 'x'}),
+          throwsA(isA<ArgumentError>()),
+        );
+      });
+    }
+  });
 }
 
 void _errors() {

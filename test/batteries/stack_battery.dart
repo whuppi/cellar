@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/core/reserved_metadata.dart';
 
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
@@ -15,6 +16,7 @@ import '../harness/in_memory_backend.dart';
 /// Full decorator compositions — pure, runs on every platform.
 void runStackBattery() {
   _callerMetadata();
+  _reservedNames();
   group('Decorator stacks', () {
     Uint8List seq(int n) =>
         Uint8List.fromList(List.generate(n, (i) => i % 256));
@@ -358,6 +360,198 @@ void _callerMetadata() {
           });
         });
       }
+    });
+  });
+}
+
+/// The names cellar keeps in a stored record (`generation`, `encrypted`,
+/// …) cannot be taken by the application: the facade refuses them, and each
+/// layer refuses its own when a stack is built by hand.
+void _reservedNames() {
+  final applicationRefused = [...reservedMetadataNames, 'cellar.x'];
+  final bytes = Uint8List.fromList(List.generate(200, (i) => i % 256));
+  final stacks = <String, StorageBackend Function()>{
+    ..._encryptedStacks,
+    'InMemory': InMemoryBackend.new,
+    'Chunked over InMemory': () =>
+        ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
+  };
+
+  group('Reserved metadata names at the facade', () {
+    for (final entry in stacks.entries) {
+      group(entry.key, () {
+        late Cellar cellar;
+        setUp(() async {
+          cellar = Cellar.withBackends({
+            'main': entry.value(),
+          }, defaultBucket: 'main');
+          await cellar.open();
+        });
+
+        for (final name in applicationRefused) {
+          test(
+            '$name is refused by write, writeStream and updateMetadata',
+            () async {
+              await expectLater(
+                cellar.write('a', bytes, metadata: {name: 'x'}),
+                throwsA(isA<ArgumentError>()),
+              );
+              await expectLater(
+                cellar.writeStream(
+                  'a',
+                  Stream.value(bytes),
+                  metadata: {name: 'x'},
+                ),
+                throwsA(isA<ArgumentError>()),
+              );
+              expect(await cellar.exists('a'), isFalse);
+
+              await cellar.write('b', bytes, metadata: {'tag': '1'});
+              await expectLater(
+                cellar.updateMetadata('b', metadata: {name: 'x'}),
+                throwsA(isA<ArgumentError>()),
+              );
+              expect((await cellar.head('b'))!.metadata, {'tag': '1'});
+              expect(await cellar.read('b'), bytes);
+            },
+          );
+        }
+
+        test('an ordinary name is accepted everywhere', () async {
+          await cellar.write('a', bytes, metadata: {'generations': '1'});
+          await cellar.writeStream(
+            's',
+            Stream.value(bytes),
+            metadata: {'Encrypted': '2'},
+          );
+          await cellar.updateMetadata('a', metadata: {'size': '3'});
+          expect((await cellar.head('a'))!.metadata, {'size': '3'});
+          expect((await cellar.head('s'))!.metadata, {'Encrypted': '2'});
+          expect(await cellar.read('a'), bytes);
+        });
+      });
+    }
+  });
+
+  group('Each layer refuses only its own names', () {
+    late ChunkedBackend chunked;
+    late EncryptedBackend encrypted;
+    setUp(() {
+      chunked = ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64);
+      encrypted = EncryptedBackend(
+        inner: InMemoryBackend(),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('test-key'),
+      );
+    });
+
+    for (final name in chunkedMetadataNames) {
+      test(
+        'ChunkedBackend refuses $name and names the key and itself',
+        () async {
+          final message = isA<ArgumentError>().having(
+            (e) => e.toString(),
+            'message',
+            allOf(contains(name), contains('a/b'), contains('ChunkedBackend')),
+          );
+          await expectLater(
+            chunked.write('a/b', bytes, WriteOptions(metadata: {name: '7'})),
+            throwsA(message),
+          );
+          await expectLater(
+            chunked.writeStream(
+              'a/b',
+              Stream.value(bytes),
+              WriteOptions(metadata: {name: '7'}),
+            ),
+            throwsA(message),
+          );
+          await chunked.write('a/b', bytes);
+          await expectLater(
+            chunked.updateMetadata('a/b', metadata: {name: '7'}),
+            throwsA(message),
+          );
+          expect(await chunked.read('a/b'), bytes);
+        },
+      );
+
+      test('EncryptedBackend accepts $name and returns it', () async {
+        await encrypted.write('a', bytes, WriteOptions(metadata: {name: '7'}));
+        expect((await encrypted.head('a'))!.metadata, {name: '7'});
+        expect(await encrypted.read('a'), bytes);
+      });
+    }
+
+    for (final name in encryptedMetadataNames) {
+      test(
+        'EncryptedBackend refuses $name and names the key and itself',
+        () async {
+          final message = isA<ArgumentError>().having(
+            (e) => e.toString(),
+            'message',
+            allOf(
+              contains(name),
+              contains('a/b'),
+              contains('EncryptedBackend'),
+            ),
+          );
+          for (final encrypt in [true, false]) {
+            await expectLater(
+              encrypted.write(
+                'a/b',
+                bytes,
+                WriteOptions(encrypt: encrypt, metadata: {name: 'true'}),
+              ),
+              throwsA(message),
+            );
+            await expectLater(
+              encrypted.writeStream(
+                'a/b',
+                Stream.value(bytes),
+                WriteOptions(encrypt: encrypt, metadata: {name: 'true'}),
+              ),
+              throwsA(message),
+            );
+          }
+          await encrypted.write('a/b', bytes);
+          await expectLater(
+            encrypted.updateMetadata('a/b', metadata: {name: 'true'}),
+            throwsA(message),
+          );
+          expect(await encrypted.read('a/b'), bytes);
+        },
+      );
+
+      test('ChunkedBackend accepts $name and returns it', () async {
+        await chunked.write('a', bytes, WriteOptions(metadata: {name: '7'}));
+        expect((await chunked.head('a'))!.metadata, {name: '7'});
+        expect(await chunked.read('a'), bytes);
+      });
+    }
+
+    test('a hand-built stack refuses a name of any layer', () async {
+      final stack = EncryptedBackend(
+        inner: ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('test-key'),
+      );
+      await expectLater(
+        stack.write(
+          'a',
+          bytes,
+          const WriteOptions(metadata: {'generation': '1'}),
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      await expectLater(
+        stack.write(
+          'a',
+          bytes,
+          const WriteOptions(metadata: {'encrypted': '1'}),
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(await stack.exists('a'), isFalse);
     });
   });
 }
