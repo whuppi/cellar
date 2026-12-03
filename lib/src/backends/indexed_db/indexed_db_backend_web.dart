@@ -124,6 +124,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     }
     await _copyDatabaseFileDb(
       source.databaseName,
+      sourceKey,
       target.databaseName,
       destKey,
       _raw._durability,
@@ -162,7 +163,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     await super.delete(key);
     final record = await _raw.databaseFileRecord(key);
     if (record == null) return;
-    await _deleteDatabase(record.databaseName);
+    await _deleteDatabase(record.databaseName, key);
     await _raw.unregisterDatabaseFile(key);
   }
 
@@ -170,7 +171,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   Future<void> deletePrefix(String prefix) async {
     await super.deletePrefix(prefix);
     for (final record in await _raw.databaseFilesWithPrefix(prefix)) {
-      await _deleteDatabase(record.databaseName);
+      await _deleteDatabase(record.databaseName, record.key);
       await _raw.unregisterDatabaseFile(record.key);
     }
   }
@@ -197,7 +198,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   Future<ObjectInfo> _databaseFileInfo(_DatabaseFileRecord record) async =>
       ObjectInfo(
         key: record.key,
-        size: await _databaseFileDbSize(record.databaseName),
+        size: await _databaseFileDbSize(record.databaseName, record.key),
         contentType: null,
         metadata: const {},
         lastModified: record.openedAt,
@@ -254,11 +255,16 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
       parts.add(bytes.toJS);
     }
 
-    final blob = manifest.contentType != null
-        ? web.Blob(parts.toJS, web.BlobPropertyBag(type: manifest.contentType!))
-        : web.Blob(parts.toJS);
-
-    final url = web.URL.createObjectURL(blob);
+    // The browser refusing to build the blob or its URL is a failed read.
+    final url = await _reading(key, () async {
+      final blob = manifest.contentType != null
+          ? web.Blob(
+              parts.toJS,
+              web.BlobPropertyBag(type: manifest.contentType!),
+            )
+          : web.Blob(parts.toJS);
+      return web.URL.createObjectURL(blob);
+    });
 
     return MaterializedFile(
       localPath: url,
@@ -315,14 +321,24 @@ class _RawIndexedDbBackend
     _db = null;
   }
 
-  Future<web.IDBDatabase> _getDb() async {
+  /// The open connection, opening it first when it is closed. A failure to
+  /// open is what [failed] makes of it: the caller says whether the operation
+  /// is a read or a write of its key.
+  Future<web.IDBDatabase> _getDb(
+    StorageError Function(Object? failure) failed,
+  ) async {
     // Every operation on this backend goes through _getDb — one guard
     // here covers the whole surface.
     checkNotDisposed();
     if (_db != null) return _db!;
 
     final completer = Completer<web.IDBDatabase>();
-    final request = web.window.self.indexedDB.open(_dbName, _dbVersion);
+    final web.IDBOpenDBRequest request;
+    try {
+      request = web.window.self.indexedDB.open(_dbName, _dbVersion);
+    } catch (error) {
+      throw failed(error);
+    }
 
     request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
       _upgrade(
@@ -346,9 +362,7 @@ class _RawIndexedDbBackend
 
     request.onerror = (web.Event event) {
       completer.completeError(
-        StateError(
-          'Failed to open IndexedDB "$_dbName": ${request.error?.message}',
-        ),
+        failed(request.error ?? 'Failed to open IndexedDB "$_dbName"'),
       );
     }.toJS;
 
@@ -356,6 +370,9 @@ class _RawIndexedDbBackend
     await _sweepOrphanDatabaseFiles();
     return db;
   }
+
+  Future<web.IDBDatabase> _getDbToRead(String key) =>
+      _getDb((failure) => mapReadFailure(key, failure));
 
   /// The schema ladder. Every change is one rung, numbered by the version
   /// that introduced it. A database at version N runs rungs N+1 through
@@ -386,36 +403,38 @@ class _RawIndexedDbBackend
     _swept = true;
 
     final prefix = '${_dbName}__engine__';
-    final orphans = <String>[];
-    for (final name in await _databaseNames()) {
+    final orphans = <String, String>{};
+    for (final name in await _databaseNames('')) {
       if (!name.startsWith(prefix)) continue;
       final key = name.substring(prefix.length);
-      if (await databaseFileRecord(key) == null) orphans.add(name);
+      if (await databaseFileRecord(key) == null) orphans[name] = key;
     }
-    for (final name in orphans) {
-      await _deleteDatabase(name);
+    for (final orphan in orphans.entries) {
+      await _deleteDatabase(orphan.key, orphan.value);
     }
   }
 
   // Reads only. A write never reaches these: a request's `success` says
   // nothing about whether its transaction commits, so every write goes
-  // through [_write].
+  // through [_write]. [key] is the object or prefix the read is for, named
+  // in the [ReadError] of a failure.
 
-  Future<web.IDBObjectStore> _readStore() => _readStoreNamed(_storeName);
+  Future<web.IDBObjectStore> _readStore(String key) =>
+      _readStoreNamed(_storeName, key);
 
-  Future<web.IDBObjectStore> _readStoreNamed(String name) async {
-    final db = await _getDb();
+  Future<web.IDBObjectStore> _readStoreNamed(String name, String key) async {
+    final db = await _getDbToRead(key);
     return db.transaction(name.toJS, 'readonly').objectStore(name);
   }
 
-  Future<JSAny?> _readRequest(web.IDBRequest request) {
+  Future<JSAny?> _readRequest(web.IDBRequest request, String key) {
     final completer = Completer<JSAny?>();
     request.onsuccess = (web.Event event) {
       completer.complete(request.result);
     }.toJS;
     request.onerror = (web.Event event) {
       completer.completeError(
-        StateError('IndexedDB request failed: ${request.error?.message}'),
+        mapReadFailure(key, request.error ?? 'the request failed'),
       );
     }.toJS;
     return completer.future;
@@ -456,7 +475,7 @@ class _RawIndexedDbBackend
     String key,
     T Function(_WriteTx tx) body,
   ) async => _commit(
-    await _getDb(),
+    await _getDb((failure) => _writeFailed(key, failure)),
     stores,
     key,
     body,
@@ -496,12 +515,12 @@ class _RawIndexedDbBackend
   // ── Read ──
 
   @override
-  Future<Uint8List> read(String key) async {
-    final store = await _readStore();
-    final result = await _readRequest(store.get(key.toJS));
+  Future<Uint8List> read(String key) => _reading(key, () async {
+    final store = await _readStore(key);
+    final result = await _readRequest(store.get(key.toJS), key);
     if (result == null) throw FileNotFoundError(key);
     return _extractBody(key, result);
-  }
+  });
 
   @override
   Stream<List<int>> readStream(String key) async* {
@@ -522,20 +541,20 @@ class _RawIndexedDbBackend
   // ── Metadata ──
 
   @override
-  Future<ObjectInfo?> head(String key) async {
-    final store = await _readStore();
-    final result = await _readRequest(store.get(key.toJS));
+  Future<ObjectInfo?> head(String key) => _reading(key, () async {
+    final store = await _readStore(key);
+    final result = await _readRequest(store.get(key.toJS), key);
     if (result == null) return null;
     return _parseObjectInfo(key, result);
-  }
+  });
 
   @override
-  Future<bool> exists(String key) async {
-    final store = await _readStore();
-    final result = await _readRequest(store.count(key.toJS));
+  Future<bool> exists(String key) => _reading(key, () async {
+    final store = await _readStore(key);
+    final result = await _readRequest(store.count(key.toJS), key);
     if (result == null) return false;
     return (result as JSNumber).toDartInt > 0;
-  }
+  });
 
   // ── Delete ──
 
@@ -555,9 +574,9 @@ class _RawIndexedDbBackend
   // ── List ──
 
   @override
-  Future<List<ObjectInfo>> list(String prefix) async {
+  Future<List<ObjectInfo>> list(String prefix) => _reading(prefix, () async {
     final keyRange = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
-    final store = await _readStore();
+    final store = await _readStore(prefix);
     final cursorRequest = store.openCursor(keyRange);
 
     final results = <ObjectInfo>[];
@@ -579,12 +598,12 @@ class _RawIndexedDbBackend
     }.toJS;
     cursorRequest.onerror = (web.Event event) {
       completer.completeError(
-        StateError('IndexedDB cursor failed: ${cursorRequest.error?.message}'),
+        mapReadFailure(prefix, cursorRequest.error ?? 'the cursor failed'),
       );
     }.toJS;
 
     return completer.future;
-  }
+  });
 
   // ── Copy ──
 
@@ -616,15 +635,15 @@ class _RawIndexedDbBackend
   // ── The chunk layer's steps ──
 
   @override
-  Future<List<String>> listKeys(String prefix) async {
+  Future<List<String>> listKeys(String prefix) => _reading(prefix, () async {
     final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
-    final store = await _readStore();
-    final keys = await _readRequest(store.getAllKeys(range));
+    final store = await _readStore(prefix);
+    final keys = await _readRequest(store.getAllKeys(range), prefix);
     return [
       for (final key in (keys! as JSArray<JSAny?>).toDart)
         (key! as JSString).toDart,
     ];
-  }
+  });
 
   @override
   Future<void> applyAtomically({
@@ -715,18 +734,22 @@ class _RawIndexedDbBackend
         tx.store(_enginesStore).delete(key.toJS);
       });
 
-  Future<_DatabaseFileRecord?> databaseFileRecord(String key) async {
-    final store = await _readStoreNamed(_enginesStore);
-    final result = await _readRequest(store.get(key.toJS));
-    if (result == null) return null;
-    return _parseDatabaseFileRecord(key, result);
-  }
+  Future<_DatabaseFileRecord?> databaseFileRecord(String key) =>
+      _reading(key, () async {
+        final store = await _readStoreNamed(_enginesStore, key);
+        final result = await _readRequest(store.get(key.toJS), key);
+        if (result == null) return null;
+        return _parseDatabaseFileRecord(key, result);
+      });
 
-  Future<List<_DatabaseFileRecord>> databaseFilesWithPrefix(
+  Future<List<_DatabaseFileRecord>> databaseFilesWithPrefix(String prefix) =>
+      _reading(prefix, () => _databaseFilesWithPrefix(prefix));
+
+  Future<List<_DatabaseFileRecord>> _databaseFilesWithPrefix(
     String prefix,
   ) async {
     final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
-    final store = await _readStoreNamed(_enginesStore);
+    final store = await _readStoreNamed(_enginesStore, prefix);
     final cursorRequest = store.openCursor(range);
 
     final results = <_DatabaseFileRecord>[];
@@ -745,7 +768,7 @@ class _RawIndexedDbBackend
     }.toJS;
     cursorRequest.onerror = (web.Event event) {
       completer.completeError(
-        StateError('IndexedDB cursor failed: ${cursorRequest.error?.message}'),
+        mapReadFailure(prefix, cursorRequest.error ?? 'the cursor failed'),
       );
     }.toJS;
     return completer.future;
@@ -1058,6 +1081,34 @@ WriteError mapWriteFailure(String key, Object? failure) {
       : WriteError(key, cause: cause);
 }
 
+/// Maps the failure of a read of the key (or prefix) [key] to the
+/// [ReadError] the caller sees, carrying what failed: `name: message` for a
+/// JS error, the failure itself otherwise.
+@visibleForTesting
+ReadError mapReadFailure(String key, Object? failure) {
+  final name = _jsErrorName(failure);
+  return ReadError(
+    key,
+    cause: name == null ? failure : '$name: ${_jsErrorMessage(failure!) ?? ''}',
+  );
+}
+
+/// Runs [body], a read for [key]. What the browser fails with, a thrown JS
+/// error included, is a [ReadError]; a [StorageError] the body raised passes
+/// through, and so does a [StateError], which is a caller's mistake (a use
+/// after dispose), never the store's failure.
+Future<T> _reading<T>(String key, Future<T> Function() body) async {
+  try {
+    return await body();
+  } on StorageError {
+    rethrow;
+  } on StateError {
+    rethrow;
+  } catch (error, stack) {
+    Error.throwWithStackTrace(mapReadFailure(key, error), stack);
+  }
+}
+
 /// A key this bucket hosts a database file for.
 class _DatabaseFileRecord {
   const _DatabaseFileRecord({
@@ -1138,13 +1189,16 @@ class _StoredRecord {
 /// Every IndexedDB database of this origin. Cellar reads it to answer
 /// "does this database file exist yet" WITHOUT opening it, since
 /// opening a name that does not exist creates it.
-Future<List<String>> _databaseNames() async {
+///
+/// [key] is the object the question is for, named in the [ReadError] of a
+/// failure ('' when no key is).
+Future<List<String>> _databaseNames(String key) => _reading(key, () async {
   final infos = await web.window.self.indexedDB.databases().toDart;
   return [for (final info in infos.toDart) info.name];
-}
+});
 
-Future<bool> _databaseExists(String name) async =>
-    (await _databaseNames()).contains(name);
+Future<bool> _databaseExists(String name, String key) async =>
+    (await _databaseNames(key)).contains(name);
 
 /// Closes [db] when another connection needs to upgrade it, so a newer
 /// build in another tab is never blocked by this one. Every operation
@@ -1156,9 +1210,16 @@ void _closeOnVersionChange(web.IDBDatabase db, {void Function()? onClosed}) {
   }.toJS;
 }
 
-Future<void> _deleteDatabase(String name) {
+/// Deletes the database [name], the one behind the database file [key]. A
+/// failure is a write failure for [key].
+Future<void> _deleteDatabase(String name, String key) {
   final completer = Completer<void>();
-  final request = web.window.self.indexedDB.deleteDatabase(name);
+  final web.IDBOpenDBRequest request;
+  try {
+    request = web.window.self.indexedDB.deleteDatabase(name);
+  } catch (error) {
+    return Future<void>.error(mapWriteFailure(key, error));
+  }
   // A `blocked` event means another connection still holds the database.
   // It is not a refusal: IndexedDB completes the delete once that
   // connection closes, and `success` fires then. Nothing to handle here —
@@ -1168,18 +1229,22 @@ Future<void> _deleteDatabase(String name) {
   }.toJS;
   request.onerror = (web.Event event) {
     completer.completeError(
-      StateError(
-        'Failed to delete IndexedDB "$name": ${request.error?.message}',
-      ),
+      mapWriteFailure(key, request.error ?? 'Failed to delete IndexedDB'),
     );
   }.toJS;
   return completer.future;
 }
 
-/// Opens [name] at its current version, without triggering an upgrade.
-Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name) {
+/// Opens [name] at its current version, without triggering an upgrade. A
+/// failure is a read failure for [key], the database file it belongs to.
+Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name, String key) {
   final completer = Completer<web.IDBDatabase>();
-  final request = web.window.self.indexedDB.open(name);
+  final web.IDBOpenDBRequest request;
+  try {
+    request = web.window.self.indexedDB.open(name);
+  } catch (error) {
+    return Future<web.IDBDatabase>.error(mapReadFailure(key, error));
+  }
   request.onsuccess = (web.Event event) {
     final db = request.result as web.IDBDatabase;
     _closeOnVersionChange(db);
@@ -1187,7 +1252,7 @@ Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name) {
   }.toJS;
   request.onerror = (web.Event event) {
     completer.completeError(
-      StateError('Failed to open IndexedDB "$name": ${request.error?.message}'),
+      mapReadFailure(key, request.error ?? 'Failed to open IndexedDB'),
     );
   }.toJS;
   return completer.future;
@@ -1203,15 +1268,19 @@ Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name) {
 /// when it is an ArrayBuffer or a view of one, as its UTF-16 code units
 /// times two when it is a string, and as zero otherwise — deterministic
 /// and documented, never a guess dressed as precision.
-Future<int> _databaseFileDbSize(String name) async {
-  if (!await _databaseExists(name)) return 0;
-  final db = await _openDatabaseAtCurrentVersion(name);
+///
+/// [key] is the database file, named in the [ReadError] of a failure.
+Future<int> _databaseFileDbSize(String name, String key) async {
+  if (!await _databaseExists(name, key)) return 0;
+  final db = await _openDatabaseAtCurrentVersion(name, key);
   try {
-    var total = 0;
-    for (final store in _storeNames(db)) {
-      total += await _sumStoreBytes(db, store);
-    }
-    return total;
+    return await _reading(key, () async {
+      var total = 0;
+      for (final store in _storeNames(db)) {
+        total += await _sumStoreBytes(db, store, key);
+      }
+      return total;
+    });
   } finally {
     db.close();
   }
@@ -1222,35 +1291,44 @@ Future<int> _databaseFileDbSize(String name) async {
 /// registered but never opened has no database, and the destination gets
 /// one when its own engine first opens it.
 ///
-/// [destKey] is the database file the copy writes, named in the errors of a
-/// failed write; [durability] is the level of the destination's write
-/// transactions.
+/// [sourceKey] is the database file the copy reads, named in the
+/// [ReadError] of a failed read; [destKey] is the database file it writes,
+/// named in the errors of a failed write; [durability] is the level of the
+/// destination's write transactions.
 ///
 /// Memory is one object store's records at a time — a database of N bytes
 /// costs about N bytes of JS heap while its largest store is in flight.
 Future<void> _copyDatabaseFileDb(
   String source,
+  String sourceKey,
   String dest,
   String destKey,
   Durability durability,
 ) async {
-  if (!await _databaseExists(source)) return;
+  if (!await _databaseExists(source, sourceKey)) return;
 
-  final from = await _openDatabaseAtCurrentVersion(source);
+  final from = await _openDatabaseAtCurrentVersion(source, sourceKey);
   final _DatabaseSchema schema;
   final records = <String, List<_StoredRecord>>{};
   try {
-    schema = _readSchema(from);
-    for (final store in schema.stores) {
-      records[store.name] = await _readAllRecords(from, store.name);
-    }
+    schema = await _reading(sourceKey, () async {
+      final read = _readSchema(from);
+      for (final store in read.stores) {
+        records[store.name] = await _readAllRecords(
+          from,
+          store.name,
+          sourceKey,
+        );
+      }
+      return read;
+    });
   } finally {
     // A connection left open turns the next deleteDatabase on this name
     // into an indefinite wait.
     from.close();
   }
 
-  await _deleteDatabase(dest);
+  await _deleteDatabase(dest, destKey);
   final to = await _createDatabase(dest, schema, destKey);
   try {
     for (final store in schema.stores) {
@@ -1357,6 +1435,7 @@ Future<web.IDBDatabase> _createDatabase(
 Future<List<_StoredRecord>> _readAllRecords(
   web.IDBDatabase db,
   String storeName,
+  String key,
 ) {
   final tx = db.transaction(storeName.toJS, 'readonly');
   final request = tx.objectStore(storeName).openCursor();
@@ -1375,7 +1454,7 @@ Future<List<_StoredRecord>> _readAllRecords(
   }.toJS;
   request.onerror = (web.Event event) {
     completer.completeError(
-      StateError('IndexedDB cursor failed: ${request.error?.message}'),
+      mapReadFailure(key, request.error ?? 'the cursor failed'),
     );
   }.toJS;
   return completer.future;
@@ -1411,7 +1490,7 @@ Future<void> _writeAllRecords(
   );
 }
 
-Future<int> _sumStoreBytes(web.IDBDatabase db, String storeName) {
+Future<int> _sumStoreBytes(web.IDBDatabase db, String storeName, String key) {
   final tx = db.transaction(storeName.toJS, 'readonly');
   final request = tx.objectStore(storeName).openCursor();
 
@@ -1429,7 +1508,7 @@ Future<int> _sumStoreBytes(web.IDBDatabase db, String storeName) {
   }.toJS;
   request.onerror = (web.Event event) {
     completer.completeError(
-      StateError('IndexedDB cursor failed: ${request.error?.message}'),
+      mapReadFailure(key, request.error ?? 'the cursor failed'),
     );
   }.toJS;
   return completer.future;

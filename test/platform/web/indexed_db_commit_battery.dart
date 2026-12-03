@@ -18,7 +18,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show mapWriteFailure;
+    show mapReadFailure, mapWriteFailure;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
@@ -616,7 +616,18 @@ void runIndexedDbCommitBattery() {
             null,
           ),
         );
-        await expectLater(raw.read('k'), throwsA(readError('k')));
+        await expectLater(
+          raw.read('k'),
+          throwsA(
+            isA<ReadError>()
+                .having((e) => e.key, 'key', 'k')
+                .having(
+                  (e) => e.cause.toString(),
+                  'cause',
+                  startsWith('InvalidStateError'),
+                ),
+          ),
+        );
       });
     });
 
@@ -854,6 +865,25 @@ void runIndexedDbCommitBattery() {
           },
         );
       }
+    });
+
+    group('mapReadFailure', () {
+      test('a DOMException is a ReadError carrying its name and message', () {
+        final error = mapReadFailure(
+          'a/b',
+          web.DOMException('bad read', 'UnknownError'),
+        );
+        expect(error.key, 'a/b');
+        expect(error.cause, 'UnknownError: bad read');
+      });
+
+      test('a Dart error, a bare string and null are ReadErrors', () {
+        final dartError = StateError('x');
+        expect(mapReadFailure('k', dartError).cause, same(dartError));
+        for (final failure in <Object?>['x', null]) {
+          expect(mapReadFailure('k', failure).cause, failure);
+        }
+      });
     });
 
     group('mapWriteFailure', () {
