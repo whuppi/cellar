@@ -398,14 +398,26 @@ class EncryptedBackend
     if (info.metadata[_metaEncrypted] == 'true') {
       final sidecarSize = int.tryParse(info.metadata[_metaOriginalSize] ?? '');
       if (sidecarSize != null) {
-        return info.copyWith(size: sidecarSize);
+        return _asSeen(info, size: sidecarSize);
       }
       final g = await _resolveGeometry(key, info);
-      return info.copyWith(size: g.originalSize);
+      return _asSeen(info, size: g.originalSize);
     }
 
     return info;
   }
+
+  /// [info] as a caller sees it: an encrypted object's metadata holds only
+  /// what the caller wrote, since [_metaEncrypted] and [_metaOriginalSize]
+  /// are this layer's own. [size] replaces the stored (ciphertext) size.
+  ObjectInfo _asSeen(ObjectInfo info, {required int size}) =>
+      info.copyWith(size: size, metadata: _withoutOwnNames(info.metadata));
+
+  Map<String, String> _withoutOwnNames(Map<String, String> metadata) => {
+    for (final entry in metadata.entries)
+      if (entry.key != _metaEncrypted && entry.key != _metaOriginalSize)
+        entry.key: entry.value,
+  };
 
   @override
   Future<bool> exists(String key) {
@@ -450,9 +462,7 @@ class EncryptedBackend
             final originalSize = int.tryParse(
               info.metadata[_metaOriginalSize] ?? '',
             );
-            if (originalSize != null) {
-              return info.copyWith(size: originalSize);
-            }
+            return _asSeen(info, size: originalSize ?? info.size);
           }
           return info;
         })
@@ -492,9 +502,9 @@ class EncryptedBackend
       );
     }
 
-    // Read-decrypt source → write-encrypt dest, carrying the user metadata
-    // across. writeStream re-derives the internal _metaEncrypted/_metaOriginalSize
-    // flags for the destination, so passing them straight through is harmless.
+    // Read-decrypt source → write-encrypt dest, carrying the caller's
+    // metadata across. writeStream adds this layer's own names for the
+    // destination.
     final plainStream = readStream(sourceKey);
     await writeStream(
       destKey,
@@ -503,7 +513,7 @@ class EncryptedBackend
         encrypt: true,
         encryptionKey: destEncKey,
         contentType: info.contentType,
-        metadata: info.metadata,
+        metadata: _withoutOwnNames(info.metadata),
       ),
     );
   }
