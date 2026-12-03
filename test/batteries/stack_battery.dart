@@ -14,6 +14,7 @@ import '../harness/in_memory_backend.dart';
 ///   - The Cellar facade wraps these stacks transparently
 /// Full decorator compositions — pure, runs on every platform.
 void runStackBattery() {
+  _callerMetadata();
   group('Decorator stacks', () {
     Uint8List seq(int n) =>
         Uint8List.fromList(List.generate(n, (i) => i % 256));
@@ -114,6 +115,167 @@ void runStackBattery() {
           expect(k, startsWith('user/alice/a'));
         }
       });
+    });
+  });
+}
+
+/// Every stack that holds encrypted objects, built fresh each call.
+final Map<String, StorageBackend Function()> _encryptedStacks = {
+  'Encrypted over InMemory': () => EncryptedBackend(
+    inner: InMemoryBackend(),
+    encryptor: FakeEncryptor(),
+    keyResolver: const FixedKeyResolver('test-key'),
+  ),
+  'Encrypted over Chunked': () => EncryptedBackend(
+    inner: ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
+    encryptor: FakeEncryptor(),
+    keyResolver: const FixedKeyResolver('test-key'),
+  ),
+  'Chunked over Encrypted': () => ChunkedBackend(
+    backing: EncryptedBackend(
+      inner: InMemoryBackend(),
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('test-key'),
+    ),
+    chunkSize: 64,
+  ),
+};
+
+/// What a caller reads back is what the caller wrote: a layer's own names
+/// never reach the layer above, so reading metadata and writing it back
+/// always works.
+void _callerMetadata() {
+  group('Caller metadata over every stack', () {
+    final bytes = Uint8List.fromList(List.generate(200, (i) => i % 256));
+
+    for (final entry in _encryptedStacks.entries) {
+      group(entry.key, () {
+        late StorageBackend stack;
+        setUp(() => stack = entry.value());
+
+        test('head and list hold exactly what the caller wrote', () async {
+          await stack.write(
+            'a',
+            bytes,
+            const WriteOptions(contentType: 'x/y', metadata: {'tag': '1'}),
+          );
+          await stack.writeStream(
+            's',
+            Stream.value(bytes),
+            const WriteOptions(metadata: {'tag': '2'}),
+          );
+          await stack.write(
+            'p',
+            bytes,
+            const WriteOptions(encrypt: false, metadata: {'tag': '3'}),
+          );
+
+          expect((await stack.head('a'))!.metadata, {'tag': '1'});
+          expect((await stack.head('s'))!.metadata, {'tag': '2'});
+          expect((await stack.head('p'))!.metadata, {'tag': '3'});
+          final listed = {
+            for (final info in await stack.list('')) info.key: info.metadata,
+          };
+          expect(listed, {
+            'a': {'tag': '1'},
+            's': {'tag': '2'},
+            'p': {'tag': '3'},
+          });
+        });
+
+        test('what head returned can be written back', () async {
+          await stack.write(
+            'a',
+            bytes,
+            const WriteOptions(metadata: {'t': '1'}),
+          );
+          final info = (await stack.head('a'))!;
+
+          await stack.write(
+            'b',
+            bytes,
+            WriteOptions(
+              contentType: info.contentType,
+              metadata: info.metadata,
+            ),
+          );
+          await stack.updateMetadata(
+            'a',
+            contentType: info.contentType,
+            metadata: info.metadata,
+          );
+
+          expect((await stack.head('b'))!.metadata, {'t': '1'});
+          expect((await stack.head('a'))!.metadata, {'t': '1'});
+          expect(await stack.read('a'), bytes);
+          expect(await stack.read('b'), bytes);
+        });
+
+        test('copy keeps the caller metadata and nothing else', () async {
+          await stack.write(
+            'a',
+            bytes,
+            const WriteOptions(metadata: {'t': '1'}),
+          );
+          await stack.copy('a', 'b');
+          expect((await stack.head('b'))!.metadata, {'t': '1'});
+          expect(await stack.read('b'), bytes);
+        });
+      });
+    }
+
+    group('across two encrypted buckets', () {
+      for (final entry in _encryptedStacks.entries) {
+        group(entry.key, () {
+          late Cellar cellar;
+          setUp(() async {
+            cellar = Cellar.withBackends({
+              'one': entry.value(),
+              'two': entry.value(),
+            }, defaultBucket: 'one');
+            await cellar.open();
+            await cellar.write(
+              'a',
+              bytes,
+              contentType: 'x/y',
+              metadata: {'tag': '1'},
+            );
+          });
+
+          test('copyAcrossBuckets keeps the metadata', () async {
+            await cellar.copyAcrossBuckets(
+              fromBucket: 'one',
+              fromKey: 'a',
+              toBucket: 'two',
+              toKey: 'b',
+            );
+            final info = (await cellar.head('b', bucket: 'two'))!;
+            expect(info.metadata, {'tag': '1'});
+            expect(info.contentType, 'x/y');
+            expect(await cellar.read('b', bucket: 'two'), bytes);
+          });
+
+          test('moveAcrossBuckets keeps the metadata', () async {
+            await cellar.moveAcrossBuckets(
+              fromBucket: 'one',
+              fromKey: 'a',
+              toBucket: 'two',
+              toKey: 'b',
+            );
+            final info = (await cellar.head('b', bucket: 'two'))!;
+            expect(info.metadata, {'tag': '1'});
+            expect(await cellar.exists('a', bucket: 'one'), isFalse);
+            expect(await cellar.read('b', bucket: 'two'), bytes);
+          });
+
+          test('moveBucket keeps the metadata', () async {
+            await cellar.moveBucket(fromBucket: 'one', toBucket: 'two');
+            final info = (await cellar.head('a', bucket: 'two'))!;
+            expect(info.metadata, {'tag': '1'});
+            expect(await cellar.read('a', bucket: 'two'), bytes);
+          });
+        });
+      }
     });
   });
 }
