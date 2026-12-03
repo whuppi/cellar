@@ -293,6 +293,87 @@ void main() {
       expect(contents, {'OLDOLD', 'ZZ', 'Z'});
     });
 
+    group('writeFile and copyFile are two mutations', () {
+      Future<VolatileFileSystem> diskWithOld() async {
+        final fs = await diskWithFolder();
+        await fs.writeFile('/d/dest', bytes('OLDOLD'));
+        await fs.writeFile('/d/src', bytes('NEWNEW'));
+        await fs.flushFolder('/d');
+        return fs;
+      }
+
+      test('writeFile on an existing file truncates first; a crash after '
+          'that leaves it empty or as it was', () async {
+        final fs = await diskWithOld();
+        fs.failAt(2);
+        await expectLater(
+          fs.writeFile('/d/dest', bytes('NEWNEW')),
+          throwsA(isA<SimulatedCrash>()),
+        );
+        expect((await files(fs.afterKill()))['/d/dest'], '');
+        final contents = {
+          for (final state in fs.crashStates()) (await files(state))['/d/dest'],
+        };
+        expect(contents, {'OLDOLD', ''});
+      });
+
+      test('writeFile on a new name links the empty file first; a crash '
+          'after that leaves it empty or absent', () async {
+        final fs = await diskWithOld();
+        fs.failAt(2);
+        await expectLater(
+          fs.writeFile('/d/fresh', bytes('NEWNEW')),
+          throwsA(isA<SimulatedCrash>()),
+        );
+        expect((await files(fs.afterKill()))['/d/fresh'], '');
+        final contents = {
+          for (final state in fs.crashStates())
+            (await files(state))['/d/fresh'],
+        };
+        expect(contents, {null, ''});
+      });
+
+      test('copyFile onto an existing file truncates first; a crash after '
+          'that leaves it empty or as it was', () async {
+        final fs = await diskWithOld();
+        fs.failAt(2);
+        await expectLater(
+          fs.copyFile('/d/src', '/d/dest'),
+          throwsA(isA<SimulatedCrash>()),
+        );
+        expect((await files(fs.afterKill()))['/d/dest'], '');
+        final contents = {
+          for (final state in fs.crashStates()) (await files(state))['/d/dest'],
+        };
+        expect(contents, {'OLDOLD', ''});
+      });
+
+      test('copyFile to a new name links the empty file first; a crash '
+          'after that leaves it empty or absent', () async {
+        final fs = await diskWithOld();
+        fs.failAt(2);
+        await expectLater(
+          fs.copyFile('/d/src', '/d/fresh'),
+          throwsA(isA<SimulatedCrash>()),
+        );
+        expect((await files(fs.afterKill()))['/d/fresh'], '');
+        final contents = {
+          for (final state in fs.crashStates())
+            (await files(state))['/d/fresh'],
+        };
+        expect(contents, {null, ''});
+      });
+
+      test('a completed call makes two mutations', () async {
+        final fs = await diskWithOld();
+        final before = fs.mutations;
+        await fs.writeFile('/d/dest', bytes('x'));
+        expect(fs.mutations - before, 2);
+        await fs.copyFile('/d/src', '/d/dest');
+        expect(fs.mutations - before, 4);
+      });
+    });
+
     test('flushFile makes the data durable and nothing else', () async {
       final fs = await diskWithFolder();
       final w = await fs.openWrite('/d/a');
@@ -421,7 +502,7 @@ void main() {
     test('stops the n-th mutation and every call after it', () async {
       final fs = await diskWithFolder();
       final before = fs.mutations;
-      fs.failAt(2);
+      fs.failAt(3);
       await fs.writeFile('/d/a', bytes('1'));
       await expectLater(
         fs.writeFile('/d/b', bytes('2')),
@@ -432,7 +513,7 @@ void main() {
         throwsA(isA<SimulatedCrash>()),
       );
       await expectLater(fs.fileExists('/d/a'), throwsA(isA<SimulatedCrash>()));
-      expect(fs.mutations - before, 2);
+      expect(fs.mutations - before, 3);
       final disk = await files(fs.afterKill());
       expect(disk, {'/d/a': '1'});
     });

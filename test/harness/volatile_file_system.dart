@@ -268,18 +268,25 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<void> writeFile(String path, Uint8List bytes) async {
+    // Two mutations, as the real call has two: it truncates or creates the
+    // file, then writes and flushes the data.
     _mutate();
     final parent = _parentOf(path);
     if (parent == null) throw _missing(path);
     final existing = parent.view()[_nameOf(path)];
     if (existing is _Folder) throw _notAFile(path);
-    final inode = existing is _Inode ? existing : _Inode();
+    final _Inode inode;
+    if (existing is _Inode) {
+      inode = existing;
+      inode.pending = Uint8List(0);
+    } else {
+      inode = _Inode()..durable = Uint8List(0);
+      parent.pending.add(_Link(_nameOf(path), inode));
+    }
+    _mutate();
     inode.durable = Uint8List.fromList(bytes);
     inode.pending = null;
     inode.modified = _now();
-    if (existing is! _Inode) {
-      parent.pending.add(_Link(_nameOf(path), inode));
-    }
   }
 
   @override
@@ -300,6 +307,8 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<void> copyFile(String fromPath, String toPath) async {
+    // Two mutations, as the real call has two: it opens the destination,
+    // truncating it or creating it, then copies the data in.
     _mutate();
     final source = _lookup(fromPath);
     if (source is! _Inode) throw _missing(fromPath);
@@ -307,13 +316,17 @@ class VolatileFileSystem implements FileSystemOs {
     if (parent == null) throw _missing(toPath);
     final existing = parent.view()[_nameOf(toPath)];
     if (existing is _Folder) throw _notAFile(toPath);
-    final data = Uint8List.fromList(source.visible);
-    final inode = existing is _Inode ? existing : _Inode();
-    inode.pending = data;
-    inode.modified = _now();
-    if (existing is! _Inode) {
+    final _Inode inode;
+    if (existing is _Inode) {
+      inode = existing;
+      inode.pending = Uint8List(0);
+    } else {
+      inode = _Inode();
       parent.pending.add(_Link(_nameOf(toPath), inode));
     }
+    _mutate();
+    inode.pending = Uint8List.fromList(source.visible);
+    inode.modified = _now();
   }
 
   @override
