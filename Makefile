@@ -96,6 +96,9 @@ lint-shell:
 # § 2b — Test-suite guards
 #
 # make test-guards   Mechanical rules over the suite itself:
+#                    - the changelog shape and the migration guide: the
+#                      newest breaking entry has its section in
+#                      docs/MIGRATION.md (floor 2.0.0)
 #                    - package:web / dart:js_interop only under
 #                      test/platform/web/ or the web runner (the VM
 #                      suites must compile without a browser target)
@@ -122,6 +125,7 @@ lint-shell:
 
 test-guards:
 	@./tool/check_changelog_shape.sh
+	@./tool/check_migration.sh
 	@bad=$$(grep -rln "package:web/\|dart:js_interop" test/ --include="*.dart" \
 	  | grep -v "^test/runners/web_runner_test.dart" \
 	  | grep -v "^test/platform/web/" || true); \

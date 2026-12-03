@@ -517,6 +517,7 @@ Scope edges, each with a reasoned WONT_DO row in the [capability roadmap](docs/C
 | [Architecture](docs/ARCHITECTURE.md) | How it's built: the contract, the tree, the platform seam, durability mechanics |
 | [Capabilities](docs/CAPABILITY_ROADMAP.md) | What's shipped, what's planned, what won't happen |
 | [Updating](docs/UPDATING.md) | Maintenance recipes and the pinned-behavior watchlist |
+| [Migration](docs/MIGRATION.md) | Upgrading from an earlier major, with before and after code |
 | [Contributing](CONTRIBUTING.md) | Setup, PR workflow, adding backends and decorators |
 | [Example](example/) | The whole tour in one runnable file, output checked by test |
 

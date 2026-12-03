@@ -1,0 +1,215 @@
+<!--
+═══════════════════════════════════════════════════════════════════════
+MIGRATION GUIDE STANDARD — read before editing this file.
+═══════════════════════════════════════════════════════════════════════
+One guide for every version a user can be on. A user finds their version
+in the table at the top and reads the sections it lists, in order. No
+user is ever sent to the changelog alone to migrate.
+
+WHEN A SECTION IS ADDED
+  Every release whose entry holds a **Breaking:** bullet gets one
+  section, written in the same PR as the entry:
+    ## From <previous> to <X.Y.Z>
+  <previous> is the newest stable release in CHANGELOG.md below X.Y.Z.
+  Its changelog entry carries the migration-guide sentence that links
+  the section (the changelog standard; tool/check_migration.sh checks
+  every breaking entry from 2.0.0 on).
+  A release with no Breaking bullet gets no section: the top table says
+  so ("a release that is not listed broke nothing").
+  A prerelease (X.Y.Z-dev.N) migrates under the X.Y.Z heading it ships
+  as; while dev is ahead of prod, the section already exists on dev.
+
+SECTION ORDER
+  The top table first, then the chain newest first. When a section is
+  added, its row goes into the top table in the same edit, and every row
+  below it gains "then each one above" if it lacked it.
+
+SECTION SHAPE
+  ## From A to B
+  <one or two sentences: what kind of change this release is and who it
+   touches>
+  <a numbered summary of the ideas that changed, when there are three
+   or more, each linking its subsection>
+  <the free names the snippets assume, one sentence>
+  ### <one subsection per idea or per old call>
+  <entries>
+  ### Renamed  /  ### Removed   (only when the release has more renames
+   or removals than entries can carry; tables, two columns: old | new)
+
+ENTRY SHAPE — every Breaking bullet has at least one entry
+  A bold line that starts with the old name in backticks, an em dash,
+  then the explanation: what changed and what to write instead. Then:
+    Before:   (its own paragraph: a blank line above it)
+    a fenced block in the OLD version's code
+    After:    (its own paragraph)
+    a fenced block in the NEW version's code
+  • The first backticked name of each Breaking bullet must appear in
+    the section in backticks (tool/check_migration.sh checks it).
+  • Before and After are complete statements a user can paste, using
+    only the free names the section's intro promises.
+  • Behaviour that changes without a compile error is said in words:
+    the compiler will not warn.
+
+THE WALL — runs in `make test-guards`
+  • tool/check_migration.sh: the newest entry of either changelog with a
+    Breaking bullet has its "From <previous> to <X.Y.Z>" section, and
+    that section names every Breaking bullet's first backticked name.
+    Every ## heading here is a "From X to Y" naming a version a
+    changelog holds.
+
+STYLE
+  Present tense, second person, plain global English; no history of
+  why a change was made (that is the PR), only what to change.
+═══════════════════════════════════════════════════════════════════════
+-->
+
+# Migrating cellar
+
+| You are on | Read, in this order |
+|:---|:---|
+| 1.x | [1.0.0 → 2.0.0](#from-100-to-200) |
+
+Each section covers one release that broke something, newest first; a release that is not listed broke nothing. Every entry has a Before and an After.
+
+## From 1.0.0 to 2.0.0
+
+2.0.0 renames the vocabulary to the object store's own words, and changes one method every custom `FileEncryptor` implements. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Two ideas changed shape:
+
+1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
+2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`.
+
+How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed](#renamed).
+
+The snippets assume a `bytes` (a `Uint8List`), a `roots` (a `StorageRoots`), a `cellar` and a `myEncryptor` of the types in the cellar API.
+
+### Buckets
+
+**`PartitionConfig`** — A named category of data is a bucket: `PartitionConfig` is `BucketConfig`, the `partitions:` and `defaultPartition:` arguments of the `Cellar` constructors are `buckets:` and `defaultBucket:`, and the `partition:` argument of every data method is `bucket:`. `defaultPartitionName` is `defaultBucketName`.
+
+Before:
+```dart
+final cellar = Cellar(
+  name: 'my_app',
+  roots: roots,
+  partitions: {
+    'main': const PartitionConfig(),
+    'image_cache': PartitionConfig(
+      lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),
+    ),
+  },
+  defaultPartition: 'main',
+);
+await cellar.write('thumb/abc', bytes, partition: 'image_cache');
+```
+After:
+```dart
+final cellar = Cellar(
+  name: 'my_app',
+  roots: roots,
+  buckets: {
+    'main': const BucketConfig(),
+    'image_cache': BucketConfig(
+      lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),
+    ),
+  },
+  defaultBucket: 'main',
+);
+await cellar.write('thumb/abc', bytes, bucket: 'image_cache');
+```
+
+**`copyAcrossPartitions`** — The operations that cross or empty a category take the bucket spelling, including their named arguments: `fromPartition:` and `toPartition:` are `fromBucket:` and `toBucket:`. `moveAcrossPartitions`, `wipePartition` and `movePartition` follow the same rule.
+
+Before:
+```dart
+await cellar.copyAcrossPartitions(
+  fromPartition: 'main',
+  fromKey: 'photos/a',
+  toPartition: 'image_cache',
+  toKey: 'thumb/a',
+);
+await cellar.wipePartition('image_cache');
+```
+After:
+```dart
+await cellar.copyAcrossBuckets(
+  fromBucket: 'main',
+  fromKey: 'photos/a',
+  toBucket: 'image_cache',
+  toKey: 'thumb/a',
+);
+await cellar.wipeBucket('image_cache');
+```
+
+**`fileSize`** — The size of one stored thing is `objectSize`, on `Cellar` and on `StorageScope`. `totalSize` is unchanged.
+
+Before:
+```dart
+final size = await cellar.fileSize('docs/report');
+```
+After:
+```dart
+final size = await cellar.objectSize('docs/report');
+```
+
+**`partitionNames`** — The getters that listed or named the categories take the bucket spelling.
+
+Before:
+```dart
+final names = cellar.partitionNames;
+final fallback = cellar.defaultPartition;
+```
+After:
+```dart
+final names = cellar.bucketNames;
+final fallback = cellar.defaultBucket;
+```
+
+### Encryptors
+
+**`FileEncryptor.decryptChunk`** — The method takes a required named argument, `isFinalChunk`, which says whether the chunk is the file's last. An encryptor whose chunk authentication covers finality (the STREAM construction, as in age and Tink's Streaming AEAD) needs it to verify a chunk at all; any other encryptor can ignore it. `EncryptedBackend` now passes it, so a truncated encrypted file fails to decrypt instead of reading as a short file.
+
+Before:
+```dart
+@override
+Future<Uint8List> decryptChunk(
+  Uint8List chunkWithMac,
+  Object key,
+  Uint8List nonce,
+  int chunkIndex,
+) async {
+  return myDecrypt(chunkWithMac, key, nonce, chunkIndex);
+}
+```
+After:
+```dart
+@override
+Future<Uint8List> decryptChunk(
+  Uint8List chunkWithMac,
+  Object key,
+  Uint8List nonce,
+  int chunkIndex, {
+  required bool isFinalChunk,
+}) async {
+  return myDecrypt(chunkWithMac, key, nonce, chunkIndex);
+}
+```
+
+### Behaviour that changes without a compile error
+
+The first open of a bucket on web upgrades its IndexedDB database to version 2 in place. A 1.0.0 build opening an upgraded database fails with a version error, so ship every tab and deployment on 2.0.0 together.
+
+### Renamed
+
+| Old | New |
+|:---|:---|
+| `PartitionConfig` | `BucketConfig` |
+| `defaultPartitionName` | `defaultBucketName` |
+| `Cellar(partitions:, defaultPartition:)` | `Cellar(buckets:, defaultBucket:)` |
+| `Cellar.defaultPartition` | `Cellar.defaultBucket` |
+| `partition:` on every data method | `bucket:` |
+| `copyAcrossPartitions` · `moveAcrossPartitions` | `copyAcrossBuckets` · `moveAcrossBuckets` |
+| `fromPartition:` · `toPartition:` | `fromBucket:` · `toBucket:` |
+| `wipePartition` · `movePartition` | `wipeBucket` · `moveBucket` |
+| `partitionNames` | `bucketNames` |
+| `Cellar.fileSize` · `StorageScope.fileSize` | `objectSize` |
+| `src/cellar/partition_config.dart` | `src/cellar/bucket_config.dart` |
