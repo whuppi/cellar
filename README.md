@@ -518,6 +518,7 @@ Scope edges, each with a reasoned WONT_DO row in the [capability roadmap](docs/C
 | [Capabilities](docs/CAPABILITY_ROADMAP.md) | What's shipped, what's planned, what won't happen |
 | [Updating](docs/UPDATING.md) | Maintenance recipes and the pinned-behavior watchlist |
 | [Contributing](CONTRIBUTING.md) | Setup, PR workflow, adding backends and decorators |
+| [Example](example/) | The whole tour in one runnable file, output checked by test |
 
 ---
 
