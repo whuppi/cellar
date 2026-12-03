@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
 
 /// In-memory [StorageBackend] for tests. No disk, no IndexedDB.
@@ -32,6 +33,21 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
     if (_data.containsKey(key)) _lastModified[key] = when.toUtc();
   }
 
+  /// Throws [KeyConflictError] when [key] cannot become an object: one of its
+  /// ancestors is an object, or it is the folder of an object.
+  void requireFreeKey(String key) {
+    for (final ancestor in keyAncestors(key)) {
+      if (_data.containsKey(ancestor)) {
+        throw KeyConflictError(key, conflictsWith: ancestor);
+      }
+    }
+    final inside = _data.keys.where((k) => k.startsWith('$key/')).toList()
+      ..sort();
+    if (inside.isNotEmpty) {
+      throw KeyConflictError(key, conflictsWith: inside.first);
+    }
+  }
+
   @override
   Future<void> write(
     String key,
@@ -39,6 +55,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    requireFreeKey(key);
     _data[key] = Uint8List.fromList(bytes);
     _contentType[key] = options.contentType;
     _metadata[key] = Map.of(options.metadata);
@@ -171,6 +188,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
     checkNotDisposed();
     final src = _data[sourceKey];
     if (src == null) throw FileNotFoundError(sourceKey);
+    requireFreeKey(destKey);
     _data[destKey] = Uint8List.fromList(src);
     _contentType[destKey] = _contentType[sourceKey];
     _metadata[destKey] = Map.of(_metadata[sourceKey] ?? const {});

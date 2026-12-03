@@ -106,7 +106,7 @@ class StorageScope {
   ]) {
     validateKeyForWrite(path);
     validateMetadata(options.metadata);
-    return _backend.write(key(path), bytes, options);
+    return _creating(this, () => _backend.write(key(path), bytes, options));
   }
 
   /// Streaming variant of [write] — constant memory for any size.
@@ -117,7 +117,10 @@ class StorageScope {
   ]) {
     validateKeyForWrite(path);
     validateMetadata(options.metadata);
-    return _backend.writeStream(key(path), byteStream, options);
+    return _creating(
+      this,
+      () => _backend.writeStream(key(path), byteStream, options),
+    );
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -288,7 +291,7 @@ class StorageScope {
   Future<void> copy(String sourcePath, String destPath) {
     validateKey(sourcePath);
     validateKeyForWrite(destPath);
-    return _backend.copy(key(sourcePath), key(destPath));
+    return _creating(this, () => _backend.copy(key(sourcePath), key(destPath)));
   }
 
   /// Copy then delete the source. Not atomic across the two steps.
@@ -304,7 +307,7 @@ class StorageScope {
       return;
     }
     validateKeyForWrite(destPath);
-    await _backend.copy(source, key(destPath));
+    await _creating(this, () => _backend.copy(source, key(destPath)));
     await _backend.delete(source);
   }
 
@@ -317,7 +320,10 @@ class StorageScope {
   ) {
     validateKey(sourcePath);
     validateKeyForWrite(destPath);
-    return _backend.copy(key(sourcePath), dest.key(destPath));
+    return _creating(
+      dest,
+      () => _backend.copy(key(sourcePath), dest.key(destPath)),
+    );
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -330,7 +336,10 @@ class StorageScope {
   /// result this scope hands back.
   Future<DatabaseFile> databaseFile(String path) async {
     validateKeyForWrite(path);
-    final file = await _host(path).databaseFile(key(path));
+    final file = await _creating(
+      this,
+      () => _host(path).databaseFile(key(path)),
+    );
     return _rekey(file, path);
   }
 
@@ -352,11 +361,38 @@ class StorageScope {
   ) {
     validateKey(sourcePath);
     validateKeyForWrite(destPath);
-    return _host(sourcePath).copyDatabaseFile(
-      key(sourcePath),
-      dest._host(destPath),
-      dest.key(destPath),
+    return _creating(
+      dest,
+      () => _host(sourcePath).copyDatabaseFile(
+        key(sourcePath),
+        dest._host(destPath),
+        dest.key(destPath),
+      ),
     );
+  }
+
+  /// Runs [call], a creation of an object in [owner]'s scope: a
+  /// [KeyConflictError] from the backend names the backend's keys, and the
+  /// caller wrote scope-relative ones.
+  static Future<T> _creating<T>(
+    StorageScope owner,
+    Future<T> Function() call,
+  ) async {
+    try {
+      return await call();
+    } on KeyConflictError catch (error, stack) {
+      final prefix = owner.keyPrefix;
+      if (prefix == null) rethrow;
+      String relative(String key) =>
+          key.startsWith('$prefix/') ? key.substring(prefix.length + 1) : key;
+      Error.throwWithStackTrace(
+        KeyConflictError(
+          relative(error.key ?? ''),
+          conflictsWith: relative(error.conflictsWith),
+        ),
+        stack,
+      );
+    }
   }
 
   DatabaseFileHost _host(String path) {

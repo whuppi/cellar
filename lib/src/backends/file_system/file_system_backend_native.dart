@@ -126,6 +126,44 @@ class FileSystemBackend
 
   String _sidecarOf(String path) => '$path${keys.sidecarSuffix}';
 
+  /// The key of the file at [path], a path made by [_file].
+  String _keyOfPath(String path) => path.substring(_baseDir.length + 1);
+
+  /// The nearest ancestor of [key] that is an object, or null. Called only
+  /// after a write found a name on the way to be a file, so the common path
+  /// never pays for it.
+  Future<String?> _objectAbove(String key) async {
+    for (final ancestor in keys.keyAncestors(key)) {
+      if (await _os.fileExists(_file(ancestor))) return ancestor;
+    }
+    return null;
+  }
+
+  /// The first object under the folder of [key], or null. Called only after a
+  /// write found the key's path to be a folder.
+  Future<String?> _objectBelow(String key) async {
+    await for (final below in _walkKeys('$key/')) {
+      return below;
+    }
+    return null;
+  }
+
+  /// Removes [folder] and the folders under it when none holds a file, and
+  /// answers whether it did. A file of any kind (a temp another writer is
+  /// filling, a stray metadata file) stops it where it is.
+  Future<bool> _removeEmptyFolders(String folder) async {
+    final entries = await _os.listFolder(folder, recursive: false).toList();
+    for (final entry in entries) {
+      if (entry.isFile || !await _removeEmptyFolders(entry.path)) return false;
+    }
+    try {
+      await _os.deleteFolder(folder, recursive: false);
+    } on FileSystemException {
+      return false;
+    }
+    return true;
+  }
+
   /// The folder that holds [path]: everything before its last separator
   /// (`\` counts on Windows paths).
   String _parentOf(String path) {
@@ -306,9 +344,18 @@ class FileSystemBackend
   }) async {
     final folder = _parentOf(path);
     final sidecarPath = _sidecarOf(path);
-    final created = await _os.createFolder(folder);
+    final List<String> created;
+    try {
+      created = await _os.createFolder(folder);
+    } on FileSystemException {
+      // The one failure that is a conflict: a name on the way is an object.
+      final above = await _objectAbove(_keyOfPath(path));
+      if (above == null) rethrow;
+      throw KeyConflictError(_keyOfPath(path), conflictsWith: above);
+    }
     final temps = <String>[];
     var removeSidecar = false;
+    var committedSidecar = false;
     try {
       final temp = '$path$writeTempSuffix${_tempName()}';
       temps.add(temp);
@@ -357,9 +404,32 @@ class FileSystemBackend
           ),
         );
         await _commitSidecar(sidecarPath, sidecar, temps);
+        committedSidecar = !hadSidecar;
       }
 
-      await _os.renameOver(temp, path);
+      try {
+        await _os.renameOver(temp, path);
+      } on FileSystemException {
+        // The other failure that is a conflict: the key's path is a folder.
+        // Empty folders left by deleted objects are removed and the rename
+        // goes once more; a folder that holds an object is a conflict.
+        if (!await _os.folderExists(path)) rethrow;
+        final key = _keyOfPath(path);
+        final below = await _objectBelow(key);
+        if (below != null) {
+          if (committedSidecar) {
+            try {
+              await _os.deleteFile(sidecarPath);
+            } on FileSystemException {
+              // The conflict is what is reported; a metadata file with no
+              // object is ignored and replaced by the next write of the key.
+            }
+          }
+          throw KeyConflictError(key, conflictsWith: below);
+        }
+        if (!await _removeEmptyFolders(path)) rethrow;
+        await _os.renameOver(temp, path);
+      }
       await _os.flush(
         files: const [],
         folders: {folder, for (final c in created) _parentOf(c)}.toList(),
@@ -1099,7 +1169,22 @@ class FileSystemBackend
       await _ensureBackupAttribute();
       // The engine writes the file itself; the folders that hold it are
       // flushed here, since nothing later knows they were just created.
-      await _flushCreated(await _os.createFolder(_parentOf(file)));
+      final List<String> created;
+      try {
+        created = await _os.createFolder(_parentOf(file));
+      } on FileSystemException {
+        final above = await _objectAbove(key);
+        if (above == null) rethrow;
+        throw KeyConflictError(key, conflictsWith: above);
+      }
+      await _flushCreated(created);
+      // The key's path is a folder: objects under it are a conflict, and
+      // folders without any are cleared away for the engine's file.
+      if (await _os.folderExists(file)) {
+        final below = await _objectBelow(key);
+        if (below != null) throw KeyConflictError(key, conflictsWith: below);
+        await _removeEmptyFolders(file);
+      }
     });
     return DatabaseFilePath(key: key, path: file);
   }

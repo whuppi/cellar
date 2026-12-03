@@ -32,9 +32,22 @@ abstract interface class ChunkStoreBacking {
   /// record as it was. A delete of a key that has no record is not an error.
   ///
   /// A put replaces the record's bytes, content type and metadata.
+  ///
+  /// Two optional preconditions are checked inside the same step, before
+  /// anything of it becomes visible. [absent] lists record keys that must have
+  /// no record (the manifests of a key's ancestors), and [noManifestUnder] is
+  /// a record-key prefix under which no manifest record (a key ending in
+  /// `ChunkedBackend.manifestSuffix`) may exist. When one is violated the
+  /// whole step fails with a `KeyConflictError` whose `conflictsWith` is the
+  /// key of the object that stands in the way (the manifest's key without
+  /// the suffix), and no record changes. The error's `key`
+  /// is the first record of [puts]: the layer above names the keys the caller
+  /// used. A backing that also hosts database files counts one as an object.
   Future<void> applyAtomically({
     required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
     required List<String> deletes,
+    List<String> absent = const [],
+    String? noManifestUnder,
   });
 
   /// Replaces [key]'s content type and metadata with what [change] returns

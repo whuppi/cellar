@@ -113,6 +113,18 @@ void validateKeyForWrite(String key) {
   }
 }
 
+/// The proper ancestors of the valid [key], nearest first: `a/b/c` has
+/// `a/b` and `a`. A key with one segment has none.
+List<String> keyAncestors(String key) {
+  final ancestors = <String>[];
+  var cut = key.lastIndexOf('/');
+  while (cut > 0) {
+    ancestors.add(key.substring(0, cut));
+    cut = key.lastIndexOf('/', cut - 1);
+  }
+  return ancestors;
+}
+
 /// Validate a prefix used for listing/deleting.
 ///
 /// Same rules as [validateKey] but allows trailing `/` (required for

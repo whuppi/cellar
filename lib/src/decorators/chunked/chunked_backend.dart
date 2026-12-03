@@ -8,6 +8,7 @@ import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
@@ -186,9 +187,15 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     final named = error.key;
     if (named == null || keys.contains(named)) return error;
     final owner = _ownerOf(named);
-    return owner != null && keys.contains(owner)
-        ? rekeyed(error, owner)
-        : error;
+    if (owner == null || !keys.contains(owner)) return error;
+    // A conflict between two records names the other record too.
+    if (error is KeyConflictError) {
+      return KeyConflictError(
+        owner,
+        conflictsWith: _ownerOf(error.conflictsWith) ?? error.conflictsWith,
+      );
+    }
+    return rekeyed(error, owner);
   }
 
   /// Reads one chunk record of [key] exactly as [read] does: a chunk the
@@ -252,6 +259,9 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       );
 
   Future<void> _write(String key, Uint8List bytes, WriteOptions options) async {
+    // Over a chunk store the commit checks the key; without one the check
+    // comes first, as separate calls.
+    if (_store == null) await _requireFreeKey(key);
     final previous = await _readManifest(key);
     await _removeGarbage(key, previous);
     final generation = (previous?.generation ?? -1) + 1;
@@ -278,7 +288,9 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         contentType: options.contentType,
         metadata: options.metadata,
       );
-      await store.applyAtomically(
+      await _applyCreating(
+        store,
+        key,
         puts: puts,
         deletes: _chunkKeys(key, previous),
       );
@@ -375,6 +387,10 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     required String? contentType,
     required Map<String, String> metadata,
   }) async {
+    // Checked before the first chunk, so a refused write fails early; over a
+    // chunk store the commit checks again, and that check is the one that
+    // counts.
+    await _requireFreeKey(key);
     final previous = await _readManifest(key);
     await _removeGarbage(key, previous);
     final generation = (previous?.generation ?? -1) + 1;
@@ -387,7 +403,9 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       });
       final store = _store;
       if (store != null) {
-        await store.applyAtomically(
+        await _applyCreating(
+          store,
+          key,
           puts: {
             _manifestKey(key): _manifestPut(
               generation: generation,
@@ -953,6 +971,94 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   // ══════════════════════════════════════════════════════════════════════
   // INTERNAL — chunk + manifest record I/O via the backing adapter
   // ══════════════════════════════════════════════════════════════════════
+
+  // ── The key rule ──
+  //
+  // A key is an object or a folder of objects, never both: `a` and `a/x`
+  // cannot both hold an object. A new object's key is refused when an ancestor
+  // is an object (its manifest record exists) or when a manifest record lies
+  // under `<key>/`.
+
+  /// Throws a [KeyConflictError] when [key] cannot become an object, with
+  /// separate calls to the backing. Over a chunk store this is only the early
+  /// check of a streamed write; the commit's own check is the one that
+  /// counts. Without a chunk store it is the whole check, and two writers can
+  /// pass each other: the first to commit wins and the second leaves both
+  /// keys in the store.
+  Future<void> _requireFreeKey(String key) async {
+    for (final ancestor in keyAncestors(key)) {
+      if (await _backing.exists(_manifestKey(ancestor))) {
+        throw KeyConflictError(key, conflictsWith: ancestor);
+      }
+    }
+    final prefix = '$key/';
+    final store = _store;
+    String? after;
+    String? cursor;
+    while (true) {
+      final List<String> recordKeys;
+      if (store != null) {
+        recordKeys = await store.listKeys(
+          prefix,
+          after: after,
+          limit: _keyRulePage,
+        );
+        if (recordKeys.isNotEmpty) after = recordKeys.last;
+      } else {
+        final page = await _backing.listPage(
+          prefix,
+          cursor: cursor,
+          limit: _keyRulePage,
+        );
+        recordKeys = [for (final entry in page.entries) entry.key];
+        cursor = page.cursor;
+      }
+      for (final recordKey in recordKeys) {
+        if (recordKey.endsWith(manifestSuffix)) {
+          throw KeyConflictError(
+            key,
+            conflictsWith: recordKey.substring(
+              0,
+              recordKey.length - manifestSuffix.length,
+            ),
+          );
+        }
+      }
+      final last = store != null
+          ? recordKeys.length < _keyRulePage
+          : cursor == null;
+      if (last) return;
+    }
+  }
+
+  /// Records read at once while looking for an object under a key.
+  static const int _keyRulePage = 64;
+
+  /// [ChunkStoreBacking.applyAtomically] for a write that creates [key]: the
+  /// step also checks the key rule, and a conflict names the keys the caller
+  /// used.
+  Future<void> _applyCreating(
+    ChunkStoreBacking store,
+    String key, {
+    required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
+    required List<String> deletes,
+  }) async {
+    try {
+      await store.applyAtomically(
+        puts: puts,
+        deletes: deletes,
+        absent: [
+          for (final ancestor in keyAncestors(key)) _manifestKey(ancestor),
+        ],
+        noManifestUnder: '$key/',
+      );
+    } on KeyConflictError catch (error, stack) {
+      Error.throwWithStackTrace(
+        KeyConflictError(key, conflictsWith: error.conflictsWith),
+        stack,
+      );
+    }
+  }
 
   Future<void> _putChunk(
     String key,

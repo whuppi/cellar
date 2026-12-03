@@ -87,10 +87,37 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
   Future<void> applyAtomically({
     required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
     required List<String> deletes,
+    List<String> absent = const [],
+    String? noManifestUnder,
   }) async {
     if (_failNextApply) {
       _failNextApply = false;
       throw WriteError(puts.keys.firstOrNull ?? '', cause: 'injected');
+    }
+    const suffix = ChunkedBackend.manifestSuffix;
+    final errorKey = puts.keys.firstOrNull ?? '';
+    for (final record in absent) {
+      if (await inner.exists(record)) {
+        throw KeyConflictError(
+          errorKey,
+          conflictsWith: record.substring(0, record.length - suffix.length),
+        );
+      }
+    }
+    if (noManifestUnder != null) {
+      final under = [
+        for (final info in await inner.list(noManifestUnder))
+          if (info.key.endsWith(suffix)) info.key,
+      ]..sort();
+      if (under.isNotEmpty) {
+        throw KeyConflictError(
+          errorKey,
+          conflictsWith: under.first.substring(
+            0,
+            under.first.length - suffix.length,
+          ),
+        );
+      }
     }
     for (final entry in puts.entries) {
       await inner.write(entry.key, entry.value.bytes, entry.value.options);

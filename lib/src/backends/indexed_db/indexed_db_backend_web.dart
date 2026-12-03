@@ -12,6 +12,7 @@ import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
@@ -804,10 +805,12 @@ class _RawIndexedDbBackend
   Future<void> applyAtomically({
     required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
     required List<String> deletes,
-  }) => _write(
-    [_storeName],
-    puts.keys.firstOrNull ?? deletes.firstOrNull ?? '',
-    (tx) {
+    List<String> absent = const [],
+    String? noManifestUnder,
+  }) {
+    final errorKey = puts.keys.firstOrNull ?? deletes.firstOrNull ?? '';
+    final checked = absent.isNotEmpty || noManifestUnder != null;
+    return _write([_storeName, if (checked) _enginesStore], errorKey, (tx) {
       final store = tx.store(_storeName);
       for (final entry in puts.entries) {
         final record = _buildRecord(
@@ -820,8 +823,61 @@ class _RawIndexedDbBackend
       for (final key in deletes) {
         store.delete(key.toJS);
       }
-    },
-  );
+      if (checked) _requireFreeKey(tx, errorKey, absent, noManifestUnder);
+    });
+  }
+
+  /// Places, inside [tx] (which spans the objects and the registry of database
+  /// files), the requests that check the key rule for the object or database
+  /// file named by the error key [key]: none of the objects named by the
+  /// manifest records [absent] may exist, as an object or as a database
+  /// file, and no manifest record or registry key may begin with
+  /// [noManifestUnder]. A violation aborts the transaction with a
+  /// [KeyConflictError], so nothing the transaction wrote becomes visible.
+  /// The requests are placed nearest ancestor first, and their results are
+  /// delivered in that order, so the first violation is the nearest.
+  void _requireFreeKey(
+    _WriteTx tx,
+    String key,
+    List<String> absent,
+    String? noManifestUnder,
+  ) {
+    const suffix = ChunkedBackend.manifestSuffix;
+    String objectOf(String record) => record.endsWith(suffix)
+        ? record.substring(0, record.length - suffix.length)
+        : record;
+    void conflict(String object) =>
+        tx.fail(KeyConflictError(key, conflictsWith: object));
+    bool found(JSAny? count) => (count! as JSNumber).toDartInt > 0;
+
+    final files = tx.store(_storeName);
+    final engines = tx.store(_enginesStore);
+    for (final record in absent) {
+      final object = objectOf(record);
+      tx.read(files.count(record.toJS), (count) {
+        if (found(count)) conflict(object);
+      });
+      tx.read(engines.count(object.toJS), (count) {
+        if (found(count)) conflict(object);
+      });
+    }
+    final prefix = noManifestUnder;
+    if (prefix == null) return;
+    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+    tx.read(files.getAllKeys(range), (keys) {
+      for (final record in (keys! as JSArray<JSAny?>).toDart) {
+        final recordKey = (record! as JSString).toDart;
+        if (recordKey.endsWith(suffix)) {
+          conflict(objectOf(recordKey));
+          return;
+        }
+      }
+    });
+    tx.read(engines.getAllKeys(range, 1), (keys) {
+      final first = (keys! as JSArray<JSAny?>).toDart.firstOrNull;
+      if (first != null) conflict((first as JSString).toDart);
+    });
+  }
 
   @override
   Future<void> changeMetadata(
@@ -871,7 +927,11 @@ class _RawIndexedDbBackend
   // ── Database-file registry — the keys this bucket hosts database files for ──
 
   Future<void> registerDatabaseFile(String key, String databaseName) =>
-      _write([_enginesStore], key, (tx) {
+      _write([_enginesStore, _storeName], key, (tx) {
+        _requireFreeKey(tx, key, [
+          for (final ancestor in keyAncestors(key))
+            '$ancestor${ChunkedBackend.manifestSuffix}',
+        ], '$key/');
         final record =
             <String, Object?>{
                   'databaseName': databaseName,
