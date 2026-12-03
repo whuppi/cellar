@@ -439,23 +439,32 @@ class ChunkedBackend
   Future<void> delete(String key) async {
     checkNotDisposed();
     final manifest = await _readManifest(key);
-    if (manifest == null) {
-      // No manifest, but chunks a dead write left may remain.
-      await _removeGarbage(key, null);
-      return;
-    }
+    // Every chunk record of the key goes, not only the manifest's
+    // generation: a deleted key leaves nothing behind. Without a manifest
+    // that is the chunks a dead write left, which may be none.
+    final chunkRecords = {
+      ..._chunkKeys(key, manifest),
+      for (final record in chunkRecordsOf(
+        key,
+        await _listKeys('$key$generationPrefix'),
+      ))
+        record.recordKey,
+    }.toList();
+    if (manifest == null && chunkRecords.isEmpty) return;
     final store = _store;
     if (store != null) {
       await store.applyAtomically(
         puts: const {},
-        deletes: [_manifestKey(key), ..._chunkKeys(key, manifest)],
+        deletes: [if (manifest != null) _manifestKey(key), ...chunkRecords],
       );
       return;
     }
     // The manifest goes first: with it gone the key reads as absent, and a
     // failure after it leaves garbage, never a manifest without its chunks.
-    await _backing.delete(_manifestKey(key));
-    await _deleteChunks(key, manifest);
+    if (manifest != null) await _backing.delete(_manifestKey(key));
+    for (final recordKey in chunkRecords) {
+      await _backing.delete(recordKey);
+    }
   }
 
   /// The record keys of the chunks [manifest] names; none for no manifest.
@@ -524,9 +533,67 @@ class ChunkedBackend
   @override
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
-    // Nuke EVERY backing record under the prefix — manifests AND chunks.
-    await _backing.deletePrefix(prefix);
+    // A prefix that is empty or ends in `/` is forwarded as it is. A record
+    // is a key plus a suffix (`__manifest`, `__g<n>__c<m>`), a key cannot end
+    // in `/`, and a suffix holds none, so every record that begins with such
+    // a prefix belongs to an object whose key begins with it: the raw delete
+    // is exact.
+    if (prefix.isEmpty || prefix.endsWith('/')) {
+      await _backing.deletePrefix(prefix);
+      return;
+    }
+    // Any other prefix can end inside a record's suffix or inside another
+    // key's `__g`: `a__g` begins the chunks of `a` and the records of
+    // `a__gallery`. The objects whose KEY begins with it are removed whole,
+    // by exact record keys, and so are the chunk records of keys that no
+    // manifest names and whose key begins with it.
+    final owned = <String, List<String>>{};
+    for (final recordKey in await _listKeys(prefix)) {
+      final isManifest = recordKey.endsWith(manifestSuffix);
+      final owner = isManifest
+          ? recordKey.substring(0, recordKey.length - manifestSuffix.length)
+          : chunkRecordOwner(recordKey)?.key;
+      if (owner == null || !owner.startsWith(prefix)) continue;
+      final records = owned.putIfAbsent(owner, () => []);
+      // The manifest goes first, as in [delete].
+      if (isManifest) {
+        records.insert(0, recordKey);
+      } else {
+        records.add(recordKey);
+      }
+    }
+
+    final store = _store;
+    if (store == null) {
+      for (final records in owned.values) {
+        for (final recordKey in records) {
+          await _backing.delete(recordKey);
+        }
+      }
+      return;
+    }
+    var batch = <String>[];
+    for (final records in owned.values) {
+      if (batch.isNotEmpty &&
+          batch.length + records.length > _deletePrefixBatch) {
+        await store.applyAtomically(puts: const {}, deletes: batch);
+        batch = [];
+      }
+      batch.addAll(records);
+    }
+    if (batch.isNotEmpty) {
+      await store.applyAtomically(puts: const {}, deletes: batch);
+    }
   }
+
+  /// The most records one atomic step of [deletePrefix] holds. An object's
+  /// records are never split across steps, so each object goes whole or stays
+  /// whole. A step holds one request per record, so the bound keeps a
+  /// transaction from growing with the number of objects under the prefix.
+  /// One object with more records than this (one over about 31 MiB at the
+  /// default chunk size) is a step of its own, as large as the step `delete`
+  /// takes for it.
+  static const int _deletePrefixBatch = 500;
 
   // ══════════════════════════════════════════════════════════════════════
   // LIST

@@ -775,6 +775,17 @@ class _RawIndexedDbBackend
 
   // ── Internal: compound record helpers ──
 
+  /// [bytes] when they are all of their buffer, otherwise a copy that is. The
+  /// browser stores a typed-array view together with its whole underlying
+  /// buffer, so a record built from a slice (a chunk cut from a larger
+  /// object) would hold the whole object. Every record is built here, so no
+  /// caller can hand the browser a slice.
+  Uint8List _ownBuffer(Uint8List bytes) =>
+      bytes.offsetInBytes == 0 &&
+          bytes.lengthInBytes == bytes.buffer.lengthInBytes
+      ? bytes
+      : Uint8List.fromList(bytes);
+
   JSObject _buildRecord(
     Uint8List bytes,
     String? contentType,
@@ -782,7 +793,7 @@ class _RawIndexedDbBackend
     DateTime? writtenAt,
   }) {
     return <String, Object?>{
-          'body': bytes.toJS,
+          'body': _ownBuffer(bytes).toJS,
           'contentType': contentType?.toJS,
           'metadata': metadata.map((k, v) => MapEntry(k, v.toJS)).jsify(),
           // Cellar-maintained write timestamp. IndexedDB has no native

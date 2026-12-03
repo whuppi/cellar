@@ -82,6 +82,39 @@ void runChunkRecordsBattery() {
       );
     });
 
+    test('chunkRecordOwner names the key a chunk record belongs to', () {
+      expect(chunkRecordOwner('a__g0__c0'), (
+        key: 'a',
+        generation: 0,
+        index: 0,
+      ));
+      expect(chunkRecordOwner('dir/a__gallery__g12__c3'), (
+        key: 'dir/a__gallery',
+        generation: 12,
+        index: 3,
+      ));
+      // The last tail is the record's own; what comes before is the key.
+      expect(chunkRecordOwner('a__g1__c2__g3__c4'), (
+        key: 'a__g1__c2',
+        generation: 3,
+        index: 4,
+      ));
+    });
+
+    test('chunkRecordOwner names no owner for what is not a chunk record', () {
+      for (final recordKey in [
+        'a__manifest',
+        'a',
+        '__g0__c0',
+        'a__g0__c',
+        'a__g01__c0',
+        'a__g0__c0x',
+        'a__g99999999999999999999__c0',
+      ]) {
+        expect(chunkRecordOwner(recordKey), isNull, reason: recordKey);
+      }
+    });
+
     test('a record can belong to no key but its own', () {
       // `x__g5__c7` has exactly one reading: key `x`, generation 5, index 7.
       // Any other key that owns it would need a different split of the same
