@@ -1,0 +1,557 @@
+// vm-only: implements FileSystemOs, whose port file imports dart:io.
+import 'dart:async';
+import 'dart:io' show FileSystemException;
+import 'dart:typed_data';
+
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+
+/// Thrown by every call of a [VolatileFileSystem] once its crash point is
+/// reached: the process is gone.
+final class SimulatedCrash implements Exception {
+  /// A crash at the [mutation]-th mutating call.
+  const SimulatedCrash(this.mutation);
+
+  /// The mutating call that did not happen.
+  final int mutation;
+
+  @override
+  String toString() => 'SimulatedCrash(at mutation $mutation)';
+}
+
+/// An in-memory [FileSystemOs] that models what a disk may hold after a
+/// crash.
+///
+/// A file body is an inode with durable bytes, pending bytes and a
+/// modification time. A folder holds durable entries and an ordered list of
+/// pending entry operations (link, unlink, rename inside the folder). Every
+/// call sees the durable state with all pending work applied. A flush makes
+/// pending work durable; [crashStates] builds every disk state the pending
+/// work allows, since a file system promises neither that unflushed
+/// operations persist together nor in the order they were issued.
+class VolatileFileSystem implements FileSystemOs {
+  /// An empty disk. [now] stamps modification times; the default is a
+  /// counter that advances one millisecond per call.
+  VolatileFileSystem({DateTime Function()? now})
+    : _now = now ?? _counterClock(),
+      _root = _Folder();
+
+  VolatileFileSystem._(this._root, this._now);
+
+  /// The most states [crashStates] builds.
+  static const int maxCrashStates = 4096;
+
+  static DateTime Function() _counterClock() {
+    var ticks = 0;
+    return () => DateTime.fromMillisecondsSinceEpoch(ticks++, isUtc: true);
+  }
+
+  final DateTime Function() _now;
+  final _Folder _root;
+  int _mutations = 0;
+  int? _crashAt;
+  bool _crashed = false;
+  int _tempCounter = 0;
+
+  /// How many mutating calls have been made, a crashed one included.
+  int get mutations => _mutations;
+
+  /// Crash at the [n]-th mutating call from now: that call throws
+  /// [SimulatedCrash] before it does anything, and so does every call after.
+  void failAt(int n) {
+    if (n < 1) throw ArgumentError.value(n, 'n', 'must be at least 1');
+    _crashAt = _mutations + n;
+  }
+
+  // ── Crash states ──
+
+  /// Every disk state the pending work allows, each an independent copy
+  /// with nothing pending.
+  ///
+  /// For each folder, every subset of its pending operations is kept, in
+  /// their original order; a kept operation that no longer applies is
+  /// skipped. For each inode with pending data: the durable data (empty when
+  /// there is none), the pending data whole, or the pending data cut to half
+  /// its length. The result is the product of these. Throws [StateError]
+  /// when it would be more than [maxCrashStates].
+  List<VolatileFileSystem> crashStates() {
+    final folders = <_Folder>[];
+    final inodes = <_Inode>[];
+    _collect(_root, <_Node>{}, folders, inodes);
+
+    final folderChoices = <_Folder>[
+      for (final f in folders)
+        if (f.pending.isNotEmpty) f,
+    ];
+    final inodeChoices = <_Inode>[
+      for (final i in inodes)
+        if (i.pending != null) i,
+    ];
+    var total = 1;
+    for (final f in folderChoices) {
+      if (f.pending.length > 12) throw _tooManyStates();
+      total *= 1 << f.pending.length;
+      if (total > maxCrashStates) throw _tooManyStates();
+    }
+    for (final _ in inodeChoices) {
+      total *= 3;
+      if (total > maxCrashStates) throw _tooManyStates();
+    }
+
+    final states = <VolatileFileSystem>[];
+    for (var index = 0; index < total; index++) {
+      var rest = index;
+      final masks = <_Folder, int>{};
+      for (final f in folderChoices) {
+        final radix = 1 << f.pending.length;
+        masks[f] = rest % radix;
+        rest ~/= radix;
+      }
+      final picks = <_Inode, int>{};
+      for (final i in inodeChoices) {
+        picks[i] = rest % 3;
+        rest ~/= 3;
+      }
+      states.add(
+        _copy(
+          keep: (f, opIndex) => (masks[f] ?? 0) >> opIndex & 1 == 1,
+          dataOf: (i) {
+            final pending = i.pending;
+            if (pending == null) return i.durable ?? Uint8List(0);
+            return switch (picks[i]) {
+              0 => i.durable ?? Uint8List(0),
+              1 => pending,
+              _ => Uint8List.sublistView(pending, 0, pending.length ~/ 2),
+            };
+          },
+        ),
+      );
+    }
+    return states;
+  }
+
+  /// The state after a process kill: everything pending applied, nothing
+  /// lost.
+  VolatileFileSystem afterKill() => _copy(
+    keep: (folder, opIndex) => true,
+    dataOf: (i) => i.pending ?? i.durable ?? Uint8List(0),
+  );
+
+  StateError _tooManyStates() => StateError(
+    'more than $maxCrashStates crash states: crash a smaller unit of work',
+  );
+
+  void _collect(
+    _Folder folder,
+    Set<_Node> seen,
+    List<_Folder> folders,
+    List<_Inode> inodes,
+  ) {
+    folders.add(folder);
+    final reachable = <_Node>[
+      ...folder.durable.values,
+      for (final op in folder.pending)
+        if (op is _Link) op.target,
+    ];
+    for (final node in reachable) {
+      if (!seen.add(node)) continue;
+      switch (node) {
+        case _Folder():
+          _collect(node, seen, folders, inodes);
+        case _Inode():
+          inodes.add(node);
+      }
+    }
+  }
+
+  VolatileFileSystem _copy({
+    required bool Function(_Folder folder, int opIndex) keep,
+    required Uint8List Function(_Inode inode) dataOf,
+  }) {
+    final memo = <_Node, _Node>{};
+    _Node copyNode(_Node node) => memo[node] ??= switch (node) {
+      _Folder() => _copyFolder(node, keep, copyNode),
+      _Inode() =>
+        _Inode()
+          ..durable = Uint8List.fromList(dataOf(node))
+          ..modified = node.modified,
+    };
+    final root = _copyFolder(_root, keep, copyNode);
+    return VolatileFileSystem._(root, _now);
+  }
+
+  _Folder _copyFolder(
+    _Folder folder,
+    bool Function(_Folder folder, int opIndex) keep,
+    _Node Function(_Node node) copyNode,
+  ) {
+    final entries = Map<String, _Node>.of(folder.durable);
+    for (var i = 0; i < folder.pending.length; i++) {
+      if (keep(folder, i)) folder.pending[i].apply(entries);
+    }
+    final copy = _Folder();
+    for (final entry in entries.entries) {
+      copy.durable[entry.key] = copyNode(entry.value);
+    }
+    return copy;
+  }
+
+  // ── Flushes ──
+
+  /// Make the pending data of the file at [path] durable.
+  Future<void> flushFile(String path) async {
+    _mutate();
+    final node = _lookup(path);
+    if (node is! _Inode) throw _missing(path);
+    final pending = node.pending;
+    if (pending != null) {
+      node.durable = pending;
+      node.pending = null;
+    }
+  }
+
+  /// Make the pending entry operations of the folder at [path] durable, in
+  /// order.
+  Future<void> flushFolder(String path) async {
+    _mutate();
+    final node = _lookup(path);
+    if (node is! _Folder) throw _missing(path);
+    for (final op in node.pending) {
+      op.apply(node.durable);
+    }
+    node.pending.clear();
+  }
+
+  // ── The port: mutations ──
+
+  @override
+  Future<void> deleteFile(String path) async {
+    _mutate();
+    final node = _lookup(path);
+    if (node is! _Inode) return;
+    _parentOf(path)!.pending.add(_Unlink(_nameOf(path)));
+  }
+
+  @override
+  Future<void> renameOver(String fromPath, String toPath) async {
+    _mutate();
+    final node = _lookup(fromPath);
+    if (node is! _Inode) throw _missing(fromPath);
+    final fromParent = _parentOf(fromPath)!;
+    final toParent = _parentOf(toPath);
+    if (toParent == null) throw _missing(toPath);
+    final existing = toParent.view()[_nameOf(toPath)];
+    if (existing is _Folder) throw _notAFile(toPath);
+    if (identical(fromParent, toParent)) {
+      fromParent.pending.add(_Rename(_nameOf(fromPath), _nameOf(toPath)));
+    } else {
+      toParent.pending.add(_Link(_nameOf(toPath), node));
+      fromParent.pending.add(_Unlink(_nameOf(fromPath)));
+    }
+  }
+
+  @override
+  Future<void> createFolder(String path) async {
+    _mutate();
+    var folder = _root;
+    for (final name in _segments(path)) {
+      final child = folder.view()[name];
+      if (child is _Inode) throw _notAFolder(path);
+      if (child is _Folder) {
+        folder = child;
+      } else {
+        final created = _Folder();
+        folder.pending.add(_Link(name, created));
+        folder = created;
+      }
+    }
+  }
+
+  @override
+  Future<void> writeFile(String path, Uint8List bytes) async {
+    _mutate();
+    final parent = _parentOf(path);
+    if (parent == null) throw _missing(path);
+    final existing = parent.view()[_nameOf(path)];
+    if (existing is _Folder) throw _notAFile(path);
+    final inode = existing is _Inode ? existing : _Inode();
+    inode.durable = Uint8List.fromList(bytes);
+    inode.pending = null;
+    inode.modified = _now();
+    if (existing is! _Inode) {
+      parent.pending.add(_Link(_nameOf(path), inode));
+    }
+  }
+
+  @override
+  Future<FileWriter> openWrite(String path) async {
+    _mutate();
+    final parent = _parentOf(path);
+    if (parent == null) throw _missing(path);
+    final existing = parent.view()[_nameOf(path)];
+    if (existing is _Folder) throw _notAFile(path);
+    final inode = existing is _Inode ? existing : _Inode();
+    inode.pending = Uint8List(0);
+    inode.modified = _now();
+    if (existing is! _Inode) {
+      parent.pending.add(_Link(_nameOf(path), inode));
+    }
+    return _Writer(this, inode);
+  }
+
+  @override
+  Future<void> copyFile(String fromPath, String toPath) async {
+    _mutate();
+    final source = _lookup(fromPath);
+    if (source is! _Inode) throw _missing(fromPath);
+    final parent = _parentOf(toPath);
+    if (parent == null) throw _missing(toPath);
+    final existing = parent.view()[_nameOf(toPath)];
+    if (existing is _Folder) throw _notAFile(toPath);
+    final data = Uint8List.fromList(source.visible);
+    final inode = existing is _Inode ? existing : _Inode();
+    inode.pending = data;
+    inode.modified = _now();
+    if (existing is! _Inode) {
+      parent.pending.add(_Link(_nameOf(toPath), inode));
+    }
+  }
+
+  @override
+  Future<void> deleteFolder(String path, {required bool recursive}) async {
+    _mutate();
+    final node = _lookup(path);
+    final parent = _parentOf(path);
+    if (node is! _Folder || parent == null) throw _missing(path);
+    if (!recursive && node.view().isNotEmpty) {
+      throw FileSystemException('Directory not empty', path);
+    }
+    parent.pending.add(_Unlink(_nameOf(path)));
+  }
+
+  @override
+  Future<String> createTempFolder(String prefix) async {
+    final path = '/tmp/$prefix${_tempCounter++}';
+    await createFolder(path);
+    return path;
+  }
+
+  // ── The port: reads ──
+
+  @override
+  Future<bool> fileExists(String path) async {
+    _alive();
+    return _lookup(path) is _Inode;
+  }
+
+  @override
+  Future<bool> folderExists(String path) async {
+    _alive();
+    return _lookup(path) is _Folder;
+  }
+
+  @override
+  Future<FileFacts?> statFile(String path) async {
+    _alive();
+    final node = _lookup(path);
+    if (node is! _Inode) return null;
+    return FileFacts(size: node.visible.length, modified: node.modified);
+  }
+
+  @override
+  Future<Uint8List> readFile(String path) async {
+    _alive();
+    final node = _lookup(path);
+    if (node is! _Inode) throw _missing(path);
+    return Uint8List.fromList(node.visible);
+  }
+
+  @override
+  Stream<List<int>> openRead(String path) async* {
+    _alive();
+    final node = _lookup(path);
+    if (node is! _Inode) throw _missing(path);
+    yield Uint8List.fromList(node.visible);
+  }
+
+  @override
+  Future<Uint8List> readFileRange(
+    String path, {
+    required int start,
+    required int length,
+  }) async {
+    _alive();
+    final node = _lookup(path);
+    if (node is! _Inode) throw _missing(path);
+    final data = node.visible;
+    final from = start < data.length ? start : data.length;
+    final to = from + length < data.length ? from + length : data.length;
+    return Uint8List.fromList(Uint8List.sublistView(data, from, to));
+  }
+
+  @override
+  Stream<FolderEntry> listFolder(
+    String path, {
+    required bool recursive,
+  }) async* {
+    _alive();
+    final node = _lookup(path);
+    if (node is! _Folder) throw _missing(path);
+    yield* _list(node, path.endsWith('/') ? path : '$path/', recursive);
+  }
+
+  Stream<FolderEntry> _list(
+    _Folder folder,
+    String prefix,
+    bool recursive,
+  ) async* {
+    final entries = folder.view();
+    for (final name in entries.keys.toList()..sort()) {
+      final child = entries[name]!;
+      final childPath = '$prefix$name';
+      yield FolderEntry(path: childPath, isFile: child is _Inode);
+      if (recursive && child is _Folder) {
+        yield* _list(child, '$childPath/', recursive);
+      }
+    }
+  }
+
+  @override
+  Future<void> sweepTombstones(String baseDir) async {
+    _alive();
+  }
+
+  @override
+  Future<bool> excludeFromBackup(String directoryPath) async {
+    _alive();
+    return false;
+  }
+
+  // ── Internals ──
+
+  void _alive() {
+    if (_crashed) throw SimulatedCrash(_mutations);
+  }
+
+  void _mutate() {
+    _alive();
+    _mutations++;
+    final crashAt = _crashAt;
+    if (crashAt != null && _mutations >= crashAt) {
+      _crashed = true;
+      throw SimulatedCrash(_mutations);
+    }
+  }
+
+  static List<String> _segments(String path) => [
+    for (final s in path.split('/'))
+      if (s.isNotEmpty && s != '.') s,
+  ];
+
+  static String _nameOf(String path) => _segments(path).last;
+
+  _Node? _lookup(String path) {
+    _Node node = _root;
+    for (final name in _segments(path)) {
+      if (node is! _Folder) return null;
+      final child = node.view()[name];
+      if (child == null) return null;
+      node = child;
+    }
+    return node;
+  }
+
+  /// The existing folder that holds [path], or null.
+  _Folder? _parentOf(String path) {
+    final segments = _segments(path);
+    if (segments.isEmpty) return null;
+    final parent = _lookup(segments.sublist(0, segments.length - 1).join('/'));
+    return parent is _Folder ? parent : null;
+  }
+
+  FileSystemException _missing(String path) =>
+      FileSystemException('No such file or directory', path);
+
+  FileSystemException _notAFile(String path) =>
+      FileSystemException('Is a directory', path);
+
+  FileSystemException _notAFolder(String path) =>
+      FileSystemException('Not a directory', path);
+}
+
+sealed class _Node {}
+
+final class _Inode extends _Node {
+  Uint8List? durable;
+  Uint8List? pending;
+  DateTime modified = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
+  Uint8List get visible => pending ?? durable ?? Uint8List(0);
+}
+
+final class _Folder extends _Node {
+  final Map<String, _Node> durable = {};
+  final List<_EntryOp> pending = [];
+
+  Map<String, _Node> view() {
+    final entries = Map<String, _Node>.of(durable);
+    for (final op in pending) {
+      op.apply(entries);
+    }
+    return entries;
+  }
+}
+
+sealed class _EntryOp {
+  void apply(Map<String, _Node> entries);
+}
+
+final class _Link extends _EntryOp {
+  _Link(this.name, this.target);
+
+  final String name;
+  final _Node target;
+
+  @override
+  void apply(Map<String, _Node> entries) => entries[name] = target;
+}
+
+final class _Unlink extends _EntryOp {
+  _Unlink(this.name);
+
+  final String name;
+
+  @override
+  void apply(Map<String, _Node> entries) => entries.remove(name);
+}
+
+final class _Rename extends _EntryOp {
+  _Rename(this.from, this.to);
+
+  final String from;
+  final String to;
+
+  @override
+  void apply(Map<String, _Node> entries) {
+    final node = entries.remove(from);
+    if (node != null) entries[to] = node;
+  }
+}
+
+final class _Writer implements FileWriter {
+  _Writer(this._disk, this._inode);
+
+  final VolatileFileSystem _disk;
+  final _Inode _inode;
+
+  @override
+  void add(List<int> bytes) {
+    _disk._mutate();
+    _inode.pending = Uint8List.fromList([..._inode.visible, ...bytes]);
+    _inode.modified = _disk._now();
+  }
+
+  @override
+  Future<void> close() async {
+    _disk._mutate();
+  }
+}
