@@ -202,6 +202,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
         contentType: null,
         metadata: const {},
         lastModified: record.openedAt,
+        encrypted: false,
       );
 
   // ══════════════════════════════════════════════════════════════════════
@@ -898,6 +899,7 @@ class _RawIndexedDbBackend
       contentType: contentType,
       metadata: metadata,
       lastModified: lastModified,
+      encrypted: false,
     );
   }
 }

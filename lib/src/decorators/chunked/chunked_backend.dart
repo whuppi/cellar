@@ -514,6 +514,7 @@ class ChunkedBackend
         contentType: manifest.contentType,
         metadata: manifest.metadata,
         lastModified: manifest.lastModified,
+        encrypted: manifest.encrypted,
       );
     });
   }
@@ -737,6 +738,7 @@ class ChunkedBackend
             contentType: manifest.contentType,
             metadata: manifest.metadata,
             lastModified: manifest.lastModified,
+            encrypted: manifest.encrypted,
           ),
         );
       }
@@ -999,6 +1001,7 @@ class ChunkedBackend
       contentType: info.contentType,
       metadata: userMeta,
       lastModified: info.lastModified,
+      encrypted: info.encrypted,
     );
   }
 
@@ -1025,6 +1028,7 @@ class ChunkedManifest {
     required this.contentType,
     required this.metadata,
     required this.lastModified,
+    required this.encrypted,
   });
 
   /// Write generation whose chunk records this manifest points at. Each
@@ -1046,4 +1050,7 @@ class ChunkedManifest {
 
   /// The manifest record's own timestamp — when the object last changed.
   final DateTime lastModified;
+
+  /// Whether the store below reports the manifest record as encrypted.
+  final bool encrypted;
 }

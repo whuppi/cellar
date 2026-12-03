@@ -409,9 +409,13 @@ class EncryptedBackend
 
   /// [info] as a caller sees it: an encrypted object's metadata holds only
   /// what the caller wrote, since [_metaEncrypted] and [_metaOriginalSize]
-  /// are this layer's own. [size] replaces the stored (ciphertext) size.
-  ObjectInfo _asSeen(ObjectInfo info, {required int size}) =>
-      info.copyWith(size: size, metadata: _withoutOwnNames(info.metadata));
+  /// are this layer's own, and [ObjectInfo.encrypted] says what they said.
+  /// [size] replaces the stored (ciphertext) size.
+  ObjectInfo _asSeen(ObjectInfo info, {required int size}) => info.copyWith(
+    size: size,
+    metadata: _withoutOwnNames(info.metadata),
+    encrypted: true,
+  );
 
   Map<String, String> _withoutOwnNames(Map<String, String> metadata) => {
     for (final entry in metadata.entries)

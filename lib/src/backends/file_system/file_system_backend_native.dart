@@ -555,6 +555,7 @@ class FileSystemBackend
         contentType: entry.contentType,
         metadata: entry.metadata,
         lastModified: stat.modified.toUtc(),
+        encrypted: false,
       );
     });
   }
