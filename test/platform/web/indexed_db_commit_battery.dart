@@ -11,8 +11,10 @@
 /// misbehave at the points where the real failure would show.
 library;
 
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
+import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
@@ -28,8 +30,312 @@ JSObject _jsError(String name, [String message = 'm']) {
   return error;
 }
 
+// ── Patching the browser's own classes ──
+//
+// A patch replaces one method on a prototype of the page. Every patch is
+// recorded here and undone by [_restorePatches] in a tearDown: a patch that
+// outlives its test corrupts every later test in the same Chrome page.
+
+final _originals = <(JSObject, String), JSAny?>{};
+
+JSObject _prototype(String className) => globalContext
+    .getProperty<JSObject>(className.toJS)
+    .getProperty<JSObject>('prototype'.toJS);
+
+void _patch(JSObject prototype, String method, JSAny? replacement) {
+  _originals.putIfAbsent((
+    prototype,
+    method,
+  ), () => prototype.getProperty<JSAny?>(method.toJS));
+  prototype.setProperty(method.toJS, replacement);
+}
+
+void _restorePatches() {
+  _originals.forEach((target, original) {
+    target.$1.setProperty(target.$2.toJS, original);
+  });
+  _originals.clear();
+}
+
+/// A JS function that throws a `DOMException` named [name]. Built in JS so
+/// the throw leaves the browser the way a real one does, not as a Dart throw.
+JSFunction _throwingFunction(String name) => globalContext
+    .getProperty<JSFunction>('Function'.toJS)
+    .callAsConstructor<JSFunction>(
+      'throw new DOMException("simulated", "$name");'.toJS,
+    );
+
+/// Makes every read-write transaction abort at the moment it would commit:
+/// when its last request has succeeded. The request's own `success` fires
+/// first, so a caller that waits for the request alone sees a stored write
+/// that the browser then throws away. With [onlyStore] set, only requests on
+/// that object store count.
+void _abortAtCommit({String? onlyStore}) {
+  final proto = _prototype('IDBObjectStore');
+  for (final method in const [
+    'put',
+    'delete',
+    'get',
+    'openKeyCursor',
+    'openCursor',
+  ]) {
+    _patch(
+      proto,
+      method,
+      _afterCall(proto.getProperty<JSFunction>(method.toJS), (
+        JSObject self,
+        JSAny? result,
+        JSObject args,
+      ) {
+        _trackForAbort(result! as web.IDBRequest, onlyStore);
+      }),
+    );
+  }
+}
+
+/// A JS function that calls [original] with the caller's own `this` and
+/// arguments, then calls [hook] with `this`, the result and the `arguments`
+/// object. Built in JS so every arity the page's code uses reaches
+/// [original] unchanged.
+JSFunction _afterCall(
+  JSFunction original,
+  void Function(JSObject self, JSAny? result, JSObject args) hook,
+) {
+  final factory = globalContext
+      .getProperty<JSFunction>('Function'.toJS)
+      .callAsConstructor<JSFunction>(
+        'original'.toJS,
+        'hook'.toJS,
+        'return function () {'
+                ' var result = original.apply(this, arguments);'
+                ' hook(this, result, arguments);'
+                ' return result; };'
+            .toJS,
+      );
+  return factory.callAsFunction(null, original, hook.toJS)! as JSFunction;
+}
+
+/// Whether [value] is a cursor, which stays the same open request through
+/// every record it visits.
+bool _isCursor(JSAny? value) =>
+    value.isA<JSObject>() && (value! as JSObject).has('continue');
+
+void _trackForAbort(web.IDBRequest request, String? onlyStore) {
+  final tx = request.transaction;
+  if (tx == null || tx.mode != 'readwrite') return;
+  if (onlyStore != null &&
+      (request.source! as web.IDBObjectStore).name != onlyStore) {
+    return;
+  }
+  int pending() =>
+      (tx.getProperty<JSNumber?>('cellarPending'.toJS)?.toDartInt) ?? 0;
+  void setPending(int value) =>
+      tx.setProperty('cellarPending'.toJS, value.toJS);
+
+  setPending(pending() + 1);
+  // Added after the code under test has set its own handlers, so its
+  // `success` handler runs first, as it would on a real late failure.
+  scheduleMicrotask(() {
+    request.addEventListener(
+      'success',
+      ((web.Event event) {
+        if (_isCursor(request.result)) return;
+        setPending(pending() - 1);
+        if (pending() == 0) tx.abort();
+      }).toJS,
+    );
+  });
+}
+
+/// Makes `IDBObjectStore.put` throw a `DOMException` named [name].
+void _throwOnPut(String name) =>
+    _patch(_prototype('IDBObjectStore'), 'put', _throwingFunction(name));
+
+/// One transaction a test saw opened.
+typedef _Opened = ({String mode, String? durability});
+
+/// Records every `IDBDatabase.transaction` call into the returned list.
+List<_Opened> _recordTransactions() {
+  final opened = <_Opened>[];
+  final proto = _prototype('IDBDatabase');
+  _patch(
+    proto,
+    'transaction',
+    _afterCall(proto.getProperty<JSFunction>('transaction'.toJS), (
+      JSObject self,
+      JSAny? result,
+      JSObject args,
+    ) {
+      final mode = args.getProperty<JSAny?>(1.toJS);
+      final options = args.getProperty<JSAny?>(2.toJS);
+      final durability = options.isA<JSObject>()
+          ? (options! as JSObject).getProperty<JSAny?>('durability'.toJS)
+          : null;
+      opened.add((
+        mode: mode.isA<JSString>() ? (mode! as JSString).toDart : 'readonly',
+        durability: durability.isA<JSString>()
+            ? (durability! as JSString).toDart
+            : null,
+      ));
+    }),
+  );
+  return opened;
+}
+
+Uint8List _bytes(int length) =>
+    Uint8List.fromList(List<int>.generate(length, (i) => i & 0xFF));
+
 void runIndexedDbCommitBattery() {
   group('IndexedDbBackend failed writes', () {
+    var counter = 0;
+    late IndexedDbBackend backend;
+    late StorageBackend raw;
+
+    setUp(() async {
+      backend = IndexedDbBackend(dbName: 'cellar_commit_${counter++}');
+      raw = backend.backing;
+      // Opening runs the one-time sweep, which opens transactions of its
+      // own; do it before any patch is on.
+      await raw.exists('warm-up');
+    });
+
+    tearDown(() async {
+      _restorePatches();
+      await backend.deletePrefix('');
+      await backend.dispose();
+    });
+
+    group('a write that does not commit is not reported as done', () {
+      test('write', () async {
+        _abortAtCommit();
+        await expectLater(
+          raw.write('k', _bytes(8)),
+          throwsA(isA<WriteError>()),
+        );
+        _restorePatches();
+        expect(await raw.exists('k'), isFalse);
+      });
+
+      test('write over an existing key keeps the old object', () async {
+        await raw.write('k', _bytes(8));
+        _abortAtCommit();
+        await expectLater(
+          raw.write('k', _bytes(16)),
+          throwsA(isA<WriteError>()),
+        );
+        _restorePatches();
+        expect(await raw.read('k'), _bytes(8));
+      });
+
+      test('updateMetadata', () async {
+        await raw.write(
+          'k',
+          _bytes(8),
+          const WriteOptions(metadata: {'a': '1'}),
+        );
+        _abortAtCommit();
+        await expectLater(
+          raw.updateMetadata('k', metadata: {'a': '2'}),
+          throwsA(isA<WriteError>()),
+        );
+        _restorePatches();
+        expect((await raw.head('k'))!.metadata, {'a': '1'});
+      });
+
+      test('copy', () async {
+        await raw.write('src', _bytes(8));
+        _abortAtCommit();
+        await expectLater(raw.copy('src', 'dst'), throwsA(isA<WriteError>()));
+        _restorePatches();
+        expect(await raw.exists('dst'), isFalse);
+        expect(await raw.read('src'), _bytes(8));
+      });
+
+      test('delete', () async {
+        await raw.write('k', _bytes(8));
+        _abortAtCommit();
+        await expectLater(raw.delete('k'), throwsA(isA<WriteError>()));
+        _restorePatches();
+        expect(await raw.read('k'), _bytes(8));
+      });
+
+      test('deletePrefix', () async {
+        for (final key in ['p/1', 'p/2', 'p/3']) {
+          await raw.write(key, _bytes(8));
+        }
+        _abortAtCommit();
+        await expectLater(raw.deletePrefix('p/'), throwsA(isA<WriteError>()));
+        _restorePatches();
+        for (final key in ['p/1', 'p/2', 'p/3']) {
+          expect(await raw.exists(key), isTrue, reason: key);
+        }
+      });
+
+      test('registering a database file', () async {
+        _abortAtCommit(onlyStore: 'engines');
+        await expectLater(
+          backend.databaseFile('db/a.db'),
+          throwsA(isA<WriteError>()),
+        );
+        _restorePatches();
+        expect(await backend.isDatabaseFile('db/a.db'), isFalse);
+      });
+
+      test('unregistering a database file', () async {
+        await backend.databaseFile('db/a.db');
+        _abortAtCommit(onlyStore: 'engines');
+        await expectLater(
+          backend.delete('db/a.db'),
+          throwsA(isA<WriteError>()),
+        );
+        _restorePatches();
+        expect(await backend.isDatabaseFile('db/a.db'), isTrue);
+      });
+    });
+
+    group('a full store is typed', () {
+      test(
+        'a QuotaExceededError thrown by put is a StorageFullError',
+        () async {
+          _throwOnPut('QuotaExceededError');
+          await expectLater(
+            raw.write('k', _bytes(8)),
+            throwsA(isA<StorageFullError>().having((e) => e.key, 'key', 'k')),
+          );
+        },
+      );
+
+      test(
+        'another DOMException thrown by put is a plain WriteError',
+        () async {
+          _throwOnPut('DataError');
+          await expectLater(
+            raw.write('k', _bytes(8)),
+            throwsA(allOf(isA<WriteError>(), isNot(isA<StorageFullError>()))),
+          );
+        },
+      );
+    });
+
+    group('one transaction', () {
+      test('copy opens one read-write transaction and no other', () async {
+        await raw.write('src', _bytes(8));
+        final opened = _recordTransactions();
+        await raw.copy('src', 'dst');
+        expect(opened.map((t) => t.mode), ['readwrite']);
+      });
+
+      test(
+        'updateMetadata opens one read-write transaction and no other',
+        () async {
+          await raw.write('k', _bytes(8));
+          final opened = _recordTransactions();
+          await raw.updateMetadata('k', metadata: {'a': '1'});
+          expect(opened.map((t) => t.mode), ['readwrite']);
+        },
+      );
+    });
+
     group('mapWriteFailure', () {
       test('a DOMException named QuotaExceededError is a full store', () {
         final error = mapWriteFailure(
