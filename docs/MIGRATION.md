@@ -361,6 +361,38 @@ BackendCapabilities get capabilities => BackendCapabilities(
 );
 ```
 
+**`StorageBackend.listPage`** — The interface has a second new abstract member, `listPage(prefix, {cursor, limit})`: at most `limit` objects whose key begins with `prefix`, as a `ListPage` of `ObjectEntry` values (key, stored bytes, last-modified time), and a cursor that continues the walk, null when it is complete. A page promises no order and reads no metadata; an object that exists for the whole walk is returned once. A `limit` below 1, or a cursor you did not make for that prefix, is an `ArgumentError`. A decorator that extends `ForwardingBackend` already forwards it; one that hides or renames keys overrides it beside `list`.
+
+A minimal body for a small in-memory backend, whose cursor is the last key it returned:
+```dart
+@override
+Future<ListPage> listPage(
+  String prefix, {
+  String? cursor,
+  required int limit,
+}) async {
+  if (limit < 1) throw ArgumentError.value(limit, 'limit', 'must be at least 1');
+  final keys = [
+    for (final key in _data.keys)
+      if (key.startsWith(prefix) && (cursor == null || key.compareTo(cursor) > 0))
+        key,
+  ]..sort();
+  final page = keys.take(limit).toList();
+  return ListPage(
+    entries: [
+      for (final key in page)
+        ObjectEntry(
+          key: key,
+          storedBytes: _data[key]!.length,
+          lastModified: _written[key]!,
+        ),
+    ],
+    cursor: keys.length > page.length ? page.last : null,
+  );
+}
+```
+This one does not check that the cursor starts with `prefix`; a backend whose cursor is more than a key should refuse one it cannot read.
+
 ### Behaviour that changes without a compile error
 
 The first open of a bucket on web upgrades its IndexedDB database to version 2 in place. A 1.0.0 build opening an upgraded database fails with a version error, so ship every tab and deployment on 2.0.0 together.

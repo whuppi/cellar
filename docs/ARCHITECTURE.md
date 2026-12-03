@@ -59,8 +59,23 @@ Each names the test, or says that none exists.
 4. **Stream-first, constant memory.** `writeStream`/`readStream` are
    the primary paths; buffered `write`/`read` are small-file sugar.
    `readRange` touches only the overlapping chunks (encrypted and
-   chunked included). Nothing reads a whole object to do part of a job.
-   Held by the `readRange` group of `conformance_battery.dart`.
+   chunked included). Nothing reads a whole object to do part of a job,
+   and nothing has to hold a whole bucket: `list` returns every object under
+   a prefix at once and suits a small bucket, while `listPage` is the way to
+   enumerate a large one. A page holds at most `limit` entries and a cursor
+   for the rest. It promises that an object that exists for the whole walk
+   is returned exactly once, however small the limit. It promises no order,
+   no minimum page size (a page may hold fewer entries than `limit`, or
+   none, while its cursor is not null), and no sizes beyond the stored
+   bytes: an entry's size is what the object occupies in the store, an
+   encrypted object's as stored, because the plaintext size is in metadata
+   and reading metadata is what makes `list` slow. An object written,
+   replaced or deleted while a walk runs may be seen or missed. A cursor is
+   opaque and means something only to the backend that made it, for the
+   same prefix; any other is an `ArgumentError`, as is a limit below 1.
+   Held by the `readRange` group and the `listPage` group of
+   `conformance_battery.dart`, run on every backend and stack of both
+   runners.
 5. **Typed errors end to end.** The sealed `StorageError` family
    (`lib/src/core/errors.dart`) is the only failure vocabulary.
    Not-found is decided by existence, not by exception subtype, so
@@ -467,6 +482,44 @@ body and then every sidecar, with one flush of each folder after each
 phase, so the cost is two flushes per folder however many objects it
 removes. A prefix that ends with `/` removes a folder in one step.
 
+### The filesystem listing
+
+`list` and `listPage` share one walk, which lists a folder at a time and
+never recursively. Within a folder it takes the entry names sorted by code
+unit, files and folders together, and enters a folder where its name falls.
+That is not key order: `dir.k` sorts before `dir/k` as a key and after it in
+the walk, which is why a page promises no order and the cursor is a position
+in the walk, not a sort key. A key may not be both a file and a folder, so
+the walk never meets one name twice. It skips sidecars, write temps and
+tombstones, as `list` always has.
+
+- **A page.** The cursor is `k` and the key of the last entry examined. A
+  page costs one `statFile` for each entry it returns, issued in batches of
+  32, and no sidecar read: the size and time come from the stat. It looks
+  one entry past its limit to know whether the walk is done, which costs the
+  names of a folder but no stat.
+- **A resumed page.** The walk compares the cursor with the names of each
+  folder it reaches, one component at a time. Names before it are skipped
+  without being entered, the folder the cursor passes through is entered and
+  resumed inside, and names after it are taken. A resumed page therefore
+  lists the folders on the path to its cursor (the root and one folder for
+  each level of depth the cursor is under it), plus the folders it enters to
+  fill the page, and no folder that lies wholly before the cursor. It does
+  not cost the tree before the cursor. In a tree of 1,000 objects in
+  `g/s/o` folders, the last page of 10 lists four folders: the root, `g09`,
+  `g09/s08` and `g09/s09`.
+- **Memory.** The walk holds the names of one folder for each level of depth
+  it is in. That is the one limit: a single folder that holds a very large
+  number of objects holds that many names while it is walked, however small
+  the page.
+- **`list`.** It takes the keys of the whole walk, then reads the metadata
+  of 32 objects at a time (each read holds at most one open file, so 32
+  stays far below the descriptor limit of every platform) instead of one
+  after another.
+
+Held by `platform/native/file_system_list_page_test.dart`, which counts the
+calls the backend makes through the `FileSystemOs` port.
+
 ### The IndexedDB write transaction
 
 A request's `success` event does not mean its transaction will commit: the
@@ -571,6 +624,15 @@ n+1, then the manifest naming n+1, then removes generation n.
   change takes the generation, chunk count and size it finds in that
   transaction, so a write that committed meanwhile keeps its pointer.
   `list` reads keys, then each manifest record once, and no chunk.
+  `listPage` pages the same keys: `listKeys` takes an `after` key and a
+  `limit`, and a page asks for `limit` RECORD keys, so an object's chunk
+  records fill a page too and a page may return fewer manifests than the
+  limit, or none. The cursor is `r` and the last record key examined, so a
+  page of chunk records only still moves the walk on, and it is null once
+  fewer records than the limit come back. Over a backing without the
+  capability the layer passes the backing's own `listPage` through, and
+  keeps the manifests among its records. An entry's size is the manifest's
+  `totalSize`.
 - **The commit without it.** Over any other backing the same work is ordered
   single-record steps: chunks, manifest, removal of the previous generation;
   a delete removes the manifest first, then the chunks; a metadata change
@@ -735,6 +797,7 @@ IndexedDB database is not a record.
 | creates storage | no — the engine creates the file | no — the engine creates the database |
 | `isDatabaseFile` | always false: every key is a file already | registry lookup |
 | `exists` / `head` / `list` | the ordinary object operations, because it IS a file | object first, then the registry; a registered key lists with `size` summed from the database, `contentType` null, empty metadata, and `lastModified` from the last resolve |
+| `listPage` | the file is an ordinary entry of the walk | the walk goes through the objects, then the registry, with one cursor whose first character names the source: `o` and the chunk layer's cursor while in the objects, `d` and the last registry key while in the registry (a bare `d` is the start of the registry). A page whose objects end inside it goes on into the registry for the room it has left. A registry key that is also an object is returned once, with the objects. A database file's `storedBytes` is the summed size `head` reports, so a page costs a connection for each database file it returns |
 | object read (`read`, `readStream`, `readRange`, `materialize`, `updateMetadata`) | the file's bytes, like any object | `FileNotFoundError` — there is no object body |
 | `delete` | removes the file | removes the object, then the database, then the registry record |
 | `deletePrefix` | removes every matching file, companions included | removes matching objects and every registered database file under the prefix |

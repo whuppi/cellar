@@ -214,6 +214,21 @@ await cellar.patchMetadata('docs/report', set: {'v': '3'}, remove: ['source']);
 
 `head` returns `null` for an absent key; `ObjectInfo.lastModified` is non-null on every backend, and `ObjectInfo.encrypted` says whether the object is stored encrypted.
 
+`list` returns every object under a prefix at once, which suits a small bucket. To walk a large one, ask for a page at a time; a null cursor ends the walk:
+
+```dart
+String? cursor;
+do {
+  final page = await cellar.listPage('docs/', cursor: cursor, limit: 100);
+  for (final entry in page.entries) {
+    print('${entry.key}: ${entry.storedBytes} bytes stored');
+  }
+  cursor = page.cursor;
+} while (cursor != null);
+```
+
+A page promises no order, may hold fewer entries than `limit`, and reads no object's metadata: an entry's size is what the object occupies in the store (for an encrypted object, as stored), and `head` gives the plain size. An object that exists for the whole walk is returned exactly once; one written or deleted during it may be seen or missed.
+
 `ObjectInfo.metadata` holds exactly what you wrote. Five names are cellar's own (`generation`, `chunkCount`, `totalSize`, `encrypted`, `originalSize`), and so is every name that begins `cellar.`: a write with one of them throws an `ArgumentError`, the same on every platform. `validateMetadata` runs the same check, so you can test a map before you write it.
 
 <details>
@@ -221,7 +236,7 @@ await cellar.patchMetadata('docs/report', set: {'v': '3'}, remove: ['source']);
 
 <br>
 
-The full facade, all the same shape: `write` / `writeStream`, `read` / `readStream` / `readRange`, `head`, `exists`, `list` / `listKeys`, `delete` / `deletePrefix`, `copy`, `move`, `copyAcrossBuckets` / `moveAcrossBuckets`, `wipeBucket`, `moveBucket`, `updateMetadata` / `patchMetadata`, `materialize`, `totalSize`, `objectSize`.
+The full facade, all the same shape: `write` / `writeStream`, `read` / `readStream` / `readRange`, `head`, `exists`, `list` / `listPage` / `listKeys`, `delete` / `deletePrefix`, `copy`, `move`, `copyAcrossBuckets` / `moveAcrossBuckets`, `wipeBucket`, `moveBucket`, `updateMetadata` / `patchMetadata`, `materialize`, `totalSize`, `objectSize`.
 
 </details>
 
@@ -413,7 +428,7 @@ Native-only by design — it throws `UnsupportedError` at `open()` on web, so cr
 
 ### Bring your own backend
 
-`package:cellar/cellar_lowlevel.dart` exposes the raw pieces for hand-rolled stacks — every backend and decorator implements the same 13-method `StorageBackend` interface:
+`package:cellar/cellar_lowlevel.dart` exposes the raw pieces for hand-rolled stacks — every backend and decorator implements the same 14-method `StorageBackend` interface:
 
 ```dart
 import 'package:cellar/cellar.dart';

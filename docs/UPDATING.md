@@ -109,7 +109,11 @@ file and a README, with no platform folders to compare.
 ## S2 — Add a backend
 
 1. New sibling folder under `lib/src/backends/<name>/` implementing
-   `StorageBackend`. Platform-variant code follows the seam rules
+   `StorageBackend`, `listPage` included: a page of at most `limit`
+   entries and a cursor in a form of your own, which you refuse with an
+   `ArgumentError` when it is not one you made for that prefix (`cursorKey`
+   in `lib/src/core/list_page.dart` does it for a tag and a key).
+   Platform-variant code follows the seam rules
    (**The platform seam** in `ARCHITECTURE.md`): plain-named switch,
    `_native`/`_web` impls, stub default that mirrors the full surface.
 2. `cellar/` and `core/` are not touched. If the backend needs a
