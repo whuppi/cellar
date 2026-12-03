@@ -117,7 +117,12 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - **Breaking:** `updateMetadata` on a filesystem key that holds no object now throws `FileNotFoundError`, as it already did on web, and no longer writes metadata for nothing → write the object first, or catch `FileNotFoundError`
 - **Breaking:** a failed web write throws a `WriteError`, and a `StorageFullError` when the origin's storage is full, instead of a `StateError` → catch `WriteError` (or `StorageError`) where you caught `StateError` around a web write
 - **Breaking:** a failed filesystem operation throws a `WriteError` (a `StorageFullError` when the volume is full or over quota) or a `ReadError` instead of a `FileSystemException`, and a failed web read throws a `ReadError` instead of a `StateError` → catch `StorageError` where you caught either, and add a `ReadError` case to any exhaustive `switch` over `StorageError`, which no longer compiles without one
+- **Breaking:** `ObjectInfo` takes a required `encrypted` argument, and an encrypted object's `metadata` no longer holds `encrypted` and `originalSize` → read `info.encrypted` where you read `info.metadata['encrypted']` and `info.size` for the plain size; a custom `StorageBackend` passes `encrypted: false`
+- **Breaking:** a write, `updateMetadata` or `patchMetadata` whose metadata uses `generation`, `chunkCount`, `totalSize`, `encrypted`, `originalSize` or a name beginning `cellar.` throws an `ArgumentError` → rename the key; those names are cellar's own, and a caller's value could make a large or encrypted object unreadable
 - Added `StorageFullError`, a `WriteError` thrown when a write is refused because the store is full — free space or tell the user, the write did not happen
+- Added `ObjectInfo.encrypted` — whether an object is stored encrypted, set for what `head`, `list` and every stack above the encryption layer return
+- Added `Cellar.patchMetadata` and `StorageScope.patchMetadata` — change some metadata keys and remove others in one step, leaving the bytes and the content type as they are
+- Added `validateMetadata` — checks a metadata map against the names cellar keeps, before you write it
 - Added `ReadError`, a `StorageError` thrown when the store cannot be read (permission denied, a device error, a closed browser connection) — a missing key is still `FileNotFoundError`
 - Added `DatabaseFile` (`DatabaseFilePath` on native, `DatabaseFileIndexedDb` on web) — a second kind of key beside objects, one an engine holds open and rewrites in place (a database, a model)
 - Added `Cellar.databaseFile(key)` — a filesystem path on native, an IndexedDB database on web; `DatabaseFileHost` (`databaseFile`, `isDatabaseFile`, `copyDatabaseFile`) is the capability a backend implements beside the 13-method contract, and decorators forward it
@@ -148,6 +153,9 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - Fixed a listing with a prefix that ended inside cellar's own record suffix (`a__man`) returning an object whose key did not begin with that prefix — it now returns only objects whose key does
 - Fixed deleting by a prefix on web damaging an object whose key was a shorter form of that prefix (`deletePrefix('a__g')` left `a` listed but unreadable, `deletePrefix('a__man')` removed it) — only objects whose key begins with the prefix are removed, whole
 - Fixed a large buffered write on web storing the whole object once per chunk — each record now holds only its own bytes
+- Fixed `move` or `moveAcrossBuckets` onto an object's own key deleting the object, and `moveBucket` onto the same bucket emptying it — a move onto the same key now leaves the object as it is and announces nothing, and `moveBucket` onto the same bucket throws an `ArgumentError`
+- Fixed a metadata key named like one of cellar's own (`generation`, `chunkCount`, `totalSize`, `encrypted`, `originalSize`) making a large or encrypted object unreadable or the wrong size — such a write now throws an `ArgumentError`, and reading metadata back and writing it again always works
+- Fixed `materialize` on web throwing `FileNotFoundError` for an object that exists but lost a chunk — it now throws `CorruptedFileError`, as `read` does
 
 ## 1.0.0-dev.0
 

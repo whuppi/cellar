@@ -73,12 +73,13 @@ Each section covers one release that broke something, newest first; a release th
 
 ## From 1.0.0 to 2.0.0
 
-2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Four ideas changed shape:
+2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Five ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
 2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
+5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write that uses one of those names throws.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed](#renamed).
 
@@ -266,6 +267,43 @@ final text = switch (error) {
 ```
 
 A `StateError` that reports using a closed cellar, and an `ArgumentError` for a wrong argument, are programmer errors and are still thrown as they were.
+
+### Metadata
+
+**`ObjectInfo`** — `ObjectInfo.metadata` holds exactly what you wrote. In 1.0.0 an encrypted object's metadata also held cellar's own `encrypted` and `originalSize`; they are gone from it, and `ObjectInfo.encrypted` says whether the object is stored encrypted. `head` and `list` already reported the plain size of an encrypted object in `size`, so `originalSize` needs no replacement. The `encrypted` argument of the `ObjectInfo` constructor is required: a custom `StorageBackend` passes `encrypted: false`, since only the encryption layer knows otherwise. The code compiles unchanged unless it builds an `ObjectInfo`, so search for `metadata['encrypted']` and `metadata['originalSize']`.
+
+Before:
+```dart
+final info = await cellar.head('docs/report');
+final sealed = info!.metadata['encrypted'] == 'true';
+final plainSize = int.parse(info.metadata['originalSize']!);
+```
+After:
+```dart
+final info = await cellar.head('docs/report');
+final sealed = info!.encrypted;
+final plainSize = info.size;
+```
+A custom backend:
+```dart
+return ObjectInfo(
+  key: key,
+  size: size,
+  lastModified: modified,
+  encrypted: false,
+);
+```
+
+**`generation`** — Five metadata names are cellar's own: `generation`, `chunkCount`, `totalSize`, `encrypted` and `originalSize`, and so is every name that begins `cellar.`. A write, `updateMetadata` or `patchMetadata` that uses one now throws an `ArgumentError` naming it, on every platform. In 1.0.0 the write went through, and a caller's `generation` on a large object, or a caller's `encrypted`, could make the object unreadable. The stored spellings are unchanged, so no stored data needs a migration; rename a key of your own that uses one of these names, and rewrite the objects that hold it. `validateMetadata` runs the same check on a map before you write it.
+
+Before:
+```dart
+await cellar.write('docs/report', bytes, metadata: {'generation': '3'});
+```
+After:
+```dart
+await cellar.write('docs/report', bytes, metadata: {'revision': '3'});
+```
 
 ### Behaviour that changes without a compile error
 

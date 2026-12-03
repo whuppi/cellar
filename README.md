@@ -207,16 +207,21 @@ final info = await cellar.head('docs/report');   // size, type, metadata, lastMo
 final all = await cellar.list('docs/');          // ObjectInfo per key, body-free
 await cellar.copy('docs/report', 'docs/report_backup');
 await cellar.deletePrefix('docs/');              // bulk delete by prefix
+
+// Change metadata only: bytes and content type stay.
+await cellar.patchMetadata('docs/report', set: {'v': '3'}, remove: ['source']);
 ```
 
-`head` returns `null` for an absent key; `ObjectInfo.lastModified` is non-null on every backend.
+`head` returns `null` for an absent key; `ObjectInfo.lastModified` is non-null on every backend, and `ObjectInfo.encrypted` says whether the object is stored encrypted.
+
+`ObjectInfo.metadata` holds exactly what you wrote. Five names are cellar's own (`generation`, `chunkCount`, `totalSize`, `encrypted`, `originalSize`), and so is every name that begins `cellar.`: a write with one of them throws an `ArgumentError`, the same on every platform. `validateMetadata` runs the same check, so you can test a map before you write it.
 
 <details>
 <summary><b>🧰 the full facade — every method</b></summary>
 
 <br>
 
-The full facade, all the same shape: `write` / `writeStream`, `read` / `readStream` / `readRange`, `head`, `exists`, `list` / `listKeys`, `delete` / `deletePrefix`, `copy`, `move`, `copyAcrossBuckets` / `moveAcrossBuckets`, `wipeBucket`, `moveBucket`, `updateMetadata`, `materialize`, `totalSize`, `objectSize`.
+The full facade, all the same shape: `write` / `writeStream`, `read` / `readStream` / `readRange`, `head`, `exists`, `list` / `listKeys`, `delete` / `deletePrefix`, `copy`, `move`, `copyAcrossBuckets` / `moveAcrossBuckets`, `wipeBucket`, `moveBucket`, `updateMetadata` / `patchMetadata`, `materialize`, `totalSize`, `objectSize`.
 
 </details>
 

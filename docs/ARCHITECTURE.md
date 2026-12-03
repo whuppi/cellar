@@ -27,7 +27,7 @@ compares them.
 
 ## The contract
 
-Ten guarantees. Every decision in this document serves one of them.
+Eleven guarantees. Every decision in this document serves one of them.
 Each names the test, or says that none exists.
 
 1. **One interface, every backend.** `StorageBackend`
@@ -166,6 +166,27 @@ Each names the test, or says that none exists.
     `UnsupportedError` at `open()` on web so misuse fails loud. Held by
     `test/platform/native/cellar_at_path_test.dart` for the native side;
     no test holds the web throw.
+11. **A caller's metadata cannot touch cellar's.** A layer keeps its own
+    facts in the metadata map of the layer below, so what one layer is
+    given as "the caller's metadata" is the application's plus the names of
+    every layer above it. Each layer therefore owns its names and no
+    others: `chunkedMetadataNames` and `encryptedMetadataNames` in
+    `lib/src/core/reserved_metadata.dart`, whose stored spellings are
+    frozen. A layer writes its names after what it was given, so nothing
+    from above can replace them; it removes them from every `ObjectInfo` it
+    returns (the encryption layer's answer leaves as `ObjectInfo.encrypted`);
+    and it refuses its own with an `ArgumentError` that names the key and
+    the layer, never another layer's. The application's names are checked
+    once, at the top: `Cellar` and `StorageScope` call `validateMetadata`,
+    which refuses every reserved name and every name that begins `cellar.`
+    (`reservedMetadataPrefix`, held for names a later version adds). So
+    what a caller reads is what a caller wrote, and reading metadata and
+    writing it back always works. Held by the "reserved metadata names" and
+    "validateMetadata" groups of `core_battery.dart`, the "Caller metadata
+    over every stack", "Reserved metadata names at the facade" and "Each
+    layer refuses only its own names" groups of `stack_battery.dart`, and a
+    guard in `make test-guards` that these names are strings in no other
+    file of `lib/`.
 
 ---
 
@@ -734,7 +755,14 @@ The structural model — two organizational concepts:
   method; defaults to `defaultBucket`). Cross-bucket operations
   (`copyAcrossBuckets`, `moveAcrossBuckets`, `moveBucket`
   with optional key filter) stream through the facade, carrying
-  metadata.
+  metadata. A move onto the same key in the same bucket (`move`,
+  `moveAcrossBuckets`) does nothing to the object and announces nothing,
+  and a missing object still throws `FileNotFoundError`: a move is a copy
+  followed by a delete of the source, so on one key it would delete the
+  object. `moveBucket` onto the same bucket throws `ArgumentError`.
+  `patchMetadata` is `head` then `updateMetadata` with the merged map and
+  the content type `head` returned: one crash-atomic step on one key, not
+  a method of the backend contract.
 - **keyPrefix** applies one namespace across the whole cellar (tenant
   scoping: `'user/$uid'`). One cellar = one namespace; apps needing
   several open several cellars. `StorageScope` stamps the prefix on
