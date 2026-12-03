@@ -122,6 +122,9 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
             'answers an IndexedDB database',
       );
     }
+    // A copy onto the database itself would delete it before rewriting it,
+    // and a tab that dies between the two loses the file.
+    if (target.databaseName == source.databaseName) return;
     await _copyDatabaseFileDb(
       source.databaseName,
       sourceKey,

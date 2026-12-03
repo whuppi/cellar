@@ -971,6 +971,8 @@ class FileSystemBackend
     final source = _file(sourceKey);
     final present = await _reading(sourceKey, () => _os.fileExists(source));
     if (!present) throw FileNotFoundError(sourceKey);
+    // A copy onto the file itself would only rewrite it through a temp.
+    if (identical(dest, this) && sourceKey == destKey) return;
     final target = await dest.databaseFile(destKey);
     if (target is! DatabaseFilePath) {
       throw ArgumentError.value(
@@ -980,6 +982,7 @@ class FileSystemBackend
             'answers a filesystem path',
       );
     }
+    if (target.path == source) return;
     // An engine's file carries no metadata, so none is kept from the object
     // it replaces.
     await _writing(

@@ -156,6 +156,7 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - Fixed `move` or `moveAcrossBuckets` onto an object's own key deleting the object, and `moveBucket` onto the same bucket emptying it — a move onto the same key now leaves the object as it is and announces nothing, and `moveBucket` onto the same bucket throws an `ArgumentError`
 - Fixed a metadata key named like one of cellar's own (`generation`, `chunkCount`, `totalSize`, `encrypted`, `originalSize`) making a large or encrypted object unreadable or the wrong size — such a write now throws an `ArgumentError`, and reading metadata back and writing it again always works
 - Fixed `materialize` on web throwing `FileNotFoundError` for an object that exists but lost a chunk — it now throws `CorruptedFileError`, as `read` does
+- Fixed `copyDatabaseFile` onto the same host and key deleting the database on web before rewriting it, so a tab closed in between lost the file — it now does nothing when the source exists, and throws `FileNotFoundError` when it does not
 
 ## 1.0.0-dev.0
 
