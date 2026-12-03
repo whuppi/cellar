@@ -183,6 +183,31 @@ void _callerMetadata() {
           });
         });
 
+        test('head and list say the object is encrypted', () async {
+          await stack.write('a', bytes);
+          await stack.writeStream('s', Stream.value(bytes));
+
+          expect((await stack.head('a'))!.encrypted, isTrue);
+          expect((await stack.head('s'))!.encrypted, isTrue);
+          expect(
+            [for (final i in await stack.list('')) i.encrypted],
+            [true, true],
+          );
+        });
+
+        test('the facade carries encrypted through the scope', () async {
+          final cellar = Cellar.withBackends(
+            {'main': stack},
+            defaultBucket: 'main',
+            keyPrefix: 'user/a',
+          );
+          await cellar.open();
+          await cellar.write('a', bytes);
+
+          expect((await cellar.head('a'))!.encrypted, isTrue);
+          expect((await cellar.list('')).single.encrypted, isTrue);
+        });
+
         test('what head returned can be written back', () async {
           await stack.write(
             'a',
@@ -223,6 +248,63 @@ void _callerMetadata() {
         });
       });
     }
+
+    group('an object that is not encrypted says so', () {
+      final plainStacks = <String, StorageBackend Function()>{
+        'InMemory': InMemoryBackend.new,
+        'Chunked over InMemory': () =>
+            ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
+        'Encrypted over InMemory, plaintext by default': () => EncryptedBackend(
+          inner: InMemoryBackend(),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('test-key'),
+          encryptByDefault: false,
+        ),
+        'Encrypted over Chunked, plaintext by default': () => EncryptedBackend(
+          inner: ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('test-key'),
+          encryptByDefault: false,
+        ),
+        'Chunked over Encrypted, plaintext by default': () => ChunkedBackend(
+          backing: EncryptedBackend(
+            inner: InMemoryBackend(),
+            encryptor: FakeEncryptor(),
+            keyResolver: const FixedKeyResolver('test-key'),
+            encryptByDefault: false,
+          ),
+          chunkSize: 64,
+        ),
+      };
+      for (final entry in plainStacks.entries) {
+        test(entry.key, () async {
+          final stack = entry.value();
+          await stack.write('p', bytes);
+          await stack.writeStream('q', Stream.value(bytes));
+
+          expect((await stack.head('p'))!.encrypted, isFalse);
+          expect((await stack.head('q'))!.encrypted, isFalse);
+          expect(
+            [for (final i in await stack.list('')) i.encrypted],
+            [false, false],
+          );
+        });
+      }
+
+      test('while an explicit encrypt: true object says it is', () async {
+        final stack = EncryptedBackend(
+          inner: InMemoryBackend(),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('test-key'),
+          encryptByDefault: false,
+        );
+        await stack.write('p', bytes);
+        await stack.write('e', bytes, const WriteOptions(encrypt: true));
+
+        expect((await stack.head('p'))!.encrypted, isFalse);
+        expect((await stack.head('e'))!.encrypted, isTrue);
+      });
+    });
 
     group('across two encrypted buckets', () {
       for (final entry in _encryptedStacks.entries) {

@@ -93,6 +93,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
       contentType: _contentType[key],
       metadata: _metadata[key] ?? const {},
       lastModified: _lastModified[key]!,
+      encrypted: false,
     );
   }
 

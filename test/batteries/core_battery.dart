@@ -212,18 +212,25 @@ void _objectInfo() {
         contentType: 'image/png',
         metadata: const {'photographer': 'alice'},
         lastModified: now,
+        encrypted: true,
       );
       expect(info.key, 'photos/sunset');
       expect(info.size, 1024);
       expect(info.contentType, 'image/png');
       expect(info.metadata['photographer'], 'alice');
       expect(info.lastModified, now);
+      expect(info.encrypted, isTrue);
     });
 
     test('lastModified is required (non-null contract)', () {
       // The constructor requires it; passing null is a compile error.
       // This test just documents the invariant.
-      final info = ObjectInfo(key: 'k', size: 0, lastModified: now);
+      final info = ObjectInfo(
+        key: 'k',
+        size: 0,
+        lastModified: now,
+        encrypted: false,
+      );
       expect(info.lastModified, isNotNull);
     });
 
@@ -234,36 +241,50 @@ void _objectInfo() {
         contentType: 'text/plain',
         metadata: const {'k': 'v'},
         lastModified: now,
+        encrypted: false,
       );
       final later = now.add(const Duration(hours: 1));
-      final updated = original.copyWith(size: 20, lastModified: later);
+      final updated = original.copyWith(
+        size: 20,
+        lastModified: later,
+        encrypted: true,
+      );
       expect(updated.key, 'a');
       expect(updated.size, 20);
       expect(updated.contentType, 'text/plain');
       expect(updated.metadata['k'], 'v');
       expect(updated.lastModified, later);
+      expect(updated.encrypted, isTrue);
     });
 
     test('copyWith with no args returns equivalent object', () {
-      final original = ObjectInfo(key: 'a', size: 10, lastModified: now);
+      final original = ObjectInfo(
+        key: 'a',
+        size: 10,
+        lastModified: now,
+        encrypted: true,
+      );
       final copy = original.copyWith();
       expect(copy.key, original.key);
       expect(copy.size, original.size);
       expect(copy.lastModified, original.lastModified);
+      expect(copy.encrypted, isTrue);
     });
 
-    test('equality compares key + size + contentType', () {
+    test('equality compares key + size + contentType + encrypted', () {
       final a = ObjectInfo(
         key: 'k',
         size: 1,
         contentType: 'text/plain',
         lastModified: now,
+        encrypted: false,
       );
       final b = ObjectInfo(
         key: 'k',
         size: 1,
         contentType: 'text/plain',
         lastModified: now.add(const Duration(hours: 1)),
+        encrypted: false,
       );
       // lastModified isn't part of equality — same key/size/contentType wins.
       expect(a, equals(b));
@@ -271,9 +292,31 @@ void _objectInfo() {
     });
 
     test('equality fails on different key', () {
-      final a = ObjectInfo(key: 'a', size: 1, lastModified: now);
-      final b = ObjectInfo(key: 'b', size: 1, lastModified: now);
+      final a = ObjectInfo(
+        key: 'a',
+        size: 1,
+        lastModified: now,
+        encrypted: false,
+      );
+      final b = ObjectInfo(
+        key: 'b',
+        size: 1,
+        lastModified: now,
+        encrypted: false,
+      );
       expect(a, isNot(equals(b)));
+    });
+
+    test('equality fails on a different encrypted flag', () {
+      final plain = ObjectInfo(
+        key: 'k',
+        size: 1,
+        lastModified: now,
+        encrypted: false,
+      );
+      final sealed = plain.copyWith(encrypted: true);
+      expect(plain, isNot(equals(sealed)));
+      expect(plain.hashCode, isNot(equals(sealed.hashCode)));
     });
 
     test('toString includes key and size', () {
@@ -282,15 +325,32 @@ void _objectInfo() {
         size: 1024,
         contentType: 'image/png',
         lastModified: now,
+        encrypted: false,
       );
       final s = info.toString();
       expect(s, contains('photos/sunset'));
       expect(s, contains('1024'));
       expect(s, contains('image/png'));
+      expect(s, isNot(contains('encrypted')));
+    });
+
+    test('toString says when the object is encrypted', () {
+      final info = ObjectInfo(
+        key: 'k',
+        size: 1,
+        lastModified: now,
+        encrypted: true,
+      );
+      expect(info.toString(), contains('encrypted'));
     });
 
     test('metadata defaults to empty map', () {
-      final info = ObjectInfo(key: 'k', size: 0, lastModified: now);
+      final info = ObjectInfo(
+        key: 'k',
+        size: 0,
+        lastModified: now,
+        encrypted: false,
+      );
       expect(info.metadata, isEmpty);
     });
   });
