@@ -67,17 +67,26 @@ Each names the test, or says that none exists.
    `writeStream`, `copy`, `copyDatabaseFile`) fills a randomly named temp
    beside the key and renames it over the key, so a process killed at any
    point leaves the old body or the new one, whole, and never truncates a
-   body in place; on Windows the rename replaces in one step. A leftover
+   body in place; on Windows the rename replaces in one step. A returned
+   filesystem write is stored to the bucket's durability level: the temp's
+   data is flushed before the rename, and the key's folder (and the parent
+   of each folder the write created) is flushed after it. A returned
+   delete flushes its folder, so it does not come back. A leftover
    temp is removed by `sweepTombstones` once it is a day old. IndexedDB
    chunked writes are generation-tagged so a torn write never mixes
    generations; a failed stream leaves the previous object fully intact.
-   Process kills are tested at every mutation; power cuts are not yet.
-   Metadata lives in sidecars so `head` and `list` never parse bodies.
+   Process kills are tested at every mutation, and power cuts over every
+   disk state the fake disk allows after each mutation (limits in
+   **Durability mechanics**). A flush that fails fails the write and is
+   never retried. Metadata lives in sidecars so `head` and `list` never
+   parse bodies.
    Every string cellar persists (directory, database and store names,
    metadata keys, sidecar filenames) is frozen, so a rename cannot orphan
    stored data. Held by the "failed writeStream" group of
    `conformance_battery.dart`,
    `test/platform/native/file_system_kill_test.dart`,
+   `test/platform/native/file_system_power_cut_test.dart`,
+   `test/platform/native/file_system_flush_calls_test.dart`,
    `test/platform/native/file_system_partial_state_test.dart` and
    `test/platform/native/frozen_strings_test.dart`.
 7. **Creator disposes.** A backend disposes only what it constructed.
@@ -126,6 +135,7 @@ never used for another.
 | object | Bytes stored under a key, with metadata; described by `ObjectInfo` (`lib/src/core/object_info.dart`). |
 | database file | The second kind of key: a file an engine opens in place. Sealed type `DatabaseFile` (`lib/src/core/database_file.dart`); capability `DatabaseFileHost`. |
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
+| durability level | `Durability` (`lib/src/core/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned. |
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
 | roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied support and cache directories of a native cellar. |
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle.dart`): the eviction rules of one bucket. |
@@ -260,6 +270,21 @@ quirk. `FileSystemBackend` itself is OS-blind and takes `os:` for
 cross-OS testing. A new OS quirk is a new override, never an inline
 branch.
 
+**`flush`** makes the data of some files, then the entries of some
+folders, reach the disk, to a `Durability` level. Per OS: Linux and
+Android call `fsync` on each file and folder, at both levels. macOS and
+iOS call `fcntl(F_BARRIERFSYNC)` at `relaxed` and `fcntl(F_FULLFSYNC)` at
+`strict`, since Dart's own `File.flush` is plain `fsync` there. Windows
+flushes each file with `dart:io` (`FlushFileBuffers`) and does nothing for
+a folder, because the SDK renames with `MOVEFILE_WRITE_THROUGH`. The POSIX
+calls go through `dart:ffi` (`os/posix_flush.dart`), which blocks the
+isolate that makes them for a few milliseconds, so `flush` runs its whole
+list in one `Isolate.run`: the caller's isolate never waits on the disk,
+and nothing long-lived is created. A write calls `flush` twice, once for
+the temp before the rename and once for the folders after it; without the
+first, a rename can reach the disk before its data and leave a short or
+empty object under the key. `writeFile` does not flush; the caller does.
+
 ---
 
 ## Durability mechanics
@@ -267,10 +292,30 @@ branch.
 | Mechanism | Where | Guarantee |
 |---|---|---|
 | Temp + rename | filesystem writes | A crash mid-write leaves the previous object; readers never see a torn file. |
+| Flush | filesystem writes and deletes | A returned write is stored to the bucket's durability level, and a returned delete stays deleted. See the limits below. |
 | Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is written last for crash safety. |
 | Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (rename works with handles open) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and the key grammar (no `.`-leading segments) makes collision with real keys impossible. From the caller's view, `delete()` always succeeds immediately on every OS, and live materialize handles keep working (POSIX semantics; Windows-equivalent via the rename). POSIX pays nothing — plain `File.delete()`. |
 | Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap. The body is the source of truth; an unparseable sidecar is deleted and rebuilt silently on the next write (`head` meanwhile returns empty metadata). Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
 | Backup exclusion | iOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI) · macOS (`tmutil addexclusion`) | `BucketConfig(osBackup: false)` excludes the bucket root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
+
+### Limits of the durability promise
+
+- `relaxed` does not promise that the last writes before a power cut
+  are still there. Each is gone whole, never corrupt. Only `strict`
+  promises a returned write survives, and only on the operating systems
+  where a flush reaches the media.
+- Apple documents `F_BARRIERFSYNC` by one line in the kernel header
+  (`fsync + issue barrier to drive`). The promise that a rename cannot reach
+  the drive before the data it names rests on that line and on the
+  behavior of the drive, which no test here can observe.
+- The power-cut tests run on a fake disk (`VolatileFileSystem`) that
+  builds every disk state the unflushed work allows. It proves the order
+  of the calls cellar makes, not what a real disk or file system does with
+  them. Windows, iOS and Android run the real flush only in CI's full
+  matrix or on a device.
+- The sidecar's own writes and deletes are flushed by file only, and the
+  order of sidecar and body is not yet protected against a power cut.
+- On web the level is accepted and not used yet.
 
 ### The IndexedDB record shape
 

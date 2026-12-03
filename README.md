@@ -249,6 +249,8 @@ Memory stays constant regardless of object size, and `readRange` touches only th
 
 A filesystem write goes to a temp file and is renamed into place; an IndexedDB chunked write tags every chunk with a generation and commits the manifest last. Either way: a crash mid-write leaves the **previous** object fully intact, and a reader never sees a torn file. A `writeStream` whose source stream fails leaves the previous object untouched too — pinned by the conformance suite on every backend.
 
+A power cut is covered too, to the bucket's `Durability` level: with `relaxed` (the default) the last writes before the cut may be gone, each one whole; with `strict` a write that has returned is still there afterwards, at a higher cost per write on Apple platforms. Native only for now.
+
 The flip side you own: cellar takes no locks, so two concurrent writes to the *same key* can corrupt that object. Serialize same-key writes in your app; reads are always safe with reads.
 
 </details>
