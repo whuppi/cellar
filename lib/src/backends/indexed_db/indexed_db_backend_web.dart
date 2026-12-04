@@ -15,6 +15,7 @@ import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_mover.dart';
@@ -80,8 +81,15 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     databaseFiles: this,
     chunkStore: null,
     move: _IndexedDbMover(this, super.capabilities.move!),
-    storedBytes: null,
+    // The chunk layer's reports of objects, and this class's own of database
+    // files, which the engine writes without telling cellar.
+    storedBytes: _MergedStoredBytes([
+      super.capabilities.storedBytes!,
+      _databaseFileReports,
+    ]),
   );
+
+  final StoredBytesReports _databaseFileReports = StoredBytesReports();
 
   @override
   Future<void> dispose() async {
@@ -114,6 +122,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     // Registering does not create the database — the engine does that on
     // its first open. Until then the key exists with a size of zero.
     await _raw.registerDatabaseFile(key, databaseName);
+    _databaseFileReports.unknown(key);
     return DatabaseFileIndexedDb(key: key, databaseName: databaseName);
   }
 
@@ -153,6 +162,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
       destKey,
       _raw._durability,
     );
+    if (dest is IndexedDbBackend) dest._databaseFileReports.unknown(destKey);
   }
 
   // ── The key space — database files are members of it ──
@@ -265,6 +275,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     if (record == null) return;
     await _deleteDatabase(record.databaseName, key);
     await _raw.unregisterDatabaseFile(key);
+    _databaseFileReports.unknown(key);
   }
 
   @override
@@ -274,6 +285,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
       await _deleteDatabase(record.databaseName, record.key);
       await _raw.unregisterDatabaseFile(record.key);
     }
+    _databaseFileReports.unknown(prefix);
   }
 
   @override
@@ -386,6 +398,23 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
 // the chunking algorithm be tested off-web against an in-memory
 // backing — no JS runtime required for unit tests.
 // ══════════════════════════════════════════════════════════════════════════
+
+/// The reports of every reporter in [_sources], as one.
+final class _MergedStoredBytes implements StoredBytesReporter {
+  _MergedStoredBytes(this._sources);
+
+  final List<StoredBytesReporter> _sources;
+
+  @override
+  void Function() listen(void Function(StoredBytesReport report) onReport) {
+    final stops = [for (final source in _sources) source.listen(onReport)];
+    return () {
+      for (final stop in stops) {
+        stop();
+      }
+    };
+  }
+}
 
 /// The mover [IndexedDbBackend] offers: the chunk layer's for an object, and a
 /// whole-database copy then deletion for a database file, which has no

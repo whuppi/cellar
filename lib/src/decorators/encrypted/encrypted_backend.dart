@@ -15,6 +15,7 @@ import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/reserved_metadata.dart';
+import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 /// Transparent encryption decorator for [StorageBackend].
@@ -104,7 +105,12 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
       final inner? => _EncryptedMover(this, inner),
       null => null,
     },
-    storedBytes: null,
+    // The listing is the inner backend's with the decrypt temps hidden, so
+    // its reports are too, and a size is the stored ciphertext's.
+    storedBytes: switch (_inner.capabilities.storedBytes) {
+      final inner? => _VisibleStoredBytes(inner),
+      null => null,
+    },
   );
 
   /// Reserved marker for one-shot plaintext temps written by [materialize].
@@ -1072,6 +1078,25 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
 /// holds there: the object changed under it. Never leaves [EncryptedBackend].
 final class _ShortRange implements Exception {
   const _ShortRange();
+}
+
+/// The reports of an inner backend, without the changes of keys that
+/// [EncryptedBackend.listPage] hides.
+final class _VisibleStoredBytes implements StoredBytesReporter {
+  _VisibleStoredBytes(this._inner);
+
+  final StoredBytesReporter _inner;
+
+  @override
+  void Function() listen(void Function(StoredBytesReport report) onReport) {
+    return _inner.listen((report) {
+      if (report is StoredBytesChanged &&
+          report.key.contains(EncryptedBackend.decryptTempMarker)) {
+        return;
+      }
+      onReport(report);
+    });
+  }
 }
 
 /// The mover [EncryptedBackend] offers over an inner backend that has one.

@@ -287,7 +287,7 @@ void main() {
 
       await scope.move('src', 'dst');
 
-      expect(disk.calls, {'statFile': 1, 'fileExists': 4});
+      expect(disk.calls, {'statFile': 2, 'fileExists': 4});
       expect(
         disk.mutations - before,
         3,

@@ -10,6 +10,7 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 /// Tenant-scoping wrapper around a [StorageBackend].
@@ -70,6 +71,21 @@ class StorageScope {
   /// The underlying backend (for advanced or raw operations that need
   /// to bypass the prefix layer).
   StorageBackend get backend => _backend;
+
+  /// What the backend reports about stored bytes, as this scope sees it, or
+  /// null when the backend reports nothing.
+  ///
+  /// With a [keyPrefix], a change of a key under it arrives with the prefix
+  /// stripped and any other key is dropped; an unknown change under a prefix
+  /// arrives as the scope-relative prefix, as the whole scope when the
+  /// backend's prefix is a parent of the scope's own, and is dropped when it
+  /// touches none of the scope's keys.
+  StoredBytesReporter? get storedBytes {
+    final inner = _backend.capabilities.storedBytes;
+    final p = keyPrefix;
+    if (inner == null || p == null) return inner;
+    return _ScopedStoredBytes(inner, '$p/');
+  }
 
   /// Build the prefixed key for a user-supplied path. No-op when
   /// [keyPrefix] is null.
@@ -553,5 +569,40 @@ class StorageScope {
         exclusive: exclusive,
       ),
     );
+  }
+}
+
+/// The reports of [_inner] that concern the keys under [_scoped] (the scope's
+/// key prefix and its slash), with that prefix stripped.
+final class _ScopedStoredBytes implements StoredBytesReporter {
+  _ScopedStoredBytes(this._inner, this._scoped);
+
+  final StoredBytesReporter _inner;
+  final String _scoped;
+
+  @override
+  void Function() listen(void Function(StoredBytesReport report) onReport) {
+    return _inner.listen((report) {
+      switch (report) {
+        case StoredBytesChanged():
+          if (report.key.startsWith(_scoped)) {
+            onReport(
+              StoredBytesChanged(
+                report.key.substring(_scoped.length),
+                before: report.before,
+                after: report.after,
+              ),
+            );
+          }
+        case StoredBytesUnknown():
+          if (report.prefix.startsWith(_scoped)) {
+            onReport(
+              StoredBytesUnknown(report.prefix.substring(_scoped.length)),
+            );
+          } else if (_scoped.startsWith(report.prefix)) {
+            onReport(const StoredBytesUnknown(''));
+          }
+      }
+    });
   }
 }

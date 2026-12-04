@@ -23,8 +23,10 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     databaseFiles: null,
     chunkStore: null,
     move: this,
-    storedBytes: null,
+    storedBytes: _reports,
   );
+
+  final StoredBytesReports _reports = StoredBytesReports();
 
   /// Test hook: total bytes currently stored.
   int get totalBytes => _data.values.fold(0, (a, b) => a + b.length);
@@ -41,10 +43,12 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   /// Stores [bytes] at [key] without the key rule, as a store written by an
   /// older version (which allowed both `a` and `a/x`) holds them.
   void plant(String key, Uint8List bytes) {
+    final before = _data[key]?.length ?? 0;
     _data[key] = Uint8List.fromList(bytes);
     _contentType[key] = null;
     _metadata[key] = {};
     _lastModified[key] = DateTime.now().toUtc();
+    _reports.changed(key, before: before, after: bytes.length);
   }
 
   /// Throws [KeyConflictError] when [key] cannot become an object: one of its
@@ -72,10 +76,12 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   ]) async {
     checkNotDisposed();
     requireFreeKey(key);
+    final before = _data[key]?.length ?? 0;
     _data[key] = Uint8List.fromList(bytes);
     _contentType[key] = options.contentType;
     _metadata[key] = Map.of(options.metadata);
     _lastModified[key] = DateTime.now().toUtc();
+    _reports.changed(key, before: before, after: bytes.length);
   }
 
   @override
@@ -143,10 +149,16 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   @override
   Future<void> delete(String key) async {
     checkNotDisposed();
-    _data.remove(key);
+    final before = _remove(key);
+    _reports.changed(key, before: before, after: 0);
+  }
+
+  int _remove(String key) {
+    final before = _data.remove(key)?.length ?? 0;
     _metadata.remove(key);
     _contentType.remove(key);
     _lastModified.remove(key);
+    return before;
   }
 
   @override
@@ -154,8 +166,9 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     checkNotDisposed();
     final victims = _data.keys.where((k) => k.startsWith(prefix)).toList();
     for (final k in victims) {
-      await delete(k);
+      _remove(k);
     }
+    _reports.unknown(prefix);
   }
 
   @override
@@ -209,10 +222,14 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     checkNotDisposed();
     if (!_data.containsKey(sourceKey)) throw FileNotFoundError(sourceKey);
     requireFreeKey(destKey);
-    _data[destKey] = _data.remove(sourceKey)!;
+    final before = _data[destKey]?.length ?? 0;
+    final moved = _data.remove(sourceKey)!;
+    _data[destKey] = moved;
     _contentType[destKey] = _contentType.remove(sourceKey);
     _metadata[destKey] = _metadata.remove(sourceKey) ?? {};
     _lastModified[destKey] = _lastModified.remove(sourceKey)!;
+    _reports.changed(sourceKey, before: moved.length, after: 0);
+    _reports.changed(destKey, before: before, after: moved.length);
   }
 
   @override
@@ -221,10 +238,12 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     final src = _data[sourceKey];
     if (src == null) throw FileNotFoundError(sourceKey);
     requireFreeKey(destKey);
+    final before = _data[destKey]?.length ?? 0;
     _data[destKey] = Uint8List.fromList(src);
     _contentType[destKey] = _contentType[sourceKey];
     _metadata[destKey] = Map.of(_metadata[sourceKey] ?? const {});
     _lastModified[destKey] = DateTime.now().toUtc();
+    _reports.changed(destKey, before: before, after: src.length);
   }
 
   @override

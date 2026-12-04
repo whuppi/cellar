@@ -15,6 +15,7 @@ import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/key_queue.dart';
+import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
@@ -125,8 +126,12 @@ class FileSystemBackend
     databaseFiles: this,
     chunkStore: null,
     move: this,
-    storedBytes: null,
+    storedBytes: _reports,
   );
+
+  /// What this backend says about the stored bytes of its objects. Each report
+  /// is made inside the queue of the key it names, at its commit point.
+  final StoredBytesReports _reports = StoredBytesReports();
 
   /// What a power cut may take back from this backend's writes.
   final Durability durability;
@@ -419,12 +424,17 @@ class FileSystemBackend
   /// bytes are already in memory, so that its fill is as short as its commit,
   /// and a prefix delete asked for meanwhile cannot remove the folder or the
   /// temp it fills.
+  ///
+  /// The commit reports the change of stored bytes at [path] right after the
+  /// body rename, unless [reportChanges] is false: a path of another host's
+  /// is not a key of this backend.
   Future<void> _replaceObject(
     String path,
     _FilledBody body, {
     required String? contentType,
     required Map<String, String> metadata,
     bool holdWhileFilling = false,
+    bool reportChanges = true,
   }) {
     Future<void> replace({required bool held}) => _fillAndCommit(
       path,
@@ -432,6 +442,7 @@ class FileSystemBackend
       contentType: contentType,
       metadata: metadata,
       held: held,
+      reportChanges: reportChanges,
     );
     if (holdWhileFilling) return _queue.run(path, () => replace(held: true));
     // A fill that holds no key still starts after what holds the key now: a
@@ -446,6 +457,7 @@ class FileSystemBackend
     required String? contentType,
     required Map<String, String> metadata,
     required bool held,
+    required bool reportChanges,
   }) async {
     final created = await _createFolderOf(path);
     final temps = <String>[];
@@ -477,6 +489,7 @@ class FileSystemBackend
       temps: temps,
       contentType: contentType,
       metadata: metadata,
+      reportChanges: reportChanges,
     );
     await (held ? commit() : _queue.run(path, commit));
   }
@@ -508,6 +521,7 @@ class FileSystemBackend
     required List<String> temps,
     required String? contentType,
     required Map<String, String> metadata,
+    required bool reportChanges,
   }) async {
     final folder = _parentOf(path);
     final sidecarPath = _sidecarOf(path);
@@ -523,8 +537,12 @@ class FileSystemBackend
       final hasMetadata = contentType != null || metadata.isNotEmpty;
       final hadSidecar = await _os.fileExists(sidecarPath);
       removeSidecar = !hasMetadata && hadSidecar;
+      // The stored bytes the rename replaces, read inside the queue so they
+      // are what the previous commit left; null until read.
+      int? replaced;
       if (hasMetadata || hadSidecar) {
         final oldFacts = await _os.statFile(path);
+        replaced = oldFacts?.size ?? 0;
         final old = oldFacts == null
             ? SidecarEntry.none
             : await _entryAt(path, oldFacts);
@@ -561,6 +579,9 @@ class FileSystemBackend
         committedSidecar = !hadSidecar;
       }
 
+      if (reportChanges) {
+        replaced ??= (await _os.statFile(path))?.size ?? 0;
+      }
       try {
         await _os.renameOver(bodyPath, path);
       } on FileSystemException {
@@ -590,6 +611,13 @@ class FileSystemBackend
         }
         await _os.renameOver(bodyPath, path);
       }
+      if (reportChanges) {
+        _reports.changed(
+          _keyOfPath(path),
+          before: replaced ?? 0,
+          after: bodyFacts.size,
+        );
+      }
       // A rename between two names of one file does nothing, and a crash can
       // leave a body under both names: the source name that is still there
       // then names the moved file, and is removed. A file there that is not
@@ -598,9 +626,21 @@ class FileSystemBackend
       if (moved && await _os.fileExists(bodyPath)) {
         if (await _namesOneFile(bodyPath, path)) {
           await _os.deleteFile(bodyPath);
+          _reports.changed(
+            _keyOfPath(bodyPath),
+            before: bodyFacts.size,
+            after: 0,
+          );
         } else {
           sourceHoldsAnother = true;
+          _reports.unknown(_keyOfPath(bodyPath));
         }
+      } else if (moved) {
+        _reports.changed(
+          _keyOfPath(bodyPath),
+          before: bodyFacts.size,
+          after: 0,
+        );
       }
       await _os.flush(
         files: const [],
@@ -851,8 +891,10 @@ class FileSystemBackend
         // without a body is ignored, while a body without its sidecar would be
         // an object that lost its metadata. Without the flushes a returned
         // delete can come back after a power cut.
-        if (await _os.fileExists(file)) {
+        final facts = await _os.statFile(file);
+        if (facts != null) {
           await _os.deleteFile(file);
+          _reports.changed(key, before: facts.size, after: 0);
           await _flushFolders({_parentOf(file)});
         }
         if (await _os.fileExists(sidecar)) {
@@ -871,7 +913,14 @@ class FileSystemBackend
     // rename.
     await _writing(
       prefix,
-      () => _queue.runPrefix('$_baseDir/$prefix', () => _deletePrefix(prefix)),
+      () => _queue.runPrefix('$_baseDir/$prefix', () async {
+        try {
+          await _deletePrefix(prefix);
+        } finally {
+          // Also when it fails part way: what it removed is not measured.
+          _reports.unknown(prefix);
+        }
+      }),
     );
   }
 
@@ -1147,6 +1196,7 @@ class FileSystemBackend
           temps: [],
           contentType: entry.contentType,
           metadata: entry.metadata,
+          reportChanges: true,
         );
       }),
     );
@@ -1429,6 +1479,8 @@ class FileSystemBackend
         await _removeEmptyFolders(file);
       }
     });
+    // The engine writes there without telling cellar.
+    _reports.unknown(key);
     return DatabaseFilePath(key: key, path: file);
   }
 
@@ -1472,8 +1524,11 @@ class FileSystemBackend
         }),
         contentType: null,
         metadata: const {},
+        // The path is the other host's: its own backend says what changed.
+        reportChanges: false,
       ),
     );
+    if (dest is FileSystemBackend) dest._reports.unknown(destKey);
   }
 
   // ── Lifecycle ──

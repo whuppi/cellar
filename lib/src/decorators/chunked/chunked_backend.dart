@@ -11,6 +11,7 @@ import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/key_queue.dart';
+import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
@@ -155,8 +156,14 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     // backing the time cannot be kept, so a move is the scope's copy and
     // delete.
     move: _store == null ? null : _ChunkedMover(this),
-    storedBytes: null,
+    // The reports are this layer's own: they speak of objects, and the
+    // backing's speak of records.
+    storedBytes: _reports,
   );
+
+  /// What this layer says about the stored bytes of its objects. Each report
+  /// is made inside the queue of the key it names, at its commit point.
+  final StoredBytesReports _reports = StoredBytesReports();
 
   @override
   BackendCapabilities get capabilities => _capabilities;
@@ -312,7 +319,8 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         // Over a chunk store the commit checks the key; without one the check
         // comes first, as separate calls.
         if (_store == null) await _requireFreeKey(key);
-        final generation = _nextGeneration(key, await _readManifest(key));
+        final replaced = await _readManifest(key);
+        final generation = _nextGeneration(key, replaced);
         final store = _store;
         if (store != null) {
           // Every chunk, the manifest and the removal of every record the
@@ -347,6 +355,11 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
                 ) ??
                 const [],
           );
+          _reports.changed(
+            key,
+            before: replaced?.totalSize ?? 0,
+            after: bytes.length,
+          );
           return;
         }
         final put = <String>[];
@@ -365,6 +378,11 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
           await _discard(put);
           rethrow;
         }
+        _reports.changed(
+          key,
+          before: replaced?.totalSize ?? 0,
+          after: bytes.length,
+        );
         await _removeRecords(
           await _garbageOf(
             key,
@@ -539,6 +557,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     Future<void> commit() async {
       final current = (generation: generation, chunkCount: chunkCount);
       final store = _store;
+      ChunkedManifest? replaced;
       try {
         if (_states[key]?.cancelled.contains(generation) ?? false) {
           throw WriteError(
@@ -547,7 +566,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
           );
         }
         // A manifest read here raises the floor, as every one does.
-        await _readManifest(key);
+        replaced = await _readManifest(key);
         if (store != null) {
           final sourceRecords = removeSource == null
               ? const <String>[]
@@ -572,6 +591,15 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
                 ? const {}
                 : {_manifestKey(key): writtenAt},
           );
+          _reports.changed(
+            key,
+            before: replaced?.totalSize ?? 0,
+            after: totalSize,
+          );
+          // The same step deleted the source's manifest.
+          if (removeSource != null) {
+            _reports.changed(removeSource, before: totalSize, after: 0);
+          }
           return;
         }
         await _writeManifest(
@@ -586,6 +614,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         await _discard(put);
         rethrow;
       }
+      _reports.changed(key, before: replaced?.totalSize ?? 0, after: totalSize);
       await _removeRecords(await _garbageOf(key, current: current));
     }
 
@@ -823,11 +852,17 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         puts: const {},
         deletes: [if (manifest != null) _manifestKey(key), ...chunkRecords],
       );
+      if (manifest != null) {
+        _reports.changed(key, before: manifest.totalSize, after: 0);
+      }
       return;
     }
     // With the manifest gone the key reads as absent, and a failure after it
     // leaves garbage, never a manifest without its chunks.
-    if (manifest != null) await _backing.delete(_manifestKey(key));
+    if (manifest != null) {
+      await _backing.delete(_manifestKey(key));
+      _reports.changed(key, before: manifest.totalSize, after: 0);
+    }
     await _removeRecords(chunkRecords);
   });
 
@@ -910,7 +945,14 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     // delete starts or after it ends.
     await _namingPrefix(
       prefix,
-      () => _queue.runPrefix(prefix, () => _deletePrefix(prefix)),
+      () => _queue.runPrefix(prefix, () async {
+        try {
+          await _deletePrefix(prefix);
+        } finally {
+          // Also when it fails part way: what it removed is not measured.
+          _reports.unknown(prefix);
+        }
+      }),
     );
   }
 
