@@ -12,6 +12,7 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/core/write_options.dart';
 
@@ -69,19 +70,22 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   }) : _inner = inner,
        _encryptor = encryptor,
        _keyResolver = keyResolver,
-       _decryptCache = decryptCache,
-       capabilities = BackendCapabilities(
-         // The engine owns a database file's bytes and opens them in place,
-         // so cellar does not encrypt them: the inner host is offered as it
-         // is.
-         databaseFiles: inner.capabilities.databaseFiles,
-         // An encryption layer is not a chunk store.
-         chunkStore: null,
-         move: null,
-       );
+       _decryptCache = decryptCache;
 
   @override
-  final BackendCapabilities capabilities;
+  late final BackendCapabilities capabilities = BackendCapabilities(
+    // The engine owns a database file's bytes and opens them in place, so
+    // cellar does not encrypt them: the inner host is offered as it is.
+    databaseFiles: _inner.capabilities.databaseFiles,
+    // An encryption layer is not a chunk store.
+    chunkStore: null,
+    // The ciphertext is not bound to the storage key, so an object whose key
+    // is the same on both sides moves as it is; see [_move].
+    move: switch (_inner.capabilities.move) {
+      final inner? => _EncryptedMover(this, inner),
+      null => null,
+    },
+  );
 
   /// Reserved marker for one-shot plaintext temps written by [materialize].
   /// Keys containing this marker are hidden from [list] and swept on the
@@ -517,6 +521,42 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     );
   }
 
+  // ── Move ──
+
+  /// Moves the object the way [copy] decides to copy it, by the encryption
+  /// keys the two keys resolve to: an object that is not encrypted, two
+  /// locked keys and the same key on both sides are the inner backend's move
+  /// ([inner]), since the ciphertext does not depend on the storage key;
+  /// exactly one key throws `EncryptionKeyMissingError`, and two different
+  /// keys re-encrypt the object into the destination, then delete the source.
+  Future<void> _move(
+    String sourceKey,
+    String destKey,
+    ObjectMover inner,
+  ) async {
+    checkNotDisposed();
+    final info = await _inner.head(sourceKey);
+    if (info == null) throw FileNotFoundError(sourceKey);
+    if (info.metadata[metaEncrypted] != 'true') {
+      return inner.move(sourceKey, destKey);
+    }
+    final sourceEncKey = await _keyResolver?.resolveKey(sourceKey);
+    final destEncKey = await _keyResolver?.resolveKey(destKey);
+    if (sourceEncKey == null && destEncKey == null) {
+      return inner.move(sourceKey, destKey);
+    }
+    if (sourceEncKey == null || destEncKey == null) {
+      throw EncryptionKeyMissingError(
+        sourceEncKey == null ? sourceKey : destKey,
+      );
+    }
+    if (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey) {
+      return inner.move(sourceKey, destKey);
+    }
+    await copy(sourceKey, destKey);
+    await _inner.delete(sourceKey);
+  }
+
   // ── Metadata update ──
 
   @override
@@ -841,4 +881,16 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     markDisposed();
     _cacheFills.clear();
   }
+}
+
+/// The mover [EncryptedBackend] offers over an inner backend that has one.
+final class _EncryptedMover implements ObjectMover {
+  _EncryptedMover(this._backend, this._inner);
+
+  final EncryptedBackend _backend;
+  final ObjectMover _inner;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      _backend._move(sourceKey, destKey, _inner);
 }
