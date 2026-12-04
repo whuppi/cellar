@@ -6,7 +6,12 @@ import 'dart:io' show Directory, File, FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart'
-    show FileNotFoundError, KeyConflictError, StorageScope, WriteOptions;
+    show
+        DatabaseFilePath,
+        FileNotFoundError,
+        KeyConflictError,
+        StorageScope,
+        WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:test/test.dart';
@@ -143,6 +148,38 @@ void main() {
         backend.move('nope', 'dst'),
         throwsA(isA<FileNotFoundError>()),
       ).then((_) => expect(files(), isEmpty));
+    });
+  });
+
+  group('a database file', () {
+    test('moves through a prefixed scope as the bytes at the new path, and '
+        'leaves nothing at the old one', () async {
+      final disk = VolatileFileSystem();
+      final scope = StorageScope(
+        FileSystemBackend('/store', os: disk),
+        keyPrefix: 'u',
+      );
+      final source = await scope.databaseFile('db/profile.db');
+      source as DatabaseFilePath;
+      await disk.writeFile(source.path, bytes('engine pages'));
+
+      await scope.move('db/profile.db', 'db/moved.db');
+
+      expect(await scope.exists('db/profile.db'), isFalse);
+      expect(await disk.fileExists(source.path), isFalse);
+      expect(await scope.read('db/moved.db'), bytes('engine pages'));
+      final dest = await scope.databaseFile('db/moved.db');
+      expect(
+        await disk.readFile((dest as DatabaseFilePath).path),
+        bytes('engine pages'),
+      );
+      expect(
+        [
+          await for (final e in disk.listFolder('/store', recursive: true))
+            if (e.isFile) e.path,
+        ],
+        ['/store/u/db/moved.db'],
+      );
     });
   });
 

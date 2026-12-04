@@ -275,6 +275,29 @@ void runDatabaseFileBattery() {
       expect(await _snapshotDatabase(source.databaseName), equals(before));
     });
 
+    test('a move to another key through a prefixed scope keeps the whole '
+        'database at the destination and leaves none at the source', () async {
+      final scope = StorageScope(backend, keyPrefix: 'u');
+      final source =
+          await scope.databaseFile('db/profile.db') as DatabaseFileIndexedDb;
+      await _writeFakeDatabaseFile(source.databaseName);
+      final before = await _snapshotDatabase(source.databaseName);
+
+      await scope.move('db/profile.db', 'db/moved.db');
+
+      expect(await scope.isDatabaseFile('db/profile.db'), isFalse);
+      expect(await scope.exists('db/profile.db'), isFalse);
+      expect(await _databaseNames(), isNot(contains(source.databaseName)));
+      expect(await scope.isDatabaseFile('db/moved.db'), isTrue);
+      final dest =
+          await scope.databaseFile('db/moved.db') as DatabaseFileIndexedDb;
+      expect(dest.key, 'db/moved.db');
+      expect(await _snapshotDatabase(dest.databaseName), equals(before));
+      expect((await scope.listKeys('')).where((k) => k.startsWith('db/')), [
+        'db/moved.db',
+      ]);
+    });
+
     test('a copy onto its own key deletes no database', () async {
       final source = await backend.databaseFile('db/profile.db');
       await _writeFakeDatabaseFile(
