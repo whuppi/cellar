@@ -49,6 +49,7 @@ class LifecycleRunner {
     this.pageSize = 256,
     this.maxCandidates = 1024,
     this.maxTouched = 1024,
+    this.timerStep = const Duration(days: 1),
   }) : assert(pageSize > 0),
        assert(maxCandidates > 0),
        assert(maxTouched > 0),
@@ -81,8 +82,14 @@ class LifecycleRunner {
   /// known total as the reports made it.
   final int maxTouched;
 
+  /// The longest delay the runner arms a timer for. A run interval longer
+  /// than this is waited out in steps of it: a browser fires a timer of more
+  /// than 2^31 - 1 milliseconds at once.
+  final Duration timerStep;
+
   Timer? _timer;
   Duration? _interval;
+  Duration _left = Duration.zero;
   bool _closing = false;
 
   /// Register a bucket for lifecycle evaluation. Called by `Cellar`
@@ -197,7 +204,24 @@ class LifecycleRunner {
     if (shortest == null) return;
 
     _interval = shortest;
-    _timer = Timer.periodic(shortest, (_) => _tick());
+    _left = shortest;
+    _arm();
+  }
+
+  /// Arms a one-shot timer for the smaller of [timerStep] and what is left of
+  /// the interval; when the whole interval has passed it ticks and starts the
+  /// interval again.
+  void _arm() {
+    final delay = _left < timerStep ? _left : timerStep;
+    _timer = Timer(delay, () {
+      if (_closing) return;
+      _left -= delay;
+      if (_left <= Duration.zero) {
+        _left = _interval!;
+        unawaited(_tick());
+      }
+      _arm();
+    });
   }
 
   Future<void> _tick() async {

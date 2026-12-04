@@ -107,9 +107,7 @@ Future<void> _run(
   runner.register(
     'm',
     scope,
-    // Below 2^31 ms, the longest delay a browser's timer keeps: a longer one
-    // fires at once and a pass would run beside every step.
-    const Lifecycle(maxBytes: 700, runInterval: Duration(days: 20)),
+    const Lifecycle(maxBytes: 700, runInterval: Duration(days: 30)),
   );
   final log = <String>[];
 

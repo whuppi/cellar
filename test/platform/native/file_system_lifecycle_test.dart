@@ -50,7 +50,7 @@ void main() {
     return cellar;
   }
 
-  const interval = Duration(days: 20);
+  const interval = Duration(days: 30);
 
   test(
     'size eviction removes the oldest files until the bucket fits',

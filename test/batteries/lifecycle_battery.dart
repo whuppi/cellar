@@ -843,7 +843,7 @@ final class _KnownRig {
       'b',
       scope,
       lifecycle ??
-          const Lifecycle(maxBytes: 1 << 30, runInterval: Duration(days: 20)),
+          const Lifecycle(maxBytes: 1 << 30, runInterval: Duration(days: 30)),
     );
     addTearDown(runner.close);
   }
@@ -916,7 +916,7 @@ void _knownTotal() {
       runner.register(
         'b',
         StorageScope(CapabilityWrapper(memory)),
-        const Lifecycle(maxBytes: 1 << 30, runInterval: Duration(days: 20)),
+        const Lifecycle(maxBytes: 1 << 30, runInterval: Duration(days: 30)),
       );
       await memory.write('a', _bytes(10));
       await memory.write('b', _bytes(10));
@@ -931,7 +931,7 @@ void _knownTotal() {
       final rig = _KnownRig(
         lifecycle: const Lifecycle(
           maxAge: Duration(days: 1),
-          runInterval: Duration(days: 20),
+          runInterval: Duration(days: 30),
         ),
       );
       await rig.fill(6, 10);
@@ -951,7 +951,7 @@ void _knownTotal() {
           maxTouched: 2,
           lifecycle: const Lifecycle(
             maxAge: Duration(days: 1),
-            runInterval: Duration(days: 20),
+            runInterval: Duration(days: 30),
           ),
         );
         await rig.fill(12, 10);
@@ -968,7 +968,7 @@ void _knownTotal() {
       final rig = _KnownRig(
         lifecycle: const Lifecycle(
           maxBytes: 55,
-          runInterval: Duration(days: 20),
+          runInterval: Duration(days: 30),
         ),
       );
       await rig.fill(10, 10);
@@ -1149,6 +1149,57 @@ void _timer() {
       await evicted.future.timeout(const Duration(seconds: 2));
       expect(errors, [('cache', null)]);
       expect(await memory.list(''), hasLength(1));
+    });
+
+    test('a 30-day interval runs no pass within 300 ms', () async {
+      final memory = InMemoryBackend();
+      await memory.write('a', _bytes(10));
+      await memory.write('b', _bytes(10));
+      var evictions = 0;
+      final runner = LifecycleRunner(
+        onEvicted: (bucket, entry, reason) => evictions++,
+      );
+      addTearDown(runner.close);
+
+      runner.register(
+        'cache',
+        StorageScope(memory),
+        const Lifecycle(maxBytes: 10, runInterval: Duration(days: 30)),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      expect(evictions, 0);
+      expect(await memory.list(''), hasLength(2));
+      expect(runner.currentInterval, const Duration(days: 30));
+    });
+
+    test('a pass runs when the whole interval has passed, in steps', () async {
+      final memory = InMemoryBackend();
+      await memory.write('a', _bytes(10));
+      await memory.write('b', _bytes(10));
+      final evicted = Completer<void>();
+      final runner = LifecycleRunner(
+        timerStep: const Duration(milliseconds: 20),
+        onEvicted: (bucket, entry, reason) {
+          if (!evicted.isCompleted) evicted.complete();
+        },
+      );
+      addTearDown(runner.close);
+      final clock = Stopwatch()..start();
+
+      runner.register(
+        'cache',
+        StorageScope(memory),
+        const Lifecycle(maxBytes: 10, runInterval: Duration(milliseconds: 70)),
+      );
+      await evicted.future.timeout(const Duration(seconds: 2));
+
+      expect(
+        clock.elapsedMilliseconds,
+        greaterThanOrEqualTo(60),
+        reason: 'not before three steps',
+      );
+      expect(runner.currentInterval, const Duration(milliseconds: 70));
     });
   });
 }
