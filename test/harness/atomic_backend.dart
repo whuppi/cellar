@@ -3,11 +3,14 @@ import 'dart:typed_data';
 import 'package:cellar/cellar_lowlevel.dart';
 
 import 'faulty_backend.dart';
+import 'in_memory_backend.dart';
 
 /// A [FaultyBackend] that offers the chunked layer's [ChunkStoreBacking], and
 /// records which calls the layer made to it.
 class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
-  AtomicBackend(super.inner);
+  AtomicBackend(InMemoryBackend super.inner);
+
+  InMemoryBackend get _memory => inner as InMemoryBackend;
 
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
@@ -29,7 +32,10 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
   final List<String> lists = [];
 
   /// The record keys of every [applyAtomically] call that applied.
-  final List<({List<String> puts, List<String> deletes})> applied = [];
+  final List<
+    ({List<String> puts, List<String> deletes, Map<String, DateTime> writtenAt})
+  >
+  applied = [];
 
   /// The prefixes [listKeys] was called with.
   final List<String> listedKeys = [];
@@ -91,7 +97,17 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
     List<String> absent = const [],
     String? noManifestUnder,
     String? unlessExists,
+    Map<String, DateTime> writtenAt = const {},
   }) async {
+    for (final key in writtenAt.keys) {
+      if (!puts.containsKey(key)) {
+        throw ArgumentError.value(
+          key,
+          'writtenAt',
+          'a time can only be given to a record among the puts',
+        );
+      }
+    }
     if (_failNextApply) {
       _failNextApply = false;
       throw WriteError(puts.keys.firstOrNull ?? '', cause: 'injected');
@@ -124,11 +140,17 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
     }
     for (final entry in puts.entries) {
       await inner.write(entry.key, entry.value.bytes, entry.value.options);
+      final time = writtenAt[entry.key];
+      if (time != null) _memory.setLastModified(entry.key, time);
     }
     for (final key in deletes) {
       await inner.delete(key);
     }
-    applied.add((puts: puts.keys.toList(), deletes: List.of(deletes)));
+    applied.add((
+      puts: puts.keys.toList(),
+      deletes: List.of(deletes),
+      writtenAt: Map.of(writtenAt),
+    ));
   }
 
   @override

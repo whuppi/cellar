@@ -137,7 +137,7 @@ typedef _StoreCall = ({String store, String? key});
 /// Records every call of `IDBObjectStore.prototype.[method]` into the
 /// returned list, with the store it was made on and its first argument when
 /// that is a string.
-List<_StoreCall> _recordStoreCalls(String method) {
+List<_StoreCall> _recordStoreCalls(String method, {int keyIndex = 0}) {
   final calls = <_StoreCall>[];
   final proto = _prototype('IDBObjectStore');
   _patch(
@@ -150,7 +150,7 @@ List<_StoreCall> _recordStoreCalls(String method) {
     ) {
       calls.add((
         store: (self as web.IDBObjectStore).name,
-        key: _stringArgument(args, 0),
+        key: _stringArgument(args, keyIndex),
       ));
     }),
   );
@@ -1005,6 +1005,75 @@ void runIndexedDbCommitBattery() {
         await backend.write('k', threeChunks);
 
         expect(opened.where((t) => t.mode == 'readwrite'), hasLength(1));
+      });
+
+      group('a move', () {
+        test('puts each chunk under the destination, then commits the '
+            'manifest and the removal of the source in one read-write '
+            'transaction', () async {
+          await backend.write('a', threeChunks);
+          final opened = _recordTransactions();
+          // The key of a put is its second argument.
+          final puts = _recordStoreCalls('put', keyIndex: 1);
+          final deletes = _recordStoreCalls('delete');
+
+          await backend.capabilities.move!.move('a', 'b');
+
+          expect(
+            [for (final call in puts) call.key],
+            [
+              for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', 0, i),
+              'b__manifest',
+            ],
+          );
+          expect(
+            [for (final call in deletes) call.key],
+            [
+              'a__manifest',
+              for (var i = 0; i < 3; i++) backend.chunkKeyFor('a', 0, i),
+            ],
+          );
+          // One transaction for each chunk put, and the one commit.
+          expect(opened.where((t) => t.mode == 'readwrite'), hasLength(4));
+          expect(await backend.read('b'), threeChunks);
+          expect(
+            await storedKeys(),
+            unorderedEquals([
+              'b__manifest',
+              for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', 0, i),
+            ]),
+          );
+        });
+
+        test('a commit that aborts leaves the source whole and no object at '
+            'the destination, and the chunk records it copied are removed '
+            'by a delete of the destination', () async {
+          await backend.write('a', threeChunks);
+          _abortAtCommit(commitKeySuffix: 'b__manifest');
+
+          await expectLater(
+            backend.capabilities.move!.move('a', 'b'),
+            throwsA(isA<WriteError>()),
+          );
+          _restorePatches();
+
+          expect(await backend.read('a'), threeChunks);
+          expect(await backend.exists('b'), isFalse);
+          final sourceRecords = unorderedEquals([
+            'a__manifest',
+            for (var i = 0; i < 3; i++) backend.chunkKeyFor('a', 0, i),
+          ]);
+          // The lost connection took the cleanup with the commit: the copied
+          // chunks are garbage, with no manifest to name them.
+          expect(
+            (await storedKeys()).where((k) => k.startsWith('b')),
+            isNotEmpty,
+          );
+
+          await backend.delete('b');
+
+          expect(await storedKeys(), sourceRecords);
+        });
       });
 
       test('a write with no conflict makes only the requests of the checks and '

@@ -23,6 +23,7 @@ import '../batteries/encrypted_battery.dart';
 import '../batteries/key_namespace_battery.dart';
 import '../batteries/legacy_pair_battery.dart';
 import '../batteries/move_bucket_battery.dart';
+import '../batteries/move_time_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../harness/atomic_backend.dart';
@@ -90,6 +91,47 @@ void main() {
     'IndexedDbBackend',
     () => IndexedDbBackend(dbName: 'cellar_namespace_${dbCounter++}'),
     databaseFiles: true,
+  );
+  MoveTimeStack idbMoveTimeStack(
+    StorageBackend Function(IndexedDbBackend idb) wrap,
+  ) {
+    final idb = IndexedDbBackend(dbName: 'cellar_move_time_${dbCounter++}');
+    final store = idb.backing.capabilities.chunkStore!;
+    return (
+      stack: wrap(idb),
+      // The raw store, written to straight: the record that holds an
+      // object's manifest, stamped with an older time.
+      restamp: (String key, DateTime when) async {
+        final record = '$key${ChunkedBackend.manifestSuffix}';
+        final info = (await idb.backing.head(record))!;
+        await store.applyAtomically(
+          puts: {
+            record: (
+              bytes: Uint8List(0),
+              options: WriteOptions(
+                contentType: info.contentType,
+                metadata: info.metadata,
+              ),
+            ),
+          },
+          deletes: const [],
+          writtenAt: {record: when},
+        );
+      },
+      records: () => store.listKeys(''),
+    );
+  }
+
+  runMoveTimeBattery('IndexedDbBackend', () => idbMoveTimeStack((idb) => idb));
+  runMoveTimeBattery(
+    'EncryptedBackend over IndexedDbBackend',
+    () => idbMoveTimeStack(
+      (idb) => EncryptedBackend(
+        inner: idb,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('move-time-key'),
+      ),
+    ),
   );
   runMoveBucketBattery(
     'IndexedDbBackend',

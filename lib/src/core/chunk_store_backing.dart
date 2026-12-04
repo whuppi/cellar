@@ -52,12 +52,20 @@ abstract interface class ChunkStoreBacking {
   /// an object where there is none. The record is looked up only when a
   /// precondition is violated, inside the same step, so a step with no
   /// violation makes no request for it.
+  ///
+  /// [writtenAt] maps a key among [puts] to the time its record is stored as
+  /// written, in place of the time of the step. It is for a record that carries
+  /// an object's manifest from another key (a move), so the object keeps the
+  /// time it was written; a record with no entry is stamped with the time of
+  /// the step. A key that is not among [puts] is an [ArgumentError], thrown
+  /// before anything changes.
   Future<void> applyAtomically({
     required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
     required List<String> deletes,
     List<String> absent = const [],
     String? noManifestUnder,
     String? unlessExists,
+    Map<String, DateTime> writtenAt = const {},
   });
 
   /// Replaces [key]'s content type and metadata with what [change] returns

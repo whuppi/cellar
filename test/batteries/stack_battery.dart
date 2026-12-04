@@ -335,6 +335,23 @@ void _databaseFileClaims() {
       );
     });
 
+    test('is not offered over a backing with no chunk store, and a move '
+        'there takes the time of the copy', () async {
+      final memory = InMemoryBackend();
+      final scope = StorageScope(
+        ChunkedBackend(backing: memory, chunkSize: 64),
+      );
+      await scope.write('a', Uint8List.fromList(List.generate(200, (i) => i)));
+      memory.setLastModified(
+        'a${ChunkedBackend.manifestSuffix}',
+        DateTime.utc(2020),
+      );
+
+      await scope.move('a', 'b');
+
+      expect((await scope.head('b'))!.lastModified.year, greaterThan(2020));
+    });
+
     test('is none for a ForwardingBackend until a subclass passes it on', () {
       final memory = InMemoryBackend();
 

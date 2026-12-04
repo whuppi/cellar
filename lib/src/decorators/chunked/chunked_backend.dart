@@ -13,6 +13,7 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/core/errors.dart';
@@ -102,17 +103,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     required StorageBackend backing,
     this.chunkSize = defaultChunkSize,
   }) : _backing = backing,
-       _store = backing.capabilities.chunkStore,
-       _capabilities = BackendCapabilities(
-         // A database file is not chunked: the engine opens it where the
-         // backing put it, so this layer offers the backing's host itself.
-         databaseFiles: backing.capabilities.databaseFiles,
-         // A chunk layer is not a chunk store.
-         chunkStore: null,
-         // Every chunk record's name carries the object's key, so a move
-         // rewrites every record, whatever lies below.
-         move: null,
-       );
+       _store = backing.capabilities.chunkStore;
 
   /// Default chunk size — 64 KiB.
   ///
@@ -137,7 +128,20 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
 
   final StorageBackend _backing;
 
-  final BackendCapabilities _capabilities;
+  late final BackendCapabilities _capabilities = BackendCapabilities(
+    // A database file is not chunked: the engine opens it where the backing
+    // put it, so this layer offers the backing's host itself.
+    databaseFiles: _backing.capabilities.databaseFiles,
+    // A chunk layer is not a chunk store.
+    chunkStore: null,
+    // Every chunk record's name carries the object's key, so a move copies
+    // every record under the destination's names. The layer offers it only
+    // over a chunk store, whose one step puts the destination's manifest with
+    // the source's written time and deletes the source: over any other
+    // backing the time cannot be kept, so a move is the scope's copy and
+    // delete.
+    move: _store == null ? null : _ChunkedMover(this),
+  );
 
   @override
   BackendCapabilities get capabilities => _capabilities;
@@ -389,6 +393,8 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     fill,
     required String? contentType,
     required Map<String, String> metadata,
+    DateTime? writtenAt,
+    List<String> alsoDelete = const [],
   }) async {
     // Checked before the first chunk, so a refused write fails early; over a
     // chunk store the commit checks again, and that check is the one that
@@ -418,7 +424,10 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
               metadata: metadata,
             ),
           },
-          deletes: _chunkKeys(key, previous),
+          deletes: [...alsoDelete, ..._chunkKeys(key, previous)],
+          writtenAt: writtenAt == null
+              ? const {}
+              : {_manifestKey(key): writtenAt},
         );
       } else {
         await _writeManifest(
@@ -898,6 +907,49 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   }
 
   // ══════════════════════════════════════════════════════════════════════
+  // MOVE
+  // ══════════════════════════════════════════════════════════════════════
+
+  Future<void> _moveObject(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    await _naming([sourceKey, destKey], () => _move(sourceKey, destKey));
+  }
+
+  /// Copies the chunk records under the destination's names one at a time,
+  /// then commits in one step that puts the destination's manifest with the
+  /// source manifest's written time and deletes every record of the source
+  /// (and of a replaced destination's old generation): a crash leaves the
+  /// source, or the destination, never both. The records a move that died
+  /// before its step left under the destination's names are removed by the
+  /// next write or delete of that key, as any dead write's are.
+  Future<void> _move(String sourceKey, String destKey) async {
+    final manifest = await _readManifest(sourceKey);
+    if (manifest == null) throw FileNotFoundError(sourceKey);
+    final sourceRecords = {
+      _manifestKey(sourceKey),
+      ..._chunkKeys(sourceKey, manifest),
+      for (final record in chunkRecordsOf(
+        sourceKey,
+        await _listKeys('$sourceKey$generationPrefix'),
+      ))
+        record.recordKey,
+    }.toList();
+    await _writeChunkedStream(
+      destKey,
+      contentType: manifest.contentType,
+      metadata: manifest.metadata,
+      writtenAt: manifest.lastModified,
+      alsoDelete: sourceRecords,
+      fill: (generation, put) async {
+        for (var i = 0; i < manifest.chunkCount; i++) {
+          await put(i, await _readChunk(sourceKey, manifest.generation, i));
+        }
+        return (chunkCount: manifest.chunkCount, totalSize: manifest.totalSize);
+      },
+    );
+  }
+
+  // ══════════════════════════════════════════════════════════════════════
   // METADATA UPDATE
   // ══════════════════════════════════════════════════════════════════════
 
@@ -1054,11 +1106,13 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     String key, {
     required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
     required List<String> deletes,
+    Map<String, DateTime> writtenAt = const {},
   }) async {
     try {
       await store.applyAtomically(
         puts: puts,
         deletes: deletes,
+        writtenAt: writtenAt,
         absent: [
           for (final ancestor in keyAncestors(key)) _manifestKey(ancestor),
         ],
@@ -1187,6 +1241,17 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     // creator disposes it — this layer only arms its own guard.
     markDisposed();
   }
+}
+
+/// The mover a [ChunkedBackend] over a chunk store offers.
+final class _ChunkedMover implements ObjectMover {
+  _ChunkedMover(this._backend);
+
+  final ChunkedBackend _backend;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      _backend._moveObject(sourceKey, destKey);
 }
 
 /// In-memory representation of a manifest record.

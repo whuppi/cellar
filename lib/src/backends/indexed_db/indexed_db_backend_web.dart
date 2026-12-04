@@ -17,6 +17,7 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/core/errors.dart';
 
@@ -70,12 +71,15 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   /// raw store beneath it is not offered, since the chunk layer above it is
   /// this class.
   @override
-  late final BackendCapabilities capabilities = BackendCapabilities(
+  BackendCapabilities get capabilities => _capabilities;
+
+  // The chunk layer's mover: the raw store has a chunk store, so a move
+  // copies the chunk records and then commits in one step that keeps the
+  // time the object was written.
+  late final BackendCapabilities _capabilities = BackendCapabilities(
     databaseFiles: this,
     chunkStore: null,
-    // Every chunk record's name carries the object's key, so a move rewrites
-    // every record: it is a copy.
-    move: null,
+    move: _IndexedDbMover(this, super.capabilities.move!),
   );
 
   @override
@@ -379,6 +383,26 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
 // the chunking algorithm be tested off-web against an in-memory
 // backing — no JS runtime required for unit tests.
 // ══════════════════════════════════════════════════════════════════════════
+
+/// The mover [IndexedDbBackend] offers: the chunk layer's for an object, and a
+/// whole-database copy then deletion for a database file, which has no
+/// manifest and chunk records for the chunk layer to move.
+final class _IndexedDbMover implements ObjectMover {
+  _IndexedDbMover(this._backend, this._objects);
+
+  final IndexedDbBackend _backend;
+  final ObjectMover _objects;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) async {
+    if (await _backend.isDatabaseFile(sourceKey)) {
+      await _backend.copy(sourceKey, destKey);
+      await _backend.delete(sourceKey);
+      return;
+    }
+    return _objects.move(sourceKey, destKey);
+  }
+}
 
 class _RawIndexedDbBackend
     with DisposeGuard
@@ -820,7 +844,17 @@ class _RawIndexedDbBackend
     List<String> absent = const [],
     String? noManifestUnder,
     String? unlessExists,
-  }) {
+    Map<String, DateTime> writtenAt = const {},
+  }) async {
+    for (final key in writtenAt.keys) {
+      if (!puts.containsKey(key)) {
+        throw ArgumentError.value(
+          key,
+          'writtenAt',
+          'a time can only be given to a record among the puts',
+        );
+      }
+    }
     final errorKey = puts.keys.firstOrNull ?? deletes.firstOrNull ?? '';
     final checked = absent.isNotEmpty || noManifestUnder != null;
     return _write([_storeName, if (checked) _enginesStore], errorKey, (tx) {
@@ -831,6 +865,7 @@ class _RawIndexedDbBackend
             entry.value.bytes,
             entry.value.options.contentType,
             entry.value.options.metadata,
+            writtenAt: writtenAt[entry.key],
           );
           store.put(record, entry.key.toJS);
         }

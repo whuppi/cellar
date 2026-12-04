@@ -71,6 +71,7 @@ void runChunkedAtomicBattery() {
           for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', 0, i),
         ]);
         expect(backing.deleted, isEmpty);
+        expect(step.writtenAt, {'m$manifestOf': DateTime.utc(2020)});
         expect(await chunked.read('m'), older);
         expect(await recordKeys(), recordsOf('m', 0, 6));
         expect(
@@ -138,6 +139,40 @@ void runChunkedAtomicBattery() {
         await chunked.delete('m');
 
         expect(await recordKeys(), recordsOf('k', 0, 6));
+      });
+    });
+
+    group('a step with written times', () {
+      test('gives a record the time it is given, and the others the time of '
+          'the step', () async {
+        final before = DateTime.now().toUtc();
+        await backing.applyAtomically(
+          puts: {
+            'a': (bytes: seq(3, 0), options: const WriteOptions()),
+            'b': (bytes: seq(3, 1), options: const WriteOptions()),
+          },
+          deletes: const [],
+          writtenAt: {'a': DateTime.utc(2020)},
+        );
+
+        expect((await memory.head('a'))!.lastModified, DateTime.utc(2020));
+        expect(
+          (await memory.head('b'))!.lastModified.isBefore(before),
+          isFalse,
+        );
+      });
+
+      test('refuses a time for a key that is not among the puts, before '
+          'anything changes', () async {
+        await expectLater(
+          backing.applyAtomically(
+            puts: {'a': (bytes: seq(3, 0), options: const WriteOptions())},
+            deletes: const [],
+            writtenAt: {'other': DateTime.utc(2020)},
+          ),
+          throwsArgumentError,
+        );
+        expect(await recordKeys(), isEmpty);
       });
     });
 
