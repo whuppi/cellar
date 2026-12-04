@@ -1113,7 +1113,8 @@ the first visible step, is what a walk relies on.
 `materialize` report nothing.
 
 **The runner's total.** `LifecycleRunner.knownBytes(bucket)` is the stored
-bytes of a bucket when the runner knows them, else null. Outside a walk a
+bytes of a bucket when the runner knows them, else null (`estimatedBytes` is
+the looser number, in the lifecycle section of the facade). Outside a walk a
 `changed` report moves the total and an `unknown` report makes it unknown; a
 notice changes nothing. A scope whose backend reports nothing never has a known
 total. The timer that starts a pass never arms a delay longer than
@@ -1315,7 +1316,7 @@ The structural model — two organizational concepts:
   `deletePrefix('')`, which honors it).
 
 **Lifecycle.** Per-bucket `Lifecycle(maxBytes, maxAge, wipeOnOpen,
-runInterval, osManaged, canEvict, onEvicted)` with `Lifecycle.cache(...)` and
+runInterval, osManaged, canEvict, onEvicted, enforceOnWrite, evictTo)` with `Lifecycle.cache(...)` and
 `Lifecycle.scratch()` shortcuts. One background timer per cellar asks for a
 pass on every bucket with a `maxAge` or `maxBytes`; `runLifecycle()` asks for
 the same pass on demand, for every such bucket or for one; `shrinkTo(bytes)`
@@ -1330,16 +1331,87 @@ eviction is a bonus, never the load-bearing story.
 calls `list`. It adds each entry's `storedBytes` to a total, so `maxBytes`
 counts what the bucket takes in the store, an encrypted object's stored size
 included. An entry older than `maxAge` is evicted at once. Any other entry
-may become a candidate: the pass keeps the 1,024 oldest it has seen, ordered
+may become a candidate: the pass keeps the 8,192 oldest it has seen, ordered
 by `(lastModified, key)`, so objects written at one instant go by key. After
-the walk, while the total is over the limit, the pass evicts candidates
-oldest first. When candidates run out with the total still over, it walks
-again, and it ends when the total is at or under the limit or when a whole
-walk removed nothing. Memory is one page, the candidates and the keys whose
-eviction failed, whatever the bucket holds. Held by the "bounded memory and
-order" group of `test/batteries/lifecycle_battery.dart`, which runs the pass
-with a page of three and four candidates and counts the walks, and by its "the
-walk" group, which proves no call to `list`.
+the walk, when the total is over `maxBytes`, the pass evicts candidates oldest
+first until the total is at or under the target (`evictTo`, which is
+`maxBytes` unless set; see below). When candidates run out with the total
+still above the target, it walks again, and it ends when the total is at or
+under the target or when a whole walk removed nothing. Memory is one page, the
+candidates and the keys whose eviction failed, whatever the bucket holds. Held
+by the "bounded memory and order" group of
+`test/batteries/lifecycle_battery.dart`, which runs the pass with a page of
+three and four candidates and counts the walks, and by its "the walk" group,
+which proves no call to `list`.
+
+*The candidates a pass needs.* When the runner knows the bucket's estimated
+size before a walk (the estimate below), the walk also keeps no candidate that
+the older ones already cover: `need` is the estimate minus the target, at
+least one byte, and an entry is dropped from the newest end while the entries
+older than it sum to `need` or more. A pass that evicts three hundred objects
+of four hundred therefore holds about three hundred candidates and finishes in
+one walk, where a count bound alone would have walked again whenever it needed
+more than it held. The first pass after open, and the first after a change the
+backend could not measure, has no estimate and uses the count bound alone. A
+walk that left a candidate out for the need, and whose candidates then failed
+to delete, walks again: the failed keys are skipped from then on, so each such
+walk moves the pass forward. No queue of candidates is kept between passes: it
+would save a walk only when a pass leaves candidates unused, which is when the
+bucket is small and a walk is cheap, while a large bucket uses them all.
+
+*Two numbers per bucket.* `known` is the total when the runner can prove it
+equals a walk. `estimate` is the total as far as the runner can tell: every
+walk sets it, exact or not, every `changed` report moves it, and it is null
+only before the first walk, after an `unknown` report, and after a walk during
+which one arrived (what that walk counted may be gone). When `known` is not
+null the two are equal. A walk that could not settle one deleted key leaves
+the estimate off by at most that key's size. Enforcement reads the estimate: a
+limit is not a promise to the byte, and waiting for an exact total would make
+a busy bucket walk again and again. `LifecycleRunner.estimatedBytes` and
+`Cellar.storedBytes` (which answers the known total without a call of the
+store, and otherwise counts the bucket with one walk that evicts nothing) are
+the two ways to read it; every bucket is registered with the runner, with or
+without a `Lifecycle`.
+
+*Enforcing on write.* `Lifecycle.enforceOnWrite` (it needs `maxBytes`) asks
+for a pass on every `changed` report of the bucket whose `after` is larger than
+its `before`, when the estimate is null or over `maxBytes`. The decision is
+made inside the report callback with no await and no call of the store, so a
+write that leaves the bucket within its limit costs nothing; the pass starts a
+microtask later, outside the store's own commit, and is not awaited by the
+write. Any number of triggers during a pass make the bucket's one extra pass. A
+pass that fails goes to `onEvictionError` with a null key, once, and the next
+growing write asks again. The target of such a pass is `evictTo`, or nine
+tenths of `maxBytes` when unset: a bucket evicted exactly to its limit would
+walk for every write after that, while the gap lets one walk buy room for a
+tenth of the limit (with an `evictTo` equal to `maxBytes`, a walk for every
+write over the limit, which the lifecycle battery counts). `Cellar.open`
+throws `ArgumentError` for `enforceOnWrite` or `evictTo` without `maxBytes` and
+for an `evictTo` outside 0 to `maxBytes`, and `UnsupportedError` naming the
+bucket when its backend reports no stored bytes, before any pass or wipe runs.
+Held by the "enforceOnWrite" and "the candidates a pass needs" groups of the
+lifecycle battery, the "Cellar: enforceOnWrite over every stack" and
+"Cellar.storedBytes" groups, `platform/native/file_system_enforce_on_write_test.dart`,
+and the `enforceOnWrite` runs of `batteries/stored_total_model_battery.dart`.
+
+*What a write costs.* Measured on 2026-12-04 on one loaded Mac (load average
+4.6 before and after), over a real folder with objects of 1 KiB under keys
+three segments deep: a bucket sitting at its limit, then 2,000 more objects
+written one at a time, the time each `write` call took.
+
+| Bucket at its limit | Lifecycle | Median | 95th percentile | Worst | Walks |
+|---|---|---|---|---|---|
+| 2,000 objects | none | 0.66 ms | 0.97 ms | 2.19 ms | 0 |
+| 2,000 objects | `enforceOnWrite`, default `evictTo` | 0.75 ms | 2.07 ms | 8.50 ms | 29 |
+| 20,000 objects | none | 0.65 ms | 0.98 ms | 7.37 ms | 0 |
+| 20,000 objects | `enforceOnWrite`, default `evictTo` | 0.80 ms | 2.08 ms | 5.13 ms | 1 |
+
+The writes of the larger bucket cost one walk in all: the first write counted
+the bucket, the pass evicted a tenth of it, and the 2,000 writes that followed
+fit in the room. The smaller bucket has room for 200 writes at a time, so 2,000
+writes need about ten passes; the walks are more than that because a write that
+lands while a pass runs asks for the one extra pass, and that pass walks the
+bucket again before it finds nothing to do.
 
 *An eviction* looks at the object again first. An object that is gone is not
 announced and no longer counts. An object whose `lastModified` is not the
@@ -1370,8 +1442,13 @@ retried at the next tick, and is thrown to the caller of `runLifecycle` or
 two" groups of the lifecycle battery.
 
 *Not promised.* Two processes on one store each run their own passes, and
-cellar does not coordinate them. A limit is met at the end of a pass, not at
-every write: the bucket may exceed it until the next pass. A walk follows
+cellar does not coordinate them. Without `enforceOnWrite` a limit is met at
+the end of a pass, not at every write: the bucket may exceed it until the next
+pass. With it, a bucket can exceed its limit by what is written while a pass
+runs, by one deleted key's size when a walk could not settle it, by an object
+larger than the limit (it goes only when it is the oldest, and until then the
+bucket is over), and by objects `canEvict` keeps; a backend that reports no stored bytes cannot
+enforce on write. A walk follows
 what `listPage` promises: an object written or deleted while it runs may be
 seen or missed, and a pass that never stops finding new objects has no bound
 but the writer's. The wait of `close` is as long as the backend call a pass

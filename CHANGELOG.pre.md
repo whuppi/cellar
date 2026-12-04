@@ -148,6 +148,9 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - Added `Lifecycle.canEvict` — a function asked before an object is evicted, which keeps it by answering false; a kept object still counts toward `maxBytes`, so a bucket whose objects all stay ends a pass over the cap without an error
 - Added `Lifecycle.onEvicted` and `EvictionReason` (`maxAge`, `maxBytes`, `shrinkTo`) — called once for each object a pass deleted, with the key as you wrote it; a callback that throws reaches `onEvictionError` and does not stop the pass
 - Added `Cellar.shrinkTo` — evicts the oldest objects of a bucket until it holds at most the bytes you give, skips what `canEvict` keeps, and returns the stored bytes the bucket holds afterwards
+- Added `Lifecycle.enforceOnWrite` — a write that takes the bucket over `maxBytes` starts a pass at once, so the limit holds between timer passes; a write under the limit costs no listing, the write does not wait for the pass, and `Cellar.open` throws `UnsupportedError` for a backend that reports no stored bytes
+- Added `Lifecycle.evictTo` — the size a pass evicts down to, `maxBytes` by default and nine tenths of it with `enforceOnWrite`, so one walk buys room for many writes
+- Added `Cellar.storedBytes` — the stored bytes of a bucket, the quantity `maxBytes` limits, answered from the backend's reports without listing once the bucket has been counted
 - Changed a `maxBytes` limit to count the bytes the bucket stores, not the length a read returns — an encrypted object counts its stored size, so a bucket of encrypted objects now evicts sooner
 - Changed writes, deletes and metadata changes of one key at the same time to be safe within one process — the last write to commit wins whole, with its own bytes, content type and metadata; two processes or tabs on one store still need your own serialising
 - Changed a streamed write through an encrypted bucket, and a `move` on a chunked store, to hold their keys until they finish — a write of the same key asked for meanwhile commits after them
@@ -185,7 +188,7 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - Fixed a filesystem write failing for ever when a crash left a metadata file or write temp in the key's folder — one over a day old is now removed, a younger one stops the write with an error naming the file, and `sweepTombstones` removes orphaned metadata files; a file that is not cellar's own is kept
 - Fixed a web write error saying the connection was closed after an earlier write failed, long after that failure — the earlier failure is forgotten once a write commits, and the message now says only that an earlier write failed and that this failure might follow from it
 - Fixed a `runInterval` longer than about 24 days on web running passes back to back, since a browser fires a timer of more than 2^31 − 1 milliseconds at once — the runner now waits a long interval out in steps of one day
-- Fixed a lifecycle pass holding every object of the bucket, with its metadata, in memory — a pass now walks the bucket a page at a time and keeps only the 1,024 oldest objects it may evict
+- Fixed a lifecycle pass holding every object of the bucket, with its metadata, in memory — a pass now walks the bucket a page at a time and keeps only the oldest objects it may evict, at most 8,192 and no more than it needs
 - Fixed a lifecycle pass deleting an object that was rewritten after the pass listed it — each victim is looked at again first, and one that changed is kept
 - Fixed two lifecycle passes running on one bucket at once, and `close` returning while a pass still ran — a bucket runs one pass at a time, and `close` stops a running pass before it disposes any backend
 

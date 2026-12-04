@@ -258,6 +258,9 @@ class Cellar {
   }
 
   Future<void> _openOnce() async {
+    for (final entry in _buckets.entries) {
+      _checkLifecycle(entry.key, entry.value.lifecycle);
+    }
     final rawBackends = <String, StorageBackend>{};
     final scopes = <String, StorageScope>{};
     final runner = LifecycleRunner(
@@ -289,11 +292,28 @@ class Cellar {
           encryptByDefault: enc.encryptByDefault,
         );
       }
-      scopes[bucketName] = StorageScope(backend, keyPrefix: keyPrefix);
+      final scope = scopes[bucketName] = StorageScope(
+        backend,
+        keyPrefix: keyPrefix,
+      );
 
-      if (cfg.lifecycle != null) {
-        runner.register(bucketName, scopes[bucketName]!, cfg.lifecycle!);
+      if (cfg.lifecycle?.enforceOnWrite ?? false) {
+        if (scope.storedBytes == null) {
+          await runner.close();
+          if (_origin != _Origin.withBackends) {
+            for (final built in rawBackends.values) {
+              await built.dispose();
+            }
+          }
+          throw UnsupportedError(
+            'Bucket "$bucketName" has Lifecycle.enforceOnWrite, but its '
+            'backend does not report its stored bytes '
+            '(BackendCapabilities.storedBytes), so there is nothing to '
+            'enforce the limit on as writes happen.',
+          );
+        }
       }
+      runner.register(bucketName, scope, cfg.lifecycle);
     }
 
     // Scratch buckets wipe before we hand out the cellar.
@@ -834,6 +854,56 @@ class Cellar {
       throw ArgumentError.value(name, 'bucket', 'has no Lifecycle');
     }
     return _lifecycleRunner!.shrinkTo(name, bytes);
+  }
+
+  /// The stored bytes [bucket] (the default bucket when null) holds: the
+  /// quantity `Lifecycle.maxBytes` limits, counted as the bucket stores
+  /// objects (an encrypted object counts its stored size).
+  ///
+  /// The cellar keeps the number from the backend's reports once a walk has
+  /// counted it, and answers it with no call of the store. Until then, and
+  /// after a change the backend could not measure (a bulk delete), it counts
+  /// the bucket with one walk that evicts nothing, after any pass that runs
+  /// now. A bucket whose backend reports nothing is counted again on every
+  /// call. The bucket can have no [Lifecycle].
+  ///
+  /// Throws [ArgumentError] when [bucket] is unknown.
+  Future<int> storedBytes({String? bucket}) async {
+    _assertOpen();
+    final name = bucket ?? _defaultBucket;
+    _lifecycleOf(name);
+    return _lifecycleRunner!.countBytes(name);
+  }
+
+  /// Throws [ArgumentError] when [lifecycle] asks for a size rule it has no
+  /// limit for: the checks a `const` [Lifecycle] makes as asserts, kept in
+  /// release builds.
+  static void _checkLifecycle(String bucket, Lifecycle? lifecycle) {
+    if (lifecycle == null) return;
+    final maxBytes = lifecycle.maxBytes;
+    final evictTo = lifecycle.evictTo;
+    if (lifecycle.enforceOnWrite && maxBytes == null) {
+      throw ArgumentError.value(
+        bucket,
+        'bucket',
+        'has enforceOnWrite without a maxBytes',
+      );
+    }
+    if (evictTo == null) return;
+    if (maxBytes == null) {
+      throw ArgumentError.value(
+        bucket,
+        'bucket',
+        'has evictTo without a maxBytes',
+      );
+    }
+    if (evictTo < 0 || evictTo > maxBytes) {
+      throw ArgumentError.value(
+        evictTo,
+        'evictTo',
+        'of bucket "$bucket" must lie between 0 and maxBytes ($maxBytes)',
+      );
+    }
   }
 
   /// The lifecycle of [bucket]; null when it has none. Throws

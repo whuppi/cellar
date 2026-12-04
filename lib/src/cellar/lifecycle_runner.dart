@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:cellar/src/cellar/lifecycle.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
+import 'package:meta/meta.dart';
 
 /// Callback for eviction failures. [key] is the victim that could not be
 /// deleted, or null when the bucket pass itself failed (e.g. the
@@ -23,11 +25,31 @@ typedef EvictionErrorCallback =
 ///
 /// A pass walks one bucket in pages of [pageSize] and never holds more than
 /// one page, the [maxCandidates] oldest objects it may evict, and the keys
-/// whose eviction failed in this pass. Before it deletes an object it looks
-/// at it again: an object that was rewritten since the walk saw it is kept.
-/// A walk that leaves the bucket over its byte limit is followed by another
-/// walk, and the pass ends when the bucket is within the limit or a whole
-/// walk removed nothing.
+/// whose eviction failed in this pass. When the runner knows the bucket's
+/// size before a walk, the candidates are also only as many as the pass
+/// needs to reach its target. Before it deletes an object it looks at it
+/// again: an object that was rewritten since the walk saw it is kept.
+/// A pass that finds the bucket over its byte limit evicts down to the
+/// target (`Lifecycle.evictTo`), and a walk that leaves the bucket above the
+/// target is followed by another walk. The pass ends when the bucket is at or
+/// under the target, or a whole walk removed nothing.
+///
+/// ## Two numbers per bucket
+///
+/// [knownBytes] is the bucket's size when the runner can prove it equals a
+/// walk. [estimatedBytes] is the size as far as the runner can tell: every
+/// walk sets it, the backend's reports move it, and only a report that gives
+/// no amount (or a walk that saw one arrive) makes it unknown.
+/// `Lifecycle.enforceOnWrite` reads the estimate: a limit is not a promise to
+/// the byte.
+///
+/// ## Enforcing on write
+///
+/// For a bucket with `enforceOnWrite`, a report of a growing write asks for
+/// a pass when the estimate is unknown or over the limit. The decision is
+/// made inside the report callback with no await and no call of the store;
+/// the pass itself starts a microtask later, so a store is never called from
+/// inside its own commit.
 ///
 /// Eviction is best-effort and resilient: a victim that fails to delete
 /// is reported via [onEvictionError] and SKIPPED for the rest of the pass —
@@ -47,7 +69,7 @@ class LifecycleRunner {
     this.onEvictionError,
     this.onEvicted,
     this.pageSize = 256,
-    this.maxCandidates = 1024,
+    this.maxCandidates = 8192,
     this.maxTouched = 1024,
     this.timerStep = const Duration(days: 1),
   }) : assert(pageSize > 0),
@@ -74,7 +96,8 @@ class LifecycleRunner {
   /// Objects asked for in one listing request.
   final int pageSize;
 
-  /// The most objects a walk keeps as eviction candidates.
+  /// The most objects a walk keeps as eviction candidates. A walk that knew
+  /// the bucket's size before it began keeps no more than the pass needs.
   final int maxCandidates;
 
   /// The most keys a walk follows that other writers changed while it ran.
@@ -92,9 +115,9 @@ class LifecycleRunner {
   Duration _left = Duration.zero;
   bool _closing = false;
 
-  /// Register a bucket for lifecycle evaluation. Called by `Cellar`
-  /// on each bucket that has a non-null [Lifecycle].
-  void register(String name, StorageScope scope, Lifecycle lifecycle) {
+  /// Register a bucket. Called by `Cellar` on every bucket; one with no
+  /// [lifecycle] has no rules and no timer, and the runner only counts it.
+  void register(String name, StorageScope scope, Lifecycle? lifecycle) {
     _buckets[name]?.stopListening?.call();
     final bucket = _Bucket(name, scope, lifecycle);
     bucket.stopListening = scope.storedBytes?.listen(
@@ -111,21 +134,88 @@ class LifecycleRunner {
   /// bucket whose backend reports nothing is never known.
   int? knownBytes(String name) => _buckets[name]?.known;
 
+  /// The stored bytes of the registered bucket [name] as far as the runner
+  /// can tell, else null. Equal to [knownBytes] when that is not null. A
+  /// walk that could not settle one deleted key leaves it off by at most that
+  /// key's size. It is null before the first walk, after a report that gives
+  /// no amount, and when the walk that last counted the bucket saw one
+  /// arrive. A bucket whose backend reports nothing has none.
+  int? estimatedBytes(String name) => _buckets[name]?.estimate;
+
+  /// The most entries any walk of this runner held as eviction candidates at
+  /// once.
+  @visibleForTesting
+  int get largestCandidateSet => _largestCandidateSet;
+  int _largestCandidateSet = 0;
+
+  /// Completes when no pass is running or asked for on any bucket.
+  @visibleForTesting
+  Future<void> get idle async {
+    while (true) {
+      final running = <Future<void>>[
+        for (final bucket in _buckets.values) ?bucket.active,
+      ];
+      if (running.isEmpty) return;
+      await Future.wait(running);
+    }
+  }
+
   void _onReport(_Bucket bucket, StoredBytesReport report) {
     switch (report) {
       case StoredBytesChanged():
         bucket.open.remove(report.key);
+        final change = report.after - report.before;
         final known = bucket.known;
-        if (known != null) bucket.known = known + report.after - report.before;
+        if (known != null) bucket.known = known + change;
+        final estimate = bucket.estimate;
+        if (estimate != null) bucket.estimate = estimate + change;
         bucket.walk?.changed(report);
+        if (change > 0) _enforce(bucket);
       case StoredBytesChanging():
         bucket.open[report.key] = report.before;
         bucket.walk?.changing(report);
       case StoredBytesUnknown():
         bucket.open.removeWhere((key, _) => key.startsWith(report.prefix));
         bucket.known = null;
+        bucket.estimate = null;
         bucket.walk?.spoiled = true;
+        bucket.walk?.unknownSeen = true;
     }
+  }
+
+  /// After a write that grew [bucket]: asks for a pass when the bucket keeps
+  /// its size within a limit as writes happen and may now be over it. No
+  /// await, no call of the store: a write that leaves the bucket within its
+  /// limit costs nothing.
+  void _enforce(_Bucket bucket) {
+    final lifecycle = bucket.lifecycle;
+    if (lifecycle == null || !lifecycle.enforceOnWrite || _closing) return;
+    final estimate = bucket.estimate;
+    if (estimate == null || estimate > lifecycle.maxBytes!) _ask(bucket);
+  }
+
+  /// Asks for a pass that no caller waits for. A pass asked for while one
+  /// runs becomes the bucket's one extra pass, whoever else asked for it. A
+  /// failure goes to [onEvictionError] with no key, once per pass.
+  void _ask(_Bucket bucket) {
+    void failed(Object error) {
+      onEvictionError?.call(bucket.name, null, error);
+    }
+
+    if (bucket.active != null) {
+      if (bucket.extra != null) return;
+      final extra = bucket.extra = Completer<void>();
+      unawaited(extra.future.then<void>((_) {}, onError: failed));
+      return;
+    }
+    // The pass starts a microtask later: the report that asked for it comes
+    // from inside the store's own commit, which a listing must not enter.
+    unawaited(
+      _exclusive(bucket, () async {
+        await Future<void>.value();
+        return _pass(bucket, _rulesOf(bucket));
+      }).then<void>((_) {}, onError: failed),
+    );
   }
 
   /// Stop the timer, wait for every running pass to stop, and clear state.
@@ -186,11 +276,27 @@ class LifecycleRunner {
     );
   }
 
+  /// The stored bytes of the registered bucket [name]: [knownBytes] when the
+  /// runner has it, with no call of the store, else what a walk that evicts
+  /// nothing counts. The walk is a pass of its own, after any pass running
+  /// now, and settles the bucket's known and estimated bytes like any walk.
+  /// Answers 0 once the runner is closing.
+  Future<int> countBytes(String name) async {
+    final bucket = _buckets[name];
+    if (bucket == null || _closing) return 0;
+    return _exclusive(
+      bucket,
+      () async =>
+          bucket.known ??
+          await _pass(bucket, _Rules(null, null, EvictionReason.maxBytes)),
+    );
+  }
+
   /// Run wipeOnOpen across all buckets whose lifecycle requests it.
   /// Called by `Cellar.open` before any user calls happen.
   Future<void> runWipeOnOpen() async {
     for (final p in _buckets.values) {
-      if (p.lifecycle.wipeOnOpen) {
+      if (p.lifecycle?.wipeOnOpen ?? false) {
         await p.scope.deletePrefix('');
       }
     }
@@ -202,8 +308,9 @@ class LifecycleRunner {
 
     Duration? shortest;
     for (final p in _buckets.values) {
-      if (!p.lifecycle.hasRules) continue;
-      final candidate = p.lifecycle.runInterval;
+      final lifecycle = p.lifecycle;
+      if (lifecycle == null || !lifecycle.hasRules) continue;
+      final candidate = lifecycle.runInterval;
       if (shortest == null || candidate < shortest) shortest = candidate;
     }
     if (shortest == null) return;
@@ -244,11 +351,21 @@ class LifecycleRunner {
     }
   }
 
-  _Rules _rulesOf(_Bucket bucket) => _Rules(
-    bucket.lifecycle.maxBytes,
-    bucket.lifecycle.maxAge,
-    EvictionReason.maxBytes,
-  );
+  _Rules _rulesOf(_Bucket bucket) {
+    final lifecycle = bucket.lifecycle;
+    final maxBytes = lifecycle?.maxBytes;
+    int? target;
+    if (maxBytes != null) {
+      final gap = lifecycle!.enforceOnWrite ? maxBytes ~/ 10 : 0;
+      target = lifecycle.evictTo ?? maxBytes - gap;
+    }
+    return _Rules(
+      maxBytes,
+      lifecycle?.maxAge,
+      EvictionReason.maxBytes,
+      target: target,
+    );
+  }
 
   /// Runs [job] as the only pass of [bucket], after any pass running now.
   /// When the job ends, the one extra pass that was asked for meanwhile
@@ -289,9 +406,10 @@ class LifecycleRunner {
   ///
   /// Every loop is bounded: a walk ends when the backend's cursor does, and
   /// the pages of one walk are at most the bucket's objects; a walk repeats
-  /// only after it removed at least one object, so the walks are at most the
-  /// objects the bucket held at the start plus one, when nothing else writes;
-  /// the candidates evicted after a walk are at most [maxCandidates].
+  /// only after it removed at least one object, or failed to delete one that
+  /// the next walk then skips, so the walks are at most the objects the
+  /// bucket held at the start plus one, when nothing else writes; the
+  /// candidates evicted after a walk are at most [maxCandidates].
   ///
   /// Each walk settles the bucket's known total, when the backend reports
   /// (see [_Walk]): the reports that arrive while pages are read are folded
@@ -301,14 +419,30 @@ class LifecycleRunner {
     final maxAge = rules.maxAge;
     final cutoff = maxAge == null ? null : _now().toUtc().subtract(maxAge);
     final limit = rules.byteLimit;
+    final target = rules.target;
     final reports = bucket.stopListening != null;
     var estimate = 0;
+    var walked = false;
+    var evicting = false;
 
-    int current() => bucket.known ?? estimate;
+    // The reports keep the bucket's own numbers current beside the pass; the
+    // local count follows only what this pass removes.
+    int current() =>
+        bucket.known ?? (reports ? bucket.estimate : null) ?? estimate;
 
     while (true) {
       if (_closing) return current();
-      final candidates = limit == null ? null : _Candidates(maxCandidates);
+      // What the pass must still free to reach its target, when the size is
+      // known before the walk: never less than one byte, so a stale estimate
+      // still leaves the oldest object to evict and the next walk corrects it.
+      final basis = reports ? bucket.estimate : (walked ? estimate : null);
+      final need = basis == null || target == null
+          ? null
+          : max(1, basis - target);
+      final candidates = limit == null
+          ? null
+          : _Candidates(maxCandidates, need: need);
+      final failedBefore = failed.length;
       var removed = false;
       // A commit whose notice came before the walk may show its change to a
       // page of the walk before it reports: its key is followed from the start.
@@ -351,13 +485,26 @@ class LifecycleRunner {
         } while (cursor != null);
         // No await from the last page to here: no report can arrive between.
         estimate = walk.total;
-        if (reports && walk.isExact) bucket.known = estimate;
+        walked = true;
+        if (reports) {
+          if (walk.isExact) bucket.known = estimate;
+          // A walk that saw a report without an amount may have counted what
+          // is gone; any other inexact walk is off by one deleted key at most.
+          bucket.estimate =
+              bucket.known ?? (walk.unknownSeen ? null : estimate);
+        }
+        _largestCandidateSet = max(
+          _largestCandidateSet,
+          candidates?.largestHeld ?? 0,
+        );
       } finally {
         bucket.walk = null;
       }
 
-      if (limit == null) return current();
-      while (current() > limit && candidates!.isNotEmpty) {
+      if (limit == null || target == null) return current();
+      if (current() > limit) evicting = true;
+      if (!evicting) return current();
+      while (current() > target && candidates!.isNotEmpty) {
         if (_closing) return current();
         final victim = candidates.takeOldest();
         if (await _evict(bucket, victim, rules.byteReason, failed)) {
@@ -365,12 +512,17 @@ class LifecycleRunner {
           removed = true;
         }
       }
-      if (current() <= limit || !removed) return current();
+      if (current() <= target) return current();
+      // Candidates that were left out because older ones seemed enough may
+      // be needed when those could not be deleted: a failure is skipped from
+      // now on, so each such walk moves the pass on.
+      final blocked = candidates!.leftOutByNeed && failed.length > failedBefore;
+      if (!removed && !blocked) return current();
     }
   }
 
   Future<bool> _mayEvict(_Bucket bucket, ObjectEntry entry) async {
-    final canEvict = bucket.lifecycle.canEvict;
+    final canEvict = bucket.lifecycle?.canEvict;
     if (canEvict == null) return true;
     return await canEvict(entry);
   }
@@ -403,7 +555,7 @@ class LifecycleRunner {
     }
     onEvicted?.call(bucket.name, entry, reason);
     try {
-      bucket.lifecycle.onEvicted?.call(bucket.name, entry, reason);
+      bucket.lifecycle?.onEvicted?.call(bucket.name, entry, reason);
     } catch (e) {
       onEvictionError?.call(bucket.name, entry.key, e);
     }
@@ -416,21 +568,37 @@ class LifecycleRunner {
 }
 
 /// What one pass enforces: a stored-bytes limit with the reason its victims
-/// carry, and an age limit.
+/// carry, the size a pass that finds the bucket over the limit evicts down to
+/// (the limit when [target] is null), and an age limit.
 class _Rules {
-  _Rules(this.byteLimit, this.maxAge, this.byteReason);
+  _Rules(this.byteLimit, this.maxAge, this.byteReason, {int? target})
+    : target = target ?? byteLimit;
   final int? byteLimit;
+  final int? target;
   final Duration? maxAge;
   final EvictionReason byteReason;
 }
 
 /// The oldest objects a walk has seen that may be evicted, ordered by
-/// `(lastModified, key)`; never more than [capacity].
+/// `(lastModified, key)`; never more than [capacity], and, when [need] is
+/// set, no entry that the older ones already cover: the entries older than
+/// the newest one held sum to less than [need] bytes.
 class _Candidates {
-  _Candidates(this.capacity);
+  _Candidates(this.capacity, {this.need});
 
   final int capacity;
+
+  /// The stored bytes the pass must free, or null when it does not know.
+  final int? need;
   final List<ObjectEntry> _sorted = [];
+  int _bytes = 0;
+
+  /// The most entries held at once, before the need bound trimmed them.
+  int largestHeld = 0;
+
+  /// An entry was left out only because older ones covered [need]. The pass
+  /// takes a walk of failed deletes as a reason to walk again then.
+  bool leftOutByNeed = false;
 
   bool get isNotEmpty => _sorted.isNotEmpty;
 
@@ -439,10 +607,19 @@ class _Candidates {
     return byTime != 0 ? byTime : a.key.compareTo(b.key);
   }
 
-  /// Whether [entry] belongs among the oldest: there is room, or it is older
-  /// than the newest held.
-  bool wouldTake(ObjectEntry entry) =>
-      _sorted.length < capacity || _compare(entry, _sorted.last) < 0;
+  /// Whether [entry] belongs among the oldest the pass needs: it is older
+  /// than the newest held, or there is room and the entries held do not cover
+  /// [need] yet.
+  bool wouldTake(ObjectEntry entry) {
+    if (_sorted.isEmpty || _compare(entry, _sorted.last) < 0) return true;
+    if (_sorted.length >= capacity) return false;
+    final need = this.need;
+    if (need != null && _bytes >= need) {
+      leftOutByNeed = true;
+      return false;
+    }
+    return true;
+  }
 
   void add(ObjectEntry entry) {
     var low = 0;
@@ -456,17 +633,33 @@ class _Candidates {
       }
     }
     _sorted.insert(low, entry);
-    if (_sorted.length > capacity) _sorted.removeLast();
+    _bytes += entry.storedBytes;
+    if (_sorted.length > capacity) _drop();
+    largestHeld = max(largestHeld, _sorted.length);
+    final need = this.need;
+    if (need == null) return;
+    while (_sorted.length > 1 && _bytes - _sorted.last.storedBytes >= need) {
+      _drop();
+      leftOutByNeed = true;
+    }
   }
 
-  ObjectEntry takeOldest() => _sorted.removeAt(0);
+  ObjectEntry takeOldest() {
+    final entry = _sorted.removeAt(0);
+    _bytes -= entry.storedBytes;
+    return entry;
+  }
+
+  void _drop() => _bytes -= _sorted.removeLast().storedBytes;
 }
 
 class _Bucket {
   _Bucket(this.name, this.scope, this.lifecycle);
   final String name;
   final StorageScope scope;
-  final Lifecycle lifecycle;
+
+  /// Null for a bucket with no policy: the runner only counts it.
+  final Lifecycle? lifecycle;
 
   /// Completes, never with an error, when the running pass ends. Null when
   /// no pass runs.
@@ -477,6 +670,10 @@ class _Bucket {
 
   /// The stored bytes of the bucket when the runner knows them.
   int? known;
+
+  /// The stored bytes of the bucket as far as the runner can tell; equal to
+  /// [known] when that is set.
+  int? estimate;
 
   /// Stops the listener of the scope's stored-bytes reports; null when the
   /// scope offers none.
@@ -508,6 +705,9 @@ class _Walk {
 
   /// An amount was not measured, or more keys were named than [maxTouched].
   bool spoiled = false;
+
+  /// A report that gives no amount arrived while the walk ran.
+  bool unknownSeen = false;
 
   final Map<String, _Touch> _touched = {};
   String? _ownKey;

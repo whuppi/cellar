@@ -54,6 +54,7 @@ Uint8List _bytes(int length, int salt) =>
 final class _Counts {
   int checks = 0;
   int known = 0;
+  int estimated = 0;
 }
 
 /// Runs the model test over every backend that needs no platform, with
@@ -65,34 +66,41 @@ void runPureStoredTotalModelBatteries({required int seeds}) {
 }
 
 /// Runs [seeds] seeded sequences of [steps] steps over a fresh stack of
-/// [create] each, once with a `maxTouched` of 4 and once with 1024.
+/// [create] each, once with a `maxTouched` of 4 and once with 1024, each
+/// without and with `enforceOnWrite`.
 void runStoredTotalModelBattery(
   String label,
   FutureOr<StoredBytesStack> Function() create, {
   required int seeds,
   int steps = 200,
 }) {
-  for (final maxTouched in [4, 1024]) {
-    group('stored total model: $label, maxTouched $maxTouched', () {
-      final counts = _Counts();
-      tearDownAll(() {
-        print(
-          'stored total model: $label, maxTouched $maxTouched: known at '
-          '${counts.known} of ${counts.checks} checks, $seeds seeds of '
-          '$steps steps',
-        );
+  for (final enforce in [false, true]) {
+    for (final maxTouched in [4, 1024]) {
+      final mode = enforce ? ', enforceOnWrite' : '';
+      group('stored total model: $label, maxTouched $maxTouched$mode', () {
+        final counts = _Counts();
+        tearDownAll(() {
+          print(
+            'stored total model: $label, maxTouched $maxTouched$mode: known '
+            'at ${counts.known} and estimated at ${counts.estimated} of '
+            '${counts.checks} checks, $seeds seeds of $steps steps',
+          );
+        });
+        for (var seed = 1; seed <= seeds; seed++) {
+          test('seed $seed', () async {
+            final stack = await create();
+            stack.reseed?.call(seed);
+            addTearDown(stack.close);
+            await _run(stack, seed, steps, maxTouched, counts, enforce);
+          }, timeout: const Timeout(Duration(minutes: 3)));
+        }
       });
-      for (var seed = 1; seed <= seeds; seed++) {
-        test('seed $seed', () async {
-          final stack = await create();
-          stack.reseed?.call(seed);
-          addTearDown(stack.close);
-          await _run(stack, seed, steps, maxTouched, counts);
-        }, timeout: const Timeout(Duration(minutes: 3)));
-      }
-    });
+    }
   }
 }
+
+/// The limit of the model's bucket.
+const _maxBytes = 700;
 
 Future<void> _run(
   StoredBytesStack stack,
@@ -100,21 +108,36 @@ Future<void> _run(
   int steps,
   int maxTouched,
   _Counts counts,
+  bool enforce,
 ) async {
   final random = Random(seed);
   final hook = _BetweenPages(stack.backend);
   final scope = StorageScope(hook, keyPrefix: 'model');
-  final runner = LifecycleRunner(pageSize: 3, maxTouched: maxTouched);
+  final errors = <String?>[];
+  final runner = LifecycleRunner(
+    pageSize: 3,
+    maxTouched: maxTouched,
+    onEvictionError: (bucket, key, error) => errors.add(key),
+  );
   runner.register(
     'm',
     scope,
-    const Lifecycle(maxBytes: 700, runInterval: Duration(days: 30)),
+    Lifecycle(
+      maxBytes: _maxBytes,
+      enforceOnWrite: enforce,
+      runInterval: const Duration(days: 30),
+    ),
   );
   final log = <String>[];
 
+  /// The stored bytes of the objects a delete or a move removed since the
+  /// runner last knew the total exactly: what a walk beside them may have
+  /// counted and the reports could not take off again.
+  var slack = 0;
+
   Never failWith(String what) => fail(
-    'seed $seed, maxTouched $maxTouched, step ${log.length}: $what\n'
-    'step log:\n${log.join('\n')}',
+    'seed $seed, maxTouched $maxTouched, enforceOnWrite $enforce, '
+    'step ${log.length}: $what\nstep log:\n${log.join('\n')}',
   );
 
   Future<int> walk() async {
@@ -132,21 +155,53 @@ Future<void> _run(
   }
 
   Future<void> check({required bool mustBeKnown, required String after}) async {
+    await runner.idle.timeout(_bound);
+    if (errors.isNotEmpty) failWith('eviction errors $errors after $after');
     final known = runner.knownBytes('m');
+    final estimate = runner.estimatedBytes('m');
     counts.checks++;
-    if (log.isNotEmpty) log[log.length - 1] += ' => known ${known ?? 'null'}';
-    if (known == null) {
-      if (mustBeKnown) failWith('not known after $after');
-      return;
+    if (log.isNotEmpty) {
+      log[log.length - 1] +=
+          ' => known ${known ?? 'null'}, estimate '
+          '${estimate ?? 'null'}';
     }
-    counts.known++;
+    if (known == null && mustBeKnown) failWith('not known after $after');
+    if (known != null) counts.known++;
+    if (estimate != null) counts.estimated++;
+    if (known != null && estimate != known) {
+      failWith('known $known but estimate $estimate, after $after');
+    }
+    if (known == null && estimate == null && !enforce) return;
     final truth = await walk();
-    if (known != truth) {
-      failWith('known $known, a walk says $truth, after $after');
+    if (known != null) {
+      slack = 0;
+      if (known != truth) {
+        failWith('known $known, a walk says $truth, after $after');
+      }
+    } else if (estimate != null && (estimate - truth).abs() > slack) {
+      failWith(
+        'estimate $estimate, a walk says $truth, more than the $slack bytes '
+        'removed beside walks, after $after',
+      );
+    }
+    if (enforce && truth > _maxBytes + slack) {
+      failWith(
+        'the bucket holds $truth bytes, over $_maxBytes by more than the '
+        '$slack bytes removed beside walks, after $after',
+      );
     }
   }
 
   String key() => _keys[random.nextInt(_keys.length)];
+
+  /// The stored bytes of the object at [key], 0 when there is none.
+  Future<int> storedSize(String key) async {
+    final page = await scope.listPage(key, limit: 10);
+    for (final entry in page.entries) {
+      if (entry.key == key) return entry.storedBytes;
+    }
+    return 0;
+  }
 
   /// One of the plain operations; returns its description.
   Future<String> operation({required bool allowPrefixDelete}) async {
@@ -170,12 +225,14 @@ Future<void> _run(
             .timeout(_bound);
         return 'writeStream $a $size';
       } else if (pick < 60) {
+        slack += await storedSize(a);
         await scope.delete(a).timeout(_bound);
         return 'delete $a';
       } else if (pick < 72) {
         await scope.copy(a, b).timeout(_bound);
         return 'copy $a $b';
       } else if (pick < 86) {
+        slack += await storedSize(a) + await storedSize(b);
         await scope.move(a, b).timeout(_bound);
         return 'move $a $b';
       } else if (pick < 97) {
@@ -229,7 +286,7 @@ Future<void> _run(
         await runner.evaluate('m').timeout(_bound);
         await check(mustBeKnown: true, after: 'a pass with nothing beside it');
       } else if (pick < 80) {
-        final limit = random.nextInt(1200);
+        final limit = random.nextInt(enforce ? _maxBytes : 1200);
         log.add('shrinkTo $limit');
         await runner.shrinkTo('m', limit).timeout(_bound);
         await check(mustBeKnown: true, after: 'shrinkTo $limit');

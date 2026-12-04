@@ -311,6 +311,14 @@ Self-cleaning buckets. Rules run identically on every backend; a background time
 
 A pass walks the bucket a page at a time, so its memory does not grow with the bucket, and `maxBytes` counts the bytes the bucket stores. Eviction failures surface through the cellar's `onEvictionError` callback and never wedge the pass.
 
+A `maxBytes` limit is met when a pass runs, so a bucket can grow past it between passes. Add `enforceOnWrite: true` to keep it within the limit as you write: a write that takes the bucket over starts a pass at once (it does not wait for it), and a write under the limit costs no listing. A pass evicts down to `evictTo`, nine tenths of `maxBytes` by default, so one walk makes room for many writes. `cellar.storedBytes()` answers how many bytes a bucket holds.
+
+```dart
+'image_cache': BucketConfig(
+  lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024, enforceOnWrite: true),
+),
+```
+
 To steer eviction, give the lifecycle a `canEvict` (return false to keep an object) or an `onEvicted` (called with the object and an `EvictionReason` after each delete), and call `cellar.shrinkTo(bytes)` to bring a bucket under a size on demand:
 
 ```dart

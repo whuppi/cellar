@@ -442,6 +442,21 @@ await cellar.runLifecycle();
 await cellar.runLifecycle(bucket: 'image_cache');
 ```
 
+**Keeping a limit as you write** — If you listed a bucket after every write to keep it under a size, set `enforceOnWrite` on its `Lifecycle` instead. A write that takes the bucket over `maxBytes` starts a pass at once and does not wait for it; a write under the limit makes no listing. A pass evicts down to `evictTo`, which is nine tenths of `maxBytes` unless you set it, so one walk makes room for many writes. Set `evictTo` equal to `maxBytes` to evict only down to the limit. `Cellar.open` throws `ArgumentError` for `enforceOnWrite` or `evictTo` without `maxBytes`, and `UnsupportedError` when the bucket's backend reports no stored bytes (a backend of your own without `capabilities.storedBytes`).
+
+Before:
+```dart
+await cellar.write(key, bytes);
+if (await cellar.totalSize('') > limit) await cellar.shrinkTo(limit);
+```
+After:
+```dart
+// 'image_cache': BucketConfig(lifecycle: Lifecycle.cache(maxBytes: limit, enforceOnWrite: true))
+await cellar.write(key, bytes);
+```
+
+**Reading the size of a bucket** — `cellar.storedBytes()` answers the stored bytes of a bucket, the quantity `maxBytes` limits. After the first call it needs no listing, since the backend reports every change; `totalSize('')` lists the bucket each time.
+
 ### Behaviour that changes without a compile error
 
 A `maxBytes` limit counts the bytes a bucket stores, where 1.0.0 counted the length a read returns. The two differ for an encrypted object, which stores a header and a check on each chunk beside its bytes, so an encrypted bucket now starts evicting at a smaller total of plain bytes. Nothing fails to compile.

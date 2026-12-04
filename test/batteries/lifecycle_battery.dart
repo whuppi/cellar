@@ -28,6 +28,9 @@ void runLifecycleBattery() {
   _timer();
   _shrinking();
   _stacks();
+  _enforcing();
+  _target();
+  _enforcingCellar();
 }
 
 /// An in-memory bucket that records every call the runner makes, can hold a
@@ -1371,4 +1374,841 @@ void _slowLayer() {
       });
     },
   );
+}
+
+/// The longest any wait of the enforce-on-write tests may take.
+const _wait = Duration(seconds: 10);
+
+/// A store that reports its stored bytes and records what the runner asks of
+/// it: the walks it started, the keys it deleted and every call made after
+/// [closed] was set. A test can hold a listing open, make the walks fail, and
+/// act between the pages of a walk.
+final class _Store extends CapabilityWrapper {
+  _Store() : super(InMemoryBackend(), passesOn: true);
+
+  InMemoryBackend get memory => inner as InMemoryBackend;
+
+  /// Listings that began with no cursor: the walks started.
+  int walks = 0;
+
+  /// Every listing request.
+  int listings = 0;
+
+  /// The keys deleted, in order.
+  final List<String> deleted = [];
+
+  /// The calls made after [closed] was set.
+  final List<String> callsAfterClose = [];
+
+  /// Set by a test when the runner's `close` has returned.
+  bool closed = false;
+
+  /// The next walks that begin throw, this many times.
+  int failWalks = 0;
+
+  /// A delete of one of these keys throws.
+  final Set<String> failingDeletes = {};
+
+  /// While set, a listing waits for it; [held] completes when one waits.
+  Completer<void>? hold;
+  Completer<void>? held;
+
+  /// Callbacks by the number of the page (1 is the first of a walk) after
+  /// which they run once.
+  final Map<int, Future<void> Function()> afterPage = {};
+
+  int _page = 0;
+
+  void _call(String call) {
+    if (closed) callsAfterClose.add(call);
+  }
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    _call('listPage');
+    listings++;
+    if (cursor == null) {
+      walks++;
+      _page = 0;
+      if (failWalks > 0) {
+        failWalks--;
+        throw StateError('listing is down');
+      }
+    }
+    _page++;
+    final waiting = hold;
+    if (waiting != null) {
+      final signal = held;
+      if (signal != null && !signal.isCompleted) signal.complete();
+      await waiting.future;
+    }
+    final page = await super.listPage(prefix, cursor: cursor, limit: limit);
+    final act = afterPage.remove(_page);
+    if (act != null) await act();
+    return page;
+  }
+
+  @override
+  Future<ObjectInfo?> head(String key) {
+    _call('head');
+    return super.head(key);
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    _call('delete');
+    if (failingDeletes.contains(key)) throw StateError('object is held');
+    await super.delete(key);
+    deleted.add(key);
+  }
+}
+
+/// A runner over one bucket `cache` of a [_Store], the way `Cellar` registers
+/// it. Objects planted in the store before [start] are not reported.
+final class _EnforceRig {
+  _EnforceRig(
+    this.lifecycle, {
+    int pageSize = 256,
+    int maxCandidates = 8192,
+    String? keyPrefix,
+  }) : store = _Store() {
+    scope = StorageScope(store, keyPrefix: keyPrefix);
+    runner = LifecycleRunner(
+      pageSize: pageSize,
+      maxCandidates: maxCandidates,
+      onEvictionError: (bucket, key, error) => errors.add(key),
+      onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+    );
+    addTearDown(() async {
+      final waiting = store.hold;
+      if (waiting != null && !waiting.isCompleted) waiting.complete();
+      await runner.close();
+    });
+  }
+
+  final Lifecycle lifecycle;
+  final _Store store;
+  late final StorageScope scope;
+  late final LifecycleRunner runner;
+
+  /// The key of each reported failure; null for a pass that failed whole.
+  final List<String?> errors = [];
+
+  /// The key of each object the runner reported deleted, in order.
+  final List<String> evicted = [];
+
+  void start() => runner.register('cache', scope, lifecycle);
+
+  /// Writes the object named `_key(i)` of [size] bytes through the scope.
+  Future<void> write(int i, [int size = 10]) =>
+      scope.write(_key(i), _bytes(size));
+
+  /// Completes when no pass runs or is asked for.
+  Future<void> idle() => runner.idle.timeout(_wait);
+
+  /// The bytes the store holds, as a listing would add them up.
+  int get stored => store.memory.totalBytes;
+}
+
+/// What the enforce-on-write rule gives for [count] writes of 10 bytes: the
+/// walks (one counts the bucket after the first write, one follows every
+/// write that takes it over [limit]) and the objects evicted down to
+/// [target].
+({int walks, int evicted}) _ruleGives(int count, int limit, int target) {
+  var total = 0;
+  var walks = 0;
+  var evicted = 0;
+  for (var i = 0; i < count; i++) {
+    total += 10;
+    if (i == 0) walks++;
+    if (total > limit) {
+      walks++;
+      while (total > target) {
+        total -= 10;
+        evicted++;
+      }
+    }
+  }
+  return (walks: walks, evicted: evicted);
+}
+
+void _enforcing() {
+  group('Lifecycle runner: enforceOnWrite', () {
+    const interval = Duration(days: 30);
+
+    for (final (label, evictTo, target) in [
+      ('the default', null, 90),
+      ('50', 50, 50),
+      ('100', 100, 100),
+    ]) {
+      test('evictTo $label: a walk only for a write over the limit, and the '
+          'oldest go', () async {
+        final rig = _EnforceRig(
+          Lifecycle(
+            maxBytes: 100,
+            enforceOnWrite: true,
+            evictTo: evictTo,
+            runInterval: interval,
+          ),
+        )..start();
+
+        await rig.write(0);
+        await rig.idle();
+        // The bucket had not been counted: one pass, one listing of one page.
+        expect(rig.store.walks, 1);
+        expect(rig.store.listings, 1);
+        for (var i = 1; i < 10; i++) {
+          await rig.write(i);
+          await rig.idle();
+        }
+        expect(rig.store.listings, 1, reason: 'ten writes, at the limit');
+
+        for (var i = 10; i < 40; i++) {
+          await rig.write(i);
+          await rig.idle();
+          expect(rig.stored, lessThanOrEqualTo(100), reason: 'after write $i');
+        }
+
+        final rule = _ruleGives(40, 100, target);
+        expect(rig.store.walks, rule.walks);
+        expect(rig.store.listings, rule.walks, reason: 'a page a walk');
+        expect([for (var i = 0; i < rule.evicted; i++) _key(i)], rig.evicted);
+        expect(rig.store.deleted, rig.evicted);
+        expect(rig.runner.knownBytes('cache'), rig.stored);
+        expect(rig.errors, isEmpty);
+        if (evictTo == null) {
+          // The documented case: a walk for every second write.
+          expect(rule.walks, 16);
+          expect(rule.evicted, 30);
+        }
+      });
+    }
+
+    test('a shrinking write and a metadata update ask for nothing', () async {
+      final rig = _EnforceRig(
+        Lifecycle(
+          maxBytes: 100,
+          enforceOnWrite: true,
+          canEvict: (_) => false,
+          runInterval: interval,
+        ),
+      )..start();
+      for (var i = 0; i < 12; i++) {
+        await rig.write(i);
+        await rig.idle();
+      }
+      // Nothing may be evicted: the bucket stays over its limit.
+      final walks = rig.store.walks;
+      expect(rig.stored, 120);
+
+      await rig.scope.delete(_key(0));
+      await rig.write(1, 5);
+      await rig.scope.updateMetadata(_key(2), metadata: const {'a': 'b'});
+      await rig.idle();
+      expect(rig.stored, 105);
+      expect(rig.store.walks, walks);
+
+      await rig.write(12);
+      await rig.idle();
+      expect(rig.store.walks, walks + 1);
+    });
+
+    test('after a deletePrefix the next growing write asks for one pass, and '
+        'the ones after it for none', () async {
+      final rig = _EnforceRig(
+        const Lifecycle(
+          maxBytes: 100,
+          enforceOnWrite: true,
+          runInterval: interval,
+        ),
+      )..start();
+      for (var i = 0; i < 5; i++) {
+        await rig.write(i);
+        await rig.idle();
+      }
+      expect(rig.store.walks, 1);
+
+      await rig.scope.deletePrefix('k00');
+      await rig.idle();
+      expect(rig.store.walks, 1, reason: 'a delete asks for nothing');
+      expect(rig.runner.estimatedBytes('cache'), isNull);
+
+      await rig.write(5);
+      await rig.idle();
+      expect(rig.store.walks, 2);
+      expect(rig.runner.estimatedBytes('cache'), 10);
+      await rig.write(6);
+      await rig.write(7);
+      await rig.idle();
+      expect(rig.store.walks, 2);
+    });
+
+    test('a pass that fails is reported with no key, and the next growing '
+        'write asks again and completes it', () async {
+      final rig = _EnforceRig(
+        const Lifecycle(
+          maxBytes: 100,
+          enforceOnWrite: true,
+          runInterval: interval,
+        ),
+      )..start();
+      rig.store.failWalks = 1;
+
+      await rig.write(0);
+      await rig.idle();
+      expect(rig.errors, [null]);
+      expect(rig.runner.estimatedBytes('cache'), isNull);
+
+      await rig.write(1);
+      await rig.idle();
+      expect(rig.errors, [null]);
+      expect(rig.store.walks, 2);
+      expect(rig.runner.estimatedBytes('cache'), 20);
+    });
+
+    test(
+      'twenty writes while a pass runs make exactly one more pass',
+      () async {
+        final rig = _EnforceRig(
+          const Lifecycle(
+            maxBytes: 1050,
+            evictTo: 880,
+            enforceOnWrite: true,
+            runInterval: interval,
+          ),
+        )..start();
+        await rig.write(0, 150);
+        await rig.idle();
+        for (var i = 1; i < 7; i++) {
+          await rig.write(i, 150);
+        }
+        await rig.idle();
+        expect(rig.stored, 1050);
+        expect(rig.store.walks, 1);
+
+        rig.store.hold = Completer<void>();
+        rig.store.held = Completer<void>();
+        await rig.write(7, 150);
+        await rig.store.held!.future.timeout(_wait);
+        expect(rig.store.walks, 2);
+        await Future.wait([
+          for (var i = 100; i < 120; i++) rig.write(i, 1),
+        ]).timeout(_wait);
+        expect(rig.store.walks, 2, reason: 'the writes did not start a walk');
+
+        rig.store.hold!.complete();
+        await rig.idle();
+
+        // The held pass, and one more for all twenty writes; each pass takes
+        // one walk, as the need of the first is met by what it evicts.
+        expect(rig.store.walks, 3);
+        expect(rig.evicted, [_key(0), _key(1), _key(2)]);
+        expect(rig.stored, 770);
+      },
+    );
+
+    test('a walk that ends inexact leaves an estimate, and writes under the '
+        'limit by it cause no walk', () async {
+      final rig = _EnforceRig(
+        const Lifecycle(
+          maxBytes: 1000,
+          enforceOnWrite: true,
+          runInterval: interval,
+        ),
+        pageSize: 3,
+      );
+      for (var i = 0; i < 10; i++) {
+        await rig.store.memory.write(_key(i), _bytes(10));
+      }
+      rig.start();
+      // The first page is read, then a key not yet reached is deleted.
+      rig.store.afterPage[1] = () => rig.store.memory.delete(_key(9));
+
+      await rig.write(10);
+      await rig.idle();
+
+      expect(rig.runner.knownBytes('cache'), isNull);
+      final truth = rig.stored;
+      expect(
+        (rig.runner.estimatedBytes('cache')! - truth).abs(),
+        lessThanOrEqualTo(10),
+      );
+      final walks = rig.store.walks;
+      for (var i = 11; i < 20; i++) {
+        await rig.write(i);
+      }
+      await rig.idle();
+      expect(rig.store.walks, walks);
+      expect(rig.runner.knownBytes('cache'), isNull);
+    });
+
+    test('close waits for a pass a write started, and nothing reaches the '
+        'store after it', () async {
+      final rig = _EnforceRig(
+        const Lifecycle(
+          maxBytes: 100,
+          enforceOnWrite: true,
+          runInterval: interval,
+        ),
+      )..start();
+      rig.store.hold = Completer<void>();
+      rig.store.held = Completer<void>();
+      await rig.write(0);
+      await rig.store.held!.future.timeout(_wait);
+
+      var closeDone = false;
+      final closing = rig.runner.close().then((_) => closeDone = true);
+      await pumpEventQueue();
+      expect(closeDone, isFalse);
+
+      rig.store.hold!.complete();
+      await closing.timeout(_wait);
+      rig.store.closed = true;
+      await rig.write(1, 200);
+      await pumpEventQueue(times: 50);
+
+      expect(rig.store.callsAfterClose, isEmpty);
+      expect(rig.store.deleted, isEmpty);
+    });
+  });
+}
+
+/// Plants [count] objects of 10 bytes in the store of [rig], `k000` the
+/// oldest, one day apart; the rig is not started, so nothing is reported.
+Future<void> _plantOld(_EnforceRig rig, int count) async {
+  for (var i = 0; i < count; i++) {
+    await rig.store.memory.write(_key(i), _bytes(10));
+    rig.store.memory.setLastModified(
+      _key(i),
+      DateTime.utc(2020).add(Duration(days: i)),
+    );
+  }
+}
+
+void _target() {
+  group('Lifecycle pass: the candidates a pass needs, and where it stops', () {
+    const interval = Duration(days: 30);
+    const lifecycle = Lifecycle(
+      maxBytes: 2000,
+      evictTo: 1000,
+      runInterval: interval,
+    );
+    final oldest300 = [for (var i = 0; i < 300; i++) _key(i)];
+
+    Future<_EnforceRig> bucket({int maxCandidates = 8192}) async {
+      final rig = _EnforceRig(lifecycle, maxCandidates: maxCandidates);
+      await _plantOld(rig, 400);
+      rig.start();
+      return rig;
+    }
+
+    test(
+      'with the size known, one walk keeps only what the pass needs',
+      () async {
+        final rig = await bucket();
+        expect(await rig.runner.countBytes('cache').timeout(_wait), 4000);
+        expect(rig.store.walks, 1);
+
+        await rig.runner.evaluate('cache').timeout(_wait);
+
+        expect(rig.store.walks, 2, reason: 'one walk for the whole pass');
+        expect(rig.store.deleted, oldest300);
+        expect(rig.stored, 1000);
+        expect(rig.runner.largestCandidateSet, inInclusiveRange(300, 301));
+      },
+    );
+
+    test('with a small candidate count the same pass takes several walks and '
+        'ends in the same state', () async {
+      final rig = await bucket(maxCandidates: 50);
+      await rig.runner.countBytes('cache').timeout(_wait);
+
+      await rig.runner.evaluate('cache').timeout(_wait);
+
+      expect(rig.store.walks, 1 + 6);
+      expect(rig.store.deleted, oldest300);
+      expect(rig.stored, 1000);
+      expect(rig.runner.largestCandidateSet, 50);
+    });
+
+    test('the first pass after open has no size to go by: the count bound '
+        'only', () async {
+      final rig = await bucket();
+
+      await rig.runner.evaluate('cache').timeout(_wait);
+
+      expect(rig.store.walks, 1);
+      expect(rig.store.deleted, oldest300);
+      expect(rig.runner.largestCandidateSet, 400);
+    });
+
+    test('a candidate the pass needed that cannot be deleted does not stop '
+        'the pass: the next walk skips it', () async {
+      // The pass needs 10 bytes: the oldest object only, which cannot go.
+      final rig = _EnforceRig(
+        const Lifecycle(maxBytes: 390, runInterval: interval),
+      );
+      await _plantOld(rig, 40);
+      rig.start();
+      await rig.runner.countBytes('cache').timeout(_wait);
+      rig.store.failingDeletes.add(_key(0));
+
+      await rig.runner.evaluate('cache').timeout(_wait);
+
+      expect(rig.errors, [_key(0)]);
+      expect(rig.store.deleted, [_key(1)]);
+      expect(rig.stored, 390);
+      expect(rig.store.walks, 1 + 2);
+    });
+
+    test('a pass to evictTo ends at it, and a pass with no evictTo ends at '
+        'maxBytes', () async {
+      final to = _EnforceRig(
+        const Lifecycle(maxBytes: 150, evictTo: 100, runInterval: interval),
+      );
+      await _plantOld(to, 40);
+      to.start();
+      await to.runner.evaluate('cache').timeout(_wait);
+      expect(to.stored, 100);
+      expect(to.store.deleted, [for (var i = 0; i < 30; i++) _key(i)]);
+      expect(await to.runner.shrinkTo('cache', 60).timeout(_wait), 60);
+
+      final plain = _EnforceRig(
+        const Lifecycle(maxBytes: 150, runInterval: interval),
+      );
+      await _plantOld(plain, 40);
+      plain.start();
+      await plain.runner.evaluate('cache').timeout(_wait);
+      expect(plain.stored, 150);
+    });
+
+    test('shrinkTo keeps its own target', () async {
+      final rig = _EnforceRig(
+        const Lifecycle(maxBytes: 150, evictTo: 100, runInterval: interval),
+      );
+      await _plantOld(rig, 40);
+      rig.start();
+
+      expect(await rig.runner.shrinkTo('cache', 130).timeout(_wait), 130);
+      expect(rig.stored, 130);
+    });
+
+    test('a timer pass evicts down to evictTo', () async {
+      final rig = _EnforceRig(
+        const Lifecycle(
+          maxBytes: 150,
+          evictTo: 100,
+          runInterval: Duration(milliseconds: 20),
+        ),
+      );
+      await _plantOld(rig, 40);
+      rig.start();
+
+      for (var i = 0; i < 300 && rig.evicted.length < 30; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      expect(rig.evicted, [for (var i = 0; i < 30; i++) _key(i)]);
+      expect(rig.stored, 100);
+    });
+  });
+}
+
+/// A policy that breaks the rules a `const` [Lifecycle] asserts: only an
+/// object of another class can reach `Cellar.open` with one.
+final class _Loose implements Lifecycle {
+  _Loose({this.maxBytes, this.enforceOnWrite = false, this.evictTo});
+
+  @override
+  final int? maxBytes;
+  @override
+  final bool enforceOnWrite;
+  @override
+  final int? evictTo;
+  @override
+  Duration? get maxAge => null;
+  @override
+  bool get wipeOnOpen => false;
+  @override
+  Duration get runInterval => const Duration(days: 30);
+  @override
+  bool get osManaged => false;
+  @override
+  FutureOr<bool> Function(ObjectEntry entry)? get canEvict => null;
+  @override
+  void Function(String bucket, ObjectEntry entry, EvictionReason reason)?
+  get onEvicted => null;
+  @override
+  bool get hasRules => maxBytes != null;
+}
+
+Future<int> _sumListed(Cellar cellar) async {
+  var total = 0;
+  String? cursor;
+  for (var i = 0; i < 10000; i++) {
+    final page = await cellar.listPage('', cursor: cursor, limit: 50);
+    for (final entry in page.entries) {
+      total += entry.storedBytes;
+    }
+    cursor = page.cursor;
+    if (cursor == null) return total;
+  }
+  fail('a listing did not end');
+}
+
+void _enforcingCellar() {
+  final stacks = <String, StorageBackend Function()>{
+    'InMemoryBackend': InMemoryBackend.new,
+    'ChunkedBackend over InMemoryBackend': () =>
+        ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
+    'ChunkedBackend over a chunk store': () => ChunkedBackend(
+      backing: AtomicBackend(InMemoryBackend()),
+      chunkSize: 64,
+    ),
+  };
+
+  group('Cellar: enforceOnWrite over every stack', () {
+    for (final stack in stacks.entries) {
+      test('${stack.key}: 60 writes keep the bucket within its limit, and '
+          'each eviction is announced', () async {
+        final evicted = <String>[];
+        final reasons = <EvictionReason>[];
+        final errors = <String?>[];
+        final cellar = Cellar.withBackends(
+          {'cache': stack.value()},
+          defaultBucket: 'cache',
+          lifecycles: {
+            'cache': Lifecycle(
+              maxBytes: 600,
+              enforceOnWrite: true,
+              onEvicted: (bucket, entry, reason) {
+                evicted.add(entry.key);
+                reasons.add(reason);
+              },
+            ),
+          },
+          onEvictionError: (bucket, key, error) => errors.add(key),
+        );
+        await cellar.open();
+        addTearDown(cellar.close);
+        final announced = <String>[];
+        final sub = cellar.changes.listen((change) {
+          if (change is KeyChanged) announced.add(change.key);
+        });
+
+        for (var i = 0; i < 60; i++) {
+          await cellar.write('a/b/${_key(i)}', _bytes(20));
+          expect(await cellar.storedBytes(), lessThanOrEqualTo(600));
+        }
+        await pumpEventQueue();
+        await sub.cancel();
+
+        expect(await _sumListed(cellar), lessThanOrEqualTo(600));
+        expect(await cellar.storedBytes(), await _sumListed(cellar));
+        expect(evicted, isNotEmpty);
+        expect(reasons.every((r) => r == EvictionReason.maxBytes), isTrue);
+        expect(errors, isEmpty);
+        for (final key in evicted) {
+          expect(announced.where((k) => k == key), hasLength(2), reason: key);
+        }
+        expect(evicted, [
+          for (var i = 0; i < evicted.length; i++) 'a/b/${_key(i)}',
+        ]);
+      });
+    }
+  });
+
+  group('Cellar.open: enforceOnWrite and evictTo', () {
+    Future<Object?> openError(
+      Map<String, StorageBackend> backends,
+      Lifecycle l,
+    ) {
+      final cellar = Cellar.withBackends(
+        backends,
+        defaultBucket: backends.keys.first,
+        lifecycles: {backends.keys.first: l},
+      );
+      return cellar.open().then<Object?>((_) => null, onError: (Object e) => e);
+    }
+
+    test('a backend that reports nothing: UnsupportedError naming the bucket, '
+        'before any wipe', () async {
+      final scratch = InMemoryBackend();
+      await scratch.write('x', _bytes(5));
+      final cellar = Cellar.withBackends(
+        {'scratch': scratch, 'cache': ForwardingBackend(InMemoryBackend())},
+        defaultBucket: 'scratch',
+        lifecycles: {
+          'scratch': const Lifecycle.scratch(),
+          'cache': const Lifecycle(maxBytes: 100, enforceOnWrite: true),
+        },
+      );
+
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await expectLater(
+          cellar.open(),
+          throwsA(
+            isA<UnsupportedError>().having(
+              (e) => e.toString(),
+              'message',
+              contains('"cache"'),
+            ),
+          ),
+        );
+      }
+
+      expect(cellar.isOpen, isFalse);
+      expect(await scratch.exists('x'), isTrue, reason: 'no wipe ran');
+    });
+
+    test('enforceOnWrite or evictTo without maxBytes, or an evictTo outside '
+        '0 to maxBytes: ArgumentError naming the bucket', () async {
+      for (final lifecycle in [
+        _Loose(enforceOnWrite: true),
+        _Loose(evictTo: 10),
+        _Loose(maxBytes: 100, evictTo: 101),
+        _Loose(maxBytes: 100, evictTo: -1),
+      ]) {
+        final error = await openError({'cache': InMemoryBackend()}, lifecycle);
+        expect(error, isA<ArgumentError>());
+        expect(error.toString(), contains('cache'));
+      }
+      final fine = await openError({
+        'cache': InMemoryBackend(),
+      }, _Loose(maxBytes: 100, evictTo: 100, enforceOnWrite: true));
+      expect(fine, isNull);
+    });
+
+    test('a const policy that breaks the rules fails an assert', () {
+      var asserts = false;
+      assert(asserts = true);
+      if (!asserts) return;
+      expect(
+        () => Lifecycle(enforceOnWrite: true),
+        throwsA(isA<AssertionError>()),
+      );
+      expect(() => Lifecycle(evictTo: 1), throwsA(isA<AssertionError>()));
+      expect(
+        () => Lifecycle.cache(maxBytes: 10, evictTo: 11),
+        throwsA(isA<AssertionError>()),
+      );
+    });
+  });
+
+  group('Cellar.storedBytes', () {
+    Future<(Cellar, _Store)> open({
+      String? keyPrefix,
+      CellarEncryption? encryption,
+    }) async {
+      final store = _Store();
+      final cellar = Cellar.withBackends(
+        {'cache': store, 'plain': _Store()},
+        defaultBucket: 'cache',
+        keyPrefix: keyPrefix,
+        encryption: encryption,
+        lifecycles: {
+          'cache': const Lifecycle(
+            maxBytes: 1 << 20,
+            runInterval: Duration(days: 30),
+          ),
+        },
+      );
+      await cellar.open();
+      addTearDown(() async {
+        final waiting = store.hold;
+        if (waiting != null && !waiting.isCompleted) waiting.complete();
+        await cellar.close();
+      });
+      return (cellar, store);
+    }
+
+    test('equals a walk, then needs no listing, also after writes', () async {
+      final (cellar, store) = await open();
+      for (var i = 0; i < 5; i++) {
+        await cellar.write(_key(i), _bytes(10));
+      }
+
+      expect(await cellar.storedBytes(), 50);
+      expect(await _sumListed(cellar), 50);
+      final listed = store.listings;
+      expect(store.walks, 2, reason: 'the count, and the line above');
+
+      expect(await cellar.storedBytes(), 50);
+      await cellar.write('more', _bytes(7));
+      await cellar.delete(_key(0));
+      expect(await cellar.storedBytes(), 47);
+      expect(store.listings, listed);
+
+      await cellar.deletePrefix('k00');
+      expect(await cellar.storedBytes(), 7);
+      expect(store.listings, greaterThan(listed), reason: 'counted again');
+    });
+
+    test('a bucket with no Lifecycle is counted too', () async {
+      final (cellar, _) = await open();
+      await cellar.write('a', _bytes(3), bucket: 'plain');
+      expect(await cellar.storedBytes(bucket: 'plain'), 3);
+      await cellar.write('b', _bytes(4), bucket: 'plain');
+      expect(await cellar.storedBytes(bucket: 'plain'), 7);
+      expect(await cellar.storedBytes(), 0);
+    });
+
+    test('with a key prefix it counts the cellar\'s keys only', () async {
+      final (cellar, store) = await open(keyPrefix: 'user/u1');
+      await store.memory.write('other/zzz', _bytes(100));
+      await cellar.write('a', _bytes(10));
+
+      expect(await cellar.storedBytes(), 10);
+    });
+
+    test('an encrypted object counts what the bucket holds', () async {
+      final (cellar, _) = await open(
+        encryption: CellarEncryption(
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('key'),
+        ),
+      );
+      await cellar.write('a', _bytes(10));
+
+      expect(await cellar.storedBytes(), 46);
+    });
+
+    test('an unknown bucket, before open and after close', () async {
+      final unopened = Cellar.withBackends({
+        'cache': InMemoryBackend(),
+      }, defaultBucket: 'cache');
+      await expectLater(unopened.storedBytes(), throwsStateError);
+
+      final (cellar, _) = await open();
+      await expectLater(
+        cellar.storedBytes(bucket: 'nope'),
+        throwsArgumentError,
+      );
+      await cellar.close();
+      await expectLater(cellar.storedBytes(), throwsStateError);
+    });
+
+    test('while a pass runs it waits its turn and answers', () async {
+      final (cellar, store) = await open();
+      await cellar.write('a', _bytes(10));
+      await cellar.runLifecycle(bucket: 'cache');
+      store.hold = Completer<void>();
+      store.held = Completer<void>();
+      final pass = cellar.runLifecycle(bucket: 'cache');
+      await store.held!.future.timeout(_wait);
+
+      int? answer;
+      final asked = cellar.storedBytes().then((bytes) => answer = bytes);
+      await pumpEventQueue();
+      expect(answer, isNull);
+
+      store.hold!.complete();
+      await Future.wait([pass, asked]).timeout(_wait);
+      expect(answer, 10);
+    });
+  });
 }
