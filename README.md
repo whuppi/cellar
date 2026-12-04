@@ -297,7 +297,7 @@ The event is added after the backend call returned, so the bytes are already the
 
 ### Lifecycle
 
-Self-cleaning buckets. Rules run identically on every backend; a background timer per cellar evaluates them, and `runLifecycleNow()` runs a pass on demand:
+Self-cleaning buckets. Rules run identically on every backend; a background timer per cellar evaluates them, and `runLifecycle()` runs a pass on demand:
 
 ```dart
 'image_cache': BucketConfig(
@@ -309,7 +309,19 @@ Self-cleaning buckets. Rules run identically on every backend; a background time
 'scratch': BucketConfig(lifecycle: Lifecycle.scratch()), // wiped on every open()
 ```
 
-Eviction failures surface through the cellar's `onEvictionError` callback and never wedge the pass.
+A pass walks the bucket a page at a time, so its memory does not grow with the bucket, and `maxBytes` counts the bytes the bucket stores. Eviction failures surface through the cellar's `onEvictionError` callback and never wedge the pass.
+
+To steer eviction, give the lifecycle a `canEvict` (return false to keep an object) or an `onEvicted` (called with the object and an `EvictionReason` after each delete), and call `cellar.shrinkTo(bytes)` to bring a bucket under a size on demand:
+
+```dart
+'image_cache': BucketConfig(
+  lifecycle: Lifecycle.cache(
+    maxBytes: 100 * 1024 * 1024,
+    canEvict: (entry) => !entry.key.startsWith('pinned/'),
+    onEvicted: (bucket, entry, reason) => print('evicted ${entry.key}: $reason'),
+  ),
+),
+```
 
 <details>
 <summary><b>🧩 the osManaged flag — letting the OS help</b></summary>

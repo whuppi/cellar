@@ -1152,16 +1152,67 @@ The structural model — two organizational concepts:
   `deletePrefix('')`, which honors it).
 
 **Lifecycle.** Per-bucket `Lifecycle(maxBytes, maxAge, wipeOnOpen,
-runInterval, osManaged)` with `Lifecycle.cache(...)` and
-`Lifecycle.scratch()` shortcuts. One background timer per cellar
-evaluates every bucket; oldest objects evict first under a size cap;
-`runLifecycleNow()` runs a pass on demand; eviction errors surface
-through `onEvictionError` and never wedge the pass. `osManaged: true`
-(the `cache` default) places the bucket where the OS may also evict
-— real on iOS/Android (cache vs support directory), accepted-but-no-op
-on desktop, web, and `atPath` (documented, not faked). Cellar's own
-rules run everywhere regardless; OS eviction is a bonus, never the
-load-bearing story.
+runInterval, osManaged, canEvict, onEvicted)` with `Lifecycle.cache(...)` and
+`Lifecycle.scratch()` shortcuts. One background timer per cellar asks for a
+pass on every bucket with a `maxAge` or `maxBytes`; `runLifecycle()` asks for
+the same pass on demand, for every such bucket or for one; `shrinkTo(bytes)`
+runs a one-off pass that evicts the oldest objects until the bucket holds at
+most `bytes`, with no age rule. `osManaged: true` (the `cache` default)
+places the bucket where the OS may also evict — real on iOS/Android (cache
+vs support directory), accepted-but-no-op on desktop, web, and `atPath`
+(documented, not faked). Cellar's own rules run everywhere regardless; OS
+eviction is a bonus, never the load-bearing story.
+
+*A pass* walks one bucket with `listPage`, 256 entries a page, and never
+calls `list`. It adds each entry's `storedBytes` to a total, so `maxBytes`
+counts what the bucket takes in the store, an encrypted object's stored size
+included. An entry older than `maxAge` is evicted at once. Any other entry
+may become a candidate: the pass keeps the 1,024 oldest it has seen, ordered
+by `(lastModified, key)`, so objects written at one instant go by key. After
+the walk, while the total is over the limit, the pass evicts candidates
+oldest first. When candidates run out with the total still over, it walks
+again, and it ends when the total is at or under the limit or when a whole
+walk removed nothing. Memory is one page, the candidates and the keys whose
+eviction failed, whatever the bucket holds. Held by the "bounded memory and
+order" group of `test/batteries/lifecycle_battery.dart`, which runs the pass
+with a page of three and four candidates and counts the walks, and by its "the
+walk" group, which proves no call to `list`.
+
+*An eviction* looks at the object again first. An object that is gone is not
+announced and no longer counts. An object whose `lastModified` is not the
+one the walk saw was rewritten, and it is kept and still counted. Only an
+object that is unchanged is deleted, then announced to `Cellar.changes` and
+to `Lifecycle.onEvicted` with its reason (`maxAge`, `maxBytes` or
+`shrinkTo`) and the key the caller wrote. A delete that fails is reported
+through `onEvictionError` once for the pass, the key is skipped for the rest of
+it, and its bytes stay counted, so newer objects are evicted in its place; a
+pass in which every candidate fails ends after one walk. `canEvict` is asked
+before an object becomes a candidate or is evicted for age; a kept object
+still counts toward the limit, so a bucket whose objects all stay ends over
+the limit without an error, and a `canEvict` that throws fails the pass. A
+callback that throws is reported with the object's key and does not stop the
+pass. Held by the "the walk", "bounded memory and order" and "Lifecycle
+callbacks" groups of the lifecycle battery, which run over the in-memory
+backend, the chunk layer and the encrypted layer.
+
+*One pass at a time.* A bucket runs one pass at a time. A pass asked for
+while one runs marks that one more is wanted, however many ask, and each of
+those callers completes when that extra pass has ended. `Cellar.close` stops
+the timer, then waits for every running pass to stop before any backend is
+disposed; a pass looks at the closing flag before each page and each eviction,
+so no call reaches a backend once `close` has returned. A pass that fails as
+a whole is reported through `onEvictionError` with a null key on the timer and
+retried at the next tick, and is thrown to the caller of `runLifecycle` or
+`shrinkTo`. Held by the "one at a time, and close" and "one more pass, never
+two" groups of the lifecycle battery.
+
+*Not promised.* Two processes on one store each run their own passes, and
+cellar does not coordinate them. A limit is met at the end of a pass, not at
+every write: the bucket may exceed it until the next pass. A walk follows
+what `listPage` promises: an object written or deleted while it runs may be
+seen or missed, and a pass that never stops finding new objects has no bound
+but the writer's. The wait of `close` is as long as the backend call a pass
+has in flight.
 
 **Materialize.** `materialize(key)` returns the platform's notion of a
 usable handle — real file path on native (zero-copy when unencrypted
@@ -1175,7 +1226,7 @@ each mutating call returns — `KeyChanged` for one key, `PrefixChanged`
 for a prefix delete, wipe or bucket move — carrying the unprefixed key
 and the resolved bucket, so a reader matching with `touches(key,
 bucket:)` re-reads for itself. A lifecycle pass announces each key it
-evicted, on the timer's tick as well as `runLifecycleNow()`, so a pass
+evicted, on the timer's tick as well as `runLifecycle()`, so a pass
 that deletes nothing wakes nobody; database files are outside it, since
 the facade never writes their bytes.
 
