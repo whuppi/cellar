@@ -18,6 +18,7 @@ import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/key_namespace_battery.dart';
+import '../batteries/key_queue_battery.dart';
 import '../batteries/legacy_pair_battery.dart';
 import '../batteries/lifecycle_battery.dart';
 import '../batteries/move_bucket_battery.dart';
@@ -64,6 +65,7 @@ void main() {
 
   // ── The feature batteries ──
   runCoreBattery();
+  runKeyQueueBattery();
   runScopeBattery();
   runChunkRecordsBattery();
   runChunkedBattery();
