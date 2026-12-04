@@ -55,6 +55,22 @@ class CountingDisk extends VolatileFileSystem {
   }
 }
 
+/// A disk that runs [afterBodyRename] once, right after the rename of a body
+/// returns: another writer's call between the rename and what follows it.
+class PlantingDisk extends VolatileFileSystem {
+  Future<void> Function()? afterBodyRename;
+
+  @override
+  Future<void> renameOver(String fromPath, String toPath) async {
+    await super.renameOver(fromPath, toPath);
+    final hook = afterBodyRename;
+    if (hook != null && !isSidecarPath(fromPath)) {
+      afterBodyRename = null;
+      await hook();
+    }
+  }
+}
+
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
 bool isSidecarPath(String path) => path.contains('.meta.json');
@@ -151,6 +167,36 @@ void main() {
     });
   });
 
+  group('a file another writer puts at the source name', () {
+    test('right after the rename survives with its metadata, and is not '
+        'taken for the moved file', () async {
+      final disk = PlantingDisk();
+      final backend = FileSystemBackend('/store', os: disk);
+      final other = FileSystemBackend('/store', os: disk);
+      await backend.write(
+        'src',
+        bytes('moved'),
+        const WriteOptions(contentType: 'moved/t', metadata: {'m': '1'}),
+      );
+      disk.afterBodyRename = () => other.write(
+        'src',
+        bytes('another writer'),
+        const WriteOptions(contentType: 'other/t', metadata: {'o': '2'}),
+      );
+
+      await backend.move('src', 'dst');
+
+      expect(await backend.read('src'), bytes('another writer'));
+      final kept = (await backend.head('src'))!;
+      expect(kept.contentType, 'other/t');
+      expect(kept.metadata, {'o': '2'});
+      expect(await backend.read('dst'), bytes('moved'));
+      final moved = (await backend.head('dst'))!;
+      expect(moved.contentType, 'moved/t');
+      expect(moved.metadata, {'m': '1'});
+    });
+  });
+
   group('a database file', () {
     test('moves through a prefixed scope as the bytes at the new path, and '
         'leaves nothing at the old one', () async {
@@ -202,6 +248,15 @@ void main() {
 
       await scope.move('src', 'dst');
 
+      // The reads: the source's facts and its sidecar, the destination's
+      // sidecar and facts, the source name after the rename (one read more
+      // than a move that did not look), and the metadata file to delete.
+      expect(disk.calls, {
+        'statFile': 2,
+        'fileExists': 4,
+        'readFile': 1,
+        'folderExists': 1,
+      });
       expect(disk.calls['openRead'] ?? 0, 0, reason: 'openRead');
       expect(disk.copies, 0, reason: 'copyFile');
       expect(
@@ -224,6 +279,7 @@ void main() {
 
       await scope.move('src', 'dst');
 
+      expect(disk.calls, {'statFile': 1, 'fileExists': 4});
       expect(
         disk.mutations - before,
         3,
