@@ -152,18 +152,46 @@ class FileSystemBackend
   }
 
   /// Removes [folder] and the folders under it when none holds a file, and
-  /// answers whether it did. A file of any kind (a temp another writer is
-  /// filling, a stray metadata file) stops it where it is.
-  Future<bool> _removeEmptyFolders(String folder) async {
+  /// answers null when it did, else the path that stopped it. A file of any
+  /// kind (a temp another writer is filling, a metadata file a move has just
+  /// prepared) stops it where it is, unless it is a leftover of a crash that
+  /// is over a day old: [_removeLeftover] removes that.
+  Future<String?> _removeEmptyFolders(String folder) async {
     final entries = await _os.listFolder(folder, recursive: false).toList();
     for (final entry in entries) {
-      if (entry.isFile || !await _removeEmptyFolders(entry.path)) return false;
+      if (entry.isFile) {
+        if (await _removeLeftover(entry.path)) continue;
+        return entry.path;
+      }
+      final stopped = await _removeEmptyFolders(entry.path);
+      if (stopped != null) return stopped;
     }
     try {
       await _os.deleteFolder(folder, recursive: false);
     } on FileSystemException {
-      return false;
+      return folder;
     }
+    return null;
+  }
+
+  /// Removes the file at [path] when it is a write temp or a metadata file
+  /// with no object beside it, and is over [_writeTempMaxAge] old: a write in
+  /// flight is never that old, so no operation can still need it. Answers
+  /// whether the file is gone.
+  Future<bool> _removeLeftover(String path) async {
+    final isTemp = _keyForm(path).contains(writeTempSuffix);
+    final isOrphanMetadata =
+        !isTemp &&
+        path.endsWith(keys.sidecarSuffix) &&
+        !await _os.fileExists(
+          path.substring(0, path.length - keys.sidecarSuffix.length),
+        );
+    if (!isTemp && !isOrphanMetadata) return false;
+    final facts = await _os.statFile(path);
+    if (facts == null) return true;
+    final cutoff = DateTime.now().subtract(_writeTempMaxAge);
+    if (!facts.modified.isBefore(cutoff)) return false;
+    await _os.deleteFile(path);
     return true;
   }
 
@@ -280,9 +308,11 @@ class FileSystemBackend
     await _os.flush(files: const [], folders: present, level: durability);
   }
 
-  /// Sweep up tombstone files (Windows delete-while-open leftovers) and
-  /// write temps that a crash left behind and that are over a day old.
-  /// Safe to call any time; a write in flight is never that old.
+  /// Sweep up tombstone files (Windows delete-while-open leftovers), and what
+  /// a crash left behind once it is over a day old: write temps, and metadata
+  /// files whose object is gone. A metadata file whose object is there is
+  /// never removed, whatever its age. Safe to call any time; a write in
+  /// flight is never that old.
   ///
   /// A failure is a [WriteError] with an empty key: no object is the cause.
   Future<void> sweepTombstones() async {
@@ -296,11 +326,20 @@ class FileSystemBackend
   Future<void> _sweepWriteTemps() async {
     if (!await _os.folderExists(_baseDir)) return;
     final cutoff = DateTime.now().subtract(_writeTempMaxAge);
-    final temps = [
+    final files = {
       await for (final entry in _os.listFolder(_baseDir, recursive: true))
-        if (entry.isFile && entry.path.contains(writeTempSuffix)) entry.path,
+        if (entry.isFile) entry.path,
+    };
+    final candidates = [
+      for (final path in files)
+        if (path.contains(writeTempSuffix) ||
+            (path.endsWith(keys.sidecarSuffix) &&
+                !files.contains(
+                  path.substring(0, path.length - keys.sidecarSuffix.length),
+                )))
+          path,
     ];
-    for (final path in temps) {
+    for (final path in candidates) {
       final facts = await _os.statFile(path);
       if (facts != null && facts.modified.isBefore(cutoff)) {
         await _os.deleteFile(path);
@@ -452,7 +491,13 @@ class FileSystemBackend
           }
           throw KeyConflictError(key, conflictsWith: below);
         }
-        if (!await _removeEmptyFolders(path)) rethrow;
+        final stopped = await _removeEmptyFolders(path);
+        if (stopped != null) {
+          throw FileSystemException(
+            'A file that is not an object stands in the way of the key',
+            stopped,
+          );
+        }
         await _os.renameOver(bodyPath, path);
       }
       await _os.flush(

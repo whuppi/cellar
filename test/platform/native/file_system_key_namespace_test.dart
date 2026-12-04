@@ -57,8 +57,13 @@ void main() {
       },
     );
 
-    test('a folder that holds a file no object owns is not removed, and the '
-        'write fails as a write', () async {
+    test('a folder that holds a file no object owns, one that a writer may '
+        'still be filling, is not removed, and the write fails as a '
+        'write', () async {
+      // The fake's default clock stamps files at the start of 1970, which
+      // is a leftover; a writer in flight stamps them now.
+      disk = VolatileFileSystem(now: DateTime.now);
+      backend = FileSystemBackend('/s', os: disk);
       await disk.createFolder('/s/a');
       await disk.writeFile('/s/a/x.cellar_write.0123456789abcdef', one);
 
