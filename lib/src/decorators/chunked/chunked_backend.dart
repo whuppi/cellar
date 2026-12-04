@@ -99,8 +99,11 @@ import 'package:cellar/src/core/errors.dart';
 /// last to commit wins whole. A read counts itself while it runs: the chunks
 /// of the generation it started on stay until it has finished, even when the
 /// key is overwritten or deleted meanwhile. A `deletePrefix` over a key that
-/// a streamed write is filling makes that write fail with [WriteError]. Two
-/// processes on one store are not covered.
+/// a streamed write is filling makes that write fail with [WriteError]; the
+/// delete holds every key under its prefix, so a commit of one lands before
+/// it starts or after it ends. A move holds both keys from the read of its
+/// source to the end of its commit, its fill included. Two processes on one
+/// store are not covered.
 ///
 /// ## materialize
 ///
@@ -438,6 +441,10 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// (a stream cannot be held inside one step), then commits it with the
   /// manifest. A failure before the commit removes the chunks put so far and
   /// leaves the old object readable.
+  ///
+  /// A write that moves ([removeSource] set) is called by a [_move] that holds
+  /// both keys from before the claim to after the commit, so it never asks the
+  /// queue for them again.
   Future<void> _writeChunkedStream(
     String key, {
     required Future<({int chunkCount, int totalSize})> Function(
@@ -454,7 +461,8 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     // chunk store the commit checks again, and that check is the one that
     // counts.
     await _requireFreeKey(key);
-    final generation = await _claimGeneration(key);
+    final held = removeSource != null;
+    final generation = await _claimGeneration(key, held: held);
     final put = <String>[];
     try {
       final ({int chunkCount, int totalSize}) written;
@@ -486,14 +494,19 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
 
   /// Takes a generation of [key] no one else in this process holds, and
   /// records that a writer is filling it. The manifest is read and the
-  /// generation taken inside the queue, so no commit lands between the two.
-  Future<int> _claimGeneration(String key) => _queue.run(key, () async {
-    final generation = _nextGeneration(key, await _readManifest(key));
-    final state = _states.putIfAbsent(key, _KeyState.new);
-    state.floor = generation;
-    state.filling.add(generation);
-    return generation;
-  });
+  /// generation taken inside the queue, so no commit lands between the two;
+  /// [held] says the caller already holds [key].
+  Future<int> _claimGeneration(String key, {required bool held}) {
+    Future<int> claim() async {
+      final generation = _nextGeneration(key, await _readManifest(key));
+      final state = _states.putIfAbsent(key, _KeyState.new);
+      state.floor = generation;
+      state.filling.add(generation);
+      return generation;
+    }
+
+    return held ? claim() : _queue.run(key, claim);
+  }
 
   void _leaveFilling(String key, int generation) {
     final state = _states[key];
@@ -505,7 +518,8 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
 
   /// Puts the manifest of [generation], the last step of a streamed write,
   /// and removes every record of [key] that neither it nor another filling
-  /// write names. Holds [key], and [removeSource] too when a move commits.
+  /// write names. Holds [key]; a move ([removeSource] set) holds both keys
+  /// already.
   ///
   /// A write whose generation a prefix delete cancelled removes what it put
   /// and fails: the delete came after the first chunk, and an object made of
@@ -520,58 +534,62 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     required List<String> put,
     DateTime? writtenAt,
     String? removeSource,
-  }) => _queue.runAll([key, ?removeSource], () async {
-    final current = (generation: generation, chunkCount: chunkCount);
-    final store = _store;
-    try {
-      if (_states[key]?.cancelled.contains(generation) ?? false) {
-        throw WriteError(
+  }) {
+    Future<void> commit() async {
+      final current = (generation: generation, chunkCount: chunkCount);
+      final store = _store;
+      try {
+        if (_states[key]?.cancelled.contains(generation) ?? false) {
+          throw WriteError(
+            key,
+            cause: 'the key was deleted by prefix while it was being written',
+          );
+        }
+        // A manifest read here raises the floor, as every one does.
+        await _readManifest(key);
+        if (store != null) {
+          final sourceRecords = removeSource == null
+              ? const <String>[]
+              : await _sourceRecordsOf(removeSource);
+          await _applyCreating(
+            store,
+            key,
+            puts: {
+              _manifestKey(key): _manifestPut(
+                generation: generation,
+                chunkCount: chunkCount,
+                totalSize: totalSize,
+                contentType: contentType,
+                metadata: metadata,
+              ),
+            },
+            deletes: [
+              ...sourceRecords,
+              ...await _garbageOf(key, current: current) ?? const <String>[],
+            ],
+            writtenAt: writtenAt == null
+                ? const {}
+                : {_manifestKey(key): writtenAt},
+          );
+          return;
+        }
+        await _writeManifest(
           key,
-          cause: 'the key was deleted by prefix while it was being written',
+          generation: generation,
+          chunkCount: chunkCount,
+          totalSize: totalSize,
+          contentType: contentType,
+          metadata: metadata,
         );
+      } on Object {
+        await _discard(put);
+        rethrow;
       }
-      // A manifest read here raises the floor, as every one does.
-      await _readManifest(key);
-      if (store != null) {
-        final sourceRecords = removeSource == null
-            ? const <String>[]
-            : await _sourceRecordsOf(removeSource);
-        await _applyCreating(
-          store,
-          key,
-          puts: {
-            _manifestKey(key): _manifestPut(
-              generation: generation,
-              chunkCount: chunkCount,
-              totalSize: totalSize,
-              contentType: contentType,
-              metadata: metadata,
-            ),
-          },
-          deletes: [
-            ...sourceRecords,
-            ...await _garbageOf(key, current: current) ?? const <String>[],
-          ],
-          writtenAt: writtenAt == null
-              ? const {}
-              : {_manifestKey(key): writtenAt},
-        );
-        return;
-      }
-      await _writeManifest(
-        key,
-        generation: generation,
-        chunkCount: chunkCount,
-        totalSize: totalSize,
-        contentType: contentType,
-        metadata: metadata,
-      );
-    } on Object {
-      await _discard(put);
-      rethrow;
+      await _removeRecords(await _garbageOf(key, current: current));
     }
-    await _removeRecords(await _garbageOf(key, current: current));
-  });
+
+    return removeSource != null ? commit() : _queue.run(key, commit);
+  }
 
   /// The records a move deletes with its commit at [sourceKey]: the manifest,
   /// and the chunks too unless a read of the key other than the move's own is
@@ -887,7 +905,12 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   @override
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
-    await _namingPrefix(prefix, () => _deletePrefix(prefix));
+    // Holds every key under the prefix, so a commit of one lands before the
+    // delete starts or after it ends.
+    await _namingPrefix(
+      prefix,
+      () => _queue.runPrefix(prefix, () => _deletePrefix(prefix)),
+    );
   }
 
   Future<void> _deletePrefix(String prefix) async {
@@ -1134,8 +1157,15 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// source, or the destination, never both. The records a move that died
   /// before its step left under the destination's names are removed by the
   /// next write or delete of that key, as any dead write's are.
-  Future<void> _move(String sourceKey, String destKey) =>
-      readingObject(sourceKey, (manifest) async {
+  ///
+  /// A move changes its source, so it holds both keys from the read of the
+  /// source's manifest to the end of the commit, the fill of the destination
+  /// included: a write of either key asked for meanwhile commits after the
+  /// move. The move still counts as a reader of its source.
+  Future<void> _move(String sourceKey, String destKey) => _queue.runAll(
+    [sourceKey, destKey],
+    () {
+      return readingObject(sourceKey, (manifest) async {
         await _writeChunkedStream(
           destKey,
           contentType: manifest.contentType,
@@ -1153,6 +1183,8 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
           },
         );
       });
+    },
+  );
 
   // ══════════════════════════════════════════════════════════════════════
   // METADATA UPDATE

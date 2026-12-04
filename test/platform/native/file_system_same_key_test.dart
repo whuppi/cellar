@@ -1,10 +1,8 @@
 /// Operations on one key at the same time over the filesystem: the shared
 /// battery over a real folder and over the volatile disk, under the
-/// encryption layer, and the one commit order the battery cannot make by
-/// itself.
+/// encryption layer, and the commit orders the battery cannot make by itself.
 library;
 
-import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -16,32 +14,63 @@ import 'package:test/test.dart';
 import '../../batteries/same_key_battery.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/faulty_backend.dart';
+import '../../harness/hold.dart';
+import '../../harness/same_key_stacks.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
-/// A [VolatileFileSystem] that holds the first rename of a write temp onto an
-/// object's path (not onto a metadata file) until the test releases it.
+const _bound = Duration(seconds: 10);
+
+/// A [VolatileFileSystem] that holds a rename, or the next file delete, until
+/// the test releases it.
 final class _HoldingDisk extends VolatileFileSystem {
-  final Completer<void> _reached = Completer<void>();
-  final Completer<void> _release = Completer<void>();
-  bool _taken = false;
+  Hold? _rename;
+  bool Function(String from, String to)? _renameMatches;
+  Hold? _delete;
 
-  Future<void> get reached => _reached.future;
+  /// Holds the first rename for which [matches] is true.
+  Hold holdNextRename(bool Function(String from, String to) matches) {
+    _renameMatches = matches;
+    return _rename = Hold();
+  }
 
-  void release() => _release.complete();
+  /// Holds the next [deleteFile] or [deleteFolder].
+  Hold holdNextDelete() => _delete = Hold();
+
+  Future<void> _holdDelete() async {
+    final hold = _delete;
+    if (hold != null) {
+      _delete = null;
+      await hold.arrive();
+    }
+  }
+
+  @override
+  Future<void> deleteFolder(String path, {required bool recursive}) async {
+    await _holdDelete();
+    await super.deleteFolder(path, recursive: recursive);
+  }
 
   @override
   Future<void> renameOver(String fromPath, String toPath) async {
-    if (!_taken &&
-        fromPath.contains(FileSystemBackend.writeTempSuffix) &&
-        !toPath.endsWith('.meta.json')) {
-      _taken = true;
-      _reached.complete();
-      await _release.future;
+    final hold = _rename;
+    if (hold != null && _renameMatches!(fromPath, toPath)) {
+      _rename = null;
+      await hold.arrive();
     }
     await super.renameOver(fromPath, toPath);
   }
+
+  @override
+  Future<void> deleteFile(String path) async {
+    await _holdDelete();
+    await super.deleteFile(path);
+  }
 }
+
+bool _bodyTempRename(String from, String to) =>
+    from.contains(FileSystemBackend.writeTempSuffix) &&
+    !to.endsWith('.meta.json');
 
 Future<void> _noWriteTempIn(Stream<String> paths) async {
   final left = [
@@ -66,6 +95,9 @@ Stream<String> _pathsInFolder(String base) async* {
   }
 }
 
+Uint8List _bytes(int length, int value) =>
+    Uint8List.fromList(List.filled(length, value));
+
 void main() {
   late Directory tempRoot;
   var counter = 0;
@@ -86,22 +118,28 @@ void main() {
       backend: encrypted
           ? EncryptedBackend(
               inner: faulty,
-              encryptor: FakeEncryptor(),
+              encryptor: FakeEncryptor(
+                streamChunkSize: sameKeyEncryptionChunkSize,
+              ),
               keyResolver: const FixedKeyResolver('same-key'),
             )
           : files,
       checkResidue: () => _noWriteTempIn(_pathsInFolder(base)),
       holdNextUpdateMetadata: encrypted ? faulty.holdNextUpdateMetadata : null,
+      holdNextRangeRead: encrypted ? faulty.holdNextReadRange : null,
+      holdNextDeletePrefix: null,
     );
   }
 
   SameKeyStack volatileDisk() {
     final base = '/volatile/${counter++}';
-    final disk = VolatileFileSystem();
+    final disk = _HoldingDisk();
     return (
       backend: FileSystemBackend(base, os: disk),
       checkResidue: () => _noWriteTempIn(_pathsOnDisk(disk, base)),
       holdNextUpdateMetadata: null,
+      holdNextRangeRead: null,
+      holdNextDeletePrefix: disk.holdNextDelete,
     );
   }
 
@@ -114,13 +152,15 @@ void main() {
     'FileSystemBackend over VolatileFileSystem',
     volatileDisk,
     serialisesStreams: false,
+    holdsPrefixDelete: true,
   );
   runSameKeyBattery(
     'EncryptedBackend over FileSystemBackend',
     () => realFolder(encrypted: true),
     serialisesStreams: true,
-    rangeReadsSurviveOverwrite: false,
     holdsMetadataStep: true,
+    holdsRangeRead: true,
+    encrypts: true,
   );
 
   test(
@@ -129,14 +169,15 @@ void main() {
     () async {
       final disk = _HoldingDisk();
       final backend = FileSystemBackend('/store', os: disk);
-      final bytesA = Uint8List.fromList(List.filled(40, 1));
-      final bytesB = Uint8List.fromList(List.filled(70, 2));
+      final bytesA = _bytes(40, 1);
+      final bytesB = _bytes(70, 2);
+      final held = disk.holdNextRename(_bodyTempRename);
       final a = backend.write(
         'k',
         bytesA,
         const WriteOptions(contentType: 'type/a', metadata: {'writer': 'a'}),
       );
-      await disk.reached.timeout(const Duration(seconds: 10));
+      await held.reached.timeout(_bound);
       final b = backend.write(
         'k',
         bytesB,
@@ -146,8 +187,8 @@ void main() {
       for (var i = 0; i < 50; i++) {
         await Future<void>.delayed(Duration.zero);
       }
-      disk.release();
-      await Future.wait([a, b]).timeout(const Duration(seconds: 10));
+      held.release();
+      await Future.wait([a, b]).timeout(_bound);
 
       final info = (await backend.head('k'))!;
       final bytes = await backend.read('k');
@@ -158,4 +199,57 @@ void main() {
     },
     timeout: const Timeout(Duration(seconds: 30)),
   );
+
+  test('a prefix delete asked for between the sidecar and the rename of a '
+      'commit waits for it, and leaves no metadata file behind', () async {
+    final disk = _HoldingDisk();
+    final backend = FileSystemBackend('/store', os: disk);
+    final held = disk.holdNextRename(_bodyTempRename);
+    final write = backend.write(
+      'k',
+      _bytes(40, 1),
+      const WriteOptions(contentType: 'type/a', metadata: {'writer': 'a'}),
+    );
+    await held.reached.timeout(_bound);
+    var deleted = false;
+    final delete = backend.deletePrefix('k').then((_) => deleted = true);
+    for (var i = 0; i < 50; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(deleted, isFalse, reason: 'the delete waits for the commit');
+    held.release();
+    await Future.wait([write, delete]).timeout(_bound);
+
+    expect(await backend.exists('k'), isFalse);
+    expect(await disk.fileExists('/store/k.meta.json'), isFalse);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('a write of the source asked for while a move waits to rename commits '
+      'after the move', () async {
+    final disk = _HoldingDisk();
+    final backend = FileSystemBackend('/store', os: disk);
+    await backend.write(
+      'a',
+      _bytes(40, 1),
+      const WriteOptions(contentType: 'type/a'),
+    );
+    final held = disk.holdNextRename((from, to) => from == '/store/a');
+    final move = backend.move('a', 'b');
+    await held.reached.timeout(_bound);
+    var written = false;
+    final write = backend
+        .write('a', _bytes(70, 2), const WriteOptions(contentType: 'type/b'))
+        .then((_) => written = true);
+    for (var i = 0; i < 50; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(written, isFalse, reason: 'the move holds its source');
+    held.release();
+    await Future.wait([move, write]).timeout(_bound);
+
+    expect(await backend.read('b'), _bytes(40, 1));
+    expect((await backend.head('b'))!.contentType, 'type/a');
+    expect(await backend.read('a'), _bytes(70, 2));
+    expect((await backend.head('a'))!.contentType, 'type/b');
+  }, timeout: const Timeout(Duration(seconds: 30)));
 }

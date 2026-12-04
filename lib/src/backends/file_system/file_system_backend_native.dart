@@ -413,11 +413,36 @@ class FileSystemBackend
   /// was committed or from the old sidecar. A flush that fails is never
   /// retried: the write has failed, and the kernel may have dropped the data
   /// it could not write.
+  ///
+  /// [holdWhileFilling] holds [path] from the first step: for a body whose
+  /// bytes are already in memory, so that its fill is as short as its commit,
+  /// and a prefix delete asked for meanwhile cannot remove the folder or the
+  /// temp it fills.
   Future<void> _replaceObject(
     String path,
     _FilledBody body, {
     required String? contentType,
     required Map<String, String> metadata,
+    bool holdWhileFilling = false,
+  }) {
+    Future<void> replace({required bool held}) => _fillAndCommit(
+      path,
+      body,
+      contentType: contentType,
+      metadata: metadata,
+      held: held,
+    );
+    return holdWhileFilling
+        ? _queue.run(path, () => replace(held: true))
+        : replace(held: false);
+  }
+
+  Future<void> _fillAndCommit(
+    String path,
+    _FilledBody body, {
+    required String? contentType,
+    required Map<String, String> metadata,
+    required bool held,
   }) async {
     final created = await _createFolderOf(path);
     final temps = <String>[];
@@ -439,20 +464,18 @@ class FileSystemBackend
       await _removeTemps(temps);
       rethrow;
     }
-    await _queue.run(
+    Future<void> commit() => _commitObject(
       path,
-      () => _commitObject(
-        path,
-        bodyPath: bodyPath,
-        bodyFacts: bodyFacts,
-        crc: crc,
-        moved: false,
-        created: created,
-        temps: temps,
-        contentType: contentType,
-        metadata: metadata,
-      ),
+      bodyPath: bodyPath,
+      bodyFacts: bodyFacts,
+      crc: crc,
+      moved: false,
+      created: created,
+      temps: temps,
+      contentType: contentType,
+      metadata: metadata,
     );
+    await (held ? commit() : _queue.run(path, commit));
   }
 
   /// Creates the folder of [path] and returns the folders it created.
@@ -729,6 +752,7 @@ class FileSystemBackend
         }),
         contentType: options.contentType,
         metadata: options.metadata,
+        holdWhileFilling: true,
       );
     });
   }
@@ -839,7 +863,13 @@ class FileSystemBackend
   @override
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
-    await _writing(prefix, () => _deletePrefix(prefix));
+    // Holds every path under the prefix, so a commit of one lands before the
+    // delete starts or after it ends, never between its sidecar and its
+    // rename.
+    await _writing(
+      prefix,
+      () => _queue.runPrefix('$_baseDir/$prefix', () => _deletePrefix(prefix)),
+    );
   }
 
   Future<void> _deletePrefix(String prefix) async {

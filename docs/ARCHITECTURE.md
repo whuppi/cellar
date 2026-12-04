@@ -203,19 +203,29 @@ Each names the test, or says that none exists.
    from start to end, the one it started on, even when the key is
    overwritten or deleted meanwhile; a long fill never holds a key, since
    a stream being written takes no lock while it fills and only the commit
-   is serialised (the one exception is a streamed encrypted write, which
-   holds its key until its stream ends); and `deletePrefix` while a write
-   under it is filling leaves the key with no object or a whole one, the
-   write failing with `WriteError`, never an unreadable object. Held by
+   is serialised (the exceptions are a streamed write through the
+   encryption layer, which holds its key until its stream ends, and a
+   chunk-layer `move`, which holds both keys from the read of its source to
+   the end of its commit); and `deletePrefix` while a write under it is
+   filling leaves the key with no object or a whole one, the write failing
+   with `WriteError`, never an unreadable object. A `deletePrefix` holds
+   every key under its prefix (`KeyQueue.runPrefix`), so a commit of one
+   lands before the delete starts or after it ends. The encryption layer
+   serialises every change of one key, but `deletePrefix` through it takes
+   no queue, since it would wait for a stream: a streamed write whose second
+   step finds the object deleted completes, the write having happened
+   before the delete. Encrypted reads see one object too: `readStream` and
+   `read` consume one read of the inner object and cut it into chunks
+   themselves, and `readRange`, which needs several inner calls, is checked
+   against the inner head before and after and starts over (at most four
+   attempts, then `ReadError`) when the object changed under it. Held by
    `test/batteries/key_queue_battery.dart` (the per-key queue) and
    `test/batteries/same_key_battery.dart`, run over every stack. The
    limits: two processes, or two browser tabs, on one store are not
    covered; `patchMetadata` on native is still a read followed by a write,
-   so two patches of one key at once can lose one of them; an encrypted
-   object read in several encryption chunks is read by ranges, so an
-   overwrite between two of them fails that read; and a stream that never
-   ends keeps its temp or its chunks (and, encrypted, its key) until the
-   process ends.
+   so two patches of one key at once can lose one of them; and a stream
+   that never ends keeps its temp or its chunks (and, through the encryption
+   layer, its key) until the process ends.
 10. **No `kIsWeb` in consumer code.** Every method works on every
     backend; where a platform genuinely can't deliver a behavior (e.g.
     `osManaged` on web), the parameter is accepted and the no-op is

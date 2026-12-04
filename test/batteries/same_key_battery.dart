@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 
 import '../harness/atomic_backend.dart';
 import '../harness/faulty_backend.dart';
+import '../harness/hold.dart';
 import '../harness/in_memory_backend.dart';
 
 /// A stack under test, and what the battery needs to look behind it.
@@ -19,13 +20,17 @@ typedef SameKeyStack = ({
   Future<void> Function() checkResidue,
 
   /// Holds the next `updateMetadata` that reaches the stack's inner backend
-  /// until `release` is called; `reached` completes when it has arrived. Only
-  /// a stack whose streamed write ends with an `updateMetadata` offers it.
-  /// `arrivals` counts the `updateMetadata` calls made since, the held one
-  /// included.
-  ({Future<void> reached, void Function() release, int Function() arrivals})
-  Function()?
-  holdNextUpdateMetadata,
+  /// until the hold is released. Only a stack whose streamed write ends with
+  /// an `updateMetadata` offers it. `arrivals` counts the `updateMetadata`
+  /// calls made since, the held one included.
+  ({Hold hold, int Function() arrivals}) Function()? holdNextUpdateMetadata,
+
+  /// Holds the next `readRange` that reaches the stack's inner backend.
+  Hold Function()? holdNextRangeRead,
+
+  /// Holds the next prefix delete that reaches the part of the stack that
+  /// does the removing, after the layer above has taken what it takes.
+  Hold Function()? holdNextDeletePrefix,
 });
 
 const _bound = Duration(seconds: 10);
@@ -89,10 +94,14 @@ final class _Streamed {
 
   /// Sends what is left (all of it when no half was sent) and ends the
   /// stream. Returns the error the write ended with, or null.
-  Future<Object?> finish() async {
+  Future<Object?> finish() => finishLater().timeout(_bound);
+
+  /// Sends what is left and ends the stream, and returns the future of the
+  /// write's outcome: for a write that cannot end yet.
+  Future<Object?> finishLater() {
     _controller.add(bytes.sublist(_firstHalfSent ? _half : 0));
-    await _controller.close();
-    return outcome.timeout(_bound);
+    unawaited(_controller.close());
+    return outcome;
   }
 }
 
@@ -121,19 +130,20 @@ Future<void> _expectObject(
 /// write of the key waits for the first one's stream to finish: the scenarios
 /// then never await the second writer before the first has finished, and the
 /// writer started later wins. [reportsProgress] is false for a backend whose
-/// `writeStream` does not call `onProgress`. [readersKeepTheirObject] and
-/// [rangeReadsSurviveOverwrite] are false for a stack that does not promise
-/// that a read in several steps finishes on the object it started on;
-/// [holdsMetadataStep] is true for a stack that offers
-/// `SameKeyStack.holdNextUpdateMetadata`.
+/// `writeStream` does not call `onProgress`. [holdsMetadataStep],
+/// [holdsRangeRead] and [holdsPrefixDelete] are true for a stack that offers
+/// `SameKeyStack.holdNextUpdateMetadata`, `holdNextRangeRead` and
+/// `holdNextDeletePrefix`; [encrypts] is true for a stack whose objects are
+/// encrypted by default, where a range read is also tried on a plaintext one.
 void runSameKeyBattery(
   String label,
   FutureOr<SameKeyStack> Function() create, {
   required bool serialisesStreams,
   bool reportsProgress = true,
-  bool readersKeepTheirObject = true,
-  bool rangeReadsSurviveOverwrite = true,
   bool holdsMetadataStep = false,
+  bool holdsRangeRead = false,
+  bool holdsPrefixDelete = false,
+  bool encrypts = false,
 }) {
   group('same key at once: $label', () {
     const key = 'photos/one';
@@ -180,9 +190,18 @@ void runSameKeyBattery(
         () async {
           final a = streamed(older, 'a');
           await a.feedFirstHalf();
-          await writeWhole(newer, 'b');
-          expect(await a.finish(), isNull);
-          await expectWriter(older, 'a');
+          if (serialisesStreams) {
+            // The buffered write asks for the key while A holds it: it
+            // commits after A.
+            final b = writeWhole(newer, 'b');
+            expect(await a.finish(), isNull);
+            await b.timeout(_bound);
+            await expectWriter(newer, 'b');
+          } else {
+            await writeWhole(newer, 'b');
+            expect(await a.finish(), isNull);
+            await expectWriter(older, 'a');
+          }
         },
         timeout: _testTimeout,
       );
@@ -234,10 +253,11 @@ void runSameKeyBattery(
         final c = _pattern(200, 29);
         await a.feedFirstHalf();
         if (serialisesStreams) {
-          await writeWhole(c, 'c');
+          final cDone = writeWhole(c, 'c');
           expect(await a.finish(), isNull);
           expect(await b.finish(), isNull);
-          await expectWriter(newer, 'b');
+          await cDone.timeout(_bound);
+          await expectWriter(c, 'c');
         } else {
           await b.feedFirstHalf();
           await writeWhole(c, 'c');
@@ -326,93 +346,68 @@ void runSameKeyBattery(
         );
       }
 
-      test(
-        'a read that has started finishes on the object it started on when '
-        'the key is overwritten',
-        () async {
-          await writeWhole(older, 'a');
-          final read = await pausedRead();
-          await read.paused.timeout(_bound);
-          await writeWhole(newer, 'b');
-          read.resume();
-          final result = await read.result.timeout(_bound);
-          expect(result.error, isNull);
-          expect(result.bytes, older);
-          await expectWriter(newer, 'b');
-        },
-        timeout: _testTimeout,
-        skip: readersKeepTheirObject ? false : 'this stack does not promise it',
-      );
+      test('a read that has started finishes on the object it started on when '
+          'the key is overwritten', () async {
+        await writeWhole(older, 'a');
+        final read = await pausedRead();
+        await read.paused.timeout(_bound);
+        await writeWhole(newer, 'b');
+        read.resume();
+        final result = await read.result.timeout(_bound);
+        expect(result.error, isNull);
+        expect(result.bytes, older);
+        await expectWriter(newer, 'b');
+      }, timeout: _testTimeout);
 
-      test(
-        'a read that has started finishes on the object it started on when '
-        'the key is deleted',
-        () async {
-          await writeWhole(older, 'a');
-          final read = await pausedRead();
-          await read.paused.timeout(_bound);
-          await backend.delete(key);
-          read.resume();
-          final result = await read.result.timeout(_bound);
-          expect(result.error, isNull);
-          expect(result.bytes, older);
-          expect(await backend.exists(key), isFalse);
-        },
-        timeout: _testTimeout,
-        skip: readersKeepTheirObject ? false : 'this stack does not promise it',
-      );
+      test('a read that has started finishes on the object it started on when '
+          'the key is deleted', () async {
+        await writeWhole(older, 'a');
+        final read = await pausedRead();
+        await read.paused.timeout(_bound);
+        await backend.delete(key);
+        read.resume();
+        final result = await read.result.timeout(_bound);
+        expect(result.error, isNull);
+        expect(result.bytes, older);
+        expect(await backend.exists(key), isFalse);
+      }, timeout: _testTimeout);
 
-      test(
-        'a read that has started never meets a missing chunk when a prefix '
-        'that covers the key is deleted',
-        () async {
-          await writeWhole(older, 'a');
-          final read = await pausedRead();
-          await read.paused.timeout(_bound);
-          await backend.deletePrefix('photos/');
-          read.resume();
-          final result = await read.result.timeout(_bound);
-          if (result.error == null) {
-            expect(result.bytes, older, reason: 'a whole object or an error');
-          } else {
-            expect(result.error, isA<FileNotFoundError>());
-          }
-          expect(await backend.exists(key), isFalse);
-        },
-        timeout: _testTimeout,
-        skip: readersKeepTheirObject ? false : 'this stack does not promise it',
-      );
+      test('a read that has started never meets a missing chunk when a prefix '
+          'that covers the key is deleted', () async {
+        await writeWhole(older, 'a');
+        final read = await pausedRead();
+        await read.paused.timeout(_bound);
+        await backend.deletePrefix('photos/');
+        read.resume();
+        final result = await read.result.timeout(_bound);
+        if (result.error == null) {
+          expect(result.bytes, older, reason: 'a whole object or an error');
+        } else {
+          expect(result.error, isA<FileNotFoundError>());
+        }
+        expect(await backend.exists(key), isFalse);
+      }, timeout: _testTimeout);
 
-      test(
-        'a read and a range read issued before an overwrite completes give '
-        'one whole object',
-        () async {
-          await writeWhole(older, 'a');
-          final whole = backend
-              .read(key)
-              .then<Object>((v) => v, onError: (Object e) => e);
-          final range = backend
-              .readRange(key, start: 10, length: 200)
-              .then<Object>((v) => v, onError: (Object e) => e);
-          await writeWhole(newer, 'b');
-          expect(
-            await whole.timeout(_bound),
-            anyOf(equals(older), equals(newer)),
-          );
-          expect(
-            await range.timeout(_bound),
-            anyOf(
-              equals(older.sublist(10, 210)),
-              equals(newer.sublist(10, 210)),
-            ),
-          );
-          await expectWriter(newer, 'b');
-        },
-        timeout: _testTimeout,
-        skip: rangeReadsSurviveOverwrite
-            ? false
-            : 'this stack does not promise it',
-      );
+      test('a read and a range read issued before an overwrite completes give '
+          'one whole object', () async {
+        await writeWhole(older, 'a');
+        final whole = backend
+            .read(key)
+            .then<Object>((v) => v, onError: (Object e) => e);
+        final range = backend
+            .readRange(key, start: 10, length: 200)
+            .then<Object>((v) => v, onError: (Object e) => e);
+        await writeWhole(newer, 'b');
+        expect(
+          await whole.timeout(_bound),
+          anyOf(equals(older), equals(newer)),
+        );
+        expect(
+          await range.timeout(_bound),
+          anyOf(equals(older.sublist(10, 210)), equals(newer.sublist(10, 210))),
+        );
+        await expectWriter(newer, 'b');
+      }, timeout: _testTimeout);
     });
 
     group('deletes while a write is filling', () {
@@ -422,9 +417,18 @@ void runSameKeyBattery(
           await writeWhole(older, 'a');
           final w = streamed(newer, 'b');
           await w.feedFirstHalf();
-          await backend.delete(key);
-          expect(await w.finish(), isNull);
-          await expectWriter(newer, 'b');
+          if (serialisesStreams) {
+            // The delete asks for the key while the write holds it: it runs
+            // after the write.
+            final deleted = backend.delete(key);
+            expect(await w.finish(), isNull);
+            await deleted.timeout(_bound);
+            expect(await backend.exists(key), isFalse);
+          } else {
+            await backend.delete(key);
+            expect(await w.finish(), isNull);
+            await expectWriter(newer, 'b');
+          }
         },
         timeout: _testTimeout,
       );
@@ -452,25 +456,138 @@ void runSameKeyBattery(
     if (holdsMetadataStep) {
       test('two streamed writes of different lengths leave a size that is the '
           'length of what a read returns', () async {
-        final hold = stack.holdNextUpdateMetadata!();
+        final held = stack.holdNextUpdateMetadata!();
         final a = streamed(older, 'a');
         await a.feedFirstHalf();
-        final aEnded = a.finish();
-        await hold.reached.timeout(_bound);
+        final aEnded = a.finishLater();
+        await held.hold.reached.timeout(_bound);
         // A has stored its bytes and waits to record its size.
         final b = streamed(newer, 'b');
-        final bEnded = b.finish();
+        final bEnded = b.finishLater();
         // A stack that does not hold the key lets B record its size now, and
         // the wait ends as soon as it has; a stack that holds it never does,
         // and the wait runs out.
-        for (var i = 0; i < 80 && hold.arrivals() < 2; i++) {
+        for (var i = 0; i < 80 && held.arrivals() < 2; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 5));
         }
         await Future<void>.delayed(const Duration(milliseconds: 50));
-        hold.release();
-        expect(await aEnded, isNull);
-        expect(await bEnded, isNull);
+        held.hold.release();
+        expect(await aEnded.timeout(_bound), isNull);
+        expect(await bEnded.timeout(_bound), isNull);
         await expectWriter(newer, 'b');
+      }, timeout: _testTimeout);
+
+      test('a buffered write asked for between the two steps of a streamed '
+          'write commits after them, whole', () async {
+        final held = stack.holdNextUpdateMetadata!();
+        final a = streamed(older, 'a');
+        await a.feedFirstHalf();
+        final aEnded = a.finishLater();
+        await held.hold.reached.timeout(_bound);
+        var bufferedDone = false;
+        final buffered = writeWhole(
+          newer,
+          'b',
+        ).then((_) => bufferedDone = true);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(
+          bufferedDone,
+          isFalse,
+          reason: 'the buffered write waits for the streamed one',
+        );
+        held.hold.release();
+        expect(await aEnded.timeout(_bound), isNull);
+        await buffered.timeout(_bound);
+        await expectWriter(newer, 'b');
+      }, timeout: _testTimeout);
+
+      test('a prefix delete between the two steps of a streamed write leaves '
+          'a write that completes and a key that does not exist', () async {
+        final held = stack.holdNextUpdateMetadata!();
+        final a = streamed(older, 'a');
+        await a.feedFirstHalf();
+        final aEnded = a.finishLater();
+        await held.hold.reached.timeout(_bound);
+        await backend.deletePrefix('photos/');
+        held.hold.release();
+        expect(await aEnded.timeout(_bound), isNull);
+        expect(await backend.exists(key), isFalse);
+      }, timeout: _testTimeout);
+    }
+
+    if (holdsRangeRead) {
+      for (final plaintext in [false, if (encrypts) true]) {
+        test(
+          'a range read of ${plaintext ? 'a plaintext' : 'an'} object whose '
+          'key is overwritten while it reads gives one whole range',
+          () async {
+            await backend.write(
+              key,
+              older,
+              WriteOptions(
+                contentType: 'type/a',
+                metadata: const {'writer': 'a'},
+                encrypt: plaintext ? false : null,
+              ),
+            );
+            final held = stack.holdNextRangeRead!();
+            final range = backend
+                .readRange(key, start: 10, length: 200)
+                .then<Object>((v) => v, onError: (Object e) => e);
+            await held.reached.timeout(_bound);
+            await writeWhole(newer, 'b');
+            held.release();
+            expect(
+              await range.timeout(_bound),
+              anyOf(
+                equals(older.sublist(10, 210)),
+                equals(newer.sublist(10, 210)),
+              ),
+              reason: 'one whole range, never an error and never a mix',
+            );
+          },
+          timeout: _testTimeout,
+        );
+      }
+    }
+
+    if (holdsPrefixDelete) {
+      test('a buffered write asked for while a prefix delete is half done '
+          'commits after it, whole', () async {
+        await writeWhole(older, 'a');
+        final held = stack.holdNextDeletePrefix!();
+        final deleted = backend.deletePrefix('photos/');
+        await held.reached.timeout(_bound);
+        var written = false;
+        final write = writeWhole(newer, 'b').then((_) => written = true);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(written, isFalse, reason: 'the write waits for the delete');
+        held.release();
+        await deleted.timeout(_bound);
+        await write.timeout(_bound);
+        await expectWriter(newer, 'b');
+      }, timeout: _testTimeout);
+
+      test('a streamed write that asks to commit while a prefix delete is '
+          'half done is cancelled or lands whole after it', () async {
+        final a = streamed(newer, 'b');
+        await a.feedFirstHalf();
+        final held = stack.holdNextDeletePrefix!();
+        final deleted = backend.deletePrefix('photos/');
+        await held.reached.timeout(_bound);
+        final ended = a.finishLater();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        held.release();
+        await deleted.timeout(_bound);
+        expect(await ended.timeout(_bound), anyOf(isNull, isA<WriteError>()));
+        if (await backend.head(key) == null) {
+          await expectLater(
+            backend.read(key),
+            throwsA(isA<FileNotFoundError>()),
+          );
+        } else {
+          await expectWriter(newer, 'b');
+        }
       }, timeout: _testTimeout);
     }
   });
@@ -516,24 +633,45 @@ void runSameKeyChunkBattery(String label, {required bool atomic}) {
       chunked = ChunkedBackend(backing: backing, chunkSize: 64);
     });
 
-    for (final move in [false, if (atomic) true]) {
-      test('${move ? 'move' : 'copy'} of a key overwritten while its chunks '
-          'are read gives the destination one whole object', () async {
-        await chunked.write(key, older);
-        final hold = backing.holdNextRead((record) => record.endsWith('__c2'));
-        final op = move
-            ? (chunked.capabilities.move!.move(key, 'dest'))
-            : chunked.copy(key, 'dest');
-        await hold.reached.timeout(_bound);
-        await chunked.write(key, newer);
-        hold.release();
-        await op.timeout(_bound);
-        expect(
-          await chunked.read('dest'),
-          anyOf(equals(older), equals(newer)),
-          reason: 'one whole object, never a mix or a corrupted one',
-        );
-      }, timeout: _testTimeout);
+    test('copy of a key overwritten while its chunks are read gives the '
+        'destination one whole object', () async {
+      await chunked.write(key, older);
+      final hold = backing.holdNextRead((record) => record.endsWith('__c2'));
+      final op = chunked.copy(key, 'dest');
+      await hold.reached.timeout(_bound);
+      await chunked.write(key, newer);
+      hold.release();
+      await op.timeout(_bound);
+      expect(
+        await chunked.read('dest'),
+        anyOf(equals(older), equals(newer)),
+        reason: 'one whole object, never a mix or a corrupted one',
+      );
+    }, timeout: _testTimeout);
+
+    if (atomic) {
+      test(
+        'a write of the source asked for while a move copies it commits after '
+        'the move',
+        () async {
+          await chunked.write(key, older);
+          final hold = backing.holdNextRead(
+            (record) => record.endsWith('__c2'),
+          );
+          final move = chunked.capabilities.move!.move(key, 'dest');
+          await hold.reached.timeout(_bound);
+          var written = false;
+          final write = chunked.write(key, newer).then((_) => written = true);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          expect(written, isFalse, reason: 'the move holds its source');
+          hold.release();
+          await move.timeout(_bound);
+          await write.timeout(_bound);
+          expect(await chunked.read('dest'), older);
+          expect(await chunked.read(key), newer);
+        },
+        timeout: _testTimeout,
+      );
     }
   });
 }

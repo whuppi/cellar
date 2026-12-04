@@ -3,14 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
 
-/// A call held open by [FaultyBackend] until the test releases it.
-final class _Hold {
-  _Hold(this.matches);
-
-  final bool Function(String key) matches;
-  final Completer<void> reached = Completer<void>();
-  final Completer<void> release = Completer<void>();
-}
+import 'hold.dart';
 
 /// A [ForwardingBackend] that fails on purpose and lets a test act at a
 /// chosen moment, to prove what a layer above leaves behind.
@@ -36,35 +29,32 @@ class FaultyBackend extends ForwardingBackend {
   /// the gap between a read and the write that depends on it.
   Future<void> Function()? afterManifestHead;
 
-  _Hold? _readHold;
-  _Hold? _updateMetadataHold;
+  Hold? _readHold;
+  Hold? _readRangeHold;
+  Hold? _deletePrefixHold;
+  Hold? _updateMetadataHold;
 
   /// Holds the next [read] of a record whose key [matches] open, before it
   /// reads anything: `reached` completes when the call has arrived, and the
   /// read goes on when `release` is called.
-  ({Future<void> reached, void Function() release}) holdNextRead(
-    bool Function(String key) matches,
-  ) {
-    final hold = _Hold(matches);
-    _readHold = hold;
-    return (reached: hold.reached.future, release: hold.release.complete);
-  }
+  Hold holdNextRead(bool Function(String key) matches) =>
+      _readHold = Hold(matches);
+
+  /// Holds the next [readRange] open, as [holdNextRead] does a read.
+  Hold holdNextReadRange() => _readRangeHold = Hold();
+
+  /// Holds the next [deletePrefix] open before it removes anything.
+  Hold holdNextDeletePrefix() => _deletePrefixHold = Hold();
 
   int _updateMetadataArrivals = 0;
 
   /// Holds the next [updateMetadata] open, as [holdNextRead] does a read.
   /// `arrivals` counts the [updateMetadata] calls that have arrived since,
   /// the held one included.
-  ({Future<void> reached, void Function() release, int Function() arrivals})
-  holdNextUpdateMetadata() {
-    final hold = _Hold((_) => true);
-    _updateMetadataHold = hold;
+  ({Hold hold, int Function() arrivals}) holdNextUpdateMetadata() {
+    final hold = _updateMetadataHold = Hold();
     final base = _updateMetadataArrivals;
-    return (
-      reached: hold.reached.future,
-      release: hold.release.complete,
-      arrivals: () => _updateMetadataArrivals - base,
-    );
+    return (hold: hold, arrivals: () => _updateMetadataArrivals - base);
   }
 
   /// Fails the [n]th [write] or [writeStream] from now on (1 is the next
@@ -130,10 +120,23 @@ class FaultyBackend extends ForwardingBackend {
     final hold = _readHold;
     if (hold != null && hold.matches(key)) {
       _readHold = null;
-      hold.reached.complete();
-      await hold.release.future;
+      await hold.arrive();
     }
     return inner.read(key);
+  }
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    final hold = _readRangeHold;
+    if (hold != null) {
+      _readRangeHold = null;
+      await hold.arrive();
+    }
+    return inner.readRange(key, start: start, length: length);
   }
 
   @override
@@ -150,8 +153,7 @@ class FaultyBackend extends ForwardingBackend {
     final hold = _updateMetadataHold;
     if (hold != null) {
       _updateMetadataHold = null;
-      hold.reached.complete();
-      await hold.release.future;
+      await hold.arrive();
     }
     await inner.updateMetadata(
       key,
@@ -235,6 +237,11 @@ class FaultyBackend extends ForwardingBackend {
     deletedPrefixes.add(prefix);
     _deletes++;
     if (_deletes == _failDeleteAt) throw WriteError(prefix, cause: 'injected');
+    final hold = _deletePrefixHold;
+    if (hold != null) {
+      _deletePrefixHold = null;
+      await hold.arrive();
+    }
     await inner.deletePrefix(prefix);
   }
 

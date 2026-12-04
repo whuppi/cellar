@@ -12,27 +12,49 @@ Future<void> _nothing() async {}
 /// several chunks long.
 const int sameKeyChunkSize = 64;
 
+/// The encryption chunk size the encrypted stacks use, for the same reason.
+const int sameKeyEncryptionChunkSize = 64;
+
 /// A plain [InMemoryBackend].
 SameKeyStack memorySameKeyStack() => (
   backend: InMemoryBackend(),
   checkResidue: _nothing,
   holdNextUpdateMetadata: null,
+  holdNextRangeRead: null,
+  holdNextDeletePrefix: null,
 );
 
 /// A [ChunkedBackend] over an [InMemoryBackend], and over an [AtomicBackend]
 /// when [atomic] is set.
 SameKeyStack chunkedSameKeyStack({required bool atomic}) {
   final memory = InMemoryBackend();
-  final chunked = ChunkedBackend(
-    backing: atomic ? AtomicBackend(memory) : memory,
-    chunkSize: sameKeyChunkSize,
-  );
+  final backing = atomic ? AtomicBackend(memory) : FaultyBackend(memory);
+  final chunked = ChunkedBackend(backing: backing, chunkSize: sameKeyChunkSize);
   return (
     backend: chunked,
     checkResidue: chunkResidueCheck(chunked, () async {
       return [for (final info in await memory.list('')) info.key];
     }),
     holdNextUpdateMetadata: null,
+    holdNextRangeRead: null,
+    holdNextDeletePrefix: backing.holdNextDeletePrefix,
+  );
+}
+
+/// An [EncryptedBackend] over [inner], with a [FaultyBackend] between them so
+/// the encrypted layer's calls to its inner backend can be held.
+SameKeyStack encryptedSameKeyStack(SameKeyStack inner) {
+  final faulty = FaultyBackend(inner.backend);
+  return (
+    backend: EncryptedBackend(
+      inner: faulty,
+      encryptor: FakeEncryptor(streamChunkSize: sameKeyEncryptionChunkSize),
+      keyResolver: const FixedKeyResolver('same-key'),
+    ),
+    checkResidue: inner.checkResidue,
+    holdNextUpdateMetadata: faulty.holdNextUpdateMetadata,
+    holdNextRangeRead: faulty.holdNextReadRange,
+    holdNextDeletePrefix: inner.holdNextDeletePrefix,
   );
 }
 
@@ -49,41 +71,36 @@ void runPureSameKeyBatteries() {
     'ChunkedBackend over InMemory',
     () => chunkedSameKeyStack(atomic: false),
     serialisesStreams: false,
+    holdsPrefixDelete: true,
   );
   runSameKeyBattery(
     'ChunkedBackend over a chunk store',
     () => chunkedSameKeyStack(atomic: true),
     serialisesStreams: false,
+    holdsPrefixDelete: true,
   );
-  for (final (name, inner) in <(String, SameKeyStack Function())>[
-    ('InMemory', memorySameKeyStack),
-    ('ChunkedBackend over InMemory', () => chunkedSameKeyStack(atomic: false)),
-    (
-      'ChunkedBackend over a chunk store',
-      () => chunkedSameKeyStack(atomic: true),
-    ),
-  ]) {
+  for (final (name, inner, holdsPrefixDelete)
+      in <(String, SameKeyStack Function(), bool)>[
+        ('InMemory', memorySameKeyStack, false),
+        (
+          'ChunkedBackend over InMemory',
+          () => chunkedSameKeyStack(atomic: false),
+          true,
+        ),
+        (
+          'ChunkedBackend over a chunk store',
+          () => chunkedSameKeyStack(atomic: true),
+          true,
+        ),
+      ]) {
     runSameKeyBattery(
       'EncryptedBackend over $name',
       () => encryptedSameKeyStack(inner()),
       serialisesStreams: true,
-      rangeReadsSurviveOverwrite: false,
       holdsMetadataStep: true,
+      holdsRangeRead: true,
+      holdsPrefixDelete: holdsPrefixDelete,
+      encrypts: true,
     );
   }
-}
-
-/// An [EncryptedBackend] over [inner], with a [FaultyBackend] between them so
-/// the encrypted layer's metadata step can be held.
-SameKeyStack encryptedSameKeyStack(SameKeyStack inner) {
-  final faulty = FaultyBackend(inner.backend);
-  return (
-    backend: EncryptedBackend(
-      inner: faulty,
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('same-key'),
-    ),
-    checkResidue: inner.checkResidue,
-    holdNextUpdateMetadata: faulty.holdNextUpdateMetadata,
-  );
 }

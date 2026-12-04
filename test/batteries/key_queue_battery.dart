@@ -124,5 +124,120 @@ void runKeyQueueBattery() {
         expect(queue.isIdle, isTrue);
       },
     );
+
+    group('runPrefix', () {
+      test(
+        'waits for a body on a key under the prefix that started before',
+        () async {
+          final log = <String>[];
+          final gate = Completer<void>();
+          final keyBody = queue.run('photos/a', () async {
+            await gate.future;
+            log.add('key');
+          });
+          final prefixBody = queue.runPrefix(
+            'photos/',
+            () async => log.add('prefix'),
+          );
+          await Future<void>.delayed(Duration.zero);
+          expect(log, isEmpty);
+          gate.complete();
+          await Future.wait([keyBody, prefixBody]).timeout(bound);
+          expect(log, ['key', 'prefix']);
+          expect(queue.isIdle, isTrue);
+        },
+      );
+
+      test(
+        'a body on a key under the prefix asked during it runs after',
+        () async {
+          final log = <String>[];
+          final gate = Completer<void>();
+          final prefixBody = queue.runPrefix('photos/', () async {
+            await gate.future;
+            log.add('prefix');
+          });
+          final keyBody = queue.run('photos/a', () async => log.add('key'));
+          final several = queue.runAll([
+            'x',
+            'photos/b',
+          ], () async => log.add('all'));
+          await Future<void>.delayed(Duration.zero);
+          expect(log, isEmpty);
+          gate.complete();
+          await Future.wait([prefixBody, keyBody, several]).timeout(bound);
+          expect(log, ['prefix', 'key', 'all']);
+          expect(queue.isIdle, isTrue);
+        },
+      );
+
+      test(
+        'a key outside the prefix does not wait, and neither does the prefix',
+        () async {
+          final gate = Completer<void>();
+          final prefixBody = queue.runPrefix('photos/', () => gate.future);
+          expect(
+            await queue.run('docs/a', () async => 'ran').timeout(bound),
+            'ran',
+          );
+          final other = Completer<void>();
+          final outside = queue.run('docs/b', () => other.future);
+          expect(
+            await queue.runPrefix('music/', () async => 'ran').timeout(bound),
+            'ran',
+          );
+          gate.complete();
+          other.complete();
+          await Future.wait([prefixBody, outside]).timeout(bound);
+          expect(queue.isIdle, isTrue);
+        },
+      );
+
+      test('two overlapping prefixes run in the order they arrived', () async {
+        final log = <String>[];
+        final gate = Completer<void>();
+        final first = queue.runPrefix('photos/', () async {
+          await gate.future;
+          log.add('first');
+        });
+        final second = queue.runPrefix(
+          'photos/2',
+          () async => log.add('second'),
+        );
+        final third = queue.runPrefix('ph', () async => log.add('third'));
+        await Future<void>.delayed(Duration.zero);
+        expect(log, isEmpty);
+        gate.complete();
+        await Future.wait([first, second, third]).timeout(bound);
+        expect(log, ['first', 'second', 'third']);
+        expect(queue.isIdle, isTrue);
+      });
+
+      test('the empty prefix covers every key', () async {
+        final gate = Completer<void>();
+        var ran = false;
+        final key = queue.run('any/key', () => gate.future);
+        final all = queue.runPrefix('', () async => ran = true);
+        await Future<void>.delayed(Duration.zero);
+        expect(ran, isFalse);
+        gate.complete();
+        await Future.wait([key, all]).timeout(bound);
+        expect(ran, isTrue);
+      });
+
+      test(
+        'a body that throws releases the prefix, and its error stays with it',
+        () async {
+          final failing = queue.runPrefix<void>(
+            'p/',
+            () async => throw StateError('x'),
+          );
+          final after = queue.run('p/a', () async => 'after');
+          await expectLater(failing, throwsStateError);
+          expect(await after.timeout(bound), 'after');
+          expect(queue.isIdle, isTrue);
+        },
+      );
+    });
   });
 }

@@ -108,12 +108,16 @@ void main() {
       backend: encrypted
           ? EncryptedBackend(
               inner: faulty,
-              encryptor: FakeEncryptor(),
+              encryptor: FakeEncryptor(
+                streamChunkSize: sameKeyEncryptionChunkSize,
+              ),
               keyResolver: const FixedKeyResolver('same-key'),
             )
           : idb,
       checkResidue: chunkResidueCheck(idb, () => store.listKeys('')),
       holdNextUpdateMetadata: encrypted ? faulty.holdNextUpdateMetadata : null,
+      holdNextRangeRead: encrypted ? faulty.holdNextReadRange : null,
+      holdNextDeletePrefix: null,
     );
   }
 
@@ -126,8 +130,9 @@ void main() {
     'EncryptedBackend over IndexedDbBackend',
     () => idbSameKeyStack(encrypted: true),
     serialisesStreams: true,
-    rangeReadsSurviveOverwrite: false,
     holdsMetadataStep: true,
+    holdsRangeRead: true,
+    encrypts: true,
   );
   runKeyNamespaceBattery(
     'IndexedDbBackend',
