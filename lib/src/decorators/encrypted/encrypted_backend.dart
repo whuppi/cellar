@@ -529,6 +529,9 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   /// ([inner]), since the ciphertext does not depend on the storage key;
   /// exactly one key throws `EncryptionKeyMissingError`, and two different
   /// keys re-encrypt the object into the destination, then delete the source.
+  /// The inner moves keep the time the object was written; the re-encrypting
+  /// move writes new bytes, so the destination takes a new time. It is the one
+  /// move that does not keep it.
   Future<void> _move(
     String sourceKey,
     String destKey,

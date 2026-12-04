@@ -700,6 +700,17 @@ void runStorageBackendConformance(
         });
       });
 
+      test('keeps the time the object was written', () async {
+        await run((mover) async {
+          await backend.write('from', bytes('x'));
+          final written = (await backend.head('from'))!.lastModified;
+          // Long enough that a copy would be stamped later.
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await mover.move('from', 'to');
+          expect((await backend.head('to'))!.lastModified, written);
+        });
+      });
+
       test('leaves no object at the source', () async {
         await run((mover) async {
           await backend.write('from', bytes('x'));

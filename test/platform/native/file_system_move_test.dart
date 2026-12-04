@@ -111,6 +111,14 @@ void main() {
       expect(files(), ['b/dst', 'b/dst.meta.json']);
     });
 
+    test('keeps the time the object was written', () async {
+      await backend.write('src', bytes('payload'), opts);
+      final written = (await backend.head('src'))!.lastModified;
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await backend.move('src', 'dst');
+      expect((await backend.head('dst'))!.lastModified, written);
+    });
+
     test('replaces an object that has other metadata', () async {
       await backend.write('src', bytes('new'), opts);
       await backend.write(

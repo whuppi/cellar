@@ -11,8 +11,10 @@ abstract interface class ObjectMover {
   /// Moves the object at [sourceKey] to [destKey], which is a different key:
   /// the caller handles a move onto the same key.
   ///
-  /// Afterwards [destKey] holds the object with its bytes, content type and
-  /// metadata, and [sourceKey] holds none. A crash leaves the source whole, or
+  /// Afterwards [destKey] holds the object with its bytes, content type,
+  /// metadata and last-modified time, and [sourceKey] holds none: a move
+  /// writes no bytes, so the time the object was written stays, as it does
+  /// when only its metadata changes. A crash leaves the source whole, or
   /// the destination whole, or both; never neither, and never a destination
   /// that holds one object's bytes with another object's content type or
   /// metadata. A destination that holds an object is replaced.

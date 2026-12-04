@@ -276,6 +276,19 @@ void runScopeBattery() {
           expect(info.metadata, isEmpty);
         });
 
+        test('keeps the time the object was written, where the stack '
+            'renames', () async {
+          if (stack.capabilities.move == null) {
+            markTestSkipped('this stack offers no mover: a copy is stamped');
+            return;
+          }
+          await seed('a', [1, 2], 'c/t', {'k': 'v'});
+          final written = (await scope.head('a'))!.lastModified;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await scope.move('a', 'b');
+          expect((await scope.head('b'))!.lastModified, written);
+        });
+
         test('leaves nothing of the source in any read', () async {
           await seed('a', [1, 2], 'c/t', {'k': 'v'});
           await seed('other', [3], null, const {});

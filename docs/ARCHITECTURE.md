@@ -514,8 +514,17 @@ the destination names the moved body by the source file's size and modification
 time (the rename keeps both) and, when the source's own sidecar holds it, its
 CRC-32, and keeps the destination's old object as `previous`; it is committed
 first. The source file is then renamed over the destination: the one commit
-point. The destination's folder and the source's are flushed, and the source's
-sidecar is deleted last, without a flush. When neither side has a sidecar and
+point. The move then looks at the source name once: a rename between two
+names of one file does nothing, and a crash can leave a body under both names,
+so when the source name is still there and `FileSystemOs.sameFile` says it is
+the moved file, that name is removed; a different file there is another
+writer's object and stays, with its sidecar. The destination's folder and the
+source's are flushed, and the source's sidecar is deleted last, without a
+flush, unless a different file holds the source name. The look costs one
+`fileExists` call per move, and a `sameFile` call only when the source name is
+still there. `sameFile` is `FileSystemEntity.identical`, which compares the
+files the two paths resolve to (two names of one file, not two files with the
+same bytes, and not a link and its target). When neither side has a sidecar and
 the source has no metadata, a move is the rename and the folder flush. A folder
 the move creates is flushed before the rename, since the rename removes the
 only other name of the body. A failure before the rename leaves the source body
@@ -899,7 +908,9 @@ value is fixed for the life of the backend and built once, in its constructor.
 offers one, and copies then deletes the source when not; both go through the
 scope's error wrapper, and `Cellar.move` announces the same keys either way.
 `ObjectMover`'s promise: afterwards the destination holds the object with its
-content type and metadata and the source holds none; a crash leaves the source,
+content type, metadata and last-modified time and the source holds none (a move
+writes no bytes, so the time the object was written stays, as it does for a
+metadata change); a crash leaves the source,
 the destination or both, never neither, and never a destination that holds one
 object's bytes with another's metadata; a missing source throws
 `FileNotFoundError` naming it and changes nothing; the key rule of a write
@@ -909,7 +920,8 @@ an object that is not encrypted, two keys that do not resolve (a locked copy)
 and the same key on both sides are the inner backend's move, since the
 ciphertext does not depend on the storage key; exactly one resolved key throws
 `EncryptionKeyMissingError` and moves nothing; two different keys re-encrypt
-into the destination and then delete the source. Held by the "the move
+into the destination and then delete the source; that move writes new bytes,
+so it is the one move that takes a new time. Held by the "the move
 capability" group of `batteries/conformance_battery.dart` (every backend that
 offers one), the "move over …" groups of `batteries/scope_battery.dart` (one
 result whether the stack renames or copies), the "move key-resolution matrix"
