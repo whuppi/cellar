@@ -568,6 +568,42 @@ void runSameKeyBattery(
         await expectWriter(newer, 'b');
       }, timeout: _testTimeout);
 
+      test('a streamed write that starts while a prefix delete is half done '
+          'completes after it, whole', () async {
+        await backend.write('photos/seed', older);
+        final held = stack.holdNextDeletePrefix!();
+        final deleted = backend.deletePrefix('photos/');
+        await held.reached.timeout(_bound);
+        final a = streamed(newer, 'b');
+        final ended = a.finishLater();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        held.release();
+        await deleted.timeout(_bound);
+        expect(await ended.timeout(_bound), isNull);
+        await expectWriter(newer, 'b');
+      }, timeout: _testTimeout);
+
+      test('a copy onto a key under a prefix whose delete is half done '
+          'completes after it, whole', () async {
+        await backend.write(
+          'other/source',
+          older,
+          const WriteOptions(contentType: 'type/a', metadata: {'writer': 'a'}),
+        );
+        await backend.write('photos/seed', older);
+        final held = stack.holdNextDeletePrefix!();
+        final deleted = backend.deletePrefix('photos/');
+        await held.reached.timeout(_bound);
+        final copied = backend
+            .copy('other/source', key)
+            .then<Object?>((_) => null, onError: (Object e) => e);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        held.release();
+        await deleted.timeout(_bound);
+        expect(await copied.timeout(_bound), isNull);
+        await expectWriter(older, 'a');
+      }, timeout: _testTimeout);
+
       test('a streamed write that asks to commit while a prefix delete is '
           'half done is cancelled or lands whole after it', () async {
         final a = streamed(newer, 'b');

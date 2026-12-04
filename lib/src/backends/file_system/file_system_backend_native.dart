@@ -432,9 +432,11 @@ class FileSystemBackend
       metadata: metadata,
       held: held,
     );
-    return holdWhileFilling
-        ? _queue.run(path, () => replace(held: true))
-        : replace(held: false);
+    if (holdWhileFilling) return _queue.run(path, () => replace(held: true));
+    // A fill that holds no key still starts after what holds the key now: a
+    // prefix delete that is running removes the folder and the temp a fill
+    // would create inside the tree it is deleting.
+    return _queue.run(path, () async {}).then((_) => replace(held: false));
   }
 
   Future<void> _fillAndCommit(

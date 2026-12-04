@@ -210,7 +210,11 @@ Each names the test, or says that none exists.
    filling leaves the key with no object or a whole one, the write failing
    with `WriteError`, never an unreadable object. A `deletePrefix` holds
    every key under its prefix (`KeyQueue.runPrefix`), so a commit of one
-   lands before the delete starts or after it ends. The encryption layer
+   lands before the delete starts or after it ends, and a write that starts
+   while the delete runs starts after it, on every stack (a streamed write,
+   `copy` or `copyDatabaseFile` on the filesystem passes through the queue
+   once before it creates its folder and temp). A buffered filesystem write
+   holds its key for its short fill, since its bytes are in memory. The encryption layer
    serialises every change of one key, but `deletePrefix` through it takes
    no queue, since it would wait for a stream: a streamed write whose second
    step finds the object deleted completes, the write having happened
