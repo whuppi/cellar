@@ -594,6 +594,15 @@ final class _ScopedStoredBytes implements StoredBytesReporter {
               ),
             );
           }
+        case StoredBytesChanging():
+          if (report.key.startsWith(_scoped)) {
+            onReport(
+              StoredBytesChanging(
+                report.key.substring(_scoped.length),
+                before: report.before,
+              ),
+            );
+          }
         case StoredBytesUnknown():
           if (report.prefix.startsWith(_scoped)) {
             onReport(

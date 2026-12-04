@@ -44,6 +44,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   /// older version (which allowed both `a` and `a/x`) holds them.
   void plant(String key, Uint8List bytes) {
     final before = _data[key]?.length ?? 0;
+    _reports.changing(key, before: before);
     _data[key] = Uint8List.fromList(bytes);
     _contentType[key] = null;
     _metadata[key] = {};
@@ -77,6 +78,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     checkNotDisposed();
     requireFreeKey(key);
     final before = _data[key]?.length ?? 0;
+    _reports.changing(key, before: before);
     _data[key] = Uint8List.fromList(bytes);
     _contentType[key] = options.contentType;
     _metadata[key] = Map.of(options.metadata);
@@ -149,8 +151,11 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   @override
   Future<void> delete(String key) async {
     checkNotDisposed();
-    final before = _remove(key);
-    _reports.changed(key, before: before, after: 0);
+    final held = _data[key];
+    if (held == null) return;
+    _reports.changing(key, before: held.length);
+    _remove(key);
+    _reports.changed(key, before: held.length, after: 0);
   }
 
   int _remove(String key) {
@@ -164,6 +169,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   @override
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
+    _reports.unknown(prefix);
     final victims = _data.keys.where((k) => k.startsWith(prefix)).toList();
     for (final k in victims) {
       _remove(k);
@@ -223,6 +229,8 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     if (!_data.containsKey(sourceKey)) throw FileNotFoundError(sourceKey);
     requireFreeKey(destKey);
     final before = _data[destKey]?.length ?? 0;
+    _reports.changing(sourceKey, before: _data[sourceKey]!.length);
+    _reports.changing(destKey, before: before);
     final moved = _data.remove(sourceKey)!;
     _data[destKey] = moved;
     _contentType[destKey] = _contentType.remove(sourceKey);
@@ -239,6 +247,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     if (src == null) throw FileNotFoundError(sourceKey);
     requireFreeKey(destKey);
     final before = _data[destKey]?.length ?? 0;
+    _reports.changing(destKey, before: before);
     _data[destKey] = Uint8List.fromList(src);
     _contentType[destKey] = _contentType[sourceKey];
     _metadata[destKey] = Map.of(_metadata[sourceKey] ?? const {});

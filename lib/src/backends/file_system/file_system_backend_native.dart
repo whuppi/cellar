@@ -528,6 +528,15 @@ class FileSystemBackend
     var removeSidecar = false;
     var committedSidecar = false;
     var sourceHoldsAnother = false;
+    // The notices of the keys this commit changes, closed on every path out
+    // with what is true by then. The source of a move is unknown from the
+    // rename until its name is seen to be gone.
+    String? destKey;
+    var destBefore = 0;
+    var destAfter = 0;
+    String? sourceKey;
+    var sourceAfter = bodyFacts.size;
+    var sourceUnknown = false;
     try {
       // The rename of a moved body removes the source name, so the folders
       // this call created are on the disk before it: a crash must not lose
@@ -537,12 +546,22 @@ class FileSystemBackend
       final hasMetadata = contentType != null || metadata.isNotEmpty;
       final hadSidecar = await _os.fileExists(sidecarPath);
       removeSidecar = !hasMetadata && hadSidecar;
-      // The stored bytes the rename replaces, read inside the queue so they
-      // are what the previous commit left; null until read.
-      int? replaced;
+      // What the rename replaces, read inside the queue so it is what the
+      // previous commit left.
+      final oldFacts = reportChanges || hasMetadata || hadSidecar
+          ? await _os.statFile(path)
+          : null;
+      if (reportChanges) {
+        destKey = _keyOfPath(path);
+        destBefore = oldFacts?.size ?? 0;
+        destAfter = destBefore;
+        _reports.changing(destKey, before: destBefore);
+      }
+      if (moved) {
+        sourceKey = _keyOfPath(bodyPath);
+        _reports.changing(sourceKey, before: bodyFacts.size);
+      }
       if (hasMetadata || hadSidecar) {
-        final oldFacts = await _os.statFile(path);
-        replaced = oldFacts?.size ?? 0;
         final old = oldFacts == null
             ? SidecarEntry.none
             : await _entryAt(path, oldFacts);
@@ -579,9 +598,6 @@ class FileSystemBackend
         committedSidecar = !hadSidecar;
       }
 
-      if (reportChanges) {
-        replaced ??= (await _os.statFile(path))?.size ?? 0;
-      }
       try {
         await _os.renameOver(bodyPath, path);
       } on FileSystemException {
@@ -611,13 +627,10 @@ class FileSystemBackend
         }
         await _os.renameOver(bodyPath, path);
       }
-      if (reportChanges) {
-        _reports.changed(
-          _keyOfPath(path),
-          before: replaced ?? 0,
-          after: bodyFacts.size,
-        );
-      }
+      // The commit point has passed: the destination holds the body, and the
+      // source name is gone or not, which is found out below.
+      destAfter = bodyFacts.size;
+      sourceUnknown = moved;
       // A rename between two names of one file does nothing, and a crash can
       // leave a body under both names: the source name that is still there
       // then names the moved file, and is removed. A file there that is not
@@ -626,21 +639,14 @@ class FileSystemBackend
       if (moved && await _os.fileExists(bodyPath)) {
         if (await _namesOneFile(bodyPath, path)) {
           await _os.deleteFile(bodyPath);
-          _reports.changed(
-            _keyOfPath(bodyPath),
-            before: bodyFacts.size,
-            after: 0,
-          );
+          sourceAfter = 0;
+          sourceUnknown = false;
         } else {
           sourceHoldsAnother = true;
-          _reports.unknown(_keyOfPath(bodyPath));
         }
       } else if (moved) {
-        _reports.changed(
-          _keyOfPath(bodyPath),
-          before: bodyFacts.size,
-          after: 0,
-        );
+        sourceAfter = 0;
+        sourceUnknown = false;
       }
       await _os.flush(
         files: const [],
@@ -654,6 +660,21 @@ class FileSystemBackend
     } catch (_) {
       await _removeTemps(temps);
       rethrow;
+    } finally {
+      if (destKey != null) {
+        _reports.changed(destKey, before: destBefore, after: destAfter);
+      }
+      if (sourceKey != null) {
+        if (sourceUnknown) {
+          _reports.unknown(sourceKey);
+        } else {
+          _reports.changed(
+            sourceKey,
+            before: bodyFacts.size,
+            after: sourceAfter,
+          );
+        }
+      }
     }
     if (removeSidecar) await _os.deleteFile(sidecarPath);
     if (moved && !sourceHoldsAnother) {
@@ -893,9 +914,15 @@ class FileSystemBackend
         // delete can come back after a power cut.
         final facts = await _os.statFile(file);
         if (facts != null) {
-          await _os.deleteFile(file);
-          _reports.changed(key, before: facts.size, after: 0);
-          await _flushFolders({_parentOf(file)});
+          _reports.changing(key, before: facts.size);
+          var after = facts.size;
+          try {
+            await _os.deleteFile(file);
+            after = 0;
+            await _flushFolders({_parentOf(file)});
+          } finally {
+            _reports.changed(key, before: facts.size, after: after);
+          }
         }
         if (await _os.fileExists(sidecar)) {
           await _os.deleteFile(sidecar);
@@ -914,10 +941,12 @@ class FileSystemBackend
     await _writing(
       prefix,
       () => _queue.runPrefix('$_baseDir/$prefix', () async {
+        // Before the work and after it: a count that began in between is
+        // spoiled by the second, also when the work fails part way.
+        _reports.unknown(prefix);
         try {
           await _deletePrefix(prefix);
         } finally {
-          // Also when it fails part way: what it removed is not measured.
           _reports.unknown(prefix);
         }
       }),

@@ -320,75 +320,79 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         // comes first, as separate calls.
         if (_store == null) await _requireFreeKey(key);
         final replaced = await _readManifest(key);
-        final generation = _nextGeneration(key, replaced);
-        final store = _store;
-        if (store != null) {
-          // Every chunk, the manifest and the removal of every record the
-          // manifest does not name become visible together, or not at all.
-          final puts = <String, ({Uint8List bytes, WriteOptions options})>{};
-          var chunkCount = 0;
-          for (var offset = 0; offset < bytes.length; offset += chunkSize) {
-            final end = offset + chunkSize > bytes.length
-                ? bytes.length
-                : offset + chunkSize;
-            puts[chunkKeyFor(key, generation, chunkCount)] = (
-              bytes: Uint8List.sublistView(bytes, offset, end),
-              options: const WriteOptions(),
-            );
-            chunkCount++;
-          }
-          puts[_manifestKey(key)] = _manifestPut(
-            generation: generation,
-            chunkCount: chunkCount,
-            totalSize: bytes.length,
-            contentType: options.contentType,
-            metadata: options.metadata,
-          );
-          await _applyCreating(
-            store,
-            key,
-            puts: puts,
-            deletes:
-                await _garbageOf(
-                  key,
-                  current: (generation: generation, chunkCount: chunkCount),
-                ) ??
-                const [],
-          );
-          _reports.changed(
-            key,
-            before: replaced?.totalSize ?? 0,
-            after: bytes.length,
-          );
-          return;
-        }
-        final put = <String>[];
-        final int chunkCount;
+        final before = replaced?.totalSize ?? 0;
+        _reports.changing(key, before: before);
+        var after = before;
         try {
-          chunkCount = await _writeChunksFromBytes(key, generation, bytes, put);
-          await _writeManifest(
-            key,
-            generation: generation,
-            chunkCount: chunkCount,
-            totalSize: bytes.length,
-            contentType: options.contentType,
-            metadata: options.metadata,
+          final generation = _nextGeneration(key, replaced);
+          final store = _store;
+          if (store != null) {
+            // Every chunk, the manifest and the removal of every record the
+            // manifest does not name become visible together, or not at all.
+            final puts = <String, ({Uint8List bytes, WriteOptions options})>{};
+            var chunkCount = 0;
+            for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+              final end = offset + chunkSize > bytes.length
+                  ? bytes.length
+                  : offset + chunkSize;
+              puts[chunkKeyFor(key, generation, chunkCount)] = (
+                bytes: Uint8List.sublistView(bytes, offset, end),
+                options: const WriteOptions(),
+              );
+              chunkCount++;
+            }
+            puts[_manifestKey(key)] = _manifestPut(
+              generation: generation,
+              chunkCount: chunkCount,
+              totalSize: bytes.length,
+              contentType: options.contentType,
+              metadata: options.metadata,
+            );
+            await _applyCreating(
+              store,
+              key,
+              puts: puts,
+              deletes:
+                  await _garbageOf(
+                    key,
+                    current: (generation: generation, chunkCount: chunkCount),
+                  ) ??
+                  const [],
+            );
+            after = bytes.length;
+            return;
+          }
+          final put = <String>[];
+          final int chunkCount;
+          try {
+            chunkCount = await _writeChunksFromBytes(
+              key,
+              generation,
+              bytes,
+              put,
+            );
+            await _writeManifest(
+              key,
+              generation: generation,
+              chunkCount: chunkCount,
+              totalSize: bytes.length,
+              contentType: options.contentType,
+              metadata: options.metadata,
+            );
+          } on Object {
+            await _discard(put);
+            rethrow;
+          }
+          after = bytes.length;
+          await _removeRecords(
+            await _garbageOf(
+              key,
+              current: (generation: generation, chunkCount: chunkCount),
+            ),
           );
-        } on Object {
-          await _discard(put);
-          rethrow;
+        } finally {
+          _reports.changed(key, before: before, after: after);
         }
-        _reports.changed(
-          key,
-          before: replaced?.totalSize ?? 0,
-          after: bytes.length,
-        );
-        await _removeRecords(
-          await _garbageOf(
-            key,
-            current: (generation: generation, chunkCount: chunkCount),
-          ),
-        );
       });
 
   /// The generation a new write of [key] takes, [manifest] being what the key
@@ -557,65 +561,84 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     Future<void> commit() async {
       final current = (generation: generation, chunkCount: chunkCount);
       final store = _store;
-      ChunkedManifest? replaced;
+      // The notices are made once the manifest that is replaced is read, and
+      // closed on every path out, with what is true by then.
+      var noticed = false;
+      var before = 0;
+      var after = 0;
+      var sourceGone = false;
       try {
-        if (_states[key]?.cancelled.contains(generation) ?? false) {
-          throw WriteError(
-            key,
-            cause: 'the key was deleted by prefix while it was being written',
-          );
-        }
-        // A manifest read here raises the floor, as every one does.
-        replaced = await _readManifest(key);
-        if (store != null) {
-          final sourceRecords = removeSource == null
-              ? const <String>[]
-              : await _sourceRecordsOf(removeSource);
-          await _applyCreating(
-            store,
-            key,
-            puts: {
-              _manifestKey(key): _manifestPut(
-                generation: generation,
-                chunkCount: chunkCount,
-                totalSize: totalSize,
-                contentType: contentType,
-                metadata: metadata,
-              ),
-            },
-            deletes: [
-              ...sourceRecords,
-              ...await _garbageOf(key, current: current) ?? const <String>[],
-            ],
-            writtenAt: writtenAt == null
-                ? const {}
-                : {_manifestKey(key): writtenAt},
-          );
-          _reports.changed(
-            key,
-            before: replaced?.totalSize ?? 0,
-            after: totalSize,
-          );
-          // The same step deleted the source's manifest.
-          if (removeSource != null) {
-            _reports.changed(removeSource, before: totalSize, after: 0);
+        try {
+          if (_states[key]?.cancelled.contains(generation) ?? false) {
+            throw WriteError(
+              key,
+              cause: 'the key was deleted by prefix while it was being written',
+            );
           }
-          return;
+          // A manifest read here raises the floor, as every one does.
+          final replaced = await _readManifest(key);
+          before = replaced?.totalSize ?? 0;
+          after = before;
+          _reports.changing(key, before: before);
+          if (removeSource != null) {
+            _reports.changing(removeSource, before: totalSize);
+          }
+          noticed = true;
+          if (store != null) {
+            final sourceRecords = removeSource == null
+                ? const <String>[]
+                : await _sourceRecordsOf(removeSource);
+            await _applyCreating(
+              store,
+              key,
+              puts: {
+                _manifestKey(key): _manifestPut(
+                  generation: generation,
+                  chunkCount: chunkCount,
+                  totalSize: totalSize,
+                  contentType: contentType,
+                  metadata: metadata,
+                ),
+              },
+              deletes: [
+                ...sourceRecords,
+                ...await _garbageOf(key, current: current) ?? const <String>[],
+              ],
+              writtenAt: writtenAt == null
+                  ? const {}
+                  : {_manifestKey(key): writtenAt},
+            );
+            after = totalSize;
+            // The same step deleted the source's manifest.
+            sourceGone = true;
+            return;
+          }
+          await _writeManifest(
+            key,
+            generation: generation,
+            chunkCount: chunkCount,
+            totalSize: totalSize,
+            contentType: contentType,
+            metadata: metadata,
+          );
+          after = totalSize;
+        } on Object {
+          await _discard(put);
+          rethrow;
         }
-        await _writeManifest(
-          key,
-          generation: generation,
-          chunkCount: chunkCount,
-          totalSize: totalSize,
-          contentType: contentType,
-          metadata: metadata,
-        );
-      } on Object {
-        await _discard(put);
-        rethrow;
+        await _removeRecords(await _garbageOf(key, current: current));
+      } finally {
+        if (noticed) {
+          _reports.changed(key, before: before, after: after);
+          if (removeSource != null) {
+            _reports.changed(
+              removeSource,
+              before: totalSize,
+              after: sourceGone ? 0 : totalSize,
+            );
+          }
+        }
       }
-      _reports.changed(key, before: replaced?.totalSize ?? 0, after: totalSize);
-      await _removeRecords(await _garbageOf(key, current: current));
     }
 
     return removeSource != null ? commit() : _queue.run(key, commit);
@@ -847,23 +870,32 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     final chunkRecords = await _garbageOf(key) ?? const <String>[];
     if (manifest == null && chunkRecords.isEmpty) return;
     final store = _store;
-    if (store != null) {
-      await store.applyAtomically(
-        puts: const {},
-        deletes: [if (manifest != null) _manifestKey(key), ...chunkRecords],
-      );
-      if (manifest != null) {
-        _reports.changed(key, before: manifest.totalSize, after: 0);
+    // Chunk records no manifest names are not objects: only a manifest is
+    // noticed, and it is closed on every path out.
+    final before = manifest?.totalSize ?? 0;
+    var after = before;
+    if (manifest != null) _reports.changing(key, before: before);
+    try {
+      if (store != null) {
+        await store.applyAtomically(
+          puts: const {},
+          deletes: [if (manifest != null) _manifestKey(key), ...chunkRecords],
+        );
+        after = 0;
+        return;
       }
-      return;
+      // With the manifest gone the key reads as absent, and a failure after it
+      // leaves garbage, never a manifest without its chunks.
+      if (manifest != null) {
+        await _backing.delete(_manifestKey(key));
+        after = 0;
+      }
+      await _removeRecords(chunkRecords);
+    } finally {
+      if (manifest != null) {
+        _reports.changed(key, before: before, after: after);
+      }
     }
-    // With the manifest gone the key reads as absent, and a failure after it
-    // leaves garbage, never a manifest without its chunks.
-    if (manifest != null) {
-      await _backing.delete(_manifestKey(key));
-      _reports.changed(key, before: manifest.totalSize, after: 0);
-    }
-    await _removeRecords(chunkRecords);
   });
 
   /// The chunk records of [key] that nothing needs: those the manifest being
@@ -946,10 +978,12 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     await _namingPrefix(
       prefix,
       () => _queue.runPrefix(prefix, () async {
+        // Before the work and after it: a count that began in between is
+        // spoiled by the second, also when the work fails part way.
+        _reports.unknown(prefix);
         try {
           await _deletePrefix(prefix);
         } finally {
-          // Also when it fails part way: what it removed is not measured.
           _reports.unknown(prefix);
         }
       }),

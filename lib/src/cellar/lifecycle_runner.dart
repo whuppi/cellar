@@ -117,6 +117,8 @@ class LifecycleRunner {
         final known = bucket.known;
         if (known != null) bucket.known = known + report.after - report.before;
         bucket.walk?.changed(report);
+      case StoredBytesChanging():
+        bucket.walk?.changing(report);
       case StoredBytesUnknown():
         bucket.known = null;
         bucket.walk?.spoiled = true;
@@ -524,22 +526,37 @@ class _Walk {
 
   void releaseOwn() => _ownKey = null;
 
+  /// A mutation of the key is about to commit: from now on the walk takes the
+  /// key's size from the reports, before any listing can show the change.
+  void changing(StoredBytesChanging report) {
+    if (report.key == _ownKey) return;
+    final touch = _touch(report.key, report.before);
+    if (touch != null) touch.pending = true;
+  }
+
   void changed(StoredBytesChanged report) {
     if (report.key == _ownKey) {
       sum += report.after - _ownCounted;
       _ownCounted = report.after;
       return;
     }
-    var touch = _touched[report.key];
-    if (touch == null) {
-      if (_touched.length >= maxTouched) {
-        spoiled = true;
-        return;
-      }
-      touch = _touched[report.key] = _Touch(report.before);
-    }
+    final touch = _touch(report.key, report.before);
+    if (touch == null) return;
+    touch.pending = false;
     touch.after = report.after;
     if (report.after == 0 && !touch.metAfter) touch.wasGone = true;
+  }
+
+  /// The record of [key], made with [firstBefore] when there is none; null
+  /// (and the walk is spoiled) when [maxTouched] keys are followed already.
+  _Touch? _touch(String key, int firstBefore) {
+    final touch = _touched[key];
+    if (touch != null) return touch;
+    if (_touched.length >= maxTouched) {
+      spoiled = true;
+      return null;
+    }
+    return _touched[key] = _Touch(firstBefore);
   }
 
   /// The bytes the bucket holds, as far as the walk and the reports say.
@@ -556,16 +573,21 @@ class _Walk {
   bool get isExact =>
       !spoiled &&
       !_touched.values.any(
-        (touch) => !touch.metAfter && touch.firstBefore > 0 && touch.wasGone,
+        (touch) =>
+            touch.pending ||
+            (!touch.metAfter && touch.firstBefore > 0 && touch.wasGone),
       );
 }
 
 /// What the reports of one key said during a walk.
 class _Touch {
-  _Touch(this.firstBefore);
+  _Touch(this.firstBefore) : after = firstBefore;
 
   final int firstBefore;
-  int after = 0;
+  int after;
   bool metAfter = false;
   bool wasGone = false;
+
+  /// A notice for the key is open: its commit has not said what it did.
+  bool pending = false;
 }

@@ -1053,62 +1053,87 @@ does not return (a sidecar, a write temp, a chunk record, a hidden decrypt
 temp) has none and is never reported. A report of 0 means no object, so an
 empty object is the same as none in a total.
 
-**The law of a report.**
+**The law of a report.** There are three reports: a notice,
+`StoredBytesChanging(key, before)`; `StoredBytesChanged(key, before, after)`;
+and `StoredBytesUnknown(prefix)` for objects whose keys begin with a raw string
+prefix and changed by an amount the backend did not measure.
 
-- It is made after the mutation's commit point and before the mutation's
-  future completes, synchronously. A caller that awaits a write and then asks
-  a listener's total sees the write in it. A listing that returns an object's
-  new size was answered after the report for it was delivered.
-- It is made if and only if a listing would now answer differently. A
-  mutation that failed before its commit point reports nothing; one that
-  failed after it (a flush that fails after the rename) has reported.
+- A notice is made inside the key's commit queue, after `before` is read and
+  before the first step that can change what a listing answers for the key
+  (the sidecar commit and body rename; the manifest put or the atomic step;
+  the delete of a body or a manifest), synchronously. The queue is not
+  reentrant, so a report is made from inside the routine that holds the key.
+- Every notice is closed, on every path: by `changed` once the commit point
+  has passed (`after == before` when the mutation failed before it and nothing
+  changed), or by `unknown` when the backend cannot say what happened, as
+  when the source of a move cannot be checked after the rename. A failure
+  after the commit point still closes with what is true. A move gives a notice
+  for each of its two keys.
+- A mutation that changes nothing a listing answers and never starts a commit
+  (a delete of a key that does not exist, a refused key, a failure before
+  `before` is read) makes neither.
+- The closing `changed` is made before the mutation's future completes,
+  synchronously. A caller that awaits a write and then asks a listener's total
+  sees the write in it.
 - Reports for one key arrive in the order the mutations committed, and each
   one's `before` is the previous one's `after`: the size is read inside the
-  key's commit queue, never before it. The queue is not reentrant, so a
-  report is made from inside the routine that holds the key.
+  key's commit queue, never before it.
+- A prefix delete, a database file and every other change that is not
+  measured report `unknown` before the work starts and again after it ends,
+  also when it fails part way, so a count that began in between is spoiled by
+  the second.
 - A listener that throws does not fail the mutation and does not stop the
   other listeners; the error goes to `Zone.current.handleUncaughtError`.
 
-There are two reports: `StoredBytesChanged(key, before, after)`, and
-`StoredBytesUnknown(prefix)` for objects whose keys begin with a raw string
-prefix and changed by an amount the backend did not measure.
+Nothing relies on when a listing changes relative to a report. A layer over a
+backing that goes on working after its record is visible (a chunk layer over a
+store whose `write` returns later than the record can be read) reports later
+than a listing can show the change, and the notice, which names the key before
+the first visible step, is what a walk relies on.
 
 **Who reports what.**
 
 | Layer | Operation | Report |
 |---|---|---|
-| `FileSystemBackend` | a commit at a key (write, writeStream, copy's destination, move's destination) | `changed` with the body file's size read in the queue before the rename, right after the rename and before the flush |
-| | `move`, the source | `changed(source, size, 0)` once the source name is gone; `unknown(source)` when another file holds the name afterwards |
-| | `delete` | `changed(key, size, 0)` right after the body file is deleted |
-| | `deletePrefix` | `unknown(prefix)` once, also when it fails part way |
+| `FileSystemBackend` | a commit at a key (write, writeStream, copy's destination, move's destination) | a notice with the body file's size read in the queue before the sidecar commit, and `changed` when the commit ends: the new size once the body is renamed, the old one when it failed before |
+| | `move`, the source | a notice with the notice of the destination, closed by `changed(source, size, 0)` once the source name is gone, or `unknown(source)` when another file holds the name afterwards or the name cannot be checked |
+| | `delete` | a notice with the size from the stat, closed by `changed(key, size, 0)` once the body file is deleted |
+| | `deletePrefix` | `unknown(prefix)` before the work and after it, also when it fails part way |
 | | `databaseFile` | `unknown(key)`: an engine writes there without telling cellar |
-| | `copyDatabaseFile` | nothing for the commit; `unknown(destKey)` on the destination backend |
-| `ChunkedBackend` | a commit (write, writeStream, copy, move's destination) | `changed` with the manifest's total size read inside the commit, right after the manifest is put or the atomic step succeeds |
-| | `move`, the source; `delete` | `changed(key, total, 0)` in the same place |
-| | `deletePrefix` | `unknown(prefix)` once |
+| | `copyDatabaseFile` | nothing for the commit; `unknown(destKey)` on the destination backend, which `databaseFile` makes before the copy and the copy again after |
+| `ChunkedBackend` | a commit (write, writeStream, copy, move's destination) | a notice with the manifest's total size read inside the commit, closed by `changed` once the manifest is put or the atomic step succeeded (the old size when it failed) |
+| | `move`, the source; `delete` | a notice, closed by `changed(key, total, 0)` in the same place |
+| | `deletePrefix` | `unknown(prefix)` before the work and after it |
 | `IndexedDbBackend` | `databaseFile`, `delete` of a database file | `unknown(key)` |
 | | `deletePrefix`, `copyDatabaseFile` | `unknown(prefix)`, `unknown(destKey)` on the destination |
-| `EncryptedBackend` | all | the inner backend's, without `changed` for a key with the decrypt-temp marker |
-| `StorageScope.storedBytes` | all | with a key prefix `p`: `changed` for a key under `p/` with the prefix stripped, others dropped; `unknown(q)` as `unknown(q without p/)` when `q` begins with `p/`, as `unknown('')` when `p/` begins with `q`, else dropped |
+| `EncryptedBackend` | all | the inner backend's, without notices and changes of a key with the decrypt-temp marker |
+| `StorageScope.storedBytes` | all | with a key prefix `p`: notices and `changed` for a key under `p/` with the prefix stripped, others dropped; `unknown(q)` as `unknown(q without p/)` when `q` begins with `p/`, as `unknown('')` when `p/` begins with `q`, else dropped |
 
 `updateMetadata`, leftover sweeps, tombstones, sidecars, temps and
 `materialize` report nothing.
 
 **The runner's total.** `LifecycleRunner.knownBytes(bucket)` is the stored
 bytes of a bucket when the runner knows them, else null. Outside a walk a
-`changed` report moves the total and an `unknown` report makes it unknown. A
-scope whose backend reports nothing never has a known total.
+`changed` report moves the total and an `unknown` report makes it unknown; a
+notice changes nothing. A scope whose backend reports nothing never has a known
+total. The timer that starts a pass never arms a delay longer than
+`timerStep` (one day), since a browser fires a timer of more than 2^31 − 1
+milliseconds at once: a long `runInterval` is waited out in steps.
 
 **A walk beside writes.** A walk reads pages for a while and reports arrive
 meanwhile. The listing is unordered and its cursor opaque, so the runner
 cannot ask whether the walk has passed a key. It keeps the sum of the keys it
-meets that no report named, follows each key a report names (at most
-`maxTouched` of them, default 1024), and settles each at the end: a key the
-walk met after its first report counts as its last reported size, any other
-as its last reported size less its first reported `before`. The runner's own
-age evictions take no room among the followed keys. The result is exact
-unless an `unknown` report arrived, more keys than `maxTouched` were named, or
-a key that existed was deleted during the walk and not met after it (the one
+meets that no report named, follows each key a report or a notice names (at
+most `maxTouched` of them, default 1024), and settles each at the end: a key
+the walk met after its first report counts as its last reported size, any
+other as its last reported size less its first reported `before`. A notice
+puts its key among the followed ones before any listing can show the change,
+which is why the rule needs no timing: whether a listing shows a change
+before or after its report, the key is followed already. The runner's own age
+evictions take no room among the followed keys. The result is exact unless an
+`unknown` report arrived, more keys than `maxTouched` were named, a notice
+was still open when the walk ended (its commit has not said what it did), or a
+key that existed was deleted during the walk and not met after it (the one
 case of the rule itself: the walk either counted the key before the delete or
 reached its place after, and nothing says which). Then the total stays what
 the reports made of it (maybe unknown) and the walk's number is only an
@@ -1120,12 +1145,16 @@ directory read running at the same moment are seen only by the next walk.
 
 Held by `batteries/stored_bytes_battery.dart` (the reports of every stack, the
 law, the scope's mappings; with `platform/native/file_system_stored_bytes_test.dart`
-for the database-file rows and a report made exactly when the listing changes
-at every point where a filesystem operation fails, and the database-file group
-of `platform/web/database_file_battery.dart` in Chrome), the "the stored bytes
-it knows" group of `batteries/lifecycle_battery.dart` (the runner, a walk beside
-writes and its inexact cases) and `batteries/stored_total_model_battery.dart`
-(seeded random sequences compared with a fresh walk).
+for the database-file rows, every notice closed and a report made exactly when
+the listing changes at every point where a filesystem operation fails, and the
+database-file group of `platform/web/database_file_battery.dart` in Chrome),
+the "the stored bytes it knows" and "a layer that reports after its record is
+visible" groups of `batteries/lifecycle_battery.dart` (the runner, a walk beside
+writes and its inexact cases, over a `SlowBackend` from `harness/slow_backend.dart`
+whose calls return a few turns after their record is visible), the "the timer"
+group of the same file (the stepped timer), and
+`batteries/stored_total_model_battery.dart` (seeded random sequences compared
+with a fresh walk, over the slow stack too).
 
 ---
 

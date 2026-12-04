@@ -14,6 +14,7 @@ import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/slow_backend.dart';
 
 void runLifecycleBattery() {
   _walk();
@@ -23,6 +24,7 @@ void runLifecycleBattery() {
   _interruption();
   _storedBytes();
   _knownTotal();
+  _slowLayer();
   _timer();
   _shrinking();
   _stacks();
@@ -771,9 +773,7 @@ void _stacks() {
 /// runs a callback of the test when a page of a walk has been returned by the
 /// store and before the runner receives it.
 final class _PageHook extends CapabilityWrapper {
-  _PageHook(InMemoryBackend super.inner) : super(passesOn: true);
-
-  InMemoryBackend get memory => inner as InMemoryBackend;
+  _PageHook(super.inner) : super(passesOn: true);
 
   /// The `listPage` calls so far.
   int listPageCalls = 0;
@@ -834,9 +834,20 @@ final class _CountingReporter implements StoredBytesReporter {
 /// A runner registered over a bucket of [_PageHook] and a scope with a key
 /// prefix, closed after the test.
 final class _KnownRig {
-  _KnownRig({int pageSize = 3, int maxTouched = 1024, Lifecycle? lifecycle})
-    : memory = InMemoryBackend() {
-    hook = _PageHook(memory);
+  /// With [slow], the bucket is a chunk layer over a [SlowBackend], whose
+  /// reports come a few turns after its records are visible.
+  _KnownRig({
+    int pageSize = 3,
+    int maxTouched = 1024,
+    Lifecycle? lifecycle,
+    bool slow = false,
+  }) : memory = InMemoryBackend() {
+    if (slow) {
+      backing = SlowBackend(memory);
+      hook = _PageHook(ChunkedBackend(backing: backing!, chunkSize: 64));
+    } else {
+      hook = _PageHook(memory);
+    }
     scope = StorageScope(hook, keyPrefix: 'p');
     runner = LifecycleRunner(pageSize: pageSize, maxTouched: maxTouched);
     runner.register(
@@ -849,6 +860,7 @@ final class _KnownRig {
   }
 
   final InMemoryBackend memory;
+  SlowBackend? backing;
   late final _PageHook hook;
   late final StorageScope scope;
   late final LifecycleRunner runner;
@@ -1222,4 +1234,122 @@ final class _FirstListingFails extends ForwardingBackend {
     }
     return super.listPage(prefix, cursor: cursor, limit: limit);
   }
+}
+
+/// Arms the walk of the next pass of [rig], whose bucket is a slow layer: after
+/// the walk's first page [change] starts and is held in the gap between its
+/// record becoming visible and its report. With [releaseInWalk] it goes on
+/// once the runner has taken the page that holds the changed key, so a
+/// listing showed the change before the report was made; without it, the
+/// caller releases it. Answers the function that releases it and waits for it.
+Future<void> Function() _holdChange(
+  _KnownRig rig,
+  Future<void> Function() change, {
+  bool releaseInWalk = true,
+}) {
+  final visible = Completer<void>();
+  final release = Completer<void>();
+  late Future<void> running;
+  rig.hook.afterPage[1] = () async {
+    rig.backing!.inGap = () async {
+      visible.complete();
+      await release.future;
+    };
+    running = change();
+    await visible.future.timeout(const Duration(seconds: 10));
+  };
+  if (releaseInWalk) {
+    // A chunk layer pages by records, an object of 10 bytes being two of
+    // them: the walk has seven pages, and the key under change is met by the
+    // fifth at the latest.
+    rig.hook.afterPage[6] = () async {
+      release.complete();
+      await running.timeout(const Duration(seconds: 10));
+    };
+  }
+  return () async {
+    if (!release.isCompleted) release.complete();
+    await running.timeout(const Duration(seconds: 10));
+  };
+}
+
+void _slowLayer() {
+  group(
+    'Lifecycle runner: a layer that reports after its record is visible',
+    () {
+      Future<_KnownRig> seeded({bool known = true}) async {
+        final rig = _KnownRig(slow: true);
+        await rig.fill(10, 10);
+        if (known) {
+          await rig.pass();
+          expect(rig.known, await rig.walk());
+        }
+        return rig;
+      }
+
+      test(
+        'an overwrite of a key the walk has not met is counted once',
+        () async {
+          final rig = await seeded();
+          _holdChange(rig, () => rig.scope.write('k004', _bytes(25)));
+
+          await rig.pass();
+
+          expect(rig.known, await rig.walk());
+        },
+      );
+
+      test(
+        'a first write of a key the walk has not met is counted once',
+        () async {
+          final rig = await seeded();
+          _holdChange(rig, () => rig.scope.write('k0035', _bytes(25)));
+
+          await rig.pass();
+
+          expect(rig.known, await rig.walk());
+        },
+      );
+
+      test(
+        'a delete of a key the walk has not met keeps the total right',
+        () async {
+          final rig = await seeded();
+          _holdChange(rig, () => rig.scope.delete('k004'));
+
+          await rig.pass();
+
+          expect(rig.known, await rig.walk());
+        },
+      );
+
+      test('a walk that ends while a commit is pending is not exact, and the '
+          'next pass is', () async {
+        final rig = await seeded();
+        final before = rig.known;
+        final release = _holdChange(
+          rig,
+          () => rig.scope.write('k004', _bytes(25)),
+          releaseInWalk: false,
+        );
+
+        await rig.pass();
+        expect(rig.known, before, reason: 'the walk did not settle the total');
+        await release();
+        expect(rig.known, await rig.walk());
+
+        final fresh = await seeded(known: false);
+        final releaseFresh = _holdChange(
+          fresh,
+          () => fresh.scope.write('k004', _bytes(25)),
+          releaseInWalk: false,
+        );
+        await fresh.pass();
+        expect(fresh.known, isNull);
+        await releaseFresh();
+        await fresh.pass();
+        expect(fresh.known, await fresh.walk());
+      });
+    },
+  );
 }

@@ -57,6 +57,7 @@ export 'src/core/object_mover.dart' show ObjectMover;
 export 'src/core/stored_bytes.dart'
     show
         StoredBytesChanged,
+        StoredBytesChanging,
         StoredBytesReport,
         StoredBytesReporter,
         StoredBytesReports,

@@ -85,6 +85,7 @@ void runStoredTotalModelBattery(
       for (var seed = 1; seed <= seeds; seed++) {
         test('seed $seed', () async {
           final stack = await create();
+          stack.reseed?.call(seed);
           addTearDown(stack.close);
           await _run(stack, seed, steps, maxTouched, counts);
         }, timeout: const Timeout(Duration(minutes: 3)));

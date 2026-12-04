@@ -1080,7 +1080,7 @@ final class _ShortRange implements Exception {
   const _ShortRange();
 }
 
-/// The reports of an inner backend, without the changes of keys that
+/// The reports of an inner backend, without the notices and changes of keys that
 /// [EncryptedBackend.listPage] hides.
 final class _VisibleStoredBytes implements StoredBytesReporter {
   _VisibleStoredBytes(this._inner);
@@ -1090,8 +1090,12 @@ final class _VisibleStoredBytes implements StoredBytesReporter {
   @override
   void Function() listen(void Function(StoredBytesReport report) onReport) {
     return _inner.listen((report) {
-      if (report is StoredBytesChanged &&
-          report.key.contains(EncryptedBackend.decryptTempMarker)) {
+      final key = switch (report) {
+        StoredBytesChanged() => report.key,
+        StoredBytesChanging() => report.key,
+        StoredBytesUnknown() => null,
+      };
+      if (key != null && key.contains(EncryptedBackend.decryptTempMarker)) {
         return;
       }
       onReport(report);

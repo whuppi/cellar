@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:test/test.dart';
 
 import '../harness/atomic_backend.dart';
+import '../harness/faulty_backend.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/slow_backend.dart';
 
 /// A stack under test: the backend, and a scope over it when the reports are
 /// to be read through the scope.
@@ -18,6 +21,14 @@ typedef StoredBytesStack = ({
 
   /// True when the stack's `materialize` works and may write a hidden temp.
   bool materializes,
+
+  /// Makes the next buffered write fail at its commit, after its notice; null
+  /// when the stack has no way to.
+  void Function()? failNextWrite,
+
+  /// Makes the stack's timing, where it has any (how long a slow backing
+  /// takes to return), a function of [seed]; null when it has none.
+  void Function(int seed)? reseed,
 
   /// Releases what the stack holds.
   Future<void> Function() close,
@@ -99,20 +110,47 @@ final class _Recorder {
   final Map<String, int> sizes = {};
   final List<String> chainErrors = [];
 
+  /// The keys with a notice no report has closed yet, and their `before`.
+  final Map<String, int> open = {};
+
   void _take(StoredBytesReport report) {
     reports.add(report);
-    if (report is StoredBytesChanged) {
-      final known = sizes[report.key] ?? 0;
-      if (known != report.before) {
-        chainErrors.add(
-          '${report.key}: before ${report.before}, previous after $known',
-        );
-      }
-      if (report.after == 0) {
-        sizes.remove(report.key);
-      } else {
-        sizes[report.key] = report.after;
-      }
+    switch (report) {
+      case StoredBytesChanging():
+        if (open.containsKey(report.key)) {
+          chainErrors.add('${report.key}: a notice while one is open');
+        }
+        final known = sizes[report.key] ?? 0;
+        if (known != report.before) {
+          chainErrors.add(
+            '${report.key}: notice before ${report.before}, previous after '
+            '$known',
+          );
+        }
+        open[report.key] = report.before;
+      case StoredBytesChanged():
+        final noticed = open.remove(report.key);
+        if (noticed == null) {
+          chainErrors.add('${report.key}: a change with no notice');
+        } else if (noticed != report.before) {
+          chainErrors.add(
+            '${report.key}: notice before $noticed, change before '
+            '${report.before}',
+          );
+        }
+        final known = sizes[report.key] ?? 0;
+        if (known != report.before) {
+          chainErrors.add(
+            '${report.key}: before ${report.before}, previous after $known',
+          );
+        }
+        if (report.after == 0) {
+          sizes.remove(report.key);
+        } else {
+          sizes[report.key] = report.after;
+        }
+      case StoredBytesUnknown():
+        open.removeWhere((key, _) => key.startsWith(report.prefix));
     }
   }
 
@@ -147,8 +185,14 @@ Future<void> _step(
   final after = await _walk(s);
   final made = recorder.reports.skip(seen).toList();
   final unknowns = made.whereType<StoredBytesUnknown>().toList();
-  final changes = made.whereType<StoredBytesChanged>().toList()
-    ..sort((a, b) => a.key.compareTo(b.key));
+  // A change that changed nothing closes the notice of a mutation that did
+  // not commit, or that wrote what was there.
+  final changes =
+      made
+          .whereType<StoredBytesChanged>()
+          .where((change) => change.before != change.after)
+          .toList()
+        ..sort((a, b) => a.key.compareTo(b.key));
   if (unknownPrefixes.isEmpty) {
     expect(unknowns, isEmpty, reason: '$label: no unknown report');
   } else {
@@ -157,7 +201,19 @@ Future<void> _step(
       unknownPrefixes.toSet(),
       reason: '$label: the unknown reports',
     );
+    expect(
+      made.first,
+      isA<StoredBytesUnknown>(),
+      reason: '$label: unknown before the work',
+    );
+    expect(
+      made.last,
+      isA<StoredBytesUnknown>(),
+      reason: '$label: unknown after the work',
+    );
+    expect(unknowns.length, greaterThanOrEqualTo(2), reason: label);
   }
+  expect(recorder.open, isEmpty, reason: '$label: every notice is closed');
   final expected = <StoredBytesChanged>[
     for (final key in {...before.keys, ...after.keys}.toList()..sort())
       if ((before[key] ?? 0) != (after[key] ?? 0))
@@ -221,11 +277,11 @@ void runStoredBytesBattery(
         'same-size overwrite',
         () => _write(s, 'a', _bytes(40, 9)),
       );
-      expect(
-        rec.reports.length,
-        2 + 1,
-        reason: 'the same-size overwrite reported nothing',
-      );
+      final size = rec.sizes['a']!;
+      expect(rec.reports.skip(rec.reports.length - 2).toList(), [
+        StoredBytesChanging('a', before: size),
+        StoredBytesChanged('a', before: size, after: size),
+      ], reason: 'the same-size overwrite gave a notice and closed it');
       await _step(
         s,
         rec,
@@ -329,6 +385,33 @@ void runStoredBytesBattery(
       );
     }, timeout: _testTimeout);
 
+    test('a failure after the notice closes it with the size it had', () async {
+      final fail = s.failNextWrite;
+      if (fail == null) {
+        markTestSkipped('$label has no way to fail a commit');
+        return;
+      }
+      rec = _Recorder(s);
+      addTearDown(rec.stop);
+      await _write(s, 'a', _bytes(100));
+      final size = rec.sizes['a']!;
+      final seen = rec.reports.length;
+      fail();
+
+      await _step(
+        s,
+        rec,
+        'a write that fails at its commit',
+        () => _write(s, 'a', _bytes(300)),
+        throws: true,
+      );
+
+      expect(rec.reports.skip(seen).toList(), [
+        StoredBytesChanging('a', before: size),
+        StoredBytesChanged('a', before: size, after: size),
+      ]);
+    }, timeout: _testTimeout);
+
     test('the report is made before the mutation completes', () async {
       var seen = false;
       final stop = _reporterOf(s)!.listen((_) => seen = true);
@@ -348,12 +431,13 @@ void runStoredBytesBattery(
       final stopOne = reporter.listen(one.add);
       addTearDown(reporter.listen(two.add));
       await _write(s, 'a', _bytes(10));
-      expect(one, hasLength(1));
-      expect(two, hasLength(1));
+      expect(one, isNotEmpty);
+      expect(two, one);
+      final first = one.length;
       stopOne();
       await _write(s, 'a', _bytes(20));
-      expect(one, hasLength(1));
-      expect(two, hasLength(2));
+      expect(one, hasLength(first));
+      expect(two.length, greaterThan(first));
     }, timeout: _testTimeout);
 
     test('a listener that throws neither fails the write nor silences the '
@@ -368,9 +452,9 @@ void runStoredBytesBattery(
         stopThrowing();
         stopOther();
       }, (error, _) => uncaught.add(error));
-      expect(received, hasLength(1));
-      expect(uncaught, hasLength(1));
-      expect(uncaught.single, isA<StateError>());
+      expect(received, isNotEmpty);
+      expect(uncaught, hasLength(received.length));
+      expect(uncaught, everyElement(isA<StateError>()));
       expect(await s.scope?.read('a') ?? await s.backend.read('a'), isNotEmpty);
     }, timeout: _testTimeout);
 
@@ -381,7 +465,9 @@ void runStoredBytesBattery(
         for (var i = 0; i < 8; i++) _write(s, 'k', _bytes(20 + i * 17, i)),
       ]).timeout(_bound);
       expect(rec.chainErrors, isEmpty);
-      expect(rec.reports, hasLength(8));
+      expect(rec.reports.whereType<StoredBytesChanged>(), hasLength(8));
+      expect(rec.reports.whereType<StoredBytesChanging>(), hasLength(8));
+      expect(rec.open, isEmpty);
       expect(rec.sizes, await _walk(s));
     }, timeout: _testTimeout);
 
@@ -428,7 +514,10 @@ void runStoredBytesScopeBattery() {
       await StorageScope(memory, keyPrefix: 'p2').write('x', _bytes(10));
       expect(got, isEmpty);
       await scope.write('x', _bytes(10));
-      expect(got, [const StoredBytesChanged('x', before: 0, after: 10)]);
+      expect(got, [
+        const StoredBytesChanging('x', before: 0),
+        const StoredBytesChanged('x', before: 0, after: 10),
+      ]);
     });
 
     test('unknown is stripped, widened or dropped', () async {
@@ -436,17 +525,16 @@ void runStoredBytesScopeBattery() {
       await memory.deletePrefix('p/a');
       expect(got, [
         const StoredBytesUnknown('dir/'),
+        const StoredBytesUnknown('dir/'),
+        const StoredBytesUnknown('a'),
         const StoredBytesUnknown('a'),
       ]);
       got.clear();
       await memory.deletePrefix('p');
       await memory.deletePrefix('');
       await memory.deletePrefix('p/');
-      expect(got, [
-        const StoredBytesUnknown(''),
-        const StoredBytesUnknown(''),
-        const StoredBytesUnknown(''),
-      ]);
+      expect(got, everyElement(const StoredBytesUnknown('')));
+      expect(got, hasLength(6));
       got.clear();
       await memory.deletePrefix('q');
       await memory.deletePrefix('p2/');
@@ -467,6 +555,8 @@ StoredBytesStack scopedStack(StorageBackend backend) => (
   backend: backend,
   scope: StorageScope(backend, keyPrefix: 'tenant'),
   materializes: false,
+  failNextWrite: null,
+  reseed: null,
   close: () async {},
 );
 
@@ -474,11 +564,15 @@ StoredBytesStack scopedStack(StorageBackend backend) => (
 StoredBytesStack plainStack(
   StorageBackend backend, {
   bool materializes = false,
+  void Function()? failNextWrite,
+  void Function(int seed)? reseed,
   Future<void> Function()? close,
 }) => (
   backend: backend,
   scope: null,
   materializes: materializes,
+  failNextWrite: failNextWrite,
+  reseed: reseed,
   close: close ?? () async {},
 );
 
@@ -500,18 +594,49 @@ List<(String, StoredBytesStack Function())> pureStoredBytesBackends() {
     encryptor: FakeEncryptor(streamChunkSize: 64),
     keyResolver: const FixedKeyResolver('stored-bytes'),
   );
-  final inners = <(String, StorageBackend Function())>[
-    ('InMemoryBackend', InMemoryBackend.new),
-    ('ChunkedBackend over InMemory', () => chunked(InMemoryBackend())),
+  final inners = <(String, StoredBytesStack Function())>[
+    ('InMemoryBackend', () => plainStack(InMemoryBackend())),
+    (
+      'ChunkedBackend over InMemory',
+      () {
+        final faulty = FaultyBackend(InMemoryBackend());
+        return plainStack(
+          chunked(faulty),
+          failNextWrite: () => faulty.failWriteAt(1),
+        );
+      },
+    ),
     (
       'ChunkedBackend over a chunk store',
-      () => chunked(AtomicBackend(InMemoryBackend())),
+      () {
+        final atomic = AtomicBackend(InMemoryBackend());
+        return plainStack(chunked(atomic), failNextWrite: atomic.failNextApply);
+      },
+    ),
+    (
+      'ChunkedBackend over a slow backing',
+      () {
+        final slow = SlowBackend(InMemoryBackend());
+        return plainStack(
+          chunked(slow),
+          reseed: (seed) {
+            final random = Random(seed);
+            slow.turns = () => random.nextInt(6);
+          },
+        );
+      },
     ),
   ];
   return [
-    for (final (name, make) in inners) (name, () => plainStack(make())),
+    for (final (name, make) in inners) (name, make),
     for (final (name, make) in inners)
-      ('EncryptedBackend over $name', () => plainStack(encrypted(make()))),
+      (
+        'EncryptedBackend over $name',
+        () {
+          final inner = make();
+          return plainStack(encrypted(inner.backend), reseed: inner.reseed);
+        },
+      ),
   ];
 }
 

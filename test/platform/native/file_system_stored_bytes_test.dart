@@ -35,6 +35,30 @@ Future<Map<String, int>> _walk(StorageBackend backend) async {
   fail('a walk did not end');
 }
 
+/// A disk whose `fileExists` of [watched] throws once a rename has happened
+/// while [armed], as a volume that fails after the rename does.
+final class _FailsAfterRename extends VolatileFileSystem {
+  _FailsAfterRename(this.watched);
+
+  final String watched;
+  bool armed = false;
+  bool _renamed = false;
+
+  @override
+  Future<void> renameOver(String fromPath, String toPath) async {
+    await super.renameOver(fromPath, toPath);
+    if (armed) _renamed = true;
+  }
+
+  @override
+  Future<bool> fileExists(String path) async {
+    if (_renamed && path == watched) {
+      throw FileSystemException('injected', path);
+    }
+    return super.fileExists(path);
+  }
+}
+
 EncryptedBackend _encrypted(StorageBackend inner) => EncryptedBackend(
   inner: inner,
   encryptor: FakeEncryptor(streamChunkSize: 64),
@@ -89,6 +113,25 @@ void main() {
     () => plainStack(_encrypted(realFolder())),
     seeds: 20,
   );
+
+  test('a move whose source check fails after the rename closes the source '
+      'with unknown', () async {
+    final disk = _FailsAfterRename('/store/a');
+    final backend = FileSystemBackend('/store', os: disk);
+    await backend.write('a', _bytes(50));
+    final got = <StoredBytesReport>[];
+    backend.capabilities.storedBytes!.listen(got.add);
+    disk.armed = true;
+
+    await expectLater(backend.move('a', 'b'), throwsA(anything));
+
+    expect(got, [
+      const StoredBytesChanging('b', before: 0),
+      const StoredBytesChanging('a', before: 50),
+      const StoredBytesChanged('b', before: 0, after: 50),
+      const StoredBytesUnknown('a'),
+    ]);
+  });
 
   group('database files', () {
     late List<StoredBytesReport> got;
@@ -149,6 +192,7 @@ void main() {
   group('a report is made exactly when the listing changes', () {
     final failure = FileSystemException('injected', '/volatile');
     Map<String, int> known = {};
+    var open = <String, int>{};
 
     Future<void> arrangeWith(
       FileSystemBackend backend,
@@ -156,13 +200,22 @@ void main() {
     ) async {
       await seed(backend);
       known = await _walk(backend);
+      open = {};
       backend.capabilities.storedBytes!.listen((report) {
-        if (report is StoredBytesChanged) {
-          if (report.after == 0) {
-            known.remove(report.key);
-          } else {
-            known[report.key] = report.after;
-          }
+        switch (report) {
+          case StoredBytesChanging():
+            expect(open, isNot(contains(report.key)), reason: 'one notice');
+            expect(known[report.key] ?? 0, report.before, reason: 'before');
+            open[report.key] = report.before;
+          case StoredBytesChanged():
+            expect(open.remove(report.key), report.before, reason: 'closes');
+            if (report.after == 0) {
+              known.remove(report.key);
+            } else {
+              known[report.key] = report.after;
+            }
+          case StoredBytesUnknown():
+            open.removeWhere((key, _) => key.startsWith(report.prefix));
         }
       });
     }
@@ -179,6 +232,11 @@ void main() {
         thrown: isA<Object>(),
         mayComplete: true,
         check: (fresh, left, at) async {
+          expect(
+            open,
+            isEmpty,
+            reason: '$label: failure at mutation $at left a notice open',
+          );
           expect(
             known,
             await _walk(fresh),
