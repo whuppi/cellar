@@ -23,12 +23,14 @@ import '../batteries/legacy_pair_battery.dart';
 import '../batteries/lifecycle_battery.dart';
 import '../batteries/move_bucket_battery.dart';
 import '../batteries/move_time_battery.dart';
+import '../batteries/same_key_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/same_key_stacks.dart';
 
 import 'package:cellar/cellar_lowlevel.dart';
 
@@ -66,6 +68,9 @@ void main() {
   // ── The feature batteries ──
   runCoreBattery();
   runKeyQueueBattery();
+  runPureSameKeyBatteries();
+  runSameKeyChunkBattery('over InMemory', atomic: false);
+  runSameKeyChunkBattery('over a chunk store', atomic: true);
   runScopeBattery();
   runChunkRecordsBattery();
   runChunkedBattery();

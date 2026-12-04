@@ -37,11 +37,12 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// ## Concurrency
 ///
-/// Backends do NOT provide internal locking. Concurrent writes to the
-/// same key may corrupt the object. The caller is responsible for
-/// serializing writes to the same key (e.g. via a mutex or queue).
-/// Reads are safe to perform concurrently with other reads but not
-/// with writes.
+/// Every backend cellar ships is safe for operations on one key at the same
+/// time inside one backend instance: each mutation lands whole and the last
+/// to commit wins, and a read that has started finishes on the object it
+/// started on, even when the key is overwritten or deleted meanwhile. Two
+/// processes, or two browser tabs, on one store are not covered. A backend
+/// you write yourself promises what its own documentation says.
 ///
 /// ## Method surface (14 methods)
 ///

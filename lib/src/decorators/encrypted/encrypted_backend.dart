@@ -8,6 +8,7 @@ import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
@@ -36,6 +37,17 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// Write and read paths are truly streaming. Memory is O(chunkSize),
 /// not O(the object's size). Safe for arbitrarily large objects.
+///
+/// ## Operations on one key at the same time
+///
+/// An operation that is more than one call of the inner backend runs whole
+/// inside a queue for the key it changes: an encrypted `writeStream` (its
+/// bytes, then its size), `updateMetadata`, `copy` and `move`. A streamed
+/// encrypted write therefore holds its key until its stream ends, and
+/// another such write of the key waits for it. An operation that is one
+/// inner call takes no queue. A read of an object stored in several
+/// encryption chunks reads it by ranges, so an overwrite between two of them
+/// fails that read.
 //
 // DESIGN NOTES.
 //
@@ -102,6 +114,10 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   static int _freshCounter = 0;
 
   final StorageBackend _inner;
+
+  /// Holds a key across the steps of an operation that changes it in more
+  /// than one call of [_inner].
+  final KeyQueue _queue = KeyQueue();
   final FileEncryptor _encryptor;
   final EncryptionKeyResolver? _keyResolver;
 
@@ -173,6 +189,20 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
       return _inner.writeStream(key, byteStream, options);
     }
 
+    // Two steps of the inner backend, so the key is held from the first to
+    // the second, and with it until the caller's stream ends.
+    return _queue.run(
+      key,
+      () => _writeEncryptedStream(key, byteStream, options),
+    );
+  }
+
+  /// The encrypted streamed write of [key]; the caller holds [key].
+  Future<void> _writeEncryptedStream(
+    String key,
+    Stream<List<int>> byteStream,
+    WriteOptions options,
+  ) async {
     final encKey = await _resolveKey(key, options);
 
     // True streaming encrypt — per-chunk MACs, never buffers whole file.
@@ -475,8 +505,13 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   // ── Copy ──
 
   @override
-  Future<void> copy(String sourceKey, String destKey) async {
+  Future<void> copy(String sourceKey, String destKey) {
     checkNotDisposed();
+    return _queue.run(destKey, () => _copy(sourceKey, destKey));
+  }
+
+  /// [copy], for a caller that holds [destKey].
+  Future<void> _copy(String sourceKey, String destKey) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw FileNotFoundError(sourceKey);
 
@@ -509,7 +544,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // metadata across. writeStream adds this layer's own names for the
     // destination.
     final plainStream = readStream(sourceKey);
-    await writeStream(
+    await _writeEncryptedStream(
       destKey,
       plainStream,
       WriteOptions(
@@ -532,12 +567,20 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   /// The inner moves keep the time the object was written; the re-encrypting
   /// move writes new bytes, so the destination takes a new time. It is the one
   /// move that does not keep it.
-  Future<void> _move(
+  Future<void> _move(String sourceKey, String destKey, ObjectMover inner) {
+    checkNotDisposed();
+    return _queue.runAll([
+      sourceKey,
+      destKey,
+    ], () => _moveHeld(sourceKey, destKey, inner));
+  }
+
+  /// [_move], for a caller that holds both keys.
+  Future<void> _moveHeld(
     String sourceKey,
     String destKey,
     ObjectMover inner,
   ) async {
-    checkNotDisposed();
     final info = await _inner.head(sourceKey);
     if (info == null) throw FileNotFoundError(sourceKey);
     if (info.metadata[metaEncrypted] != 'true') {
@@ -556,7 +599,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     if (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey) {
       return inner.move(sourceKey, destKey);
     }
-    await copy(sourceKey, destKey);
+    await _copy(sourceKey, destKey);
     await _inner.delete(sourceKey);
   }
 
@@ -573,25 +616,28 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // Preserve the internal encryption flags. metadata is REPLACED, not merged,
     // so passing only user metadata would strip metaEncrypted/metaOriginalSize —
     // leaving readStream, readRange, and head unable to tell the object is
-    // encrypted, handing back ciphertext as plaintext.
-    final info = await _inner.head(key);
-    if (info == null || info.metadata[metaEncrypted] != 'true') {
+    // encrypted, handing back ciphertext as plaintext. The head and the update
+    // are one step of the key's queue.
+    return _queue.run(key, () async {
+      final info = await _inner.head(key);
+      if (info == null || info.metadata[metaEncrypted] != 'true') {
+        return _inner.updateMetadata(
+          key,
+          contentType: contentType,
+          metadata: metadata,
+        );
+      }
+      final originalSize = info.metadata[metaOriginalSize];
       return _inner.updateMetadata(
         key,
         contentType: contentType,
-        metadata: metadata,
+        metadata: {
+          ...metadata,
+          metaEncrypted: 'true',
+          metaOriginalSize: ?originalSize,
+        },
       );
-    }
-    final originalSize = info.metadata[metaOriginalSize];
-    return _inner.updateMetadata(
-      key,
-      contentType: contentType,
-      metadata: {
-        ...metadata,
-        metaEncrypted: 'true',
-        metaOriginalSize: ?originalSize,
-      },
-    );
+    });
   }
 
   // ── Private helpers ──

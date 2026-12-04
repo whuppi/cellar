@@ -1,6 +1,16 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
+
+/// A call held open by [FaultyBackend] until the test releases it.
+final class _Hold {
+  _Hold(this.matches);
+
+  final bool Function(String key) matches;
+  final Completer<void> reached = Completer<void>();
+  final Completer<void> release = Completer<void>();
+}
 
 /// A [ForwardingBackend] that fails on purpose and lets a test act at a
 /// chosen moment, to prove what a layer above leaves behind.
@@ -25,6 +35,37 @@ class FaultyBackend extends ForwardingBackend {
   /// before the caller sees its result: another operation can complete in
   /// the gap between a read and the write that depends on it.
   Future<void> Function()? afterManifestHead;
+
+  _Hold? _readHold;
+  _Hold? _updateMetadataHold;
+
+  /// Holds the next [read] of a record whose key [matches] open, before it
+  /// reads anything: `reached` completes when the call has arrived, and the
+  /// read goes on when `release` is called.
+  ({Future<void> reached, void Function() release}) holdNextRead(
+    bool Function(String key) matches,
+  ) {
+    final hold = _Hold(matches);
+    _readHold = hold;
+    return (reached: hold.reached.future, release: hold.release.complete);
+  }
+
+  int _updateMetadataArrivals = 0;
+
+  /// Holds the next [updateMetadata] open, as [holdNextRead] does a read.
+  /// `arrivals` counts the [updateMetadata] calls that have arrived since,
+  /// the held one included.
+  ({Future<void> reached, void Function() release, int Function() arrivals})
+  holdNextUpdateMetadata() {
+    final hold = _Hold((_) => true);
+    _updateMetadataHold = hold;
+    final base = _updateMetadataArrivals;
+    return (
+      reached: hold.reached.future,
+      release: hold.release.complete,
+      arrivals: () => _updateMetadataArrivals - base,
+    );
+  }
 
   /// Fails the [n]th [write] or [writeStream] from now on (1 is the next
   /// one) with a [WriteError] that stores nothing.
@@ -86,6 +127,12 @@ class FaultyBackend extends ForwardingBackend {
   Future<Uint8List> read(String key) async {
     _reads++;
     if (_reads == _failReadAt) throw ReadError(key, cause: 'injected');
+    final hold = _readHold;
+    if (hold != null && hold.matches(key)) {
+      _readHold = null;
+      hold.reached.complete();
+      await hold.release.future;
+    }
     return inner.read(key);
   }
 
@@ -95,9 +142,16 @@ class FaultyBackend extends ForwardingBackend {
     String? contentType,
     Map<String, String> metadata = const {},
   }) async {
+    _updateMetadataArrivals++;
     if (_failUpdateMetadata) {
       _failUpdateMetadata = false;
       throw WriteError(key, cause: 'injected');
+    }
+    final hold = _updateMetadataHold;
+    if (hold != null) {
+      _updateMetadataHold = null;
+      hold.reached.complete();
+      await hold.release.future;
     }
     await inner.updateMetadata(
       key,

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'dart:math';
+
 import 'package:meta/meta.dart';
 
 import 'package:cellar/src/core/error_keys.dart';
@@ -8,6 +10,7 @@ import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
@@ -61,9 +64,10 @@ import 'package:cellar/src/core/errors.dart';
 ///   an object's own only when it is exactly `<key>__g<generation>__c<index>`.
 /// - A write that fails removes the chunks it put. Chunk records that the
 ///   manifest does not name (a write that died with its process, or a
-///   failed removal) are garbage: the next write or copy onto that key
-///   removes them before it puts a chunk, so a shorter rewrite never keeps
-///   a tail.
+///   failed removal) are garbage: every commit and delete of that key
+///   removes them, except the chunks of a write in this process that is
+///   still filling, so a shorter rewrite never keeps a tail. While a read of
+///   the key is running the chunks stay, and the last reader removes them.
 ///
 /// ## Atomicity caveats
 ///
@@ -81,15 +85,22 @@ import 'package:cellar/src/core/errors.dart';
 /// removal of the previous generation. A reader still sees the old object or
 /// the new one, never a mix, and a failure between steps leaves garbage,
 /// never a missing chunk under a manifest. Two limits remain there. A
-/// metadata change reads the manifest and writes it back, so a write that
-/// commits a new generation between the two has its pointer overwritten and
-/// the object is then unreadable. And a delete or a write that fails midway
-/// leaves more garbage, removed by the next write of the key.
+/// metadata change reads the manifest and writes it back, so a write from
+/// another process that commits a new generation between the two has its
+/// pointer overwritten and the object is then unreadable. And a delete or a
+/// write that fails midway leaves more garbage, removed by the next commit
+/// or delete of the key.
 ///
-/// Two callers writing to the SAME key concurrently can
-/// interleave each other's chunk writes; that's a caller-side
-/// serialization concern (the [StorageBackend] interface already
-/// notes this on every backend).
+/// ## Operations on one key at the same time
+///
+/// Inside one instance, each write takes a generation no other write holds
+/// and fills its chunks without holding the key; only its commit (the
+/// manifest and the removal of garbage) runs one at a time per key, and the
+/// last to commit wins whole. A read counts itself while it runs: the chunks
+/// of the generation it started on stay until it has finished, even when the
+/// key is overwritten or deleted meanwhile. A `deletePrefix` over a key that
+/// a streamed write is filling makes that write fail with [WriteError]. Two
+/// processes on one store are not covered.
 ///
 /// ## materialize
 ///
@@ -151,6 +162,31 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
 
   /// Plaintext bytes per chunk record.
   final int chunkSize;
+
+  /// Commits, deletes and metadata changes of one key, one at a time.
+  final KeyQueue _queue = KeyQueue();
+
+  /// What this layer knows about a key while a read, a streamed write or an
+  /// owed cleanup of it is in progress; an entry is removed when it is idle.
+  final Map<String, _KeyState> _states = {};
+
+  /// Cleanups that readers left owed and that are queued or running now.
+  final Set<Future<void>> _cleanups = {};
+
+  bool _closing = false;
+
+  /// Whether the layer holds no per-key state: no read, streamed write or
+  /// owed cleanup is in progress.
+  @visibleForTesting
+  bool get keyStateIsEmpty => _states.isEmpty;
+
+  /// Completes when every cleanup that readers left owed has finished.
+  @visibleForTesting
+  Future<void> settled() async {
+    while (_cleanups.isNotEmpty) {
+      await Future.wait(_cleanups.toList());
+    }
+  }
 
   /// The backing backend — exposed for subclasses that need to add
   /// platform-specific operations (e.g. [materialize]) on top.
@@ -265,65 +301,83 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         layer: 'ChunkedBackend',
       );
 
-  Future<void> _write(String key, Uint8List bytes, WriteOptions options) async {
-    // Over a chunk store the commit checks the key; without one the check
-    // comes first, as separate calls.
-    if (_store == null) await _requireFreeKey(key);
-    final previous = await _readManifest(key);
-    await _removeGarbage(key, previous);
-    final generation = (previous?.generation ?? -1) + 1;
-    final store = _store;
-    if (store != null) {
-      // Every chunk, the manifest and the removal of the previous generation
-      // become visible together, or not at all.
-      final puts = <String, ({Uint8List bytes, WriteOptions options})>{};
-      var chunkCount = 0;
-      for (var offset = 0; offset < bytes.length; offset += chunkSize) {
-        final end = offset + chunkSize > bytes.length
-            ? bytes.length
-            : offset + chunkSize;
-        puts[chunkKeyFor(key, generation, chunkCount)] = (
-          bytes: Uint8List.sublistView(bytes, offset, end),
-          options: const WriteOptions(),
+  /// A buffered write has no fill phase to keep out of the queue: all of it
+  /// runs as one commit of [key].
+  Future<void> _write(String key, Uint8List bytes, WriteOptions options) =>
+      _queue.run(key, () async {
+        // Over a chunk store the commit checks the key; without one the check
+        // comes first, as separate calls.
+        if (_store == null) await _requireFreeKey(key);
+        final generation = _nextGeneration(key, await _readManifest(key));
+        final store = _store;
+        if (store != null) {
+          // Every chunk, the manifest and the removal of every record the
+          // manifest does not name become visible together, or not at all.
+          final puts = <String, ({Uint8List bytes, WriteOptions options})>{};
+          var chunkCount = 0;
+          for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+            final end = offset + chunkSize > bytes.length
+                ? bytes.length
+                : offset + chunkSize;
+            puts[chunkKeyFor(key, generation, chunkCount)] = (
+              bytes: Uint8List.sublistView(bytes, offset, end),
+              options: const WriteOptions(),
+            );
+            chunkCount++;
+          }
+          puts[_manifestKey(key)] = _manifestPut(
+            generation: generation,
+            chunkCount: chunkCount,
+            totalSize: bytes.length,
+            contentType: options.contentType,
+            metadata: options.metadata,
+          );
+          await _applyCreating(
+            store,
+            key,
+            puts: puts,
+            deletes:
+                await _garbageOf(
+                  key,
+                  current: (generation: generation, chunkCount: chunkCount),
+                ) ??
+                const [],
+          );
+          return;
+        }
+        final put = <String>[];
+        final int chunkCount;
+        try {
+          chunkCount = await _writeChunksFromBytes(key, generation, bytes, put);
+          await _writeManifest(
+            key,
+            generation: generation,
+            chunkCount: chunkCount,
+            totalSize: bytes.length,
+            contentType: options.contentType,
+            metadata: options.metadata,
+          );
+        } on Object {
+          await _discard(put);
+          rethrow;
+        }
+        await _removeRecords(
+          await _garbageOf(
+            key,
+            current: (generation: generation, chunkCount: chunkCount),
+          ),
         );
-        chunkCount++;
-      }
-      puts[_manifestKey(key)] = _manifestPut(
-        generation: generation,
-        chunkCount: chunkCount,
-        totalSize: bytes.length,
-        contentType: options.contentType,
-        metadata: options.metadata,
-      );
-      await _applyCreating(
-        store,
-        key,
-        puts: puts,
-        deletes: _chunkKeys(key, previous),
-      );
-      return;
-    }
-    final put = <String>[];
-    try {
-      final chunkCount = await _writeChunksFromBytes(
-        key,
-        generation,
-        bytes,
-        put,
-      );
-      await _writeManifest(
-        key,
-        generation: generation,
-        chunkCount: chunkCount,
-        totalSize: bytes.length,
-        contentType: options.contentType,
-        metadata: options.metadata,
-      );
-    } on Object {
-      await _discard(put);
-      rethrow;
-    }
-    await _deleteChunks(key, previous);
+      });
+
+  /// The generation a new write of [key] takes, [manifest] being what the key
+  /// holds now: one more than the largest this process has seen for the key,
+  /// so a reader of a deleted object's generation never meets a new write's
+  /// records under the same names. Called inside the queue for [key].
+  int _nextGeneration(String key, ChunkedManifest? manifest) {
+    final state = _states[key];
+    final next = max(manifest?.generation ?? -1, state?.floor ?? -1) + 1;
+    if (state != null) state.floor = next;
+    return next;
   }
 
   @override
@@ -394,57 +448,137 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     required String? contentType,
     required Map<String, String> metadata,
     DateTime? writtenAt,
-    List<String> alsoDelete = const [],
+    String? removeSource,
   }) async {
     // Checked before the first chunk, so a refused write fails early; over a
     // chunk store the commit checks again, and that check is the one that
     // counts.
     await _requireFreeKey(key);
-    final previous = await _readManifest(key);
-    await _removeGarbage(key, previous);
-    final generation = (previous?.generation ?? -1) + 1;
+    final generation = await _claimGeneration(key);
     final put = <String>[];
     try {
-      final written = await fill(generation, (index, bytes) {
-        // Listed before the put: a put that failed may still have landed.
-        put.add(chunkKeyFor(key, generation, index));
-        return _putChunk(key, generation, index, bytes);
-      });
-      final store = _store;
+      final ({int chunkCount, int totalSize}) written;
+      try {
+        written = await fill(generation, (index, bytes) {
+          // Listed before the put: a put that failed may still have landed.
+          put.add(chunkKeyFor(key, generation, index));
+          return _putChunk(key, generation, index, bytes);
+        });
+      } on Object {
+        await _discard(put);
+        rethrow;
+      }
+      await _commitGeneration(
+        key,
+        generation,
+        chunkCount: written.chunkCount,
+        totalSize: written.totalSize,
+        contentType: contentType,
+        metadata: metadata,
+        put: put,
+        writtenAt: writtenAt,
+        removeSource: removeSource,
+      );
+    } finally {
+      _leaveFilling(key, generation);
+    }
+  }
+
+  /// Takes a generation of [key] no one else in this process holds, and
+  /// records that a writer is filling it. The manifest is read and the
+  /// generation taken inside the queue, so no commit lands between the two.
+  Future<int> _claimGeneration(String key) => _queue.run(key, () async {
+    final generation = _nextGeneration(key, await _readManifest(key));
+    final state = _states.putIfAbsent(key, _KeyState.new);
+    state.floor = generation;
+    state.filling.add(generation);
+    return generation;
+  });
+
+  void _leaveFilling(String key, int generation) {
+    final state = _states[key];
+    if (state == null) return;
+    state.filling.remove(generation);
+    state.cancelled.remove(generation);
+    _tidy(key);
+  }
+
+  /// Puts the manifest of [generation], the last step of a streamed write,
+  /// and removes every record of [key] that neither it nor another filling
+  /// write names. Holds [key], and [removeSource] too when a move commits.
+  ///
+  /// A write whose generation a prefix delete cancelled removes what it put
+  /// and fails: the delete came after the first chunk, and an object made of
+  /// the chunks that are left would be unreadable.
+  Future<void> _commitGeneration(
+    String key,
+    int generation, {
+    required int chunkCount,
+    required int totalSize,
+    required String? contentType,
+    required Map<String, String> metadata,
+    required List<String> put,
+    DateTime? writtenAt,
+    String? removeSource,
+  }) => _queue.runAll([key, ?removeSource], () async {
+    final current = (generation: generation, chunkCount: chunkCount);
+    final store = _store;
+    try {
+      if (_states[key]?.cancelled.contains(generation) ?? false) {
+        throw WriteError(
+          key,
+          cause: 'the key was deleted by prefix while it was being written',
+        );
+      }
+      // A manifest read here raises the floor, as every one does.
+      await _readManifest(key);
       if (store != null) {
+        final sourceRecords = removeSource == null
+            ? const <String>[]
+            : await _sourceRecordsOf(removeSource);
         await _applyCreating(
           store,
           key,
           puts: {
             _manifestKey(key): _manifestPut(
               generation: generation,
-              chunkCount: written.chunkCount,
-              totalSize: written.totalSize,
+              chunkCount: chunkCount,
+              totalSize: totalSize,
               contentType: contentType,
               metadata: metadata,
             ),
           },
-          deletes: [...alsoDelete, ..._chunkKeys(key, previous)],
+          deletes: [
+            ...sourceRecords,
+            ...await _garbageOf(key, current: current) ?? const <String>[],
+          ],
           writtenAt: writtenAt == null
               ? const {}
               : {_manifestKey(key): writtenAt},
         );
-      } else {
-        await _writeManifest(
-          key,
-          generation: generation,
-          chunkCount: written.chunkCount,
-          totalSize: written.totalSize,
-          contentType: contentType,
-          metadata: metadata,
-        );
+        return;
       }
+      await _writeManifest(
+        key,
+        generation: generation,
+        chunkCount: chunkCount,
+        totalSize: totalSize,
+        contentType: contentType,
+        metadata: metadata,
+      );
     } on Object {
       await _discard(put);
       rethrow;
     }
-    // With the atomic step the previous generation went with the commit.
-    if (_store == null) await _deleteChunks(key, previous);
+    await _removeRecords(await _garbageOf(key, current: current));
+  });
+
+  /// The records a move deletes with its commit at [sourceKey]: the manifest,
+  /// and the chunks too unless a read of the key other than the move's own is
+  /// in progress, in which case the last reader's cleanup removes them.
+  Future<List<String>> _sourceRecordsOf(String sourceKey) async {
+    final chunks = await _garbageOf(sourceKey, ownReaders: 1);
+    return [_manifestKey(sourceKey), ...chunks ?? const <String>[]];
   }
 
   /// Puts the chunks of [bytes] under [generation], recording each record
@@ -484,19 +618,23 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
     return _naming([key], () async {
-      final manifest = await _readManifest(key);
-      if (manifest == null) throw FileNotFoundError(key);
-      final builder = BytesBuilder(copy: false);
-      for (var i = 0; i < manifest.chunkCount; i++) {
-        builder.add(await _readChunk(key, manifest.generation, i));
-      }
-      return builder.takeBytes();
+      return readingObject(key, (manifest) async {
+        final builder = BytesBuilder(copy: false);
+        for (var i = 0; i < manifest.chunkCount; i++) {
+          builder.add(await _readChunk(key, manifest.generation, i));
+        }
+        return builder.takeBytes();
+      });
     });
   }
 
   @override
   Stream<List<int>> readStream(String key) async* {
     checkNotDisposed();
+    // Counted before the manifest is read, and until the stream ends, fails
+    // or is cancelled: while it is, the chunks of the generation it reads
+    // stay.
+    _enterReader(key);
     try {
       final manifest = await _readManifest(key);
       if (manifest == null) throw FileNotFoundError(key);
@@ -507,6 +645,8 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       final named = _named(error, [key]);
       if (identical(named, error)) rethrow;
       Error.throwWithStackTrace(named, stack);
+    } finally {
+      _leaveReader(key);
     }
   }
 
@@ -520,27 +660,97 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     return _naming([key], () => _readRange(key, start, length));
   }
 
-  Future<Uint8List> _readRange(String key, int start, int length) async {
-    final manifest = await _readManifest(key);
-    if (manifest == null) throw FileNotFoundError(key);
+  Future<Uint8List> _readRange(String key, int start, int length) =>
+      readingObject(key, (manifest) async {
+        final end = (start + length).clamp(0, manifest.totalSize);
+        if (end <= start) return Uint8List(0);
 
-    final end = (start + length).clamp(0, manifest.totalSize);
-    if (end <= start) return Uint8List(0);
+        final firstChunk = start ~/ chunkSize;
+        final lastChunk = (end - 1) ~/ chunkSize;
 
-    final firstChunk = start ~/ chunkSize;
-    final lastChunk = (end - 1) ~/ chunkSize;
+        final builder = BytesBuilder(copy: false);
+        for (var i = firstChunk; i <= lastChunk; i++) {
+          final chunk = await _readChunk(key, manifest.generation, i);
+          final chunkStart = i * chunkSize;
+          final sliceStart = (start > chunkStart) ? start - chunkStart : 0;
+          final sliceEnd = (end < chunkStart + chunk.length)
+              ? end - chunkStart
+              : chunk.length;
+          builder.add(chunk.sublist(sliceStart, sliceEnd));
+        }
+        return builder.takeBytes();
+      });
 
-    final builder = BytesBuilder(copy: false);
-    for (var i = firstChunk; i <= lastChunk; i++) {
-      final chunk = await _readChunk(key, manifest.generation, i);
-      final chunkStart = i * chunkSize;
-      final sliceStart = (start > chunkStart) ? start - chunkStart : 0;
-      final sliceEnd = (end < chunkStart + chunk.length)
-          ? end - chunkStart
-          : chunk.length;
-      builder.add(chunk.sublist(sliceStart, sliceEnd));
+  /// Reads [key] as one reader: [body] gets the manifest the read starts on,
+  /// and the records of its generation stay until [body] has finished, even
+  /// when the key is overwritten or deleted meanwhile. A key with no
+  /// manifest is a [FileNotFoundError]. For a subclass whose [materialize]
+  /// reads chunk records itself.
+  @protected
+  Future<T> readingObject<T>(
+    String key,
+    Future<T> Function(ChunkedManifest manifest) body,
+  ) async {
+    _enterReader(key);
+    try {
+      final manifest = await _readManifest(key);
+      if (manifest == null) throw FileNotFoundError(key);
+      return await body(manifest);
+    } finally {
+      _leaveReader(key);
     }
-    return builder.takeBytes();
+  }
+
+  void _enterReader(String key) {
+    _states.putIfAbsent(key, _KeyState.new).readers++;
+  }
+
+  /// The last reader to leave runs the cleanup its key owes, if any; the
+  /// reader does not wait for it, and a failure there leaves garbage for the
+  /// next write of the key.
+  void _leaveReader(String key) {
+    final state = _states[key]!;
+    state.readers--;
+    if (state.readers == 0 && state.cleanupOwed && !_closing) {
+      late final Future<void> cleanup;
+      cleanup = _queue
+          .run(key, () => _cleanUp(key))
+          .catchError((Object _) {})
+          .whenComplete(() {
+            _cleanups.remove(cleanup);
+            _tidy(key);
+          });
+      _cleanups.add(cleanup);
+    }
+    _tidy(key);
+  }
+
+  /// Removes the records of [key] the manifest does not name, now that no
+  /// read is running. Runs inside the queue for [key].
+  Future<void> _cleanUp(String key) async {
+    final state = _states[key];
+    if (_closing || state == null || state.readers > 0) return;
+    state.cleanupOwed = false;
+    final manifest = await _readManifest(key);
+    final garbage = await _garbageOf(
+      key,
+      current: manifest == null
+          ? null
+          : (generation: manifest.generation, chunkCount: manifest.chunkCount),
+    );
+    final store = _store;
+    if (garbage == null || garbage.isEmpty) return;
+    if (store != null) {
+      await store.applyAtomically(puts: const {}, deletes: garbage);
+      return;
+    }
+    await _removeRecords(garbage);
+  }
+
+  /// Drops the entry of [key] when nothing is happening to it.
+  void _tidy(String key) {
+    final state = _states[key];
+    if (state != null && state.isIdle) _states.remove(key);
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -580,19 +790,13 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     await _naming([key], () => _delete(key));
   }
 
-  Future<void> _delete(String key) async {
+  /// The manifest goes first, then every chunk record of the key that no
+  /// writer in this process is filling: a deleted key leaves nothing behind.
+  /// While a read of the key is in progress the chunks stay, and the last
+  /// reader's cleanup removes them.
+  Future<void> _delete(String key) => _queue.run(key, () async {
     final manifest = await _readManifest(key);
-    // Every chunk record of the key goes, not only the manifest's
-    // generation: a deleted key leaves nothing behind. Without a manifest
-    // that is the chunks a dead write left, which may be none.
-    final chunkRecords = {
-      ..._chunkKeys(key, manifest),
-      for (final record in chunkRecordsOf(
-        key,
-        await _listKeys('$key$generationPrefix'),
-      ))
-        record.recordKey,
-    }.toList();
+    final chunkRecords = await _garbageOf(key) ?? const <String>[];
     if (manifest == null && chunkRecords.isEmpty) return;
     final store = _store;
     if (store != null) {
@@ -602,52 +806,47 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       );
       return;
     }
-    // The manifest goes first: with it gone the key reads as absent, and a
-    // failure after it leaves garbage, never a manifest without its chunks.
+    // With the manifest gone the key reads as absent, and a failure after it
+    // leaves garbage, never a manifest without its chunks.
     if (manifest != null) await _backing.delete(_manifestKey(key));
-    for (final recordKey in chunkRecords) {
-      await _backing.delete(recordKey);
+    await _removeRecords(chunkRecords);
+  });
+
+  /// The chunk records of [key] that nothing needs: those the manifest being
+  /// committed ([current], or none) does not name and no writer is filling.
+  /// Exact record keys only. Null when a read of the key other than
+  /// [ownReaders] of the caller's own is in progress: nothing is removed
+  /// now, and the last reader's cleanup does it.
+  Future<List<String>?> _garbageOf(
+    String key, {
+    ({int generation, int chunkCount})? current,
+    int ownReaders = 0,
+  }) async {
+    final state = _states[key];
+    if (state != null && state.readers > ownReaders) {
+      state.cleanupOwed = true;
+      return null;
     }
-  }
-
-  /// The record keys of the chunks [manifest] names; none for no manifest.
-  List<String> _chunkKeys(String key, ChunkedManifest? manifest) => [
-    if (manifest != null)
-      for (var i = 0; i < manifest.chunkCount; i++)
-        chunkKeyFor(key, manifest.generation, i),
-  ];
-
-  /// Removes the chunks of [manifest]'s generation, by exact record key.
-  /// Called after the manifest swap or delete, so a failure here can only
-  /// leave garbage, never a torn object.
-  Future<void> _deleteChunks(String key, ChunkedManifest? manifest) async {
-    for (final recordKey in _chunkKeys(key, manifest)) {
-      await _backing.delete(recordKey);
-    }
-  }
-
-  /// Removes the chunk records of [key] that [manifest] does not name: every
-  /// chunk of another generation, and any index at or past its chunk count
-  /// (all of them when there is no manifest). Exact record keys only.
-  Future<void> _removeGarbage(String key, ChunkedManifest? manifest) async {
+    final filling = state?.filling ?? const <int>{};
     final records = chunkRecordsOf(
       key,
       await _listKeys('$key$generationPrefix'),
     );
-    final garbage = [
+    return [
       for (final record in records)
-        if (manifest == null ||
-            record.generation != manifest.generation ||
-            record.index >= manifest.chunkCount)
+        if (!(current != null &&
+                record.generation == current.generation &&
+                record.index < current.chunkCount) &&
+            !(filling.contains(record.generation) &&
+                record.generation != current?.generation))
           record.recordKey,
     ];
-    if (garbage.isEmpty) return;
-    final store = _store;
-    if (store != null) {
-      await store.applyAtomically(puts: const {}, deletes: garbage);
-      return;
-    }
-    for (final recordKey in garbage) {
+  }
+
+  /// Removes [recordKeys] one at a time, by exact key.
+  Future<void> _removeRecords(List<String>? recordKeys) async {
+    if (recordKeys == null) return;
+    for (final recordKey in recordKeys) {
       await _backing.delete(recordKey);
     }
   }
@@ -692,6 +891,16 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   }
 
   Future<void> _deletePrefix(String prefix) async {
+    // A write that is filling a key under the prefix loses its chunks to the
+    // delete below: it must fail at its commit, never put a manifest over
+    // chunks that are gone. An owed cleanup of such a key is not needed, the
+    // delete removes the records. The raw prefix matches as the delete does.
+    for (final MapEntry(:key, value: state) in _states.entries.toList()) {
+      if (!key.startsWith(prefix)) continue;
+      state.cancelled.addAll(state.filling);
+      state.cleanupOwed = false;
+      _tidy(key);
+    }
     // A prefix that is empty or ends in `/` is forwarded as it is. A record
     // is a key plus a suffix (`__manifest`, `__g<n>__c<m>`), a key cannot end
     // in `/`, and a suffix holds none, so every record that begins with such
@@ -889,22 +1098,25 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     await _naming([sourceKey, destKey], () => _copy(sourceKey, destKey));
   }
 
-  Future<void> _copy(String sourceKey, String destKey) async {
-    final manifest = await _readManifest(sourceKey);
-    if (manifest == null) throw FileNotFoundError(sourceKey);
-
-    await _writeChunkedStream(
-      destKey,
-      contentType: manifest.contentType,
-      metadata: manifest.metadata,
-      fill: (generation, put) async {
-        for (var i = 0; i < manifest.chunkCount; i++) {
-          await put(i, await _readChunk(sourceKey, manifest.generation, i));
-        }
-        return (chunkCount: manifest.chunkCount, totalSize: manifest.totalSize);
-      },
-    );
-  }
+  /// The source is read as one reader, so an overwrite of it meanwhile leaves
+  /// the object the copy started on whole until the copy has read it.
+  Future<void> _copy(String sourceKey, String destKey) =>
+      readingObject(sourceKey, (manifest) async {
+        await _writeChunkedStream(
+          destKey,
+          contentType: manifest.contentType,
+          metadata: manifest.metadata,
+          fill: (generation, put) async {
+            for (var i = 0; i < manifest.chunkCount; i++) {
+              await put(i, await _readChunk(sourceKey, manifest.generation, i));
+            }
+            return (
+              chunkCount: manifest.chunkCount,
+              totalSize: manifest.totalSize,
+            );
+          },
+        );
+      });
 
   // ══════════════════════════════════════════════════════════════════════
   // MOVE
@@ -922,32 +1134,25 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// source, or the destination, never both. The records a move that died
   /// before its step left under the destination's names are removed by the
   /// next write or delete of that key, as any dead write's are.
-  Future<void> _move(String sourceKey, String destKey) async {
-    final manifest = await _readManifest(sourceKey);
-    if (manifest == null) throw FileNotFoundError(sourceKey);
-    final sourceRecords = {
-      _manifestKey(sourceKey),
-      ..._chunkKeys(sourceKey, manifest),
-      for (final record in chunkRecordsOf(
-        sourceKey,
-        await _listKeys('$sourceKey$generationPrefix'),
-      ))
-        record.recordKey,
-    }.toList();
-    await _writeChunkedStream(
-      destKey,
-      contentType: manifest.contentType,
-      metadata: manifest.metadata,
-      writtenAt: manifest.lastModified,
-      alsoDelete: sourceRecords,
-      fill: (generation, put) async {
-        for (var i = 0; i < manifest.chunkCount; i++) {
-          await put(i, await _readChunk(sourceKey, manifest.generation, i));
-        }
-        return (chunkCount: manifest.chunkCount, totalSize: manifest.totalSize);
-      },
-    );
-  }
+  Future<void> _move(String sourceKey, String destKey) =>
+      readingObject(sourceKey, (manifest) async {
+        await _writeChunkedStream(
+          destKey,
+          contentType: manifest.contentType,
+          metadata: manifest.metadata,
+          writtenAt: manifest.lastModified,
+          removeSource: sourceKey,
+          fill: (generation, put) async {
+            for (var i = 0; i < manifest.chunkCount; i++) {
+              await put(i, await _readChunk(sourceKey, manifest.generation, i));
+            }
+            return (
+              chunkCount: manifest.chunkCount,
+              totalSize: manifest.totalSize,
+            );
+          },
+        );
+      });
 
   // ══════════════════════════════════════════════════════════════════════
   // METADATA UPDATE
@@ -988,18 +1193,22 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         });
         return;
       }
-      final manifest = await _readManifest(key);
-      if (manifest == null) throw FileNotFoundError(key);
-      await _backing.updateMetadata(
-        _manifestKey(key),
-        contentType: contentType,
-        metadata: _manifestMetadata(
-          generation: manifest.generation,
-          chunkCount: manifest.chunkCount,
-          totalSize: manifest.totalSize,
-          metadata: metadata,
-        ),
-      );
+      // The read and the write are one step of the key's queue, so a write
+      // of this process cannot commit a new generation between them.
+      await _queue.run(key, () async {
+        final manifest = await _readManifest(key);
+        if (manifest == null) throw FileNotFoundError(key);
+        await _backing.updateMetadata(
+          _manifestKey(key),
+          contentType: contentType,
+          metadata: _manifestMetadata(
+            generation: manifest.generation,
+            chunkCount: manifest.chunkCount,
+            totalSize: manifest.totalSize,
+            metadata: metadata,
+          ),
+        );
+      });
     } on FileNotFoundError {
       throw FileNotFoundError(key);
     }
@@ -1134,10 +1343,18 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     Uint8List bytes,
   ) => _backing.write(chunkKeyFor(key, generation, index), bytes);
 
+  /// A chunk the backing lacks is [FileNotFoundError] for [key] when the key
+  /// no longer holds that generation (another process, or a prefix delete,
+  /// removed the object this read started on), and [CorruptedFileError] when
+  /// it still does.
   Future<Uint8List> _readChunk(String key, int generation, int index) async {
     try {
       return await _backing.read(chunkKeyFor(key, generation, index));
     } on FileNotFoundError {
+      final now = await _readManifest(key);
+      if (now == null || now.generation != generation) {
+        throw FileNotFoundError(key);
+      }
       throw CorruptedFileError(
         key,
         cause: 'Missing chunk $index referenced by manifest',
@@ -1201,7 +1418,12 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   Future<ChunkedManifest?> _readManifest(String key) async {
     final info = await _backing.head(_manifestKey(key));
     if (info == null) return null;
-    return _decodeManifest(info);
+    final manifest = _decodeManifest(info);
+    final state = _states[key];
+    if (state != null && manifest.generation > state.floor) {
+      state.floor = manifest.generation;
+    }
+    return manifest;
   }
 
   ({int generation, int chunkCount, int totalSize}) _manifestCounts(
@@ -1238,9 +1460,33 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   @override
   Future<void> dispose() async {
     // Ownership rule: the backing backend is caller-provided, so its
-    // creator disposes it — this layer only arms its own guard.
+    // creator disposes it — this layer only arms its own guard. A cleanup
+    // that is running finishes first; one that has not started never does.
+    _closing = true;
+    await settled();
     markDisposed();
   }
+}
+
+/// What [ChunkedBackend] knows about one key while something is going on.
+final class _KeyState {
+  /// The largest generation seen for the key.
+  int floor = -1;
+
+  /// The generations writers in this process are filling.
+  final Set<int> filling = {};
+
+  /// Reads of the key in progress.
+  int readers = 0;
+
+  /// Chunk records of the key wait for the readers to be gone.
+  bool cleanupOwed = false;
+
+  /// The generations among [filling] that a prefix delete has removed chunks
+  /// of.
+  final Set<int> cancelled = {};
+
+  bool get isIdle => readers == 0 && filling.isEmpty && !cleanupOwed;
 }
 
 /// The mover a [ChunkedBackend] over a chunk store offers.

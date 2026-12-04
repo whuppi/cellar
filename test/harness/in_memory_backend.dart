@@ -161,9 +161,12 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   Future<List<ObjectInfo>> list(String prefix) async {
     checkNotDisposed();
     final results = <ObjectInfo>[];
-    for (final key in _data.keys) {
+    // A snapshot of the keys: another operation may change the map while a
+    // head is awaited.
+    for (final key in _data.keys.toList()) {
       if (!key.startsWith(prefix)) continue;
-      results.add((await head(key))!);
+      final info = await head(key);
+      if (info != null) results.add(info);
     }
     return results;
   }

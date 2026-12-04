@@ -84,11 +84,12 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
 
   @override
   Future<void> dispose() async {
-    // This class constructed its raw backing, so it disposes it — that
-    // closes the IDBDatabase connection, unblocking deleteDatabase and
+    // The chunk layer first: a cleanup it has running still needs the
+    // backing. Then this class disposes the raw backing it constructed —
+    // that closes the IDBDatabase connection, unblocking deleteDatabase and
     // version upgrades from other tabs.
-    await backing.dispose();
     await super.dispose();
+    await backing.dispose();
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -339,38 +340,39 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     bool decrypt = true,
     bool exclusive = false,
   }) async {
-    final manifest = await manifestFor(key);
-    if (manifest == null) throw FileNotFoundError(key);
+    // A reader of the object, so an overwrite meanwhile leaves the chunks
+    // this call is reading in place until the blob is built.
+    return readingObject(key, (manifest) async {
+      // Read each chunk via the backing's raw record API, building a
+      // JSAny[] for the Blob constructor. Per the Blob spec, parts are
+      // referenced — not concatenated — until the blob's bytes are
+      // actually requested. End-to-end memory stays O(chunkSize). A failure
+      // names the object, not the chunk record.
+      final parts = <JSAny>[];
+      for (var i = 0; i < manifest.chunkCount; i++) {
+        final bytes = await readChunk(key, manifest.generation, i);
+        parts.add(bytes.toJS);
+      }
 
-    // Read each chunk via the backing's raw record API, building a
-    // JSAny[] for the Blob constructor. Per the Blob spec, parts are
-    // referenced — not concatenated — until the blob's bytes are
-    // actually requested. End-to-end memory stays O(chunkSize). A failure
-    // names the object, not the chunk record.
-    final parts = <JSAny>[];
-    for (var i = 0; i < manifest.chunkCount; i++) {
-      final bytes = await readChunk(key, manifest.generation, i);
-      parts.add(bytes.toJS);
-    }
+      // The browser refusing to build the blob or its URL is a failed read.
+      final url = await _reading(key, () async {
+        final blob = manifest.contentType != null
+            ? web.Blob(
+                parts.toJS,
+                web.BlobPropertyBag(type: manifest.contentType!),
+              )
+            : web.Blob(parts.toJS);
+        return web.URL.createObjectURL(blob);
+      });
 
-    // The browser refusing to build the blob or its URL is a failed read.
-    final url = await _reading(key, () async {
-      final blob = manifest.contentType != null
-          ? web.Blob(
-              parts.toJS,
-              web.BlobPropertyBag(type: manifest.contentType!),
-            )
-          : web.Blob(parts.toJS);
-      return web.URL.createObjectURL(blob);
+      return MaterializedFile(
+        localPath: url,
+        key: key,
+        release: () async {
+          web.URL.revokeObjectURL(url);
+        },
+      );
     });
-
-    return MaterializedFile(
-      localPath: url,
-      key: key,
-      release: () async {
-        web.URL.revokeObjectURL(url);
-      },
-    );
   }
 }
 

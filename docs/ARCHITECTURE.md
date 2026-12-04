@@ -196,10 +196,26 @@ Each names the test, or says that none exists.
    identifying a file never consults external state. Held by
    `test/batteries/encrypted_battery.dart`, which runs against a fake
    encryptor from `test/harness/`.
-9. **No internal locking.** Concurrent writes to the same key may
-   corrupt that object; the caller serializes same-key writes. Reads
-   are safe with reads. Documented contract, not an accident; no test
-   holds it, since the absence of a lock is not a behavior to pin.
+9. **Operations on one key at the same time are safe inside one
+   process.** Inside one backend instance: each mutation of a key lands
+   whole, and the last one to commit wins, with its own bytes, content
+   type and metadata together; a read that has started sees one object
+   from start to end, the one it started on, even when the key is
+   overwritten or deleted meanwhile; a long fill never holds a key, since
+   a stream being written takes no lock while it fills and only the commit
+   is serialised (the one exception is a streamed encrypted write, which
+   holds its key until its stream ends); and `deletePrefix` while a write
+   under it is filling leaves the key with no object or a whole one, the
+   write failing with `WriteError`, never an unreadable object. Held by
+   `test/batteries/key_queue_battery.dart` (the per-key queue) and
+   `test/batteries/same_key_battery.dart`, run over every stack. The
+   limits: two processes, or two browser tabs, on one store are not
+   covered; `patchMetadata` on native is still a read followed by a write,
+   so two patches of one key at once can lose one of them; an encrypted
+   object read in several encryption chunks is read by ranges, so an
+   overwrite between two of them fails that read; and a stream that never
+   ends keeps its temp or its chunks (and, encrypted, its key) until the
+   process ends.
 10. **No `kIsWeb` in consumer code.** Every method works on every
     backend; where a platform genuinely can't deliver a behavior (e.g.
     `osManaged` on web), the parameter is accepted and the no-op is
@@ -776,8 +792,12 @@ browser may also evict an origin's data whatever the level.
 `ChunkedBackend` (`lib/src/decorators/chunked/`) stores an object under a key
 `K` as a manifest record `K__manifest` (an empty body; its metadata holds
 `generation`, `chunkCount` and `totalSize`, then the caller's keys) and chunk
-records `K__g<generation>__c<index>`. A write puts the chunks of generation
-n+1, then the manifest naming n+1, then removes generation n.
+records `K__g<generation>__c<index>`. A write takes a generation no other
+write in the process holds (one more than the largest this process has seen
+for the key), puts its chunks, then the manifest naming it, then removes the
+records the manifest does not name. Only the commit is serialised, by a queue
+per key; a read of a key counts itself, and while one is running the removal
+is owed and the last reader runs it.
 
 - **Exact keys, never a prefix.** The key grammar allows underscores, so the
   prefix `a__g` also begins the records of an object stored as `a__gallery`.
@@ -803,21 +823,26 @@ n+1, then the manifest naming n+1, then removes generation n.
   step of its own.
 - **Garbage.** A chunk record of `K` is garbage when the manifest does not
   name it: another generation, an index at or past `chunkCount`, or any chunk
-  when there is no manifest. A write or copy removes the destination's garbage
-  before it puts a chunk, so a shorter rewrite keeps no tail. A write that
-  fails removes the chunks it put, best effort. Garbage that neither removed
-  (a tab that died mid-stream, a failed removal) is removed by the next write
-  of that key. A `delete` removes the manifest and every chunk record of the
-  key, whatever its generation, so a deleted key leaves nothing behind.
+  when there is no manifest. Every commit, and a `delete`, removes the key's
+  garbage except the chunks of a generation another write in this process is
+  still filling, so a shorter rewrite keeps no tail. A write that fails
+  removes the chunks it put, best effort. Garbage that neither removed (a tab
+  that died mid-stream, a failed removal) is removed by the next commit or
+  delete of that key. A `delete` removes the manifest and every such chunk
+  record of the key, whatever its generation, so a deleted key leaves nothing
+  behind. While a read of the key is running, the chunk records stay and the
+  last reader removes them. A `deletePrefix` cancels the writes that are
+  filling a key under the prefix: each removes what it put and fails with
+  `WriteError` at its commit.
 - **The commit with the capability.** A backing may offer three steps beyond
   the contract (`ChunkStoreBacking`, offered as `capabilities.chunkStore`): key-only listing, a
   batch of puts and exact deletes applied all or nothing, and a metadata
   change that keeps the written time. The raw IndexedDB backend offers them
   (`getAllKeys`, and one `_write` transaction each). A buffered `write`
-  puts every chunk, the manifest and the removal of the previous generation
-  in one transaction. `writeStream` and `copy` put each chunk as it fills (a
+  puts every chunk, the manifest and the removal of the garbage in one
+  transaction. `writeStream` and `copy` put each chunk as it fills (a
   transaction cannot stay open across a stream) and commit with one
-  transaction: the manifest and the removal of the previous generation.
+  transaction: the manifest and the removal of the garbage.
   `delete` and `updateMetadata` are one transaction each, and the metadata
   change takes the generation, chunk count and size it finds in that
   transaction, so a write that committed meanwhile keeps its pointer.
@@ -832,13 +857,14 @@ n+1, then the manifest naming n+1, then removes generation n.
   keeps the manifests among its records. An entry's size is the manifest's
   `totalSize`.
 - **The commit without it.** Over any other backing the same work is ordered
-  single-record steps: chunks, manifest, removal of the previous generation;
+  single-record steps: chunks, manifest, removal of the garbage;
   a delete removes the manifest first, then the chunks; a metadata change
-  reads the manifest and calls the backing's `updateMetadata`. A reader still
-  sees the old object or the new one, never a mix. The limits: more garbage
-  after a failure, and a write that commits between a metadata change's read
-  and its write has its pointer overwritten with the old generation, whose
-  chunks are gone, so the object is unreadable.
+  reads the manifest and calls the backing's `updateMetadata`, both inside the
+  key's queue. A reader still sees the old object or the new one, never a
+  mix. The limits: more garbage after a failure, and a write from another
+  process that commits between a metadata change's read and its write has its
+  pointer overwritten with the old generation, whose chunks are gone, so the
+  object is unreadable.
 
 Held by `chunk_records_battery.dart` (which records are a key's),
 `chunked_commit_battery.dart` (a key never destroys another; every failure
@@ -933,9 +959,11 @@ records of a replaced destination, under the key rule's checks for the
 destination with the waiver for an existing destination. A crash before the
 step leaves the source whole and, under the destination's names, chunk records
 no manifest names; after it, the destination only, never both. The records of a
-move that died are garbage like those of any dead write: the next write of the
+move that died are garbage like those of any dead write: the next commit to the
 destination key removes every chunk record of another generation, and a delete
-of it removes them all. A chunk layer over a backing with no chunk store cannot
+of it removes them all. The move reads its source as a reader, and its commit
+holds both keys: the source's chunk records go in the same step when no other
+read of the source is running, else the last reader removes them. A chunk layer over a backing with no chunk store cannot
 put a record's time, so it offers no mover and a move there is the scope's copy
 and delete, which takes the time of the copy: that is the one case outside the
 stacks cellar builds itself. A move that re-encrypts (two different keys) writes

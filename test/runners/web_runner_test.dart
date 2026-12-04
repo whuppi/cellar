@@ -31,8 +31,11 @@ import '../batteries/stack_battery.dart';
 import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
+import '../batteries/same_key_battery.dart';
+import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/planted_objects.dart';
+import '../harness/same_key_stacks.dart';
 import '../platform/web/database_file_battery.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
@@ -73,6 +76,9 @@ void main() {
   // ── The same feature batteries ──
   runCoreBattery();
   runKeyQueueBattery();
+  runPureSameKeyBatteries();
+  runSameKeyChunkBattery('over InMemory', atomic: false);
+  runSameKeyChunkBattery('over a chunk store', atomic: true);
   runScopeBattery();
   runChunkRecordsBattery();
   runChunkedBattery();
@@ -90,6 +96,38 @@ void main() {
     'IndexedDbBackend',
     create: () => IndexedDbBackend(dbName: 'cellar_conformance_${dbCounter++}'),
     supportsMaterialize: true,
+  );
+  SameKeyStack idbSameKeyStack({bool encrypted = false}) {
+    final idb = IndexedDbBackend(
+      dbName: 'cellar_same_key_${dbCounter++}',
+      chunkSize: sameKeyChunkSize,
+    );
+    final store = idb.backing.capabilities.chunkStore!;
+    final faulty = FaultyBackend(idb);
+    return (
+      backend: encrypted
+          ? EncryptedBackend(
+              inner: faulty,
+              encryptor: FakeEncryptor(),
+              keyResolver: const FixedKeyResolver('same-key'),
+            )
+          : idb,
+      checkResidue: chunkResidueCheck(idb, () => store.listKeys('')),
+      holdNextUpdateMetadata: encrypted ? faulty.holdNextUpdateMetadata : null,
+    );
+  }
+
+  runSameKeyBattery(
+    'IndexedDbBackend',
+    idbSameKeyStack,
+    serialisesStreams: false,
+  );
+  runSameKeyBattery(
+    'EncryptedBackend over IndexedDbBackend',
+    () => idbSameKeyStack(encrypted: true),
+    serialisesStreams: true,
+    rangeReadsSurviveOverwrite: false,
+    holdsMetadataStep: true,
   );
   runKeyNamespaceBattery(
     'IndexedDbBackend',
