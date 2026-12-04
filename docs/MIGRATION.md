@@ -337,7 +337,7 @@ A custom `StorageBackend` throws `KeyConflictError` in `write`, `writeStream` an
 
 ### Custom backends
 
-**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host database files (`databaseFiles`) and offer the chunk layer atomic record steps (`chunkStore`). Each field is the object to call, or null. A backend that offers nothing extra answers `BackendCapabilities.none()`. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: when cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`, and its `dispose()` leaves the inner backend to whoever built it.
+**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host database files (`databaseFiles`), offer the chunk layer atomic record steps (`chunkStore`) and rename an object to another key without copying it (`move`, an `ObjectMover`). Each field is the object to call, or null. A backend that offers nothing extra answers `BackendCapabilities.none()`. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: when cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`, and its `dispose()` leaves the inner backend to whoever built it.
 
 Before:
 ```dart
@@ -387,8 +387,10 @@ A wrapper that keeps its inner backend's capabilities, because it changes no byt
 BackendCapabilities get capabilities => BackendCapabilities(
   databaseFiles: inner.capabilities.databaseFiles,
   chunkStore: inner.capabilities.chunkStore,
+  move: inner.capabilities.move,
 );
 ```
+The `BackendCapabilities` constructor has a required `move` field, so every call of it needs one more argument. Pass `move: null` and `StorageScope.move` keeps copying the object and then deleting the source, which is what it did before. Pass `inner.capabilities.move` only when moving through your wrapper gives the same result as moving through the inner backend: the inner mover is called with the keys as they are, and your wrapper never sees the call. A wrapper that stores an object under a name derived from its key (as a chunk layer does) passes `move: null`. A backend that can rename an object implements `ObjectMover` (`Future<void> move(String sourceKey, String destKey)`, whose documentation states the promise: the destination holds the object with its content type and metadata and the source none, a crash leaves the source or both and never neither, a missing source is a `FileNotFoundError`, and the key rule applies to the destination) and offers itself as `move: this`; `runStorageBackendConformance` then checks it.
 
 **`StorageBackend.listPage`** — The interface has a second new abstract member, `listPage(prefix, {cursor, limit})`: at most `limit` objects whose key begins with `prefix`, as a `ListPage` of `ObjectEntry` values (key, stored bytes, last-modified time), and a cursor that continues the walk, null when it is complete. A page promises no order and reads no metadata; an object that exists for the whole walk is returned once. A `limit` below 1, or a cursor you did not make for that prefix, is an `ArgumentError`. A decorator that extends `ForwardingBackend` already forwards it; one that hides or renames keys overrides it beside `list`.
 

@@ -154,7 +154,7 @@ await cellar.write('thumb/abc', smallBytes, bucket: 'image_cache');
 await cellar.wipeBucket('image_cache');                        // one atomic wipe
 ```
 
-Cross-bucket `copyAcrossBuckets` / `moveAcrossBuckets` stream through with metadata; `moveBucket` migrates whole buckets (optionally filtered by key).
+Cross-bucket `copyAcrossBuckets` / `moveAcrossBuckets` stream through with metadata; `moveBucket` migrates whole buckets (optionally filtered by key). A `move` inside one bucket renames the file on the filesystem, so it costs no copy of the object's bytes; across buckets, a move copies the object and then deletes the source, since two buckets are two backends.
 
 ### Tenant scoping with `keyPrefix`
 

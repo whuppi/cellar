@@ -408,7 +408,7 @@ empty object under the key. `writeFile` does not flush; the caller does.
 
 | Mechanism | Where | Guarantee |
 |---|---|---|
-| Temp + rename | filesystem writes | A crash mid-write leaves the previous object; readers never see a torn file. |
+| Temp + rename | filesystem writes | A crash mid-write leaves the previous object; readers never see a torn file. A move renames the existing body through the same step, and a crash leaves the source, the destination or both whole. |
 | Flush | filesystem writes and deletes | A returned write is stored to the bucket's durability level, and a returned delete stays deleted. See the limits below. |
 | Transaction complete | IndexedDB writes | A returned write, delete, copy or metadata change is stored: the call returns on the transaction's `complete`, and a transaction that aborts fails the call. The transaction's `durability` option is the bucket's level. |
 | Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is named by one step with its chunks (or written last, over a backing without one). See **The chunk layer**. |
@@ -446,7 +446,9 @@ empty object under the key. `writeFile` does not flush; the caller does.
 - The power-cut tests run on a fake disk (`VolatileFileSystem`) that
   builds every disk state the unflushed work allows. It proves the order
   of the calls cellar makes, not what a real disk or file system does with
-  them. Windows, iOS and Android run the real flush only in CI's full
+  them. A rename between two folders never removes the old name before the
+  new one is on the disk, so a crash leaves the old name, the new name or
+  both; the fake builds those three and no state with neither. Windows, iOS and Android run the real flush only in CI's full
   matrix or on a device.
 - A body changed or restored from outside cellar, so that it matches
   neither identity in its sidecar, keeps the metadata last written.
@@ -505,6 +507,32 @@ body and then every sidecar, with one flush of each folder after each
 phase, so the cost is two flushes per folder however many objects it
 removes. A prefix that ends with `/` removes a folder in one step.
 
+**A move goes through the same writer.** `FileSystemBackend.move` renames the
+object's body instead of writing a new one: no temp is created, no byte of the
+body is read, written or flushed, since its bytes are not new. The sidecar of
+the destination names the moved body by the source file's size and modification
+time (the rename keeps both) and, when the source's own sidecar holds it, its
+CRC-32, and keeps the destination's old object as `previous`; it is committed
+first. The source file is then renamed over the destination: the one commit
+point. The destination's folder and the source's are flushed, and the source's
+sidecar is deleted last, without a flush. When neither side has a sidecar and
+the source has no metadata, a move is the rename and the folder flush. A folder
+the move creates is flushed before the rename, since the rename removes the
+only other name of the body. A failure before the rename leaves the source body
+and its sidecar as they were; the cleanup of a failed call removes only the temps
+that call made, and a moved body is never one of them. After a crash the disk
+holds one of three states, each with the object's own content type and metadata
+under every name it has: the source whole with the destination as it was; the
+destination whole; or both names for the one body, which a rename between two
+folders can leave. A second `move` of the same pair then completes, or finds
+the source gone. Held by `platform/native/file_system_move_crash_test.dart`,
+which crashes a move at every one of its mutating calls and builds every disk
+state of `VolatileFileSystem`, in one folder and between two, over a free
+destination and over objects with other metadata, with the same size and
+modification time, and with no metadata, and which fails each mutating call in
+turn; and by `platform/native/file_system_move_test.dart` for the cost and on a
+real folder.
+
 ### The key rule
 
 Two rules say which keys a write accepts. Both give the same answer on every
@@ -559,10 +587,20 @@ backend and stack to it:
   an object. When the rename onto the key fails and the key's path is a
   folder, the conflict is an object below it; a folder with no object below it
   (empty folders left by deleted objects) is removed and the rename goes once
-  more, unless a file that is not an object (a temp another writer is filling)
-  keeps it from being removed, in which case the write fails as a `WriteError`.
-  A write that fails this way removes its temp and the metadata file it had
-  just added. `databaseFile` has one extra `folderExists` call, since the
+  more, unless a file that is not an object keeps it from being removed, in
+  which case the write fails as a `WriteError` whose cause names that file.
+  Only two kinds of file that are not objects are cleared, and only on this
+  failure path: a write temp, and a metadata file with no object beside it,
+  each over a day old, the age after which `sweepTombstones` treats a write as
+  dead (a write in flight is never that old). Anything younger stops it, since
+  it can belong to an operation in flight (a move's prepared metadata file has
+  no temp beside it). A crash between the two deletes of a `delete`, or between
+  a move's rename and its last delete, can leave such a metadata file, and a
+  dead process leaves its temp; without this, the key would stay blocked for
+  ever. `sweepTombstones` also removes a metadata file with no object once it
+  is a day old, and never touches one whose object is there. A write that
+  fails this way removes its temp and the metadata file it had just added. Held
+  by `platform/native/file_system_leftover_test.dart`. `databaseFile` has one extra `folderExists` call, since the
   filesystem refuses nothing there.
 - `ChunkedBackend` over a chunk store checks inside the commit.
   `ChunkStoreBacking.applyAtomically` takes `absent` (the manifest records of
@@ -840,19 +878,43 @@ Three rules govern how that schema moves and how tabs share it:
 What a backend can do beyond the contract is a value, `BackendCapabilities`
 (`lib/src/core/backend_capabilities.dart`), read from
 `StorageBackend.capabilities`. Each field is the object to call, or
-null: `databaseFiles` (a `DatabaseFileHost`) and `chunkStore` (a
-`ChunkStoreBacking`, the atomic steps the chunk layer uses). The value is
-fixed for the life of the backend and built once, in its constructor.
+null: `databaseFiles` (a `DatabaseFileHost`), `chunkStore` (a
+`ChunkStoreBacking`, the atomic steps the chunk layer uses) and `move` (an
+`ObjectMover`, which renames an object to another key without copying it). The
+value is fixed for the life of the backend and built once, in its constructor.
 
-| Backend | `databaseFiles` | `chunkStore` |
-|---|---|---|
-| `FileSystemBackend` (native) | itself | null |
-| `FileSystemBackend` (web stub) | null | null |
-| the raw IndexedDB store inside `IndexedDbBackend` | null | itself |
-| `IndexedDbBackend` | itself | null |
-| `ChunkedBackend(backing)` | the backing's | null |
-| `EncryptedBackend(inner)` | the inner backend's | null |
-| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise |
+| Backend | `databaseFiles` | `chunkStore` | `move` |
+|---|---|---|---|
+| `FileSystemBackend` (native) | itself | null | itself: a rename |
+| `FileSystemBackend` (web stub) | null | null | null |
+| the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename |
+| `IndexedDbBackend` | itself | null | null: a move is a copy and a delete |
+| `ChunkedBackend(backing)` | the backing's | null | null, whatever lies below: every chunk record's name carries the object's key, so a move rewrites every record |
+| `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) |
+| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise |
+| `InMemoryBackend` (test helper) | null | null | itself, so the batteries run both of `StorageScope.move`'s paths |
+| `AtomicBackend` (test helper) | null | itself | null |
+
+**Move.** `StorageScope.move` calls `capabilities.move` when the backend
+offers one, and copies then deletes the source when not; both go through the
+scope's error wrapper, and `Cellar.move` announces the same keys either way.
+`ObjectMover`'s promise: afterwards the destination holds the object with its
+content type and metadata and the source holds none; a crash leaves the source,
+the destination or both, never neither, and never a destination that holds one
+object's bytes with another's metadata; a missing source throws
+`FileNotFoundError` naming it and changes nothing; the key rule of a write
+applies to the destination, and a refused move leaves the source as it was.
+`EncryptedBackend` moves by the keys its resolver gives, as `copy` decides:
+an object that is not encrypted, two keys that do not resolve (a locked copy)
+and the same key on both sides are the inner backend's move, since the
+ciphertext does not depend on the storage key; exactly one resolved key throws
+`EncryptionKeyMissingError` and moves nothing; two different keys re-encrypt
+into the destination and then delete the source. Held by the "the move
+capability" group of `batteries/conformance_battery.dart` (every backend that
+offers one), the "move over …" groups of `batteries/scope_battery.dart` (one
+result whether the stack renames or copies), the "move key-resolution matrix"
+group of `batteries/encrypted_battery.dart` and the "The mover" group of
+`batteries/stack_battery.dart`.
 
 `ForwardingBackend` (`lib/src/decorators/forwarding/forwarding_backend.dart`)
 is the public base for a decorator of one's own: it forwards the whole
@@ -938,6 +1000,7 @@ IndexedDB database is not a record.
 | `delete` | removes the file | removes the object, then the database, then the registry record |
 | `deletePrefix` | removes every matching file, companions included | removes matching objects and every registered database file under the prefix |
 | `copy` | a byte copy | a whole-database copy: stores, key paths, auto-increment, indexes, keys and values |
+| `move` through a scope | a rename of the file: no byte is copied | a whole-database copy, then the source is deleted (IndexedDB has no rename); the destination is a database file with the same records and the source is gone, as on the filesystem |
 | companion files | an engine's own extra files (a journal, a lock file) are ordinary sibling keys, so a prefix with no trailing slash removes the file and its companions together | the engine keeps everything inside its one database |
 
 Two rules follow from the table:
@@ -1010,9 +1073,18 @@ The structural model — two organizational concepts:
   with optional key filter) stream through the facade, carrying
   metadata. A move onto the same key in the same bucket (`move`,
   `moveAcrossBuckets`) does nothing to the object and announces nothing,
-  and a missing object still throws `FileNotFoundError`: a move is a copy
-  followed by a delete of the source, so on one key it would delete the
-  object. `moveBucket` onto the same bucket throws `ArgumentError`.
+  and a missing object still throws `FileNotFoundError`: a move that copies
+  then deletes would, on one key, delete the object. `moveBucket` onto the
+  same bucket throws `ArgumentError`. A `move` within one bucket is a rename
+  where the backend offers `capabilities.move`; `moveAcrossBuckets` and
+  `moveBucket` are always a copy then a delete, because two buckets are two
+  backends: their cost is the object's bytes twice, whatever the backends are,
+  and a crash between the two steps leaves the object in both buckets.
+  `moveBucket` walks the source with `listPage`, a hundred keys at a time, and
+  moves and deletes each key a page returned: a page promises every object that
+  exists for the whole walk, so the deletes cost the walk nothing, and nothing
+  holds the whole bucket or reads every object's metadata. The keys of a page
+  and the key its filter receives are the ones the caller wrote.
   `patchMetadata` is `head` then `updateMetadata` with the merged map and
   the content type `head` returned: one crash-atomic step on one key, not
   a method of the backend contract.
