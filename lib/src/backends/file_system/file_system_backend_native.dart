@@ -74,8 +74,9 @@ class FileSystemBackend
   /// [Durability].
   /// [os] overrides the per-OS behavior seam — tests inject a specific
   /// OS to exercise its paths on any machine.
-  /// [tempName] supplies the 16 hex characters that name each write temp;
-  /// tests fix it, the default is random.
+  /// [tempName] supplies the 16 lower-case hex characters that name each write
+  /// temp; tests fix it, the default is random. A name of another shape is not
+  /// recognised as a temp by the sweep, which then never removes it.
   FileSystemBackend(
     this._baseDir, {
     bool osBackup = true,
@@ -105,6 +106,15 @@ class FileSystemBackend
     for (var i = 0; i < 8; i++)
       _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
   ].join();
+
+  /// The names [_randomTempName] makes, after the marker: the end of a path
+  /// that is a write temp. A file with the marker and any other ending is
+  /// not one, and may be a caller's object.
+  static final RegExp _writeTempEnd = RegExp(
+    '${RegExp.escape(keys.writeTempSuffix)}[0-9a-f]{16}\$',
+  );
+
+  bool _isWriteTemp(String path) => _writeTempEnd.hasMatch(_keyForm(path));
 
   @override
   String get disposeLabel => 'FileSystemBackend';
@@ -177,9 +187,10 @@ class FileSystemBackend
   /// Removes the file at [path] when it is a write temp or a metadata file
   /// with no object beside it, and is over [_writeTempMaxAge] old: a write in
   /// flight is never that old, so no operation can still need it. Answers
-  /// whether the file is gone.
+  /// whether the file is gone. A file cellar cannot tell is its own is never
+  /// removed; see [_removeIfOld].
   Future<bool> _removeLeftover(String path) async {
-    final isTemp = _keyForm(path).contains(writeTempSuffix);
+    final isTemp = _isWriteTemp(path);
     final isOrphanMetadata =
         !isTemp &&
         path.endsWith(keys.sidecarSuffix) &&
@@ -187,10 +198,22 @@ class FileSystemBackend
           path.substring(0, path.length - keys.sidecarSuffix.length),
         );
     if (!isTemp && !isOrphanMetadata) return false;
+    return _removeIfOld(path, isMetadata: isOrphanMetadata);
+  }
+
+  /// Removes the file at [path], a write temp or a metadata file with no
+  /// object beside it, once it is over [_writeTempMaxAge] old. A metadata
+  /// file is read first, and removed only when its whole content is a sidecar
+  /// as cellar writes one: a caller's object that version 1.0.0 stored under
+  /// such a key is kept. Answers whether the file is gone.
+  Future<bool> _removeIfOld(String path, {required bool isMetadata}) async {
     final facts = await _os.statFile(path);
     if (facts == null) return true;
     final cutoff = DateTime.now().subtract(_writeTempMaxAge);
     if (!facts.modified.isBefore(cutoff)) return false;
+    if (isMetadata && !Sidecar.isWrittenByCellar(await _os.readFile(path))) {
+      return false;
+    }
     await _os.deleteFile(path);
     return true;
   }
@@ -311,8 +334,10 @@ class FileSystemBackend
   /// Sweep up tombstone files (Windows delete-while-open leftovers), and what
   /// a crash left behind once it is over a day old: write temps, and metadata
   /// files whose object is gone. A metadata file whose object is there is
-  /// never removed, whatever its age. Safe to call any time; a write in
-  /// flight is never that old.
+  /// never removed, whatever its age, and neither is a file that is not
+  /// recognisably cellar's own: a name that only resembles a temp's, or a
+  /// metadata file whose content is not a sidecar as cellar writes one. Safe
+  /// to call any time; a write in flight is never that old.
   ///
   /// A failure is a [WriteError] with an empty key: no object is the cause.
   Future<void> sweepTombstones() async {
@@ -325,24 +350,18 @@ class FileSystemBackend
 
   Future<void> _sweepWriteTemps() async {
     if (!await _os.folderExists(_baseDir)) return;
-    final cutoff = DateTime.now().subtract(_writeTempMaxAge);
     final files = {
       await for (final entry in _os.listFolder(_baseDir, recursive: true))
         if (entry.isFile) entry.path,
     };
-    final candidates = [
-      for (final path in files)
-        if (path.contains(writeTempSuffix) ||
-            (path.endsWith(keys.sidecarSuffix) &&
-                !files.contains(
-                  path.substring(0, path.length - keys.sidecarSuffix.length),
-                )))
-          path,
-    ];
-    for (final path in candidates) {
-      final facts = await _os.statFile(path);
-      if (facts != null && facts.modified.isBefore(cutoff)) {
-        await _os.deleteFile(path);
+    for (final path in files) {
+      if (_isWriteTemp(path)) {
+        await _removeIfOld(path, isMetadata: false);
+      } else if (path.endsWith(keys.sidecarSuffix) &&
+          !files.contains(
+            path.substring(0, path.length - keys.sidecarSuffix.length),
+          )) {
+        await _removeIfOld(path, isMetadata: true);
       }
     }
   }

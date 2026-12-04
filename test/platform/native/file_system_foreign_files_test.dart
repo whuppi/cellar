@@ -122,6 +122,18 @@ void main() {
       'song.meta.json',
       bytes('{"contentType":"c/t","metadata":{},"body":null,"extra":1}'),
     ),
+    'a metadata-named file holding an empty JSON object': (
+      'song.meta.json',
+      bytes('{}'),
+    ),
+    'a metadata-named file with a content type and no metadata': (
+      'song.meta.json',
+      bytes('{"contentType":null}'),
+    ),
+    'a metadata-named file whose metadata holds a number': (
+      'song.meta.json',
+      bytes('{"contentType":null,"metadata":{"k":1}}'),
+    ),
     'a metadata-named file holding a JSON list': (
       'song.meta.json',
       bytes('[1,2,3]'),
@@ -212,6 +224,29 @@ void main() {
 
         expect(await disk.files(), isEmpty);
       });
+
+      for (final (label, json) in [
+        ('version 1.0.0 wrote', '{"contentType":"a/b","metadata":{"k":"v"}}'),
+        (
+          'version 1.0.0 wrote with no content type',
+          '{"contentType":null,"metadata":{}}',
+        ),
+        (
+          'holds a previous entry without a body',
+          '{"contentType":"a/b","metadata":{},"body":null,'
+              '"previous":{"contentType":null,"metadata":{"k":"v"}}}',
+        ),
+      ]) {
+        test('a metadata file of the shape $label, whose object is gone, is '
+            'removed once it is a day old', () async {
+          await disk.plant('gone.meta.json', bytes(json), old);
+          await disk.plant('young.meta.json', bytes(json), young);
+
+          await disk.backend.sweepTombstones();
+
+          expect(await disk.files(), ['young.meta.json']);
+        });
+      }
 
       test('a temp of a dead write is removed once it is a day old, by '
           'the sweep and by a write of its folder\'s key', () async {

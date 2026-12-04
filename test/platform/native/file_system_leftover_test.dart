@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:cellar/cellar_lowlevel.dart'
     show KeyConflictError, WriteError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/sidecar.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
@@ -17,6 +18,13 @@ import '../../harness/volatile_file_system.dart';
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
 const sidecar = 'x.meta.json';
+
+/// A sidecar as cellar writes one.
+final sidecarContent = Uint8List.fromList(
+  const Sidecar(
+    current: SidecarEntry(contentType: 'c/t', metadata: {'m': '1'}),
+  ).encode(),
+);
 const writeTemp = 'x${FileSystemBackend.writeTempSuffix}0123456789abcdef';
 
 void main() {
@@ -30,12 +38,12 @@ void main() {
     backend = FileSystemBackend('/s', os: disk);
   });
 
-  /// Plants [name] under the folder `/s/a`, [age] old.
-  Future<void> plant(String name, Duration age) async {
+  /// Plants [name] under the folder `/s/a`, [age] old, holding [content].
+  Future<void> plant(String name, Duration age, Uint8List content) async {
     final now = DateTime.now();
     clock = now.subtract(age);
     await disk.createFolder('/s/a');
-    await disk.writeFile('/s/a/$name', bytes('left'));
+    await disk.writeFile('/s/a/$name', content);
     clock = now;
   }
 
@@ -47,13 +55,13 @@ void main() {
   const old = Duration(days: 3);
   const young = Duration(hours: 1);
 
-  for (final (kind, name) in [
-    ('a metadata file with no object', sidecar),
-    ('a write temp', writeTemp),
+  for (final (kind, name, content) in [
+    ('a metadata file with no object', sidecar, sidecarContent),
+    ('a write temp', writeTemp, bytes('left')),
   ]) {
     group('$kind in the folder of a key', () {
       test('that is over a day old is removed by a write of the key', () async {
-        await plant(name, old);
+        await plant(name, old, content);
         await backend.write('a', bytes('object'));
         expect(await files(), ['/s/a']);
         expect(await backend.read('a'), bytes('object'));
@@ -61,7 +69,7 @@ void main() {
 
       test('that is under a day old stops the write, and the error names '
           'the file', () async {
-        await plant(name, young);
+        await plant(name, young, content);
         Object? error;
         try {
           await backend.write('a', bytes('object'));
@@ -79,7 +87,7 @@ void main() {
 
   test('a database file at the key of such a folder clears an old leftover '
       'too', () async {
-    await plant(sidecar, old);
+    await plant(sidecar, old, sidecarContent);
     await backend.databaseFile('a');
     expect(await files(), isEmpty);
     expect(await disk.folderExists('/s/a'), isFalse);
@@ -105,9 +113,9 @@ void main() {
         'no sooner', () async {
       await disk.createFolder('/s/old');
       clock = DateTime.now().subtract(old);
-      await disk.writeFile('/s/old/gone.meta.json', bytes('{}'));
+      await disk.writeFile('/s/old/gone.meta.json', sidecarContent);
       clock = DateTime.now().subtract(young);
-      await disk.writeFile('/s/young.meta.json', bytes('{}'));
+      await disk.writeFile('/s/young.meta.json', sidecarContent);
       clock = DateTime.now();
 
       await backend.sweepTombstones();

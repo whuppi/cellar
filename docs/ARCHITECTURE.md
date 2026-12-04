@@ -601,16 +601,30 @@ backend and stack to it:
   Only two kinds of file that are not objects are cleared, and only on this
   failure path: a write temp, and a metadata file with no object beside it,
   each over a day old, the age after which `sweepTombstones` treats a write as
-  dead (a write in flight is never that old). Anything younger stops it, since
+  dead (a write in flight is never that old). Cellar removes a file only when
+  it can tell the file is its own, since version 1.0.0 let a caller store an
+  object under a key that looks like one of cellar's files. A write temp is
+  one when its name ends with the temp marker and 16 lower-case hex digits (a
+  `tempName` of another shape is never recognised). A metadata file is one when
+  its whole content is a sidecar as cellar writes one
+  (`Sidecar.isWrittenByCellar`, stricter than the reader `Sidecar.parse`), so
+  it is read only when it is over a day old with no object beside it. Anything
+  else, with the same marker or ending, is kept and stops the write with an
+  error that names it. The limit: a caller's 1.0.0 object under such a key
+  whose content is, byte for byte, the shape of cellar's own metadata file
+  cannot be told apart, and is treated as cellar's after a day without an
+  object beside it. Anything younger stops it, since
   it can belong to an operation in flight (a move's prepared metadata file has
   no temp beside it). A crash between the two deletes of a `delete`, or between
   a move's rename and its last delete, can leave such a metadata file, and a
   dead process leaves its temp; without this, the key would stay blocked for
-  ever. `sweepTombstones` also removes a metadata file with no object once it
-  is a day old, and never touches one whose object is there. A write that
+  ever. `sweepTombstones` also removes such a metadata file and such a write
+  temp once they are a day old, and never touches a metadata file whose object
+  is there. A write that
   fails this way removes its temp and the metadata file it had just added. Held
-  by `platform/native/file_system_leftover_test.dart`. `databaseFile` has one extra `folderExists` call, since the
-  filesystem refuses nothing there.
+  by `platform/native/file_system_leftover_test.dart` and
+  `platform/native/file_system_foreign_files_test.dart`. `databaseFile` has one
+  extra `folderExists` call, since the filesystem refuses nothing there.
 - `ChunkedBackend` over a chunk store checks inside the commit.
   `ChunkStoreBacking.applyAtomically` takes `writtenAt` (a put's stored time,
   for a move) and `absent` (the manifest records of
