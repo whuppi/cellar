@@ -155,6 +155,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     // backing the time cannot be kept, so a move is the scope's copy and
     // delete.
     move: _store == null ? null : _ChunkedMover(this),
+    storedBytes: null,
   );
 
   @override

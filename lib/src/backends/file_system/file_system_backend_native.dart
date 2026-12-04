@@ -125,6 +125,7 @@ class FileSystemBackend
     databaseFiles: this,
     chunkStore: null,
     move: this,
+    storedBytes: null,
   );
 
   /// What a power cut may take back from this backend's writes.

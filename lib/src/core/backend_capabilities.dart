@@ -1,6 +1,7 @@
 import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/object_mover.dart';
+import 'package:cellar/src/core/stored_bytes.dart';
 
 /// What a backend can do beyond the `StorageBackend` contract, as a value.
 ///
@@ -20,6 +21,7 @@ final class BackendCapabilities {
     required this.databaseFiles,
     required this.chunkStore,
     required this.move,
+    required this.storedBytes,
   });
 
   /// A backend that offers nothing beyond the contract.
@@ -30,7 +32,8 @@ final class BackendCapabilities {
   const BackendCapabilities.none()
     : databaseFiles = null,
       chunkStore = null,
-      move = null;
+      move = null,
+      storedBytes = null;
 
   /// The host of database files, or null when this backend cannot hold a
   /// file an engine opens in place.
@@ -43,4 +46,11 @@ final class BackendCapabilities {
   /// The mover that moves an object to another key as one step of its store,
   /// or null when a move must copy the object and delete the source.
   final ObjectMover? move;
+
+  /// What this backend says about the stored bytes of its objects as it
+  /// changes them, or null when it says nothing and a caller must walk the
+  /// listing to know a total. A wrapper offers its inner backend's reports
+  /// only when they still speak of the keys the wrapper's own listing
+  /// returns.
+  final StoredBytesReporter? storedBytes;
 }

@@ -54,6 +54,13 @@ export 'src/core/database_file.dart'
     show DatabaseFile, DatabaseFilePath, DatabaseFileIndexedDb;
 export 'src/core/database_file_host.dart' show DatabaseFileHost;
 export 'src/core/object_mover.dart' show ObjectMover;
+export 'src/core/stored_bytes.dart'
+    show
+        StoredBytesChanged,
+        StoredBytesReport,
+        StoredBytesReporter,
+        StoredBytesReports,
+        StoredBytesUnknown;
 
 // The typed errors every backend throws — part of the low-level contract.
 // A caller assembling backends directly catches these (FileNotFoundError,

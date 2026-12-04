@@ -80,6 +80,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     databaseFiles: this,
     chunkStore: null,
     move: _IndexedDbMover(this, super.capabilities.move!),
+    storedBytes: null,
   );
 
   @override
@@ -440,6 +441,7 @@ class _RawIndexedDbBackend
     chunkStore: this,
     // IndexedDB has no rename.
     move: null,
+    storedBytes: null,
   );
 
   @override

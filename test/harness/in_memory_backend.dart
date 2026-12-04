@@ -23,6 +23,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     databaseFiles: null,
     chunkStore: null,
     move: this,
+    storedBytes: null,
   );
 
   /// Test hook: total bytes currently stored.

@@ -104,6 +104,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
       final inner? => _EncryptedMover(this, inner),
       null => null,
     },
+    storedBytes: null,
   );
 
   /// Reserved marker for one-shot plaintext temps written by [materialize].
