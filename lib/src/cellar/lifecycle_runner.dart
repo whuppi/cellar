@@ -114,12 +114,15 @@ class LifecycleRunner {
   void _onReport(_Bucket bucket, StoredBytesReport report) {
     switch (report) {
       case StoredBytesChanged():
+        bucket.open.remove(report.key);
         final known = bucket.known;
         if (known != null) bucket.known = known + report.after - report.before;
         bucket.walk?.changed(report);
       case StoredBytesChanging():
+        bucket.open[report.key] = report.before;
         bucket.walk?.changing(report);
       case StoredBytesUnknown():
+        bucket.open.removeWhere((key, _) => key.startsWith(report.prefix));
         bucket.known = null;
         bucket.walk?.spoiled = true;
     }
@@ -307,7 +310,9 @@ class LifecycleRunner {
       if (_closing) return current();
       final candidates = limit == null ? null : _Candidates(maxCandidates);
       var removed = false;
-      final walk = _Walk(maxTouched);
+      // A commit whose notice came before the walk may show its change to a
+      // page of the walk before it reports: its key is followed from the start.
+      final walk = _Walk(maxTouched)..follow(bucket.open);
       bucket.walk = walk;
       try {
         String? cursor;
@@ -479,6 +484,9 @@ class _Bucket {
 
   /// The walk of the running pass, while it reads pages.
   _Walk? walk;
+
+  /// The keys with a notice no report has closed yet, and their `before`.
+  final Map<String, int> open = {};
 }
 
 /// The count of one walk of a bucket, kept beside the writes that run while
@@ -525,6 +533,14 @@ class _Walk {
   }
 
   void releaseOwn() => _ownKey = null;
+
+  /// Follows the keys of [open], notices that no report has closed yet.
+  void follow(Map<String, int> open) {
+    for (final MapEntry(:key, :value) in open.entries) {
+      final touch = _touch(key, value);
+      if (touch != null) touch.pending = true;
+    }
+  }
 
   /// A mutation of the key is about to commit: from now on the walk takes the
   /// key's size from the reports, before any listing can show the change.

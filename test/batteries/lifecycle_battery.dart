@@ -1323,6 +1323,25 @@ void _slowLayer() {
         },
       );
 
+      test('a walk that starts while a commit is pending does not count it '
+          'twice', () async {
+        final rig = await seeded();
+        final visible = Completer<void>();
+        final release = Completer<void>();
+        rig.backing!.inGap = () async {
+          visible.complete();
+          await release.future;
+        };
+        final write = rig.scope.write('k004', _bytes(25));
+        await visible.future.timeout(const Duration(seconds: 10));
+
+        await rig.pass();
+        release.complete();
+        await write.timeout(const Duration(seconds: 10));
+
+        expect(rig.known, await rig.walk());
+      });
+
       test('a walk that ends while a commit is pending is not exact, and the '
           'next pass is', () async {
         final rig = await seeded();

@@ -1129,7 +1129,8 @@ the walk met after its first report counts as its last reported size, any
 other as its last reported size less its first reported `before`. A notice
 puts its key among the followed ones before any listing can show the change,
 which is why the rule needs no timing: whether a listing shows a change
-before or after its report, the key is followed already. The runner's own age
+before or after its report, the key is followed already. The keys whose
+notice is open when the walk starts are followed from its first page. The runner's own age
 evictions take no room among the followed keys. The result is exact unless an
 `unknown` report arrived, more keys than `maxTouched` were named, a notice
 was still open when the walk ended (its commit has not said what it did), or a
