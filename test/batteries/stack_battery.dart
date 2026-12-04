@@ -319,10 +319,19 @@ void _databaseFileClaims() {
 
       expect(memory.capabilities.move, same(memory));
       expect(atomic.capabilities.move, isNull);
+      // A chunk layer over a backing with no chunk store cannot keep the
+      // time an object was written, so it offers none.
       expect(chunked.capabilities.move, isNull);
       expect(
-        ChunkedBackend(backing: atomic, chunkSize: 64).capabilities.move,
+        ChunkedBackend(
+          backing: CapabilityWrapper(atomic),
+          chunkSize: 64,
+        ).capabilities.move,
         isNull,
+      );
+      expect(
+        ChunkedBackend(backing: atomic, chunkSize: 64).capabilities.move,
+        isNotNull,
       );
     });
 

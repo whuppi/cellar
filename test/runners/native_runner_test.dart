@@ -20,6 +20,7 @@ import '../batteries/encrypted_battery.dart';
 import '../batteries/key_namespace_battery.dart';
 import '../batteries/legacy_pair_battery.dart';
 import '../batteries/move_bucket_battery.dart';
+import '../batteries/move_time_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../harness/atomic_backend.dart';
@@ -72,6 +73,15 @@ void main() {
   runChangesBattery();
   runStackBattery();
   runKeyNamespaceBattery('InMemoryBackend', InMemoryBackend.new);
+  runMoveTimeBattery('ChunkedBackend over a chunk store', () {
+    final memory = InMemoryBackend();
+    return (
+      stack: ChunkedBackend(backing: AtomicBackend(memory)),
+      restamp: (String key, DateTime when) async =>
+          memory.setLastModified('$key${ChunkedBackend.manifestSuffix}', when),
+      records: () async => [for (final info in await memory.list('')) info.key],
+    );
+  });
   runMoveBucketBattery('InMemoryBackend', InMemoryBackend.new);
   runMoveBucketBattery(
     'ChunkedBackend over InMemoryBackend',

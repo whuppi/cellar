@@ -47,6 +47,100 @@ void runChunkedAtomicBattery() {
       backing.listedKeys.clear();
     }
 
+    group('move', () {
+      Future<void> moveTo(String source, String dest) =>
+          chunked.capabilities.move!.move(source, dest);
+      final manifestOf = ChunkedBackend.manifestSuffix;
+
+      test('copies the chunks one at a time, then puts the destination '
+          'manifest and deletes the source in one step', () async {
+        await chunked.write('k', older);
+        memory.setLastModified('k$manifestOf', DateTime.utc(2020));
+        forget();
+
+        await moveTo('k', 'm');
+
+        expect(backing.writes, [
+          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('m', 0, i),
+        ]);
+        expect(backing.applied, hasLength(1));
+        final step = backing.applied.single;
+        expect(step.puts, ['m$manifestOf']);
+        expect(step.deletes, [
+          'k$manifestOf',
+          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', 0, i),
+        ]);
+        expect(backing.deleted, isEmpty);
+        expect(await chunked.read('m'), older);
+        expect(await recordKeys(), recordsOf('m', 0, 6));
+        expect(
+          (await chunked.head('m'))!.lastModified,
+          DateTime.utc(2020),
+          reason: 'the time the object was written',
+        );
+      });
+
+      test('a replaced destination loses its old records in the same '
+          'step', () async {
+        await chunked.write('k', older);
+        await chunked.write('m', newer);
+        forget();
+
+        await moveTo('k', 'm');
+
+        expect(backing.applied, hasLength(1));
+        expect(backing.applied.single.deletes, [
+          'k$manifestOf',
+          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', 0, i),
+          for (var i = 0; i < 4; i++) chunked.chunkKeyFor('m', 0, i),
+        ]);
+        expect(await chunked.read('m'), older);
+        expect(await recordKeys(), recordsOf('m', 1, 6));
+      });
+
+      test('a step that fails leaves the source whole, the destination as '
+          'it was, and no record of the copy', () async {
+        await chunked.write('k', older);
+        await chunked.write('m', newer);
+        backing.failNextApply();
+
+        await expectLater(moveTo('k', 'm'), throwsA(isA<WriteError>()));
+
+        expect(await chunked.read('k'), older);
+        expect(await chunked.read('m'), newer);
+        expect(await recordKeys(), {
+          ...recordsOf('k', 0, 6),
+          ...recordsOf('m', 0, 4),
+        });
+      });
+
+      test('the chunk records of a move that died before its step are '
+          'removed by the next write of the destination', () async {
+        await chunked.write('k', older);
+        await chunked.write('m', newer);
+        // What a process that died after copying two chunks leaves.
+        await memory.write(chunked.chunkKeyFor('m', 1, 0), seq(chunkSize, 1));
+        await memory.write(chunked.chunkKeyFor('m', 1, 1), seq(chunkSize, 2));
+
+        await chunked.write('m', newer);
+
+        expect(await recordKeys(), {
+          ...recordsOf('k', 0, 6),
+          ...recordsOf('m', 1, 4),
+        });
+      });
+
+      test('the chunk records of a move that died before its step are '
+          'removed by a delete of the destination', () async {
+        await chunked.write('k', older);
+        await memory.write(chunked.chunkKeyFor('m', 0, 0), seq(chunkSize, 1));
+
+        await chunked.delete('m');
+
+        expect(await recordKeys(), recordsOf('k', 0, 6));
+      });
+    });
+
     group('write', () {
       test('puts every chunk and the manifest, and removes the old '
           'generation, in one step', () async {
