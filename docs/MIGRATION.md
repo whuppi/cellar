@@ -333,7 +333,7 @@ await cellar.write('albums/summer/cover', coverBytes);
 await cellar.write('albums/summer/1', photoBytes);
 ```
 
-A custom `StorageBackend` throws `KeyConflictError` in `write`, `writeStream` and `copy` when the key's ancestor is an object or the key is the folder of an object, and `runStorageBackendConformance` checks that. A custom `ChunkStoreBacking.applyAtomically` takes three more optional arguments, `absent`, `noManifestUnder` and `unlessExists`; see its documentation.
+A custom `StorageBackend` throws `KeyConflictError` in `write`, `writeStream` and `copy` when the key's ancestor is an object or the key is the folder of an object, and `runStorageBackendConformance` checks that. A custom `ChunkStoreBacking.applyAtomically` takes four more optional arguments, `absent`, `noManifestUnder`, `unlessExists` and `writtenAt`; see its documentation. `writtenAt` maps a key among the puts to the time its record is stored as written, instead of the time of the step: the chunk layer passes it when it moves an object, so the object keeps the time it was written, and a key that is not among the puts is an `ArgumentError`. A backing that offers a chunk store and ignores `writtenAt` makes a move stamp the destination with the time of the move; a backing that offers none is moved by a copy and a delete, and takes the time of the copy.
 
 ### Custom backends
 

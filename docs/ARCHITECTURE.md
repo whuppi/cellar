@@ -612,7 +612,8 @@ backend and stack to it:
   by `platform/native/file_system_leftover_test.dart`. `databaseFile` has one extra `folderExists` call, since the
   filesystem refuses nothing there.
 - `ChunkedBackend` over a chunk store checks inside the commit.
-  `ChunkStoreBacking.applyAtomically` takes `absent` (the manifest records of
+  `ChunkStoreBacking.applyAtomically` takes `writtenAt` (a put's stored time,
+  for a move) and `absent` (the manifest records of
   the key's ancestors, which must not exist), `noManifestUnder` (a record
   prefix, `<key>/`, under which no manifest may exist) and `unlessExists` (the
   key's own manifest record, whose presence waives both). The raw IndexedDB
@@ -897,12 +898,32 @@ value is fixed for the life of the backend and built once, in its constructor.
 | `FileSystemBackend` (native) | itself | null | itself: a rename |
 | `FileSystemBackend` (web stub) | null | null | null |
 | the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename |
-| `IndexedDbBackend` | itself | null | null: a move is a copy and a delete |
-| `ChunkedBackend(backing)` | the backing's | null | null, whatever lies below: every chunk record's name carries the object's key, so a move rewrites every record |
+| `IndexedDbBackend` | itself | null | its own: the chunk layer's for an object (below), a whole-database copy then the source's deletion for a database file |
+| `ChunkedBackend(backing)` | the backing's | null | its own when the backing offers a chunk store (below), else null |
 | `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) |
 | `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise |
 | `InMemoryBackend` (test helper) | null | null | itself, so the batteries run both of `StorageScope.move`'s paths |
 | `AtomicBackend` (test helper) | null | itself | null |
+
+**A move keeps the time the object was written, on every stack `Cellar.open`
+builds.** On the filesystem that time is the file's modification time, which
+cellar never sets and a rename carries. In a record store it is a field cellar
+itself stores, so the chunk layer carries it with the bytes: over a chunk store
+its move copies the chunk records under the destination's names one at a time
+(never the whole object in memory), then makes ONE `applyAtomically` step that
+puts the destination's manifest with the source manifest's written time
+(`writtenAt`) and deletes the source's manifest and chunk records, and the old
+records of a replaced destination, under the key rule's checks for the
+destination with the waiver for an existing destination. A crash before the
+step leaves the source whole and, under the destination's names, chunk records
+no manifest names; after it, the destination only, never both. The records of a
+move that died are garbage like those of any dead write: the next write of the
+destination key removes every chunk record of another generation, and a delete
+of it removes them all. A chunk layer over a backing with no chunk store cannot
+put a record's time, so it offers no mover and a move there is the scope's copy
+and delete, which takes the time of the copy: that is the one case outside the
+stacks cellar builds itself. A move that re-encrypts (two different keys) writes
+new bytes and takes a new time.
 
 **Move.** `StorageScope.move` calls `capabilities.move` when the backend
 offers one, and copies then deletes the source when not; both go through the
@@ -925,8 +946,13 @@ so it is the one move that takes a new time. Held by the "the move
 capability" group of `batteries/conformance_battery.dart` (every backend that
 offers one), the "move over …" groups of `batteries/scope_battery.dart` (one
 result whether the stack renames or copies), the "move key-resolution matrix"
-group of `batteries/encrypted_battery.dart` and the "The mover" group of
-`batteries/stack_battery.dart`.
+group of `batteries/encrypted_battery.dart`, the "The mover" group of
+`batteries/stack_battery.dart`, `batteries/move_time_battery.dart` (the time,
+the records left, over a chunk store on the VM and over IndexedDB, plain and
+encrypted, in Chrome), the "move" and "a step with written times" groups of
+`batteries/chunked_atomic_battery.dart` (the one step, pinned) and the "a
+move" group of `platform/web/indexed_db_commit_battery.dart` (the requests of
+the commit, and a commit that aborts).
 
 `ForwardingBackend` (`lib/src/decorators/forwarding/forwarding_backend.dart`)
 is the public base for a decorator of one's own: it forwards the whole
