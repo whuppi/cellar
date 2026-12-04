@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cellar/src/cellar/lifecycle.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/core/list_page.dart';
+import 'package:cellar/src/core/stored_bytes.dart';
 
 /// Callback for eviction failures. [key] is the victim that could not be
 /// deleted, or null when the bucket pass itself failed (e.g. the
@@ -47,8 +48,10 @@ class LifecycleRunner {
     this.onEvicted,
     this.pageSize = 256,
     this.maxCandidates = 1024,
+    this.maxTouched = 1024,
   }) : assert(pageSize > 0),
        assert(maxCandidates > 0),
+       assert(maxTouched > 0),
        _now = now;
 
   final Map<String, _Bucket> _buckets = {};
@@ -73,6 +76,11 @@ class LifecycleRunner {
   /// The most objects a walk keeps as eviction candidates.
   final int maxCandidates;
 
+  /// The most keys a walk follows that other writers changed while it ran.
+  /// A walk that meets more cannot settle its total, and leaves the bucket's
+  /// known total as the reports made it.
+  final int maxTouched;
+
   Timer? _timer;
   Duration? _interval;
   bool _closing = false;
@@ -80,8 +88,32 @@ class LifecycleRunner {
   /// Register a bucket for lifecycle evaluation. Called by `Cellar`
   /// on each bucket that has a non-null [Lifecycle].
   void register(String name, StorageScope scope, Lifecycle lifecycle) {
-    _buckets[name] = _Bucket(name, scope, lifecycle);
+    _buckets[name]?.stopListening?.call();
+    final bucket = _Bucket(name, scope, lifecycle);
+    bucket.stopListening = scope.storedBytes?.listen(
+      (report) => _onReport(bucket, report),
+    );
+    _buckets[name] = bucket;
     _restartTimer();
+  }
+
+  /// The stored bytes of the registered bucket [name] when the runner knows
+  /// them, else null. A pass makes them known when its walk could settle every
+  /// write that ran beside it; after that the backend's reports keep them, and
+  /// a report that gives no amount makes them unknown until the next pass. A
+  /// bucket whose backend reports nothing is never known.
+  int? knownBytes(String name) => _buckets[name]?.known;
+
+  void _onReport(_Bucket bucket, StoredBytesReport report) {
+    switch (report) {
+      case StoredBytesChanged():
+        final known = bucket.known;
+        if (known != null) bucket.known = known + report.after - report.before;
+        bucket.walk?.changed(report);
+      case StoredBytesUnknown():
+        bucket.known = null;
+        bucket.walk?.spoiled = true;
+    }
   }
 
   /// Stop the timer, wait for every running pass to stop, and clear state.
@@ -90,6 +122,10 @@ class LifecycleRunner {
     _closing = true;
     _timer?.cancel();
     _timer = null;
+    for (final bucket in _buckets.values) {
+      bucket.stopListening?.call();
+      bucket.stopListening = null;
+    }
     for (final bucket in _buckets.values) {
       bucket.extra?.complete();
       bucket.extra = null;
@@ -227,56 +263,78 @@ class LifecycleRunner {
   /// only after it removed at least one object, so the walks are at most the
   /// objects the bucket held at the start plus one, when nothing else writes;
   /// the candidates evicted after a walk are at most [maxCandidates].
+  ///
+  /// Each walk settles the bucket's known total, when the backend reports
+  /// (see [_Walk]): the reports that arrive while pages are read are folded
+  /// in at the walk's end. The evictions after a walk are ordinary reports.
   Future<int> _pass(_Bucket bucket, _Rules rules) async {
     final failed = <String>{};
     final maxAge = rules.maxAge;
     final cutoff = maxAge == null ? null : _now().toUtc().subtract(maxAge);
     final limit = rules.byteLimit;
-    var total = 0;
+    final reports = bucket.stopListening != null;
+    var estimate = 0;
+
+    int current() => bucket.known ?? estimate;
 
     while (true) {
-      if (_closing) return total;
+      if (_closing) return current();
       final candidates = limit == null ? null : _Candidates(maxCandidates);
       var removed = false;
-      total = 0;
-      String? cursor;
-      do {
-        if (_closing) return total;
-        final page = await bucket.scope.listPage(
-          '',
-          cursor: cursor,
-          limit: pageSize,
-        );
-        for (final entry in page.entries) {
-          total += entry.storedBytes;
-          if (failed.contains(entry.key)) continue;
-          final aged = cutoff != null && entry.lastModified.isBefore(cutoff);
-          if (aged) {
-            if (_closing) return total;
-            if (!await _mayEvict(bucket, entry)) continue;
-            if (await _evict(bucket, entry, EvictionReason.maxAge, failed)) {
-              total -= entry.storedBytes;
-              removed = true;
+      final walk = _Walk(maxTouched);
+      bucket.walk = walk;
+      try {
+        String? cursor;
+        do {
+          if (_closing) return current();
+          final page = await bucket.scope.listPage(
+            '',
+            cursor: cursor,
+            limit: pageSize,
+          );
+          for (final entry in page.entries) {
+            walk.met(entry);
+            if (failed.contains(entry.key)) continue;
+            final aged = cutoff != null && entry.lastModified.isBefore(cutoff);
+            if (aged) {
+              if (_closing) return current();
+              if (!await _mayEvict(bucket, entry)) continue;
+              if (await _evict(
+                bucket,
+                entry,
+                EvictionReason.maxAge,
+                failed,
+                walk: reports ? walk : null,
+              )) {
+                // With reports the delete's own report takes it off the sum.
+                if (!reports) walk.sum -= entry.storedBytes;
+                removed = true;
+              }
+            } else if (candidates != null &&
+                candidates.wouldTake(entry) &&
+                await _mayEvict(bucket, entry)) {
+              candidates.add(entry);
             }
-          } else if (candidates != null &&
-              candidates.wouldTake(entry) &&
-              await _mayEvict(bucket, entry)) {
-            candidates.add(entry);
           }
-        }
-        cursor = page.cursor;
-      } while (cursor != null);
+          cursor = page.cursor;
+        } while (cursor != null);
+        // No await from the last page to here: no report can arrive between.
+        estimate = walk.total;
+        if (reports && walk.isExact) bucket.known = estimate;
+      } finally {
+        bucket.walk = null;
+      }
 
-      if (limit == null) return total;
-      while (total > limit && candidates!.isNotEmpty) {
-        if (_closing) return total;
+      if (limit == null) return current();
+      while (current() > limit && candidates!.isNotEmpty) {
+        if (_closing) return current();
         final victim = candidates.takeOldest();
         if (await _evict(bucket, victim, rules.byteReason, failed)) {
-          total -= victim.storedBytes;
+          estimate -= victim.storedBytes;
           removed = true;
         }
       }
-      if (total <= limit || !removed) return total;
+      if (current() <= limit || !removed) return current();
     }
   }
 
@@ -292,8 +350,12 @@ class LifecycleRunner {
     _Bucket bucket,
     ObjectEntry entry,
     EvictionReason reason,
-    Set<String> failed,
-  ) async {
+    Set<String> failed, {
+    _Walk? walk,
+  }) async {
+    // Inside a walk the reports of this head and delete are the walk's own:
+    // they settle the entry the walk already counted.
+    walk?.holdOwn(entry);
     try {
       if (_closing) return false;
       final current = await bucket.scope.head(entry.key);
@@ -305,6 +367,8 @@ class LifecycleRunner {
       failed.add(entry.key);
       onEvictionError?.call(bucket.name, entry.key, e);
       return false;
+    } finally {
+      walk?.releaseOwn();
     }
     onEvicted?.call(bucket.name, entry, reason);
     try {
@@ -379,4 +443,105 @@ class _Bucket {
 
   /// Set while one more pass is wanted after the running one.
   Completer<void>? extra;
+
+  /// The stored bytes of the bucket when the runner knows them.
+  int? known;
+
+  /// Stops the listener of the scope's stored-bytes reports; null when the
+  /// scope offers none.
+  void Function()? stopListening;
+
+  /// The walk of the running pass, while it reads pages.
+  _Walk? walk;
+}
+
+/// The count of one walk of a bucket, kept beside the writes that run while
+/// it reads pages.
+///
+/// A listing is unordered and its cursor opaque, so the walk cannot ask
+/// whether it has passed a key. Instead it counts every key it meets that no
+/// report has named, takes the size of a named key from the reports, and
+/// settles each named key at the end: [total] is exact except when [spoiled]
+/// or when a key that existed was deleted before the walk met it again, which
+/// the walk cannot tell from a key it counted before the delete.
+class _Walk {
+  _Walk(this.maxTouched);
+
+  final int maxTouched;
+
+  /// Stored bytes of the keys the walk met before any report named them.
+  int sum = 0;
+
+  /// An amount was not measured, or more keys were named than [maxTouched].
+  bool spoiled = false;
+
+  final Map<String, _Touch> _touched = {};
+  String? _ownKey;
+  int _ownCounted = 0;
+
+  /// The walk met [entry].
+  void met(ObjectEntry entry) {
+    final touch = _touched[entry.key];
+    if (touch != null) {
+      touch.metAfter = true;
+    } else {
+      sum += entry.storedBytes;
+    }
+  }
+
+  /// The runner is about to delete [entry], which the walk counted: the
+  /// reports of its key adjust [sum] directly. A key some report already
+  /// named is settled at the end like any other.
+  void holdOwn(ObjectEntry entry) {
+    if (_touched.containsKey(entry.key)) return;
+    _ownKey = entry.key;
+    _ownCounted = entry.storedBytes;
+  }
+
+  void releaseOwn() => _ownKey = null;
+
+  void changed(StoredBytesChanged report) {
+    if (report.key == _ownKey) {
+      sum += report.after - _ownCounted;
+      _ownCounted = report.after;
+      return;
+    }
+    var touch = _touched[report.key];
+    if (touch == null) {
+      if (_touched.length >= maxTouched) {
+        spoiled = true;
+        return;
+      }
+      touch = _touched[report.key] = _Touch(report.before);
+    }
+    touch.after = report.after;
+    if (report.after == 0 && !touch.metAfter) touch.wasGone = true;
+  }
+
+  /// The bytes the bucket holds, as far as the walk and the reports say.
+  int get total {
+    var total = sum;
+    for (final touch in _touched.values) {
+      total += touch.after - (touch.metAfter ? 0 : touch.firstBefore);
+    }
+    return total;
+  }
+
+  /// Whether [total] is the bucket's size: not spoiled, and no key that
+  /// existed was deleted without the walk meeting it afterwards.
+  bool get isExact =>
+      !spoiled &&
+      !_touched.values.any(
+        (touch) => !touch.metAfter && touch.firstBefore > 0 && touch.wasGone,
+      );
+}
+
+/// What the reports of one key said during a walk.
+class _Touch {
+  _Touch(this.firstBefore);
+
+  final int firstBefore;
+  int after = 0;
+  bool metAfter = false;
+  bool wasGone = false;
 }

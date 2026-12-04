@@ -11,6 +11,7 @@ import 'package:cellar/src/cellar/lifecycle_runner.dart';
 import 'package:test/test.dart';
 
 import '../harness/atomic_backend.dart';
+import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 
@@ -21,6 +22,8 @@ void runLifecycleBattery() {
   _extraPass();
   _interruption();
   _storedBytes();
+  _knownTotal();
+  _timer();
   _shrinking();
   _stacks();
 }
@@ -761,4 +764,411 @@ void _stacks() {
       expect(errors, isEmpty);
     });
   });
+}
+
+/// A wrapper that offers its inner backend's stored-bytes reports through a
+/// counter of the listeners now attached, counts the listings it answers, and
+/// runs a callback of the test when a page of a walk has been returned by the
+/// store and before the runner receives it.
+final class _PageHook extends CapabilityWrapper {
+  _PageHook(InMemoryBackend super.inner) : super(passesOn: true);
+
+  InMemoryBackend get memory => inner as InMemoryBackend;
+
+  /// The `listPage` calls so far.
+  int listPageCalls = 0;
+
+  /// Callbacks by the number of the page (1 is the first of a walk) after
+  /// which they run once.
+  final Map<int, Future<void> Function()> afterPage = {};
+
+  int _page = 0;
+
+  late final _CountingReporter reporter = _CountingReporter(
+    inner.capabilities.storedBytes!,
+  );
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    databaseFiles: null,
+    chunkStore: null,
+    move: inner.capabilities.move,
+    storedBytes: reporter,
+  );
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    listPageCalls++;
+    if (cursor == null) _page = 0;
+    _page++;
+    final page = await super.listPage(prefix, cursor: cursor, limit: limit);
+    final act = afterPage.remove(_page);
+    if (act != null) await act();
+    return page;
+  }
+}
+
+final class _CountingReporter implements StoredBytesReporter {
+  _CountingReporter(this._inner);
+
+  final StoredBytesReporter _inner;
+
+  /// The listeners attached now.
+  int attached = 0;
+
+  @override
+  void Function() listen(void Function(StoredBytesReport report) onReport) {
+    attached++;
+    final stop = _inner.listen(onReport);
+    return () {
+      attached--;
+      stop();
+    };
+  }
+}
+
+/// A runner registered over a bucket of [_PageHook] and a scope with a key
+/// prefix, closed after the test.
+final class _KnownRig {
+  _KnownRig({int pageSize = 3, int maxTouched = 1024, Lifecycle? lifecycle})
+    : memory = InMemoryBackend() {
+    hook = _PageHook(memory);
+    scope = StorageScope(hook, keyPrefix: 'p');
+    runner = LifecycleRunner(pageSize: pageSize, maxTouched: maxTouched);
+    runner.register(
+      'b',
+      scope,
+      lifecycle ??
+          const Lifecycle(maxBytes: 1 << 30, runInterval: Duration(days: 20)),
+    );
+    addTearDown(runner.close);
+  }
+
+  final InMemoryBackend memory;
+  late final _PageHook hook;
+  late final StorageScope scope;
+  late final LifecycleRunner runner;
+
+  int? get known => runner.knownBytes('b');
+
+  /// Writes [count] objects `k000`… of [size] bytes through the scope.
+  Future<void> fill(int count, int size) async {
+    for (var i = 0; i < count; i++) {
+      await scope.write(_key(i), _bytes(size));
+    }
+  }
+
+  /// The stored bytes a fresh walk through the scope lists.
+  Future<int> walk() async {
+    var total = 0;
+    String? cursor;
+    for (var i = 0; i < 10000; i++) {
+      final page = await scope.listPage('', cursor: cursor, limit: 4);
+      for (final entry in page.entries) {
+        total += entry.storedBytes;
+      }
+      cursor = page.cursor;
+      if (cursor == null) return total;
+    }
+    fail('a walk did not end');
+  }
+
+  Future<void> pass() =>
+      runner.evaluate('b').timeout(const Duration(seconds: 10));
+}
+
+void _knownTotal() {
+  group('Lifecycle runner: the stored bytes it knows', () {
+    test('null before a pass, a walk after it, and kept by the reports without '
+        'another listing', () async {
+      final rig = _KnownRig();
+      await rig.fill(8, 10);
+      expect(rig.known, isNull);
+      await rig.pass();
+      expect(rig.known, await rig.walk());
+      final listed = rig.hook.listPageCalls;
+
+      await rig.scope.write('k000', _bytes(33));
+      await rig.scope.write('new', _bytes(5));
+      await rig.scope.delete('k001');
+      await rig.scope.copy('k002', 'copy');
+      await rig.scope.move('k003', 'moved');
+      await rig.scope.move('k004', 'k005');
+      await rig.scope.updateMetadata('k006', metadata: const {'a': 'b'});
+      final counted = rig.hook.listPageCalls - listed;
+      expect(rig.known, await rig.walk());
+      expect(counted, 0, reason: 'no listing was asked for the total');
+
+      await rig.scope.deletePrefix('k00');
+      expect(rig.known, isNull);
+      await rig.pass();
+      expect(rig.known, await rig.walk());
+    });
+
+    test('over a stack that reports nothing it is never known', () async {
+      final memory = InMemoryBackend();
+      final runner = LifecycleRunner(pageSize: 2);
+      addTearDown(runner.close);
+      runner.register(
+        'b',
+        StorageScope(CapabilityWrapper(memory)),
+        const Lifecycle(maxBytes: 1 << 30, runInterval: Duration(days: 20)),
+      );
+      await memory.write('a', _bytes(10));
+      await memory.write('b', _bytes(10));
+      expect(runner.knownBytes('b'), isNull);
+      await runner.evaluate('b');
+      expect(runner.knownBytes('b'), isNull);
+      expect(await runner.shrinkTo('b', 1 << 30), 20);
+      expect(runner.knownBytes('b'), isNull);
+    });
+
+    test('a pass that evicts by age leaves the total known', () async {
+      final rig = _KnownRig(
+        lifecycle: const Lifecycle(
+          maxAge: Duration(days: 1),
+          runInterval: Duration(days: 20),
+        ),
+      );
+      await rig.fill(6, 10);
+      for (var i = 0; i < 4; i++) {
+        rig.memory.setLastModified('p/${_key(i)}', DateTime.utc(2020));
+      }
+      await rig.pass();
+      expect(await rig.scope.listKeys(''), ['k004', 'k005']);
+      expect(rig.known, 20);
+      expect(rig.known, await rig.walk());
+    });
+
+    test(
+      'ten aged objects in one walk stay known with two touched keys',
+      () async {
+        final rig = _KnownRig(
+          maxTouched: 2,
+          lifecycle: const Lifecycle(
+            maxAge: Duration(days: 1),
+            runInterval: Duration(days: 20),
+          ),
+        );
+        await rig.fill(12, 10);
+        for (var i = 0; i < 10; i++) {
+          rig.memory.setLastModified('p/${_key(i)}', DateTime.utc(2020));
+        }
+        await rig.pass();
+        expect(rig.known, 20);
+        expect(rig.known, await rig.walk());
+      },
+    );
+
+    test('a pass that evicts by size, and shrinkTo, leave it known', () async {
+      final rig = _KnownRig(
+        lifecycle: const Lifecycle(
+          maxBytes: 55,
+          runInterval: Duration(days: 20),
+        ),
+      );
+      await rig.fill(10, 10);
+      for (var i = 0; i < 10; i++) {
+        rig.memory.setLastModified(
+          'p/${_key(i)}',
+          DateTime.utc(2020).add(Duration(days: i)),
+        );
+      }
+      await rig.pass();
+      expect(rig.known, 50);
+      expect(rig.known, await rig.walk());
+      expect(await rig.runner.shrinkTo('b', 20), 20);
+      expect(rig.known, 20);
+      expect(rig.known, await rig.walk());
+    });
+
+    group('writes during a walk', () {
+      /// Seeds ten objects, makes a first pass so a total is known (unless
+      /// [first] is false), runs [during] after the walk's pages, and returns
+      /// the rig after a second pass.
+      Future<_KnownRig> run(
+        Map<int, Future<void> Function(_KnownRig)> during, {
+        bool first = true,
+        int maxTouched = 1024,
+      }) async {
+        final rig = _KnownRig(maxTouched: maxTouched);
+        await rig.fill(10, 10);
+        if (first) await rig.pass();
+        for (final MapEntry(:key, :value) in during.entries) {
+          rig.hook.afterPage[key] = () => value(rig);
+        }
+        await rig.pass();
+        return rig;
+      }
+
+      final exact = <String, Map<int, Future<void> Function(_KnownRig)>>{
+        'an overwrite of a key already returned': {
+          2: (r) => r.scope.write('k001', _bytes(25)),
+        },
+        'an overwrite of a key not yet reached': {
+          1: (r) => r.scope.write('k008', _bytes(25)),
+        },
+        'a new key in a place already passed': {
+          2: (r) => r.scope.write('a-new', _bytes(7)),
+        },
+        'a new key in a place not yet reached': {
+          1: (r) => r.scope.write('z-new', _bytes(7)),
+        },
+        'a key created and deleted': {
+          1: (r) => r.scope.write('k004x', _bytes(9)),
+          2: (r) => r.scope.delete('k004x'),
+        },
+      };
+
+      for (final MapEntry(:key, :value) in exact.entries) {
+        test('$key: known and equal to a walk', () async {
+          final rig = await run(value, first: false);
+          expect(rig.known, isNotNull);
+          expect(rig.known, await rig.walk());
+        });
+      }
+
+      test('all the exact ones together: known and equal to a walk', () async {
+        final rig = await run({
+          1: (r) async {
+            await r.scope.write('k008', _bytes(25));
+            await r.scope.write('z-new', _bytes(7));
+            await r.scope.write('k004x', _bytes(9));
+          },
+          2: (r) async {
+            await r.scope.write('k001', _bytes(25));
+            await r.scope.write('a-new', _bytes(7));
+            await r.scope.delete('k004x');
+          },
+        }, first: false);
+        expect(rig.known, isNotNull);
+        expect(rig.known, await rig.walk());
+      });
+
+      for (final (label, key, page) in [
+        ('a key already passed', 'k000', 2),
+        ('a key not yet reached', 'k009', 1),
+      ]) {
+        test('a delete of $label: not known without an earlier total, known '
+            'with one', () async {
+          final without = await run({
+            page: (r) => r.scope.delete(key),
+          }, first: false);
+          expect(without.known, isNull);
+
+          final with_ = await run({page: (r) => r.scope.delete(key)});
+          expect(with_.known, isNotNull);
+          expect(with_.known, await with_.walk());
+        });
+
+        test('a delete of $label: the estimate is within the object', () async {
+          for (final first in [false, true]) {
+            final rig = _KnownRig();
+            await rig.fill(10, 10);
+            if (first) await rig.pass();
+            rig.hook.afterPage[page] = () => rig.scope.delete(key);
+            final estimate = await rig.runner.shrinkTo('b', 1 << 30);
+            expect((estimate - await rig.walk()).abs(), lessThanOrEqualTo(10));
+          }
+        });
+      }
+
+      test('more touched keys than maxTouched: not exact', () async {
+        Future<void> overwrite(_KnownRig r) async {
+          for (final key in ['k001', 'k002', 'k008', 'k009']) {
+            await r.scope.write(key, _bytes(30));
+          }
+        }
+
+        final without = await run({1: overwrite}, maxTouched: 2, first: false);
+        expect(without.known, isNull);
+        final with_ = await run({1: overwrite}, maxTouched: 2);
+        expect(with_.known, await with_.walk());
+      });
+
+      test('a deletePrefix: not exact', () async {
+        Future<void> wipe(_KnownRig r) => r.scope.deletePrefix('k00');
+        final without = await run({1: wipe}, first: false);
+        expect(without.known, isNull);
+        final with_ = await run({1: wipe});
+        expect(with_.known, isNull);
+      });
+    });
+
+    test('close during a walk leaves no listener behind', () async {
+      final rig = _KnownRig();
+      await rig.fill(8, 10);
+      final release = Completer<void>();
+      final reached = Completer<void>();
+      rig.hook.afterPage[1] = () async {
+        reached.complete();
+        await release.future;
+      };
+      expect(rig.hook.reporter.attached, 1);
+      final pass = rig.runner.evaluate('b');
+      await reached.future.timeout(const Duration(seconds: 10));
+      final closing = rig.runner.close();
+      release.complete();
+      await closing.timeout(const Duration(seconds: 10));
+      await pass.timeout(const Duration(seconds: 10));
+      expect(rig.hook.reporter.attached, 0);
+      await rig.scope.write('late', _bytes(5));
+      expect(rig.known, isNull);
+    });
+  });
+}
+
+void _timer() {
+  group('Lifecycle runner: the timer', () {
+    test('a tick whose listing fails reports the bucket with no key, and a '
+        'later tick completes a pass', () async {
+      final memory = InMemoryBackend();
+      await memory.write('a', _bytes(10));
+      await memory.write('b', _bytes(10));
+      final backend = _FirstListingFails(memory);
+      final errors = <(String, String?)>[];
+      final evicted = Completer<void>();
+      final runner = LifecycleRunner(
+        onEvictionError: (bucket, key, error) => errors.add((bucket, key)),
+        onEvicted: (bucket, entry, reason) {
+          if (!evicted.isCompleted) evicted.complete();
+        },
+      );
+      addTearDown(runner.close);
+
+      runner.register(
+        'cache',
+        StorageScope(backend),
+        const Lifecycle(maxBytes: 10, runInterval: Duration(milliseconds: 20)),
+      );
+
+      await evicted.future.timeout(const Duration(seconds: 2));
+      expect(errors, [('cache', null)]);
+      expect(await memory.list(''), hasLength(1));
+    });
+  });
+}
+
+/// A backend whose first listing fails.
+final class _FirstListingFails extends ForwardingBackend {
+  _FirstListingFails(super.inner);
+
+  bool _failed = false;
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) {
+    if (!_failed) {
+      _failed = true;
+      throw StateError('listing is down');
+    }
+    return super.listPage(prefix, cursor: cursor, limit: limit);
+  }
 }

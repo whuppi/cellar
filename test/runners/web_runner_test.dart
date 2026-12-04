@@ -28,6 +28,8 @@ import '../batteries/move_bucket_battery.dart';
 import '../batteries/move_time_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
+import '../batteries/stored_bytes_battery.dart';
+import '../batteries/stored_total_model_battery.dart';
 import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
@@ -77,6 +79,8 @@ void main() {
   runCoreBattery();
   runKeyQueueBattery();
   runPureSameKeyBatteries();
+  runPureStoredBytesBatteries();
+  runPureStoredTotalModelBatteries(seeds: 5);
   runSameKeyChunkBattery('over InMemory', atomic: false);
   runSameKeyChunkBattery('over a chunk store', atomic: true);
   runScopeBattery();
@@ -121,6 +125,49 @@ void main() {
     );
   }
 
+  runStoredBytesBattery('IndexedDbBackend', () {
+    final idb = IndexedDbBackend(
+      dbName: 'cellar_stored_bytes_${dbCounter++}',
+      chunkSize: sameKeyChunkSize,
+    );
+    return plainStack(idb, close: idb.dispose);
+  });
+  runStoredBytesBattery('EncryptedBackend over IndexedDbBackend', () {
+    final idb = IndexedDbBackend(
+      dbName: 'cellar_stored_bytes_${dbCounter++}',
+      chunkSize: sameKeyChunkSize,
+    );
+    return plainStack(
+      EncryptedBackend(
+        inner: idb,
+        encryptor: FakeEncryptor(streamChunkSize: sameKeyEncryptionChunkSize),
+        keyResolver: const FixedKeyResolver('stored-bytes'),
+      ),
+      materializes: true,
+      close: idb.dispose,
+    );
+  });
+  runStoredTotalModelBattery('IndexedDbBackend', () {
+    final idb = IndexedDbBackend(
+      dbName: 'cellar_stored_total_${dbCounter++}',
+      chunkSize: sameKeyChunkSize,
+    );
+    return plainStack(idb, close: idb.dispose);
+  }, seeds: 5);
+  runStoredTotalModelBattery('EncryptedBackend over IndexedDbBackend', () {
+    final idb = IndexedDbBackend(
+      dbName: 'cellar_stored_total_${dbCounter++}',
+      chunkSize: sameKeyChunkSize,
+    );
+    return plainStack(
+      EncryptedBackend(
+        inner: idb,
+        encryptor: FakeEncryptor(streamChunkSize: sameKeyEncryptionChunkSize),
+        keyResolver: const FixedKeyResolver('stored-total'),
+      ),
+      close: idb.dispose,
+    );
+  }, seeds: 5);
   runSameKeyBattery(
     'IndexedDbBackend',
     idbSameKeyStack,

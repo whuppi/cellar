@@ -278,7 +278,7 @@ never used for another.
 | scope | `StorageScope` (`lib/src/cellar/storage_scope.dart`): the view of one backend that applies the key prefix and speaks scope-relative keys. |
 | object | Bytes stored under a key, with metadata; described by `ObjectInfo` (`lib/src/core/object_info.dart`). |
 | database file | The second kind of key: a file an engine opens in place. Sealed type `DatabaseFile` (`lib/src/core/database_file.dart`); capability `DatabaseFileHost`. |
-| capability | Something a backend can do beyond the contract, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`databaseFiles`, `chunkStore`). Read from `StorageBackend.capabilities`, never found by a type test. |
+| capability | Something a backend can do beyond the contract, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`databaseFiles`, `chunkStore`, `move`, `storedBytes`). Read from `StorageBackend.capabilities`, never found by a type test. |
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
 | durability level | `Durability` (`lib/src/core/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned. |
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
@@ -946,20 +946,22 @@ null: `databaseFiles` (a `DatabaseFileHost`), `chunkStore` (a
 `ChunkStoreBacking`, the atomic steps the chunk layer uses) and `move` (an
 `ObjectMover`, which moves an object to another key as one step of its store and
 keeps the time it was written: a rename where the store has one, a copy of the
-records committed in one step where it has none). The
+records committed in one step where it has none) and `storedBytes` (a
+`StoredBytesReporter`, which says what a backend did to the stored bytes of its
+objects, see [Stored-bytes reports](#stored-bytes-reports)). The
 value is fixed for the life of the backend and built once, in its constructor.
 
-| Backend | `databaseFiles` | `chunkStore` | `move` |
-|---|---|---|---|
-| `FileSystemBackend` (native) | itself | null | itself: a rename |
-| `FileSystemBackend` (web stub) | null | null | null |
-| the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename |
-| `IndexedDbBackend` | itself | null | its own: the chunk layer's for an object (below), a whole-database copy then the source's deletion for a database file |
-| `ChunkedBackend(backing)` | the backing's | null | its own when the backing offers a chunk store (below), else null |
-| `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) |
-| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise |
-| `InMemoryBackend` (test helper) | null | null | itself, so the batteries run both of `StorageScope.move`'s paths |
-| `AtomicBackend` (test helper) | null | itself | null |
+| Backend | `databaseFiles` | `chunkStore` | `move` | `storedBytes` |
+|---|---|---|---|---|
+| `FileSystemBackend` (native) | itself | null | itself: a rename | its own reports |
+| `FileSystemBackend` (web stub) | null | null | null | null |
+| the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename | null: its records are not objects |
+| `IndexedDbBackend` | itself | null | its own: the chunk layer's for an object (below), a whole-database copy then the source's deletion for a database file | the chunk layer's, with its own `unknown` reports for database files |
+| `ChunkedBackend(backing)` | the backing's | null | its own when the backing offers a chunk store (below), else null | its own, never the backing's |
+| `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) | the inner backend's, without the hidden decrypt temps; null when the inner offers none |
+| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | null, likewise |
+| `InMemoryBackend` (test helper) | null | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference |
+| `AtomicBackend` (test helper) | null | itself | null | null |
 
 **A move keeps the time the object was written, on every stack `Cellar.open`
 builds.** On the filesystem that time is the file's modification time, which
@@ -1035,6 +1037,95 @@ Two rules:
    anywhere in `lib/`.
 
 To add a capability, follow the recipe in [`UPDATING.md`](UPDATING.md).
+
+### Stored-bytes reports
+
+A size limit that is kept as writes happen needs a bucket's stored bytes
+without a walk. `capabilities.storedBytes` (`lib/src/core/stored_bytes.dart`)
+lets the store that performs a mutation say what it did, and the lifecycle
+runner keeps a total from those reports between walks.
+
+**The quantity.** Stored bytes are exactly what `listPage` answers as
+`ObjectEntry.storedBytes` for a key, on the same backend at the same moment:
+the body's size on the filesystem, the manifest's total size in the chunk
+layer, the ciphertext size through the encrypted layer. A key that a listing
+does not return (a sidecar, a write temp, a chunk record, a hidden decrypt
+temp) has none and is never reported. A report of 0 means no object, so an
+empty object is the same as none in a total.
+
+**The law of a report.**
+
+- It is made after the mutation's commit point and before the mutation's
+  future completes, synchronously. A caller that awaits a write and then asks
+  a listener's total sees the write in it. A listing that returns an object's
+  new size was answered after the report for it was delivered.
+- It is made if and only if a listing would now answer differently. A
+  mutation that failed before its commit point reports nothing; one that
+  failed after it (a flush that fails after the rename) has reported.
+- Reports for one key arrive in the order the mutations committed, and each
+  one's `before` is the previous one's `after`: the size is read inside the
+  key's commit queue, never before it. The queue is not reentrant, so a
+  report is made from inside the routine that holds the key.
+- A listener that throws does not fail the mutation and does not stop the
+  other listeners; the error goes to `Zone.current.handleUncaughtError`.
+
+There are two reports: `StoredBytesChanged(key, before, after)`, and
+`StoredBytesUnknown(prefix)` for objects whose keys begin with a raw string
+prefix and changed by an amount the backend did not measure.
+
+**Who reports what.**
+
+| Layer | Operation | Report |
+|---|---|---|
+| `FileSystemBackend` | a commit at a key (write, writeStream, copy's destination, move's destination) | `changed` with the body file's size read in the queue before the rename, right after the rename and before the flush |
+| | `move`, the source | `changed(source, size, 0)` once the source name is gone; `unknown(source)` when another file holds the name afterwards |
+| | `delete` | `changed(key, size, 0)` right after the body file is deleted |
+| | `deletePrefix` | `unknown(prefix)` once, also when it fails part way |
+| | `databaseFile` | `unknown(key)`: an engine writes there without telling cellar |
+| | `copyDatabaseFile` | nothing for the commit; `unknown(destKey)` on the destination backend |
+| `ChunkedBackend` | a commit (write, writeStream, copy, move's destination) | `changed` with the manifest's total size read inside the commit, right after the manifest is put or the atomic step succeeds |
+| | `move`, the source; `delete` | `changed(key, total, 0)` in the same place |
+| | `deletePrefix` | `unknown(prefix)` once |
+| `IndexedDbBackend` | `databaseFile`, `delete` of a database file | `unknown(key)` |
+| | `deletePrefix`, `copyDatabaseFile` | `unknown(prefix)`, `unknown(destKey)` on the destination |
+| `EncryptedBackend` | all | the inner backend's, without `changed` for a key with the decrypt-temp marker |
+| `StorageScope.storedBytes` | all | with a key prefix `p`: `changed` for a key under `p/` with the prefix stripped, others dropped; `unknown(q)` as `unknown(q without p/)` when `q` begins with `p/`, as `unknown('')` when `p/` begins with `q`, else dropped |
+
+`updateMetadata`, leftover sweeps, tombstones, sidecars, temps and
+`materialize` report nothing.
+
+**The runner's total.** `LifecycleRunner.knownBytes(bucket)` is the stored
+bytes of a bucket when the runner knows them, else null. Outside a walk a
+`changed` report moves the total and an `unknown` report makes it unknown. A
+scope whose backend reports nothing never has a known total.
+
+**A walk beside writes.** A walk reads pages for a while and reports arrive
+meanwhile. The listing is unordered and its cursor opaque, so the runner
+cannot ask whether the walk has passed a key. It keeps the sum of the keys it
+meets that no report named, follows each key a report names (at most
+`maxTouched` of them, default 1024), and settles each at the end: a key the
+walk met after its first report counts as its last reported size, any other
+as its last reported size less its first reported `before`. The runner's own
+age evictions take no room among the followed keys. The result is exact
+unless an `unknown` report arrived, more keys than `maxTouched` were named, or
+a key that existed was deleted during the walk and not met after it (the one
+case of the rule itself: the walk either counted the key before the delete or
+reached its place after, and nothing says which). Then the total stays what
+the reports made of it (maybe unknown) and the walk's number is only an
+estimate. Every pass reseeds the total.
+
+**What a report cannot see.** An engine's writes to a database file, another
+process or browser tab, and a rename that the operating system hides from a
+directory read running at the same moment are seen only by the next walk.
+
+Held by `batteries/stored_bytes_battery.dart` (the reports of every stack, the
+law, the scope's mappings; with `platform/native/file_system_stored_bytes_test.dart`
+for the database-file rows and a report made exactly when the listing changes
+at every point where a filesystem operation fails, and the database-file group
+of `platform/web/database_file_battery.dart` in Chrome), the "the stored bytes
+it knows" group of `batteries/lifecycle_battery.dart` (the runner, a walk beside
+writes and its inexact cases) and `batteries/stored_total_model_battery.dart`
+(seeded random sequences compared with a fresh walk).
 
 ---
 

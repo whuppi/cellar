@@ -26,6 +26,8 @@ import '../batteries/move_time_battery.dart';
 import '../batteries/same_key_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
+import '../batteries/stored_bytes_battery.dart';
+import '../batteries/stored_total_model_battery.dart';
 import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
@@ -69,6 +71,8 @@ void main() {
   runCoreBattery();
   runKeyQueueBattery();
   runPureSameKeyBatteries();
+  runPureStoredBytesBatteries();
+  runPureStoredTotalModelBatteries(seeds: 20);
   runSameKeyChunkBattery('over InMemory', atomic: false);
   runSameKeyChunkBattery('over a chunk store', atomic: true);
   runScopeBattery();
