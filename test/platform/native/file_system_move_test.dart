@@ -2,13 +2,16 @@
 /// and what it leaves behind.
 library;
 
+import 'dart:io' show Directory, File, FileSystemException;
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart' show StorageScope, WriteOptions;
+import 'package:cellar/cellar_lowlevel.dart'
+    show FileNotFoundError, KeyConflictError, StorageScope, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:test/test.dart';
 
+import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
 /// A disk that records the calls a move is made of.
@@ -52,6 +55,97 @@ Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 bool isSidecarPath(String path) => path.contains('.meta.json');
 
 void main() {
+  group('a move on a real folder', () {
+    late Directory root;
+    late FileSystemBackend backend;
+    final opts = const WriteOptions(contentType: 'c/t', metadata: {'m': '1'});
+
+    setUp(() async {
+      root = await makeTempDir('move_fs_');
+      backend = FileSystemBackend(root.path);
+    });
+    tearDown(() async {
+      try {
+        await root.delete(recursive: true);
+      } on FileSystemException {
+        // Best-effort cleanup of a temp folder.
+      }
+    });
+
+    /// Every file under the root, relative, sorted.
+    List<String> files() => [
+      for (final entity in root.listSync(recursive: true))
+        if (entity is File) entity.path.substring(root.path.length + 1),
+    ]..sort();
+
+    test('renames the body and its metadata, and leaves no file of the '
+        'source', () async {
+      await backend.write('a/src', bytes('payload'), opts);
+      await backend.move('a/src', 'b/dst');
+      expect(await backend.read('b/dst'), bytes('payload'));
+      final info = (await backend.head('b/dst'))!;
+      expect(info.contentType, 'c/t');
+      expect(info.metadata, {'m': '1'});
+      expect(await backend.head('a/src'), isNull);
+      expect(files(), ['b/dst', 'b/dst.meta.json']);
+    });
+
+    test('replaces an object that has other metadata', () async {
+      await backend.write('src', bytes('new'), opts);
+      await backend.write(
+        'dst',
+        bytes('older bytes'),
+        const WriteOptions(contentType: 'old/t', metadata: {'o': '2'}),
+      );
+      await backend.move('src', 'dst');
+      expect(await backend.read('dst'), bytes('new'));
+      final info = (await backend.head('dst'))!;
+      expect(info.contentType, 'c/t');
+      expect(info.metadata, {'m': '1'});
+      expect(files(), ['dst', 'dst.meta.json']);
+    });
+
+    test(
+      'a source without metadata leaves a destination without any',
+      () async {
+        await backend.write('src', bytes('new'));
+        await backend.write('dst', bytes('old'), opts);
+        await backend.move('src', 'dst');
+        final info = (await backend.head('dst'))!;
+        expect(info.contentType, isNull);
+        expect(info.metadata, isEmpty);
+        expect(files(), ['dst']);
+      },
+    );
+
+    test('a destination below an object, and a destination that is the '
+        'folder of an object, are refused with the source whole', () async {
+      await backend.write('src', bytes('payload'), opts);
+      await backend.write('x', bytes('x'));
+      await backend.write('dir/z', bytes('z'));
+      await expectLater(
+        backend.move('src', 'x/y'),
+        throwsA(isA<KeyConflictError>()),
+      );
+      await expectLater(
+        backend.move('src', 'dir'),
+        throwsA(isA<KeyConflictError>()),
+      );
+      expect(await backend.read('src'), bytes('payload'));
+      final info = (await backend.head('src'))!;
+      expect(info.contentType, 'c/t');
+      expect(info.metadata, {'m': '1'});
+      expect(files(), ['dir/z', 'src', 'src.meta.json', 'x']);
+    });
+
+    test('a missing source throws FileNotFoundError and writes nothing', () {
+      return expectLater(
+        backend.move('nope', 'dst'),
+        throwsA(isA<FileNotFoundError>()),
+      ).then((_) => expect(files(), isEmpty));
+    });
+  });
+
   group('the cost of a move', () {
     late CountingDisk disk;
     late StorageScope scope;
@@ -83,6 +177,26 @@ void main() {
         hasLength(1),
         reason: 'renames of a body',
       );
+    });
+
+    test('an object with no metadata onto a free key is the rename and the '
+        'flush of the folder, and nothing else', () async {
+      await scope.write('src', bytes('payload'));
+      disk.resetRecords();
+      final before = disk.mutations;
+
+      await scope.move('src', 'dst');
+
+      expect(
+        disk.mutations - before,
+        3,
+        reason:
+            'the folder is made sure of, the body is renamed, and the '
+            'folder is flushed',
+      );
+      expect(disk.renames, [(from: '/store/src', to: '/store/dst')]);
+      expect(disk.flushedFiles, isEmpty);
+      expect(disk.copies, 0);
     });
   });
 }

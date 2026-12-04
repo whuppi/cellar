@@ -17,6 +17,7 @@ import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/write_options.dart';
 
@@ -28,7 +29,8 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// Per-object metadata (content type, custom metadata) lives in sibling
 /// `.meta.json` sidecar files next to each object. Sidecars travel with
-/// the body on `copy`; no external database is involved.
+/// the body on `copy` and `move`; no external database is involved. A `move`
+/// renames the body, so it costs no copy of the object's bytes.
 ///
 /// A sidecar names the body it was written with by size, modification time
 /// and, for bytes that passed through Dart, CRC-32, and it also keeps the
@@ -60,7 +62,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// there's no async setup step in the constructor.
 class FileSystemBackend
     with DisposeGuard
-    implements StorageBackend, DatabaseFileHost {
+    implements StorageBackend, DatabaseFileHost, ObjectMover {
   /// Create a backend rooted at `baseDir`.
   ///
   /// [osBackup] (default `true`) controls whether the directory
@@ -111,7 +113,7 @@ class FileSystemBackend
   late final BackendCapabilities capabilities = BackendCapabilities(
     databaseFiles: this,
     chunkStore: null,
-    move: null,
+    move: this,
   );
 
   /// What a power cut may take back from this backend's writes.
@@ -306,40 +308,43 @@ class FileSystemBackend
     }
   }
 
-  /// Replaces the object at [path] with the bytes [fill] writes into a temp
-  /// beside it, and gives the new object [contentType] and [metadata]. It is
-  /// the one way a body is replaced, so a body never lands without its
-  /// sidecar. The call returns only when the new object is stored to the
-  /// bucket's [durability]. The folder of [path] is created first, and the
-  /// parent of each folder that creates is flushed with it.
+  /// Replaces the object at [path] with [body], and gives the new object
+  /// [contentType] and [metadata]. It is the one way a body is replaced, so a
+  /// body never lands without its sidecar. The call returns only when the new
+  /// object is stored to the bucket's [durability]. The folder of [path] is
+  /// created first, and the parent of each folder that creates is flushed
+  /// with it.
   ///
-  /// The order is what lets [head] tell old from new after a crash:
+  /// The body is either bytes a [_FilledBody] writes into a temp beside
+  /// [path], or the file of an existing object that a [_MovedBody] renames
+  /// in. The order is what lets [head] tell old from new after a crash:
   ///
-  /// 1. the body temp is filled and flushed, so its size and modification
-  ///    time are final before the rename;
+  /// 1. a filled body is written into its temp and flushed, so its size and
+  ///    modification time are final before the rename; a moved body is not
+  ///    touched, its bytes are not new, and the folders this call created are
+  ///    flushed, since the rename removes the source name;
   /// 2. a sidecar is committed (temp, flush, rename, folder flush) that
-  ///    names the temp's identity as current and the identity of the body
+  ///    names the body's identity as current and the identity of the body
   ///    now at [path] as previous, with the metadata of each;
-  /// 3. the body temp is renamed over [path]: the one commit point;
-  /// 4. the folders are flushed;
-  /// 5. when the new object has no metadata, the sidecar is deleted. It
-  ///    needs no flush: with or without the delete, the reader answers the
+  /// 3. the body file is renamed over [path]: the one commit point;
+  /// 4. the folders are flushed, a moved body's source folder included;
+  /// 5. when the new object has no metadata, the sidecar of [path] is
+  ///    deleted, and the sidecar of a moved body's source is deleted. Neither
+  ///    needs a flush: with or without the delete, the reader answers the
   ///    same.
   ///
   /// A sidecar is written only when the new object has metadata or when one
   /// exists, which is what a read of the old object needs.
   ///
-  /// [fill] returns the CRC-32 of the bytes it wrote, or null when the
-  /// operating system copied them.
-  ///
-  /// A failure before the body rename removes the temps and leaves [path]
-  /// as it was: its metadata is still answered, from the previous entry of
-  /// a sidecar that was committed or from the old sidecar. A flush that
-  /// fails is never retried: the write has failed, and the kernel may have
-  /// dropped the data it could not write.
+  /// A failure before the body rename removes the temps this call made, which
+  /// never include a moved body's source, and leaves [path] as it was: its
+  /// metadata is still answered, from the previous entry of a sidecar that
+  /// was committed or from the old sidecar. A flush that fails is never
+  /// retried: the write has failed, and the kernel may have dropped the data
+  /// it could not write.
   Future<void> _replaceObject(
     String path,
-    Future<int?> Function(String tempPath) fill, {
+    _Body body, {
     required String? contentType,
     required Map<String, String> metadata,
   }) async {
@@ -358,13 +363,32 @@ class FileSystemBackend
     var removeSidecar = false;
     var committedSidecar = false;
     try {
-      final temp = '$path$writeTempSuffix${_tempName()}';
-      temps.add(temp);
-      final crc = await fill(temp);
-      await _os.flush(files: [temp], folders: const [], level: durability);
-      final tempFacts = await _os.statFile(temp);
-      if (tempFacts == null) {
-        throw FileSystemException('Write temp is gone', temp);
+      // The rename of a moved body removes the source name, so the folders
+      // this call created are on the disk before it: a crash must not lose
+      // the only folder the body is in.
+      if (body is _MovedBody) await _flushCreated(created);
+      final String bodyPath;
+      final FileFacts bodyFacts;
+      final int? crc;
+      switch (body) {
+        case _FilledBody(:final fill):
+          bodyPath = '$path$writeTempSuffix${_tempName()}';
+          temps.add(bodyPath);
+          crc = await fill(bodyPath);
+          await _os.flush(
+            files: [bodyPath],
+            folders: const [],
+            level: durability,
+          );
+          final facts = await _os.statFile(bodyPath);
+          if (facts == null) {
+            throw FileSystemException('Write temp is gone', bodyPath);
+          }
+          bodyFacts = facts;
+        case _MovedBody(:final sourcePath, :final facts, :final crc32):
+          bodyPath = sourcePath;
+          bodyFacts = facts;
+          crc = crc32;
       }
 
       final hasMetadata = contentType != null || metadata.isNotEmpty;
@@ -383,18 +407,18 @@ class FileSystemBackend
         // metadata. Each side's checksum is read from its file only in this
         // case, and only when the writer does not already have it.
         if (oldFacts != null &&
-            oldFacts.size == tempFacts.size &&
+            oldFacts.size == bodyFacts.size &&
             oldFacts.modified.microsecondsSinceEpoch ==
-                tempFacts.modified.microsecondsSinceEpoch &&
+                bodyFacts.modified.microsecondsSinceEpoch &&
             !old.hasContentOf(contentType, metadata)) {
-          newCrc ??= await _crcOf(temp);
+          newCrc ??= await _crcOf(bodyPath);
           oldCrc ??= await _crcOf(path);
         }
         final sidecar = Sidecar(
           current: SidecarEntry(
             contentType: contentType,
             metadata: metadata,
-            body: _identityOf(tempFacts, crc32: newCrc),
+            body: _identityOf(bodyFacts, crc32: newCrc),
           ),
           previous: SidecarEntry(
             contentType: old.contentType,
@@ -409,7 +433,7 @@ class FileSystemBackend
       }
 
       try {
-        await _os.renameOver(temp, path);
+        await _os.renameOver(bodyPath, path);
       } on FileSystemException {
         // The other failure that is a conflict: the key's path is a folder.
         // Empty folders left by deleted objects are removed and the rename
@@ -429,11 +453,15 @@ class FileSystemBackend
           throw KeyConflictError(key, conflictsWith: below);
         }
         if (!await _removeEmptyFolders(path)) rethrow;
-        await _os.renameOver(temp, path);
+        await _os.renameOver(bodyPath, path);
       }
       await _os.flush(
         files: const [],
-        folders: {folder, for (final c in created) _parentOf(c)}.toList(),
+        folders: {
+          folder,
+          for (final c in created) _parentOf(c),
+          if (body is _MovedBody) _parentOf(bodyPath),
+        }.toList(),
         level: durability,
       );
     } catch (_) {
@@ -441,6 +469,12 @@ class FileSystemBackend
       rethrow;
     }
     if (removeSidecar) await _os.deleteFile(sidecarPath);
+    if (body is _MovedBody) {
+      final sourceSidecar = _sidecarOf(body.sourcePath);
+      if (await _os.fileExists(sourceSidecar)) {
+        await _os.deleteFile(sourceSidecar);
+      }
+    }
   }
 
   /// Writes [sidecar] to [sidecarPath] the way a body is written: a temp,
@@ -514,7 +548,7 @@ class FileSystemBackend
         // upload would otherwise be served as complete.
         await _replaceObject(
           file,
-          (temp) async {
+          _FilledBody((temp) async {
             final sink = await _os.openWrite(temp);
             final crc = Crc32();
             var bytesWritten = 0;
@@ -536,7 +570,7 @@ class FileSystemBackend
               rethrow;
             }
             return crc.value;
-          },
+          }),
           contentType: options.contentType,
           metadata: options.metadata,
         );
@@ -558,10 +592,10 @@ class FileSystemBackend
       await _ensureBackupAttribute();
       await _replaceObject(
         file,
-        (temp) async {
+        _FilledBody((temp) async {
           await _os.writeFile(temp, bytes);
           return Crc32.of(bytes);
-        },
+        }),
         contentType: options.contentType,
         metadata: options.metadata,
       );
@@ -902,10 +936,39 @@ class FileSystemBackend
     await _writing(destKey, () async {
       await _replaceObject(
         dest,
-        (temp) async {
+        _FilledBody((temp) async {
           await _copyBody(source, sourceKey, temp);
           return null;
-        },
+        }),
+        contentType: entry.contentType,
+        metadata: entry.metadata,
+      );
+    });
+  }
+
+  // ── Move ──
+
+  /// Renames the object at [sourceKey] to [destKey], which is another key.
+  /// The body is not read, written or flushed: it goes through the commit
+  /// step of a write, which commits the destination's sidecar first, renames
+  /// the body over the destination, flushes both folders and then deletes the
+  /// source's sidecar. A crash leaves the source whole, the destination
+  /// whole, or both names for the one body; [head] then answers the object's
+  /// own content type and metadata under each.
+  @override
+  Future<void> move(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    final source = _file(sourceKey);
+    final dest = _file(destKey);
+    final (facts, entry) = await _reading(sourceKey, () async {
+      final sourceFacts = await _os.statFile(source);
+      if (sourceFacts == null) throw FileNotFoundError(sourceKey);
+      return (sourceFacts, await _entryAt(source, sourceFacts));
+    });
+    await _writing(destKey, () async {
+      await _replaceObject(
+        dest,
+        _MovedBody(source, facts, _crcIfSame(entry, facts)),
         contentType: entry.contentType,
         metadata: entry.metadata,
       );
@@ -1224,10 +1287,10 @@ class FileSystemBackend
       destKey,
       () => _replaceObject(
         target.path,
-        (temp) async {
+        _FilledBody((temp) async {
           await _copyBody(source, sourceKey, temp);
           return null;
-        },
+        }),
         contentType: null,
         metadata: const {},
       ),
@@ -1242,6 +1305,27 @@ class FileSystemBackend
     // use-after-dispose fails fast instead of racing a torn-down owner.
     markDisposed();
   }
+}
+
+/// What [FileSystemBackend._replaceObject] puts at the key.
+sealed class _Body {}
+
+/// Bytes written into a temp beside the key. [fill] returns the CRC-32 of the
+/// bytes it wrote, or null when the operating system copied them.
+final class _FilledBody extends _Body {
+  _FilledBody(this.fill);
+
+  final Future<int?> Function(String tempPath) fill;
+}
+
+/// The file of an existing object, renamed in. [facts] are the file's own, and
+/// [crc32] is the checksum its sidecar holds for it, when it holds one.
+final class _MovedBody extends _Body {
+  _MovedBody(this.sourcePath, this.facts, this.crc32);
+
+  final String sourcePath;
+  final FileFacts facts;
+  final int? crc32;
 }
 
 /// An error of the stream a caller handed to [FileSystemBackend.writeStream],
