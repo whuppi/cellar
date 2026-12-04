@@ -321,6 +321,38 @@ void runScopeBattery() {
           expect(info.metadata, {'k': 'v'});
           expect(await scope.read('dir/x'), [3]);
         });
+
+        test(
+          'a destination below the source leaves the source whole',
+          () async {
+            await seed('a', [1, 2], 'c/t', {'k': 'v'});
+            await expectLater(
+              scope.move('a', 'a/x'),
+              throwsA(isA<KeyConflictError>()),
+            );
+            expect(await scope.read('a'), [1, 2]);
+            final info = (await scope.head('a'))!;
+            expect(info.contentType, 'c/t');
+            expect(info.metadata, {'k': 'v'});
+            expect(await scope.exists('a/x'), isFalse);
+            expect(await scope.listKeys(''), ['a']);
+          },
+        );
+
+        test('a destination that is the folder of the source leaves the '
+            'source whole', () async {
+          await seed('a/x', [1, 2], 'c/t', {'k': 'v'});
+          await expectLater(
+            scope.move('a/x', 'a'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          expect(await scope.read('a/x'), [1, 2]);
+          final info = (await scope.head('a/x'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'k': 'v'});
+          expect(await scope.exists('a'), isFalse);
+          expect(await scope.listKeys(''), ['a/x']);
+        });
       });
     }
 

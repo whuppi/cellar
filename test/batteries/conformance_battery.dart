@@ -832,6 +832,48 @@ void runStorageBackendConformance(
           expect(await backend.exists('a'), isFalse);
         });
       });
+
+      test('a destination below the source is a KeyConflictError, and the '
+          'source stays whole', () async {
+        await run((mover) async {
+          await backend.write(
+            'a',
+            bytes('payload'),
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await expectLater(
+            mover.move('a', 'a/x'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          expect(await backend.read('a'), equals(bytes('payload')));
+          final info = (await backend.head('a'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.exists('a/x'), isFalse);
+          expect((await backend.list('')).map((o) => o.key), ['a']);
+        });
+      });
+
+      test('a destination that is the folder of the source is a '
+          'KeyConflictError, and the source stays whole', () async {
+        await run((mover) async {
+          await backend.write(
+            'a/x',
+            bytes('payload'),
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await expectLater(
+            mover.move('a/x', 'a'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          expect(await backend.read('a/x'), equals(bytes('payload')));
+          final info = (await backend.head('a/x'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.exists('a'), isFalse);
+          expect((await backend.list('')).map((o) => o.key), ['a/x']);
+        });
+      });
     });
 
     // ── readRange ───────────────────────────────────────────────────────

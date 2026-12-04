@@ -24,6 +24,11 @@ import '../../harness/fake_encryptor.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
+Future<List<String>> filesOf(VolatileFileSystem disk) async => [
+  await for (final entry in disk.listFolder('/s', recursive: true))
+    if (entry.isFile) entry.path,
+]..sort();
+
 void main() {
   late Directory tempRoot;
   var counter = 0;
@@ -111,6 +116,25 @@ void main() {
         );
       },
     );
+
+    test('a move onto a key below the source, or onto the folder of the '
+        'source, leaves no file for the destination', () async {
+      final options = const WriteOptions(contentType: 'c/t');
+      await backend.write('a', one, options);
+      await expectLater(
+        backend.move('a', 'a/x'),
+        throwsA(isA<KeyConflictError>()),
+      );
+      expect(await filesOf(disk), ['/s/a', '/s/a.meta.json']);
+
+      await backend.delete('a');
+      await backend.write('b/x', one, options);
+      await expectLater(
+        backend.move('b/x', 'b'),
+        throwsA(isA<KeyConflictError>()),
+      );
+      expect(await filesOf(disk), ['/s/b/x', '/s/b/x.meta.json']);
+    });
 
     test('a refused write leaves no temp behind', () async {
       await backend.write('a', one);
