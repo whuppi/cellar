@@ -37,7 +37,9 @@ final class SimulatedCrash implements Exception {
 /// together with its link. Flushing the source folder therefore makes the
 /// link durable too, and flushing the destination folder makes the link
 /// durable and leaves the unlink pending. A rename inside one folder is a
-/// single operation, and every other operation persists on its own.
+/// single operation, and every other operation persists on its own. A rename
+/// between two names of one file does nothing and succeeds, as the standard
+/// says, so a state that holds both names keeps both after it.
 class VolatileFileSystem implements FileSystemOs {
   /// An empty disk. [now] stamps modification times; the default is a
   /// counter that advances one millisecond per call.
@@ -360,6 +362,8 @@ class VolatileFileSystem implements FileSystemOs {
     if (toParent == null) throw _missing(toPath);
     final existing = toParent.view()[_nameOf(toPath)];
     if (existing is _Folder) throw _notAFile(toPath);
+    // Two names of one file: the rename does nothing and reports success.
+    if (identical(existing, node)) return;
     if (identical(fromParent, toParent)) {
       fromParent.pending.add(_Rename(_nameOf(fromPath), _nameOf(toPath)));
     } else {

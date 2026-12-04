@@ -485,6 +485,30 @@ void main() {
       expect(names, {'[/d/a]', '[/e/a]', '[/d/a, /e/a]'});
     });
 
+    test('a rename between two names of one file changes nothing and '
+        'succeeds', () async {
+      final fs = await diskWithFolder();
+      await fs.createFolder('/e');
+      await fs.writeFile('/d/a', bytes('x'));
+      await fs.flushFile('/d/a');
+      await fs.flushFolder('/');
+      await fs.flushFolder('/d');
+      await fs.renameOver('/d/a', '/e/a');
+      final both = <VolatileFileSystem>[];
+      for (final state in fs.crashStates()) {
+        if ((await files(state)).length == 2) both.add(state);
+      }
+      expect(both, hasLength(1), reason: 'the state with both names');
+      final state = both.single;
+
+      await state.renameOver('/d/a', '/e/a');
+
+      expect(await files(state), {'/d/a': 'x', '/e/a': 'x'});
+      for (final after in state.crashStates()) {
+        expect(await files(after), {'/d/a': 'x', '/e/a': 'x'});
+      }
+    });
+
     test('deleteFile is a pending unlink', () async {
       final fs = await diskWithFolder();
       await fs.writeFile('/d/a', bytes('x'));
