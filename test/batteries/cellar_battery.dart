@@ -720,8 +720,8 @@ void _facade() {
           },
         );
         await cellar.close();
-        // Subsequent runLifecycleNow doesn't crash (runner is null).
-        await cellar.runLifecycleNow();
+        // Subsequent runLifecycle doesn't crash (runner is null).
+        await cellar.runLifecycle();
       });
     });
   });
@@ -927,7 +927,7 @@ void _lifecycleEviction() {
         }
         expect(backend.totalBytes, 250);
 
-        await cellar.runLifecycleNow();
+        await cellar.runLifecycle();
 
         // Oldest items (0, 1, 2) should be evicted; (3, 4) survive at 100 bytes.
         expect(backend.totalBytes, lessThanOrEqualTo(100));
@@ -948,7 +948,7 @@ void _lifecycleEviction() {
         await cellar.open();
 
         await cellar.write('a', Uint8List(50));
-        await cellar.runLifecycleNow();
+        await cellar.runLifecycle();
 
         expect(await cellar.exists('a'), isTrue);
         await cellar.close();
@@ -973,7 +973,7 @@ void _lifecycleEviction() {
         backend.setLastModified('old', now.subtract(const Duration(days: 30)));
         backend.setLastModified('new', now);
 
-        await cellar.runLifecycleNow();
+        await cellar.runLifecycle();
 
         expect(await cellar.exists('old'), isFalse);
         expect(await cellar.exists('new'), isTrue);
@@ -992,7 +992,7 @@ void _lifecycleEviction() {
 
         await cellar.write('a', Uint8List(1));
         await cellar.write('b', Uint8List(1));
-        await cellar.runLifecycleNow();
+        await cellar.runLifecycle();
 
         expect(await cellar.exists('a'), isTrue);
         expect(await cellar.exists('b'), isTrue);
@@ -1039,7 +1039,7 @@ void _lifecycleEviction() {
         await cellar.write('a', Uint8List(100), bucket: 'cache');
         await cellar.write('b', Uint8List(100), bucket: 'main');
 
-        await cellar.runLifecycleNow();
+        await cellar.runLifecycle();
 
         // Cache was over cap → evicted. Main has no rules → untouched.
         expect(cacheB.objectCount, 0);
@@ -1049,14 +1049,14 @@ void _lifecycleEviction() {
       });
     });
 
-    group('runLifecycleNow on a cellar with no rules', () {
+    group('runLifecycle on a cellar with no rules', () {
       test('is a safe no-op', () async {
         final cellar = Cellar.withBackends({
           'main': InMemoryBackend(),
         }, defaultBucket: 'main');
         await cellar.open();
 
-        await cellar.runLifecycleNow(); // does not throw
+        await cellar.runLifecycle(); // does not throw
 
         await cellar.close();
       });
@@ -1089,7 +1089,7 @@ void _lifecycleEviction() {
         DateTime.now().toUtc().subtract(const Duration(days: 8)),
       );
 
-      await cellar.runLifecycleNow();
+      await cellar.runLifecycle();
       expect(await cellar.exists('old'), isFalse);
       expect(await cellar.exists('fresh'), isTrue);
     });
@@ -1115,7 +1115,7 @@ void _lifecycleEviction() {
       backing.setLastModified('b', DateTime.utc(2021));
       backing.setLastModified('c', DateTime.utc(2022));
 
-      await cellar.runLifecycleNow();
+      await cellar.runLifecycle();
       // 30 bytes > 25 → evict 'a' (oldest) → 20 ≤ 25, stop.
       expect(await cellar.exists('a'), isFalse);
       expect(await cellar.exists('b'), isTrue);
@@ -1144,7 +1144,7 @@ void _lifecycleEviction() {
       backing.setLastModified2('b', DateTime.utc(2021));
       backing.setLastModified2('c', DateTime.utc(2022));
 
-      await cellar.runLifecycleNow();
+      await cellar.runLifecycle();
       // Cap 5 needs everything gone; 'b' refuses. Without skip-and-
       // continue, the old break-on-failure left 'c' untouched too.
       expect(await cellar.exists('a'), isFalse);

@@ -7,15 +7,22 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/cellar/lifecycle_runner.dart';
 import 'package:test/test.dart';
 
+import '../harness/atomic_backend.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 
 void runLifecycleBattery() {
   _walk();
+  _bounds();
+  _steering();
+  _extraPass();
   _interruption();
   _storedBytes();
+  _shrinking();
+  _stacks();
 }
 
 /// An in-memory bucket that records every call the runner makes, can hold a
@@ -30,6 +37,15 @@ class _Probe extends ForwardingBackend {
 
   /// The calls made after [closed] was set.
   final List<String> callsAfterClose = [];
+
+  /// The keys deleted, in order.
+  final List<String> deleted = [];
+
+  /// The page sizes the listings asked for.
+  final List<int> pageLimits = [];
+
+  /// A delete of one of these keys throws.
+  final Set<String> failingDeletes = {};
 
   /// Set by a test when `Cellar.close` has returned.
   bool closed = false;
@@ -81,6 +97,7 @@ class _Probe extends ForwardingBackend {
     required int limit,
   }) async {
     _log('listPage');
+    pageLimits.add(limit);
     if (cursor == null) walksStarted++;
     await _gap();
     final result = await super.listPage(prefix, cursor: cursor, limit: limit);
@@ -95,9 +112,11 @@ class _Probe extends ForwardingBackend {
   }
 
   @override
-  Future<void> delete(String key) {
+  Future<void> delete(String key) async {
     _log('delete:$key');
-    return super.delete(key);
+    if (failingDeletes.contains(key)) throw StateError('object is held');
+    await super.delete(key);
+    deleted.add(key);
   }
 }
 
@@ -128,13 +147,36 @@ Future<Cellar> _open(
 
 /// Writes [count] objects named `k000`, `k001`, … of [size] bytes each, the
 /// number in the name being the order of age: `k000` is the oldest.
-Future<void> _fill(Cellar cellar, _Probe probe, int count, int size) async {
+Future<void> _fill(
+  Cellar cellar,
+  _Probe probe,
+  int count,
+  int size, {
+  String prefix = '',
+}) async {
   for (var i = 0; i < count; i++) {
-    final key = 'k${i.toString().padLeft(3, '0')}';
-    await cellar.write(key, _bytes(size));
+    await cellar.write(_key(i), _bytes(size));
     probe.memory.setLastModified(
-      key,
+      '$prefix${_key(i)}',
       DateTime.utc(2020).add(Duration(days: i)),
+    );
+  }
+}
+
+/// Puts [count] objects of [size] bytes straight into the probe's store, for
+/// a runner that is not behind a cellar. With [sameTime] they were all
+/// written at one instant, so only their keys tell the order.
+Future<void> _plant(
+  _Probe probe,
+  int count,
+  int size, {
+  bool sameTime = false,
+}) async {
+  for (var i = 0; i < count; i++) {
+    await probe.memory.write(_key(i), _bytes(size));
+    probe.memory.setLastModified(
+      _key(i),
+      DateTime.utc(2020).add(Duration(days: sameTime ? 0 : i)),
     );
   }
 }
@@ -148,7 +190,7 @@ void _walk() {
       final cellar = await _open(probe, const Lifecycle(maxBytes: 580));
       await _fill(cellar, probe, 600, 1);
 
-      await cellar.runLifecycleNow();
+      await cellar.runLifecycle();
 
       expect(probe.calls.where((c) => c == 'list'), isEmpty);
       // 600 objects at 256 a page: three pages, one walk.
@@ -168,7 +210,7 @@ void _walk() {
       await _fill(cellar, probe, 3, 10);
       probe.afterListing = () => probe.memory.write(_key(0), _bytes(10, 9));
 
-      await cellar.runLifecycleNow();
+      await cellar.runLifecycle();
 
       expect(probe.calls, isNot(contains('delete:${_key(0)}')));
       expect(await cellar.read(_key(0)), _bytes(10, 9));
@@ -187,7 +229,7 @@ void _walk() {
         if (change is KeyChanged) announced.add(change.key);
       });
 
-      await cellar.runLifecycleNow();
+      await cellar.runLifecycle();
       await pumpEventQueue();
       await sub.cancel();
 
@@ -207,10 +249,10 @@ void _interruption() {
       await _fill(cellar, probe, 3, 10);
 
       final passes = [
-        cellar.runLifecycleNow(),
-        cellar.runLifecycleNow(),
-        cellar.runLifecycleNow(),
-        cellar.runLifecycleNow(),
+        cellar.runLifecycle(),
+        cellar.runLifecycle(),
+        cellar.runLifecycle(),
+        cellar.runLifecycle(),
       ];
       await probe.listingBegun.future;
       await pumpEventQueue();
@@ -227,7 +269,7 @@ void _interruption() {
       await _fill(cellar, probe, 3, 10);
 
       var passDone = false;
-      final pass = cellar.runLifecycleNow().then((_) => passDone = true);
+      final pass = cellar.runLifecycle().then((_) => passDone = true);
       await probe.listingBegun.future;
       var closeDone = false;
       final closing = cellar.close().then((_) => closeDone = true);
@@ -245,7 +287,7 @@ void _interruption() {
       final cellar = await _open(probe, const Lifecycle(maxBytes: 15));
       await _fill(cellar, probe, 3, 10);
 
-      final pass = cellar.runLifecycleNow();
+      final pass = cellar.runLifecycle();
       await probe.listingBegun.future;
       final closing = cellar.close();
       probe.hold!.complete();
@@ -278,12 +320,445 @@ void _storedBytes() {
       await _fill(cellar, probe, 3, 10);
       expect(probe.memory.totalBytes, 138);
 
-      await cellar.runLifecycleNow();
+      await cellar.runLifecycle();
 
       expect(await cellar.exists(_key(0)), isFalse);
       expect(await cellar.exists(_key(1)), isTrue);
       expect(await cellar.exists(_key(2)), isTrue);
       expect(probe.memory.totalBytes, 92);
+    });
+  });
+}
+
+/// A runner with small constants (three objects a page, four candidates)
+/// over [probe], so a pass of a few dozen objects takes several walks.
+class _Rig {
+  _Rig(this.probe, Lifecycle lifecycle) {
+    runner = LifecycleRunner(
+      pageSize: 3,
+      maxCandidates: 4,
+      onEvictionError: (bucket, key, error) => errors.add(key),
+      onEvicted: (bucket, entry, reason) => announced.add(entry.key),
+    );
+    runner.register('cache', StorageScope(probe), lifecycle);
+    addTearDown(runner.close);
+  }
+
+  final _Probe probe;
+  late final LifecycleRunner runner;
+
+  /// The key of each reported failure; null for a pass that failed whole.
+  final List<String?> errors = [];
+
+  /// The key of each object the runner reported deleted.
+  final List<String> announced = [];
+
+  Future<void> pass() => runner.evaluate('cache');
+}
+
+void _bounds() {
+  group('Lifecycle pass: bounded memory and order', () {
+    // 40 objects of 10 bytes against a limit of 150: the 25 oldest go.
+    const limit = Lifecycle(maxBytes: 150);
+    final oldest25 = [for (var i = 0; i < 25; i++) _key(i)];
+
+    test('evicts exactly the oldest, in order, over several walks', () async {
+      final rig = _Rig(_Probe(), limit);
+      await _plant(rig.probe, 40, 10);
+
+      await rig.pass();
+
+      expect(rig.probe.deleted, oldest25);
+      expect(rig.announced, oldest25);
+      expect(rig.probe.memory.totalBytes, 150);
+      // Four candidates a walk: six walks of four, one of one.
+      expect(rig.probe.walksStarted, 7);
+      // Walks of 40, 36, 32, 28, 24, 20 and 16 objects, three to a page.
+      expect(rig.probe.pageLimits, hasLength(68));
+      expect(rig.probe.pageLimits.every((limit) => limit == 3), isTrue);
+    });
+
+    test('objects written at one instant go by key', () async {
+      final rig = _Rig(_Probe(), limit);
+      await _plant(rig.probe, 40, 10, sameTime: true);
+
+      await rig.pass();
+
+      expect(rig.probe.deleted, oldest25);
+      expect(rig.probe.walksStarted, 7);
+    });
+
+    test('a victim whose delete fails is reported once, skipped, still '
+        'counted, and newer objects go in its place', () async {
+      final rig = _Rig(_Probe(), limit);
+      await _plant(rig.probe, 40, 10);
+      rig.probe.failingDeletes.add(_key(0));
+
+      await rig.pass();
+
+      expect(rig.errors, [_key(0)]);
+      expect(rig.probe.deleted, [for (var i = 1; i <= 25; i++) _key(i)]);
+      expect(await rig.probe.memory.exists(_key(0)), isTrue);
+      expect(rig.probe.memory.totalBytes, 150);
+      expect(rig.probe.walksStarted, 7);
+    });
+
+    test('a pass in which every candidate fails ends', () async {
+      final rig = _Rig(_Probe(), limit);
+      await _plant(rig.probe, 40, 10);
+      rig.probe.failingDeletes.addAll([for (var i = 0; i < 40; i++) _key(i)]);
+
+      await rig.pass();
+
+      // The four oldest failed; a walk that removed nothing ends the pass.
+      expect(rig.errors, [for (var i = 0; i < 4; i++) _key(i)]);
+      expect(rig.probe.walksStarted, 1);
+      expect(rig.probe.memory.totalBytes, 400);
+    });
+
+    test('the m oldest kept by canEvict: newer objects go instead', () async {
+      final rig = _Rig(
+        _Probe(),
+        Lifecycle(
+          maxBytes: 150,
+          canEvict: (entry) async => entry.key.compareTo(_key(4)) >= 0,
+        ),
+      );
+      await _plant(rig.probe, 40, 10);
+
+      await rig.pass();
+
+      expect(rig.probe.deleted, [for (var i = 4; i < 29; i++) _key(i)]);
+      expect(rig.probe.memory.totalBytes, 150);
+      expect(rig.errors, isEmpty);
+    });
+
+    test('a bucket whose objects may all stay ends over the limit, '
+        'without an error', () async {
+      final rig = _Rig(
+        _Probe(),
+        Lifecycle(maxBytes: 150, canEvict: (_) => false),
+      );
+      await _plant(rig.probe, 40, 10);
+
+      await rig.pass();
+
+      expect(rig.probe.deleted, isEmpty);
+      expect(rig.errors, isEmpty);
+      expect(rig.probe.walksStarted, 1);
+      expect(rig.probe.memory.totalBytes, 400);
+    });
+
+    test('a canEvict that throws fails the pass', () async {
+      final rig = _Rig(
+        _Probe(),
+        Lifecycle(maxBytes: 150, canEvict: (_) => throw StateError('no')),
+      );
+      await _plant(rig.probe, 5, 10);
+
+      await expectLater(rig.pass(), throwsStateError);
+    });
+  });
+}
+
+void _steering() {
+  group('Lifecycle callbacks', () {
+    test('onEvicted gets the key, the entry and the reason of each of the '
+        'three reasons, and changes carries the same keys', () async {
+      final events = <String>[];
+      final probe = _Probe();
+      final cellar = await _open(
+        probe,
+        Lifecycle(
+          maxAge: const Duration(days: 7),
+          maxBytes: 15,
+          runInterval: const Duration(days: 1),
+          onEvicted: (bucket, entry, reason) =>
+              events.add('$bucket ${entry.key} ${entry.storedBytes} $reason'),
+        ),
+      );
+      for (final key in ['a', 'b', 'c', 'd']) {
+        await cellar.write(key, _bytes(10));
+      }
+      final now = DateTime.now().toUtc();
+      probe.memory.setLastModified('a', now.subtract(const Duration(days: 30)));
+      probe.memory.setLastModified('b', now.subtract(const Duration(hours: 3)));
+      probe.memory.setLastModified('c', now.subtract(const Duration(hours: 2)));
+      probe.memory.setLastModified('d', now.subtract(const Duration(hours: 1)));
+      final changed = <String>[];
+      final sub = cellar.changes.listen((change) {
+        if (change is KeyChanged) changed.add(change.key);
+      });
+
+      await cellar.runLifecycle();
+      expect(await cellar.shrinkTo(0), 0);
+      await pumpEventQueue();
+      await sub.cancel();
+
+      expect(events, [
+        'cache a 10 EvictionReason.maxAge',
+        'cache b 10 EvictionReason.maxBytes',
+        'cache c 10 EvictionReason.maxBytes',
+        'cache d 10 EvictionReason.shrinkTo',
+      ]);
+      expect(changed, ['a', 'b', 'c', 'd']);
+    });
+
+    test('an onEvicted that throws is reported with the key, and the pass '
+        'goes on', () async {
+      final errors = <(String, String?)>[];
+      final probe = _Probe();
+      final cellar = Cellar.withBackends(
+        {'cache': probe},
+        defaultBucket: 'cache',
+        lifecycles: {
+          'cache': Lifecycle(
+            maxBytes: 15,
+            onEvicted: (bucket, entry, reason) => throw StateError('no'),
+          ),
+        },
+        onEvictionError: (bucket, key, error) => errors.add((bucket, key)),
+      );
+      await cellar.open();
+      addTearDown(cellar.close);
+      await _fill(cellar, probe, 3, 10);
+      final changed = <String>[];
+      final sub = cellar.changes.listen((change) {
+        if (change is KeyChanged) changed.add(change.key);
+      });
+
+      await cellar.runLifecycle();
+      await pumpEventQueue();
+      await sub.cancel();
+
+      expect(errors, [('cache', _key(0)), ('cache', _key(1))]);
+      expect(probe.deleted, [_key(0), _key(1)]);
+      expect(changed, [_key(0), _key(1)]);
+    });
+
+    test(
+      'a key prefix does not reach canEvict, onEvicted or changes',
+      () async {
+        final asked = <String>{};
+        final evicted = <String>[];
+        final probe = _Probe();
+        final cellar = Cellar.withBackends(
+          {'cache': probe},
+          defaultBucket: 'cache',
+          keyPrefix: 'user/u1',
+          lifecycles: {
+            'cache': Lifecycle(
+              maxBytes: 15,
+              canEvict: (entry) {
+                asked.add(entry.key);
+                return true;
+              },
+              onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+            ),
+          },
+        );
+        await cellar.open();
+        addTearDown(cellar.close);
+        await _fill(cellar, probe, 3, 10, prefix: 'user/u1/');
+        final changed = <String>[];
+        final sub = cellar.changes.listen((change) {
+          if (change is KeyChanged) changed.add(change.key);
+        });
+
+        await cellar.runLifecycle();
+        await pumpEventQueue();
+        await sub.cancel();
+
+        expect(asked, {_key(0), _key(1), _key(2)});
+        expect(evicted, [_key(0), _key(1)]);
+        expect(changed, [_key(0), _key(1)]);
+        expect(probe.deleted, ['user/u1/${_key(0)}', 'user/u1/${_key(1)}']);
+      },
+    );
+  });
+}
+
+void _extraPass() {
+  group('Lifecycle pass: one more pass, never two', () {
+    test('a pass asked for while one runs waits for one extra pass', () async {
+      final probe = _Probe()..hold = Completer<void>();
+      final cellar = await _open(probe, const Lifecycle(maxBytes: 1000));
+      await _fill(cellar, probe, 3, 10);
+
+      var firstDone = false;
+      final first = cellar.runLifecycle().then((_) => firstDone = true);
+      await probe.listingBegun.future;
+      var secondDone = false;
+      final second = cellar.runLifecycle().then((_) => secondDone = true);
+      await pumpEventQueue();
+      expect(firstDone, isFalse);
+      expect(secondDone, isFalse);
+
+      probe.hold!.complete();
+      await Future.wait([first, second]);
+      // The second caller completed only after the extra pass: two walks.
+      expect(probe.walksStarted, 2);
+    });
+  });
+}
+
+void _shrinking() {
+  group('Cellar.shrinkTo and Cellar.runLifecycle', () {
+    test('shrinkTo zero empties what may be evicted and answers what is '
+        'left', () async {
+      final probe = _Probe();
+      final cellar = await _open(
+        probe,
+        Lifecycle(maxBytes: 1000, canEvict: (entry) => entry.key != _key(1)),
+      );
+      await _fill(cellar, probe, 3, 10);
+
+      expect(await cellar.shrinkTo(0), 10);
+
+      expect(await cellar.listKeys(''), [_key(1)]);
+      expect(await cellar.shrinkTo(10), 10);
+      expect(await cellar.shrinkTo(100), 10);
+    });
+
+    test('shrinkTo applies no age rule', () async {
+      final probe = _Probe();
+      final cellar = await _open(
+        probe,
+        const Lifecycle(maxAge: Duration(days: 1)),
+      );
+      await _fill(cellar, probe, 3, 10);
+      probe.memory.setLastModified(_key(2), DateTime.now().toUtc());
+
+      // k000 and k001 are older than a day, and k002 is not; the age rule
+      // stays out of a shrink to 20 bytes: only the oldest goes.
+      expect(await cellar.shrinkTo(20), 20);
+
+      expect(await cellar.listKeys(''), [_key(1), _key(2)]);
+    });
+
+    test('shrinkTo and runLifecycle refuse what they cannot run', () async {
+      final cellar = Cellar.withBackends(
+        {
+          'cache': InMemoryBackend(),
+          'plain': InMemoryBackend(),
+          'idle': InMemoryBackend(),
+        },
+        defaultBucket: 'cache',
+        lifecycles: {
+          'cache': const Lifecycle(maxBytes: 100),
+          'idle': const Lifecycle(),
+        },
+      );
+      await cellar.open();
+      addTearDown(cellar.close);
+
+      await expectLater(cellar.shrinkTo(-1), throwsArgumentError);
+      await expectLater(
+        cellar.shrinkTo(1, bucket: 'nope'),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.toString(),
+            'message',
+            contains('nope'),
+          ),
+        ),
+      );
+      await expectLater(
+        cellar.shrinkTo(1, bucket: 'plain'),
+        throwsArgumentError,
+      );
+      expect(await cellar.shrinkTo(1, bucket: 'idle'), 0);
+
+      await expectLater(
+        cellar.runLifecycle(bucket: 'nope'),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.toString(),
+            'message',
+            contains('nope'),
+          ),
+        ),
+      );
+      await expectLater(
+        cellar.runLifecycle(bucket: 'plain'),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.toString(),
+            'message',
+            contains('plain'),
+          ),
+        ),
+      );
+      await expectLater(
+        cellar.runLifecycle(bucket: 'idle'),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.toString(),
+            'message',
+            contains('idle'),
+          ),
+        ),
+      );
+      await cellar.runLifecycle(bucket: 'cache');
+    });
+  });
+}
+
+void _stacks() {
+  final stacks = <String, StorageBackend Function()>{
+    'InMemoryBackend': InMemoryBackend.new,
+    'ChunkedBackend over InMemoryBackend': () =>
+        ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
+    'ChunkedBackend over a chunk store': () => ChunkedBackend(
+      backing: AtomicBackend(InMemoryBackend()),
+      chunkSize: 64,
+    ),
+  };
+  group('Lifecycle pass: over every stack', () {
+    for (final stack in stacks.entries) {
+      test('${stack.key}: a pass removes what the walk lists', () async {
+        final errors = <String?>[];
+        final cellar = Cellar.withBackends(
+          {'cache': stack.value()},
+          defaultBucket: 'cache',
+          lifecycles: {'cache': const Lifecycle(maxBytes: 1 << 20)},
+          onEvictionError: (bucket, key, error) => errors.add(key),
+        );
+        await cellar.open();
+        addTearDown(cellar.close);
+        for (var i = 0; i < 5; i++) {
+          await cellar.write('a/b/$i', _bytes(100));
+        }
+
+        expect(await cellar.shrinkTo(0), 0);
+
+        expect(await cellar.listKeys(''), isEmpty);
+        expect(errors, isEmpty);
+      });
+    }
+
+    test('EncryptedBackend: a pass removes what the walk lists', () async {
+      final errors = <String?>[];
+      final cellar = Cellar.withBackends(
+        {'cache': InMemoryBackend()},
+        defaultBucket: 'cache',
+        lifecycles: {'cache': const Lifecycle(maxBytes: 1 << 20)},
+        encryption: CellarEncryption(
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('key'),
+        ),
+        onEvictionError: (bucket, key, error) => errors.add(key),
+      );
+      await cellar.open();
+      addTearDown(cellar.close);
+      for (var i = 0; i < 5; i++) {
+        await cellar.write('a/b/$i', _bytes(100));
+      }
+
+      expect(await cellar.shrinkTo(0), 0);
+
+      expect(await cellar.listKeys(''), isEmpty);
+      expect(errors, isEmpty);
     });
   });
 }

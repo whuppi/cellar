@@ -306,7 +306,7 @@ void _emissions() {
       backend.setLastModified('new', now);
       final rec = _Recorder(cellar.changes);
 
-      await cellar.runLifecycleNow();
+      await cellar.runLifecycle();
 
       expect(await rec.drain(), ['cache old']);
       expect(await cellar.exists('new'), isTrue);
@@ -323,7 +323,7 @@ void _emissions() {
       await cellar.write('fresh', Uint8List.fromList([1]));
       final rec = _Recorder(cellar.changes);
 
-      await cellar.runLifecycleNow();
+      await cellar.runLifecycle();
 
       expect(await rec.drain(), isEmpty);
       await rec.stop();
@@ -345,7 +345,7 @@ void _emissions() {
       );
       final rec = _Recorder(cellar.changes);
 
-      await cellar.runLifecycleNow();
+      await cellar.runLifecycle();
 
       expect(await rec.drain(), ['cache notes/draft']);
       await rec.stop();

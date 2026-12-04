@@ -1,3 +1,20 @@
+import 'dart:async';
+
+import 'package:cellar/src/core/list_page.dart';
+
+/// Why the lifecycle runner deleted an object.
+enum EvictionReason {
+  /// The object was older than [Lifecycle.maxAge].
+  maxAge,
+
+  /// The bucket held more than [Lifecycle.maxBytes], and this was among the
+  /// oldest objects.
+  maxBytes,
+
+  /// The application asked for the bucket to shrink (`Cellar.shrinkTo`).
+  shrinkTo,
+}
+
 /// Lifecycle policy attached to a bucket.
 ///
 /// Governs when stored items get evicted. Cellar runs a single background
@@ -25,6 +42,8 @@ class Lifecycle {
     this.wipeOnOpen = false,
     this.runInterval = const Duration(hours: 1),
     this.osManaged = false,
+    this.canEvict,
+    this.onEvicted,
   });
 
   /// Cache-style lifecycle. Bounded by [maxBytes] and/or [maxAge]; OS may
@@ -40,6 +59,8 @@ class Lifecycle {
     this.maxAge,
     this.runInterval = const Duration(hours: 1),
     this.osManaged = true,
+    this.canEvict,
+    this.onEvicted,
   }) : wipeOnOpen = false;
 
   /// Scratch-style lifecycle. Wipes the bucket every time `Cellar.open`
@@ -48,10 +69,15 @@ class Lifecycle {
     : maxBytes = null,
       maxAge = null,
       wipeOnOpen = true,
-      runInterval = const Duration(hours: 1);
+      runInterval = const Duration(hours: 1),
+      canEvict = null,
+      onEvicted = null;
 
-  /// Total bytes cap. When exceeded, oldest items are evicted until under
-  /// the cap. Null means no size cap.
+  /// Total bytes cap, counted as the bucket stores them (an encrypted object
+  /// counts its stored size, not the length a read returns). When exceeded,
+  /// oldest items are evicted until under the cap. Null means no size cap.
+  ///
+  /// The cap is met at the end of a pass, not at every write.
   final int? maxBytes;
 
   /// Items older than this (by `ObjectInfo.lastModified`) are evicted.
@@ -81,6 +107,22 @@ class Lifecycle {
   /// Cellar's lifecycle rules ([maxBytes], [maxAge], [wipeOnOpen]) run on
   /// every backend regardless. OS eviction is a bonus, not a contract.
   final bool osManaged;
+
+  /// Asked before an object is evicted, for any reason; answering false
+  /// keeps it. A kept object still counts toward [maxBytes], so a bucket
+  /// whose objects all stay ends a pass over the cap, without an error.
+  ///
+  /// The entry's key is the key the caller wrote. The runner asks for many
+  /// objects on every pass, so the answer should be cheap. A call that
+  /// throws fails the pass.
+  final FutureOr<bool> Function(ObjectEntry entry)? canEvict;
+
+  /// Called once for each object the runner deleted, after the delete, with
+  /// the bucket's name and the key the caller wrote. A callback that throws
+  /// is reported through `Cellar.onEvictionError` with the object's key and
+  /// does not stop the pass.
+  final void Function(String bucket, ObjectEntry entry, EvictionReason reason)?
+  onEvicted;
 
   /// True if any rule is configured. Used internally to skip the runner
   /// for buckets with no policy.
