@@ -505,6 +505,17 @@ class VolatileFileSystem implements FileSystemOs {
   }
 
   @override
+  Future<bool> sameFile(String pathA, String pathB) async {
+    _count('sameFile');
+    _alive();
+    final a = _lookup(pathA);
+    final b = _lookup(pathB);
+    if (a is! _Inode) throw _missing(pathA);
+    if (b is! _Inode) throw _missing(pathB);
+    return identical(a, b);
+  }
+
+  @override
   Future<bool> folderExists(String path) async {
     _count('folderExists');
     _alive();

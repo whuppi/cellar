@@ -366,11 +366,15 @@ class FileSystemBackend
   ///    names the body's identity as current and the identity of the body
   ///    now at [path] as previous, with the metadata of each;
   /// 3. the body file is renamed over [path]: the one commit point;
-  /// 4. the folders are flushed, a moved body's source folder included;
+  /// 4. a moved body's source name that is still there and names the moved
+  ///    file (a crash had left two names, and a rename between them does
+  ///    nothing) is removed, and the folders are flushed, the source's
+  ///    included; a different file at the source name is another writer's and
+  ///    stays;
   /// 5. when the new object has no metadata, the sidecar of [path] is
-  ///    deleted, and the sidecar of a moved body's source is deleted. Neither
-  ///    needs a flush: with or without the delete, the reader answers the
-  ///    same.
+  ///    deleted, and the sidecar of a moved body's source is deleted unless a
+  ///    different file holds that name. Neither needs a flush: with or
+  ///    without the delete, the reader answers the same.
   ///
   /// A sidecar is written only when the new object has metadata or when one
   /// exists, which is what a read of the old object needs.
@@ -401,6 +405,7 @@ class FileSystemBackend
     final temps = <String>[];
     var removeSidecar = false;
     var committedSidecar = false;
+    var sourceHoldsAnother = false;
     try {
       // The rename of a moved body removes the source name, so the folders
       // this call created are on the disk before it: a crash must not lose
@@ -500,6 +505,18 @@ class FileSystemBackend
         }
         await _os.renameOver(bodyPath, path);
       }
+      // A rename between two names of one file does nothing, and a crash can
+      // leave a body under both names: the source name that is still there
+      // then names the moved file, and is removed. A file there that is not
+      // the moved one is another writer's object, and is left alone with its
+      // metadata file.
+      if (body is _MovedBody && await _os.fileExists(bodyPath)) {
+        if (await _namesOneFile(bodyPath, path)) {
+          await _os.deleteFile(bodyPath);
+        } else {
+          sourceHoldsAnother = true;
+        }
+      }
       await _os.flush(
         files: const [],
         folders: {
@@ -514,11 +531,21 @@ class FileSystemBackend
       rethrow;
     }
     if (removeSidecar) await _os.deleteFile(sidecarPath);
-    if (body is _MovedBody) {
+    if (body is _MovedBody && !sourceHoldsAnother) {
       final sourceSidecar = _sidecarOf(body.sourcePath);
       if (await _os.fileExists(sourceSidecar)) {
         await _os.deleteFile(sourceSidecar);
       }
+    }
+  }
+
+  /// Whether the two existing paths name one file. A failure to tell (a path
+  /// that vanished meanwhile) answers false: nothing is then assumed.
+  Future<bool> _namesOneFile(String pathA, String pathB) async {
+    try {
+      return await _os.sameFile(pathA, pathB);
+    } on FileSystemException {
+      return false;
     }
   }
 
