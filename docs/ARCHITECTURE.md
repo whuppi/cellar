@@ -904,7 +904,9 @@ What a backend can do beyond the contract is a value, `BackendCapabilities`
 `StorageBackend.capabilities`. Each field is the object to call, or
 null: `databaseFiles` (a `DatabaseFileHost`), `chunkStore` (a
 `ChunkStoreBacking`, the atomic steps the chunk layer uses) and `move` (an
-`ObjectMover`, which renames an object to another key without copying it). The
+`ObjectMover`, which moves an object to another key as one step of its store and
+keeps the time it was written: a rename where the store has one, a copy of the
+records committed in one step where it has none). The
 value is fixed for the life of the backend and built once, in its constructor.
 
 | Backend | `databaseFiles` | `chunkStore` | `move` |

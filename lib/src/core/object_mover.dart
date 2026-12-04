@@ -1,9 +1,13 @@
-/// A backend that can move an object to another key without copying it.
+/// A backend that moves an object to another key as one operation of its
+/// store, and keeps the time the object was written.
 ///
-/// Deliberately NOT part of `StorageBackend`: a backend whose store has no
-/// rename (IndexedDB, a remote object store) can only copy and delete, which
-/// `StorageScope.move` does for it. A backend that can rename offers itself
-/// as `BackendCapabilities.move`; a caller never asks what type a backend is,
+/// Where the store has a rename, the move costs no copy of the bytes. Where it
+/// has none (a record store such as IndexedDB), the mover copies the records
+/// and commits the move in one step. A backend that can do neither offers no
+/// mover, and `StorageScope.move` copies and deletes for it.
+///
+/// Deliberately NOT part of `StorageBackend`: a backend offers its mover as
+/// `BackendCapabilities.move`; a caller never asks what type a backend is,
 /// it reads `backend.capabilities.move`, which is the mover to call or null.
 /// A decorator offers its inner backend's mover only when moving through the
 /// decorator gives the same result as moving through the inner backend.

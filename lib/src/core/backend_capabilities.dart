@@ -40,7 +40,7 @@ final class BackendCapabilities {
   /// when the layer must do the same work in ordered single-record steps.
   final ChunkStoreBacking? chunkStore;
 
-  /// The mover that renames an object to another key without copying it, or
-  /// null when a move must copy the object and delete the source.
+  /// The mover that moves an object to another key as one step of its store,
+  /// or null when a move must copy the object and delete the source.
   final ObjectMover? move;
 }
