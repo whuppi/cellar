@@ -19,6 +19,7 @@ import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/key_namespace_battery.dart';
 import '../batteries/legacy_pair_battery.dart';
+import '../batteries/move_bucket_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../harness/atomic_backend.dart';
@@ -71,6 +72,11 @@ void main() {
   runChangesBattery();
   runStackBattery();
   runKeyNamespaceBattery('InMemoryBackend', InMemoryBackend.new);
+  runMoveBucketBattery('InMemoryBackend', InMemoryBackend.new);
+  runMoveBucketBattery(
+    'ChunkedBackend over InMemoryBackend',
+    () => ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
+  );
   runLegacyPairBattery('InMemoryBackend (runner)', () {
     final memory = InMemoryBackend();
     return (

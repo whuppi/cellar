@@ -22,6 +22,7 @@ import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/key_namespace_battery.dart';
 import '../batteries/legacy_pair_battery.dart';
+import '../batteries/move_bucket_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../harness/atomic_backend.dart';
@@ -89,6 +90,10 @@ void main() {
     'IndexedDbBackend',
     () => IndexedDbBackend(dbName: 'cellar_namespace_${dbCounter++}'),
     databaseFiles: true,
+  );
+  runMoveBucketBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(dbName: 'cellar_move_bucket_${dbCounter++}'),
   );
   runLegacyPairBattery('IndexedDbBackend', () {
     final backend = IndexedDbBackend(dbName: 'cellar_legacy_${dbCounter++}');

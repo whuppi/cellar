@@ -19,6 +19,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
 import 'package:test/test.dart';
 
 import '../../batteries/key_namespace_battery.dart';
+import '../../batteries/move_bucket_battery.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
@@ -153,6 +154,19 @@ void main() {
         '/volatile/${counter++}',
         os: VolatileFileSystem(),
       ),
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('namespace-key'),
+    ),
+  );
+
+  runMoveBucketBattery(
+    'FileSystemBackend',
+    () => FileSystemBackend('${tempRoot.path}/${counter++}'),
+  );
+  runMoveBucketBattery(
+    'EncryptedBackend over FileSystemBackend',
+    () => EncryptedBackend(
+      inner: FileSystemBackend('${tempRoot.path}/${counter++}'),
       encryptor: FakeEncryptor(),
       keyResolver: const FixedKeyResolver('namespace-key'),
     ),

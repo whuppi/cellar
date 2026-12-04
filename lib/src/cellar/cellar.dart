@@ -528,7 +528,9 @@ class Cellar {
     _announce(KeyChanged(bucket ?? _defaultBucket, toKey));
   }
 
-  /// Move (copy + delete source) within a single bucket.
+  /// Move within a single bucket. Where the bucket's backend can rename an
+  /// object (the filesystem can), the move costs no copy of the object's
+  /// bytes; elsewhere it copies the object and then deletes the source.
   ///
   /// A move onto the same key leaves the object as it is and announces
   /// nothing on [changes]; a missing object still throws
@@ -613,6 +615,11 @@ class Cellar {
 
   /// Move from one bucket to another (copy + delete source).
   ///
+  /// Two buckets are two backends, so the object's bytes are copied and the
+  /// source is deleted afterwards, whatever the backends are; a crash between
+  /// the two leaves the object in both buckets. A [move] within one bucket is
+  /// a rename where the backend can rename.
+  ///
   /// The same key in the same bucket is not a move: the object stays as it
   /// is, and a missing object still throws `FileNotFoundError`.
   Future<void> moveAcrossBuckets({
@@ -650,8 +657,19 @@ class Cellar {
     _announce(PrefixChanged(bucket, ''));
   }
 
+  /// Objects `moveBucket` reads from the source at once: a page of keys and
+  /// sizes, never an object's metadata.
+  static const int _moveBucketPageSize = 100;
+
   /// Migrate keys from one bucket to another. Optional [filter]
-  /// lets you move only matching keys (by unscoped key name).
+  /// lets you move only matching keys; it receives each key as you wrote it.
+  ///
+  /// The bucket is walked a page at a time, so nothing holds the whole bucket
+  /// or reads every object's metadata at once. Each object is copied to
+  /// [toBucket] and then deleted from [fromBucket]: two buckets are two
+  /// backends, so the move costs the object's bytes twice, whatever the
+  /// backends are, and a crash between the two steps leaves the object in
+  /// both buckets.
   ///
   /// [fromBucket] and [toBucket] must differ: moving a bucket onto itself
   /// throws [ArgumentError] before anything moves.
@@ -668,21 +686,30 @@ class Cellar {
       );
     }
     final src = _scopeFor(fromBucket);
-    final objects = await src.list('');
-    final effectivePrefix = keyPrefix == null ? '' : '$keyPrefix/';
-    for (final info in objects) {
-      final userKey = info.key.startsWith(effectivePrefix)
-          ? info.key.substring(effectivePrefix.length)
-          : info.key;
-      if (filter != null && !filter(userKey)) continue;
-      await _copyAcrossBuckets(
-        fromBucket: fromBucket,
-        fromKey: userKey,
-        toBucket: toBucket,
-        toKey: userKey,
+    // A page's keys are scope-relative already: the keys the caller wrote.
+    // Deleting the keys a page returned never costs the walk an object that
+    // stays, since a page promises every object that exists for the whole
+    // walk.
+    String? cursor;
+    do {
+      final page = await src.listPage(
+        '',
+        cursor: cursor,
+        limit: _moveBucketPageSize,
       );
-      await src.delete(userKey);
-    }
+      for (final entry in page.entries) {
+        final key = entry.key;
+        if (filter != null && !filter(key)) continue;
+        await _copyAcrossBuckets(
+          fromBucket: fromBucket,
+          fromKey: key,
+          toBucket: toBucket,
+          toKey: key,
+        );
+        await src.delete(key);
+      }
+      cursor = page.cursor;
+    } while (cursor != null);
     _announce(PrefixChanged(fromBucket, ''));
     _announce(PrefixChanged(toBucket, ''));
   }
