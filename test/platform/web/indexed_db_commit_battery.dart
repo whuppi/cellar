@@ -1012,6 +1012,7 @@ void runIndexedDbCommitBattery() {
             'manifest and the removal of the source in one read-write '
             'transaction', () async {
           await backend.write('a', threeChunks);
+          final source = (await backend.manifestFor('a'))!.generation;
           final opened = _recordTransactions();
           // The key of a put is its second argument.
           final puts = _recordStoreCalls('put', keyIndex: 1);
@@ -1019,10 +1020,11 @@ void runIndexedDbCommitBattery() {
 
           await backend.capabilities.move!.move('a', 'b');
 
+          final dest = (await backend.manifestFor('b'))!.generation;
           expect(
             [for (final call in puts) call.key],
             [
-              for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', 0, i),
+              for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', dest, i),
               'b__manifest',
             ],
           );
@@ -1030,7 +1032,7 @@ void runIndexedDbCommitBattery() {
             [for (final call in deletes) call.key],
             [
               'a__manifest',
-              for (var i = 0; i < 3; i++) backend.chunkKeyFor('a', 0, i),
+              for (var i = 0; i < 3; i++) backend.chunkKeyFor('a', source, i),
             ],
           );
           // One transaction for each chunk put, and the one commit.
@@ -1040,7 +1042,7 @@ void runIndexedDbCommitBattery() {
             await storedKeys(),
             unorderedEquals([
               'b__manifest',
-              for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', 0, i),
+              for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', dest, i),
             ]),
           );
         });
@@ -1049,6 +1051,7 @@ void runIndexedDbCommitBattery() {
             'the destination, and the chunk records it copied are removed '
             'by a delete of the destination', () async {
           await backend.write('a', threeChunks);
+          final source = (await backend.manifestFor('a'))!.generation;
           _abortAtCommit(commitKeySuffix: 'b__manifest');
 
           await expectLater(
@@ -1061,7 +1064,7 @@ void runIndexedDbCommitBattery() {
           expect(await backend.exists('b'), isFalse);
           final sourceRecords = unorderedEquals([
             'a__manifest',
-            for (var i = 0; i < 3; i++) backend.chunkKeyFor('a', 0, i),
+            for (var i = 0; i < 3; i++) backend.chunkKeyFor('a', source, i),
           ]);
           // The lost connection took the cleanup with the commit: the copied
           // chunks are garbage, with no manifest to name them.
@@ -1208,11 +1211,12 @@ void runIndexedDbCommitBattery() {
 
         test('after a buffered write', () async {
           await small.write('k', _bytes(380));
+          final generation = (await small.manifestFor('k'))!.generation;
 
           expect(
             [
               for (var i = 0; i < 4; i++)
-                await _recordBufferLength(smallName, 'k__g0__c$i'),
+                await _recordBufferLength(smallName, 'k__g${generation}__c$i'),
             ],
             [100, 100, 100, 80],
           );
@@ -1221,11 +1225,12 @@ void runIndexedDbCommitBattery() {
 
         test('after a streamed write', () async {
           await small.writeStream('k', Stream.value(_bytes(380)));
+          final generation = (await small.manifestFor('k'))!.generation;
 
           expect(
             [
               for (var i = 0; i < 4; i++)
-                await _recordBufferLength(smallName, 'k__g0__c$i'),
+                await _recordBufferLength(smallName, 'k__g${generation}__c$i'),
             ],
             [100, 100, 100, 80],
           );
@@ -1303,9 +1308,10 @@ void runIndexedDbCommitBattery() {
 
           expect(await backend.read('k'), fiveChunks);
           await backend.write('k', _bytes(10));
+          final generation = (await backend.manifestFor('k'))!.generation;
           expect(
             await storedKeys(),
-            unorderedEquals(['k__g1__c0', 'k__manifest']),
+            unorderedEquals(['k__g${generation}__c0', 'k__manifest']),
           );
         },
       );

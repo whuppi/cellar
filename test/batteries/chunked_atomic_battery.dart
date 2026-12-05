@@ -38,6 +38,9 @@ void runChunkedAtomicBattery() {
         chunked.chunkKeyFor(key, generation, i),
     };
 
+    Future<int> generationOf(String key) async =>
+        (await chunked.manifestFor(key))!.generation;
+
     void forget() {
       backing.writes.clear();
       backing.deleted.clear();
@@ -56,24 +59,26 @@ void runChunkedAtomicBattery() {
           'manifest and deletes the source in one step', () async {
         await chunked.write('k', older);
         memory.setLastModified('k$manifestOf', DateTime.utc(2020));
+        final source = await generationOf('k');
         forget();
 
         await moveTo('k', 'm');
 
+        final dest = await generationOf('m');
         expect(backing.writes, [
-          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('m', 0, i),
+          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('m', dest, i),
         ]);
         expect(backing.applied, hasLength(1));
         final step = backing.applied.single;
         expect(step.puts, ['m$manifestOf']);
         expect(step.deletes, [
           'k$manifestOf',
-          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', 0, i),
+          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', source, i),
         ]);
         expect(backing.deleted, isEmpty);
         expect(step.writtenAt, {'m$manifestOf': DateTime.utc(2020)});
         expect(await chunked.read('m'), older);
-        expect(await recordKeys(), recordsOf('m', 0, 6));
+        expect(await recordKeys(), recordsOf('m', dest, 6));
         expect(
           (await chunked.head('m'))!.lastModified,
           DateTime.utc(2020),
@@ -85,6 +90,8 @@ void runChunkedAtomicBattery() {
           'step', () async {
         await chunked.write('k', older);
         await chunked.write('m', newer);
+        final source = await generationOf('k');
+        final replaced = await generationOf('m');
         forget();
 
         await moveTo('k', 'm');
@@ -92,11 +99,11 @@ void runChunkedAtomicBattery() {
         expect(backing.applied, hasLength(1));
         expect(backing.applied.single.deletes, [
           'k$manifestOf',
-          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', 0, i),
-          for (var i = 0; i < 4; i++) chunked.chunkKeyFor('m', 0, i),
+          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', source, i),
+          for (var i = 0; i < 4; i++) chunked.chunkKeyFor('m', replaced, i),
         ]);
         expect(await chunked.read('m'), older);
-        expect(await recordKeys(), recordsOf('m', 1, 6));
+        expect(await recordKeys(), recordsOf('m', await generationOf('m'), 6));
       });
 
       test('a step that fails leaves the source whole, the destination as '
@@ -110,8 +117,8 @@ void runChunkedAtomicBattery() {
         expect(await chunked.read('k'), older);
         expect(await chunked.read('m'), newer);
         expect(await recordKeys(), {
-          ...recordsOf('k', 0, 6),
-          ...recordsOf('m', 0, 4),
+          ...recordsOf('k', await generationOf('k'), 6),
+          ...recordsOf('m', await generationOf('m'), 4),
         });
       });
 
@@ -126,19 +133,19 @@ void runChunkedAtomicBattery() {
         await chunked.write('m', newer);
 
         expect(await recordKeys(), {
-          ...recordsOf('k', 0, 6),
-          ...recordsOf('m', 1, 4),
+          ...recordsOf('k', await generationOf('k'), 6),
+          ...recordsOf('m', await generationOf('m'), 4),
         });
       });
 
       test('the chunk records of a move that died before its step are '
           'removed by a delete of the destination', () async {
         await chunked.write('k', older);
-        await memory.write(chunked.chunkKeyFor('m', 0, 0), seq(chunkSize, 1));
+        await memory.write(chunked.chunkKeyFor('m', 1, 0), seq(chunkSize, 1));
 
         await chunked.delete('m');
 
-        expect(await recordKeys(), recordsOf('k', 0, 6));
+        expect(await recordKeys(), recordsOf('k', await generationOf('k'), 6));
       });
     });
 
@@ -180,23 +187,26 @@ void runChunkedAtomicBattery() {
       test('puts every chunk and the manifest, and removes the old '
           'generation, in one step', () async {
         await chunked.write('k', older);
+        final replaced = await generationOf('k');
         forget();
 
         await chunked.write('k', newer);
 
+        final generation = await generationOf('k');
+        expect(generation, isNot(replaced));
         expect(backing.applied, hasLength(1));
         final step = backing.applied.single;
         expect(step.puts, [
-          for (var i = 0; i < 4; i++) chunked.chunkKeyFor('k', 1, i),
+          for (var i = 0; i < 4; i++) chunked.chunkKeyFor('k', generation, i),
           'k${ChunkedBackend.manifestSuffix}',
         ]);
         expect(step.deletes, [
-          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', 0, i),
+          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', replaced, i),
         ]);
         expect(backing.writes, isEmpty);
         expect(backing.deleted, isEmpty);
         expect(await chunked.read('k'), newer);
-        expect(await recordKeys(), recordsOf('k', 1, 4));
+        expect(await recordKeys(), recordsOf('k', generation, 4));
       });
 
       test('a failed step leaves the old object and no new record', () async {
@@ -209,7 +219,7 @@ void runChunkedAtomicBattery() {
         );
 
         expect(await chunked.read('k'), older);
-        expect(await recordKeys(), recordsOf('k', 0, 6));
+        expect(await recordKeys(), recordsOf('k', await generationOf('k'), 6));
       });
 
       test('removes the chunks no manifest names, and only those', () async {
@@ -222,8 +232,8 @@ void runChunkedAtomicBattery() {
 
         expect(await chunked.read('a__gallery'), seq(200, 1));
         expect(await recordKeys(), {
-          ...recordsOf('a__gallery', 0, 4),
-          ...recordsOf('a', 0, 1),
+          ...recordsOf('a__gallery', await generationOf('a__gallery'), 4),
+          ...recordsOf('a', await generationOf('a'), 1),
         });
         expect(backing.deletedPrefixes, isEmpty);
       });
@@ -235,22 +245,24 @@ void runChunkedAtomicBattery() {
 
       test('puts each chunk as it fills, then commits in one step', () async {
         await chunked.write('k', older);
+        final replaced = await generationOf('k');
         forget();
 
         await chunked.writeStream('k', pieces(newer));
 
+        final generation = await generationOf('k');
         expect(backing.writes, [
-          for (var i = 0; i < 4; i++) chunked.chunkKeyFor('k', 1, i),
+          for (var i = 0; i < 4; i++) chunked.chunkKeyFor('k', generation, i),
         ]);
         expect(backing.applied, hasLength(1));
         expect(backing.applied.single.puts, [
           'k${ChunkedBackend.manifestSuffix}',
         ]);
         expect(backing.applied.single.deletes, [
-          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', 0, i),
+          for (var i = 0; i < 6; i++) chunked.chunkKeyFor('k', replaced, i),
         ]);
         expect(await chunked.read('k'), newer);
-        expect(await recordKeys(), recordsOf('k', 1, 4));
+        expect(await recordKeys(), recordsOf('k', generation, 4));
       });
 
       test('a failed commit removes the chunks it put', () async {
@@ -263,7 +275,7 @@ void runChunkedAtomicBattery() {
         );
 
         expect(await chunked.read('k'), older);
-        expect(await recordKeys(), recordsOf('k', 0, 6));
+        expect(await recordKeys(), recordsOf('k', await generationOf('k'), 6));
       });
     });
 
@@ -291,8 +303,8 @@ void runChunkedAtomicBattery() {
         expect(backing.applied, hasLength(1));
         expect(await chunked.read('k'), newer);
         expect(await recordKeys(), {
-          ...recordsOf('src', 0, 4),
-          ...recordsOf('k', 1, 4),
+          ...recordsOf('src', await generationOf('src'), 4),
+          ...recordsOf('k', await generationOf('k'), 4),
         });
       });
     });
@@ -300,6 +312,7 @@ void runChunkedAtomicBattery() {
     group('delete', () {
       test('removes the manifest and its chunks in one step', () async {
         await chunked.write('k', older);
+        final generation = await generationOf('k');
         forget();
 
         await chunked.delete('k');
@@ -308,7 +321,7 @@ void runChunkedAtomicBattery() {
         expect(backing.applied.single.puts, isEmpty);
         expect(
           backing.applied.single.deletes,
-          unorderedEquals(recordsOf('k', 0, 6)),
+          unorderedEquals(recordsOf('k', generation, 6)),
         );
         expect(backing.deleted, isEmpty);
         expect(await recordKeys(), isEmpty);
@@ -342,6 +355,8 @@ void runChunkedAtomicBattery() {
           await chunked.write('k', older);
           await memory.write('k__g3__c0', seq(chunkSize, 4));
           await memory.write('k__g0__c9', seq(chunkSize, 5));
+          final generation = await generationOf('k');
+          final gallery = await generationOf('k__gallery');
           forget();
 
           await chunked.delete('k');
@@ -350,12 +365,12 @@ void runChunkedAtomicBattery() {
           expect(
             backing.applied.single.deletes,
             unorderedEquals({
-              ...recordsOf('k', 0, 6),
+              ...recordsOf('k', generation, 6),
               'k__g3__c0',
               'k__g0__c9',
             }),
           );
-          expect(await recordKeys(), recordsOf('k__gallery', 0, 4));
+          expect(await recordKeys(), recordsOf('k__gallery', gallery, 4));
         },
       );
     });
@@ -393,7 +408,7 @@ void runChunkedAtomicBattery() {
 
         await chunked.deletePrefix('a');
 
-        expect(await recordKeys(), recordsOf('b', 0, 2));
+        expect(await recordKeys(), recordsOf('b', await generationOf('b'), 2));
         expect(backing.deletedPrefixes, isEmpty);
       });
 
@@ -492,7 +507,7 @@ void runChunkedAtomicBattery() {
 
         expect(await chunked.read('k'), newer);
         expect((await chunked.head('k'))!.metadata, {'m': '1'});
-        expect(await recordKeys(), recordsOf('k', 1, 4));
+        expect(await recordKeys(), recordsOf('k', await generationOf('k'), 4));
       });
 
       test(

@@ -17,6 +17,7 @@ import '../batteries/chunk_records_battery.dart';
 import '../batteries/chunked_atomic_battery.dart';
 import '../batteries/chunked_battery.dart';
 import '../batteries/chunked_commit_battery.dart';
+import '../batteries/chunk_coordination_battery.dart';
 import '../batteries/chunked_swap_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
@@ -49,6 +50,7 @@ import '../platform/web/database_file_battery.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
 import '../platform/web/indexed_db_conditions_battery.dart';
+import '../platform/web/indexed_db_two_instances_battery.dart';
 
 import 'package:cellar/cellar_lowlevel.dart';
 
@@ -98,6 +100,7 @@ void main() {
   runChunkedAtomicBattery();
   runChunkedCommitBattery();
   runChunkedSwapBattery();
+  runChunkCoordinationBattery();
   runEncryptedBattery();
   runCellarBattery();
   runChangesBattery();
@@ -366,5 +369,6 @@ void main() {
   runIndexedDbBlobBattery();
   runIndexedDbCommitBattery();
   runIndexedDbConditionsBattery();
+  runIndexedDbTwoInstancesBattery();
   runDatabaseFileBattery();
 }

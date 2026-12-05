@@ -499,7 +499,8 @@ void runChunkedCommitBattery() {
 
       test('a damaged chunk names the key and what is missing', () async {
         await chunked.write(key, older);
-        await memory.delete(chunked.chunkKeyFor(key, 0, 2));
+        final generation = (await chunked.manifestFor(key))!.generation;
+        await memory.delete(chunked.chunkKeyFor(key, generation, 2));
         await expectLater(
           chunked.read(key),
           throwsA(

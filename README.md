@@ -274,7 +274,7 @@ A filesystem write goes to a temp file and is renamed into place; an IndexedDB c
 
 A power cut is covered too, to the bucket's `Durability` level: with `relaxed` (the default) the last writes before the cut may be gone, each one whole; with `strict` a write that has returned is still there afterwards, at a higher cost per write on Apple platforms. Native only for now.
 
-Concurrent writes to the *same key* are safe too: the last one to commit wins whole, with its own bytes, content type and metadata. On native, that holds across a second isolate or a second process of your app that uses the same folder, through lock files held for the length of a commit. What stays yours: a network filesystem with no file locks (cellar works there as one instance does; a `FileSystemBackend` you build yourself tells its `onNotice` once), and, in the browser, two tabs on one store.
+Concurrent writes to the *same key* are safe too: the last one to commit wins whole, with its own bytes, content type and metadata. On native, that holds across a second isolate or a second process of your app that uses the same folder, through lock files held for the length of a commit. In the browser, more than one tab (and a worker) on one store is supported in a secure context: the tabs coordinate through Web Locks, so a streamed write in one tab, a read in another and an overwrite in a third never lose bytes. What stays yours: a network filesystem with no file locks (cellar works there as one instance does; a `FileSystemBackend` you build yourself tells its `onNotice` once), and a page served over plain http, which has no Web Locks (an `IndexedDbBackend` you build yourself tells its `onNotice` once, and two tabs on that store are not coordinated).
 
 </details>
 

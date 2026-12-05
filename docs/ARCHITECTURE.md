@@ -197,7 +197,8 @@ Each names the test, or says that none exists.
    `test/batteries/encrypted_battery.dart`, which runs against a fake
    encryptor from `test/harness/`.
 9. **Operations on one key at the same time are safe on one machine for the
-   filesystem, and inside one process for everything else.** On the
+   filesystem, across every window and worker of the origin for IndexedDB in
+   a secure context, and inside one process for everything else.** On the
    filesystem every instance on the machine that uses the bucket's folder, a
    second isolate or a second process included, is coordinated by lock files
    (**The commit lock**), and every commit has a time of its own
@@ -207,11 +208,15 @@ Each names the test, or says that none exists.
    a metadata change, a move, the cleanup readers owe) is held to the
    manifest it was decided from, so two instances on one database, in two
    tabs, never lose each other's change: a conditional change is exact, and
-   an unconditional one reads again and lands whole. What this does not yet
-   cover on the web: two instances that both STREAM to one key at once, a
-   buffered write over a backing with no chunk store, and a read that is
-   running while another instance overwrites the key; they come with random
-   generations and cross-instance locks. Inside one backend instance: each
+   an unconditional one reads again and lands whole. Over IndexedDB in a
+   secure context, every operation is atomic against every other window and
+   worker of the origin on the same store (**Two tabs on one store**): a read
+   finishes on the object it started on, or with `FileNotFoundError` when a
+   prefix delete removed it; a streamed write that a prefix delete crossed
+   fails with `WriteError`; the last commit wins whole; chunks kept for
+   another tab's reader are removed by the next commit or delete of the key,
+   or by the next sweep. A page with no Web Locks coordinates only inside
+   one instance, and says so once. Inside one backend instance: each
    mutation of a key lands
    whole, and the last one to commit wins, with its own bytes, content
    type and metadata together; a read that has started sees one object
@@ -243,7 +248,7 @@ Each names the test, or says that none exists.
    the instances of one machine, `test/platform/native/file_system_two_instances_test.dart`,
    `file_system_lock_test.dart` and `file_system_soak_test.dart`. The
    limits: a filesystem volume with no file locks (a network share), two
-   processes on one chunk-layer store, and two browser tabs on one store are
+   processes on one chunk-layer store, and a browser page with no Web Locks are
    not covered; `patchMetadata` on native is still a read followed by a write,
    so two patches of one key at once can lose one of them; and a stream
    that never ends keeps its temp or its chunks (and, through the encryption
@@ -822,13 +827,96 @@ key: median 0.6 and 0.4 ms before, 0.5 and 0.4 ms now; 95th percentile 1.3 and
 to 174 ms, wider than the difference). A write adds one `get` of the manifest
 record inside its step, which the numbers do not show above that noise.
 
-What the loop does not cover: what the layer keeps in memory (generations, the
-writers filling, the readers) knows nothing of another instance, so two
-instances that STREAM to one key at once, a buffered write over a backing with
-no chunk store (its chunks are put before the manifest, under generation
-numbers both instances can pick), and a read running while another instance
-overwrites the key are the next step's, with random generations and
-cross-instance locks.
+What the loop does not cover is what happens to the chunks around it: who is
+filling a generation, who is reading a key and when old chunks may go. That is
+the next section's.
+
+**Two tabs on one store.** What a tab keeps in its own memory knows nothing of
+another tab, so the layer asks a coordination (`ChunkCoordination`, under
+`lib/src/decorators/chunked/`, not exported) instead. Over IndexedDB it is Web
+Locks, shared by every window and worker of the origin, and its names come
+from one function (`readLockName`, `fillLockName`):
+
+- `cellar r <db> <key>`, the read lock. A reader holds it shared from before it
+  reads the manifest until it has finished. A commit that removes chunk records
+  asks for it exclusively with `ifAvailable`, and runs its read, decide, apply
+  round while it holds it: it gets the lock, and removes garbage, only when no
+  reader and no other commit has the key. A reader that arrives meanwhile
+  waits for the commit.
+- `cellar f <db> <key> <generation>`, the fill lock. A streamed write, a move
+  and a buffered write over a backing with no chunk store hold it exclusively
+  from before the first chunk until the commit or the discard has ended. A
+  buffered write over a backing with no chunk store has the shape of a streamed
+  write: its chunks are put once, under the fill lock and outside the hold of
+  the key, and only its commit rounds run on the key. A
+  commit asks (shared, `ifAvailable`) before it removes a generation's records:
+  a held lock means a writer is filling.
+
+The exclusive request is only ever tried, never queued. A waiting exclusive
+request would hold back every shared request made after it, so a reader that
+started after a blocked commit would wait behind a reader that never ends; with
+`ifAvailable` a commit that cannot get the key goes on without removing
+anything, notes the cleanup as owed, and the next commit, delete or sweep of
+the key removes the records. The same name from the same window conflicts as
+it does from another tab, so one tab's layers see each other the same way.
+Names encode `<db>` and `<key>` with `Uri.encodeComponent`, so the spaces split
+a name one way. A hold is the promise a lock request's callback returns, and
+only the release function settles it: the browser releases it by itself when
+the page unloads or the worker ends, and the layer releases it in a `finally`
+on every path.
+
+A move takes `alone` on its source, then its destination, nested, each
+without waiting, after it has let go of its own read of the source, so no
+refusal can leave a key held while the other is waited for: a key it did not
+get keeps its records and its cleanup is owed.
+
+**Generations are random**: `(a + 1) * 10^9 + b`, `a` from `Random.secure` below
+999,999 and `b` below 10^9, so at least 10^9 (never a generation a 1.0.0 store
+used) and below 10^15 (exact as a JavaScript number, and the most digits
+`chunk_records.dart` accepts). Two writers pick the same one with a chance of
+one in 10^15, and a writer that holds its generation as filling draws again
+when `holdFill` answers null (another writer holds that one), at most 8 times,
+then fails with `WriteError`.
+
+**`present`.** A prefix delete removes the chunks of a write that is filling,
+in any tab. The commit of a streamed write and of a move therefore names its
+own chunk records in `ChunkStoreBacking.applyAtomically(present:)`, which
+fails the step with `FileNotFoundError` for a record that is gone, with one
+`getAllKeys` over the range of the names in IndexedDB; the layer turns that
+into `WriteError` and removes the chunks that are left. Over a backing with no
+chunk store the layer lists its own chunk records just before the manifest
+write and fails the same way. A step cannot check what a lock says, so this is
+the store's own truth and holds without Web Locks too.
+
+**The sweep** (`ChunkedBackend.sweep()`) removes what no commit will: chunk
+records of a key that is never written again (a tab that died mid-stream).
+It walks every record key in pages of 500, yields between pages, and reads
+the manifests of a page's keys at most 32 at once, with no hold: a key whose
+chunk records on the page the manifest names all costs that one read. For a
+key with records the manifest does not name it asks for the key alone without
+waiting, asks which of those generations are being filled, reads the manifest
+again, and removes the records the manifest does not name and no writer fills,
+in one step held to the manifest. The writers are asked before the second read
+of the manifest, so a write that has released its generation has already
+committed it. `dispose` waits for
+the page in flight and the walk stops there. `initBackendForBucket` and
+`initDefaultBackend` start it without waiting, and ignore its failure, only
+when the coordination reaches every tab: a sweep that cannot see another
+tab's writers could remove what they are filling. A direct user of
+`IndexedDbBackend` calls it.
+
+**Without Web Locks** (a page that is not a secure context, or an old browser)
+`IndexedDbBackend` uses the in-memory coordination, which coordinates one
+instance and nothing else, and tells `onNotice` once that two tabs on that
+store are not coordinated. Every change is still held to the manifest it was
+decided from, and a streamed write that a prefix delete crossed still fails,
+but a commit in one tab can remove the chunks another tab is reading or
+filling.
+
+**The limit.** Old chunks kept for another tab's reader stay until the next
+commit or delete of the key or the next sweep, which can be a long time for a
+key nobody writes again. A tab that is discarded without unloading keeps its
+locks until the browser drops it.
 
 **A backend without conditions** (`capabilities.conditions` false: a backend of
 your own, the in-memory test backing built without them, and a chunk layer
@@ -1120,12 +1208,11 @@ browser may also evict an origin's data whatever the level.
 `ChunkedBackend` (`lib/src/decorators/chunked/`) stores an object under a key
 `K` as a manifest record `K__manifest` (an empty body; its metadata holds
 `generation`, `chunkCount` and `totalSize`, then the caller's keys) and chunk
-records `K__g<generation>__c<index>`. A write takes a generation no other
-write in the process holds (one more than the largest this process has seen
-for the key), puts its chunks, then the manifest naming it, then removes the
-records the manifest does not name. Only the commit is serialised, by a queue
-per key; a read of a key counts itself, and while one is running the removal
-is owed and the last reader runs it.
+records `K__g<generation>__c<index>`. A write takes a random generation (see
+**Two tabs on one store**), puts its chunks, then the manifest naming it, then
+removes the records the manifest does not name. Only the commit is serialised
+in one instance, by a queue per key, and the removal runs only when no reader
+of the key, in any tab, holds it.
 
 - **Exact keys, never a prefix.** The key grammar allows underscores, so the
   prefix `a__g` also begins the records of an object stored as `a__gallery`.
@@ -1152,16 +1239,17 @@ is owed and the last reader runs it.
 - **Garbage.** A chunk record of `K` is garbage when the manifest does not
   name it: another generation, an index at or past `chunkCount`, or any chunk
   when there is no manifest. Every commit, and a `delete`, removes the key's
-  garbage except the chunks of a generation another write in this process is
-  still filling, so a shorter rewrite keeps no tail. A write that fails
+  garbage except the chunks of a generation a writer, in this tab or another,
+  is still filling, so a shorter rewrite keeps no tail. A write that fails
   removes the chunks it put, best effort. Garbage that neither removed (a tab
   that died mid-stream, a failed removal) is removed by the next commit or
-  delete of that key. A `delete` removes the manifest and every such chunk
-  record of the key, whatever its generation, so a deleted key leaves nothing
-  behind. While a read of the key is running, the chunk records stay and the
-  last reader removes them. A `deletePrefix` cancels the writes that are
-  filling a key under the prefix: each removes what it put and fails with
-  `WriteError` at its commit.
+  delete of that key, or by the sweep. A `delete` removes the manifest and
+  every such chunk record of the key, whatever its generation, so a deleted
+  key leaves nothing behind. While a read of the key is running in any tab,
+  the chunk records stay and the next commit, delete or sweep removes them. A
+  `deletePrefix` removes the chunks of the writes that are filling a key under
+  the prefix: each fails with `WriteError` at its commit, which names its own
+  chunk records as present.
 - **The commit with the capability.** A backing may offer three steps beyond
   the contract (`ChunkStoreBacking`, offered as `capabilities.chunkStore`): key-only listing, a
   batch of puts and exact deletes applied all or nothing, and a metadata

@@ -40,8 +40,10 @@ import 'package:cellar/src/core/write_options.dart';
 /// Every backend cellar ships is safe for operations on one key at the same
 /// time inside one backend instance: each mutation lands whole and the last
 /// to commit wins, and a read that has started finishes on the object it
-/// started on, even when the key is overwritten or deleted meanwhile. Two
-/// processes, or two browser tabs, on one store are not covered. A backend
+/// started on, even when the key is overwritten or deleted meanwhile. Several
+/// instances on one store are covered where the backend says so: the
+/// filesystem backend across isolates and processes, and `IndexedDbBackend`
+/// across the tabs and workers of an origin in a secure context. A backend
 /// you write yourself promises what its own documentation says.
 ///
 /// ## Method surface (14 methods)

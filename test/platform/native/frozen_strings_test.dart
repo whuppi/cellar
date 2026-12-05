@@ -154,10 +154,11 @@ void main() {
       await chunked.write('doc', Uint8List.fromList(List.filled(10, 7)));
 
       final keys = (await backing.list('')).map((o) => o.key).toSet();
+      final generation = (await chunked.manifestFor('doc'))!.generation;
       expect(keys, {
-        'doc__g0__c0',
-        'doc__g0__c1',
-        'doc__g0__c2',
+        'doc__g${generation}__c0',
+        'doc__g${generation}__c1',
+        'doc__g${generation}__c2',
         'doc__manifest',
       });
     });
@@ -176,7 +177,11 @@ void main() {
         'chunkCount',
         'totalSize',
       });
-      expect(manifest.metadata['generation'], '0');
+      expect(
+        manifest.metadata['generation'],
+        matches(RegExp(r'^[1-9][0-9]{9,14}$')),
+        reason: 'a random generation: at least 10^9, at most 15 digits',
+      );
       expect(manifest.metadata['chunkCount'], '3');
       expect(manifest.metadata['totalSize'], '10');
     });

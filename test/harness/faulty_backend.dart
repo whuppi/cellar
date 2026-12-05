@@ -21,6 +21,9 @@ class FaultyBackend extends ForwardingBackend {
   bool _failUpdateMetadata = false;
   bool _failMaterialize = false;
 
+  /// The key of every [write] that reached this backend, in order.
+  final List<String> writtenKeys = [];
+
   /// Every prefix a [deletePrefix] call was made with.
   final List<String> deletedPrefixes = [];
 
@@ -38,6 +41,7 @@ class FaultyBackend extends ForwardingBackend {
   int failedConditionalWrites = 0;
 
   Hold? _deleteHold;
+  Hold? _writeHold;
   Hold? _readHold;
   Hold? _readRangeHold;
   Hold? _deletePrefixHold;
@@ -57,6 +61,11 @@ class FaultyBackend extends ForwardingBackend {
   Hold holdNextDelete(bool Function(String key) matches) =>
       _deleteHold = Hold(matches);
 
+  /// Holds the next [write] of a record whose key [matches] open, after its
+  /// failures are decided and before it changes anything.
+  Hold holdNextWrite(bool Function(String key) matches) =>
+      _writeHold = Hold(matches);
+
   /// Holds the next [deletePrefix] open before it removes anything.
   Hold holdNextDeletePrefix() => _deletePrefixHold = Hold();
 
@@ -70,6 +79,13 @@ class FaultyBackend extends ForwardingBackend {
     final base = _updateMetadataArrivals;
     return (hold: hold, arrivals: () => _updateMetadataArrivals - base);
   }
+
+  bool Function(String key)? _failWriteOf;
+
+  /// Fails the next [write] of a record whose key [matches] with a
+  /// [WriteError] that stores nothing.
+  void failNextWriteOf(bool Function(String key) matches) =>
+      _failWriteOf = matches;
 
   /// Fails the [n]th [write] or [writeStream] from now on (1 is the next
   /// one) with a [WriteError] that stores nothing.
@@ -185,7 +201,13 @@ class FaultyBackend extends ForwardingBackend {
     WriteOptions options = const WriteOptions(),
   ]) async {
     _writes++;
+    writtenKeys.add(key);
     if (_writes == _failWriteAt) throw WriteError(key, cause: 'injected');
+    final failing = _failWriteOf;
+    if (failing != null && failing(key)) {
+      _failWriteOf = null;
+      throw WriteError(key, cause: 'injected');
+    }
     if (failConditionalWrites &&
         (options.ifAbsent || options.ifMatch != null)) {
       failedConditionalWrites++;
@@ -194,6 +216,11 @@ class FaultyBackend extends ForwardingBackend {
         expected: options.ifMatch,
         actual: 'changed-by-another',
       );
+    }
+    final hold = _writeHold;
+    if (hold != null && hold.matches(key)) {
+      _writeHold = null;
+      await hold.arrive();
     }
     await inner.write(key, bytes, options);
   }

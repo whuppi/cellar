@@ -602,7 +602,9 @@ List<(String, StoredBytesStack Function())> pureStoredBytesBackends() {
         final faulty = FaultyBackend(InMemoryBackend());
         return plainStack(
           chunked(faulty),
-          failNextWrite: () => faulty.failWriteAt(1),
+          failNextWrite: () => faulty.failNextWriteOf(
+            (key) => key.endsWith(ChunkedBackend.manifestSuffix),
+          ),
         );
       },
     ),

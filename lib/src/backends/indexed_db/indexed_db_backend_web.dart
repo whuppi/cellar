@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
+import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
+import 'package:cellar/src/decorators/chunked/chunk_coordination.dart';
 import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
@@ -59,13 +62,46 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   /// [durability] is the durability hint every write transaction is opened
   /// with: `relaxed` lets the browser acknowledge a commit before it is on
   /// the disk, `strict` waits for the disk. See [Durability].
+  ///
+  /// Every window and worker of the origin that opens the same [dbName] is
+  /// coordinated through Web Locks, so two tabs on one store never remove
+  /// the chunks of a write that is filling or a read that is running. A page
+  /// that is not a secure context has no Web Locks: [onNotice] hears, once,
+  /// that two tabs on the store are not coordinated.
+  ///
+  /// Chunk records that a tab left when it died mid-write are removed by the
+  /// next commit or delete of their key, or by [sweep]. A `Cellar` starts a
+  /// [sweep] for each bucket it opens; a caller that uses this class directly
+  /// calls it itself.
   IndexedDbBackend({
     required String dbName,
     Durability durability = Durability.relaxed,
     super.chunkSize = ChunkedBackend.defaultChunkSize,
+    void Function(String message)? onNotice,
   }) : super(
          backing: _RawIndexedDbBackend(dbName: dbName, durability: durability),
+         coordination: _coordinationOf(dbName, onNotice),
        );
+
+  /// The coordination of the database [dbName]: Web Locks when the global
+  /// scope has them, else this instance alone, which [onNotice] is told.
+  static ChunkCoordination _coordinationOf(
+    String dbName,
+    void Function(String message)? onNotice,
+  ) {
+    final locks = globalLockManager();
+    if (locks != null) return WebLocksCoordination(dbName, locks);
+    try {
+      onNotice?.call(
+        'Web Locks are not available here (a page that is not a secure '
+        'context, or an old browser): other tabs and workers on the '
+        'database "$dbName" are not coordinated with this one.',
+      );
+    } catch (_) {
+      // A notice is told, never a reason to fail the constructor.
+    }
+    return MemoryChunkCoordination();
+  }
 
   @override
   String get disposeLabel => 'IndexedDbBackend';
@@ -502,7 +538,7 @@ class _RawIndexedDbBackend
     final completer = Completer<web.IDBDatabase>();
     final web.IDBOpenDBRequest request;
     try {
-      request = web.window.self.indexedDB.open(_dbName, _dbVersion);
+      request = _indexedDb.open(_dbName, _dbVersion);
     } catch (error) {
       throw failed(error);
     }
@@ -937,6 +973,7 @@ class _RawIndexedDbBackend
     String? unlessExists,
     Map<String, DateTime> writtenAt = const {},
     Map<String, String?> unchanged = const {},
+    List<String> present = const [],
   }) async {
     for (final key in writtenAt.keys) {
       if (!puts.containsKey(key)) {
@@ -982,15 +1019,43 @@ class _RawIndexedDbBackend
         }
       }
 
+      final files = tx.store(_storeName);
+
+      // One request for every name: the keys from the smallest to the largest
+      // name, in the store's own order, and each name must be among them.
+      void checkPresent() {
+        if (present.isEmpty) {
+          checkKeyRule();
+          return;
+        }
+        final sorted = [...present]..sort();
+        final range = web.IDBKeyRange.bound(
+          sorted.first.toJS,
+          sorted.last.toJS,
+        );
+        tx.read(files.getAllKeys(range), (keys) {
+          final have = {
+            for (final recordKey in (keys! as JSArray<JSAny?>).toDart)
+              (recordKey! as JSString).toDart,
+          };
+          for (final name in sorted) {
+            if (!have.contains(name)) {
+              tx.fail(FileNotFoundError(name));
+              return;
+            }
+          }
+          checkKeyRule();
+        });
+      }
+
       if (unchanged.isEmpty) {
-        checkKeyRule();
+        checkPresent();
         return;
       }
       // The versions come first: a step that lost a race reports that, and
       // never a conflict decided from a view that is stale. The answers come
       // in the order the requests were placed, so the first record named
       // that differs is the one reported.
-      final files = tx.store(_storeName);
       var pending = unchanged.length;
       for (final MapEntry(:key, value: expected) in unchanged.entries) {
         tx.read(files.get(key.toJS), (current) {
@@ -1002,7 +1067,7 @@ class _RawIndexedDbBackend
             return;
           }
           pending--;
-          if (pending == 0 && !tx.failed) checkKeyRule();
+          if (pending == 0 && !tx.failed) checkPresent();
         });
       }
     });
@@ -1771,6 +1836,11 @@ class _StoredRecord {
   final JSAny? value;
 }
 
+/// The IndexedDB factory of the global scope, a window's or a worker's: no
+/// `window` is named, so the backend loads in a worker.
+web.IDBFactory get _indexedDb =>
+    globalContext.getProperty<web.IDBFactory>('indexedDB'.toJS);
+
 /// Every IndexedDB database of this origin. Cellar reads it to answer
 /// "does this database file exist yet" WITHOUT opening it, since
 /// opening a name that does not exist creates it.
@@ -1778,7 +1848,7 @@ class _StoredRecord {
 /// [key] is the object the question is for, named in the [ReadError] of a
 /// failure ('' when no key is).
 Future<List<String>> _databaseNames(String key) => _reading(key, () async {
-  final infos = await web.window.self.indexedDB.databases().toDart;
+  final infos = await _indexedDb.databases().toDart;
   return [for (final info in infos.toDart) info.name];
 });
 
@@ -1801,7 +1871,7 @@ Future<void> _deleteDatabase(String name, String key) {
   final completer = Completer<void>();
   final web.IDBOpenDBRequest request;
   try {
-    request = web.window.self.indexedDB.deleteDatabase(name);
+    request = _indexedDb.deleteDatabase(name);
   } catch (error) {
     return Future<void>.error(mapWriteFailure(key, error));
   }
@@ -1827,7 +1897,7 @@ Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name, String key) {
   final completer = Completer<web.IDBDatabase>();
   final web.IDBOpenDBRequest request;
   try {
-    request = web.window.self.indexedDB.open(name);
+    request = _indexedDb.open(name);
   } catch (error) {
     return Future<web.IDBDatabase>.error(mapReadFailure(key, error));
   }
@@ -1983,7 +2053,7 @@ Future<web.IDBDatabase> _createDatabase(
   StorageError failed(Object? failure) => mapWriteFailure(key, failure);
   final web.IDBOpenDBRequest request;
   try {
-    request = web.window.self.indexedDB.open(name, schema.version);
+    request = _indexedDb.open(name, schema.version);
   } catch (error) {
     return Future<web.IDBDatabase>.error(failed(error));
   }
