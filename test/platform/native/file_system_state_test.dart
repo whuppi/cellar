@@ -39,6 +39,39 @@ void main() {
     return () => FileSystemBackend(path);
   });
 
+  test('an object that was only materialized is kept by the next pass that '
+      'evicts its unread neighbours', () async {
+    final cellar = Cellar.atPath(
+      folder(),
+      name: 'state',
+      buckets: {
+        'cache': const BucketConfig(
+          lifecycle: Lifecycle(
+            maxBytes: 100,
+            order: EvictionOrder.unreadFirst,
+            runInterval: Duration(days: 30),
+          ),
+        ),
+      },
+      defaultBucket: 'cache',
+    );
+    await cellar.open();
+    addTearDown(cellar.close);
+    for (var i = 0; i < 20; i++) {
+      await cellar.write(_key(i), Uint8List(10));
+    }
+    final handle = await cellar.materialize(_key(0));
+    expect(File(handle.localPath).existsSync(), isTrue);
+    await handle.release();
+
+    await cellar.runLifecycle(bucket: 'cache');
+
+    expect((await cellar.listKeys('')).toList()..sort(), [
+      _key(0),
+      for (var i = 11; i < 20; i++) _key(i),
+    ]);
+  });
+
   test('through Cellar.atPath: an object read before a restart is kept, and '
       'the record is no object', () async {
     Cellar open(Lifecycle lifecycle, String path) => Cellar.atPath(

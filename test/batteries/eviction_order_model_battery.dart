@@ -21,6 +21,9 @@ const _bound = Duration(seconds: 10);
 /// The limit of the bucket in the traces.
 const _limit = 200;
 
+/// The `evictTo` of the traces that have one.
+const _evictTo = 150;
+
 /// A bucket's stack, and the way to give the object at a key a write time.
 typedef _Stack = ({
   StorageBackend backend,
@@ -134,6 +137,10 @@ void runEvictionOrderModelBattery({required int seeds, int steps = 150}) {
 Future<int> _run(_Stack stack, int seed, int steps) async {
   final random = Random(seed);
   final scope = StorageScope(stack.backend);
+  // An even seed evicts down to a target under the limit, and the bucket's
+  // turnover is that target for every pass, a shrink included.
+  final evictTo = seed.isEven ? _evictTo : null;
+  final turnover = evictTo ?? _limit;
   final evicted = <String>[];
   final runner = LifecycleRunner(
     pageSize: 5,
@@ -142,10 +149,11 @@ Future<int> _run(_Stack stack, int seed, int steps) async {
   runner.register(
     'm',
     scope,
-    const Lifecycle(
+    Lifecycle(
       maxBytes: _limit,
+      evictTo: evictTo,
       order: EvictionOrder.unreadFirst,
-      runInterval: Duration(days: 30),
+      runInterval: const Duration(days: 30),
     ),
   );
   final model = _Model();
@@ -197,7 +205,7 @@ Future<int> _run(_Stack stack, int seed, int steps) async {
       } else if (pick < 92) {
         evicted.clear();
         await runner.evaluate('m').timeout(_bound);
-        final expected = model.pass(_limit, _limit, _limit);
+        final expected = model.pass(_limit, turnover, turnover);
         evictions += evicted.length;
         log.add('pass => ${evicted.join(' ')}');
         await check('a pass', expected);
@@ -205,7 +213,7 @@ Future<int> _run(_Stack stack, int seed, int steps) async {
         final bytes = random.nextInt(_limit + 1);
         evicted.clear();
         await runner.shrinkTo('m', bytes).timeout(_bound);
-        final expected = model.pass(bytes, bytes, max(1, bytes));
+        final expected = model.pass(bytes, bytes, turnover);
         evictions += evicted.length;
         log.add('shrinkTo $bytes => ${evicted.join(' ')}');
         await check('shrinkTo $bytes', expected);

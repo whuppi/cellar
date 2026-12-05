@@ -29,9 +29,12 @@ enum EvictionOrder {
   /// A read of an object (`Cellar.read`, `readStream`, `readRange` and
   /// `materialize`) marks its key, and a marked object is not evicted for size
   /// while the mark lasts. A mark lasts two turnovers of the bucket: the
-  /// bucket turns over each time it has evicted for size as many bytes as
-  /// [Lifecycle.evictTo], or [Lifecycle.maxBytes] when that is null, and a
-  /// mark made before the turnover before last is gone. An object read at
+  /// bucket turns over each time it has evicted for size, in any pass
+  /// (`Cellar.shrinkTo` included), as many bytes as its own target:
+  /// [Lifecycle.evictTo], else nine tenths of [Lifecycle.maxBytes] with
+  /// [Lifecycle.enforceOnWrite], else [Lifecycle.maxBytes]; a bucket with no
+  /// `maxBytes` turns over at the stored bytes it held when the pass began.
+  /// A mark made before the turnover before last is gone. An object read at
   /// least once in two turnovers stays. When every object left is marked and
   /// the bucket is still over its target, the pass turns the marks over at
   /// once, twice at most, and then evicts the oldest written, so a mark never

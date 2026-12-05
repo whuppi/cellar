@@ -1497,9 +1497,14 @@ bounded by need. `maxAge` ignores marks, and `shrinkTo` follows them.
 
 *Turns.* The marks age in turns: `previous` is dropped, `current` becomes
 `previous`, and a new empty `current` starts. A turn happens when the stored
-bytes the bucket has evicted for size since the last turn reach `evictTo`, or
-`maxBytes` when that is null (the bytes asked for, for a `shrinkTo`; never less
-than one): one turnover of the bucket. An object read at least once in two
+bytes the bucket has evicted for size since the last turn, in any pass
+(`shrinkTo` included), reach the bucket's own target, the one `_rulesOf`
+computes: `evictTo`, else nine tenths of `maxBytes` with `enforceOnWrite`,
+else `maxBytes`. That is one turnover of the bucket, so a `shrinkTo` to a small
+size does not wipe the recency. A bucket with no `maxBytes` (only `shrinkTo`
+ever evicts for size there) turns over at the stored bytes it held when the
+pass began: the estimate before the walk, else that walk's total, never under
+one. An object read at least once in two
 turnovers stays. A turn also happens inside a pass, when its walk skipped a
 marked object, evicted every candidate, and the bucket is still above the
 target: the pass turns the marks and walks again. A pass makes at most two such

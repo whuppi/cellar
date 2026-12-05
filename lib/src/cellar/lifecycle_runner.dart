@@ -395,10 +395,7 @@ class LifecycleRunner {
     if (bucket == null || _closing) return 0;
     return _exclusive(
       bucket,
-      () => _pass(
-        bucket,
-        _Rules(bytes, null, EvictionReason.shrinkTo, turnAt: max(1, bytes)),
-      ),
+      () => _pass(bucket, _Rules(bytes, null, EvictionReason.shrinkTo)),
     );
   }
 
@@ -490,7 +487,6 @@ class LifecycleRunner {
       lifecycle?.maxAge,
       EvictionReason.maxBytes,
       target: target,
-      turnAt: max(1, lifecycle?.evictTo ?? maxBytes ?? 1),
     );
   }
 
@@ -572,6 +568,14 @@ class LifecycleRunner {
     var evicting = false;
     var turns = 0;
     var ignoreMarks = false;
+    // The turnover of the bucket's marks, whatever pass evicts the bytes: its
+    // own target (`Lifecycle.evictTo`, else `maxBytes` less the gap of
+    // `enforceOnWrite`), or, with no `maxBytes`, the stored bytes it held when
+    // this pass began: the estimate before the walk, else the walk's total.
+    final bucketTarget = bucket.lifecycle?.maxBytes == null
+        ? null
+        : _rulesOf(bucket).target;
+    int? began = bucket.estimate;
 
     // The reports keep the bucket's own numbers current beside the pass; the
     // local count follows only what this pass removes.
@@ -642,6 +646,7 @@ class LifecycleRunner {
         // No await from the last page to here: no report can arrive between.
         estimate = walk.total;
         walked = true;
+        began ??= estimate;
         if (reports) {
           if (walk.isExact) bucket.known = estimate;
           // A walk that saw a report without an amount may have counted what
@@ -670,7 +675,11 @@ class LifecycleRunner {
         if (await _evict(bucket, victim, rules.byteReason, failed)) {
           estimate -= victim.storedBytes;
           removed = true;
-          _evictedForSize(bucket, victim.storedBytes, rules.turnAt);
+          _evictedForSize(
+            bucket,
+            victim.storedBytes,
+            max(1, bucketTarget ?? began),
+          );
         }
       }
       if (current() <= target) return current();
@@ -777,23 +786,13 @@ class LifecycleRunner {
 /// What one pass enforces: a stored-bytes limit with the reason its victims
 /// carry, the size a pass that finds the bucket over the limit evicts down to
 /// (the limit when [target] is null), and an age limit.
-///
-/// [turnAt] is the stored bytes evicted for size that make the marks of a
-/// bucket with `EvictionOrder.unreadFirst` turn once: `Lifecycle.evictTo`, or
-/// `Lifecycle.maxBytes` without it, and the size a shrink asks for.
 class _Rules {
-  _Rules(
-    this.byteLimit,
-    this.maxAge,
-    this.byteReason, {
-    int? target,
-    this.turnAt = 1,
-  }) : target = target ?? byteLimit;
+  _Rules(this.byteLimit, this.maxAge, this.byteReason, {int? target})
+    : target = target ?? byteLimit;
   final int? byteLimit;
   final int? target;
   final Duration? maxAge;
   final EvictionReason byteReason;
-  final int turnAt;
 }
 
 /// The oldest objects a walk has seen that may be evicted, ordered by

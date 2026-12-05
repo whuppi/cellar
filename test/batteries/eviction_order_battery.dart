@@ -12,6 +12,7 @@ import 'package:cellar/src/cellar/lifecycle_runner.dart';
 import 'package:cellar/src/core/key_hash.dart';
 import 'package:test/test.dart';
 
+import '../harness/capability_wrapper.dart';
 import '../harness/in_memory_backend.dart';
 
 const _bound = Duration(seconds: 10);
@@ -19,8 +20,9 @@ const _bound = Duration(seconds: 10);
 String _key(int i) => 'k${i.toString().padLeft(3, '0')}';
 
 /// A store that counts the walks started on it.
-final class _Counting extends ForwardingBackend {
-  _Counting() : super(InMemoryBackend());
+final class _Counting extends CapabilityWrapper {
+  _Counting({bool reports = true})
+    : super(InMemoryBackend(), passesOn: reports);
 
   InMemoryBackend get memory => inner as InMemoryBackend;
 
@@ -39,7 +41,14 @@ final class _Counting extends ForwardingBackend {
 
 /// A runner built directly over one bucket `b`, closed after the test.
 final class _Rig {
-  _Rig(Lifecycle lifecycle, {DateTime Function()? now, int pageSize = 4}) {
+  /// With [reports] false the store reports no stored bytes, so a bucket with
+  /// `enforceOnWrite` starts no pass of its own.
+  _Rig(
+    Lifecycle lifecycle, {
+    DateTime Function()? now,
+    int pageSize = 4,
+    bool reports = true,
+  }) : store = _Counting(reports: reports) {
     scope = StorageScope(store);
     runner = LifecycleRunner(
       pageSize: pageSize,
@@ -50,7 +59,7 @@ final class _Rig {
     addTearDown(runner.close);
   }
 
-  final _Counting store = _Counting();
+  final _Counting store;
   late final StorageScope scope;
   late final LifecycleRunner runner;
 
@@ -222,6 +231,109 @@ void _turns() {
       await rig.pass();
 
       expect(await rig.scope.exists(_key(0)), isTrue);
+    });
+
+    test('a shrinkTo that evicts less than a turnover of the bucket leaves '
+        'the marks as they are', () async {
+      final rig = _Rig(
+        const Lifecycle(
+          maxBytes: 100,
+          order: EvictionOrder.unreadFirst,
+          runInterval: Duration(days: 30),
+        ),
+      );
+      await rig.fill(10);
+      rig.read(0);
+
+      // 90 bytes evicted, against a turnover of 100: no turn, however small
+      // the size asked for.
+      expect(await rig.runner.shrinkTo('b', 10).timeout(_bound), 10);
+      expect(rig.evicted, [for (var i = 1; i < 10; i++) _key(i)]);
+
+      for (var i = 10; i < 20; i++) {
+        await rig.put(i);
+      }
+      rig.evicted.clear();
+      await rig.pass();
+      expect(rig.evicted, [_key(10)], reason: 'k000 is still marked');
+      expect(await rig.scope.exists(_key(0)), isTrue);
+    });
+
+    test('with enforceOnWrite the marks turn at nine tenths of maxBytes, '
+        'the default target', () async {
+      final rig = _Rig(
+        const Lifecycle(
+          maxBytes: 100,
+          enforceOnWrite: true,
+          order: EvictionOrder.unreadFirst,
+          runInterval: Duration(days: 30),
+        ),
+        reports: false,
+      );
+      await rig.fill(19);
+      rig.read(0);
+
+      // 100 bytes evicted down to the target of 90: one turn, at 90 of them.
+      await rig.pass();
+      expect(rig.evicted, [for (var i = 1; i <= 10; i++) _key(i)]);
+
+      // 90 more bytes (k011 to k019): 10 left from the last turn, so the
+      // second turn comes at the eighth, and k000 loses its mark.
+      for (var i = 19; i < 27; i++) {
+        await rig.put(i);
+      }
+      await rig.put(27, size: 5);
+      rig.evicted.clear();
+      await rig.pass();
+      expect(rig.evicted, [for (var i = 11; i <= 19; i++) _key(i)]);
+      expect(await rig.scope.exists(_key(0)), isTrue);
+
+      for (var i = 28; i < 30; i++) {
+        await rig.put(i);
+      }
+      rig.evicted.clear();
+      await rig.pass();
+      expect(rig.evicted, [_key(0), _key(20)], reason: 'k000 is unmarked');
+    });
+
+    test('a bucket without maxBytes turns its marks when a shrinkTo has '
+        'evicted what the bucket held when the pass began', () async {
+      final rig = _Rig(
+        const Lifecycle(
+          order: EvictionOrder.unreadFirst,
+          runInterval: Duration(days: 30),
+        ),
+      );
+      await rig.fill(10);
+      rig.read(0);
+
+      // 90 of the 100 bytes the pass began with: no turn.
+      expect(await rig.runner.shrinkTo('b', 10).timeout(_bound), 10);
+      expect(rig.evicted, [for (var i = 1; i < 10; i++) _key(i)]);
+
+      for (var i = 10; i < 19; i++) {
+        await rig.put(i);
+      }
+      rig.evicted.clear();
+      // The pass began with 100 bytes again, and has 90 evicted before it:
+      // the turn comes at the first eviction, and k000 only moves to
+      // `previous`.
+      expect(await rig.runner.shrinkTo('b', 10).timeout(_bound), 10);
+      expect(rig.evicted, [for (var i = 10; i < 19; i++) _key(i)]);
+      expect(await rig.scope.exists(_key(0)), isTrue);
+
+      // Another full turnover drops it.
+      for (var i = 19; i < 28; i++) {
+        await rig.put(i);
+      }
+      rig.evicted.clear();
+      await rig.runner.shrinkTo('b', 10).timeout(_bound);
+      for (var i = 28; i < 37; i++) {
+        await rig.put(i);
+      }
+      rig.evicted.clear();
+      await rig.runner.shrinkTo('b', 10).timeout(_bound);
+      expect(rig.evicted.first, _key(0));
     });
 
     test('a bucket where everything is marked ends within three walks, '
