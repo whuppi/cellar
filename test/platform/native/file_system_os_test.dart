@@ -48,6 +48,27 @@ void main() {
     });
 
     test(
+      'Windows renameOver onto an existing file that no handle holds '
+      'leaves the new bytes under the name',
+      () async {
+        final dir = await makeTempDir('os_seam_win_');
+        addTearDown(() => dir.delete(recursive: true));
+        final from = File('${dir.path}/from');
+        final to = File('${dir.path}/to');
+        await from.writeAsBytes([9, 9]);
+        await to.writeAsBytes([1]);
+
+        await WindowsFileSystemOs().renameOver(from.path, to.path);
+
+        expect(await to.readAsBytes(), Uint8List.fromList([9, 9]));
+        expect(await from.exists(), isFalse);
+      },
+      skip: !Platform.isWindows
+          ? 'the single-step replace is a Windows call'
+          : false,
+    );
+
+    test(
       'iOS exclusion round-trips through the CFURL resource layer',
       () async {
         final dir = await makeTempDir('os_seam_ios_');

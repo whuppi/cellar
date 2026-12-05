@@ -1,4 +1,5 @@
 import 'package:cellar/src/cellar/storage_roots.dart';
+import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 
 /// Stub — should never be reached. Conditional imports resolve to
@@ -8,6 +9,7 @@ Future<StorageBackend> initBackendForBucket({
   required String bucket,
   required bool osManaged,
   bool osBackup = true,
+  Durability durability = Durability.relaxed,
   StorageRoots? roots,
 }) {
   throw UnsupportedError('Platform not supported');

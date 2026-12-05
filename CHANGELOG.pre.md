@@ -107,6 +107,38 @@ CONTENT RULES (never change)
 
 <!-- Add new versions below, newest first. -->
 
+## 2.0.0-dev.1
+
+A filesystem or web write now lands whole or not at all, and storage failures are typed errors that are the same on every platform. Migrating from 1.0.0: the [migration guide](https://github.com/whuppi/cellar/blob/dev/docs/MIGRATION.md#from-100-to-200) has the before and after code for each breaking change.
+
+- **Breaking:** `updateMetadata` on a filesystem key that holds no object now throws `FileNotFoundError`, as it already did on web, and no longer writes metadata for nothing → write the object first, or catch `FileNotFoundError`
+- **Breaking:** a failed web write throws a `WriteError`, and a `StorageFullError` when the origin's storage is full, instead of a `StateError` → catch `WriteError` (or `StorageError`) where you caught `StateError` around a web write
+- **Breaking:** a failed filesystem operation throws a `WriteError` (a `StorageFullError` when the volume is full or over quota) or a `ReadError` instead of a `FileSystemException`, and a failed web read throws a `ReadError` instead of a `StateError` → catch `StorageError` where you caught either, and add a `ReadError` case to any exhaustive `switch` over `StorageError`, which no longer compiles without one
+- Added `StorageFullError`, a `WriteError` thrown when a write is refused because the store is full — free space or tell the user, the write did not happen
+- Added `ReadError`, a `StorageError` thrown when the store cannot be read (permission denied, a device error, a closed browser connection) — a missing key is still `FileNotFoundError`
+- Added `Durability` and `BucketConfig.durability` — `relaxed` (the default) keeps every object whole through a power cut but may lose the last writes, `strict` also keeps every write that has returned; on web it is the `durability` option of every write transaction, which the browser may treat as a hint
+- Changed `head` and `list` to leave an unreadable `.meta.json` file where it is instead of deleting it on read — the object reads as having no metadata until its next write replaces the file
+- Fixed a filesystem `write`, `copy` or `copyDatabaseFile` interrupted by a crash leaving a short or empty object that read as complete — each now fills a temp file and renames it over the key, so the old or the new object is always whole
+- Fixed a replaced object being briefly absent on Windows — the rename now replaces the file in one step
+- Fixed write temps left by a crash being kept forever — they are now removed at open once a day old
+- Fixed a filesystem write that had returned being lost, or left empty, by a power cut — the data is now flushed before the rename and the folder after it
+- Fixed a deleted object coming back after a power cut — a delete now flushes its folder before it returns
+- Fixed a web write, delete or metadata change being reported done before the browser had stored it — each now returns when its transaction has completed, and fails if the transaction aborts
+- Fixed a crash during a filesystem `write`, `writeStream`, `copy` or `updateMetadata` leaving new bytes under the old content type and metadata, or losing the metadata — the sidecar now names the bytes it describes and keeps the previous object's, so `head` and `list` return the old pair or the new pair, never a mix
+- Fixed copying a missing key on the filesystem throwing a `FileSystemException` — it now throws `FileNotFoundError` naming the source, as every other backend does, and writes nothing
+- Fixed a web call waiting for ever when a stored record was damaged (`list` over a bucket holding a record whose body was not bytes never returned) — it now throws `CorruptedFileError`, and any error thrown while the browser answers a request fails the call it belongs to
+- Fixed an error from a chunked object, on web and over any other backing, naming an internal record (`k__manifest`, `k__g3__c7`) — every `StorageError` now carries the key you used, and the underlying failure stays in `cause`
+- Fixed a filesystem `copy` from an object with no metadata, and a `copyDatabaseFile`, keeping the destination's old content type and metadata — the destination now has the source's, or none
+- Fixed a power cut during a filesystem `delete` or `deletePrefix` leaving an object whose metadata was already gone — bodies are now deleted and flushed before their sidecars
+- Fixed deleting or writing a key on web destroying another object whose key began with that key followed by `__g` (`a__gallery` after `delete('a')`) — the chunk layer now deletes only records that are exactly the key's own, never by prefix
+- Fixed a failed overwrite on web leaving data that was never reclaimed — a failed write now removes what it put, a write replaces an object in one transaction, and the next write of a key removes what a dead tab left
+- Fixed a failed delete on web leaving a key that listed but could not be read — a delete is now one transaction
+- Fixed changing metadata on web moving the object's last-modified time and restarting its age — the time now stays, as on the filesystem
+- Fixed listing a bucket on web reading every stored byte — a listing now reads keys and each object's manifest once
+- Fixed a listing with a prefix that ended inside cellar's own record suffix (`a__man`) returning an object whose key did not begin with that prefix — it now returns only objects whose key does
+- Fixed deleting by a prefix on web damaging an object whose key was a shorter form of that prefix (`deletePrefix('a__g')` left `a` listed but unreadable, `deletePrefix('a__man')` removed it) — only objects whose key begins with the prefix are removed, whole
+- Fixed a large buffered write on web storing the whole object once per chunk — each record now holds only its own bytes
+
 ## 2.0.0-dev.0
 
 Every directory name, IndexedDB database and store name, metadata key and sidecar filename keeps its 1.0.0 spelling, and no data migration runs. On web, the first open upgrades each IndexedDB database in place, and a 1.0.0 build cannot open it afterwards. Migrating from 1.0.0: the [migration guide](https://github.com/whuppi/cellar/blob/dev/docs/MIGRATION.md#from-100-to-200) has the before and after code for every breaking change below.

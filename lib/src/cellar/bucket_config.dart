@@ -1,20 +1,28 @@
 import 'package:cellar/src/cellar/lifecycle.dart';
+import 'package:cellar/src/core/durability.dart';
 
 /// Configuration for a bucket in `Cellar`.
 ///
 /// A bucket is a named, logically-separated section of storage. Each
-/// bucket may have an optional [Lifecycle] policy controlling eviction
-/// and an `osBackup` flag controlling whether the OS backs it up.
+/// bucket may have an optional [Lifecycle] policy controlling eviction,
+/// an `osBackup` flag controlling whether the OS backs it up, and a
+/// [Durability] level controlling what a power cut may take back.
 ///
 /// ```dart
 /// BucketConfig()                                              // permanent, backed up
 /// BucketConfig(lifecycle: Lifecycle.cache(maxBytes: 100<<20)) // 100MB cache
 /// BucketConfig(lifecycle: Lifecycle.scratch())                // wipe on open
 /// BucketConfig(osBackup: false)                               // skip iCloud
+/// BucketConfig(durability: Durability.strict)                 // survive power cuts
 /// ```
 class BucketConfig {
-  /// Defaults: no lifecycle rules, participates in OS backup.
-  const BucketConfig({this.lifecycle, this.osBackup = true});
+  /// Defaults: no lifecycle rules, participates in OS backup, relaxed
+  /// durability.
+  const BucketConfig({
+    this.lifecycle,
+    this.osBackup = true,
+    this.durability = Durability.relaxed,
+  });
 
   /// Eviction rules. Null means the bucket is permanent (no eviction).
   final Lifecycle? lifecycle;
@@ -44,6 +52,19 @@ class BucketConfig {
   /// bucket (no lifecycle) that's backup-excluded, or a cache
   /// bucket that IS backed up. Different axes.
   final bool osBackup;
+
+  /// What a power cut may take back from this bucket's writes.
+  ///
+  /// [Durability.relaxed] (the default) never leaves a corrupt object but
+  /// may lose the last writes before a cut. [Durability.strict] also keeps
+  /// every write that has returned, at a higher cost per write on Apple
+  /// platforms.
+  ///
+  /// On web the level is the `durability` option of every write
+  /// transaction: `strict` asks the browser to wait for the disk before it
+  /// reports the commit, `relaxed` lets it answer sooner. A browser may
+  /// still evict an origin's data whatever the level.
+  final Durability durability;
 }
 
 /// Default bucket name used when `Cellar` is constructed without a

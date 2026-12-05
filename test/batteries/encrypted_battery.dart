@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 
+import '../harness/faulty_backend.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 
@@ -20,6 +21,45 @@ void runEncryptedBattery() {
         keyResolver: const FixedKeyResolver('test-key'),
         encryptByDefault: true,
       );
+    });
+
+    group('an error names the key the caller used', () {
+      late FaultyBackend faulty;
+      late EncryptedBackend over;
+
+      setUp(() {
+        faulty = FaultyBackend(InMemoryBackend());
+        over = EncryptedBackend(
+          inner: faulty,
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('test-key'),
+          encryptByDefault: true,
+        );
+      });
+
+      test('a failed write and a failed read', () async {
+        faulty.failWriteAt(1);
+        await expectLater(
+          over.write('dir/a', Uint8List.fromList([1, 2, 3])),
+          throwsA(isA<WriteError>().having((e) => e.key, 'key', 'dir/a')),
+        );
+        faulty.heal();
+        await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
+        faulty.failReadAt(1);
+        await expectLater(
+          over.read('dir/a'),
+          throwsA(isA<ReadError>().having((e) => e.key, 'key', 'dir/a')),
+        );
+      });
+
+      test('a failed plaintext copy of materialize', () async {
+        await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
+        faulty.failWriteAt(1);
+        await expectLater(
+          over.materialize('dir/a'),
+          throwsA(isA<WriteError>().having((e) => e.key, 'key', 'dir/a')),
+        );
+      });
     });
 
     group('round-trip', () {
