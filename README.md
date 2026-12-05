@@ -321,7 +321,7 @@ while (true) {
 
 `ifAbsent: true` writes only to a key that holds no object, which makes a write "create once". `delete` and `updateMetadata` take `ifMatch` too, and `patchMetadata` retries by itself, so two patches of one object at once both land. A condition that does not hold throws `PreconditionFailedError` with the `expected` and `actual` versions and changes nothing.
 
-The check is part of the commit, so it is exact against every isolate and process that uses the folder. It is there on the native filesystem and on an encryption layer over it. Elsewhere (IndexedDB, the chunk layer, a backend of your own that offers none) `version` is null and a conditional call throws `ConditionsUnsupportedError` before it changes anything; read `backend.capabilities.conditions` to know.
+The check is part of the commit, so it is exact against every isolate and process that uses the folder, and against every tab of the browser that uses the database. It is there on the native filesystem, on IndexedDB, on the chunk layer over a backend that has it, and on an encryption layer over any of them. On a backend of your own that offers none, `version` is null and a conditional call throws `ConditionsUnsupportedError` before it changes anything; read `backend.capabilities.conditions` to know.
 
 **Changing several objects as one step.** Write the new objects under new keys, then switch one small object that names them, with an `ifMatch` write. Readers read the small object first and follow it, so they see the old set or the new one, never a mix:
 

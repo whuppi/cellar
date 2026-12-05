@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
@@ -88,8 +89,9 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
       super.capabilities.storedBytes!,
       _databaseFileReports,
     ]),
-    // The versions of this store come with its commit step.
-    conditions: false,
+    // The chunk layer's: the version of an object is the version of its
+    // manifest record, and a database file has none.
+    conditions: super.capabilities.conditions,
   );
 
   final StoredBytesReports _databaseFileReports = StoredBytesReports();
@@ -474,7 +476,9 @@ class _RawIndexedDbBackend
     // IndexedDB has no rename.
     move: null,
     storedBytes: null,
-    conditions: false,
+    // Every record has a version, and a condition is checked inside the
+    // transaction of the change.
+    conditions: true,
   );
 
   @override
@@ -667,10 +671,32 @@ class _RawIndexedDbBackend
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
   ]) async {
-    refuseWriteConditions(key, options);
+    checkConditionsExclusive(options);
     await _write([_storeName], key, (tx) {
-      final record = _buildRecord(bytes, options.contentType, options.metadata);
-      tx.store(_storeName).put(record, key.toJS);
+      final store = tx.store(_storeName);
+      void put() {
+        final record = _buildRecord(
+          bytes,
+          options.contentType,
+          options.metadata,
+        );
+        store.put(record, key.toJS);
+      }
+
+      // An unconditional write is one put and reads nothing.
+      if (!options.ifAbsent && options.ifMatch == null) {
+        put();
+        return;
+      }
+      tx.read(store.get(key.toJS), (current) {
+        _checkCondition(
+          key,
+          current,
+          ifAbsent: options.ifAbsent,
+          ifMatch: options.ifMatch,
+        );
+        put();
+      });
     });
   }
 
@@ -680,7 +706,7 @@ class _RawIndexedDbBackend
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
   ]) async {
-    refuseWriteConditions(key, options);
+    checkConditionsExclusive(options);
     // Single-record backend — collect then write. The chunking layer
     // above breaks large inputs into many small records BEFORE they
     // reach this method, so the buffered size here is bounded by the
@@ -740,9 +766,16 @@ class _RawIndexedDbBackend
 
   @override
   Future<void> delete(String key, {String? ifMatch}) async {
-    refuseMatchCondition(key, ifMatch);
     await _write([_storeName], key, (tx) {
-      tx.store(_storeName).delete(key.toJS);
+      final store = tx.store(_storeName);
+      if (ifMatch == null) {
+        store.delete(key.toJS);
+        return;
+      }
+      tx.read(store.get(key.toJS), (current) {
+        _checkCondition(key, current, ifAbsent: false, ifMatch: ifMatch);
+        store.delete(key.toJS);
+      });
     });
   }
 
@@ -800,7 +833,17 @@ class _RawIndexedDbBackend
             tx.fail(FileNotFoundError(sourceKey));
             return;
           }
-          store.put(source, destKey.toJS);
+          // A new record: it gets a version of its own.
+          final info = _parseObjectInfo(sourceKey, source);
+          store.put(
+            _buildRecord(
+              _extractBody(sourceKey, source),
+              info.contentType,
+              info.metadata,
+              writtenAt: info.lastModified,
+            ),
+            destKey.toJS,
+          );
         });
       });
 
@@ -813,10 +856,10 @@ class _RawIndexedDbBackend
     Map<String, String> metadata = const {},
     String? ifMatch,
   }) async {
-    refuseMatchCondition(key, ifMatch);
     await changeMetadata(
       key,
       (_, _) => (contentType: contentType, metadata: metadata),
+      ifMatch: ifMatch,
     );
   }
 
@@ -893,6 +936,7 @@ class _RawIndexedDbBackend
     String? noManifestUnder,
     String? unlessExists,
     Map<String, DateTime> writtenAt = const {},
+    Map<String, String?> unchanged = const {},
   }) async {
     for (final key in writtenAt.keys) {
       if (!puts.containsKey(key)) {
@@ -922,18 +966,44 @@ class _RawIndexedDbBackend
         }
       }
 
-      if (checked) {
-        _requireFreeKey(
-          tx,
-          errorKey,
-          absent,
-          noManifestUnder,
-          unlessExists,
-          false,
-          place,
-        );
-      } else {
-        place();
+      void checkKeyRule() {
+        if (checked) {
+          _requireFreeKey(
+            tx,
+            errorKey,
+            absent,
+            noManifestUnder,
+            unlessExists,
+            false,
+            place,
+          );
+        } else {
+          place();
+        }
+      }
+
+      if (unchanged.isEmpty) {
+        checkKeyRule();
+        return;
+      }
+      // The versions come first: a step that lost a race reports that, and
+      // never a conflict decided from a view that is stale. The answers come
+      // in the order the requests were placed, so the first record named
+      // that differs is the one reported.
+      final files = tx.store(_storeName);
+      var pending = unchanged.length;
+      for (final MapEntry(:key, value: expected) in unchanged.entries) {
+        tx.read(files.get(key.toJS), (current) {
+          final actual = current == null ? null : _recordVersion(key, current);
+          if (actual != expected) {
+            tx.fail(
+              PreconditionFailedError(key, expected: expected, actual: actual),
+            );
+            return;
+          }
+          pending--;
+          if (pending == 0 && !tx.failed) checkKeyRule();
+        });
       }
     });
   }
@@ -1053,10 +1123,14 @@ class _RawIndexedDbBackend
       String? contentType,
       Map<String, String> metadata,
     )
-    change,
-  ) => _write([_storeName], key, (tx) {
+    change, {
+    String? ifMatch,
+  }) => _write([_storeName], key, (tx) {
     final store = tx.store(_storeName);
     tx.read(store.get(key.toJS), (current) {
+      if (ifMatch != null) {
+        _checkCondition(key, current, ifAbsent: false, ifMatch: ifMatch);
+      }
       if (current == null) {
         tx.fail(FileNotFoundError(key));
         return;
@@ -1228,6 +1302,49 @@ class _RawIndexedDbBackend
       ? bytes
       : Uint8List.fromList(bytes);
 
+  static final Random _random = Random.secure();
+
+  /// A version no record has had: `r` and 96 random bits as 24 lowercase hex
+  /// digits. Two instances on one database draw theirs apart, so they never
+  /// need to agree on a counter.
+  static String _newVersion() {
+    final digits = StringBuffer('r');
+    for (var i = 0; i < 12; i++) {
+      digits.write(_random.nextInt(256).toRadixString(16).padLeft(2, '0'));
+    }
+    return digits.toString();
+  }
+
+  /// The version of [record]: its `rev`, or for a record written without one
+  /// (by a release before versions) `t` and its written time in milliseconds.
+  static String _recordVersion(String key, JSAny record) {
+    final rec = record as _IdbRecord;
+    final rev = rec.rev;
+    if (rev.isA<JSString>()) return (rev! as JSString).toDart;
+    final writtenAt = rec.writtenAt;
+    if (writtenAt.isA<JSNumber>()) {
+      return 't${(writtenAt! as JSNumber).toDartInt}';
+    }
+    throw CorruptedFileError(
+      key,
+      cause: 'IndexedDB record missing writtenAt — wipe and rewrite.',
+    );
+  }
+
+  /// Throws [PreconditionFailedError] unless [current], the record at [key]
+  /// (null when there is none), meets the condition: no record for
+  /// [ifAbsent], the version [ifMatch] for that.
+  static void _checkCondition(
+    String key,
+    JSAny? current, {
+    required bool ifAbsent,
+    required String? ifMatch,
+  }) {
+    final actual = current == null ? null : _recordVersion(key, current);
+    if (ifAbsent ? actual == null : actual == ifMatch) return;
+    throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
+  }
+
   JSObject _buildRecord(
     Uint8List bytes,
     String? contentType,
@@ -1236,6 +1353,8 @@ class _RawIndexedDbBackend
   }) {
     return <String, Object?>{
           'body': _ownBuffer(bytes).toJS,
+          // New on every put and every metadata change: it is the version.
+          'rev': _newVersion().toJS,
           'contentType': contentType?.toJS,
           'metadata': metadata.map((k, v) => MapEntry(k, v.toJS)).jsify(),
           // Cellar-maintained write timestamp. IndexedDB has no native
@@ -1311,6 +1430,7 @@ class _RawIndexedDbBackend
       metadata: metadata,
       lastModified: lastModified,
       encrypted: false,
+      version: _recordVersion(key, record),
     );
   }
 }
@@ -1450,6 +1570,7 @@ extension type _IdbRecord._(JSObject _) implements JSObject {
   external JSAny? get contentType;
   external JSObject? get metadata;
   external JSAny? get writtenAt;
+  external JSAny? get rev;
 }
 
 // ══════════════════════════════════════════════════════════════════════════

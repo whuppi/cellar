@@ -1093,7 +1093,9 @@ void runIndexedDbCommitBattery() {
           unorderedEquals(['readonly', 'readonly', 'readwrite']),
         );
         expect(puts, hasLength(2));
-        expect(gets, hasLength(1));
+        // The read of the manifest the write decides from, and the read of it
+        // inside the step that holds the write to it.
+        expect(gets, hasLength(2));
         // The look for leftovers of the key, and one key of the registry; the
         // look for an object under the key is a key cursor.
         expect(keyReads, hasLength(2));

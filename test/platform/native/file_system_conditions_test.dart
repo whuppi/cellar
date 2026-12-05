@@ -94,7 +94,7 @@ void main() {
   runConditionsBattery(
     'ChunkedBackend over FileSystemBackend',
     () => onVolatile(wrap: (backend) => ChunkedBackend(backing: backend)),
-    conditions: false,
+    conditions: true,
   );
 
   _twoInstances();

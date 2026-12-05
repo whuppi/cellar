@@ -399,6 +399,29 @@ The `BackendCapabilities` constructor also has a required `move` field. Pass `mo
 
 **Conditions** — `delete` and `updateMetadata` of `StorageBackend` take a new optional named parameter, `ifMatch`, and `WriteOptions` carries `ifAbsent` and `ifMatch` for a write. The `BackendCapabilities` constructor has a required `conditions` field: true when the backend checks a condition as part of the change itself, so that no other change of the key lands between the check and the change, and gives every `ObjectInfo` a `version`; false otherwise. A backend that has no conditions answers `conditions: false`, returns null versions, and must throw `ConditionsUnsupportedError` (with the key) when a call carries `ifAbsent` or `ifMatch`, before it changes anything. It must never do the call without the condition. A backend that has them throws `PreconditionFailedError` (the `key`, the version `expected`, the version `actual` or null for no object) when the condition does not hold, also for `delete` and `updateMetadata` of a key that holds no object, and changes nothing. A wrapper passes the three through to its inner backend and answers the inner backend's `conditions`.
 
+**A chunk store of your own** (`ChunkStoreBacking`, offered as `capabilities.chunkStore`) gives every record a version and answers `conditions: true`: `ChunkedBackend` throws an `ArgumentError` for a backing that offers a chunk store and answers `conditions: false`. Two members carry the check that lets the chunk layer hold every change to the manifest it decided from. `applyAtomically` takes `Map<String, String?> unchanged`: each record key named must have exactly that version when the step runs, and a null value means the key must have no record. Check it inside the step, before the key rule and before anything of the step is visible, and fail the whole step with `PreconditionFailedError(recordKey, expected: <the version given>, actual: <the version now, or null>)` when one differs; no record changes. `changeMetadata` takes `{String? ifMatch}`: the record must have that version, checked inside the step; another version, or no record, is `PreconditionFailedError` (`actual: null` when there is no record), and with no `ifMatch` a missing record stays `FileNotFoundError`. A put and a metadata change give the record a version no record has had; a delete of a key with no record is still not an error.
+```dart
+@override
+Future<void> applyAtomically({
+  required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
+  required List<String> deletes,
+  List<String> absent = const [],
+  String? noManifestUnder,
+  String? unlessExists,
+  Map<String, DateTime> writtenAt = const {},
+  Map<String, String?> unchanged = const {},
+}) async {
+  // In your step, before anything is visible:
+  for (final MapEntry(:key, value: expected) in unchanged.entries) {
+    final actual = await versionOf(key); // null when the record is absent
+    if (actual != expected) {
+      throw PreconditionFailedError(key, expected: expected, actual: actual);
+    }
+  }
+  // ...then the key rule, then the puts and the deletes.
+}
+```
+
 Before:
 ```dart
 @override
