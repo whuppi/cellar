@@ -27,6 +27,22 @@ final class BodyIdentity {
     if (crc32 case final crc?) 'crc32': crc.toRadixString(16).padLeft(8, '0'),
   };
 
+  static final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
+
+  /// Whether [raw] is null or an identity as [toJson] writes it: `size` and
+  /// `modified` integers, and `crc32` absent or eight lower-case hex digits.
+  static bool _isWritten(Object? raw) {
+    if (raw == null) return true;
+    if (raw is! Map) return false;
+    for (final key in raw.keys) {
+      if (key != 'size' && key != 'modified' && key != 'crc32') return false;
+    }
+    final crc = raw['crc32'];
+    return raw['size'] is int &&
+        raw['modified'] is int &&
+        (!raw.containsKey('crc32') || crc is String && _crcText.hasMatch(crc));
+  }
+
   static BodyIdentity? _parse(Object? raw) {
     if (raw is! Map) return null;
     final size = raw['size'];
@@ -85,6 +101,28 @@ final class SidecarEntry {
     'body': body?.toJson(),
   };
 
+  /// Whether [raw] is an entry as cellar writes one: `contentType` and
+  /// `metadata` present and typed, `body` null or absent or a [BodyIdentity]
+  /// as it writes one, and no key but those and [extra].
+  static bool _isWritten(Object? raw, {String? extra}) {
+    if (raw is! Map) return false;
+    for (final key in raw.keys) {
+      if (key != 'contentType' &&
+          key != 'metadata' &&
+          key != 'body' &&
+          key != extra) {
+        return false;
+      }
+    }
+    final contentType = raw['contentType'];
+    final metadata = raw['metadata'];
+    return raw.containsKey('contentType') &&
+        (contentType == null || contentType is String) &&
+        metadata is Map &&
+        metadata.entries.every((e) => e.key is String && e.value is String) &&
+        BodyIdentity._isWritten(raw['body']);
+  }
+
   static SidecarEntry _parse(Map<Object?, Object?> raw) {
     final contentType = raw['contentType'];
     final metadata = raw['metadata'];
@@ -134,6 +172,26 @@ final class Sidecar {
       current: SidecarEntry._parse(decoded),
       previous: previous is Map ? SidecarEntry._parse(previous) : null,
     );
+  }
+
+  /// Whether [bytes] are, as a whole, a sidecar as cellar writes one, in
+  /// version 1.0.0 or since: a JSON object with `contentType` (a string or
+  /// null) and `metadata` (an object of strings), and nothing else but a
+  /// `body` and a `previous` entry of the same shape, at either level. It is
+  /// stricter than [parse], which accepts what an older or damaged file holds:
+  /// a file that fails it is not known to be cellar's own, and cellar never
+  /// removes it.
+  static bool isWrittenByCellar(List<int> bytes) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(bytes));
+    } on FormatException {
+      return false;
+    }
+    if (!SidecarEntry._isWritten(decoded, extra: 'previous')) return false;
+    final whole = decoded as Map;
+    return !whole.containsKey('previous') ||
+        SidecarEntry._isWritten(whole['previous']);
   }
 
   /// The sidecar as the bytes of its file.

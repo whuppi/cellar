@@ -5,12 +5,14 @@ import 'package:cellar/src/core/database_file.dart';
 /// Deliberately NOT part of [StorageBackend]: that contract is what every
 /// backend can honor, and a remote object store cannot host a file an
 /// engine holds open. Backends that can — the filesystem, IndexedDB —
-/// implement this beside the contract. Decorators implement it by
-/// forwarding to the backend they wrap, and throw
-/// `DatabaseFileUnsupportedError` when that backend is not a host.
+/// implement this beside the contract and offer themselves as
+/// `BackendCapabilities.databaseFiles`. A caller never asks what type a
+/// backend is: it reads `backend.capabilities.databaseFiles`, which is the
+/// host to call or null. A decorator offers its inner backend's host as it
+/// is, and a backend that is not a host offers none.
 ///
 /// Database files are outside encryption: the engine owns the bytes, and an
-/// encrypting decorator forwards these calls untouched.
+/// encrypting decorator offers the inner host untouched.
 ///
 /// [StorageBackend]: package:cellar/src/core/storage_backend.dart
 abstract interface class DatabaseFileHost {

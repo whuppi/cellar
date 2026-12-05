@@ -13,14 +13,15 @@ import 'dart:io';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/key_validation.dart' as keys;
 
 /// See library doc — the delete/rename overrides.
 class WindowsFileSystemOs extends DefaultFileSystemOs {
   /// Marker injected into a tombstoned file's name, followed by a
   /// microsecond timestamp so leftovers never collide with each other.
-  /// Key validation rejects segments starting with `.`, so tombstones
-  /// can't collide with real keys either.
-  static const String tombstoneSuffix = '.cellar_tombstone.';
+  /// A write refuses a key with a segment that contains it, so tombstones
+  /// can't collide with objects written by this version.
+  static const String tombstoneSuffix = keys.tombstoneSuffix;
 
   /// `ERROR_DISK_FULL`, "There is not enough space on the disk." (Win32
   /// system error code 112, 0x70, in `winerror.h`).

@@ -29,6 +29,17 @@ final class SimulatedCrash implements Exception {
 /// pending work durable; [crashStates] builds every disk state the pending
 /// work allows, since a file system promises neither that unflushed
 /// operations persist together nor in the order they were issued.
+///
+/// A rename between two folders is a link in the destination folder and an
+/// unlink in the source folder. A file system never removes the old name
+/// before the new one exists on disk, so a crash leaves the old name, the new
+/// name, or both, and never neither: a crash state keeps the unlink only
+/// together with its link. Flushing the source folder therefore makes the
+/// link durable too, and flushing the destination folder makes the link
+/// durable and leaves the unlink pending. A rename inside one folder is a
+/// single operation, and every other operation persists on its own. A rename
+/// between two names of one file does nothing and succeeds, as the standard
+/// says, so a state that holds both names keeps both after it.
 class VolatileFileSystem implements FileSystemOs {
   /// An empty disk. [now] stamps modification times; the default is a
   /// counter that advances one millisecond per call.
@@ -59,6 +70,35 @@ class VolatileFileSystem implements FileSystemOs {
 
   /// How many mutating calls have been made, a crashed one included.
   int get mutations => _mutations;
+
+  /// How many times each read of the port was called, by method name:
+  /// `fileExists`, `folderExists`, `statFile`, `readFile`, `readFileRange`,
+  /// `openRead` and `listFolder`.
+  final Map<String, int> calls = {};
+
+  /// Every [listFolder] call, in order.
+  final List<({String path, bool recursive})> listings = [];
+
+  /// The most [readFile] calls that were running at once. A read finishes at
+  /// once unless [readLatency] is set, so a test that counts overlap sets it.
+  int maxReadsInFlight = 0;
+
+  /// How long a [readFile] takes. Null (the default) finishes it without
+  /// leaving the current microtask run; a duration, even zero, makes it wait
+  /// for the event loop, so reads that are issued together overlap and one
+  /// awaited after another does not.
+  Duration? readLatency;
+
+  int _readsInFlight = 0;
+
+  void _count(String method) => calls[method] = (calls[method] ?? 0) + 1;
+
+  /// Forgets the counts of calls made so far; the disk is untouched.
+  void resetCounts() {
+    calls.clear();
+    listings.clear();
+    maxReadsInFlight = 0;
+  }
 
   /// Crash at the [n]-th mutating call from now: that call throws
   /// [SimulatedCrash] before it does anything, and so does every call after.
@@ -147,9 +187,24 @@ class VolatileFileSystem implements FileSystemOs {
         picks[i] = rest % 3;
         rest ~/= 3;
       }
+      bool kept(_Folder f, int opIndex) => (masks[f] ?? 0) >> opIndex & 1 == 1;
+      final keptOps = <_EntryOp>{
+        for (final f in folderChoices)
+          for (var i = 0; i < f.pending.length; i++)
+            if (kept(f, i)) f.pending[i],
+      };
+      // A rename never removes the old name before the new one is on disk:
+      // a state that keeps the unlink and loses its link is not one.
+      final possible = [
+        for (final op in keptOps)
+          if (op is _Unlink && op.link != null)
+            keptOps.contains(op.link) ||
+                !op.linkFolder!.pending.contains(op.link),
+      ].every((ok) => ok);
+      if (!possible) continue;
       states.add(
         _copy(
-          keep: (f, opIndex) => (masks[f] ?? 0) >> opIndex & 1 == 1,
+          keep: kept,
           dataOf: (i) {
             final pending = i.pending;
             if (pending == null) return i.durable ?? Uint8List(0);
@@ -274,6 +329,14 @@ class VolatileFileSystem implements FileSystemOs {
     final node = _lookup(path);
     if (node is! _Folder) throw _missing(path);
     for (final op in node.pending) {
+      // An unlink that completes a rename makes its link durable first.
+      if (op is _Unlink) {
+        final link = op.link;
+        final folder = op.linkFolder;
+        if (link != null && folder != null && folder.pending.remove(link)) {
+          link.apply(folder.durable);
+        }
+      }
       op.apply(node.durable);
     }
     node.pending.clear();
@@ -299,11 +362,16 @@ class VolatileFileSystem implements FileSystemOs {
     if (toParent == null) throw _missing(toPath);
     final existing = toParent.view()[_nameOf(toPath)];
     if (existing is _Folder) throw _notAFile(toPath);
+    // Two names of one file: the rename does nothing and reports success.
+    if (identical(existing, node)) return;
     if (identical(fromParent, toParent)) {
       fromParent.pending.add(_Rename(_nameOf(fromPath), _nameOf(toPath)));
     } else {
-      toParent.pending.add(_Link(_nameOf(toPath), node));
-      fromParent.pending.add(_Unlink(_nameOf(fromPath)));
+      final link = _Link(_nameOf(toPath), node);
+      toParent.pending.add(link);
+      fromParent.pending.add(
+        _Unlink(_nameOf(fromPath), link: link, linkFolder: toParent),
+      );
     }
   }
 
@@ -430,13 +498,26 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<bool> fileExists(String path) async {
+    _count('fileExists');
     _alive();
     _answerable(path);
     return _lookup(path) is _Inode;
   }
 
   @override
+  Future<bool> sameFile(String pathA, String pathB) async {
+    _count('sameFile');
+    _alive();
+    final a = _lookup(pathA);
+    final b = _lookup(pathB);
+    if (a is! _Inode) throw _missing(pathA);
+    if (b is! _Inode) throw _missing(pathB);
+    return identical(a, b);
+  }
+
+  @override
   Future<bool> folderExists(String path) async {
+    _count('folderExists');
     _alive();
     _answerable(path);
     return _lookup(path) is _Folder;
@@ -444,6 +525,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<FileFacts?> statFile(String path) async {
+    _count('statFile');
     _alive();
     _answerable(path);
     final node = _lookup(path);
@@ -453,15 +535,25 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<Uint8List> readFile(String path) async {
+    _count('readFile');
     _alive();
     _readable(path);
-    final node = _lookup(path);
-    if (node is! _Inode) throw _missing(path);
-    return Uint8List.fromList(node.visible);
+    _readsInFlight++;
+    if (_readsInFlight > maxReadsInFlight) maxReadsInFlight = _readsInFlight;
+    try {
+      final latency = readLatency;
+      if (latency != null) await Future<void>.delayed(latency);
+      final node = _lookup(path);
+      if (node is! _Inode) throw _missing(path);
+      return Uint8List.fromList(node.visible);
+    } finally {
+      _readsInFlight--;
+    }
   }
 
   @override
   Stream<List<int>> openRead(String path) async* {
+    _count('openRead');
     _alive();
     _readable(path);
     final node = _lookup(path);
@@ -476,6 +568,7 @@ class VolatileFileSystem implements FileSystemOs {
     required int start,
     required int length,
   }) async {
+    _count('readFileRange');
     _alive();
     _readable(path);
     final node = _lookup(path);
@@ -491,6 +584,8 @@ class VolatileFileSystem implements FileSystemOs {
     String path, {
     required bool recursive,
   }) async* {
+    _count('listFolder');
+    listings.add((path: path, recursive: recursive));
     _alive();
     _readable(path);
     final node = _lookup(path);
@@ -638,9 +733,14 @@ final class _Link extends _EntryOp {
 }
 
 final class _Unlink extends _EntryOp {
-  _Unlink(this.name);
+  _Unlink(this.name, {this.link, this.linkFolder});
 
   final String name;
+
+  /// For the unlink half of a rename between folders: the link half, and the
+  /// folder that holds it. Null for a plain unlink.
+  final _Link? link;
+  final _Folder? linkFolder;
 
   @override
   void apply(Map<String, _Node> entries) => entries.remove(name);

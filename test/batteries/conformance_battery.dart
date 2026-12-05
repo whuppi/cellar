@@ -339,6 +339,227 @@ void runStorageBackendConformance(
       });
     });
 
+    // ── listPage — a listing walked a page at a time ────────────────────
+    group('listPage', () {
+      // Keys chosen to trap an ordering assumption. `a`, `a_` and `a___z`
+      // are the keys whose chunk records (`a__manifest`, `a___manifest`)
+      // sort the other way round from the keys themselves; the siblings of
+      // the folders `b`, `dir` and `dir/sub` sort on both sides of the `/`
+      // that opens the folder, and a folder's names do not sort the way full
+      // keys do. A key and a folder of one name cannot share a filesystem,
+      // so no key here is a prefix of another at a `/`.
+      final trapKeys = <String>[
+        'a',
+        'a_',
+        'a-b',
+        'a.txt',
+        'a__gallery',
+        'a___z',
+        'b/x',
+        'b-b',
+        'b.txt',
+        'b_',
+        'dir/k',
+        'dir.k',
+        'dir/sub/k',
+        'dir/sub/deep/k',
+        'dir/sub.k',
+        'dir/sub-a/k',
+        'dir/sub_b',
+        'c/1',
+        'c/2',
+        'c/10',
+        'c/sub/1',
+        'x/y/z/w',
+        'm.json',
+        'n/o',
+        'z',
+      ];
+
+      // `z` spans three chunk records on a chunked store.
+      int sizeOf(String key) => key == 'z' ? 150 * 1024 : 10 + key.length;
+
+      Future<void> fill() async {
+        for (final key in trapKeys) {
+          await backend.write(
+            key,
+            sized(sizeOf(key)),
+            WriteOptions(contentType: 'text/plain', metadata: {'name': key}),
+          );
+        }
+      }
+
+      Future<List<ObjectEntry>> walk(
+        String prefix,
+        int limit, {
+        Future<void> Function(int pageNumber, List<ObjectEntry> seen)?
+        betweenPages,
+      }) async {
+        final entries = <ObjectEntry>[];
+        String? cursor;
+        var pages = 0;
+        do {
+          final page = await backend.listPage(
+            prefix,
+            cursor: cursor,
+            limit: limit,
+          );
+          expect(
+            page.entries.length,
+            lessThanOrEqualTo(limit),
+            reason: 'a page never holds more than its limit',
+          );
+          entries.addAll(page.entries);
+          cursor = page.cursor;
+          pages++;
+          expect(pages, lessThan(10000), reason: 'the walk must end');
+          if (cursor != null && betweenPages != null) {
+            await betweenPages(pages, entries);
+          }
+        } while (cursor != null);
+        return entries;
+      }
+
+      test('the fixture holds 25 keys in three folder depths', () {
+        expect(trapKeys.toSet(), hasLength(25));
+        expect(trapKeys.map((key) => key.split('/').length).toSet(), {
+          1,
+          2,
+          3,
+          4,
+        });
+      });
+
+      for (final limit in [1, 4, 7, 100]) {
+        test(
+          'a walk with limit $limit returns every key exactly once',
+          () async {
+            await fill();
+            final entries = await walk('', limit);
+            expect(
+              entries.map((entry) => entry.key).toList()..sort(),
+              [...trapKeys]..sort(),
+            );
+          },
+        );
+      }
+
+      test('an entry agrees with head for the same object', () async {
+        await fill();
+        for (final entry in await walk('', 4)) {
+          final info = (await backend.head(entry.key))!;
+          if (info.encrypted) {
+            expect(entry.storedBytes, greaterThanOrEqualTo(info.size));
+          } else {
+            expect(entry.storedBytes, info.size, reason: entry.key);
+          }
+          expect(entry.lastModified, info.lastModified, reason: entry.key);
+          expect(entry.lastModified.isUtc, isTrue, reason: entry.key);
+        }
+      });
+
+      test('a prefix narrows a walk to the keys list returns', () async {
+        await fill();
+        // `a__g` also begins the chunk records of `a`; `a__man` ends inside
+        // the chunk layer's suffix and names no object; `dir/` ends in `/`.
+        for (final prefix in ['', 'a_', 'a__g', 'a__man', 'dir/', 'b']) {
+          final listed = (await backend.list(
+            prefix,
+          )).map((info) => info.key).toList();
+          final walked = (await walk(
+            prefix,
+            4,
+          )).map((entry) => entry.key).toList();
+          expect(walked.toSet(), listed.toSet(), reason: 'prefix "$prefix"');
+          expect(walked, hasLength(listed.length), reason: 'prefix "$prefix"');
+        }
+      });
+
+      test('a limit below one is an ArgumentError', () async {
+        await expectLater(
+          backend.listPage('', limit: 0),
+          throwsA(isA<ArgumentError>()),
+        );
+        await expectLater(
+          backend.listPage('', limit: -3),
+          throwsA(isA<ArgumentError>()),
+        );
+      });
+
+      test('a cursor the backend cannot read is an ArgumentError', () async {
+        await fill();
+        await expectLater(
+          backend.listPage('', cursor: '!not a cursor', limit: 4),
+          throwsA(isA<ArgumentError>()),
+        );
+      });
+
+      test('an empty bucket gives no entries and no cursor', () async {
+        final page = await backend.listPage('', limit: 10);
+        expect(page.entries, isEmpty);
+        expect(page.cursor, isNull);
+        expect(await walk('nothing/here', 3), isEmpty);
+      });
+
+      test('a key deleted between two pages breaks no walk', () async {
+        await fill();
+        final deleted = <String>{};
+        final entries = await walk(
+          '',
+          4,
+          betweenPages: (pageNumber, seen) async {
+            if (pageNumber != 1) return;
+            final seenKeys = seen.map((entry) => entry.key).toSet();
+            final behind = seenKeys.first;
+            final ahead = trapKeys.firstWhere((key) => !seenKeys.contains(key));
+            deleted
+              ..add(behind)
+              ..add(ahead);
+            await backend.delete(behind);
+            await backend.delete(ahead);
+          },
+        );
+        final keys = entries.map((entry) => entry.key).toList();
+        expect(keys.toSet(), hasLength(keys.length), reason: 'no key twice');
+        expect(
+          keys.toSet().containsAll(trapKeys.toSet().difference(deleted)),
+          isTrue,
+          reason: 'every key that lived through the walk is returned',
+        );
+      });
+
+      test(
+        'a database file is returned once where the stack hosts it',
+        () async {
+          final host = backend.capabilities.databaseFiles;
+          if (host == null) return;
+          await fill();
+          const key = 'db/engine.sqlite';
+          final file = await host.databaseFile(key);
+          // On a filesystem the engine's file is a file at the key's path.
+          if (file is DatabaseFilePath) {
+            await backend.write(key, sized(32));
+          }
+          for (final limit in [1, 4, 100]) {
+            final keys = (await walk('', limit)).map((entry) => entry.key);
+            expect(
+              keys.where((candidate) => candidate == key),
+              hasLength(1),
+              reason: 'limit $limit',
+            );
+            expect(
+              keys.toSet(),
+              hasLength(keys.length),
+              reason: 'limit $limit',
+            );
+          }
+          final listed = (await backend.list('')).map((info) => info.key);
+          final walked = (await walk('', 4)).map((entry) => entry.key);
+          expect(walked.toSet(), listed.toSet());
+        },
+      );
+    });
+
     // ── copy ────────────────────────────────────────────────────────────
     group('copy', () {
       test('copies bytes + metadata; the source survives', () async {
@@ -378,6 +599,280 @@ void runStorageBackendConformance(
           throwsA(isA<FileNotFoundError>()),
         );
         expect(await backend.exists('dst'), isFalse);
+      });
+
+      test('onto its own key leaves the object whole', () async {
+        final data = sized(150 * 1024);
+        await backend.write(
+          'same',
+          data,
+          const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+        );
+        await backend.copy('same', 'same');
+        expect(await backend.read('same'), equals(data));
+        final info = (await backend.head('same'))!;
+        expect(info.size, data.length);
+        expect(info.contentType, 'c/t');
+        expect(info.metadata['m'], '1');
+        expect(await backend.list(''), hasLength(1));
+      });
+    });
+
+    // ── move through a scope — copy, then delete the source ─────────────
+    group('move through a scope', () {
+      late StorageScope scope;
+      setUp(() => scope = StorageScope(backend));
+
+      test('to another key leaves the destination and no source', () async {
+        await scope.write(
+          'from',
+          bytes('payload'),
+          const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+        );
+        await scope.move('from', 'to');
+        expect(await scope.exists('from'), isFalse);
+        expect(await scope.read('to'), equals(bytes('payload')));
+        final info = (await scope.head('to'))!;
+        expect(info.contentType, 'c/t');
+        expect(info.metadata['m'], '1');
+      });
+
+      test('onto its own key leaves the object whole', () async {
+        final data = sized(150 * 1024);
+        await scope.write(
+          'same',
+          data,
+          const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+        );
+        await scope.move('same', 'same');
+        expect(await scope.exists('same'), isTrue);
+        expect(await scope.read('same'), equals(data));
+        final info = (await scope.head('same'))!;
+        expect(info.contentType, 'c/t');
+        expect(info.metadata['m'], '1');
+      });
+
+      test('a missing source throws FileNotFoundError', () {
+        expect(
+          scope.move('nope', 'to'),
+          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+        );
+      });
+
+      test('a missing key onto itself throws FileNotFoundError', () {
+        expect(
+          scope.move('nope', 'nope'),
+          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+        );
+      });
+    });
+
+    // ── the move capability — the promise of ObjectMover ────────────────
+    group('the move capability', () {
+      /// The mover of this backend, or null when it offers none: a backend
+      /// that offers none is moved by `StorageScope` with a copy and a delete,
+      /// which the group above holds.
+      ObjectMover? mover() => backend.capabilities.move;
+
+      Future<void> run(Future<void> Function(ObjectMover mover) body) async {
+        final offered = mover();
+        if (offered == null) {
+          markTestSkipped('this backend offers no mover');
+          return;
+        }
+        await body(offered);
+      }
+
+      test('moves the bytes, the content type and the metadata', () async {
+        await run((mover) async {
+          final data = sized(150 * 1024);
+          await backend.write(
+            'from',
+            data,
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await mover.move('from', 'to');
+          expect(await backend.read('to'), equals(data));
+          final info = (await backend.head('to'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(info.size, data.length);
+        });
+      });
+
+      test('keeps the time the object was written', () async {
+        await run((mover) async {
+          await backend.write('from', bytes('x'));
+          final written = (await backend.head('from'))!.lastModified;
+          // Long enough that a copy would be stamped later.
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await mover.move('from', 'to');
+          expect((await backend.head('to'))!.lastModified, written);
+        });
+      });
+
+      test('leaves no object at the source', () async {
+        await run((mover) async {
+          await backend.write('from', bytes('x'));
+          await backend.write('other', bytes('y'));
+          await mover.move('from', 'to');
+          expect(await backend.exists('from'), isFalse);
+          expect(await backend.head('from'), isNull);
+          expect(
+            (await backend.list('')).map((o) => o.key),
+            unorderedEquals(['to', 'other']),
+          );
+          await expectLater(
+            backend.read('from'),
+            throwsA(isA<FileNotFoundError>()),
+          );
+        });
+      });
+
+      test('replaces a destination, and its content type and metadata '
+          'with it', () async {
+        await run((mover) async {
+          await backend.write(
+            'from',
+            bytes('new'),
+            const WriteOptions(contentType: 'new/t', metadata: {'a': '1'}),
+          );
+          await backend.write(
+            'to',
+            bytes('old bytes'),
+            const WriteOptions(contentType: 'old/t', metadata: {'b': '2'}),
+          );
+          await mover.move('from', 'to');
+          expect(await backend.read('to'), equals(bytes('new')));
+          final info = (await backend.head('to'))!;
+          expect(info.contentType, 'new/t');
+          expect(info.metadata, {'a': '1'});
+        });
+      });
+
+      test('gives a destination with metadata the none of a source with '
+          'none', () async {
+        await run((mover) async {
+          await backend.write('from', bytes('new'));
+          await backend.write(
+            'to',
+            bytes('old'),
+            const WriteOptions(contentType: 'old/t', metadata: {'b': '2'}),
+          );
+          await mover.move('from', 'to');
+          expect(await backend.read('to'), equals(bytes('new')));
+          final info = (await backend.head('to'))!;
+          expect(info.contentType, isNull);
+          expect(info.metadata, isEmpty);
+        });
+      });
+
+      test('a missing source throws FileNotFoundError naming it, and the '
+          'destination stays as it was', () async {
+        await run((mover) async {
+          await backend.write(
+            'to',
+            bytes('before'),
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await expectLater(
+            mover.move('nope', 'to'),
+            throwsA(
+              isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope'),
+            ),
+          );
+          expect(await backend.read('to'), equals(bytes('before')));
+          final info = (await backend.head('to'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.exists('nope'), isFalse);
+        });
+      });
+
+      test('a destination below an object is a KeyConflictError, and the '
+          'source stays whole', () async {
+        await run((mover) async {
+          await backend.write(
+            'from',
+            bytes('payload'),
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await backend.write('a', bytes('x'));
+          await expectLater(
+            mover.move('from', 'a/y'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          expect(await backend.read('from'), equals(bytes('payload')));
+          final info = (await backend.head('from'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.exists('a/y'), isFalse);
+          expect(await backend.read('a'), equals(bytes('x')));
+        });
+      });
+
+      test('a destination that is the folder of an object is a '
+          'KeyConflictError, and the source stays whole', () async {
+        await run((mover) async {
+          await backend.write(
+            'from',
+            bytes('payload'),
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await backend.write('a/x', bytes('x'));
+          await expectLater(
+            mover.move('from', 'a'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          expect(await backend.read('from'), equals(bytes('payload')));
+          final info = (await backend.head('from'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.read('a/x'), equals(bytes('x')));
+          expect(await backend.exists('a'), isFalse);
+        });
+      });
+
+      test('a destination below the source is a KeyConflictError, and the '
+          'source stays whole', () async {
+        await run((mover) async {
+          await backend.write(
+            'a',
+            bytes('payload'),
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await expectLater(
+            mover.move('a', 'a/x'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          expect(await backend.read('a'), equals(bytes('payload')));
+          final info = (await backend.head('a'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.exists('a/x'), isFalse);
+          expect((await backend.list('')).map((o) => o.key), ['a']);
+        });
+      });
+
+      test('a destination that is the folder of the source is a '
+          'KeyConflictError, and the source stays whole', () async {
+        await run((mover) async {
+          await backend.write(
+            'a/x',
+            bytes('payload'),
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          await expectLater(
+            mover.move('a/x', 'a'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          expect(await backend.read('a/x'), equals(bytes('payload')));
+          final info = (await backend.head('a/x'))!;
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.exists('a'), isFalse);
+          expect((await backend.list('')).map((o) => o.key), ['a/x']);
+        });
       });
     });
 
@@ -424,6 +919,147 @@ void runStorageBackendConformance(
       });
     }
 
+    // ── a key is an object or a folder of objects, never both ────────────
+    //
+    // A store that keeps an object as a file at its key's path cannot hold
+    // `a` and `a/x` together, so every backend applies that limit.
+    group('a key is never both an object and a folder of objects', () {
+      final creations = <String, Future<void> Function(String key)>{
+        'write': (key) => backend.write(key, bytes('new')),
+        'writeStream': (key) =>
+            backend.writeStream(key, Stream.value(bytes('new'))),
+        'copy': (key) => backend.copy('source', key),
+      };
+
+      Matcher conflict(String key, String conflictsWith) =>
+          isA<KeyConflictError>()
+              .having((e) => e.key, 'key', key)
+              .having((e) => e.conflictsWith, 'conflictsWith', conflictsWith);
+
+      setUp(() => backend.write('source', bytes('source')));
+
+      for (final creation in creations.entries) {
+        group(creation.key, () {
+          test('refuses a key below an object, naming both', () async {
+            await backend.write('a', bytes('first'));
+            await expectLater(
+              creation.value('a/x'),
+              throwsA(conflict('a/x', 'a')),
+            );
+            expect(await backend.read('a'), equals(bytes('first')));
+            expect(await backend.exists('a/x'), isFalse);
+            expect(await backend.list('a'), hasLength(1));
+          });
+
+          test('refuses the key of a folder of objects, naming both', () async {
+            await backend.write('a/x', bytes('first'));
+            await expectLater(
+              creation.value('a'),
+              throwsA(conflict('a', 'a/x')),
+            );
+            expect(await backend.read('a/x'), equals(bytes('first')));
+            expect(await backend.exists('a'), isFalse);
+            expect(await backend.list('a'), hasLength(1));
+          });
+
+          test('names an object far below the key', () async {
+            await backend.write('a/b/c/x', bytes('first'));
+            await expectLater(
+              creation.value('a'),
+              throwsA(conflict('a', 'a/b/c/x')),
+            );
+          });
+
+          test('names the nearest ancestor that is an object', () async {
+            await backend.write('a/b', bytes('first'));
+            await expectLater(
+              creation.value('a/b/c/d'),
+              throwsA(conflict('a/b/c/d', 'a/b')),
+            );
+            expect(await backend.exists('a/b/c/d'), isFalse);
+          });
+
+          test('accepts siblings', () async {
+            await creation.value('a');
+            await creation.value('a_');
+            await creation.value('a.x');
+            await creation.value('b/x');
+            await creation.value('b/y');
+            expect(await backend.exists('a'), isTrue);
+            expect(await backend.exists('a_'), isTrue);
+            expect(await backend.exists('a.x'), isTrue);
+            expect(await backend.exists('b/x'), isTrue);
+            expect(await backend.exists('b/y'), isTrue);
+          });
+
+          test('accepts the key below an object once it is deleted', () async {
+            await backend.write('a', bytes('first'));
+            await backend.delete('a');
+            await creation.value('a/x');
+            expect(await backend.exists('a/x'), isTrue);
+          });
+
+          test(
+            'accepts the key of a folder once its objects are deleted',
+            () async {
+              await backend.write('a/b/x', bytes('first'));
+              await backend.delete('a/b/x');
+              await creation.value('a');
+              expect(await backend.exists('a'), isTrue);
+              await backend.delete('a');
+              await backend.write('a/b/x', bytes('again'));
+              expect(await backend.read('a/b/x'), equals(bytes('again')));
+            },
+          );
+
+          test('an overwrite is never a conflict', () async {
+            await creation.value('a');
+            await creation.value('a');
+            await creation.value('b/x');
+            await creation.value('b/x');
+            expect(await backend.exists('a'), isTrue);
+            expect(await backend.exists('b/x'), isTrue);
+          });
+        });
+      }
+
+      test('a refused write leaves the objects as they were', () async {
+        await backend.write(
+          'a',
+          bytes('first'),
+          const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+        );
+        await backend.write('d/x', bytes('second'));
+        await expectLater(
+          backend.write(
+            'a/x',
+            bytes('new'),
+            const WriteOptions(metadata: {'n': '2'}),
+          ),
+          throwsA(isA<KeyConflictError>()),
+        );
+        await expectLater(
+          backend.write(
+            'd',
+            bytes('new'),
+            const WriteOptions(metadata: {'n': '2'}),
+          ),
+          throwsA(isA<KeyConflictError>()),
+        );
+        final a = (await backend.head('a'))!;
+        expect(a.contentType, 'c/t');
+        expect(a.metadata, {'m': '1'});
+        expect(await backend.read('a'), equals(bytes('first')));
+        expect(await backend.read('d/x'), equals(bytes('second')));
+        expect(await backend.exists('d'), isFalse);
+        expect([for (final info in await backend.list('')) info.key]..sort(), [
+          'a',
+          'd/x',
+          'source',
+        ]);
+      });
+    });
+
     // ── dispose lifecycle ────────────────────────────────────────────────
     group('dispose', () {
       test('is idempotent', () async {
@@ -446,6 +1082,7 @@ void runStorageBackendConformance(
         expect(() => backend.delete('d'), throwsStateError);
         expect(() => backend.deletePrefix(''), throwsStateError);
         expect(() => backend.list(''), throwsStateError);
+        expect(() => backend.listPage('', limit: 1), throwsStateError);
         expect(() => backend.copy('d', 'e'), throwsStateError);
         expect(() => backend.updateMetadata('d'), throwsStateError);
         expect(() => backend.materialize('d'), throwsStateError);

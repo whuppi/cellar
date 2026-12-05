@@ -430,7 +430,187 @@ void runEncryptedBattery() {
         expect(await inner.exists('dst'), isFalse);
       });
     });
+
+    group('move key-resolution matrix', () {
+      // A move renames the inner object when the object is not encrypted,
+      // when neither side resolves a key (a locked byte copy), or when both
+      // resolve the same key; it re-encrypts and deletes when the keys differ,
+      // and refuses when exactly one side resolves.
+      final plain = Uint8List.fromList(
+        List<int>.generate(300, (i) => i & 0xFF),
+      );
+      late CountingMemory counting;
+
+      /// An encrypted backend over [counting] that resolves keys by
+      /// [resolver]; the object `src` was written under key `test-key`.
+      Future<EncryptedBackend> seeded(
+        EncryptionKeyResolver resolver, {
+        bool encrypt = true,
+      }) async {
+        counting = CountingMemory();
+        await EncryptedBackend(
+          inner: counting,
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('test-key'),
+        ).write(
+          'src',
+          plain,
+          WriteOptions(
+            encrypt: encrypt,
+            contentType: 'c/t',
+            metadata: const {'m': '1'},
+          ),
+        );
+        counting.calls.clear();
+        return EncryptedBackend(
+          inner: counting,
+          encryptor: FakeEncryptor(),
+          keyResolver: resolver,
+        );
+      }
+
+      test('is offered only when the inner backend offers one', () {
+        expect(enc.capabilities.move, isNotNull);
+        final chunked = ChunkedBackend(backing: InMemoryBackend());
+        final over = EncryptedBackend(
+          inner: chunked,
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('k'),
+        );
+        expect(over.capabilities.move, isNull);
+      });
+
+      test('an object that is not encrypted is renamed in the inner '
+          'backend', () async {
+        final backend = await seeded(const MapKeyResolver({}), encrypt: false);
+        await backend.capabilities.move!.move('src', 'dst');
+        expect(counting.calls, ['move']);
+        expect(await backend.read('dst'), plain);
+        final info = (await backend.head('dst'))!;
+        expect(info.encrypted, isFalse);
+        expect(info.contentType, 'c/t');
+        expect(info.metadata, {'m': '1'});
+        expect(await backend.exists('src'), isFalse);
+      });
+
+      test(
+        'neither side resolves: the inner rename, still ciphertext',
+        () async {
+          final backend = await seeded(const MapKeyResolver({}));
+          final cipher = await counting.read('src');
+          await backend.capabilities.move!.move('src', 'dst');
+          expect(counting.calls, ['move']);
+          expect(await counting.read('dst'), cipher);
+          expect(await counting.exists('src'), isFalse);
+          expect(
+            backend.read('dst'),
+            throwsA(isA<EncryptionKeyMissingError>()),
+          );
+          final info = (await backend.head('dst'))!;
+          expect(info.encrypted, isTrue);
+          expect(info.contentType, 'c/t');
+        },
+      );
+
+      test('both sides resolve the same key: the inner rename, dest '
+          'readable', () async {
+        final backend = await seeded(
+          const MapKeyResolver({'src': 'test-key', 'dst': 'test-key'}),
+        );
+        final cipher = await counting.read('src');
+        await backend.capabilities.move!.move('src', 'dst');
+        expect(counting.calls, ['move']);
+        expect(await counting.read('dst'), cipher);
+        expect(await backend.read('dst'), plain);
+        final info = (await backend.head('dst'))!;
+        expect(info.encrypted, isTrue);
+        expect(info.size, plain.length);
+        expect(info.contentType, 'c/t');
+        expect(info.metadata, {'m': '1'});
+        expect(await backend.exists('src'), isFalse);
+      });
+
+      test('the sides resolve different keys: re-encrypted, then the source '
+          'is deleted', () async {
+        final backend = await seeded(
+          const MapKeyResolver({'src': 'test-key', 'dst': 'other-key'}),
+        );
+        final cipher = await counting.read('src');
+        await backend.capabilities.move!.move('src', 'dst');
+        expect(counting.calls, isNot(contains('move')));
+        expect(counting.calls, contains('delete'));
+        expect(await counting.read('dst'), isNot(equals(cipher)));
+        expect(await backend.read('dst'), plain);
+        final info = (await backend.head('dst'))!;
+        expect(info.encrypted, isTrue);
+        expect(info.contentType, 'c/t');
+        expect(info.metadata, {'m': '1'});
+        expect(await counting.exists('src'), isFalse);
+      });
+
+      test('only the source resolves: throws for the destination, nothing '
+          'moved', () async {
+        final backend = await seeded(const MapKeyResolver({'src': 'test-key'}));
+        await expectLater(
+          backend.capabilities.move!.move('src', 'dst'),
+          throwsA(
+            isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'dst'),
+          ),
+        );
+        expect(counting.calls, isNot(contains('move')));
+        expect(await counting.exists('dst'), isFalse);
+        expect(await backend.read('src'), plain);
+      });
+
+      test('only the destination resolves: throws for the source, nothing '
+          'moved', () async {
+        final backend = await seeded(
+          const MapKeyResolver({'dst': 'other-key'}),
+        );
+        await expectLater(
+          backend.capabilities.move!.move('src', 'dst'),
+          throwsA(
+            isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'src'),
+          ),
+        );
+        expect(counting.calls, isNot(contains('move')));
+        expect(await counting.exists('dst'), isFalse);
+        expect(await counting.exists('src'), isTrue);
+      });
+
+      test('a missing source throws FileNotFoundError naming it', () async {
+        final backend = await seeded(const FixedKeyResolver('test-key'));
+        await expectLater(
+          backend.capabilities.move!.move('nope', 'dst'),
+          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+        );
+        expect(await counting.exists('dst'), isFalse);
+      });
+    });
   });
+}
+
+/// An in-memory backend that records which of its mutating calls ran.
+class CountingMemory extends InMemoryBackend {
+  final List<String> calls = [];
+
+  @override
+  Future<void> move(String sourceKey, String destKey) {
+    calls.add('move');
+    return super.move(sourceKey, destKey);
+  }
+
+  @override
+  Future<void> copy(String sourceKey, String destKey) {
+    calls.add('copy');
+    return super.copy(sourceKey, destKey);
+  }
+
+  @override
+  Future<void> delete(String key) {
+    calls.add('delete');
+    return super.delete(key);
+  }
 }
 
 /// A resolver that never produces a key — models a locked profile or a mapping

@@ -22,6 +22,8 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/planted_objects.dart';
+
 JSObject _jsError(String name, [String message = 'm']) {
   final error = globalContext
       .getProperty<JSFunction>('Error'.toJS)
@@ -135,7 +137,7 @@ typedef _StoreCall = ({String store, String? key});
 /// Records every call of `IDBObjectStore.prototype.[method]` into the
 /// returned list, with the store it was made on and its first argument when
 /// that is a string.
-List<_StoreCall> _recordStoreCalls(String method) {
+List<_StoreCall> _recordStoreCalls(String method, {int keyIndex = 0}) {
   final calls = <_StoreCall>[];
   final proto = _prototype('IDBObjectStore');
   _patch(
@@ -148,11 +150,30 @@ List<_StoreCall> _recordStoreCalls(String method) {
     ) {
       calls.add((
         store: (self as web.IDBObjectStore).name,
-        key: _stringArgument(args, 0),
+        key: _stringArgument(args, keyIndex),
       ));
     }),
   );
   return calls;
+}
+
+/// Counts the steps of every cursor from now on (`IDBCursor.continue`); the
+/// returned function reads the count.
+int Function() _countCursorSteps() {
+  var steps = 0;
+  final proto = _prototype('IDBCursor');
+  _patch(
+    proto,
+    'continue',
+    _afterCall(proto.getProperty<JSFunction>('continue'.toJS), (
+      JSObject self,
+      JSAny? result,
+      JSObject args,
+    ) {
+      steps++;
+    }),
+  );
+  return () => steps;
 }
 
 /// A JS function that calls [original] with the caller's own `this` and
@@ -646,6 +667,17 @@ void runIndexedDbCommitBattery() {
         },
       );
 
+      test('a prefixed scope names the caller\'s key when materialize finds '
+          'nothing', () async {
+        final scope = StorageScope(backend, keyPrefix: 'user/u1');
+        await expectLater(
+          scope.materialize('missing'),
+          throwsA(
+            isA<FileNotFoundError>().having((e) => e.key, 'key', 'missing'),
+          ),
+        );
+      });
+
       test('a closed connection is a ReadError', () async {
         final proto = _prototype('IDBDatabase');
         _patch(
@@ -667,6 +699,99 @@ void runIndexedDbCommitBattery() {
                   'cause',
                   startsWith('InvalidStateError'),
                 ),
+          ),
+        );
+      });
+    });
+
+    // A write that fails with an `InvalidStateError` after another write
+    // failed may follow from that failure (Chrome closes the connections of
+    // the origin after a backing-store error), so the error says what is
+    // known: an earlier write failed. Once a write has committed, that failure
+    // is forgotten.
+    group('an InvalidStateError after an earlier failed write', () {
+      void throwInvalidStateOnTransaction() {
+        final proto = _prototype('IDBDatabase');
+        _patch(
+          proto,
+          'transaction',
+          _throwingFunction(
+            proto.getProperty<JSFunction>('transaction'.toJS),
+            'InvalidStateError',
+            null,
+          ),
+        );
+      }
+
+      Future<void> failOnePut() async {
+        _throwOnPut('DataError');
+        await expectLater(
+          raw.write('first', _bytes(8)),
+          throwsA(isA<WriteError>()),
+        );
+        _restorePatches();
+      }
+
+      test('names the earlier failure as a possible cause', () async {
+        await failOnePut();
+        throwInvalidStateOnTransaction();
+
+        await expectLater(
+          raw.write('second', _bytes(8)),
+          throwsA(
+            isA<WriteError>()
+                .having((e) => e.key, 'key', 'second')
+                .having(
+                  (e) => '${e.cause}',
+                  'cause',
+                  allOf(
+                    contains('earlier write failed'),
+                    contains('DataError'),
+                    contains('might follow'),
+                    contains('InvalidStateError'),
+                    isNot(contains('closed')),
+                  ),
+                ),
+          ),
+        );
+      });
+
+      test(
+        'does not mention the earlier failure once a write committed',
+        () async {
+          await failOnePut();
+          await raw.write('committed', _bytes(8));
+          throwInvalidStateOnTransaction();
+
+          await expectLater(
+            raw.write('second', _bytes(8)),
+            throwsA(
+              isA<WriteError>().having(
+                (e) => '${e.cause}',
+                'cause',
+                allOf(
+                  startsWith('InvalidStateError'),
+                  isNot(contains('DataError')),
+                  isNot(contains('earlier')),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
+      test('an InvalidStateError with no earlier failure is reported as it '
+          'is', () async {
+        throwInvalidStateOnTransaction();
+
+        await expectLater(
+          raw.write('second', _bytes(8)),
+          throwsA(
+            isA<WriteError>().having(
+              (e) => '${e.cause}',
+              'cause',
+              startsWith('InvalidStateError'),
+            ),
           ),
         );
       });
@@ -824,12 +949,213 @@ void runIndexedDbCommitBattery() {
         },
       );
 
+      test('a page of 10 records opens no value cursor, reads no chunk record '
+          'and reads each manifest it returns once', () async {
+        // 100 objects of four chunk records and one manifest each: the keys
+        // of a page are records, so a page of 10 holds two objects.
+        final many = IndexedDbBackend(
+          dbName: 'cellar_commit_page_${counter++}',
+          chunkSize: 100,
+        );
+        try {
+          for (var i = 0; i < 100; i++) {
+            await many.write('o${'$i'.padLeft(3, '0')}', _bytes(350));
+          }
+          final cursors = _recordStoreCalls('openCursor');
+          final gets = _recordStoreCalls('get');
+          final valueReads = _recordStoreCalls('getAll');
+          final keyReads = _recordStoreCalls('getAllKeys');
+
+          final page = await many.listPage('', limit: 10);
+
+          expect(page.entries.map((entry) => entry.key), ['o000', 'o001']);
+          expect(page.entries.map((entry) => entry.storedBytes), [350, 350]);
+          expect(page.cursor, isNotNull);
+          expect(cursors.where((call) => call.store == 'files'), isEmpty);
+          expect(valueReads.where((call) => call.store == 'files'), isEmpty);
+          expect(keyReads.where((call) => call.store == 'files'), hasLength(1));
+          expect([
+            for (final call in gets)
+              if (call.store == 'files') call.key,
+          ], unorderedEquals(['o000__manifest', 'o001__manifest']));
+          _restorePatches();
+
+          // The whole walk returns each object once, at the same cost per
+          // page.
+          final seen = <String>[];
+          String? next;
+          do {
+            final more = await many.listPage('', cursor: next, limit: 10);
+            seen.addAll(more.entries.map((entry) => entry.key));
+            next = more.cursor;
+          } while (next != null);
+          expect(seen, [
+            for (var i = 0; i < 100; i++) 'o${'$i'.padLeft(3, '0')}',
+          ]);
+        } finally {
+          _restorePatches();
+          await many.deletePrefix('');
+          await many.dispose();
+        }
+      });
+
       test('a buffered write commits in one read-write transaction', () async {
         final opened = _recordTransactions();
 
         await backend.write('k', threeChunks);
 
         expect(opened.where((t) => t.mode == 'readwrite'), hasLength(1));
+      });
+
+      group('a move', () {
+        test('puts each chunk under the destination, then commits the '
+            'manifest and the removal of the source in one read-write '
+            'transaction', () async {
+          await backend.write('a', threeChunks);
+          final opened = _recordTransactions();
+          // The key of a put is its second argument.
+          final puts = _recordStoreCalls('put', keyIndex: 1);
+          final deletes = _recordStoreCalls('delete');
+
+          await backend.capabilities.move!.move('a', 'b');
+
+          expect(
+            [for (final call in puts) call.key],
+            [
+              for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', 0, i),
+              'b__manifest',
+            ],
+          );
+          expect(
+            [for (final call in deletes) call.key],
+            [
+              'a__manifest',
+              for (var i = 0; i < 3; i++) backend.chunkKeyFor('a', 0, i),
+            ],
+          );
+          // One transaction for each chunk put, and the one commit.
+          expect(opened.where((t) => t.mode == 'readwrite'), hasLength(4));
+          expect(await backend.read('b'), threeChunks);
+          expect(
+            await storedKeys(),
+            unorderedEquals([
+              'b__manifest',
+              for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', 0, i),
+            ]),
+          );
+        });
+
+        test('a commit that aborts leaves the source whole and no object at '
+            'the destination, and the chunk records it copied are removed '
+            'by a delete of the destination', () async {
+          await backend.write('a', threeChunks);
+          _abortAtCommit(commitKeySuffix: 'b__manifest');
+
+          await expectLater(
+            backend.capabilities.move!.move('a', 'b'),
+            throwsA(isA<WriteError>()),
+          );
+          _restorePatches();
+
+          expect(await backend.read('a'), threeChunks);
+          expect(await backend.exists('b'), isFalse);
+          final sourceRecords = unorderedEquals([
+            'a__manifest',
+            for (var i = 0; i < 3; i++) backend.chunkKeyFor('a', 0, i),
+          ]);
+          // The lost connection took the cleanup with the commit: the copied
+          // chunks are garbage, with no manifest to name them.
+          expect(
+            (await storedKeys()).where((k) => k.startsWith('b')),
+            isNotEmpty,
+          );
+
+          await backend.delete('b');
+
+          expect(await storedKeys(), sourceRecords);
+        });
+      });
+
+      test('a write with no conflict makes only the requests of the checks and '
+          'no lookup for a waiver', () async {
+        final opened = _recordTransactions();
+        final puts = _recordStoreCalls('put');
+        final gets = _recordStoreCalls('get');
+        final counts = _recordStoreCalls('count');
+        final keyReads = _recordStoreCalls('getAllKeys');
+        final cursors = _recordStoreCalls('openKeyCursor');
+        final steps = _countCursorSteps();
+
+        await backend.write('a/b/c/k', _bytes(4096));
+
+        expect(
+          opened.map((t) => t.mode),
+          unorderedEquals(['readonly', 'readonly', 'readwrite']),
+        );
+        expect(puts, hasLength(2));
+        expect(gets, hasLength(1));
+        // The look for leftovers of the key, and one key of the registry; the
+        // look for an object under the key is a key cursor.
+        expect(keyReads, hasLength(2));
+        expect(cursors, hasLength(1));
+        expect(steps(), 0);
+        // Two stores for each of the three ancestors, and nothing more.
+        expect(counts, hasLength(6));
+      });
+
+      group('looking for an object under a key', () {
+        const chunks = 300;
+
+        Future<void> putChunkRecords(String key) async {
+          for (var i = 0; i < chunks; i++) {
+            await raw.write(
+              '$key${ChunkedBackend.generationPrefix}0'
+              '${ChunkedBackend.chunkPrefix}$i',
+              _bytes(1),
+            );
+          }
+        }
+
+        test(
+          'walks the keys one at a time and stops at the manifest',
+          () async {
+            // The manifest sorts after its 300 chunk records.
+            await putChunkRecords('a/x');
+            await plantChunkedObject(raw, 'a/x', _bytes(1));
+            final keyReads = _recordStoreCalls('getAllKeys');
+            final cursors = _recordStoreCalls('openKeyCursor');
+            final steps = _countCursorSteps();
+
+            await expectLater(
+              backend.write('a', _bytes(8)),
+              throwsA(
+                isA<KeyConflictError>()
+                    .having((e) => e.key, 'key', 'a')
+                    .having((e) => e.conflictsWith, 'conflictsWith', 'a/x'),
+              ),
+            );
+
+            // The only key list of the objects store is the chunk layer's own
+            // look for leftovers of the key; the rest is a cursor.
+            expect(
+              keyReads.where((call) => call.store == 'files'),
+              hasLength(1),
+            );
+            expect(
+              cursors.where((call) => call.store == 'files'),
+              hasLength(1),
+            );
+            expect(steps(), inInclusiveRange(chunks, chunks + 2));
+          },
+        );
+
+        test('chunk records with no manifest are not a conflict', () async {
+          await putChunkRecords('b/x');
+
+          await backend.write('b', _bytes(8));
+
+          expect(await backend.read('b'), _bytes(8));
+        });
       });
 
       test('a delete commits in one read-write transaction', () async {

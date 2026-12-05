@@ -2,10 +2,13 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/key_validation.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/write_options.dart';
 
@@ -43,7 +46,8 @@ import 'package:cellar/src/core/write_options.dart';
 //
 // DESIGN NOTE — the scope is deliberately thin.
 //
-// One job: validate keys + prepend the tenant prefix. No encryption
+// One job: validate keys + prepend the tenant prefix, and strip it again from
+// the keys of results and errors. No encryption
 // decisions, no key resolution, no content-type guessing. Those live
 // in decorators (EncryptedBackend, ChunkedBackend) or in the caller.
 // If you're tempted to add behavior here, it almost always belongs in
@@ -92,14 +96,19 @@ class StorageScope {
   // WRITE
   // ══════════════════════════════════════════════════════════════════════════
 
-  /// Validate [path], apply the prefix, write [bytes] at the scoped key.
+  /// Validate [path] and the metadata in [options], apply the prefix, write
+  /// [bytes] at the scoped key.
+  ///
+  /// Throws [ArgumentError] when the metadata uses a name cellar keeps (see
+  /// [validateMetadata]).
   Future<void> write(
     String path,
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
   ]) {
-    validateKey(path);
-    return _backend.write(key(path), bytes, options);
+    validateKeyForWrite(path);
+    validateMetadata(options.metadata);
+    return _forCaller(() => _backend.write(key(path), bytes, options));
   }
 
   /// Streaming variant of [write] — constant memory for any size.
@@ -108,8 +117,11 @@ class StorageScope {
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
   ]) {
-    validateKey(path);
-    return _backend.writeStream(key(path), byteStream, options);
+    validateKeyForWrite(path);
+    validateMetadata(options.metadata);
+    return _forCaller(
+      () => _backend.writeStream(key(path), byteStream, options),
+    );
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -120,13 +132,13 @@ class StorageScope {
   /// when absent.
   Future<Uint8List> read(String path) {
     validateKey(path);
-    return _backend.read(key(path));
+    return _forCaller(() => _backend.read(key(path)));
   }
 
   /// Streaming variant of [read].
   Stream<List<int>> readStream(String path) {
     validateKey(path);
-    return _backend.readStream(key(path));
+    return _forCallerStream(_backend.readStream(key(path)), const {});
   }
 
   /// Read [length] bytes starting at [start] from the scoped key.
@@ -136,7 +148,9 @@ class StorageScope {
     required int length,
   }) {
     validateKey(path);
-    return _backend.readRange(key(path), start: start, length: length);
+    return _forCaller(
+      () => _backend.readRange(key(path), start: start, length: length),
+    );
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -146,27 +160,65 @@ class StorageScope {
   /// Metadata without the body; null when the scoped key is absent.
   Future<ObjectInfo?> head(String path) async {
     validateKey(path);
-    final info = await _backend.head(key(path));
+    final info = await _forCaller(() => _backend.head(key(path)));
     return info == null ? null : _unscoped(info);
   }
 
   /// Whether the scoped key exists.
   Future<bool> exists(String path) {
     validateKey(path);
-    return _backend.exists(key(path));
+    return _forCaller(() => _backend.exists(key(path)));
   }
 
   /// Replace contentType + metadata at the scoped key, bytes untouched.
+  ///
+  /// Throws [ArgumentError] when the metadata uses a name cellar keeps (see
+  /// [validateMetadata]).
   Future<void> updateMetadata(
     String path, {
     String? contentType,
     Map<String, String> metadata = const {},
   }) {
-    validateKey(path);
-    return _backend.updateMetadata(
-      key(path),
-      contentType: contentType,
-      metadata: metadata,
+    validateKeyForWrite(path);
+    validateMetadata(metadata);
+    return _forCaller(
+      () => _backend.updateMetadata(
+        key(path),
+        contentType: contentType,
+        metadata: metadata,
+      ),
+    );
+  }
+
+  /// Change the metadata at the scoped key: the metadata with the names in
+  /// [remove] taken out and the entries of [set] put in. The content type
+  /// and the bytes are untouched. A key in both [set] and [remove] ends up
+  /// set. Throws `FileNotFoundError` when there is no object, and
+  /// [ArgumentError] when [set] uses a name cellar keeps (see
+  /// [validateMetadata]).
+  ///
+  /// It reads the object's metadata and writes the merged map in one
+  /// [updateMetadata], so a crash leaves the old metadata or the new, never
+  /// a mix. Like every write to one key it is not safe against another
+  /// writer of the same key at the same time: a change made between the
+  /// read and the write is lost.
+  Future<void> patchMetadata(
+    String path, {
+    Map<String, String> set = const {},
+    Iterable<String> remove = const {},
+  }) async {
+    validateKeyForWrite(path);
+    validateMetadata(set);
+    final info = await head(path);
+    if (info == null) throw FileNotFoundError(path);
+    await updateMetadata(
+      path,
+      contentType: info.contentType,
+      metadata: {
+        for (final entry in info.metadata.entries)
+          if (!remove.contains(entry.key)) entry.key: entry.value,
+        ...set,
+      },
     );
   }
 
@@ -177,13 +229,13 @@ class StorageScope {
   /// Delete the scoped key. No-op when absent.
   Future<void> delete(String path) {
     validateKey(path);
-    return _backend.delete(key(path));
+    return _forCaller(() => _backend.delete(key(path)));
   }
 
   /// Delete every scoped key under [pathPrefix] (raw string prefix).
   Future<void> deletePrefix(String pathPrefix) {
     validatePrefix(pathPrefix);
-    return _backend.deletePrefix(prefix(pathPrefix));
+    return _forCaller(() => _backend.deletePrefix(prefix(pathPrefix)));
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -193,8 +245,38 @@ class StorageScope {
   /// List every scoped key under [pathPrefix] (raw string prefix).
   Future<List<ObjectInfo>> list(String pathPrefix) async {
     validatePrefix(pathPrefix);
-    final objects = await _backend.list(prefix(pathPrefix));
+    final objects = await _forCaller(() => _backend.list(prefix(pathPrefix)));
     return objects.map(_unscoped).toList();
+  }
+
+  /// One page of the scoped keys under [pathPrefix] (raw string prefix): see
+  /// [StorageBackend.listPage]. Keys are scope-relative, as in [list], and a
+  /// cursor is for the same [pathPrefix] and the same scope that made it.
+  Future<ListPage> listPage(
+    String pathPrefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    validatePrefix(pathPrefix);
+    final page = await _forCaller(
+      () => _backend.listPage(prefix(pathPrefix), cursor: cursor, limit: limit),
+    );
+    return ListPage(
+      entries: [for (final entry in page.entries) _unscopedEntry(entry)],
+      cursor: page.cursor,
+    );
+  }
+
+  ObjectEntry _unscopedEntry(ObjectEntry entry) {
+    final p = keyPrefix;
+    if (p == null) return entry;
+    final scoped = '$p/';
+    if (!entry.key.startsWith(scoped)) return entry;
+    return ObjectEntry(
+      key: entry.key.substring(scoped.length),
+      storedBytes: entry.storedBytes,
+      lastModified: entry.lastModified,
+    );
   }
 
   /// Like [list] but returns just the keys.
@@ -211,16 +293,38 @@ class StorageScope {
   /// Copy within this scope, metadata included.
   Future<void> copy(String sourcePath, String destPath) {
     validateKey(sourcePath);
-    validateKey(destPath);
-    return _backend.copy(key(sourcePath), key(destPath));
+    validateKeyForWrite(destPath);
+    return _forCaller(() => _backend.copy(key(sourcePath), key(destPath)));
   }
 
-  /// Copy then delete the source. Not atomic across the two steps.
+  /// Move within this scope, metadata included.
+  ///
+  /// A backend that offers `capabilities.move` renames the object, which
+  /// costs no copy of its bytes, and the object keeps the time it was written.
+  /// Any other backend copies, then deletes the source, and a crash between
+  /// the two steps leaves both: the time is then the copy's.
+  ///
+  /// A move onto the same key does nothing to the object: it stays as it
+  /// is, and a missing object still throws `FileNotFoundError`.
   Future<void> move(String sourcePath, String destPath) async {
     validateKey(sourcePath);
     validateKey(destPath);
-    await _backend.copy(key(sourcePath), key(destPath));
-    await _backend.delete(key(sourcePath));
+    final source = key(sourcePath);
+    if (source == key(destPath)) {
+      if (!await _forCaller(() => _backend.exists(source))) {
+        throw FileNotFoundError(sourcePath);
+      }
+      return;
+    }
+    validateKeyForWrite(destPath);
+    final dest = key(destPath);
+    final mover = _backend.capabilities.move;
+    if (mover != null) {
+      await _forCaller(() => mover.move(source, dest));
+      return;
+    }
+    await _forCaller(() => _backend.copy(source, dest));
+    await _forCaller(() => _backend.delete(source));
   }
 
   /// Copy into another scope — the backends must share a
@@ -231,8 +335,12 @@ class StorageScope {
     String destPath,
   ) {
     validateKey(sourcePath);
-    validateKey(destPath);
-    return _backend.copy(key(sourcePath), dest.key(destPath));
+    validateKeyForWrite(destPath);
+    return _forCaller(
+      () => _backend.copy(key(sourcePath), dest.key(destPath)),
+      known: {key(sourcePath): sourcePath, dest.key(destPath): destPath},
+      owner: dest,
+    );
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -244,8 +352,9 @@ class StorageScope {
   /// The returned file's `key` is scope-relative again, like every other
   /// result this scope hands back.
   Future<DatabaseFile> databaseFile(String path) async {
-    validateKey(path);
-    final file = await _host(path).databaseFile(key(path));
+    validateKeyForWrite(path);
+    final host = _host(path);
+    final file = await _forCaller(() => host.databaseFile(key(path)));
     return _rekey(file, path);
   }
 
@@ -253,9 +362,9 @@ class StorageScope {
   /// when the backend cannot host database files at all.
   Future<bool> isDatabaseFile(String path) {
     validateKey(path);
-    final backend = _backend;
-    if (backend is! DatabaseFileHost) return Future.value(false);
-    return (backend as DatabaseFileHost).isDatabaseFile(key(path));
+    final host = _backend.capabilities.databaseFiles;
+    if (host == null) return Future.value(false);
+    return _forCaller(() => host.isDatabaseFile(key(path)));
   }
 
   /// Copy the database file at the scoped [sourcePath] to [destPath] in
@@ -266,25 +375,130 @@ class StorageScope {
     String destPath,
   ) {
     validateKey(sourcePath);
-    validateKey(destPath);
-    return _host(sourcePath).copyDatabaseFile(
-      key(sourcePath),
-      dest._host(destPath),
-      dest.key(destPath),
+    validateKeyForWrite(destPath);
+    final sourceHost = _host(sourcePath);
+    final destHost = dest._host(destPath);
+    return _forCaller(
+      () => sourceHost.copyDatabaseFile(
+        key(sourcePath),
+        destHost,
+        dest.key(destPath),
+      ),
+      known: {key(sourcePath): sourcePath, dest.key(destPath): destPath},
+      owner: dest,
     );
   }
 
-  DatabaseFileHost _host(String path) {
-    final backend = _backend;
-    if (backend is! DatabaseFileHost) {
-      throw DatabaseFileUnsupportedError(
-        path,
-        backend: backend.runtimeType.toString(),
+  // ══════════════════════════════════════════════════════════════════════════
+  // ERRORS NAME THE CALLER'S KEY
+  // ══════════════════════════════════════════════════════════════════════════
+  //
+  // The tenant prefix is how a scope stores keys, and nothing a caller sees.
+  // Every call that reaches the backend runs in [_forCaller] or
+  // [_forCallerStream], which rethrow a [StorageError] that names a key under
+  // the prefix as the same error naming the key the caller wrote. A call that
+  // involves two scopes says which key belongs to which: [known] maps the
+  // backend keys the call used to the caller's, and [owner] is the scope that
+  // strips the prefix off any other key (a conflicting key lives where the
+  // destination does). Errors the scope itself raises name the caller's key
+  // already and never pass through here.
+
+  /// The key the caller wrote for the backend key [backendKey], or null when
+  /// it is not under the prefix of [owner].
+  static String? _callerKey(
+    String backendKey,
+    Map<String, String> known,
+    StorageScope owner,
+  ) {
+    final mapped = known[backendKey];
+    if (mapped != null) return mapped;
+    final prefix = owner.keyPrefix;
+    if (prefix == null || !backendKey.startsWith('$prefix/')) return null;
+    return backendKey.substring(prefix.length + 1);
+  }
+
+  /// [error] naming the caller's keys, or [error] itself when none of its keys
+  /// is under a prefix. The type, the cause and the stack are kept.
+  static StorageError _callers(
+    StorageError error,
+    Map<String, String> known,
+    StorageScope owner,
+  ) {
+    final key = error.key;
+    final named = key == null ? null : _callerKey(key, known, owner);
+    if (error is KeyConflictError) {
+      final other = _callerKey(error.conflictsWith, known, owner);
+      if (named == null && other == null) return error;
+      return KeyConflictError(
+        named ?? key ?? '',
+        conflictsWith: other ?? error.conflictsWith,
       );
     }
-    // `is` does not promote to an unrelated interface — the cast is the
-    // narrowing the check just proved safe.
-    return backend as DatabaseFileHost;
+    return named == null ? error : rekeyed(error, named);
+  }
+
+  /// Runs [call], a call to the backend, so that an error it throws names the
+  /// caller's keys. With no prefix on either scope there is nothing to map
+  /// and [call] runs as it is.
+  Future<T> _forCaller<T>(
+    Future<T> Function() call, {
+    Map<String, String> known = const {},
+    StorageScope? owner,
+  }) {
+    final scope = owner ?? this;
+    if (keyPrefix == null && scope.keyPrefix == null) return call();
+    return _mapErrors(call, known, scope);
+  }
+
+  static Future<T> _mapErrors<T>(
+    Future<T> Function() call,
+    Map<String, String> known,
+    StorageScope owner,
+  ) async {
+    try {
+      return await call();
+    } on StorageError catch (error, stack) {
+      final named = _callers(error, known, owner);
+      if (identical(named, error)) rethrow;
+      Error.throwWithStackTrace(named, stack);
+    }
+  }
+
+  /// [source], with the errors it throws, at any point of the stream, naming
+  /// the caller's keys.
+  Stream<List<int>> _forCallerStream(
+    Stream<List<int>> source,
+    Map<String, String> known,
+  ) {
+    if (keyPrefix == null) return source;
+    return _mapStreamErrors(source, known, this);
+  }
+
+  static Stream<List<int>> _mapStreamErrors(
+    Stream<List<int>> source,
+    Map<String, String> known,
+    StorageScope owner,
+  ) async* {
+    try {
+      await for (final chunk in source) {
+        yield chunk;
+      }
+    } on StorageError catch (error, stack) {
+      final named = _callers(error, known, owner);
+      if (identical(named, error)) rethrow;
+      Error.throwWithStackTrace(named, stack);
+    }
+  }
+
+  DatabaseFileHost _host(String path) {
+    final host = _backend.capabilities.databaseFiles;
+    if (host == null) {
+      throw DatabaseFileUnsupportedError(
+        path,
+        backend: _backend.runtimeType.toString(),
+      );
+    }
+    return host;
   }
 
   static DatabaseFile _rekey(DatabaseFile file, String path) => switch (file) {
@@ -304,7 +518,7 @@ class StorageScope {
 
   /// Total size in bytes of every object under a path prefix.
   Future<int> totalSize(String pathPrefix) async {
-    final objects = await _backend.list(prefix(pathPrefix));
+    final objects = await _forCaller(() => _backend.list(prefix(pathPrefix)));
     var total = 0;
     for (final o in objects) {
       total += o.size;
@@ -314,7 +528,7 @@ class StorageScope {
 
   /// Size in bytes of one object (0 if not found).
   Future<int> objectSize(String path) async {
-    final info = await _backend.head(key(path));
+    final info = await _forCaller(() => _backend.head(key(path)));
     return info?.size ?? 0;
   }
 
@@ -332,10 +546,12 @@ class StorageScope {
     bool exclusive = false,
   }) {
     validateKey(path);
-    return _backend.materialize(
-      key(path),
-      decrypt: decrypt,
-      exclusive: exclusive,
+    return _forCaller(
+      () => _backend.materialize(
+        key(path),
+        decrypt: decrypt,
+        exclusive: exclusive,
+      ),
     );
   }
 }

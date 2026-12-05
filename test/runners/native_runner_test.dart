@@ -6,6 +6,8 @@
 /// in test/platform/ and never appear here.
 library;
 
+import 'dart:typed_data';
+
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
 import '../batteries/chunk_records_battery.dart';
@@ -15,8 +17,14 @@ import '../batteries/chunked_commit_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/key_namespace_battery.dart';
+import '../batteries/legacy_pair_battery.dart';
+import '../batteries/move_bucket_battery.dart';
+import '../batteries/move_time_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
+import '../harness/atomic_backend.dart';
+import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 
@@ -29,6 +37,20 @@ void main() {
     'ChunkedBackend over InMemory',
     create: () =>
         ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
+  );
+  runStorageBackendConformance(
+    'ChunkedBackend over a wrapper that hides a chunk store',
+    create: () => ChunkedBackend(
+      backing: CapabilityWrapper(AtomicBackend(InMemoryBackend())),
+      chunkSize: 64 * 1024,
+    ),
+  );
+  runStorageBackendConformance(
+    'ChunkedBackend over a chunk store',
+    create: () => ChunkedBackend(
+      backing: AtomicBackend(InMemoryBackend()),
+      chunkSize: 64 * 1024,
+    ),
   );
   runStorageBackendConformance(
     'EncryptedBackend over InMemory',
@@ -50,4 +72,27 @@ void main() {
   runCellarBattery();
   runChangesBattery();
   runStackBattery();
+  runKeyNamespaceBattery('InMemoryBackend', InMemoryBackend.new);
+  runMoveTimeBattery('ChunkedBackend over a chunk store', () {
+    final memory = InMemoryBackend();
+    return (
+      stack: ChunkedBackend(backing: AtomicBackend(memory)),
+      restamp: (String key, DateTime when) async =>
+          memory.setLastModified('$key${ChunkedBackend.manifestSuffix}', when),
+      records: () async => [for (final info in await memory.list('')) info.key],
+    );
+  });
+  runMoveBucketBattery('InMemoryBackend', InMemoryBackend.new);
+  runMoveBucketBattery(
+    'ChunkedBackend over InMemoryBackend',
+    () => ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
+  );
+  runLegacyPairBattery('InMemoryBackend (runner)', () {
+    final memory = InMemoryBackend();
+    return (
+      stack: memory,
+      plant: (String key, Uint8List bytes) async => memory.plant(key, bytes),
+      readable: true,
+    );
+  });
 }

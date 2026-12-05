@@ -4,13 +4,17 @@ import 'package:meta/meta.dart';
 
 import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/decorators/chunked/chunk_records.dart';
-import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
-import 'package:cellar/src/core/database_file.dart';
-import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/backend_capabilities.dart';
+import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/key_validation.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_mover.dart';
+import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/core/errors.dart';
 
@@ -93,19 +97,13 @@ import 'package:cellar/src/core/errors.dart';
 /// arbitrarily-large object as a platform-local handle is
 /// platform-specific (filesystem path on native, Blob URL on web).
 /// Subclasses or wrapping decorators provide it.
-class ChunkedBackend
-    with DisposeGuard
-    implements StorageBackend, DatabaseFileHost {
+class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// Wrap [backing], splitting every object into [chunkSize]-byte records.
   ChunkedBackend({
     required StorageBackend backing,
     this.chunkSize = defaultChunkSize,
   }) : _backing = backing,
-       // `is` does not promote to an unrelated interface — the cast is the
-       // narrowing the check just proved safe.
-       _store = backing is ChunkStoreBacking
-           ? backing as ChunkStoreBacking
-           : null;
+       _store = backing.capabilities.chunkStore;
 
   /// Default chunk size — 64 KiB.
   ///
@@ -128,13 +126,25 @@ class ChunkedBackend
   /// Per-chunk record marker. The chunk index follows it.
   static const String chunkPrefix = '__c';
 
-  /// Manifest-metadata keys this layer maintains. Constants because the
-  /// writer and the decoder must never drift.
-  static const String _metaGeneration = 'generation';
-  static const String _metaChunkCount = 'chunkCount';
-  static const String _metaTotalSize = 'totalSize';
-
   final StorageBackend _backing;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
+    // A database file is not chunked: the engine opens it where the backing
+    // put it, so this layer offers the backing's host itself.
+    databaseFiles: _backing.capabilities.databaseFiles,
+    // A chunk layer is not a chunk store.
+    chunkStore: null,
+    // Every chunk record's name carries the object's key, so a move copies
+    // every record under the destination's names. The layer offers it only
+    // over a chunk store, whose one step puts the destination's manifest with
+    // the source's written time and deletes the source: over any other
+    // backing the time cannot be kept, so a move is the scope's copy and
+    // delete.
+    move: _store == null ? null : _ChunkedMover(this),
+  );
+
+  @override
+  BackendCapabilities get capabilities => _capabilities;
 
   /// The backing's atomic steps, when it offers them.
   final ChunkStoreBacking? _store;
@@ -166,7 +176,7 @@ class ChunkedBackend
   // (`k__manifest`, `k__g3__c7`) are this layer's own, so a [StorageError]
   // from the backing that names one is rethrown, as the same kind, naming
   // the object. Every public method that takes a key runs its body in
-  // [namingKey] (or [_namingPrefix]), and nothing else converts.
+  // [_naming] (or [_namingPrefix]), and nothing else converts.
 
   /// The key of the object that owns the record [recordKey], or null when
   /// it is not one of this layer's records.
@@ -184,19 +194,25 @@ class ChunkedBackend
     final named = error.key;
     if (named == null || keys.contains(named)) return error;
     final owner = _ownerOf(named);
-    return owner != null && keys.contains(owner)
-        ? rekeyed(error, owner)
-        : error;
+    if (owner == null || !keys.contains(owner)) return error;
+    // A conflict between two records names the other record too.
+    if (error is KeyConflictError) {
+      return KeyConflictError(
+        owner,
+        conflictsWith: _ownerOf(error.conflictsWith) ?? error.conflictsWith,
+      );
+    }
+    return rekeyed(error, owner);
   }
 
-  /// Runs [body], an operation on the caller's [key]: a [StorageError] that
-  /// names one of the object's records is rethrown naming [key].
+  /// Reads one chunk record of [key] exactly as [read] does: a chunk the
+  /// manifest names and the backing lacks is a [CorruptedFileError], and any
+  /// other failure names [key].
   ///
-  /// For a subclass that reads the object's records itself (as the web
-  /// `materialize` does): its failures must name the object too.
+  /// For a subclass whose [materialize] reads chunk records itself.
   @protected
-  Future<T> namingKey<T>(String key, Future<T> Function() body) =>
-      _naming([key], body);
+  Future<Uint8List> readChunk(String key, int generation, int index) =>
+      _naming([key], () => _readChunk(key, generation, index));
 
   Future<T> _naming<T>(List<String> keys, Future<T> Function() body) async {
     try {
@@ -234,10 +250,25 @@ class ChunkedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseOwnNames(key, options.metadata);
     await _naming([key], () => _write(key, bytes, options));
   }
 
+  /// Refuses a name this layer keeps in the manifest: the manifest is
+  /// written from the caller's map plus these names, so a caller's value
+  /// could only replace the layer's own.
+  void _refuseOwnNames(String key, Map<String, String> metadata) =>
+      refuseOwnMetadataNames(
+        metadata,
+        chunkedMetadataNames,
+        key: key,
+        layer: 'ChunkedBackend',
+      );
+
   Future<void> _write(String key, Uint8List bytes, WriteOptions options) async {
+    // Over a chunk store the commit checks the key; without one the check
+    // comes first, as separate calls.
+    if (_store == null) await _requireFreeKey(key);
     final previous = await _readManifest(key);
     await _removeGarbage(key, previous);
     final generation = (previous?.generation ?? -1) + 1;
@@ -264,7 +295,9 @@ class ChunkedBackend
         contentType: options.contentType,
         metadata: options.metadata,
       );
-      await store.applyAtomically(
+      await _applyCreating(
+        store,
+        key,
         puts: puts,
         deletes: _chunkKeys(key, previous),
       );
@@ -300,6 +333,7 @@ class ChunkedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseOwnNames(key, options.metadata);
     await _naming([key], () => _writeStream(key, byteStream, options));
   }
 
@@ -359,7 +393,13 @@ class ChunkedBackend
     fill,
     required String? contentType,
     required Map<String, String> metadata,
+    DateTime? writtenAt,
+    List<String> alsoDelete = const [],
   }) async {
+    // Checked before the first chunk, so a refused write fails early; over a
+    // chunk store the commit checks again, and that check is the one that
+    // counts.
+    await _requireFreeKey(key);
     final previous = await _readManifest(key);
     await _removeGarbage(key, previous);
     final generation = (previous?.generation ?? -1) + 1;
@@ -372,7 +412,9 @@ class ChunkedBackend
       });
       final store = _store;
       if (store != null) {
-        await store.applyAtomically(
+        await _applyCreating(
+          store,
+          key,
           puts: {
             _manifestKey(key): _manifestPut(
               generation: generation,
@@ -382,7 +424,10 @@ class ChunkedBackend
               metadata: metadata,
             ),
           },
-          deletes: _chunkKeys(key, previous),
+          deletes: [...alsoDelete, ..._chunkKeys(key, previous)],
+          writtenAt: writtenAt == null
+              ? const {}
+              : {_manifestKey(key): writtenAt},
         );
       } else {
         await _writeManifest(
@@ -514,6 +559,7 @@ class ChunkedBackend
         contentType: manifest.contentType,
         metadata: manifest.metadata,
         lastModified: manifest.lastModified,
+        encrypted: manifest.encrypted,
       );
     });
   }
@@ -627,6 +673,18 @@ class ChunkedBackend
     return [for (final info in await _backing.list(prefix)) info.key];
   }
 
+  /// The logical key of the manifest record [recordKey], or null when it is
+  /// not a manifest record or its object's key does not begin with [prefix]:
+  /// a raw prefix that ends inside the manifest suffix names no object.
+  String? _manifestOwner(String recordKey, String prefix) {
+    if (!recordKey.endsWith(manifestSuffix)) return null;
+    final logicalKey = recordKey.substring(
+      0,
+      recordKey.length - manifestSuffix.length,
+    );
+    return logicalKey.startsWith(prefix) ? logicalKey : null;
+  }
+
   @override
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
@@ -737,6 +795,7 @@ class ChunkedBackend
             contentType: manifest.contentType,
             metadata: manifest.metadata,
             lastModified: manifest.lastModified,
+            encrypted: manifest.encrypted,
           ),
         );
       }
@@ -744,9 +803,81 @@ class ChunkedBackend
     return results;
   }
 
-  /// Manifests read at once by [list]: bounded, so a large bucket never
-  /// opens thousands of requests together.
+  /// Manifests read at once by [list] and [listPage]: bounded, so a large
+  /// bucket never opens thousands of requests together.
   static const int _listBatch = 32;
+
+  /// A page is a page of the backing's RECORDS, not of objects: an object's
+  /// chunk records fill a page too. So a page may hold fewer than [limit]
+  /// entries, or none, and its cursor is non-null until the records run out.
+  ///
+  /// Over a chunk store the cursor is `r` and the last record key examined,
+  /// so a page of chunk records only still moves the walk on. Over any other
+  /// backing the backing's own cursor is passed through unchanged. Each
+  /// manifest of the page is read once; chunk records are never read.
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    checkNotDisposed();
+    validatePageLimit(limit);
+    return _namingPrefix(prefix, () => _listPage(prefix, cursor, limit));
+  }
+
+  Future<ListPage> _listPage(String prefix, String? cursor, int limit) async {
+    final store = _store;
+    final List<String> recordKeys;
+    final String? next;
+    if (store != null) {
+      final after = cursorKey(cursor, _recordCursorTag, prefix);
+      recordKeys = await store.listKeys(prefix, after: after, limit: limit);
+      next = recordKeys.length < limit
+          ? null
+          : '$_recordCursorTag${recordKeys.last}';
+    } else {
+      final page = await _backing.listPage(
+        prefix,
+        cursor: cursor,
+        limit: limit,
+      );
+      recordKeys = [for (final entry in page.entries) entry.key];
+      next = page.cursor;
+    }
+
+    final logicalKeys = [
+      for (final recordKey in recordKeys)
+        if (_manifestOwner(recordKey, prefix) case final owner?) owner,
+    ];
+    final entries = <ObjectEntry>[];
+    for (var i = 0; i < logicalKeys.length; i += _listBatch) {
+      final batch = logicalKeys.sublist(
+        i,
+        i + _listBatch < logicalKeys.length
+            ? i + _listBatch
+            : logicalKeys.length,
+      );
+      final manifests = await Future.wait([
+        for (final logicalKey in batch) _readManifest(logicalKey),
+      ]);
+      for (var j = 0; j < batch.length; j++) {
+        final manifest = manifests[j];
+        if (manifest == null) continue; // race with delete
+        entries.add(
+          ObjectEntry(
+            key: batch[j],
+            storedBytes: manifest.totalSize,
+            lastModified: manifest.lastModified,
+          ),
+        );
+      }
+    }
+    return ListPage(entries: entries, cursor: next);
+  }
+
+  /// Tag of a cursor over a chunk store: the key of the last record examined.
+  static const String _recordCursorTag = 'r';
 
   // ══════════════════════════════════════════════════════════════════════
   // COPY
@@ -776,6 +907,49 @@ class ChunkedBackend
   }
 
   // ══════════════════════════════════════════════════════════════════════
+  // MOVE
+  // ══════════════════════════════════════════════════════════════════════
+
+  Future<void> _moveObject(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    await _naming([sourceKey, destKey], () => _move(sourceKey, destKey));
+  }
+
+  /// Copies the chunk records under the destination's names one at a time,
+  /// then commits in one step that puts the destination's manifest with the
+  /// source manifest's written time and deletes every record of the source
+  /// (and of a replaced destination's old generation): a crash leaves the
+  /// source, or the destination, never both. The records a move that died
+  /// before its step left under the destination's names are removed by the
+  /// next write or delete of that key, as any dead write's are.
+  Future<void> _move(String sourceKey, String destKey) async {
+    final manifest = await _readManifest(sourceKey);
+    if (manifest == null) throw FileNotFoundError(sourceKey);
+    final sourceRecords = {
+      _manifestKey(sourceKey),
+      ..._chunkKeys(sourceKey, manifest),
+      for (final record in chunkRecordsOf(
+        sourceKey,
+        await _listKeys('$sourceKey$generationPrefix'),
+      ))
+        record.recordKey,
+    }.toList();
+    await _writeChunkedStream(
+      destKey,
+      contentType: manifest.contentType,
+      metadata: manifest.metadata,
+      writtenAt: manifest.lastModified,
+      alsoDelete: sourceRecords,
+      fill: (generation, put) async {
+        for (var i = 0; i < manifest.chunkCount; i++) {
+          await put(i, await _readChunk(sourceKey, manifest.generation, i));
+        }
+        return (chunkCount: manifest.chunkCount, totalSize: manifest.totalSize);
+      },
+    );
+  }
+
+  // ══════════════════════════════════════════════════════════════════════
   // METADATA UPDATE
   // ══════════════════════════════════════════════════════════════════════
 
@@ -786,6 +960,7 @@ class ChunkedBackend
     Map<String, String> metadata = const {},
   }) async {
     checkNotDisposed();
+    _refuseOwnNames(key, metadata);
     await _naming([key], () => _updateMetadata(key, contentType, metadata));
   }
 
@@ -849,56 +1024,108 @@ class ChunkedBackend
   }
 
   // ══════════════════════════════════════════════════════════════════════
-  // DATABASE FILES — forwarded; a chunk is a thing this layer never sees
-  // ══════════════════════════════════════════════════════════════════════
-  //
-  // A database file is not chunked: the engine opens it where the backing
-  // put it. These forward to the backing when it can host one. A backend
-  // that extends this class over a substrate with its own database-file
-  // story (IndexedDB) overrides all three.
-
-  DatabaseFileHost _databaseFileHost(String key) {
-    final backing = _backing;
-    if (backing is! DatabaseFileHost) {
-      throw DatabaseFileUnsupportedError(
-        key,
-        backend: 'ChunkedBackend over ${backing.runtimeType}',
-      );
-    }
-    // `is` does not promote to an unrelated interface — the cast is the
-    // narrowing the check just proved safe.
-    return backing as DatabaseFileHost;
-  }
-
-  @override
-  Future<DatabaseFile> databaseFile(String key) async {
-    checkNotDisposed();
-    return _databaseFileHost(key).databaseFile(key);
-  }
-
-  @override
-  Future<bool> isDatabaseFile(String key) {
-    checkNotDisposed();
-    final backing = _backing;
-    if (backing is! DatabaseFileHost) return Future.value(false);
-    return (backing as DatabaseFileHost).isDatabaseFile(key);
-  }
-
-  @override
-  Future<void> copyDatabaseFile(
-    String sourceKey,
-    DatabaseFileHost dest,
-    String destKey,
-  ) async {
-    checkNotDisposed();
-    return _databaseFileHost(
-      sourceKey,
-    ).copyDatabaseFile(sourceKey, dest, destKey);
-  }
-
-  // ══════════════════════════════════════════════════════════════════════
   // INTERNAL — chunk + manifest record I/O via the backing adapter
   // ══════════════════════════════════════════════════════════════════════
+
+  // ── The key rule ──
+  //
+  // A key is an object or a folder of objects, never both: `a` and `a/x`
+  // cannot both hold an object. A new object's key is refused when an ancestor
+  // is an object (its manifest record exists) or when a manifest record lies
+  // under `<key>/`.
+
+  /// Throws a [KeyConflictError] when [key] cannot become an object, with
+  /// separate calls to the backing. Over a chunk store this is only the early
+  /// check of a streamed write; the commit's own check is the one that
+  /// counts. Without a chunk store it is the whole check, and two writers can
+  /// pass each other: the first to commit wins and the second leaves both
+  /// keys in the store.
+  ///
+  /// A key that already holds an object is never refused: replacing it
+  /// creates no conflict, and a store written by an earlier version may hold
+  /// an object and one below it. Its own manifest is looked up only when a
+  /// conflict is found.
+  Future<void> _requireFreeKey(String key) async {
+    final conflict = await _conflictOf(key);
+    if (conflict == null) return;
+    if (await _backing.exists(_manifestKey(key))) return;
+    throw KeyConflictError(key, conflictsWith: conflict);
+  }
+
+  /// The key of an object that stands in the way of a new object at [key]:
+  /// its nearest ancestor that is an object, else an object below it.
+  Future<String?> _conflictOf(String key) async {
+    for (final ancestor in keyAncestors(key)) {
+      if (await _backing.exists(_manifestKey(ancestor))) return ancestor;
+    }
+    final prefix = '$key/';
+    final store = _store;
+    String? after;
+    String? cursor;
+    while (true) {
+      final List<String> recordKeys;
+      if (store != null) {
+        recordKeys = await store.listKeys(
+          prefix,
+          after: after,
+          limit: _keyRulePage,
+        );
+        if (recordKeys.isNotEmpty) after = recordKeys.last;
+      } else {
+        final page = await _backing.listPage(
+          prefix,
+          cursor: cursor,
+          limit: _keyRulePage,
+        );
+        recordKeys = [for (final entry in page.entries) entry.key];
+        cursor = page.cursor;
+      }
+      for (final recordKey in recordKeys) {
+        if (recordKey.endsWith(manifestSuffix)) {
+          return recordKey.substring(
+            0,
+            recordKey.length - manifestSuffix.length,
+          );
+        }
+      }
+      final last = store != null
+          ? recordKeys.length < _keyRulePage
+          : cursor == null;
+      if (last) return null;
+    }
+  }
+
+  /// Records read at once while looking for an object under a key.
+  static const int _keyRulePage = 64;
+
+  /// [ChunkStoreBacking.applyAtomically] for a write that creates [key]: the
+  /// step also checks the key rule, and a conflict names the keys the caller
+  /// used.
+  Future<void> _applyCreating(
+    ChunkStoreBacking store,
+    String key, {
+    required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
+    required List<String> deletes,
+    Map<String, DateTime> writtenAt = const {},
+  }) async {
+    try {
+      await store.applyAtomically(
+        puts: puts,
+        deletes: deletes,
+        writtenAt: writtenAt,
+        absent: [
+          for (final ancestor in keyAncestors(key)) _manifestKey(ancestor),
+        ],
+        noManifestUnder: '$key/',
+        unlessExists: _manifestKey(key),
+      );
+    } on KeyConflictError catch (error, stack) {
+      Error.throwWithStackTrace(
+        KeyConflictError(key, conflictsWith: error.conflictsWith),
+        stack,
+      );
+    }
+  }
 
   Future<void> _putChunk(
     String key,
@@ -965,10 +1192,10 @@ class ChunkedBackend
     required int totalSize,
     required Map<String, String> metadata,
   }) => {
-    _metaGeneration: '$generation',
-    _metaChunkCount: '$chunkCount',
-    _metaTotalSize: '$totalSize',
     ...metadata,
+    metaGeneration: '$generation',
+    metaChunkCount: '$chunkCount',
+    metaTotalSize: '$totalSize',
   };
 
   Future<ChunkedManifest?> _readManifest(String key) async {
@@ -980,18 +1207,18 @@ class ChunkedBackend
   ({int generation, int chunkCount, int totalSize}) _manifestCounts(
     Map<String, String> raw,
   ) => (
-    generation: int.tryParse(raw[_metaGeneration] ?? '') ?? 0,
-    chunkCount: int.tryParse(raw[_metaChunkCount] ?? '') ?? 0,
-    totalSize: int.tryParse(raw[_metaTotalSize] ?? '') ?? 0,
+    generation: int.tryParse(raw[metaGeneration] ?? '') ?? 0,
+    chunkCount: int.tryParse(raw[metaChunkCount] ?? '') ?? 0,
+    totalSize: int.tryParse(raw[metaTotalSize] ?? '') ?? 0,
   );
 
   ChunkedManifest _decodeManifest(ObjectInfo info) {
     final raw = info.metadata;
     final counts = _manifestCounts(raw);
-    final userMeta = Map<String, String>.from(raw)
-      ..remove(_metaGeneration)
-      ..remove(_metaChunkCount)
-      ..remove(_metaTotalSize);
+    final userMeta = {
+      for (final entry in raw.entries)
+        if (!chunkedMetadataNames.contains(entry.key)) entry.key: entry.value,
+    };
     return ChunkedManifest(
       generation: counts.generation,
       chunkCount: counts.chunkCount,
@@ -999,6 +1226,7 @@ class ChunkedBackend
       contentType: info.contentType,
       metadata: userMeta,
       lastModified: info.lastModified,
+      encrypted: info.encrypted,
     );
   }
 
@@ -1015,6 +1243,17 @@ class ChunkedBackend
   }
 }
 
+/// The mover a [ChunkedBackend] over a chunk store offers.
+final class _ChunkedMover implements ObjectMover {
+  _ChunkedMover(this._backend);
+
+  final ChunkedBackend _backend;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      _backend._moveObject(sourceKey, destKey);
+}
+
 /// In-memory representation of a manifest record.
 class ChunkedManifest {
   /// In-memory decode of one manifest record.
@@ -1025,6 +1264,7 @@ class ChunkedManifest {
     required this.contentType,
     required this.metadata,
     required this.lastModified,
+    required this.encrypted,
   });
 
   /// Write generation whose chunk records this manifest points at. Each
@@ -1046,4 +1286,7 @@ class ChunkedManifest {
 
   /// The manifest record's own timestamp — when the object last changed.
   final DateTime lastModified;
+
+  /// Whether the store below reports the manifest record as encrypted.
+  final bool encrypted;
 }

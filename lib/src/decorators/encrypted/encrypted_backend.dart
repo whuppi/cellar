@@ -3,14 +3,17 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/decorators/encrypted/file_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
-import 'package:cellar/src/core/database_file.dart';
-import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_mover.dart';
+import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 /// Transparent encryption decorator for [StorageBackend].
@@ -55,9 +58,7 @@ import 'package:cellar/src/core/write_options.dart';
 // 3. copy() re-encrypts when source and destination resolve to
 //    different encryption keys (cross-tenant copies, key rotation).
 //    Same-key copies fall through to a raw byte copy.
-class EncryptedBackend
-    with DisposeGuard
-    implements StorageBackend, DatabaseFileHost {
+class EncryptedBackend with DisposeGuard implements StorageBackend {
   /// Wrap [inner] with transparent encryption via [encryptor], resolving
   /// per-object keys through [keyResolver] (or explicit per-write keys).
   EncryptedBackend({
@@ -71,6 +72,21 @@ class EncryptedBackend
        _keyResolver = keyResolver,
        _decryptCache = decryptCache;
 
+  @override
+  late final BackendCapabilities capabilities = BackendCapabilities(
+    // The engine owns a database file's bytes and opens them in place, so
+    // cellar does not encrypt them: the inner host is offered as it is.
+    databaseFiles: _inner.capabilities.databaseFiles,
+    // An encryption layer is not a chunk store.
+    chunkStore: null,
+    // The ciphertext is not bound to the storage key, so an object whose key
+    // is the same on both sides moves as it is; see [_move].
+    move: switch (_inner.capabilities.move) {
+      final inner? => _EncryptedMover(this, inner),
+      null => null,
+    },
+  );
+
   /// Reserved marker for one-shot plaintext temps written by [materialize].
   /// Keys containing this marker are hidden from [list] and swept on the
   /// first materialize after a crash — do not use it in your own key names
@@ -80,12 +96,6 @@ class EncryptedBackend
   /// Marker separating the escaped object key from the version tag in
   /// reusable decrypt-cache entries.
   static const String _cacheEntryMarker = '.dec.';
-
-  /// Sidecar-metadata keys this decorator maintains. Constants because a
-  /// typo in one of the ten-plus sites would silently break encryption
-  /// detection or size reporting.
-  static const String _metaEncrypted = 'encrypted';
-  static const String _metaOriginalSize = 'originalSize';
 
   /// Monotonic disambiguator so concurrent fresh decrypts of the same key
   /// in the same microsecond never collide.
@@ -119,51 +129,6 @@ class EncryptedBackend
   /// Default encryption policy when [WriteOptions.encrypt] is null.
   final bool encryptByDefault;
 
-  // ── Database files — outside encryption ──
-  //
-  // The engine owns the bytes of a database file and opens them in place;
-  // there is nothing here to encrypt or decrypt. The three doors forward
-  // to the wrapped backend untouched, and refuse when it is not a host.
-
-  DatabaseFileHost _databaseFileHost(String key) {
-    final inner = _inner;
-    if (inner is! DatabaseFileHost) {
-      throw DatabaseFileUnsupportedError(
-        key,
-        backend: 'EncryptedBackend over ${inner.runtimeType}',
-      );
-    }
-    // `is` does not promote to an unrelated interface — the cast is the
-    // narrowing the check just proved safe.
-    return inner as DatabaseFileHost;
-  }
-
-  @override
-  Future<DatabaseFile> databaseFile(String key) async {
-    checkNotDisposed();
-    return _databaseFileHost(key).databaseFile(key);
-  }
-
-  @override
-  Future<bool> isDatabaseFile(String key) {
-    checkNotDisposed();
-    final inner = _inner;
-    if (inner is! DatabaseFileHost) return Future.value(false);
-    return (inner as DatabaseFileHost).isDatabaseFile(key);
-  }
-
-  @override
-  Future<void> copyDatabaseFile(
-    String sourceKey,
-    DatabaseFileHost dest,
-    String destKey,
-  ) async {
-    checkNotDisposed();
-    return _databaseFileHost(
-      sourceKey,
-    ).copyDatabaseFile(sourceKey, dest, destKey);
-  }
-
   // ── Write ──
 
   @override
@@ -173,6 +138,7 @@ class EncryptedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
     if (!shouldEncrypt) {
@@ -186,8 +152,8 @@ class EncryptedBackend
       contentType: options.contentType,
       metadata: {
         ...options.metadata,
-        _metaEncrypted: 'true',
-        _metaOriginalSize: bytes.length.toString(),
+        metaEncrypted: 'true',
+        metaOriginalSize: bytes.length.toString(),
       },
     );
     return _inner.write(key, encrypted, encOptions);
@@ -200,6 +166,7 @@ class EncryptedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
     if (!shouldEncrypt) {
@@ -223,13 +190,13 @@ class EncryptedBackend
     final encryptedStream = _encryptor.encryptStream(countingStream, encKey);
 
     // Write encrypted stream to the inner backend.
-    // Initial metadata has _metaEncrypted flag but not originalSize
+    // Initial metadata has metaEncrypted flag but not originalSize
     // (we don't know it yet — the stream hasn't been fully consumed).
     // onProgress is deliberately absent: the counting stream above
     // already reports it in plaintext space.
     final encOptions = WriteOptions(
       contentType: options.contentType,
-      metadata: {...options.metadata, _metaEncrypted: 'true'},
+      metadata: {...options.metadata, metaEncrypted: 'true'},
     );
 
     await _inner.writeStream(key, encryptedStream, encOptions);
@@ -244,8 +211,8 @@ class EncryptedBackend
       contentType: options.contentType,
       metadata: {
         ...options.metadata,
-        _metaEncrypted: 'true',
-        _metaOriginalSize: totalPlainSize.toString(),
+        metaEncrypted: 'true',
+        metaOriginalSize: totalPlainSize.toString(),
       },
     );
   }
@@ -285,7 +252,7 @@ class EncryptedBackend
     final info = await _inner.head(key);
     if (info == null) throw FileNotFoundError(key);
 
-    if (info.metadata[_metaEncrypted] != 'true') {
+    if (info.metadata[metaEncrypted] != 'true') {
       yield* _inner.readStream(key);
       return;
     }
@@ -332,7 +299,7 @@ class EncryptedBackend
     final info = await _inner.head(key);
     if (info == null) throw FileNotFoundError(key);
 
-    if (info.metadata[_metaEncrypted] != 'true') {
+    if (info.metadata[metaEncrypted] != 'true') {
       return _inner.readRange(key, start: start, length: length);
     }
 
@@ -395,17 +362,44 @@ class EncryptedBackend
     // resolve from the header / ciphertext framing. A header that can't
     // even parse means the object can't be decrypted at all — surface
     // that as corruption instead of quietly reporting ciphertext size.
-    if (info.metadata[_metaEncrypted] == 'true') {
-      final sidecarSize = int.tryParse(info.metadata[_metaOriginalSize] ?? '');
+    if (info.metadata[metaEncrypted] == 'true') {
+      final sidecarSize = int.tryParse(info.metadata[metaOriginalSize] ?? '');
       if (sidecarSize != null) {
-        return info.copyWith(size: sidecarSize);
+        return _asSeen(info, size: sidecarSize);
       }
       final g = await _resolveGeometry(key, info);
-      return info.copyWith(size: g.originalSize);
+      return _asSeen(info, size: g.originalSize);
     }
 
     return info;
   }
+
+  /// [info] as a caller sees it: an encrypted object's metadata holds only
+  /// what the caller wrote, since [metaEncrypted] and [metaOriginalSize]
+  /// are this layer's own, and [ObjectInfo.encrypted] says what they said.
+  /// [size] replaces the stored (ciphertext) size.
+  ObjectInfo _asSeen(ObjectInfo info, {required int size}) => info.copyWith(
+    size: size,
+    metadata: _withoutOwnNames(info.metadata),
+    encrypted: true,
+  );
+
+  Map<String, String> _withoutOwnNames(Map<String, String> metadata) => {
+    for (final entry in metadata.entries)
+      if (!encryptedMetadataNames.contains(entry.key)) entry.key: entry.value,
+  };
+
+  /// Refuses a name this layer keeps in the record: the record is written
+  /// from the caller's map plus these names, so a caller's value could only
+  /// replace the layer's own, and a plaintext object marked encrypted could
+  /// not be read.
+  void _refuseOwnNames(String key, Map<String, String> metadata) =>
+      refuseOwnMetadataNames(
+        metadata,
+        encryptedMetadataNames,
+        key: key,
+        layer: 'EncryptedBackend',
+      );
 
   @override
   Future<bool> exists(String key) {
@@ -446,17 +440,36 @@ class EncryptedBackend
         .where((info) => !info.key.contains(decryptTempMarker))
         // Correct sizes for encrypted files using sidecar metadata.
         .map((info) {
-          if (info.metadata[_metaEncrypted] == 'true') {
+          if (info.metadata[metaEncrypted] == 'true') {
             final originalSize = int.tryParse(
-              info.metadata[_metaOriginalSize] ?? '',
+              info.metadata[metaOriginalSize] ?? '',
             );
-            if (originalSize != null) {
-              return info.copyWith(size: originalSize);
-            }
+            return _asSeen(info, size: originalSize ?? info.size);
           }
           return info;
         })
         .toList();
+  }
+
+  /// A page of the inner backend's, with the same keys hidden as in [list].
+  /// An entry's [ObjectEntry.storedBytes] is what the inner backend stores,
+  /// ciphertext included: reading the plaintext size takes the object's
+  /// metadata, which a page does not read.
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    checkNotDisposed();
+    final page = await _inner.listPage(prefix, cursor: cursor, limit: limit);
+    return ListPage(
+      entries: [
+        for (final entry in page.entries)
+          if (!entry.key.contains(decryptTempMarker)) entry,
+      ],
+      cursor: page.cursor,
+    );
   }
 
   // ── Copy ──
@@ -467,7 +480,7 @@ class EncryptedBackend
     final info = await _inner.head(sourceKey);
     if (info == null) throw FileNotFoundError(sourceKey);
 
-    if (info.metadata[_metaEncrypted] != 'true') {
+    if (info.metadata[metaEncrypted] != 'true') {
       // Not encrypted — simple copy
       return _inner.copy(sourceKey, destKey);
     }
@@ -492,9 +505,9 @@ class EncryptedBackend
       );
     }
 
-    // Read-decrypt source → write-encrypt dest, carrying the user metadata
-    // across. writeStream re-derives the internal _metaEncrypted/_metaOriginalSize
-    // flags for the destination, so passing them straight through is harmless.
+    // Read-decrypt source → write-encrypt dest, carrying the caller's
+    // metadata across. writeStream adds this layer's own names for the
+    // destination.
     final plainStream = readStream(sourceKey);
     await writeStream(
       destKey,
@@ -503,9 +516,48 @@ class EncryptedBackend
         encrypt: true,
         encryptionKey: destEncKey,
         contentType: info.contentType,
-        metadata: info.metadata,
+        metadata: _withoutOwnNames(info.metadata),
       ),
     );
+  }
+
+  // ── Move ──
+
+  /// Moves the object the way [copy] decides to copy it, by the encryption
+  /// keys the two keys resolve to: an object that is not encrypted, two
+  /// locked keys and the same key on both sides are the inner backend's move
+  /// ([inner]), since the ciphertext does not depend on the storage key;
+  /// exactly one key throws `EncryptionKeyMissingError`, and two different
+  /// keys re-encrypt the object into the destination, then delete the source.
+  /// The inner moves keep the time the object was written; the re-encrypting
+  /// move writes new bytes, so the destination takes a new time. It is the one
+  /// move that does not keep it.
+  Future<void> _move(
+    String sourceKey,
+    String destKey,
+    ObjectMover inner,
+  ) async {
+    checkNotDisposed();
+    final info = await _inner.head(sourceKey);
+    if (info == null) throw FileNotFoundError(sourceKey);
+    if (info.metadata[metaEncrypted] != 'true') {
+      return inner.move(sourceKey, destKey);
+    }
+    final sourceEncKey = await _keyResolver?.resolveKey(sourceKey);
+    final destEncKey = await _keyResolver?.resolveKey(destKey);
+    if (sourceEncKey == null && destEncKey == null) {
+      return inner.move(sourceKey, destKey);
+    }
+    if (sourceEncKey == null || destEncKey == null) {
+      throw EncryptionKeyMissingError(
+        sourceEncKey == null ? sourceKey : destKey,
+      );
+    }
+    if (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey) {
+      return inner.move(sourceKey, destKey);
+    }
+    await copy(sourceKey, destKey);
+    await _inner.delete(sourceKey);
   }
 
   // ── Metadata update ──
@@ -517,26 +569,27 @@ class EncryptedBackend
     Map<String, String> metadata = const {},
   }) async {
     checkNotDisposed();
+    _refuseOwnNames(key, metadata);
     // Preserve the internal encryption flags. metadata is REPLACED, not merged,
-    // so passing only user metadata would strip _metaEncrypted/_metaOriginalSize —
+    // so passing only user metadata would strip metaEncrypted/metaOriginalSize —
     // leaving readStream, readRange, and head unable to tell the object is
     // encrypted, handing back ciphertext as plaintext.
     final info = await _inner.head(key);
-    if (info == null || info.metadata[_metaEncrypted] != 'true') {
+    if (info == null || info.metadata[metaEncrypted] != 'true') {
       return _inner.updateMetadata(
         key,
         contentType: contentType,
         metadata: metadata,
       );
     }
-    final originalSize = info.metadata[_metaOriginalSize];
+    final originalSize = info.metadata[metaOriginalSize];
     return _inner.updateMetadata(
       key,
       contentType: contentType,
       metadata: {
         ...metadata,
-        _metaEncrypted: 'true',
-        _metaOriginalSize: ?originalSize,
+        metaEncrypted: 'true',
+        metaOriginalSize: ?originalSize,
       },
     );
   }
@@ -577,7 +630,7 @@ class EncryptedBackend
 
     var originalSize = header.originalSize > 0
         ? header.originalSize
-        : int.tryParse(info.metadata[_metaOriginalSize] ?? '') ?? 0;
+        : int.tryParse(info.metadata[metaOriginalSize] ?? '') ?? 0;
     var chunkCount = originalSize > 0
         ? (originalSize + header.chunkSize - 1) ~/ header.chunkSize
         : header.chunkCount;
@@ -632,7 +685,7 @@ class EncryptedBackend
     final info = await _inner.head(key);
     if (info == null) throw FileNotFoundError(key);
 
-    final isEncrypted = info.metadata[_metaEncrypted] == 'true';
+    final isEncrypted = info.metadata[metaEncrypted] == 'true';
 
     // Unencrypted or caller wants raw ciphertext — pass through.
     // `decrypt: false` on an encrypted file is a deliberate "give me the
@@ -831,4 +884,16 @@ class EncryptedBackend
     markDisposed();
     _cacheFills.clear();
   }
+}
+
+/// The mover [EncryptedBackend] offers over an inner backend that has one.
+final class _EncryptedMover implements ObjectMover {
+  _EncryptedMover(this._backend, this._inner);
+
+  final EncryptedBackend _backend;
+  final ObjectMover _inner;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      _backend._move(sourceKey, destKey, _inner);
 }
