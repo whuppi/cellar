@@ -9,8 +9,8 @@ import 'package:cellar/src/core/write_options.dart';
 /// the same promise (a reader sees the old object or the new one, never a
 /// mix) in more steps: chunks, then the manifest that names them, then the
 /// removal of the previous generation. It leaves more garbage when a step
-/// fails, and a metadata change there can lose to a concurrent write of the
-/// same key. Offer it only when the backing can do each member below as one
+/// fails, and a metadata change there can lose to a write of the same key
+/// from another process. Offer it only when the backing can do each member below as one
 /// step that either happens completely or not at all.
 ///
 /// A backend offers it by returning itself as

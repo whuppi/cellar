@@ -121,7 +121,7 @@ Future<List<String>> bucketsShowcase(String path) async {
   await cellar.open();
   await cellar.write('keep/a', _bytes('kept'));
   await cellar.write('junk/a', Uint8List(2048), bucket: 'cache');
-  await cellar.runLifecycleNow();
+  await cellar.runLifecycle();
   final evicted = !await cellar.exists('junk/a', bucket: 'cache');
   await cellar.write('junk/b', _bytes('wiped'), bucket: 'cache');
   await cellar.wipeBucket('cache');

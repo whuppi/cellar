@@ -14,6 +14,8 @@ import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/key_queue.dart';
+import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
@@ -124,7 +126,12 @@ class FileSystemBackend
     databaseFiles: this,
     chunkStore: null,
     move: this,
+    storedBytes: _reports,
   );
+
+  /// What this backend says about the stored bytes of its objects. Each report
+  /// is made inside the queue of the key it names, at its commit point.
+  final StoredBytesReports _reports = StoredBytesReports();
 
   /// What a power cut may take back from this backend's writes.
   final Durability durability;
@@ -134,6 +141,11 @@ class FileSystemBackend
   final FileSystemOs _os;
   final String Function() _tempName;
   bool _osBackupApplied = false;
+
+  /// Serialises what changes the object at a path and its sidecar, by the
+  /// path: a commit, a delete, a metadata change. A body fills and is read
+  /// without it.
+  final KeyQueue _queue = KeyQueue();
 
   String _file(String key) => '$_baseDir/$key';
 
@@ -374,13 +386,16 @@ class FileSystemBackend
   /// with it.
   ///
   /// The body is either bytes a [_FilledBody] writes into a temp beside
-  /// [path], or the file of an existing object that a [_MovedBody] renames
+  /// [path], or, for [move], the file of an existing object that is renamed
   /// in. The order is what lets [head] tell old from new after a crash:
   ///
   /// 1. a filled body is written into its temp and flushed, so its size and
-  ///    modification time are final before the rename; a moved body is not
-  ///    touched, its bytes are not new, and the folders this call created are
-  ///    flushed, since the rename removes the source name;
+  ///    modification time are final before the rename, and holds no key while
+  ///    it fills; a moved body is not touched, its bytes are not new, and the
+  ///    folders this call created are flushed, since the rename removes the
+  ///    source name. Steps 2 to 5 run in the queue for [path] ([_commitObject]):
+  ///    two writes of one key commit one after the other, each whole, and the
+  ///    last to commit wins;
   /// 2. a sidecar is committed (temp, flush, rename, folder flush) that
   ///    names the body's identity as current and the identity of the body
   ///    now at [path] as previous, with the metadata of each;
@@ -404,61 +419,149 @@ class FileSystemBackend
   /// was committed or from the old sidecar. A flush that fails is never
   /// retried: the write has failed, and the kernel may have dropped the data
   /// it could not write.
+  ///
+  /// [holdWhileFilling] holds [path] from the first step: for a body whose
+  /// bytes are already in memory, so that its fill is as short as its commit,
+  /// and a prefix delete asked for meanwhile cannot remove the folder or the
+  /// temp it fills.
+  ///
+  /// The commit reports the change of stored bytes at [path] right after the
+  /// body rename, unless [reportChanges] is false: a path of another host's
+  /// is not a key of this backend.
   Future<void> _replaceObject(
     String path,
-    _Body body, {
+    _FilledBody body, {
     required String? contentType,
     required Map<String, String> metadata,
+    bool holdWhileFilling = false,
+    bool reportChanges = true,
+  }) {
+    Future<void> replace({required bool held}) => _fillAndCommit(
+      path,
+      body,
+      contentType: contentType,
+      metadata: metadata,
+      held: held,
+      reportChanges: reportChanges,
+    );
+    if (holdWhileFilling) return _queue.run(path, () => replace(held: true));
+    // A fill that holds no key still starts after what holds the key now: a
+    // prefix delete that is running removes the folder and the temp a fill
+    // would create inside the tree it is deleting.
+    return _queue.run(path, () async {}).then((_) => replace(held: false));
+  }
+
+  Future<void> _fillAndCommit(
+    String path,
+    _FilledBody body, {
+    required String? contentType,
+    required Map<String, String> metadata,
+    required bool held,
+    required bool reportChanges,
   }) async {
-    final folder = _parentOf(path);
-    final sidecarPath = _sidecarOf(path);
-    final List<String> created;
+    final created = await _createFolderOf(path);
+    final temps = <String>[];
+    final bodyPath = '$path$writeTempSuffix${_tempName()}';
+    final FileFacts bodyFacts;
+    final int? crc;
+    // The fill is the long part, and holds no key: another write of the key
+    // may commit while this one fills.
     try {
-      created = await _os.createFolder(folder);
+      temps.add(bodyPath);
+      crc = await body.fill(bodyPath);
+      await _os.flush(files: [bodyPath], folders: const [], level: durability);
+      final facts = await _os.statFile(bodyPath);
+      if (facts == null) {
+        throw FileSystemException('Write temp is gone', bodyPath);
+      }
+      bodyFacts = facts;
+    } catch (_) {
+      await _removeTemps(temps);
+      rethrow;
+    }
+    Future<void> commit() => _commitObject(
+      path,
+      bodyPath: bodyPath,
+      bodyFacts: bodyFacts,
+      crc: crc,
+      moved: false,
+      created: created,
+      temps: temps,
+      contentType: contentType,
+      metadata: metadata,
+      reportChanges: reportChanges,
+    );
+    await (held ? commit() : _queue.run(path, commit));
+  }
+
+  /// Creates the folder of [path] and returns the folders it created.
+  Future<List<String>> _createFolderOf(String path) async {
+    try {
+      return await _os.createFolder(_parentOf(path));
     } on FileSystemException {
       // The one failure that is a conflict: a name on the way is an object.
       final above = await _objectAbove(_keyOfPath(path));
       if (above == null) rethrow;
       throw KeyConflictError(_keyOfPath(path), conflictsWith: above);
     }
-    final temps = <String>[];
+  }
+
+  /// Steps 2 to 5 of [_replaceObject], for the body at [bodyPath] with
+  /// [bodyFacts]: a temp that is whole, or, when [moved], the file of another
+  /// object. The caller holds the queue for [path], and for the source of a
+  /// moved body, so the object at [path] and its sidecar are read and
+  /// replaced as one step; this never asks the queue for a key.
+  Future<void> _commitObject(
+    String path, {
+    required String bodyPath,
+    required FileFacts bodyFacts,
+    required int? crc,
+    required bool moved,
+    required List<String> created,
+    required List<String> temps,
+    required String? contentType,
+    required Map<String, String> metadata,
+    required bool reportChanges,
+  }) async {
+    final folder = _parentOf(path);
+    final sidecarPath = _sidecarOf(path);
     var removeSidecar = false;
     var committedSidecar = false;
     var sourceHoldsAnother = false;
+    // The notices of the keys this commit changes, closed on every path out
+    // with what is true by then. The source of a move is unknown from the
+    // rename until its name is seen to be gone.
+    String? destKey;
+    var destBefore = 0;
+    var destAfter = 0;
+    String? sourceKey;
+    var sourceAfter = bodyFacts.size;
+    var sourceUnknown = false;
     try {
       // The rename of a moved body removes the source name, so the folders
       // this call created are on the disk before it: a crash must not lose
       // the only folder the body is in.
-      if (body is _MovedBody) await _flushCreated(created);
-      final String bodyPath;
-      final FileFacts bodyFacts;
-      final int? crc;
-      switch (body) {
-        case _FilledBody(:final fill):
-          bodyPath = '$path$writeTempSuffix${_tempName()}';
-          temps.add(bodyPath);
-          crc = await fill(bodyPath);
-          await _os.flush(
-            files: [bodyPath],
-            folders: const [],
-            level: durability,
-          );
-          final facts = await _os.statFile(bodyPath);
-          if (facts == null) {
-            throw FileSystemException('Write temp is gone', bodyPath);
-          }
-          bodyFacts = facts;
-        case _MovedBody(:final sourcePath, :final facts, :final crc32):
-          bodyPath = sourcePath;
-          bodyFacts = facts;
-          crc = crc32;
-      }
+      if (moved) await _flushCreated(created);
 
       final hasMetadata = contentType != null || metadata.isNotEmpty;
       final hadSidecar = await _os.fileExists(sidecarPath);
       removeSidecar = !hasMetadata && hadSidecar;
+      // What the rename replaces, read inside the queue so it is what the
+      // previous commit left.
+      final oldFacts = reportChanges || hasMetadata || hadSidecar
+          ? await _os.statFile(path)
+          : null;
+      if (reportChanges) {
+        destKey = _keyOfPath(path);
+        destBefore = oldFacts?.size ?? 0;
+        destAfter = destBefore;
+        _reports.changing(destKey, before: destBefore);
+      }
+      if (moved) {
+        sourceKey = _keyOfPath(bodyPath);
+        _reports.changing(sourceKey, before: bodyFacts.size);
+      }
       if (hasMetadata || hadSidecar) {
-        final oldFacts = await _os.statFile(path);
         final old = oldFacts == null
             ? SidecarEntry.none
             : await _entryAt(path, oldFacts);
@@ -524,34 +627,58 @@ class FileSystemBackend
         }
         await _os.renameOver(bodyPath, path);
       }
+      // The commit point has passed: the destination holds the body, and the
+      // source name is gone or not, which is found out below.
+      destAfter = bodyFacts.size;
+      sourceUnknown = moved;
       // A rename between two names of one file does nothing, and a crash can
       // leave a body under both names: the source name that is still there
       // then names the moved file, and is removed. A file there that is not
       // the moved one is another writer's object, and is left alone with its
       // metadata file.
-      if (body is _MovedBody && await _os.fileExists(bodyPath)) {
+      if (moved && await _os.fileExists(bodyPath)) {
         if (await _namesOneFile(bodyPath, path)) {
           await _os.deleteFile(bodyPath);
+          sourceAfter = 0;
+          sourceUnknown = false;
         } else {
           sourceHoldsAnother = true;
         }
+      } else if (moved) {
+        sourceAfter = 0;
+        sourceUnknown = false;
       }
       await _os.flush(
         files: const [],
         folders: {
           folder,
           for (final c in created) _parentOf(c),
-          if (body is _MovedBody) _parentOf(bodyPath),
+          if (moved) _parentOf(bodyPath),
         }.toList(),
         level: durability,
       );
     } catch (_) {
       await _removeTemps(temps);
       rethrow;
+    } finally {
+      if (destKey != null) {
+        _reports.changed(destKey, before: destBefore, after: destAfter);
+      }
+      if (sourceKey != null) {
+        if (sourceUnknown) {
+          _reports.unknown(sourceKey);
+        } else {
+          _reports.changed(
+            sourceKey,
+            before: bodyFacts.size,
+            after: sourceAfter,
+          );
+        }
+      }
     }
     if (removeSidecar) await _os.deleteFile(sidecarPath);
-    if (body is _MovedBody && !sourceHoldsAnother) {
-      final sourceSidecar = _sidecarOf(body.sourcePath);
+    if (moved && !sourceHoldsAnother) {
+      final sourceSidecar = _sidecarOf(bodyPath);
       if (await _os.fileExists(sourceSidecar)) {
         await _os.deleteFile(sourceSidecar);
       }
@@ -689,6 +816,7 @@ class FileSystemBackend
         }),
         contentType: options.contentType,
         metadata: options.metadata,
+        holdWhileFilling: true,
       );
     });
   }
@@ -775,28 +903,54 @@ class FileSystemBackend
   @override
   Future<void> delete(String key) async {
     checkNotDisposed();
-    await _writing(key, () async {
-      final file = _file(key);
-      final sidecar = _sidecarOf(file);
-      // The body goes first and is flushed before the sidecar: a sidecar
-      // without a body is ignored, while a body without its sidecar would be
-      // an object that lost its metadata. Without the flushes a returned
-      // delete can come back after a power cut.
-      if (await _os.fileExists(file)) {
-        await _os.deleteFile(file);
-        await _flushFolders({_parentOf(file)});
-      }
-      if (await _os.fileExists(sidecar)) {
-        await _os.deleteFile(sidecar);
-        await _flushFolders({_parentOf(sidecar)});
-      }
-    });
+    final file = _file(key);
+    await _writing(
+      key,
+      () => _queue.run(file, () async {
+        final sidecar = _sidecarOf(file);
+        // The body goes first and is flushed before the sidecar: a sidecar
+        // without a body is ignored, while a body without its sidecar would be
+        // an object that lost its metadata. Without the flushes a returned
+        // delete can come back after a power cut.
+        final facts = await _os.statFile(file);
+        if (facts != null) {
+          _reports.changing(key, before: facts.size);
+          var after = facts.size;
+          try {
+            await _os.deleteFile(file);
+            after = 0;
+            await _flushFolders({_parentOf(file)});
+          } finally {
+            _reports.changed(key, before: facts.size, after: after);
+          }
+        }
+        if (await _os.fileExists(sidecar)) {
+          await _os.deleteFile(sidecar);
+          await _flushFolders({_parentOf(sidecar)});
+        }
+      }),
+    );
   }
 
   @override
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
-    await _writing(prefix, () => _deletePrefix(prefix));
+    // Holds every path under the prefix, so a commit of one lands before the
+    // delete starts or after it ends, never between its sidecar and its
+    // rename.
+    await _writing(
+      prefix,
+      () => _queue.runPrefix('$_baseDir/$prefix', () async {
+        // Before the work and after it: a count that began in between is
+        // spoiled by the second, also when the work fails part way.
+        _reports.unknown(prefix);
+        try {
+          await _deletePrefix(prefix);
+        } finally {
+          _reports.unknown(prefix);
+        }
+      }),
+    );
   }
 
   Future<void> _deletePrefix(String prefix) async {
@@ -857,6 +1011,7 @@ class FileSystemBackend
   /// the sidecars. A power cut then never keeps a sidecar's removal and
   /// loses its body's, which would leave an object that lost its metadata,
   /// and the cost is two flushes per folder, however many files there are.
+  /// A write temp that refuses to go stays, since it is not an object.
   Future<void> _deleteFiles(List<String> files) async {
     final sidecars = {
       for (final file in files)
@@ -870,7 +1025,15 @@ class FileSystemBackend
       sidecars.toList(),
     ]) {
       for (final file in phase) {
-        await _os.deleteFile(file);
+        try {
+          await _os.deleteFile(file);
+        } on FileSystemException {
+          // A write temp is no object, and one that cannot be deleted is in
+          // use (Windows refuses a file its writer has open): it is left to
+          // its writer, which commits after this delete or removes it, and
+          // to the sweep of old temps at open when the writer died.
+          if (!_isWriteTemp(file)) rethrow;
+        }
       }
       await _flushFolders({for (final file in phase) _parentOf(file)});
     }
@@ -1045,25 +1208,36 @@ class FileSystemBackend
   /// the body over the destination, flushes both folders and then deletes the
   /// source's sidecar. A crash leaves the source whole, the destination
   /// whole, or both names for the one body; [head] then answers the object's
-  /// own content type and metadata under each.
+  /// own content type and metadata under each. The queue holds both keys from
+  /// the stat of the source to the end of the commit, so a write of either
+  /// key lands before the move or after it.
   @override
   Future<void> move(String sourceKey, String destKey) async {
     checkNotDisposed();
     final source = _file(sourceKey);
     final dest = _file(destKey);
-    final (facts, entry) = await _reading(sourceKey, () async {
-      final sourceFacts = await _os.statFile(source);
-      if (sourceFacts == null) throw FileNotFoundError(sourceKey);
-      return (sourceFacts, await _entryAt(source, sourceFacts));
-    });
-    await _writing(destKey, () async {
-      await _replaceObject(
-        dest,
-        _MovedBody(source, facts, _crcIfSame(entry, facts)),
-        contentType: entry.contentType,
-        metadata: entry.metadata,
-      );
-    });
+    await _writing(
+      destKey,
+      () => _queue.runAll([source, dest], () async {
+        final (facts, entry) = await _reading(sourceKey, () async {
+          final sourceFacts = await _os.statFile(source);
+          if (sourceFacts == null) throw FileNotFoundError(sourceKey);
+          return (sourceFacts, await _entryAt(source, sourceFacts));
+        });
+        await _commitObject(
+          dest,
+          bodyPath: source,
+          bodyFacts: facts,
+          crc: _crcIfSame(entry, facts),
+          moved: true,
+          created: await _createFolderOf(dest),
+          temps: [],
+          contentType: entry.contentType,
+          metadata: entry.metadata,
+          reportChanges: true,
+        );
+      }),
+    );
   }
 
   // ── Metadata update ──
@@ -1076,17 +1250,19 @@ class FileSystemBackend
   }) async {
     checkNotDisposed();
     final path = _file(key);
-    final facts = await _reading(key, () => _os.statFile(path));
-    if (facts == null) throw FileNotFoundError(key);
-    await _writing(
-      key,
-      () => _replaceMetadata(
-        path,
-        facts,
-        contentType: contentType,
-        metadata: metadata,
-      ),
-    );
+    await _queue.run(path, () async {
+      final facts = await _reading(key, () => _os.statFile(path));
+      if (facts == null) throw FileNotFoundError(key);
+      await _writing(
+        key,
+        () => _replaceMetadata(
+          path,
+          facts,
+          contentType: contentType,
+          metadata: metadata,
+        ),
+      );
+    });
   }
 
   // ── Internal: metadata sidecar ──
@@ -1341,6 +1517,8 @@ class FileSystemBackend
         await _removeEmptyFolders(file);
       }
     });
+    // The engine writes there without telling cellar.
+    _reports.unknown(key);
     return DatabaseFilePath(key: key, path: file);
   }
 
@@ -1384,8 +1562,11 @@ class FileSystemBackend
         }),
         contentType: null,
         metadata: const {},
+        // The path is the other host's: its own backend says what changed.
+        reportChanges: false,
       ),
     );
+    if (dest is FileSystemBackend) dest._reports.unknown(destKey);
   }
 
   // ── Lifecycle ──
@@ -1398,25 +1579,13 @@ class FileSystemBackend
   }
 }
 
-/// What [FileSystemBackend._replaceObject] puts at the key.
-sealed class _Body {}
-
-/// Bytes written into a temp beside the key. [fill] returns the CRC-32 of the
-/// bytes it wrote, or null when the operating system copied them.
-final class _FilledBody extends _Body {
+/// Bytes [FileSystemBackend._replaceObject] writes into a temp beside the key.
+/// [fill] returns the CRC-32 of the bytes it wrote, or null when the operating
+/// system copied them.
+final class _FilledBody {
   _FilledBody(this.fill);
 
   final Future<int?> Function(String tempPath) fill;
-}
-
-/// The file of an existing object, renamed in. [facts] are the file's own, and
-/// [crc32] is the checksum its sidecar holds for it, when it holds one.
-final class _MovedBody extends _Body {
-  _MovedBody(this.sourcePath, this.facts, this.crc32);
-
-  final String sourcePath;
-  final FileFacts facts;
-  final int? crc32;
 }
 
 /// An error of the stream a caller handed to [FileSystemBackend.writeStream],

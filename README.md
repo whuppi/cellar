@@ -297,7 +297,7 @@ The event is added after the backend call returned, so the bytes are already the
 
 ### Lifecycle
 
-Self-cleaning buckets. Rules run identically on every backend; a background timer per cellar evaluates them, and `runLifecycleNow()` runs a pass on demand:
+Self-cleaning buckets. Rules run identically on every backend; a background timer per cellar evaluates them, and `runLifecycle()` runs a pass on demand:
 
 ```dart
 'image_cache': BucketConfig(
@@ -309,7 +309,38 @@ Self-cleaning buckets. Rules run identically on every backend; a background time
 'scratch': BucketConfig(lifecycle: Lifecycle.scratch()), // wiped on every open()
 ```
 
-Eviction failures surface through the cellar's `onEvictionError` callback and never wedge the pass.
+A pass walks the bucket a page at a time, so its memory does not grow with the bucket, and `maxBytes` counts the bytes the bucket stores. Eviction failures surface through the cellar's `onEvictionError` callback and never wedge the pass.
+
+A `maxBytes` limit is met when a pass runs, so a bucket can grow past it between passes. Add `enforceOnWrite: true` to keep it within the limit as you write: a write that takes the bucket over starts a pass at once (it does not wait for it), and a write under the limit costs no listing. A pass evicts down to `evictTo`, nine tenths of `maxBytes` by default, so one walk makes room for many writes. `cellar.storedBytes()` answers how many bytes a bucket holds.
+
+```dart
+'image_cache': BucketConfig(
+  lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024, enforceOnWrite: true),
+),
+```
+
+By default a pass evicts the oldest written object first, read or not: an image shown every day goes before one fetched once yesterday. Pick `EvictionOrder.unreadFirst` for a cache of things the application shows again and again. A `read`, `readStream`, `readRange` or `materialize` marks the key in memory (it writes nothing and costs one bit), and a marked object is kept while the bucket evicts the oldest unread ones. A mark lasts two turnovers of the bucket, one turnover being as many bytes evicted for size as the bucket's own target (`evictTo`, else `maxBytes` less the `enforceOnWrite` gap), so an object read at least once in two turnovers stays. The order is approximate in one direction: an unread object can share a bit with a read one and stay too, until the bit ages out. It is not a least-recently-used order, and `maxAge` still evicts a marked object. The marks and the bucket's size are saved in a small hidden record at `close` and a few minutes after a change, and loaded at the next `open`, so a restart keeps them and `enforceOnWrite` needs no counting walk; a process that dies without closing leaves the last saved record.
+
+```dart
+'image_cache': BucketConfig(
+  lifecycle: Lifecycle.cache(
+    maxBytes: 100 * 1024 * 1024,
+    order: EvictionOrder.unreadFirst,
+  ),
+),
+```
+
+To steer eviction, give the lifecycle a `canEvict` (return false to keep an object) or an `onEvicted` (called with the object and an `EvictionReason` after each delete), and call `cellar.shrinkTo(bytes)` to bring a bucket under a size on demand:
+
+```dart
+'image_cache': BucketConfig(
+  lifecycle: Lifecycle.cache(
+    maxBytes: 100 * 1024 * 1024,
+    canEvict: (entry) => !entry.key.startsWith('pinned/'),
+    onEvicted: (bucket, entry, reason) => print('evicted ${entry.key}: $reason'),
+  ),
+),
+```
 
 <details>
 <summary><b>🧩 the osManaged flag — letting the OS help</b></summary>

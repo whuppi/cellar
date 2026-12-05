@@ -4,6 +4,7 @@ import 'package:test/test.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 
 import '../harness/faulty_backend.dart';
+import '../harness/hold.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 
@@ -586,17 +587,250 @@ void runEncryptedBattery() {
         );
         expect(await counting.exists('dst'), isFalse);
       });
+
+      // A write of the source asked for while the move runs waits for it:
+      // the destination holds the object the move started on, and the source
+      // the object the write made, whichever branch the move took.
+      group('a write of the source asked for during the move', () {
+        final newer = Uint8List.fromList(
+          List<int>.generate(150, (i) => (i * 3) & 0xFF),
+        );
+
+        Future<void> writeDuringMove(
+          EncryptedBackend backend,
+          Hold held, {
+          required WriteOptions options,
+        }) async {
+          final move = backend.capabilities.move!.move('src', 'dst');
+          await held.reached.timeout(const Duration(seconds: 10));
+          var written = false;
+          final write = backend
+              .write('src', newer, options)
+              .then((_) => written = true);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          expect(written, isFalse, reason: 'the move holds its source');
+          held.release();
+          await Future.wait([move, write]).timeout(const Duration(seconds: 10));
+        }
+
+        test('an object that is not encrypted', () async {
+          final backend = await seeded(
+            const MapKeyResolver({}),
+            encrypt: false,
+          );
+          await writeDuringMove(
+            backend,
+            counting.holdNextMove(),
+            options: const WriteOptions(encrypt: false),
+          );
+          expect(await backend.read('dst'), plain);
+          expect(await backend.read('src'), newer);
+        });
+
+        test('neither side resolves a key', () async {
+          final backend = await seeded(const MapKeyResolver({}));
+          final cipher = await counting.read('src');
+          await writeDuringMove(
+            backend,
+            counting.holdNextMove(),
+            options: const WriteOptions(encryptionKey: 'test-key'),
+          );
+          expect(await counting.read('dst'), cipher);
+          expect((await backend.head('dst'))!.size, plain.length);
+          expect((await backend.head('src'))!.size, newer.length);
+        });
+
+        test('both sides resolve the same key', () async {
+          final backend = await seeded(
+            const MapKeyResolver({'src': 'test-key', 'dst': 'test-key'}),
+          );
+          await writeDuringMove(
+            backend,
+            counting.holdNextMove(),
+            options: const WriteOptions(),
+          );
+          expect(await backend.read('dst'), plain);
+          expect(await backend.read('src'), newer);
+        });
+
+        test('the sides resolve different keys', () async {
+          final backend = await seeded(
+            const MapKeyResolver({'src': 'test-key', 'dst': 'other-key'}),
+          );
+          await writeDuringMove(
+            backend,
+            counting.holdNextDelete(),
+            options: const WriteOptions(),
+          );
+          expect(await backend.read('dst'), plain);
+          expect(await backend.read('src'), newer);
+        });
+      });
+    });
+
+    group('reads see one object', () {
+      final plain = Uint8List.fromList(
+        List<int>.generate(320, (i) => (i * 7) & 0xFF),
+      );
+      late CountingMemory counting;
+      late EncryptedBackend small;
+
+      setUp(() {
+        counting = CountingMemory();
+        small = EncryptedBackend(
+          inner: counting,
+          encryptor: FakeEncryptor(streamChunkSize: 64),
+          keyResolver: const FixedKeyResolver('test-key'),
+        );
+      });
+
+      test('readStream of a five-chunk object makes one inner readStream and '
+          'no other read', () async {
+        await small.write('k', plain);
+        counting.reads.clear();
+        final out = BytesBuilder();
+        var pieces = 0;
+        await for (final piece in small.readStream('k')) {
+          out.add(piece);
+          pieces++;
+        }
+        expect(out.takeBytes(), plain);
+        expect(pieces, 5);
+        expect(counting.reads, ['readStream']);
+      });
+
+      test('read of a streamed object makes one inner call', () async {
+        await small.writeStream('k', Stream<List<int>>.value(plain));
+        counting.reads.clear();
+        expect(await small.read('k'), plain);
+        expect(counting.reads, hasLength(1));
+      });
+
+      test('an empty object reads as no bytes', () async {
+        await small.write('k', Uint8List(0));
+        final out = BytesBuilder();
+        await for (final piece in small.readStream('k')) {
+          out.add(piece);
+        }
+        expect(out.takeBytes(), isEmpty);
+        expect(await small.read('k'), isEmpty);
+        await small.writeStream('s', const Stream<List<int>>.empty());
+        expect(await small.readStream('s').toList(), isEmpty);
+        expect(await small.read('s'), isEmpty);
+      });
+
+      test(
+        'a plaintext object is decided by its bytes, not its metadata',
+        () async {
+          await small.write('p', plain, const WriteOptions(encrypt: false));
+          counting.reads.clear();
+          final out = BytesBuilder();
+          await for (final piece in small.readStream('p')) {
+            out.add(piece);
+          }
+          expect(out.takeBytes(), plain);
+          expect(counting.reads, ['readStream']);
+          // An object stored encrypted whose metadata lost its flag still
+          // decrypts: the magic header says what it is.
+          await small.write('e', plain);
+          await counting.updateMetadata('e', metadata: const {});
+          final decrypted = BytesBuilder();
+          await for (final piece in small.readStream('e')) {
+            decrypted.add(piece);
+          }
+          expect(decrypted.takeBytes(), plain);
+        },
+      );
+
+      test('a damaged chunk is a ChunkVerificationError', () async {
+        await small.write('k', plain);
+        final raw = await counting.read('k');
+        final metadata = (await counting.head('k'))!.metadata;
+        raw[raw.length - 80] ^= 0xFF;
+        counting.plant('k', raw);
+        await counting.updateMetadata('k', metadata: metadata);
+        await expectLater(
+          small.readStream('k').drain<void>(),
+          throwsA(isA<ChunkVerificationError>()),
+        );
+      });
+
+      test('a missing key is a FileNotFoundError', () async {
+        await expectLater(
+          small.readStream('nope').drain<void>(),
+          throwsA(isA<FileNotFoundError>()),
+        );
+      });
     });
   });
 }
 
-/// An in-memory backend that records which of its mutating calls ran.
+/// An in-memory backend that records which of its mutating calls ran, and
+/// which of its reads, and holds a move or a delete open when a test asks.
 class CountingMemory extends InMemoryBackend {
   final List<String> calls = [];
 
+  /// The reads that ran, by name: `read`, `readStream`, `readRange`, `head`.
+  final List<String> reads = [];
+
+  Hold? _moveHold;
+  Hold? _deleteHold;
+
+  /// Holds the next [move] open before it moves anything.
+  Hold holdNextMove() => _moveHold = Hold();
+
+  /// Holds the next [delete] open before it removes anything.
+  Hold holdNextDelete() => _deleteHold = Hold();
+
+  // A read that another of this backend's reads makes is not a second call.
+  int _inside = 0;
+
   @override
-  Future<void> move(String sourceKey, String destKey) {
+  Future<Uint8List> read(String key) {
+    if (_inside == 0) reads.add('read');
+    return super.read(key);
+  }
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    reads.add('readStream');
+    _inside++;
+    try {
+      yield* super.readStream(key);
+    } finally {
+      _inside--;
+    }
+  }
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    reads.add('readRange');
+    _inside++;
+    try {
+      return await super.readRange(key, start: start, length: length);
+    } finally {
+      _inside--;
+    }
+  }
+
+  @override
+  Future<ObjectInfo?> head(String key) {
+    reads.add('head');
+    return super.head(key);
+  }
+
+  @override
+  Future<void> move(String sourceKey, String destKey) async {
     calls.add('move');
+    final hold = _moveHold;
+    if (hold != null) {
+      _moveHold = null;
+      await hold.arrive();
+    }
     return super.move(sourceKey, destKey);
   }
 
@@ -607,8 +841,13 @@ class CountingMemory extends InMemoryBackend {
   }
 
   @override
-  Future<void> delete(String key) {
+  Future<void> delete(String key) async {
     calls.add('delete');
+    final hold = _deleteHold;
+    if (hold != null) {
+      _deleteHold = null;
+      await hold.arrive();
+    }
     return super.delete(key);
   }
 }

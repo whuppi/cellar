@@ -56,7 +56,7 @@ void main() {
       () async {
         await backend.write('d1/d2/d3/k', one);
 
-        expect(disk.calls, {'statFile': 1, 'fileExists': 1});
+        expect(disk.calls, {'statFile': 2, 'fileExists': 1});
         expect(disk.mutations, 10);
         expect(disk.listings, isEmpty);
       },

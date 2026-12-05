@@ -310,6 +310,45 @@ void _databaseFileClaims() {
     }
   });
 
+  group('The stored-bytes reporter', () {
+    test('is offered by every backend and layer that changes objects, and '
+        'by no forwarding wrapper that does not pass it on', () {
+      final memory = InMemoryBackend();
+      final atomic = AtomicBackend(InMemoryBackend());
+      final chunked = ChunkedBackend(backing: atomic, chunkSize: 64);
+      final encrypted = EncryptedBackend(
+        inner: chunked,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('stack'),
+      );
+
+      expect(memory.capabilities.storedBytes, isNotNull);
+      expect(atomic.capabilities.storedBytes, isNull);
+      expect(chunked.capabilities.storedBytes, isNotNull);
+      expect(
+        chunked.capabilities.storedBytes,
+        isNot(same(atomic.capabilities.storedBytes)),
+        reason: 'the layer reports objects, never its backing records',
+      );
+      expect(encrypted.capabilities.storedBytes, isNotNull);
+      expect(
+        EncryptedBackend(
+          inner: atomic,
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('stack'),
+        ).capabilities.storedBytes,
+        isNull,
+      );
+      expect(ForwardingBackend(memory).capabilities.storedBytes, isNull);
+      expect(CapabilityWrapper(memory).capabilities.storedBytes, isNull);
+      expect(
+        CapabilityWrapper(memory, passesOn: true).capabilities.storedBytes,
+        same(memory.capabilities.storedBytes),
+      );
+      expect(BackendCapabilities.none().storedBytes, isNull);
+    });
+  });
+
   group('The mover', () {
     test('is offered by a backend that renames and by no layer that '
         'rewrites records', () {

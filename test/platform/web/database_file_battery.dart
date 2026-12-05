@@ -500,6 +500,55 @@ void runDatabaseFileBattery() {
         expect(stack.capabilities.chunkStore, isNull);
       }
     });
+
+    group('stored-bytes reports', () {
+      late List<StoredBytesReport> got;
+
+      setUp(() {
+        got = [];
+        final stop = backend.capabilities.storedBytes!.listen(got.add);
+        addTearDown(stop);
+      });
+
+      test('databaseFile reports unknown for its key', () async {
+        await backend.databaseFile('db/profile.db');
+        expect(got, [const StoredBytesUnknown('db/profile.db')]);
+      });
+
+      test('delete of a database file reports unknown, of a missing key '
+          'nothing', () async {
+        await backend.databaseFile('db/profile.db');
+        got.clear();
+        await backend.delete('db/other.db');
+        expect(got, isEmpty);
+        await backend.delete('db/profile.db');
+        expect(got, [const StoredBytesUnknown('db/profile.db')]);
+      });
+
+      test('deletePrefix reports unknown for its prefix', () async {
+        await backend.databaseFile('db/profile.db');
+        got.clear();
+        await backend.deletePrefix('db/');
+        expect(got, everyElement(const StoredBytesUnknown('db/')));
+        expect(got, isNotEmpty);
+      });
+
+      test('copyDatabaseFile reports unknown on the destination', () async {
+        final other = IndexedDbBackend(dbName: 'cellar_dbfile_dest_$counter');
+        addTearDown(() async {
+          await other.deletePrefix('');
+          await other.dispose();
+        });
+        await backend.databaseFile('db/profile.db');
+        final destGot = <StoredBytesReport>[];
+        addTearDown(other.capabilities.storedBytes!.listen(destGot.add));
+        got.clear();
+        await backend.copyDatabaseFile('db/profile.db', other, 'copy.db');
+        expect(got, isEmpty);
+        expect(destGot, everyElement(const StoredBytesUnknown('copy.db')));
+        expect(destGot, isNotEmpty);
+      });
+    });
   });
 }
 

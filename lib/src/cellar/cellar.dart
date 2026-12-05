@@ -217,6 +217,9 @@ class Cellar {
   bool _opened = false;
   bool _closed = false;
 
+  /// The close in flight or done, shared by every [close] call.
+  Future<void>? _closing;
+
   /// In-flight [open] call, shared by concurrent callers so backends and
   /// the lifecycle timer are only ever built once. Reset on failure so a
   /// failed open can be retried.
@@ -230,10 +233,16 @@ class Cellar {
   bool get isOpen => _opened && !_closed;
 
   /// Set up backends, apply OS hints, run `wipeOnOpen` lifecycle rules,
-  /// and start the lifecycle timer.
+  /// load the saved record of each bucket that keeps one (see
+  /// `Lifecycle.order`), and start the lifecycle timer.
   ///
   /// Idempotent — calling `open()` on an already-open cellar is a no-op.
   /// Calling `open()` after [close] throws [StateError].
+  ///
+  /// An open that fails throws its error and leaves nothing behind: the
+  /// backends this cellar built are disposed (those of [Cellar.withBackends]
+  /// stay the caller's) and the lifecycle timer is stopped, so `open()` can be
+  /// called again and builds afresh.
   Future<void> open() async {
     if (_closed) {
       throw StateError('Cellar has been closed and cannot be reopened.');
@@ -255,63 +264,112 @@ class Cellar {
   }
 
   Future<void> _openOnce() async {
+    for (final entry in _buckets.entries) {
+      _checkLifecycle(entry.key, entry.value.lifecycle);
+    }
     final rawBackends = <String, StorageBackend>{};
     final scopes = <String, StorageScope>{};
     final runner = LifecycleRunner(
       onEvictionError: onEvictionError,
-      onEvicted: (bucket, key) => _announce(KeyChanged(bucket, key)),
+      onEvicted: (bucket, entry, reason) =>
+          _announce(KeyChanged(bucket, entry.key)),
     );
 
-    for (final entry in _buckets.entries) {
-      final bucketName = entry.key;
-      final cfg = entry.value;
-      final osManaged = cfg.lifecycle?.osManaged ?? false;
+    try {
+      for (final entry in _buckets.entries) {
+        final bucketName = entry.key;
+        final cfg = entry.value;
+        final osManaged = cfg.lifecycle?.osManaged ?? false;
 
-      final raw = await _buildRawBackend(
-        bucket: bucketName,
-        osManaged: osManaged,
-        osBackup: cfg.osBackup,
-        durability: cfg.durability,
-      );
-      rawBackends[bucketName] = raw;
-
-      var backend = raw;
-      final enc = _encryption;
-      if (enc != null) {
-        backend = EncryptedBackend(
-          inner: backend,
-          encryptor: enc.encryptor,
-          keyResolver: enc.keyResolver,
-          encryptByDefault: enc.encryptByDefault,
+        final raw = await _buildRawBackend(
+          bucket: bucketName,
+          osManaged: osManaged,
+          osBackup: cfg.osBackup,
+          durability: cfg.durability,
         );
-      }
-      scopes[bucketName] = StorageScope(backend, keyPrefix: keyPrefix);
+        rawBackends[bucketName] = raw;
 
-      if (cfg.lifecycle != null) {
-        runner.register(bucketName, scopes[bucketName]!, cfg.lifecycle!);
+        var backend = raw;
+        final enc = _encryption;
+        if (enc != null) {
+          backend = EncryptedBackend(
+            inner: backend,
+            encryptor: enc.encryptor,
+            keyResolver: enc.keyResolver,
+            encryptByDefault: enc.encryptByDefault,
+          );
+        }
+        final scope = scopes[bucketName] = StorageScope(
+          backend,
+          keyPrefix: keyPrefix,
+        );
+
+        if ((cfg.lifecycle?.enforceOnWrite ?? false) &&
+            scope.storedBytes == null) {
+          throw UnsupportedError(
+            'Bucket "$bucketName" has Lifecycle.enforceOnWrite, but its '
+            'backend does not report its stored bytes '
+            '(BackendCapabilities.storedBytes), so there is nothing to '
+            'enforce the limit on as writes happen.',
+          );
+        }
+        runner.register(bucketName, scope, cfg.lifecycle);
       }
+
+      // Scratch buckets wipe before we hand out the cellar.
+      await runner.runWipeOnOpen();
+      await runner.loadStates();
+    } catch (_) {
+      await _abandonOpen(runner, rawBackends.values);
+      rethrow;
     }
-
-    // Scratch buckets wipe before we hand out the cellar.
-    await runner.runWipeOnOpen();
 
     _rawBackends = rawBackends;
     _scopes = scopes;
-    _lifecycleRunner = runner.currentInterval == null ? null : runner;
+    _lifecycleRunner = runner;
     _opened = true;
+  }
+
+  /// Undoes a failed [open]: stops the runner and disposes the backends this
+  /// cellar built (never ones given to [Cellar.withBackends]), so the cellar
+  /// is as it was and [open] can run again. A failure here is dropped: the
+  /// error that failed the open is the one the caller gets.
+  Future<void> _abandonOpen(
+    LifecycleRunner runner,
+    Iterable<StorageBackend> built,
+  ) async {
+    try {
+      await runner.close();
+    } catch (_) {
+      // Dropped, as the doc says: the open's own error is reported.
+    }
+    if (_origin == _Origin.withBackends) return;
+    for (final backend in built.toList()) {
+      try {
+        await backend.dispose();
+      } catch (_) {
+        // Dropped, as above.
+      }
+    }
   }
 
   /// Stop the lifecycle runner, dispose the backends this cellar built,
   /// and release internal references. After close, the cellar cannot be
   /// reopened — construct a new one.
   ///
+  /// A lifecycle pass that is running stops first: close completes after it
+  /// has, then it saves the record of each bucket whose marks or size changed
+  /// since the last save, and no call reaches a backend once close has
+  /// returned. Calling
+  /// close again while it runs waits for the same close.
+  ///
   /// Ownership rule: backends passed to [Cellar.withBackends] belong to
   /// the caller and are NOT disposed here — dispose them yourself when
   /// you're done with them.
-  Future<void> close() async {
-    if (_closed) return;
-    _lifecycleRunner?.dispose();
-    _lifecycleRunner = null;
+  Future<void> close() => _closing ??= _closeOnce();
+
+  Future<void> _closeOnce() async {
+    await _lifecycleRunner?.close();
     if (_origin != _Origin.withBackends) {
       for (final backend in _rawBackends?.values ?? const <StorageBackend>[]) {
         await backend.dispose();
@@ -411,11 +469,11 @@ class Cellar {
 
   /// Read the full body at [key]. Throws `FileNotFoundError` if absent.
   Future<Uint8List> read(String key, {String? bucket}) =>
-      _scopeFor(bucket).read(key);
+      _scopeForRead(bucket, key).read(key);
 
   /// Stream the body at [key]. Constant memory; throws on missing key.
   Stream<List<int>> readStream(String key, {String? bucket}) =>
-      _scopeFor(bucket).readStream(key);
+      _scopeForRead(bucket, key).readStream(key);
 
   /// Read a byte range from [key]. For chunked or encrypted objects,
   /// only the chunks overlapping the range are touched.
@@ -424,7 +482,7 @@ class Cellar {
     required int start,
     required int length,
     String? bucket,
-  }) => _scopeFor(bucket).readRange(key, start: start, length: length);
+  }) => _scopeForRead(bucket, key).readRange(key, start: start, length: length);
 
   // ══════════════════════════════════════════════════════════════════════
   // METADATA
@@ -754,8 +812,9 @@ class Cellar {
     String? bucket,
     bool decrypt = true,
     bool exclusive = false,
-  }) => _scopeFor(
+  }) => _scopeForRead(
     bucket,
+    key,
   ).materialize(key, decrypt: decrypt, exclusive: exclusive);
 
   // ══════════════════════════════════════════════════════════════════════
@@ -772,14 +831,124 @@ class Cellar {
       _scopeFor(bucket).objectSize(key);
 
   // ══════════════════════════════════════════════════════════════════════
-  // TEST HOOKS
+  // LIFECYCLE
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Run lifecycle eviction for every bucket immediately instead of
-  /// waiting for the next timer tick — e.g. after a bulk import that
-  /// blew past a cache cap. No-op when no bucket has rules.
-  Future<void> runLifecycleNow() async {
-    await _lifecycleRunner?.evaluateNow();
+  /// Run a lifecycle pass now instead of waiting for the next timer tick —
+  /// e.g. after a bulk import that blew past a cache cap. Completes when the
+  /// pass has ended, and throws what made it fail.
+  ///
+  /// With no [bucket], runs a pass for every bucket that has a `maxAge` or
+  /// `maxBytes`, one after another, and does nothing when none has. A bucket
+  /// runs one pass at a time: a pass asked for while one is running waits for
+  /// one extra pass, shared by every caller that asks meanwhile.
+  ///
+  /// Throws [ArgumentError] when [bucket] is unknown or has neither `maxAge`
+  /// nor `maxBytes`.
+  Future<void> runLifecycle({String? bucket}) async {
+    final runner = _lifecycleRunner;
+    if (bucket == null) {
+      await runner?.evaluateAll();
+      return;
+    }
+    _assertOpen();
+    final lifecycle = _lifecycleOf(bucket);
+    if (lifecycle == null ||
+        (lifecycle.maxAge == null && lifecycle.maxBytes == null)) {
+      throw ArgumentError.value(
+        bucket,
+        'bucket',
+        'has no maxAge or maxBytes to run',
+      );
+    }
+    await runner!.evaluate(bucket);
+  }
+
+  /// Evict the oldest objects of [bucket] (the default bucket when null)
+  /// until it holds at most [bytes] stored bytes, and answer the stored bytes
+  /// it holds afterwards.
+  ///
+  /// The answer is more than [bytes] when what is left may not be evicted
+  /// (see `Lifecycle.canEvict`). Age rules do not apply, and each evicted
+  /// object reaches `Lifecycle.onEvicted` with `EvictionReason.shrinkTo`.
+  /// The bucket's lifecycle can have no rules at all.
+  ///
+  /// Throws [ArgumentError] when [bytes] is negative, [bucket] is unknown, or
+  /// the bucket has no [Lifecycle].
+  Future<int> shrinkTo(int bytes, {String? bucket}) async {
+    _assertOpen();
+    if (bytes < 0) {
+      throw ArgumentError.value(bytes, 'bytes', 'must not be negative');
+    }
+    final name = bucket ?? _defaultBucket;
+    if (_lifecycleOf(name) == null) {
+      throw ArgumentError.value(name, 'bucket', 'has no Lifecycle');
+    }
+    return _lifecycleRunner!.shrinkTo(name, bytes);
+  }
+
+  /// The stored bytes [bucket] (the default bucket when null) holds: the
+  /// quantity `Lifecycle.maxBytes` limits, counted as the bucket stores
+  /// objects (an encrypted object counts its stored size).
+  ///
+  /// The cellar keeps the number from the backend's reports once a walk has
+  /// counted it, and answers it with no call of the store. Until then, and
+  /// after a change the backend could not measure (a bulk delete), it counts
+  /// the bucket with one walk that evicts nothing, after any pass that runs
+  /// now. A bucket whose backend reports nothing is counted again on every
+  /// call. The bucket can have no [Lifecycle].
+  ///
+  /// Throws [ArgumentError] when [bucket] is unknown.
+  Future<int> storedBytes({String? bucket}) async {
+    _assertOpen();
+    final name = bucket ?? _defaultBucket;
+    _lifecycleOf(name);
+    return _lifecycleRunner!.countBytes(name);
+  }
+
+  /// Throws [ArgumentError] when [lifecycle] asks for a size rule it has no
+  /// limit for: the checks a `const` [Lifecycle] makes as asserts, kept in
+  /// release builds.
+  static void _checkLifecycle(String bucket, Lifecycle? lifecycle) {
+    if (lifecycle == null) return;
+    final maxBytes = lifecycle.maxBytes;
+    final evictTo = lifecycle.evictTo;
+    if (lifecycle.enforceOnWrite && maxBytes == null) {
+      throw ArgumentError.value(
+        bucket,
+        'bucket',
+        'has enforceOnWrite without a maxBytes',
+      );
+    }
+    if (evictTo == null) return;
+    if (maxBytes == null) {
+      throw ArgumentError.value(
+        bucket,
+        'bucket',
+        'has evictTo without a maxBytes',
+      );
+    }
+    if (evictTo < 0 || evictTo > maxBytes) {
+      throw ArgumentError.value(
+        evictTo,
+        'evictTo',
+        'of bucket "$bucket" must lie between 0 and maxBytes ($maxBytes)',
+      );
+    }
+  }
+
+  /// The lifecycle of [bucket]; null when it has none. Throws
+  /// [ArgumentError] for a name that is not a bucket.
+  Lifecycle? _lifecycleOf(String bucket) {
+    final config = _buckets[bucket];
+    if (config == null) {
+      throw ArgumentError.value(
+        bucket,
+        'bucket',
+        'unknown bucket; configured: ${_buckets.keys.join(", ")}',
+      );
+    }
+    return config.lifecycle;
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -803,6 +972,15 @@ class Cellar {
         'unknown bucket; configured: ${_scopes!.keys.join(", ")}',
       );
     }
+    return scope;
+  }
+
+  /// The scope of [bucket] for a read of [key]: the runner marks the key
+  /// first, so that a bucket with `EvictionOrder.unreadFirst` keeps what is
+  /// read. A read that then fails has marked all the same.
+  StorageScope _scopeForRead(String? bucket, String key) {
+    final scope = _scopeFor(bucket);
+    _lifecycleRunner!.noteRead(bucket ?? _defaultBucket, key);
     return scope;
   }
 

@@ -349,14 +349,19 @@ void runChunkedCommitBattery() {
     });
 
     group('a metadata change', () {
-      test('between its read and its write keeps a write that committed in '
-          'between no worse than a layer without an atomic step', () async {
+      test('between its read and its write is not overtaken by a write that '
+          'starts in between: the write commits after it', () async {
         await chunked.write('k', older);
-        backing.afterManifestHead = () => chunked.write('k', newer);
+        Future<void>? write;
+        backing.afterManifestHead = () async {
+          write = chunked.write('k', newer);
+        };
 
         await chunked.updateMetadata('k', metadata: {'m': '1'});
+        await write;
 
-        expect((await chunked.head('k'))!.metadata, {'m': '1'});
+        expect(await chunked.read('k'), newer);
+        expect((await chunked.head('k'))!.metadata, isEmpty);
       });
     });
 

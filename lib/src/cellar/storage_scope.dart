@@ -10,6 +10,7 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 /// Tenant-scoping wrapper around a [StorageBackend].
@@ -70,6 +71,52 @@ class StorageScope {
   /// The underlying backend (for advanced or raw operations that need
   /// to bypass the prefix layer).
   StorageBackend get backend => _backend;
+
+  /// What the backend reports about stored bytes, as this scope sees it, or
+  /// null when the backend reports nothing.
+  ///
+  /// With a [keyPrefix], a change of a key under it arrives with the prefix
+  /// stripped and any other key is dropped; an unknown change under a prefix
+  /// arrives as the scope-relative prefix, as the whole scope when the
+  /// backend's prefix is a parent of the scope's own, and is dropped when it
+  /// touches none of the scope's keys. The change of the hidden record (see
+  /// [stateKey]) is always dropped.
+  StoredBytesReporter? get storedBytes {
+    final inner = _backend.capabilities.storedBytes;
+    if (inner == null) return null;
+    final p = keyPrefix;
+    return _ScopedStoredBytes(inner, p == null ? '' : '$p/');
+  }
+
+  /// The key of the record a bucket's runner keeps beside its objects. No
+  /// caller can name it (a key segment must start with a letter or a digit),
+  /// and the scope leaves it out of [list], [listPage], [totalSize] and
+  /// [storedBytes], so it is never seen as an object. Only the empty prefix
+  /// reaches it: [deletePrefix] of `''` removes it with everything else.
+  static const String stateKey = '.cellar-state';
+
+  /// Whether the backend key [backendKey] is a record, under any prefix.
+  static bool _isState(String backendKey) =>
+      backendKey == stateKey || backendKey.endsWith('/$stateKey');
+
+  /// The bytes of the bucket's record, or null when there is none.
+  Future<Uint8List?> readState() async {
+    try {
+      return await _forCaller(() => _backend.read(key(stateKey)));
+    } on FileNotFoundError {
+      return null;
+    }
+  }
+
+  /// Replaces the bucket's record with [bytes], unencrypted: it holds no
+  /// object's bytes and no key.
+  Future<void> writeState(Uint8List bytes) => _forCaller(
+    () => _backend.write(
+      key(stateKey),
+      bytes,
+      const WriteOptions(encrypt: false),
+    ),
+  );
 
   /// Build the prefixed key for a user-supplied path. No-op when
   /// [keyPrefix] is null.
@@ -246,7 +293,10 @@ class StorageScope {
   Future<List<ObjectInfo>> list(String pathPrefix) async {
     validatePrefix(pathPrefix);
     final objects = await _forCaller(() => _backend.list(prefix(pathPrefix)));
-    return objects.map(_unscoped).toList();
+    return [
+      for (final info in objects)
+        if (!_isState(info.key)) _unscoped(info),
+    ];
   }
 
   /// One page of the scoped keys under [pathPrefix] (raw string prefix): see
@@ -262,7 +312,10 @@ class StorageScope {
       () => _backend.listPage(prefix(pathPrefix), cursor: cursor, limit: limit),
     );
     return ListPage(
-      entries: [for (final entry in page.entries) _unscopedEntry(entry)],
+      entries: [
+        for (final entry in page.entries)
+          if (!_isState(entry.key)) _unscopedEntry(entry),
+      ],
       cursor: page.cursor,
     );
   }
@@ -521,7 +574,7 @@ class StorageScope {
     final objects = await _forCaller(() => _backend.list(prefix(pathPrefix)));
     var total = 0;
     for (final o in objects) {
-      total += o.size;
+      if (!_isState(o.key)) total += o.size;
     }
     return total;
   }
@@ -553,5 +606,52 @@ class StorageScope {
         exclusive: exclusive,
       ),
     );
+  }
+}
+
+/// The reports of [_inner] that concern the keys under [_scoped] (the scope's
+/// key prefix and its slash, or nothing), with that prefix stripped, and none
+/// that concerns a record.
+final class _ScopedStoredBytes implements StoredBytesReporter {
+  _ScopedStoredBytes(this._inner, this._scoped);
+
+  final StoredBytesReporter _inner;
+  final String _scoped;
+
+  @override
+  void Function() listen(void Function(StoredBytesReport report) onReport) {
+    return _inner.listen((report) {
+      switch (report) {
+        case StoredBytesChanged():
+          if (report.key.startsWith(_scoped) &&
+              !StorageScope._isState(report.key)) {
+            onReport(
+              StoredBytesChanged(
+                report.key.substring(_scoped.length),
+                before: report.before,
+                after: report.after,
+              ),
+            );
+          }
+        case StoredBytesChanging():
+          if (report.key.startsWith(_scoped) &&
+              !StorageScope._isState(report.key)) {
+            onReport(
+              StoredBytesChanging(
+                report.key.substring(_scoped.length),
+                before: report.before,
+              ),
+            );
+          }
+        case StoredBytesUnknown():
+          if (report.prefix.startsWith(_scoped)) {
+            onReport(
+              StoredBytesUnknown(report.prefix.substring(_scoped.length)),
+            );
+          } else if (_scoped.startsWith(report.prefix)) {
+            onReport(const StoredBytesUnknown(''));
+          }
+      }
+    });
   }
 }

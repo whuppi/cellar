@@ -37,8 +37,10 @@ class _FakeFileEncryptor implements FileEncryptor {
   @override
   int get headerSize => _magic.length;
 
+  // The closing byte plays the part of the chunk's MAC, so the bytes alone
+  // say where the plaintext ends.
   @override
-  int get chunkMacSize => 0;
+  int get chunkMacSize => _close.length;
 
   @override
   bool isEncrypted(Uint8List bytes) {
@@ -99,7 +101,7 @@ class _FakeFileEncryptor implements FileEncryptor {
     Uint8List nonce,
     int index, {
     required bool isFinalChunk,
-  }) async => chunk;
+  }) async => Uint8List.sublistView(chunk, 0, chunk.length - _close.length);
 
   @override
   ({
