@@ -119,14 +119,20 @@ void _sync(String path, PosixSync how) {
 /// The failure [message] on [path], built at once, since `errno` is only
 /// meaningful until the next call. Even so, the number is read after the
 /// call has returned to Dart and is best effort.
-FileSystemException _failure(String message, String path) {
-  final code = _errno();
-  return FileSystemException(
-    message,
-    path,
-    OSError(_strerror(code).toDartString(), code),
-  );
-}
+FileSystemException _failure(String message, String path) =>
+    posixFailure(message, path, _errno());
+
+/// The error number the last call of this thread left, read right after the
+/// call; zero when the C library has no accessor for it.
+int posixErrno() => _errno();
+
+/// The failure [message] on [path] with the error number [code].
+FileSystemException posixFailure(String message, String path, int code) =>
+    FileSystemException(
+      message,
+      path,
+      OSError(_strerror(code).toDartString(), code),
+    );
 
 // `open` and `fcntl` are variadic in C. Apple's arm64 convention passes a
 // variadic argument differently from a fixed one, so each is declared with

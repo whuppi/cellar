@@ -15,59 +15,12 @@ import 'package:test/test.dart';
 import '../../batteries/same_key_battery.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/faulty_backend.dart';
-import '../../harness/hold.dart';
+import '../../harness/holding_disk.dart';
 import '../../harness/same_key_stacks.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
 const _bound = Duration(seconds: 10);
-
-/// A [VolatileFileSystem] that holds a rename, or the next file delete, until
-/// the test releases it.
-final class _HoldingDisk extends VolatileFileSystem {
-  Hold? _rename;
-  bool Function(String from, String to)? _renameMatches;
-  Hold? _delete;
-
-  /// Holds the first rename for which [matches] is true.
-  Hold holdNextRename(bool Function(String from, String to) matches) {
-    _renameMatches = matches;
-    return _rename = Hold();
-  }
-
-  /// Holds the next [deleteFile] or [deleteFolder].
-  Hold holdNextDelete() => _delete = Hold();
-
-  Future<void> _holdDelete() async {
-    final hold = _delete;
-    if (hold != null) {
-      _delete = null;
-      await hold.arrive();
-    }
-  }
-
-  @override
-  Future<void> deleteFolder(String path, {required bool recursive}) async {
-    await _holdDelete();
-    await super.deleteFolder(path, recursive: recursive);
-  }
-
-  @override
-  Future<void> renameOver(String fromPath, String toPath) async {
-    final hold = _rename;
-    if (hold != null && _renameMatches!(fromPath, toPath)) {
-      _rename = null;
-      await hold.arrive();
-    }
-    await super.renameOver(fromPath, toPath);
-  }
-
-  @override
-  Future<void> deleteFile(String path) async {
-    await _holdDelete();
-    await super.deleteFile(path);
-  }
-}
 
 /// A disk that refuses to delete a write temp, or a folder that holds one, as
 /// Windows refuses a file some writer still has open.
@@ -154,9 +107,9 @@ void main() {
     );
   }
 
-  SameKeyStack volatileDisk() {
+  SameKeyStack volatileDisk({bool locks = true}) {
     final base = '/volatile/${counter++}';
-    final disk = _HoldingDisk();
+    final disk = HoldingDisk()..lockSupported = locks;
     return (
       backend: FileSystemBackend(base, os: disk),
       checkResidue: () => _noWriteTempIn(_pathsOnDisk(disk, base)),
@@ -178,6 +131,12 @@ void main() {
     holdsPrefixDelete: true,
   );
   runSameKeyBattery(
+    'FileSystemBackend over a disk without file locks',
+    () => volatileDisk(locks: false),
+    serialisesStreams: false,
+    holdsPrefixDelete: true,
+  );
+  runSameKeyBattery(
     'EncryptedBackend over FileSystemBackend',
     () => realFolder(encrypted: true),
     serialisesStreams: true,
@@ -190,7 +149,7 @@ void main() {
     'two writes of one key with different metadata leave the metadata of the '
     'body that is there, whichever renames last',
     () async {
-      final disk = _HoldingDisk();
+      final disk = HoldingDisk();
       final backend = FileSystemBackend('/store', os: disk);
       final bytesA = _bytes(40, 1);
       final bytesB = _bytes(70, 2);
@@ -225,7 +184,7 @@ void main() {
 
   test('a prefix delete asked for between the sidecar and the rename of a '
       'commit waits for it, and leaves no metadata file behind', () async {
-    final disk = _HoldingDisk();
+    final disk = HoldingDisk();
     final backend = FileSystemBackend('/store', os: disk);
     final held = disk.holdNextRename(_bodyTempRename);
     final write = backend.write(
@@ -249,7 +208,7 @@ void main() {
 
   test('a write of the source asked for while a move waits to rename commits '
       'after the move', () async {
-    final disk = _HoldingDisk();
+    final disk = HoldingDisk();
     final backend = FileSystemBackend('/store', os: disk);
     await backend.write(
       'a',

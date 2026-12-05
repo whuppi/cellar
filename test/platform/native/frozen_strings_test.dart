@@ -42,6 +42,13 @@ void main() {
       expect(tombstoneSuffix, '.cellar_tombstone.');
     });
 
+    test(
+      'the folder of a filesystem bucket that holds cellar\'s own files',
+      () {
+        expect(reservedFolderName, '.cellar');
+      },
+    );
+
     test('chunk record markers', () {
       expect(ChunkedBackend.manifestSuffix, '__manifest');
       expect(ChunkedBackend.generationPrefix, '__g');

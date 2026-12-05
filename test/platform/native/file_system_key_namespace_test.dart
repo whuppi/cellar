@@ -26,7 +26,7 @@ import '../../harness/volatile_file_system.dart';
 
 Future<List<String>> filesOf(VolatileFileSystem disk) async => [
   await for (final entry in disk.listFolder('/s', recursive: true))
-    if (entry.isFile) entry.path,
+    if (entry.isFile && !entry.path.startsWith('/s/.cellar/')) entry.path,
 ]..sort();
 
 void main() {
@@ -56,8 +56,12 @@ void main() {
       () async {
         await backend.write('d1/d2/d3/k', one);
 
-        expect(disk.calls, {'statFile': 2, 'fileExists': 1});
-        expect(disk.mutations, 10);
+        // The one read of a file is the bucket's clock.
+        expect(disk.calls, {'statFile': 2, 'fileExists': 1, 'readFile': 1});
+        // The ten of the write, and the five of its commit's lock: the folder
+        // of the lock files, the stripe's file, the clock's file, the clock's
+        // write, and the time set on the body's temp.
+        expect(disk.mutations, 15);
         expect(disk.listings, isEmpty);
       },
     );
@@ -151,7 +155,7 @@ void main() {
 
       final files = [
         await for (final entry in disk.listFolder('/s', recursive: true))
-          if (entry.isFile) entry.path,
+          if (entry.isFile && !entry.path.startsWith('/s/.cellar/')) entry.path,
       ];
       expect(files, unorderedEquals(['/s/a', '/s/d/x']));
     });

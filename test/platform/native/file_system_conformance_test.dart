@@ -49,6 +49,17 @@ void main() {
     supportsMaterialize: true,
   );
 
+  // A volume with no file locks (a network share): the backend works as one
+  // instance does, and no write fails because a lock is missing.
+  runStorageBackendConformance(
+    'FileSystemBackend over a disk without file locks',
+    create: () => FileSystemBackend(
+      '/volatile/${counter++}',
+      os: VolatileFileSystem()..lockSupported = false,
+    ),
+    supportsMaterialize: true,
+  );
+
   // The stacks a filesystem bucket is built into: records of the chunk layer
   // in files, and the encryption layer over the files.
   runStorageBackendConformance(
