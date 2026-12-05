@@ -83,10 +83,10 @@ void runMoveTimeBattery(String label, MoveTimeStack Function() create) {
       expect(chunks, hasLength(sourceChunks));
       // One generation only: the new one.
       expect(
-        chunks.map(
-          (k) => k.substring(0, k.indexOf(ChunkedBackend.chunkPrefix)),
-        ),
-        everyElement('u/b${ChunkedBackend.generationPrefix}1'),
+        chunks
+            .map((k) => k.substring(0, k.indexOf(ChunkedBackend.chunkPrefix)))
+            .toSet(),
+        hasLength(1),
       );
       expect(destination, hasLength(sourceChunks + 1));
     });

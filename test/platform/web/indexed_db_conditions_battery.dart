@@ -68,6 +68,7 @@ final class _HeldStore extends ForwardingBackend implements ChunkStoreBacking {
     String? unlessExists,
     Map<String, DateTime> writtenAt = const {},
     Map<String, String?> unchanged = const {},
+    List<String> present = const [],
   }) async {
     final hold = _hold;
     if (hold != null) {
@@ -90,6 +91,7 @@ final class _HeldStore extends ForwardingBackend implements ChunkStoreBacking {
       unlessExists: unlessExists,
       writtenAt: writtenAt,
       unchanged: unchanged,
+      present: present,
     );
   }
 
@@ -112,7 +114,11 @@ SwapStack _indexedDbSwapStack() {
   final name = 'cellar_swap_${_databases++}';
   final owner = IndexedDbBackend(dbName: name, chunkSize: 64);
   final store = _HeldStore(owner.backing);
-  final a = ChunkedBackend(backing: store, chunkSize: 64);
+  final a = ChunkedBackend(
+    backing: store,
+    chunkSize: 64,
+    coordination: owner.coordination,
+  );
   final b = IndexedDbBackend(dbName: name, chunkSize: 64);
   return (
     a: a,
@@ -125,6 +131,7 @@ SwapStack _indexedDbSwapStack() {
       await owner.dispose();
     },
     holdNextWrite: store.holdNextApply,
+    plant: (recordKey) => owner.backing.write(recordKey, _bytes(8, 5)),
     holdNextDelete: store.holdNextApply,
     holdNextMetadata: null,
     failEveryCheck: () => store.failEveryCheck = true,

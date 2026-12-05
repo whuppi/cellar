@@ -125,6 +125,10 @@ lint-shell:
 #                      ChunkStoreBacking or StoredBytesReporter in lib/
 #                      — what a backend can
 #                      do is read from its capabilities value
+#                    - no `web.window` and no `window.` in lib/ — the
+#                      web backend reaches IndexedDB, the lock manager
+#                      and URL through the global scope, so it loads in
+#                      a worker
 #                    - no *_test.dart outside test/runners/ and
 #                      test/platform/ — suites are batteries, runners
 #                      are the entry points
@@ -165,6 +169,11 @@ test-guards:
 	if [ -n "$$bad" ]; then \
 	  echo "64-bit ByteData accessors — dart2js has none; use two 32-bit"; \
 	  echo "halves (~/ and % 0x100000000):"; \
+	  echo "$$bad"; exit 1; fi
+	@bad=$$(grep -rnE "web\.window|window\." lib/ --include="*.dart" || true); \
+	if [ -n "$$bad" ]; then \
+	  echo "the window object in lib/ — IndexedDB, the lock manager and URL"; \
+	  echo "come from the global scope, so the backend loads in a worker:"; \
 	  echo "$$bad"; exit 1; fi
 	@dupes=$$(find test -name "*_test.dart" -exec basename {} \; | sort | uniq -d); \
 	if [ -n "$$dupes" ]; then \

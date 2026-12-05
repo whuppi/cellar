@@ -141,6 +141,7 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
     String? unlessExists,
     Map<String, DateTime> writtenAt = const {},
     Map<String, String?> unchanged = const {},
+    List<String> present = const [],
   }) async {
     for (final key in writtenAt.keys) {
       if (!puts.containsKey(key)) {
@@ -165,6 +166,7 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
         unlessExists: unlessExists,
         writtenAt: writtenAt,
         unchanged: unchanged,
+        present: present,
       ),
     );
   }
@@ -177,6 +179,7 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
     required String? unlessExists,
     required Map<String, DateTime> writtenAt,
     required Map<String, String?> unchanged,
+    required List<String> present,
   }) async {
     if (_failNextApply) {
       _failNextApply = false;
@@ -195,6 +198,9 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
       if (actual != expected) {
         throw PreconditionFailedError(key, expected: expected, actual: actual);
       }
+    }
+    for (final record in present) {
+      if (!await inner.exists(record)) throw FileNotFoundError(record);
     }
     const suffix = ChunkedBackend.manifestSuffix;
     final errorKey = puts.keys.firstOrNull ?? '';
