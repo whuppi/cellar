@@ -4,18 +4,23 @@ import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/cellar/lifecycle.dart';
 
 /// Callback for eviction failures. [key] is the victim that could not be
-/// deleted, or null when the partition pass itself failed (e.g. the
+/// deleted, or null when the bucket pass itself failed (e.g. the
 /// listing errored). Without an observer, a permanently failing delete
 /// retries forever with zero visibility.
 typedef EvictionErrorCallback =
-    void Function(String partition, String? key, Object error);
+    void Function(String bucket, String? key, Object error);
 
-/// Background runner that evaluates partition lifecycle policies and
+/// Callback for a successful eviction. [key] is unprefixed, as the caller
+/// that wrote it spelled it. Fires once per victim, on every pass —
+/// a timer tick and an on-demand run alike.
+typedef EvictionCallback = void Function(String bucket, String key);
+
+/// Background runner that evaluates bucket lifecycle policies and
 /// evicts items.
 ///
-/// One runner per `Cellar` instance. Holds a Map of partition → scope
+/// One runner per `Cellar` instance. Holds a Map of bucket → scope
 /// + lifecycle, fires a single periodic timer at the shortest configured
-/// `runInterval`, walks each partition with rules and evicts.
+/// `runInterval`, walks each bucket with rules and evicts.
 ///
 /// Eviction is best-effort and resilient: a victim that fails to delete
 /// is reported via [onEvictionError] and SKIPPED — one stuck object must
@@ -27,9 +32,10 @@ class LifecycleRunner {
   LifecycleRunner({
     DateTime Function() now = DateTime.now,
     this.onEvictionError,
+    this.onEvicted,
   }) : _now = now;
 
-  final Map<String, _PartitionLifecycle> _partitions = {};
+  final Map<String, _BucketLifecycle> _buckets = {};
 
   /// Injectable clock — age eviction is testable at exact boundaries
   /// without real waits.
@@ -39,13 +45,17 @@ class LifecycleRunner {
   /// (still retried next tick).
   final EvictionErrorCallback? onEvictionError;
 
+  /// Invoked once per object this runner actually deleted. Null = the
+  /// eviction is silent.
+  final EvictionCallback? onEvicted;
+
   Timer? _timer;
   Duration? _interval;
 
-  /// Register a partition for lifecycle evaluation. Called by `Cellar`
-  /// on each partition that has a non-null [Lifecycle].
+  /// Register a bucket for lifecycle evaluation. Called by `Cellar`
+  /// on each bucket that has a non-null [Lifecycle].
   void register(String name, StorageScope scope, Lifecycle lifecycle) {
-    _partitions[name] = _PartitionLifecycle(name, scope, lifecycle);
+    _buckets[name] = _BucketLifecycle(name, scope, lifecycle);
     _restartTimer();
   }
 
@@ -53,21 +63,21 @@ class LifecycleRunner {
   void dispose() {
     _timer?.cancel();
     _timer = null;
-    _partitions.clear();
+    _buckets.clear();
   }
 
-  /// Run evaluation immediately for every registered partition. Useful
+  /// Run evaluation immediately for every registered bucket. Useful
   /// for tests; production code lets the timer fire it.
   Future<void> evaluateNow() async {
-    for (final p in _partitions.values) {
+    for (final p in _buckets.values) {
       await _evaluate(p);
     }
   }
 
-  /// Run wipeOnOpen across all partitions whose lifecycle requests it.
+  /// Run wipeOnOpen across all buckets whose lifecycle requests it.
   /// Called by `Cellar.open` before any user calls happen.
   Future<void> runWipeOnOpen() async {
-    for (final p in _partitions.values) {
+    for (final p in _buckets.values) {
       if (p.lifecycle.wipeOnOpen) {
         await p.scope.deletePrefix('');
       }
@@ -79,7 +89,7 @@ class LifecycleRunner {
     _timer = null;
 
     Duration? shortest;
-    for (final p in _partitions.values) {
+    for (final p in _buckets.values) {
       if (!p.lifecycle.hasRules) continue;
       final candidate = p.lifecycle.runInterval;
       if (shortest == null || candidate < shortest) shortest = candidate;
@@ -91,23 +101,26 @@ class LifecycleRunner {
   }
 
   Future<void> _tick() async {
-    for (final p in _partitions.values) {
+    for (final p in _buckets.values) {
       try {
         await _evaluate(p);
       } catch (e) {
         // The pass itself failed (listing errored, backend down). Report
-        // and move to the next partition; this one retries next tick.
+        // and move to the next bucket; this one retries next tick.
         onEvictionError?.call(p.name, null, e);
       }
     }
   }
 
-  Future<void> _evaluate(_PartitionLifecycle p) async {
+  Future<void> _evaluate(_BucketLifecycle p) async {
     if (!p.lifecycle.hasRules || p.lifecycle.wipeOnOpen) {
       // wipeOnOpen handled at open time, not on every tick.
       if (p.lifecycle.maxBytes == null && p.lifecycle.maxAge == null) return;
     }
 
+    // The scope strips its own keyPrefix on the way out, so every key
+    // below is already the one the writer spelled — what [onEvicted]
+    // hands on and what [StorageScope.delete] re-prefixes.
     final all = await p.scope.list('');
     if (all.isEmpty) return;
 
@@ -126,6 +139,7 @@ class LifecycleRunner {
         if (!info.lastModified.isBefore(cutoff)) continue;
         try {
           await p.scope.delete(info.key);
+          onEvicted?.call(p.name, info.key);
           sorted.remove(info);
         } catch (e) {
           onEvictionError?.call(p.name, info.key, e);
@@ -144,6 +158,7 @@ class LifecycleRunner {
         final victim = sorted[i];
         try {
           await p.scope.delete(victim.key);
+          onEvicted?.call(p.name, victim.key);
           total -= victim.size;
           sorted.removeAt(i);
         } catch (e) {
@@ -155,12 +170,12 @@ class LifecycleRunner {
   }
 
   /// The currently-active timer interval, for diagnostics. Null if no
-  /// partition has rules.
+  /// bucket has rules.
   Duration? get currentInterval => _interval;
 }
 
-class _PartitionLifecycle {
-  _PartitionLifecycle(this.name, this.scope, this.lifecycle);
+class _BucketLifecycle {
+  _BucketLifecycle(this.name, this.scope, this.lifecycle);
   final String name;
   final StorageScope scope;
   final Lifecycle lifecycle;

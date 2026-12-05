@@ -8,6 +8,13 @@ analyzer:
 
 linter:
   rules:
+    # Requires Dart 3.12+ syntax, above this package's SDK floor.
+    # Enable when minimum SDK is bumped to 3.12.
+    use_null_aware_elements: false
+
+    # ── Documentation ──────────────────────────────────────────────────
+    public_member_api_docs: true
+
     # ── Bug prevention ─────────────────────────────────────────────────
     cancel_subscriptions: true
     close_sinks: true
@@ -20,7 +27,9 @@ linter:
     unnecessary_statements: true
 
     # ── API quality ────────────────────────────────────────────────────
+    comment_references: true
     prefer_final_locals: true
+    sort_constructors_first: true
     use_string_buffers: true
     avoid_unused_constructor_parameters: true
     prefer_asserts_in_initializer_lists: true
@@ -29,8 +38,3 @@ linter:
     avoid_type_to_string: true
     literal_only_boolean_expressions: true
     prefer_void_to_null: true
-
-    # ── Documentation + style (matching the gold packages) ─────────────
-    public_member_api_docs: true
-    comment_references: true
-    sort_constructors_first: true

@@ -21,7 +21,7 @@ on:
       runner:
         description: "Runner for infra jobs (gate, discover, publish)"
         type: choice
-        options: [ubuntu-24.04, macos-14, windows-2025-vs2026]
+        options: [ubuntu-24.04, macos-15, windows-2025-vs2026]
         default: ubuntu-24.04
 
 permissions: {}
@@ -35,7 +35,7 @@ jobs:
   release:
     permissions:
       contents: write  # create the release/tag, edit notes, ephemeral publish commit
-    uses: whuppi/ci/.github/workflows/release.yml@v2.0.4
+    uses: whuppi/ci/.github/workflows/release.yml@v2.9.1
     with:
       branch: ${{ inputs.branch || github.ref_name }}
       runner: ${{ inputs.runner || 'ubuntu-24.04' }}

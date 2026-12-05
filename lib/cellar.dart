@@ -21,27 +21,27 @@
 /// await cellar.close();
 /// ```
 ///
-/// ## Multi-partition + lifecycle
+/// ## Multi-bucket + lifecycle
 ///
 /// ```dart
 /// final cellar = Cellar(
 ///   name: 'my_app',
-///   partitions: {
-///     'main': PartitionConfig(),
-///     'image_cache': PartitionConfig(
+///   buckets: {
+///     'main': BucketConfig(),
+///     'image_cache': BucketConfig(
 ///       lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),
 ///     ),
-///     'pending_uploads': PartitionConfig(
+///     'pending_uploads': BucketConfig(
 ///       lifecycle: Lifecycle.scratch(),
 ///     ),
 ///   },
-///   defaultPartition: 'main',
+///   defaultBucket: 'main',
 ///   keyPrefix: 'user/$uid',
 ///   encryption: CellarEncryption(encryptor: myEncryptor),
 /// );
 /// await cellar.open();
 ///
-/// await cellar.write('thumb/x', smallBytes, partition: 'image_cache');
+/// await cellar.write('thumb/x', smallBytes, bucket: 'image_cache');
 /// ```
 ///
 /// ## Custom native path
@@ -60,16 +60,19 @@ library;
 
 // ── The class ──────────────────────────────────────────────────────
 export 'src/cellar/cellar.dart' show Cellar;
+export 'src/cellar/cellar_change.dart'
+    show CellarChange, KeyChanged, PrefixChanged;
 export 'src/cellar/cellar_encryption.dart' show CellarEncryption;
 export 'src/cellar/lifecycle.dart' show Lifecycle;
 export 'src/cellar/lifecycle_runner.dart' show EvictionErrorCallback;
 export 'src/cellar/storage_roots.dart';
-export 'src/cellar/partition_config.dart'
-    show PartitionConfig, defaultPartitionName;
+export 'src/cellar/bucket_config.dart' show BucketConfig, defaultBucketName;
 
 // ── Result + handle types you'll touch in regular use ───────────────
 export 'src/core/object_info.dart' show ObjectInfo;
 export 'src/core/materialized_file.dart' show MaterializedFile;
+export 'src/core/database_file.dart'
+    show DatabaseFile, DatabaseFilePath, DatabaseFileIndexedDb;
 
 // ── Bring-your-own interfaces (encryption is optional) ──────────────
 export 'src/decorators/encrypted/file_encryptor.dart' show FileEncryptor;

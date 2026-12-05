@@ -76,14 +76,18 @@ abstract interface class FileEncryptor {
   /// [chunkWithMac] contains the encrypted data followed by the MAC.
   /// [nonce] is the base nonce from the file header.
   /// [chunkIndex] is the 0-based chunk position (for counter derivation).
+  /// [isFinalChunk] says whether this is the file's last chunk — an
+  /// implementation may authenticate finality (so truncation fails to
+  /// decrypt rather than reading as a short file).
   ///
   /// Throws if MAC verification fails.
   Future<Uint8List> decryptChunk(
     Uint8List chunkWithMac,
     Object key,
     Uint8List nonce,
-    int chunkIndex,
-  );
+    int chunkIndex, {
+    required bool isFinalChunk,
+  });
 
   /// Decrypt an entire file from bytes. Convenience wrapper.
   ///

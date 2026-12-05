@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/default_backend/default_backend.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
+import 'package:cellar/src/core/database_file.dart';
+import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -12,7 +16,7 @@ import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/cellar/lifecycle.dart';
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
-import 'package:cellar/src/cellar/partition_config.dart';
+import 'package:cellar/src/cellar/bucket_config.dart';
 
 /// Cross-platform object storage.
 ///
@@ -23,7 +27,7 @@ import 'package:cellar/src/cellar/partition_config.dart';
 /// 1. **Construct** — `Cellar(...)`. Synchronous. Validates args, stores
 ///    configuration. No IO.
 /// 2. **Open** — `await cellar.open()`. Asynchronous. Sets up the
-///    backend stack, creates partition directories, applies OS-level
+///    backend stack, creates bucket directories, applies OS-level
 ///    hints (iCloud exclusion), runs `wipeOnOpen` lifecycle rules,
 ///    starts the lifecycle timer.
 /// 3. **Use** — `cellar.write()`, `cellar.read()`, etc. All async.
@@ -37,11 +41,11 @@ import 'package:cellar/src/cellar/partition_config.dart';
 /// // Standard: platform-default storage (filesystem on native, IndexedDB on web).
 /// final cellar = Cellar(
 ///   name: 'my_app',
-///   partitions: {
-///     'main':  PartitionConfig(),
-///     'cache': PartitionConfig(lifecycle: Lifecycle.cache(maxBytes: 100 << 20)),
+///   buckets: {
+///     'main':  BucketConfig(),
+///     'cache': BucketConfig(lifecycle: Lifecycle.cache(maxBytes: 100 << 20)),
 ///   },
-///   defaultPartition: 'main',
+///   defaultBucket: 'main',
 ///   keyPrefix: 'user/$uid',
 ///   encryption: myEncryption,
 /// );
@@ -58,7 +62,7 @@ import 'package:cellar/src/cellar/partition_config.dart';
 /// // Pre-built backends (tests, DynamoDB, any substrate).
 /// final cellar = Cellar.withBackends(
 ///   {'main': InMemoryBackend()},
-///   defaultPartition: 'main',
+///   defaultBucket: 'main',
 /// );
 /// await cellar.open();
 /// ```
@@ -69,14 +73,14 @@ import 'package:cellar/src/cellar/partition_config.dart';
 ///
 /// ## Two structural concepts
 ///
-/// - **Partition** — named data category. Each partition is a logically
+/// - **Bucket** — named data category. Each bucket is a logically
 ///   separated storage area that can be wiped independently and may have
 ///   its own [Lifecycle] policy.
 /// - **keyPrefix** — string stamped onto every key inside the cellar.
 ///   Most commonly used for tenant scoping (`'user/$uid'`), but the
 ///   mechanism is general (migration prefixes, test isolation, etc.).
 ///
-/// One cellar has one `keyPrefix`; all partitions share it. For multiple
+/// One cellar has one `keyPrefix`; all buckets share it. For multiple
 /// namespaces alive at once, open multiple cellars.
 ///
 /// See `docs/architecture.md` for the full model.
@@ -84,19 +88,19 @@ class Cellar {
   /// Standard constructor — platform-default storage.
   ///
   /// Filesystem on native (`getApplicationSupportDirectory()` by default,
-  /// `getApplicationCacheDirectory()` for partitions with
+  /// `getApplicationCacheDirectory()` for buckets with
   /// `lifecycle.osManaged: true`). IndexedDB on web (one database per
-  /// partition, named `${name}__${partition}`).
+  /// bucket, named `${name}__${bucket}`).
   Cellar({
     required this.name,
-    Map<String, PartitionConfig>? partitions,
-    String defaultPartition = defaultPartitionName,
+    Map<String, BucketConfig>? buckets,
+    String defaultBucket = defaultBucketName,
     this.keyPrefix,
     CellarEncryption? encryption,
     this.onEvictionError,
     StorageRoots? roots,
-  }) : _partitions = _resolvePartitions(partitions, defaultPartition),
-       _defaultPartition = defaultPartition,
+  }) : _buckets = _resolveBuckets(buckets, defaultBucket),
+       _defaultBucket = defaultBucket,
        _encryption = encryption,
        _origin = _Origin.platform,
        _providedBackends = null,
@@ -109,21 +113,21 @@ class Cellar {
   /// doesn't cover — Downloads, external storage, iOS Library, Photos
   /// directories, anything you got from the platform yourself.
   ///
-  /// [path] is treated as the root; partitions become subdirectories
-  /// (`$path/$partition`).
+  /// [path] is treated as the root; buckets become subdirectories
+  /// (`$path/$bucket`).
   ///
   /// Native-only by design. Throws [UnsupportedError] at [open] time
   /// on web (web has no filesystem concept).
   Cellar.atPath(
     String path, {
     required this.name,
-    Map<String, PartitionConfig>? partitions,
-    String defaultPartition = defaultPartitionName,
+    Map<String, BucketConfig>? buckets,
+    String defaultBucket = defaultBucketName,
     this.keyPrefix,
     CellarEncryption? encryption,
     this.onEvictionError,
-  }) : _partitions = _resolvePartitions(partitions, defaultPartition),
-       _defaultPartition = defaultPartition,
+  }) : _buckets = _resolveBuckets(buckets, defaultBucket),
+       _defaultBucket = defaultBucket,
        _encryption = encryption,
        _origin = _Origin.atPath,
        _providedBackends = null,
@@ -140,34 +144,34 @@ class Cellar {
   /// way the standard constructor does.
   Cellar.withBackends(
     Map<String, StorageBackend> backends, {
-    required String defaultPartition,
+    required String defaultBucket,
     this.keyPrefix,
     CellarEncryption? encryption,
     Map<String, Lifecycle>? lifecycles,
     this.onEvictionError,
   }) : name = null,
-       _partitions = _partitionConfigsFor(backends, lifecycles),
-       _defaultPartition = defaultPartition,
+       _buckets = _bucketConfigsFor(backends, lifecycles),
+       _defaultBucket = defaultBucket,
        _encryption = encryption,
        _origin = _Origin.withBackends,
-       _providedBackends = _validateBackends(backends, defaultPartition),
+       _providedBackends = _validateBackends(backends, defaultBucket),
        _roots = null,
        _atPath = null;
   // ══════════════════════════════════════════════════════════════════════
   // CONSTRUCTION (sync)
   // ══════════════════════════════════════════════════════════════════════
 
-  /// The cellar's storage area name. Used to derive partition directories
+  /// The cellar's storage area name. Used to derive bucket directories
   /// on native and IndexedDB database names on web. Null for
   /// [Cellar.withBackends] — caller-supplied backends have no platform
   /// storage area to name.
   final String? name;
 
-  /// Per-partition configuration (lifecycle, osBackup, …).
-  final Map<String, PartitionConfig> _partitions;
+  /// Per-bucket configuration (lifecycle, osBackup, …).
+  final Map<String, BucketConfig> _buckets;
 
-  /// Partition used when a method is called without `partition:`.
-  final String _defaultPartition;
+  /// Bucket used when a method is called without `bucket:`.
+  final String _defaultBucket;
 
   /// Namespace prefix stamped onto every key. Null = no namespace.
   final String? keyPrefix;
@@ -194,15 +198,19 @@ class Cellar {
   /// openCellar, which supplies them.
   final StorageRoots? _roots;
 
-  /// Partition scopes built by [open]. Null before open, non-null after.
+  /// Bucket scopes built by [open]. Null before open, non-null after.
   Map<String, StorageScope>? _scopes;
 
   /// Raw backends (pre-encryption), built by [open]. Needed for
-  /// `wipePartition` which bypasses `keyPrefix`.
+  /// `wipeBucket` which bypasses `keyPrefix`.
   Map<String, StorageBackend>? _rawBackends;
 
-  /// Lifecycle runner. Null if no partition has rules, or before open.
+  /// Lifecycle runner. Null if no bucket has rules, or before open.
   LifecycleRunner? _lifecycleRunner;
+
+  /// Broadcast sink for [changes]. Closed by [close].
+  final StreamController<CellarChange> _changes =
+      StreamController<CellarChange>.broadcast();
 
   bool _opened = false;
   bool _closed = false;
@@ -247,19 +255,22 @@ class Cellar {
   Future<void> _openOnce() async {
     final rawBackends = <String, StorageBackend>{};
     final scopes = <String, StorageScope>{};
-    final runner = LifecycleRunner(onEvictionError: onEvictionError);
+    final runner = LifecycleRunner(
+      onEvictionError: onEvictionError,
+      onEvicted: (bucket, key) => _announce(KeyChanged(bucket, key)),
+    );
 
-    for (final entry in _partitions.entries) {
-      final partitionName = entry.key;
+    for (final entry in _buckets.entries) {
+      final bucketName = entry.key;
       final cfg = entry.value;
       final osManaged = cfg.lifecycle?.osManaged ?? false;
 
       final raw = await _buildRawBackend(
-        partition: partitionName,
+        bucket: bucketName,
         osManaged: osManaged,
         osBackup: cfg.osBackup,
       );
-      rawBackends[partitionName] = raw;
+      rawBackends[bucketName] = raw;
 
       var backend = raw;
       final enc = _encryption;
@@ -271,14 +282,14 @@ class Cellar {
           encryptByDefault: enc.encryptByDefault,
         );
       }
-      scopes[partitionName] = StorageScope(backend, keyPrefix: keyPrefix);
+      scopes[bucketName] = StorageScope(backend, keyPrefix: keyPrefix);
 
       if (cfg.lifecycle != null) {
-        runner.register(partitionName, scopes[partitionName]!, cfg.lifecycle!);
+        runner.register(bucketName, scopes[bucketName]!, cfg.lifecycle!);
       }
     }
 
-    // Scratch partitions wipe before we hand out the cellar.
+    // Scratch buckets wipe before we hand out the cellar.
     await runner.runWipeOnOpen();
 
     _rawBackends = rawBackends;
@@ -306,17 +317,34 @@ class Cellar {
     _scopes = null;
     _rawBackends = null;
     _closed = true;
+    await _changes.close();
   }
 
   // ══════════════════════════════════════════════════════════════════════
   // INTROSPECTION
   // ══════════════════════════════════════════════════════════════════════
 
-  /// All configured partition names.
-  List<String> get partitionNames => List.unmodifiable(_partitions.keys);
+  /// All configured bucket names.
+  List<String> get bucketNames => List.unmodifiable(_buckets.keys);
 
-  /// The default partition name used when `partition:` is omitted.
-  String get defaultPartition => _defaultPartition;
+  /// The default bucket name used when `bucket:` is omitted.
+  String get defaultBucket => _defaultBucket;
+
+  // ══════════════════════════════════════════════════════════════════════
+  // CHANGES
+  // ══════════════════════════════════════════════════════════════════════
+
+  /// Every write this cellar makes, as it lands.
+  ///
+  /// Broadcast: each event is delivered after the backend call returned,
+  /// so a listener that re-reads the key sees the new bytes. Keys and
+  /// prefixes are unprefixed (as the caller spelled them) and the bucket
+  /// is the resolved one — match with [CellarChange.touches].
+  ///
+  /// A database file's bytes belong to the engine that holds it open, so
+  /// nothing this cellar does to them is announced here. The stream ends
+  /// at [close].
+  Stream<CellarChange> get changes => _changes.stream;
 
   // ══════════════════════════════════════════════════════════════════════
   // WRITE
@@ -330,19 +358,22 @@ class Cellar {
   Future<void> write(
     String key,
     Uint8List bytes, {
-    String? partition,
+    String? bucket,
     String? contentType,
     Map<String, String> metadata = const {},
     bool? encrypt,
-  }) => _scopeFor(partition).write(
-    key,
-    bytes,
-    WriteOptions(
-      contentType: contentType,
-      metadata: metadata,
-      encrypt: encrypt,
-    ),
-  );
+  }) async {
+    await _scopeFor(bucket).write(
+      key,
+      bytes,
+      WriteOptions(
+        contentType: contentType,
+        metadata: metadata,
+        encrypt: encrypt,
+      ),
+    );
+    _announce(KeyChanged(bucket ?? _defaultBucket, key));
+  }
 
   /// Stream bytes into [key]. Constant memory regardless of total size.
   ///
@@ -352,33 +383,36 @@ class Cellar {
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, {
-    String? partition,
+    String? bucket,
     String? contentType,
     Map<String, String> metadata = const {},
     bool? encrypt,
     void Function(int bytesWritten, int? totalBytes)? onProgress,
-  }) => _scopeFor(partition).writeStream(
-    key,
-    byteStream,
-    WriteOptions(
-      contentType: contentType,
-      metadata: metadata,
-      encrypt: encrypt,
-      onProgress: onProgress,
-    ),
-  );
+  }) async {
+    await _scopeFor(bucket).writeStream(
+      key,
+      byteStream,
+      WriteOptions(
+        contentType: contentType,
+        metadata: metadata,
+        encrypt: encrypt,
+        onProgress: onProgress,
+      ),
+    );
+    _announce(KeyChanged(bucket ?? _defaultBucket, key));
+  }
 
   // ══════════════════════════════════════════════════════════════════════
   // READ
   // ══════════════════════════════════════════════════════════════════════
 
   /// Read the full body at [key]. Throws `FileNotFoundError` if absent.
-  Future<Uint8List> read(String key, {String? partition}) =>
-      _scopeFor(partition).read(key);
+  Future<Uint8List> read(String key, {String? bucket}) =>
+      _scopeFor(bucket).read(key);
 
   /// Stream the body at [key]. Constant memory; throws on missing key.
-  Stream<List<int>> readStream(String key, {String? partition}) =>
-      _scopeFor(partition).readStream(key);
+  Stream<List<int>> readStream(String key, {String? bucket}) =>
+      _scopeFor(bucket).readStream(key);
 
   /// Read a byte range from [key]. For chunked or encrypted objects,
   /// only the chunks overlapping the range are touched.
@@ -386,78 +420,115 @@ class Cellar {
     String key, {
     required int start,
     required int length,
-    String? partition,
-  }) => _scopeFor(partition).readRange(key, start: start, length: length);
+    String? bucket,
+  }) => _scopeFor(bucket).readRange(key, start: start, length: length);
 
   // ══════════════════════════════════════════════════════════════════════
   // METADATA
   // ══════════════════════════════════════════════════════════════════════
 
   /// Metadata for [key]. Returns null if the key is absent.
-  Future<ObjectInfo?> head(String key, {String? partition}) =>
-      _scopeFor(partition).head(key);
+  Future<ObjectInfo?> head(String key, {String? bucket}) =>
+      _scopeFor(bucket).head(key);
 
-  /// True if [key] exists in this partition.
-  Future<bool> exists(String key, {String? partition}) =>
-      _scopeFor(partition).exists(key);
+  /// True if [key] exists in this bucket.
+  Future<bool> exists(String key, {String? bucket}) =>
+      _scopeFor(bucket).exists(key);
 
   /// Update metadata for [key] without touching its bytes.
   Future<void> updateMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
-    String? partition,
-  }) => _scopeFor(
-    partition,
-  ).updateMetadata(key, contentType: contentType, metadata: metadata);
+    String? bucket,
+  }) async {
+    await _scopeFor(
+      bucket,
+    ).updateMetadata(key, contentType: contentType, metadata: metadata);
+    _announce(KeyChanged(bucket ?? _defaultBucket, key));
+  }
 
   // ══════════════════════════════════════════════════════════════════════
   // DELETE
   // ══════════════════════════════════════════════════════════════════════
 
   /// Delete [key]. No-op if absent.
-  Future<void> delete(String key, {String? partition}) =>
-      _scopeFor(partition).delete(key);
+  Future<void> delete(String key, {String? bucket}) async {
+    await _scopeFor(bucket).delete(key);
+    _announce(KeyChanged(bucket ?? _defaultBucket, key));
+  }
 
   /// Delete every object whose key starts with [prefix] within the
-  /// chosen partition (honors [keyPrefix]).
-  Future<void> deletePrefix(String prefix, {String? partition}) =>
-      _scopeFor(partition).deletePrefix(prefix);
+  /// chosen bucket (honors [keyPrefix]).
+  Future<void> deletePrefix(String prefix, {String? bucket}) async {
+    await _scopeFor(bucket).deletePrefix(prefix);
+    _announce(PrefixChanged(bucket ?? _defaultBucket, prefix));
+  }
 
   // ══════════════════════════════════════════════════════════════════════
   // LIST
   // ══════════════════════════════════════════════════════════════════════
 
-  /// All objects in this partition whose key starts with [prefix],
+  /// All objects in this bucket whose key starts with [prefix],
   /// with metadata.
-  Future<List<ObjectInfo>> list(String prefix, {String? partition}) =>
-      _scopeFor(partition).list(prefix);
+  Future<List<ObjectInfo>> list(String prefix, {String? bucket}) =>
+      _scopeFor(bucket).list(prefix);
 
   /// Same as [list] but returns just the keys.
-  Future<List<String>> listKeys(String prefix, {String? partition}) =>
-      _scopeFor(partition).listKeys(prefix);
+  Future<List<String>> listKeys(String prefix, {String? bucket}) =>
+      _scopeFor(bucket).listKeys(prefix);
 
   // ══════════════════════════════════════════════════════════════════════
   // COPY / MOVE
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Copy within a single partition (honors keyPrefix).
-  Future<void> copy(String fromKey, String toKey, {String? partition}) =>
-      _scopeFor(partition).copy(fromKey, toKey);
+  /// Copy within a single bucket (honors keyPrefix).
+  Future<void> copy(String fromKey, String toKey, {String? bucket}) async {
+    await _scopeFor(bucket).copy(fromKey, toKey);
+    _announce(KeyChanged(bucket ?? _defaultBucket, toKey));
+  }
 
-  /// Move (copy + delete source) within a single partition.
-  Future<void> move(String fromKey, String toKey, {String? partition}) =>
-      _scopeFor(partition).move(fromKey, toKey);
+  /// Move (copy + delete source) within a single bucket.
+  Future<void> move(String fromKey, String toKey, {String? bucket}) async {
+    await _scopeFor(bucket).move(fromKey, toKey);
+    final resolved = bucket ?? _defaultBucket;
+    _announce(KeyChanged(resolved, fromKey));
+    _announce(KeyChanged(resolved, toKey));
+  }
 
-  /// Copy from one partition to another (both honor keyPrefix).
-  Future<void> copyAcrossPartitions({
-    required String fromPartition,
+  /// Copy from one bucket to another (both honor keyPrefix).
+  ///
+  /// A database file copies as a database file — a whole-database copy on
+  /// web, a file copy on native — never as a stream of its bytes.
+  Future<void> copyAcrossBuckets({
+    required String fromBucket,
     required String fromKey,
-    required String toPartition,
+    required String toBucket,
     required String toKey,
   }) async {
-    final src = _scopeFor(fromPartition);
-    final dst = _scopeFor(toPartition);
+    await _copyAcrossBuckets(
+      fromBucket: fromBucket,
+      fromKey: fromKey,
+      toBucket: toBucket,
+      toKey: toKey,
+    );
+    _announce(KeyChanged(toBucket, toKey));
+  }
+
+  /// The copy itself, without announcing it. Bulk callers announce one
+  /// prefix change for the whole run instead of one event per key.
+  Future<void> _copyAcrossBuckets({
+    required String fromBucket,
+    required String fromKey,
+    required String toBucket,
+    required String toKey,
+  }) async {
+    final src = _scopeFor(fromBucket);
+    final dst = _scopeFor(toBucket);
+    if (await src.isDatabaseFile(fromKey)) {
+      await src.copyDatabaseFileToScope(fromKey, dst, toKey);
+      return;
+    }
     final stream = src.readStream(fromKey);
     final head = await src.head(fromKey);
     await dst.writeStream(
@@ -470,43 +541,71 @@ class Cellar {
     );
   }
 
-  /// Move from one partition to another (copy + delete source).
-  Future<void> moveAcrossPartitions({
-    required String fromPartition,
+  /// Copy every key under [fromPrefix] in [fromBucket] to [toPrefix]
+  /// in [toBucket], each landing at `toPrefix + rest` where `rest` is
+  /// the key past [fromPrefix]. Raw string-prefix semantics, like [list].
+  ///
+  /// Keys already under [toPrefix] are left as they are — a caller that
+  /// wants a clean target calls [deletePrefix] on it first. Database files
+  /// copy as database files (see [copyAcrossBuckets]).
+  Future<void> copyPrefixAcrossBuckets({
+    required String fromBucket,
+    required String fromPrefix,
+    required String toBucket,
+    required String toPrefix,
+  }) async {
+    final keys = await _scopeFor(fromBucket).listKeys(fromPrefix);
+    for (final key in keys) {
+      await _copyAcrossBuckets(
+        fromBucket: fromBucket,
+        fromKey: key,
+        toBucket: toBucket,
+        toKey: '$toPrefix${key.substring(fromPrefix.length)}',
+      );
+    }
+    _announce(PrefixChanged(toBucket, toPrefix));
+  }
+
+  /// Move from one bucket to another (copy + delete source).
+  Future<void> moveAcrossBuckets({
+    required String fromBucket,
     required String fromKey,
-    required String toPartition,
+    required String toBucket,
     required String toKey,
   }) async {
-    await copyAcrossPartitions(
-      fromPartition: fromPartition,
+    await _copyAcrossBuckets(
+      fromBucket: fromBucket,
       fromKey: fromKey,
-      toPartition: toPartition,
+      toBucket: toBucket,
       toKey: toKey,
     );
-    await _scopeFor(fromPartition).delete(fromKey);
+    await _scopeFor(fromBucket).delete(fromKey);
+    _announce(KeyChanged(fromBucket, fromKey));
+    _announce(KeyChanged(toBucket, toKey));
   }
 
   // ══════════════════════════════════════════════════════════════════════
-  // PARTITION OPERATIONS
+  // BUCKET OPERATIONS
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Wipe the entire partition (every key, ignores [keyPrefix]).
+  /// Wipe the entire bucket (every key, ignores [keyPrefix]).
   ///
   /// For per-tenant cleanup, use [deletePrefix] with the empty prefix
   /// instead (that honors keyPrefix).
-  Future<void> wipePartition(String partition) async {
-    final raw = _requirePartition(partition);
+  Future<void> wipeBucket(String bucket) async {
+    final raw = _requireBucket(bucket);
     await raw.deletePrefix('');
+    _announce(PrefixChanged(bucket, ''));
   }
 
-  /// Migrate keys from one partition to another. Optional [filter]
+  /// Migrate keys from one bucket to another. Optional [filter]
   /// lets you move only matching keys (by unscoped key name).
-  Future<void> movePartition({
-    required String fromPartition,
-    required String toPartition,
+  Future<void> moveBucket({
+    required String fromBucket,
+    required String toBucket,
     bool Function(String key)? filter,
   }) async {
-    final src = _scopeFor(fromPartition);
+    final src = _scopeFor(fromBucket);
     final objects = await src.list('');
     final effectivePrefix = keyPrefix == null ? '' : '$keyPrefix/';
     for (final info in objects) {
@@ -514,15 +613,41 @@ class Cellar {
           ? info.key.substring(effectivePrefix.length)
           : info.key;
       if (filter != null && !filter(userKey)) continue;
-      await copyAcrossPartitions(
-        fromPartition: fromPartition,
+      await _copyAcrossBuckets(
+        fromBucket: fromBucket,
         fromKey: userKey,
-        toPartition: toPartition,
+        toBucket: toBucket,
         toKey: userKey,
       );
       await src.delete(userKey);
     }
+    _announce(PrefixChanged(fromBucket, ''));
+    _announce(PrefixChanged(toBucket, ''));
   }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // DATABASE FILES
+  // ══════════════════════════════════════════════════════════════════════
+
+  /// Resolve [key] as a database file — a key an engine holds open and
+  /// rewrites in place (a database, a model), addressed like any
+  /// other key and handed to the engine in the form its substrate has:
+  /// a path on native, an IndexedDB database on web.
+  ///
+  /// Cellar never reads or writes a database file's bytes. It creates what
+  /// the substrate needs for the engine to open it (a parent directory on
+  /// native; a registry record on web), lists it beside objects, copies it
+  /// with [copyAcrossBuckets] / [copyPrefixAcrossBuckets], and
+  /// removes it with [deletePrefix] over its key — which on native also
+  /// takes the companion files an engine keeps beside it (a journal, a
+  /// lock file), because they sit under the same raw prefix.
+  ///
+  /// Database files are outside encryption: the engine owns the bytes.
+  /// Throws [DatabaseFileUnsupportedError] when the bucket's backend has
+  /// no substrate an engine can open in place (an in-memory backend, a
+  /// remote store).
+  Future<DatabaseFile> databaseFile(String key, {String? bucket}) =>
+      _scopeFor(bucket).databaseFile(key);
 
   // ══════════════════════════════════════════════════════════════════════
   // MATERIALIZE
@@ -537,33 +662,33 @@ class Cellar {
   /// [MaterializedFile.release] when done.
   Future<MaterializedFile> materialize(
     String key, {
-    String? partition,
+    String? bucket,
     bool decrypt = true,
     bool exclusive = false,
   }) => _scopeFor(
-    partition,
+    bucket,
   ).materialize(key, decrypt: decrypt, exclusive: exclusive);
 
   // ══════════════════════════════════════════════════════════════════════
   // UTILITIES
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Sum of byte sizes for every object in this partition whose key
+  /// Sum of byte sizes for every object in this bucket whose key
   /// starts with [prefix].
-  Future<int> totalSize(String prefix, {String? partition}) =>
-      _scopeFor(partition).totalSize(prefix);
+  Future<int> totalSize(String prefix, {String? bucket}) =>
+      _scopeFor(bucket).totalSize(prefix);
 
   /// Byte size of one object. Returns 0 if the key is absent.
-  Future<int> fileSize(String key, {String? partition}) =>
-      _scopeFor(partition).fileSize(key);
+  Future<int> objectSize(String key, {String? bucket}) =>
+      _scopeFor(bucket).objectSize(key);
 
   // ══════════════════════════════════════════════════════════════════════
   // TEST HOOKS
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Run lifecycle eviction for every partition immediately instead of
+  /// Run lifecycle eviction for every bucket immediately instead of
   /// waiting for the next timer tick — e.g. after a bulk import that
-  /// blew past a cache cap. No-op when no partition has rules.
+  /// blew past a cache cap. No-op when no bucket has rules.
   Future<void> runLifecycleNow() async {
     await _lifecycleRunner?.evaluateNow();
   }
@@ -572,28 +697,34 @@ class Cellar {
   // INTERNALS
   // ══════════════════════════════════════════════════════════════════════
 
-  StorageScope _scopeFor(String? partition) {
+  /// Put a change on [changes] unless the cellar is already closed.
+  void _announce(CellarChange change) {
+    if (_changes.isClosed) return;
+    _changes.add(change);
+  }
+
+  StorageScope _scopeFor(String? bucket) {
     _assertOpen();
-    final name = partition ?? _defaultPartition;
+    final name = bucket ?? _defaultBucket;
     final scope = _scopes![name];
     if (scope == null) {
       throw ArgumentError.value(
-        partition,
-        'partition',
-        'unknown partition; configured: ${_scopes!.keys.join(", ")}',
+        bucket,
+        'bucket',
+        'unknown bucket; configured: ${_scopes!.keys.join(", ")}',
       );
     }
     return scope;
   }
 
-  StorageBackend _requirePartition(String partition) {
+  StorageBackend _requireBucket(String bucket) {
     _assertOpen();
-    final raw = _rawBackends![partition];
+    final raw = _rawBackends![bucket];
     if (raw == null) {
       throw ArgumentError.value(
-        partition,
-        'partition',
-        'unknown partition; configured: ${_rawBackends!.keys.join(", ")}',
+        bucket,
+        'bucket',
+        'unknown bucket; configured: ${_rawBackends!.keys.join(", ")}',
       );
     }
     return raw;
@@ -610,85 +741,82 @@ class Cellar {
     }
   }
 
-  /// Build the raw (pre-encryption) backend for a partition, dispatched
+  /// Build the raw (pre-encryption) backend for a bucket, dispatched
   /// on origin: platform-default, custom path, or caller-supplied.
   Future<StorageBackend> _buildRawBackend({
-    required String partition,
+    required String bucket,
     required bool osManaged,
     required bool osBackup,
   }) async {
     switch (_origin) {
       case _Origin.platform:
-        return initBackendForPartition(
+        return initBackendForBucket(
           // Non-null by construction: the platform origin's constructor
           // requires a name.
           name: name!,
-          partition: partition,
+          bucket: bucket,
           osManaged: osManaged,
           osBackup: osBackup,
           roots: _roots,
         );
       case _Origin.atPath:
-        final local = FileSystemBackend(
-          '$_atPath/$partition',
-          osBackup: osBackup,
-        );
+        final local = FileSystemBackend('$_atPath/$bucket', osBackup: osBackup);
         await local.sweepTombstones();
         return local;
       case _Origin.withBackends:
-        return _providedBackends![partition]!;
+        return _providedBackends![bucket]!;
     }
   }
 
   // ── Static helpers used only at construction time ──
 
-  static Map<String, PartitionConfig> _resolvePartitions(
-    Map<String, PartitionConfig>? partitions,
-    String defaultPartition,
+  static Map<String, BucketConfig> _resolveBuckets(
+    Map<String, BucketConfig>? buckets,
+    String defaultBucket,
   ) {
-    if (partitions == null) {
-      validatePartitionName(defaultPartition);
-      return {defaultPartition: const PartitionConfig()};
+    if (buckets == null) {
+      validateBucketName(defaultBucket);
+      return {defaultBucket: const BucketConfig()};
     }
-    if (partitions.isEmpty) {
-      throw ArgumentError('partitions map must not be empty');
+    if (buckets.isEmpty) {
+      throw ArgumentError('buckets map must not be empty');
     }
-    partitions.keys.forEach(validatePartitionName);
-    if (!partitions.containsKey(defaultPartition)) {
+    buckets.keys.forEach(validateBucketName);
+    if (!buckets.containsKey(defaultBucket)) {
       throw ArgumentError.value(
-        defaultPartition,
-        'defaultPartition',
-        'must be one of: ${partitions.keys.join(", ")}',
+        defaultBucket,
+        'defaultBucket',
+        'must be one of: ${buckets.keys.join(", ")}',
       );
     }
-    return partitions;
+    return buckets;
   }
 
   static Map<String, StorageBackend> _validateBackends(
     Map<String, StorageBackend> backends,
-    String defaultPartition,
+    String defaultBucket,
   ) {
     if (backends.isEmpty) {
       throw ArgumentError('backends map must not be empty');
     }
-    backends.keys.forEach(validatePartitionName);
-    if (!backends.containsKey(defaultPartition)) {
+    backends.keys.forEach(validateBucketName);
+    if (!backends.containsKey(defaultBucket)) {
       throw ArgumentError.value(
-        defaultPartition,
-        'defaultPartition',
+        defaultBucket,
+        'defaultBucket',
         'must be one of: ${backends.keys.join(", ")}',
       );
     }
     return backends;
   }
 
-  static Map<String, PartitionConfig> _partitionConfigsFor(
+  static Map<String, BucketConfig> _bucketConfigsFor(
     Map<String, StorageBackend> backends,
     Map<String, Lifecycle>? lifecycles,
   ) {
-    final out = <String, PartitionConfig>{};
+    final out = <String, BucketConfig>{};
     for (final name in backends.keys) {
-      out[name] = PartitionConfig(lifecycle: lifecycles?[name]);
+      out[name] = BucketConfig(lifecycle: lifecycles?[name]);
     }
     return out;
   }

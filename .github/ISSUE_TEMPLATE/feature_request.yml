@@ -1,12 +1,12 @@
 name: Feature request
 description: Suggest a new capability
-labels: [enhancement]
+labels: [feature]
 body:
   - type: textarea
     id: what
     attributes:
       label: What do you need?
-      placeholder: Describe the feature or capability you'd like.
+      placeholder: Describe the capability you'd like, in terms of keys, buckets and bytes. Cellar stores objects by key; queries, sync and user-visible files are listed as WONT_DO in the capability roadmap.
     validations:
       required: true
 
@@ -14,10 +14,10 @@ body:
     id: why
     attributes:
       label: What's the use case?
-      placeholder: What are you building that needs this?
+      placeholder: What are you storing, on which platforms, and how big do the objects get?
 
   - type: textarea
     id: workaround
     attributes:
       label: Current workaround
-      placeholder: How do you solve this today, if at all?
+      placeholder: How do you solve this today, for example with a custom `StorageBackend` or a bucket per kind of data?

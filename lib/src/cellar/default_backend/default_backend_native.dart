@@ -2,14 +2,14 @@ import 'package:cellar/src/backends/file_system/file_system_backend.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 
-/// Create a native (dart:io) [StorageBackend] for one partition.
+/// Create a native (dart:io) [StorageBackend] for one bucket.
 ///
 /// [name] — the cellar's storage area name (e.g. `'my_app'`).
-/// [partition] — the partition name within that area (e.g. `'main'`,
+/// [bucket] — the bucket name within that area (e.g. `'main'`,
 /// `'image_cache'`).
-/// [osManaged] — when true, place the partition under [StorageRoots.cache]
+/// [osManaged] — when true, place the bucket under [StorageRoots.cache]
 /// (iOS/Android may evict there). When false, use [StorageRoots.support].
-/// [osBackup] — when false on iOS/macOS, exclude the partition's
+/// [osBackup] — when false on iOS/macOS, exclude the bucket's
 /// directory from iCloud backup (iOS) and Time Machine (macOS) via the
 /// `kCFURLIsExcludedFromBackupKey` resource property. No-op elsewhere.
 /// [roots] — the caller-supplied directories. REQUIRED on native: the
@@ -17,9 +17,9 @@ import 'package:cellar/src/core/storage_backend.dart';
 /// conventions, no plugin asks). Flutter apps get them resolved by
 /// `package:cellar_flutter`'s `openCellar`; servers and CLIs pass their
 /// configured paths.
-Future<StorageBackend> initBackendForPartition({
+Future<StorageBackend> initBackendForBucket({
   required String name,
-  required String partition,
+  required String bucket,
   required bool osManaged,
   bool osBackup = true,
   StorageRoots? roots,
@@ -34,10 +34,7 @@ Future<StorageBackend> initBackendForPartition({
     );
   }
   final root = osManaged ? roots.cache : roots.support;
-  final backend = FileSystemBackend(
-    '$root/$name/$partition',
-    osBackup: osBackup,
-  );
+  final backend = FileSystemBackend('$root/$name/$bucket', osBackup: osBackup);
   // Best-effort sweep of any tombstones left by a prior session
   // (Windows delete-while-open workaround). No-op on POSIX.
   await backend.sweepTombstones();
@@ -45,12 +42,12 @@ Future<StorageBackend> initBackendForPartition({
 }
 
 /// Return a platform-default [StorageBackend] suitable for consumers
-/// that need a bare local backend with no partitions — e.g. as the
+/// that need a bare local backend with no buckets — e.g. as the
 /// local-cache layer of a custom remote-backend composition.
 ///
 /// Native: a [FileSystemBackend] under `roots.support/$name` — [roots]
 /// is required here for the same no-guessing rule as
-/// [initBackendForPartition].
+/// [initBackendForBucket].
 /// Web (via the conditional import): an `IndexedDbBackend` named
 /// [name]; roots are not consulted.
 Future<StorageBackend> initDefaultBackend({

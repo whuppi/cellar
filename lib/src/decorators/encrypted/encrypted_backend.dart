@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/decorators/encrypted/file_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
+import 'package:cellar/src/core/database_file.dart';
+import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
@@ -29,7 +31,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// ## Streaming
 ///
 /// Write and read paths are truly streaming. Memory is O(chunkSize),
-/// not O(fileSize). Safe for arbitrarily large files.
+/// not O(the object's size). Safe for arbitrarily large objects.
 //
 // DESIGN NOTES.
 //
@@ -52,7 +54,9 @@ import 'package:cellar/src/core/write_options.dart';
 // 3. copy() re-encrypts when source and destination resolve to
 //    different encryption keys (cross-tenant copies, key rotation).
 //    Same-key copies fall through to a raw byte copy.
-class EncryptedBackend with DisposeGuard implements StorageBackend {
+class EncryptedBackend
+    with DisposeGuard
+    implements StorageBackend, DatabaseFileHost {
   /// Wrap [inner] with transparent encryption via [encryptor], resolving
   /// per-object keys through [keyResolver] (or explicit per-write keys).
   EncryptedBackend({
@@ -113,6 +117,51 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
 
   /// Default encryption policy when [WriteOptions.encrypt] is null.
   final bool encryptByDefault;
+
+  // ── Database files — outside encryption ──
+  //
+  // The engine owns the bytes of a database file and opens them in place;
+  // there is nothing here to encrypt or decrypt. The three doors forward
+  // to the wrapped backend untouched, and refuse when it is not a host.
+
+  DatabaseFileHost _databaseFileHost(String key) {
+    final inner = _inner;
+    if (inner is! DatabaseFileHost) {
+      throw DatabaseFileUnsupportedError(
+        key,
+        backend: 'EncryptedBackend over ${inner.runtimeType}',
+      );
+    }
+    // `is` does not promote to an unrelated interface — the cast is the
+    // narrowing the check just proved safe.
+    return inner as DatabaseFileHost;
+  }
+
+  @override
+  Future<DatabaseFile> databaseFile(String key) async {
+    checkNotDisposed();
+    return _databaseFileHost(key).databaseFile(key);
+  }
+
+  @override
+  Future<bool> isDatabaseFile(String key) {
+    checkNotDisposed();
+    final inner = _inner;
+    if (inner is! DatabaseFileHost) return Future.value(false);
+    return (inner as DatabaseFileHost).isDatabaseFile(key);
+  }
+
+  @override
+  Future<void> copyDatabaseFile(
+    String sourceKey,
+    DatabaseFileHost dest,
+    String destKey,
+  ) async {
+    checkNotDisposed();
+    return _databaseFileHost(
+      sourceKey,
+    ).copyDatabaseFile(sourceKey, dest, destKey);
+  }
 
   // ── Write ──
 
@@ -262,7 +311,13 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
         length: chunkTotalSize,
       );
 
-      yield await _encryptor.decryptChunk(chunkData, encKey, g.nonce, i);
+      yield await _encryptor.decryptChunk(
+        chunkData,
+        encKey,
+        g.nonce,
+        i,
+        isFinalChunk: isLastChunk,
+      );
     }
   }
 
@@ -310,6 +365,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
         encKey,
         g.nonce,
         i,
+        isFinalChunk: isLastChunk,
       );
       buffer.add(decrypted);
     }
@@ -531,10 +587,12 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
       if (payload > 0) {
         chunkCount = (payload + unit - 1) ~/ unit;
         final lastUnit = payload - (chunkCount - 1) * unit;
-        // The final unit must carry at least one data byte beyond its
-        // MAC — anything less means the ciphertext is shorter than its
-        // own framing.
-        if (lastUnit <= _encryptor.chunkMacSize) {
+        // A final unit of exactly one MAC is a legal empty final chunk —
+        // the encoding of a zero-byte file (every file carries at least
+        // one chunk). Anything SHORTER than a bare MAC means the
+        // ciphertext is shorter than its own framing. Truncation forgery
+        // is not this check's job; chunk MAC verification catches it.
+        if (lastUnit < _encryptor.chunkMacSize) {
           throw CorruptedFileError(
             key,
             cause: 'ciphertext shorter than its own framing',

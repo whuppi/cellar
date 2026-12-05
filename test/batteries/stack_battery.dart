@@ -91,7 +91,7 @@ void runStackBattery() {
         );
         cellar = Cellar.withBackends(
           {'main': stack},
-          defaultPartition: 'main',
+          defaultBucket: 'main',
           keyPrefix: 'user/alice',
         );
         await cellar.open();

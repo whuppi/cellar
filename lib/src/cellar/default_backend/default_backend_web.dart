@@ -2,11 +2,11 @@ import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 
-/// Create a web (IndexedDB) [StorageBackend] for one partition.
+/// Create a web (IndexedDB) [StorageBackend] for one bucket.
 ///
-/// Each partition gets its own IndexedDB database named `{name}__{partition}`,
-/// so the browser tracks partitions as separate storage units. (Note:
-/// `Cellar.wipePartition` currently clears records via `deletePrefix('')`
+/// Each bucket gets its own IndexedDB database named `{name}__{bucket}`,
+/// so the browser tracks buckets as separate storage units. (Note:
+/// `Cellar.wipeBucket` currently clears records via `deletePrefix('')`
 /// rather than `indexedDB.deleteDatabase` — same end state, done through
 /// the backend interface.)
 ///
@@ -14,18 +14,18 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 /// on web — IndexedDB quota is origin-wide, not per-DB.
 /// `osBackup` is also a no-op on web — there's no iCloud/Time Machine
 /// equivalent for IndexedDB.
-Future<StorageBackend> initBackendForPartition({
+Future<StorageBackend> initBackendForBucket({
   required String name,
-  required String partition,
+  required String bucket,
   required bool osManaged,
   bool osBackup = true,
   StorageRoots? roots,
 }) async {
-  return IndexedDbBackend(dbName: '${name}__$partition');
+  return IndexedDbBackend(dbName: '${name}__$bucket');
 }
 
 /// Return a platform-default [StorageBackend] suitable for consumers
-/// that need a bare local backend with no partitions — e.g. as the
+/// that need a bare local backend with no buckets — e.g. as the
 /// local-cache layer of a custom remote-backend composition.
 ///
 /// On web this is an [IndexedDbBackend] named [name].

@@ -9,7 +9,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// Every backend in cellar (local filesystem, IndexedDB, plus the
 /// `Encrypted` and `Chunked` decorators) implements this interface.
 /// `Cellar` orchestrates one or more backends; backends themselves are
-/// flat key/value stores that know nothing about partitions or scoping.
+/// flat key/value stores that know nothing about buckets or scoping.
 ///
 /// All keys are `/`-separated paths (e.g. `"user/u1/photos/sunset"`).
 /// Each segment must match `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No path

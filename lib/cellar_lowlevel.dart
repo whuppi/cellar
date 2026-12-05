@@ -6,7 +6,7 @@
 /// cover, wire your own backend, or chunk an arbitrary backing store.
 ///
 /// Example — encrypted, chunked-on-native storage rooted at a custom
-/// directory, wired into a multi-partition Cellar:
+/// directory, wired into a multi-bucket Cellar:
 ///
 /// ```dart
 /// import 'package:cellar/cellar.dart';            // Cellar + facade types
@@ -21,7 +21,7 @@
 ///
 /// final cellar = Cellar.withBackends(
 ///   {'main': mainBackend},
-///   defaultPartition: 'main',
+///   defaultBucket: 'main',
 ///   keyPrefix: 'user/u1',
 /// );
 /// await cellar.open();
@@ -39,6 +39,13 @@ export 'src/core/storage_backend.dart' show StorageBackend;
 export 'src/core/object_info.dart' show ObjectInfo;
 export 'src/core/materialized_file.dart' show MaterializedFile;
 export 'src/core/dispose_guard.dart' show DisposeGuard;
+
+// The database-file capability — beside the contract, not part of it. A
+// backend that can hold a file an engine opens in place implements this
+// too; the facade discovers it with `is DatabaseFileHost`.
+export 'src/core/database_file.dart'
+    show DatabaseFile, DatabaseFilePath, DatabaseFileIndexedDb;
+export 'src/core/database_file_host.dart' show DatabaseFileHost;
 
 // The typed errors every backend throws — part of the low-level contract.
 // A caller assembling backends directly catches these (FileNotFoundError,
@@ -71,7 +78,7 @@ export 'src/decorators/encrypted/encrypted_backend.dart' show EncryptedBackend;
 export 'src/decorators/chunked/chunked_backend.dart'
     show ChunkedBackend, ChunkedManifest;
 
-// Key scoping — Cellar uses one StorageScope per partition, but you
+// Key scoping — Cellar uses one StorageScope per bucket, but you
 // can wire your own.
 export 'src/cellar/storage_scope.dart' show StorageScope;
 

@@ -1,38 +1,38 @@
 import 'package:cellar/src/cellar/lifecycle.dart';
 
-/// Configuration for a partition in `Cellar`.
+/// Configuration for a bucket in `Cellar`.
 ///
-/// A partition is a named, logically-separated section of storage. Each
-/// partition may have an optional [Lifecycle] policy controlling eviction
+/// A bucket is a named, logically-separated section of storage. Each
+/// bucket may have an optional [Lifecycle] policy controlling eviction
 /// and an `osBackup` flag controlling whether the OS backs it up.
 ///
 /// ```dart
-/// PartitionConfig()                                              // permanent, backed up
-/// PartitionConfig(lifecycle: Lifecycle.cache(maxBytes: 100<<20)) // 100MB cache
-/// PartitionConfig(lifecycle: Lifecycle.scratch())                // wipe on open
-/// PartitionConfig(osBackup: false)                               // skip iCloud
+/// BucketConfig()                                              // permanent, backed up
+/// BucketConfig(lifecycle: Lifecycle.cache(maxBytes: 100<<20)) // 100MB cache
+/// BucketConfig(lifecycle: Lifecycle.scratch())                // wipe on open
+/// BucketConfig(osBackup: false)                               // skip iCloud
 /// ```
-class PartitionConfig {
+class BucketConfig {
   /// Defaults: no lifecycle rules, participates in OS backup.
-  const PartitionConfig({this.lifecycle, this.osBackup = true});
+  const BucketConfig({this.lifecycle, this.osBackup = true});
 
-  /// Eviction rules. Null means the partition is permanent (no eviction).
+  /// Eviction rules. Null means the bucket is permanent (no eviction).
   final Lifecycle? lifecycle;
 
-  /// Whether the OS should back up this partition's contents.
+  /// Whether the OS should back up this bucket's contents.
   ///
   /// Default `true` — the safe default; user data ends up in iCloud
   /// backup on iOS and Time Machine on macOS as expected.
   ///
-  /// Set `false` for partitions that hold regenerable data (cache,
+  /// Set `false` for buckets that hold regenerable data (cache,
   /// scratch, downloaded models) so they don't waste the user's iCloud
   /// quota.
   ///
   /// **Per-platform reality:**
   /// - iOS: real effect — `kCFURLIsExcludedFromBackupKey` is set on the
-  ///   partition root via CFURL (in-sandbox; no
+  ///   bucket root via CFURL (in-sandbox; no
   ///   process spawning involved).
-  /// - macOS: real effect — `tmutil addexclusion` on the partition root
+  /// - macOS: real effect — `tmutil addexclusion` on the bucket root
   ///   (the supported Time Machine exclusion).
   /// - Android: no-op. Android backup is per-app via `android:allowBackup`
   ///   in the manifest; cellar can't opt one folder out from another.
@@ -41,36 +41,36 @@ class PartitionConfig {
   /// - `Cellar.atPath`: respects this flag on iOS/macOS, no-op elsewhere.
   ///
   /// Independent of `Lifecycle.osManaged` — you can have a permanent
-  /// partition (no lifecycle) that's backup-excluded, or a cache
-  /// partition that IS backed up. Different axes.
+  /// bucket (no lifecycle) that's backup-excluded, or a cache
+  /// bucket that IS backed up. Different axes.
   final bool osBackup;
 }
 
-/// Default partition name used when `Cellar` is constructed without a
-/// `partitions:` map. Apps that don't need multi-partition storage just
+/// Default bucket name used when `Cellar` is constructed without a
+/// `buckets:` map. Apps that don't need multi-bucket storage just
 /// use this implicitly.
-const String defaultPartitionName = 'default';
+const String defaultBucketName = 'default';
 
-/// Validates a partition name.
+/// Validates a bucket name.
 ///
 /// Names must match `[a-z][a-z0-9_]*`. Reserved prefix: `system_`.
 /// Throws [ArgumentError] on invalid input.
-void validatePartitionName(String name) {
+void validateBucketName(String name) {
   if (name.isEmpty) {
-    throw ArgumentError.value(name, 'partitionName', 'must not be empty');
+    throw ArgumentError.value(name, 'bucketName', 'must not be empty');
   }
   if (name.startsWith('system_')) {
     throw ArgumentError.value(
       name,
-      'partitionName',
-      'partition names beginning with "system_" are reserved for cellar internals',
+      'bucketName',
+      'bucket names beginning with "system_" are reserved for cellar internals',
     );
   }
   final pattern = RegExp(r'^[a-z][a-z0-9_]*$');
   if (!pattern.hasMatch(name)) {
     throw ArgumentError.value(
       name,
-      'partitionName',
+      'bucketName',
       'must match [a-z][a-z0-9_]* (lowercase letters, digits, underscores; '
           'must start with a letter)',
     );

@@ -100,6 +100,11 @@ class FakeEncryptor implements FileEncryptor {
       offset = end;
       chunkIndex++;
     }
+    if (chunkIndex == 0) {
+      // Empty plaintext still writes one empty final chunk (MAC only) —
+      // mirrors the real encryptor's framing so geometry paths see it.
+      out.add(_mac(nonce, 0, Uint8List(0)));
+    }
     return out.takeBytes();
   }
 
@@ -133,6 +138,9 @@ class FakeEncryptor implements FileEncryptor {
       final encrypted = _xor(tail, key);
       yield encrypted;
       yield _mac(nonce, chunkIndex, encrypted);
+    } else if (chunkIndex == 0) {
+      // Empty stream: one empty final chunk, same as encryptBytes.
+      yield _mac(nonce, 0, Uint8List(0));
     }
   }
 
@@ -185,10 +193,12 @@ class FakeEncryptor implements FileEncryptor {
     Uint8List chunkWithMac,
     Object key,
     Uint8List nonce,
-    int chunkIndex,
-  ) async {
+    int chunkIndex, {
+    required bool isFinalChunk,
+  }) async {
     final macStart = chunkWithMac.length - chunkMacSize;
-    if (macStart <= 0) {
+    // macStart == 0 is the empty final chunk of a zero-byte file.
+    if (macStart < 0) {
       throw const ChunkVerificationError('(unknown)', 0);
     }
     final body = Uint8List.sublistView(chunkWithMac, 0, macStart);
@@ -217,7 +227,13 @@ class FakeEncryptor implements FileEncryptor {
         offset,
         offset + chunkLen + chunkMacSize,
       );
-      final plain = await decryptChunk(chunkWithMac, key, header.nonce, i);
+      final plain = await decryptChunk(
+        chunkWithMac,
+        key,
+        header.nonce,
+        i,
+        isFinalChunk: i == header.chunkCount - 1,
+      );
       out.add(plain);
       offset += chunkLen + chunkMacSize;
     }

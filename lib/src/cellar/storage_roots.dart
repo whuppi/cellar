@@ -1,7 +1,7 @@
 /// The two native directories a default-constructed `Cellar` places
-/// partitions under, resolved once per cellar.
+/// buckets under, resolved once per cellar.
 ///
-/// `support` holds persistent partitions; `cache` holds partitions whose
+/// `support` holds persistent buckets; `cache` holds buckets whose
 /// `Lifecycle.osManaged` is true (iOS/Android may evict there). On web
 /// the default constructor uses IndexedDB and never consults roots.
 ///
@@ -14,9 +14,9 @@ class StorageRoots {
   /// Both directories, absolute native paths without trailing slashes.
   const StorageRoots({required this.support, required this.cache});
 
-  /// Root for persistent partitions.
+  /// Root for persistent buckets.
   final String support;
 
-  /// Root for OS-evictable partitions (`Lifecycle.osManaged`).
+  /// Root for OS-evictable buckets (`Lifecycle.osManaged`).
   final String cache;
 }

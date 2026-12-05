@@ -1,3 +1,4 @@
+// vm-only: a real temp directory; used by the suites in test/platform/native/.
 import 'dart:io';
 
 /// Create a fresh temp directory for a test. Caller is responsible for

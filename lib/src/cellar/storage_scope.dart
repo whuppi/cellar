@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:cellar/src/core/database_file.dart';
+import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/materialized_file.dart';
@@ -8,7 +11,7 @@ import 'package:cellar/src/core/write_options.dart';
 
 /// Tenant-scoping wrapper around a [StorageBackend].
 ///
-/// `Cellar` builds one `StorageScope` per partition and routes calls
+/// `Cellar` builds one `StorageScope` per bucket and routes calls
 /// through it. The scope's only job: prepend [keyPrefix] to every key
 /// before delegating to the backend, and validate the key.
 ///
@@ -233,10 +236,73 @@ class StorageScope {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
+  // DATABASE FILES
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /// Resolve the scoped key as a database file — see [DatabaseFileHost].
+  ///
+  /// The returned file's `key` is scope-relative again, like every other
+  /// result this scope hands back.
+  Future<DatabaseFile> databaseFile(String path) async {
+    validateKey(path);
+    final file = await _host(path).databaseFile(key(path));
+    return _rekey(file, path);
+  }
+
+  /// Whether the backend tracks the scoped key as a database file. False
+  /// when the backend cannot host database files at all.
+  Future<bool> isDatabaseFile(String path) {
+    validateKey(path);
+    final backend = _backend;
+    if (backend is! DatabaseFileHost) return Future.value(false);
+    return (backend as DatabaseFileHost).isDatabaseFile(key(path));
+  }
+
+  /// Copy the database file at the scoped [sourcePath] to [destPath] in
+  /// [dest] — the two scopes must sit on hosts of the same substrate.
+  Future<void> copyDatabaseFileToScope(
+    String sourcePath,
+    StorageScope dest,
+    String destPath,
+  ) {
+    validateKey(sourcePath);
+    validateKey(destPath);
+    return _host(sourcePath).copyDatabaseFile(
+      key(sourcePath),
+      dest._host(destPath),
+      dest.key(destPath),
+    );
+  }
+
+  DatabaseFileHost _host(String path) {
+    final backend = _backend;
+    if (backend is! DatabaseFileHost) {
+      throw DatabaseFileUnsupportedError(
+        path,
+        backend: backend.runtimeType.toString(),
+      );
+    }
+    // `is` does not promote to an unrelated interface — the cast is the
+    // narrowing the check just proved safe.
+    return backend as DatabaseFileHost;
+  }
+
+  static DatabaseFile _rekey(DatabaseFile file, String path) => switch (file) {
+    DatabaseFilePath(path: final native) => DatabaseFilePath(
+      key: path,
+      path: native,
+    ),
+    DatabaseFileIndexedDb(:final databaseName) => DatabaseFileIndexedDb(
+      key: path,
+      databaseName: databaseName,
+    ),
+  };
+
+  // ══════════════════════════════════════════════════════════════════════════
   // UTILITIES
   // ══════════════════════════════════════════════════════════════════════════
 
-  /// Total size in bytes of all files under a path prefix.
+  /// Total size in bytes of every object under a path prefix.
   Future<int> totalSize(String pathPrefix) async {
     final objects = await _backend.list(prefix(pathPrefix));
     var total = 0;
@@ -246,8 +312,8 @@ class StorageScope {
     return total;
   }
 
-  /// File size in bytes (0 if not found).
-  Future<int> fileSize(String path) async {
+  /// Size in bytes of one object (0 if not found).
+  Future<int> objectSize(String path) async {
     final info = await _backend.head(key(path));
     return info?.size ?? 0;
   }
