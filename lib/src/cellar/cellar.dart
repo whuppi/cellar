@@ -5,6 +5,7 @@ import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/default_backend/default_backend.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
 import 'package:cellar/src/core/database_file.dart';
+import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -269,6 +270,7 @@ class Cellar {
         bucket: bucketName,
         osManaged: osManaged,
         osBackup: cfg.osBackup,
+        durability: cfg.durability,
       );
       rawBackends[bucketName] = raw;
 
@@ -747,6 +749,7 @@ class Cellar {
     required String bucket,
     required bool osManaged,
     required bool osBackup,
+    required Durability durability,
   }) async {
     switch (_origin) {
       case _Origin.platform:
@@ -757,10 +760,15 @@ class Cellar {
           bucket: bucket,
           osManaged: osManaged,
           osBackup: osBackup,
+          durability: durability,
           roots: _roots,
         );
       case _Origin.atPath:
-        final local = FileSystemBackend('$_atPath/$bucket', osBackup: osBackup);
+        final local = FileSystemBackend(
+          '$_atPath/$bucket',
+          osBackup: osBackup,
+          durability: durability,
+        );
         await local.sweepTombstones();
         return local;
       case _Origin.withBackends:

@@ -1,12 +1,18 @@
-/// Windows quirk: files can't be deleted (or renamed over) while a
+/// Windows quirk: files can't be deleted (or replaced by a rename) while a
 /// handle is open — `ERROR_SHARING_VIOLATION`, where POSIX would
 /// succeed. Deletes rename to a tombstone first (rename-with-open-
 /// handles IS allowed), then reap; leftovers are swept later.
+///
+/// Flushing: a file's data is flushed through `dart:io` (the SDK calls
+/// `FlushFileBuffers`). A folder flush is a no-op: the SDK renames with
+/// `MOVEFILE_WRITE_THROUGH`, so a rename has reached the disk when it
+/// returns, and a delete is a rename to a tombstone first.
 library;
 
 import 'dart:io';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/core/durability.dart';
 
 /// See library doc — the delete/rename overrides.
 class WindowsFileSystemOs extends DefaultFileSystemOs {
@@ -16,18 +22,33 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   /// can't collide with real keys either.
   static const String tombstoneSuffix = '.cellar_tombstone.';
 
+  /// `ERROR_DISK_FULL`, "There is not enough space on the disk." (Win32
+  /// system error code 112, 0x70, in `winerror.h`).
+  static const int diskFull = 112;
+
+  /// `ERROR_HANDLE_DISK_FULL`, "The disk is full." (Win32 system error code
+  /// 39, 0x27, in `winerror.h`).
+  static const int handleDiskFull = 39;
+
+  @override
+  bool isStoreFull(FileSystemException error) {
+    final code = error.osError?.errorCode;
+    return code == diskFull || code == handleDiskFull;
+  }
+
   String _tombstonePath(String filePath) {
     final stamp = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
     return '$filePath$tombstoneSuffix$stamp';
   }
 
   @override
-  Future<void> deleteFile(File file) async {
+  Future<void> deleteFile(String path) async {
+    final file = File(path);
     if (!await file.exists()) return;
     // Rename to tombstone (allowed even with open handles), then try to
     // delete. If the delete fails (handle held), leave the tombstone
     // for the next sweep.
-    final tombstone = File(_tombstonePath(file.path));
+    final tombstone = File(_tombstonePath(path));
     try {
       await file.rename(tombstone.path);
     } on FileSystemException {
@@ -43,10 +64,40 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   }
 
   @override
-  Future<void> renameOver(File from, String toPath) async {
-    // Windows refuses rename-over-existing; clear the destination first.
-    await deleteFile(File(toPath));
-    await from.rename(toPath);
+  Future<void> renameOver(String fromPath, String toPath) async {
+    // The SDK renames with MOVEFILE_REPLACE_EXISTING, so an existing
+    // destination is replaced in one step and the key is never absent.
+    // That fails while another handle holds the destination open without
+    // delete sharing; then the destination is tombstoned (rename is
+    // allowed with open handles) and the source takes its place.
+    try {
+      await File(fromPath).rename(toPath);
+      return;
+    } on FileSystemException {
+      // Fall through to the two-step replace.
+    }
+    await deleteFile(toPath);
+    await File(fromPath).rename(toPath);
+  }
+
+  @override
+  Future<void> flush({
+    required List<String> files,
+    required List<String> folders,
+    required Durability level,
+  }) async {
+    for (final path in files) {
+      // Opening for append creates a missing file; a flush must not.
+      if (!await File(path).exists()) {
+        throw FileSystemException('flush failed: no such file', path);
+      }
+      final handle = await File(path).open(mode: FileMode.append);
+      try {
+        await handle.flush();
+      } finally {
+        await handle.close();
+      }
+    }
   }
 
   @override

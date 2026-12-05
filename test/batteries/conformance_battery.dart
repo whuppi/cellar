@@ -245,6 +245,34 @@ void runStorageBackendConformance(
           reason: 'head must still report the original size after update',
         );
       });
+
+      test('does not move lastModified: age is the age of the bytes', () async {
+        await backend.write('u', bytes('body'));
+        final before = (await backend.head('u'))!.lastModified;
+        // The clocks differ by backend (milliseconds, file-system ticks), so
+        // the wait is real time, long enough to move every one of them.
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        await backend.updateMetadata('u', metadata: {'a': '1'});
+
+        expect((await backend.head('u'))!.lastModified, before);
+        final listed = (await backend.list(
+          '',
+        )).singleWhere((i) => i.key == 'u');
+        expect(listed.lastModified, before);
+      });
+
+      test(
+        'a missing key throws FileNotFoundError and creates nothing',
+        () async {
+          await expectLater(
+            backend.updateMetadata('missing', contentType: 'a/a'),
+            throwsA(isA<FileNotFoundError>()),
+          );
+          expect(await backend.head('missing'), isNull);
+          expect(await backend.list(''), isEmpty);
+        },
+      );
     });
 
     // ── list + deletePrefix — RAW string-prefix contract (S3-style) ─────
@@ -325,6 +353,31 @@ void runStorageBackendConformance(
         final info = (await backend.head('dst'))!;
         expect(info.contentType, 'c/t');
         expect(info.metadata['m'], '1');
+      });
+
+      test('a missing source throws FileNotFoundError with the source key', () {
+        expect(
+          backend.copy('nope', 'dst'),
+          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+        );
+      });
+
+      test('a missing source leaves the destination as it was', () async {
+        await backend.write('dst', bytes('before'));
+        await expectLater(
+          backend.copy('nope', 'dst'),
+          throwsA(isA<FileNotFoundError>()),
+        );
+        expect(await backend.read('dst'), equals(bytes('before')));
+        expect(await backend.exists('nope'), isFalse);
+      });
+
+      test('a missing source creates no destination', () async {
+        await expectLater(
+          backend.copy('nope', 'dst'),
+          throwsA(isA<FileNotFoundError>()),
+        );
+        expect(await backend.exists('dst'), isFalse);
       });
     });
 

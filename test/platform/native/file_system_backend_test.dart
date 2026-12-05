@@ -234,7 +234,7 @@ void main() {
 
     group('sidecar self-heal', () {
       test(
-        'an unparseable sidecar is deleted; head returns empty metadata',
+        'an unparseable sidecar is left in place; head returns empty metadata',
         () async {
           await backend.write(
             'file',
@@ -250,8 +250,8 @@ void main() {
           expect(info.contentType, isNull);
           expect(info.metadata, isEmpty);
 
-          // Self-heal: corrupt sidecar deleted.
-          expect(await metaFile.exists(), isFalse);
+          // A read never deletes: the next write replaces the sidecar.
+          expect(await metaFile.readAsString(), 'not valid json!!!');
         },
       );
 
@@ -263,7 +263,7 @@ void main() {
         );
         final metaFile = File('${tempDir.path}/file.meta.json');
         await metaFile.writeAsString('not valid json!!!');
-        await backend.head('file'); // triggers self-heal
+        await backend.head('file');
 
         await backend.write(
           'file',

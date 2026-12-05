@@ -61,17 +61,84 @@ Each names the test, or says that none exists.
    (`lib/src/core/errors.dart`) is the only failure vocabulary.
    Not-found is decided by existence, not by exception subtype, so
    dart:io-compatible backends behave identically. Nothing is silently
-   swallowed. Held by `core_battery.dart` and the "missing key" group of
-   `conformance_battery.dart`.
-6. **Writes are atomic.** Filesystem writes go temp + rename; IndexedDB
+   swallowed. A write refused for lack of space is a `StorageFullError`
+   (a `WriteError`); on web, any failed write is a `WriteError`, never a
+   bare `StateError`. A store that cannot be read is a `ReadError`, and a
+   missing key is still a `FileNotFoundError`, decided by existence. No
+   `FileSystemException` and no `StateError` that reports a storage failure
+   reaches a caller of either backend: on the filesystem two private
+   wrappers of `FileSystemBackend` (`_writing` and `_reading`) are the only
+   place a `FileSystemException` becomes a `StorageError`, and every public
+   method runs in one; the error number for "the volume is full" is the
+   operating system's own, answered by `FileSystemOs.isStoreFull`. What
+   stays a plain throw is a caller's mistake: the dispose guard's
+   `StateError`, an `ArgumentError`, and the error of a stream the caller
+   supplied. An error names the key the CALLER used, never a record of a
+   decorator's own: a `StorageError` from the store below that names an
+   object's `k__manifest` or `k__g3__c7` is rethrown by `ChunkedBackend`
+   (`namingKey`, and `_namingPrefix` for `list` and `deletePrefix`, which
+   report the prefix) as the same type with the caller's key, and the
+   original failure as its `cause` when the type has none (`rekeyed` in
+   `lib/src/core/error_keys.dart`); `EncryptedBackend` passes keys through
+   and rekeys only the plaintext copy of `materialize`. A materialized
+   copy that fails on the filesystem is a write of the key: a full volume
+   is a `StorageFullError`. Held by `core_battery.dart`, the "missing key"
+   and "copy" groups of `conformance_battery.dart`,
+   `test/platform/native/file_system_errors_test.dart` (every mutation of
+   every write path fails once, and every read path), the "an error names
+   the key the caller used" groups of `chunked_commit_battery.dart` and
+   `encrypted_battery.dart`, and the "a full store is typed", "a failure
+   outside a write transaction is typed" and "a callback that throws
+   settles its call" groups of
+   `test/platform/web/indexed_db_commit_battery.dart`.
+6. **Writes are atomic.** Every filesystem body write (`write`,
+   `writeStream`, `copy`, `copyDatabaseFile`) fills a randomly named temp
+   beside the key and renames it over the key, so a process killed at any
+   point leaves the old body or the new one, whole, and never truncates a
+   body in place; on Windows the rename replaces in one step. A returned
+   filesystem write is stored to the bucket's durability level: the temp's
+   data is flushed before the rename, and the key's folder (and the parent
+   of each folder the write created) is flushed after it. A returned
+   delete flushes its folder, so it does not come back. A leftover
+   temp is removed by `sweepTombstones` once it is a day old. IndexedDB
    chunked writes are generation-tagged so a torn write never mixes
    generations; a failed stream leaves the previous object fully intact.
-   Metadata lives in sidecars so `head` and `list` never parse bodies.
+    A returned IndexedDB write is stored: each record write, delete,
+    copy and metadata change runs in one transaction and returns when
+    that transaction has completed, not when one of its requests has
+    succeeded (**The IndexedDB write transaction**). Held by
+    `test/platform/web/indexed_db_commit_battery.dart`.
+    The chunk layer changes an object in one step where the bytes are in
+    hand, deletes only records that are exactly an object's own, and leaves
+    no leftover a later write cannot reclaim (**The chunk layer**). Held by
+    `test/batteries/chunk_records_battery.dart`,
+    `test/batteries/chunked_commit_battery.dart`,
+    `test/batteries/chunked_atomic_battery.dart` and the "chunk layer over
+    the browser" group of `test/platform/web/indexed_db_commit_battery.dart`.
+    A metadata change keeps the object's `lastModified` on every backend,
+    held by the "does not move lastModified" case of
+    `conformance_battery.dart`.
+   Process kills are tested at every mutation, and power cuts over every
+   disk state the fake disk allows after each mutation (limits in
+   **Durability mechanics**). A flush that fails fails the write and is
+   never retried. Metadata lives in sidecars so `head` and `list` never
+   parse bodies.
+   **Metadata never lies about its body.** `head` and `list` return the
+   content type and metadata that were written with the bytes that are
+   there now, or, when a crash interrupted a replace, those written with
+   the bytes before it. Never a mix of the two, never torn, never those of
+   a body that is gone. Held by
+   `test/platform/native/file_system_sidecar_test.dart`, which runs every
+   write path over every prior state of the key at every crash point.
    Every string cellar persists (directory, database and store names,
    metadata keys, sidecar filenames) is frozen, so a rename cannot orphan
    stored data. Held by the "failed writeStream" group of
    `conformance_battery.dart`,
-   `test/platform/native/file_system_partial_state_test.dart` and
+   `test/platform/native/file_system_kill_test.dart`,
+   `test/platform/native/file_system_power_cut_test.dart`,
+   `test/platform/native/file_system_flush_calls_test.dart`,
+   `test/platform/native/file_system_partial_state_test.dart`,
+   `test/platform/native/file_system_sidecar_test.dart` and
    `test/platform/native/frozen_strings_test.dart`.
 7. **Creator disposes.** A backend disposes only what it constructed.
    Decorators never dispose the backend they wrap; `Cellar.close()`
@@ -119,6 +186,7 @@ never used for another.
 | object | Bytes stored under a key, with metadata; described by `ObjectInfo` (`lib/src/core/object_info.dart`). |
 | database file | The second kind of key: a file an engine opens in place. Sealed type `DatabaseFile` (`lib/src/core/database_file.dart`); capability `DatabaseFileHost`. |
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
+| durability level | `Durability` (`lib/src/core/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned. |
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
 | roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied support and cache directories of a native cellar. |
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle.dart`): the eviction rules of one bucket. |
@@ -145,7 +213,7 @@ lib/
         file_system_backend_native.dart   ← the dart:io impl, OS-BLIND
         file_system_backend_stub.dart     ← web stub (mirrors the surface)
         os/                               ← the FileSystemOs seam (see **The platform seam**)
-          file_system_os.dart             ← interface + POSIX default + current()
+          file_system_os.dart             ← the port + POSIX default + current()
           ios_file_system_os.dart         ← backup exclusion via CFURL FFI
           macos_file_system_os.dart       ← backup exclusion via tmutil
           windows_file_system_os.dart     ← tombstoned deletes + rename-over
@@ -243,12 +311,30 @@ two runtime worlds: **native** (`dart.library.io`) and **web**
 
 **The FileSystemOs seam** is the one place OS identity exists:
 `FileSystemOs.current()` holds the package's only `Platform.isX`
-branches. The interface names the four quirk points (delete,
-rename-over, tombstone sweep, backup exclusion); `DefaultFileSystemOs`
+branches. The interface is the port for every file operation of
+`FileSystemBackend`, the four OS quirk points (delete, rename-over,
+tombstone sweep, backup exclusion) among them. It speaks paths and small
+value types, never a `dart:io` type, so an implementation needs no real
+file: a test can stand an in-memory disk behind it. `DefaultFileSystemOs`
 is the POSIX behavior; Windows/macOS/iOS subclasses override ONLY their
 quirk. `FileSystemBackend` itself is OS-blind and takes `os:` for
 cross-OS testing. A new OS quirk is a new override, never an inline
 branch.
+
+**`flush`** makes the data of some files, then the entries of some
+folders, reach the disk, to a `Durability` level. Per OS: Linux and
+Android call `fsync` on each file and folder, at both levels. macOS and
+iOS call `fcntl(F_BARRIERFSYNC)` at `relaxed` and `fcntl(F_FULLFSYNC)` at
+`strict`, since Dart's own `File.flush` is plain `fsync` there. Windows
+flushes each file with `dart:io` (`FlushFileBuffers`) and does nothing for
+a folder, because the SDK renames with `MOVEFILE_WRITE_THROUGH`. The POSIX
+calls go through `dart:ffi` (`os/posix_flush.dart`), which blocks the
+isolate that makes them for a few milliseconds, so `flush` runs its whole
+list in one `Isolate.run`: the caller's isolate never waits on the disk,
+and nothing long-lived is created. A write calls `flush` twice, once for
+the temp before the rename and once for the folders after it; without the
+first, a rename can reach the disk before its data and leave a short or
+empty object under the key. `writeFile` does not flush; the caller does.
 
 ---
 
@@ -257,10 +343,223 @@ branch.
 | Mechanism | Where | Guarantee |
 |---|---|---|
 | Temp + rename | filesystem writes | A crash mid-write leaves the previous object; readers never see a torn file. |
-| Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is written last for crash safety. |
+| Flush | filesystem writes and deletes | A returned write is stored to the bucket's durability level, and a returned delete stays deleted. See the limits below. |
+| Transaction complete | IndexedDB writes | A returned write, delete, copy or metadata change is stored: the call returns on the transaction's `complete`, and a transaction that aborts fails the call. The transaction's `durability` option is the bucket's level. |
+| Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is named by one step with its chunks (or written last, over a backing without one). See **The chunk layer**. |
 | Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (rename works with handles open) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and the key grammar (no `.`-leading segments) makes collision with real keys impossible. From the caller's view, `delete()` always succeeds immediately on every OS, and live materialize handles keep working (POSIX semantics; Windows-equivalent via the rename). POSIX pays nothing — plain `File.delete()`. |
-| Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap. The body is the source of truth; an unparseable sidecar is deleted and rebuilt silently on the next write (`head` meanwhile returns empty metadata). Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
+| Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
 | Backup exclusion | iOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI) · macOS (`tmutil addexclusion`) | `BucketConfig(osBackup: false)` excludes the bucket root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
+
+### Limits of the durability promise
+
+- On web the level is the transaction's `durability` option, which the
+  browser may treat as a hint: `relaxed` lets it report a commit before the
+  data is on the disk, `strict` asks it to wait. A browser may also evict an
+  origin's data whatever the level.
+
+- `relaxed` does not promise that the last writes before a power cut
+  are still there. Each is gone whole, never corrupt. Only `strict`
+  promises a returned write survives, and only on the operating systems
+  where a flush reaches the media.
+- Apple documents `F_BARRIERFSYNC` by one line in the kernel header
+  (`fsync + issue barrier to drive`). The promise that a rename cannot reach
+  the drive before the data it names rests on that line and on the
+  behavior of the drive, which no test here can observe.
+- On a volume that has no barrier command (FAT, a network share),
+  `relaxed` on Apple platforms is a plain `fsync` there: the call after a
+  failed `F_BARRIERFSYNC` is made on any failure, whatever the error
+  number. A plain `fsync` orders nothing in the drive's cache.
+- `strict` fails rather than promise what the volume cannot do: a failed
+  `F_FULLFSYNC` fails the flush, and the message says the volume could not
+  make the write durable to the `strict` level and names the path.
+- The error number in a flush failure's message is read after the call
+  returns and is best effort.
+- A failed flush fails the write with a `WriteError` (a `StorageFullError`
+  when the error number says the volume is full) whose `cause` is the
+  `FileSystemException`, like every other native file failure.
+- The power-cut tests run on a fake disk (`VolatileFileSystem`) that
+  builds every disk state the unflushed work allows. It proves the order
+  of the calls cellar makes, not what a real disk or file system does with
+  them. Windows, iOS and Android run the real flush only in CI's full
+  matrix or on a device.
+- A body changed or restored from outside cellar, so that it matches
+  neither identity in its sidecar, keeps the metadata last written.
+- Two replaces of one key with the same size inside one tick of the file
+  system's clock and with different metadata cost one extra read of a body
+  to compute a checksum that is missing: in the writer for a side that was
+  copied by the operating system or written by 1.0.0, and in a reader that
+  meets a crash between the sidecar and the body.
+- On web the level is accepted and not used yet.
+
+### The filesystem sidecar
+
+`<key>.meta.json` is one JSON object. `contentType` and `metadata` at its
+top are the current object's, where version 1.0.0 put them. Two fields
+describe a replace:
+
+- `body` identifies the bytes the top fields were written with: `size`,
+  `modified` (microseconds since the epoch, UTC, as the file system reports
+  it for the flushed temp before it is renamed) and, for bytes that passed
+  through Dart, `crc32`.
+- `previous` holds `contentType`, `metadata` and `body` of the object that
+  was at the key when the replace began (`body` is null when the key held
+  none). `updateMetadata` writes no `previous`.
+
+A sidecar from 1.0.0 has the two top fields only and reads as current with
+no identity. Cellar never sets a modification time.
+
+**The reader** (`head`, `list` and `copy` use it) stats the body, then:
+
+1. no sidecar, or one that is not a JSON object: no content type, no
+   metadata, and nothing deleted;
+2. the body matches `previous`'s size and time and not the current
+   identity: the previous content type and metadata;
+3. the body matches both and they differ in content type or metadata: when
+   both carry a `crc32`, the one that matches the CRC-32 of the body, the
+   current one if neither does;
+4. anything else, a body that matches neither included: the current
+   content type and metadata.
+
+**The writer** (`write`, `writeStream`, `copy`, `copyDatabaseFile`) fills
+and flushes a body temp, then commits a sidecar describing both outcomes
+(a temp, flushed, renamed over, its folder flushed), then renames the body
+temp over the key (the commit point) and flushes the folders. When the
+new body has the same size and modification time as the one it replaces
+and the metadata differs, the writer first computes the checksum of each
+side that has none, so the reader can always tell them apart. When the new
+object has no metadata and a sidecar existed, that sidecar is written first
+and deleted last, without a flush. A sidecar is never rewritten in place.
+`updateMetadata` commits a sidecar the same way, or deletes it and flushes
+when the new metadata is empty, and throws `FileNotFoundError` for a key
+with no object. `delete` removes the body and flushes, then removes the
+sidecar and flushes. A sidecar without a body is ignored; a body without
+its sidecar would be an object that lost its metadata, so the body goes
+first. `deletePrefix` removes the loose files it finds in two phases, every
+body and then every sidecar, with one flush of each folder after each
+phase, so the cost is two flushes per folder however many objects it
+removes. A prefix that ends with `/` removes a folder in one step.
+
+### The IndexedDB write transaction
+
+A request's `success` event does not mean its transaction will commit: the
+transaction can still fail after it, and the IndexedDB standard says to
+listen for the transaction's `complete` event instead. So every write of
+the raw IndexedDB backend (`write`, `delete`, `deletePrefix`, `copy`,
+`updateMetadata` and the database-file registry's writes) goes through one
+private helper, `_write`, and no write reaches the request-level read helper.
+The records a database-file copy writes into the destination database use the
+same transaction code, with the destination key in their errors.
+
+- **One transaction per call.** The helper opens one read-write transaction
+  over the stores the call needs and completes the call's future on the
+  transaction's `complete`. `copy` and `updateMetadata` read and write inside
+  that transaction, so no other write can land between the two.
+  `deletePrefix` deletes the key range with one request.
+- **The body cannot await.** The helper takes a synchronous function that
+  places requests. A Dart `await` between two requests would let the
+  transaction commit before the second one was placed, so the helper's
+  parameter is a plain function: nothing in it can be awaited. A body
+  written `async` still type-checks, so the helper refuses one at run time:
+  it aborts the transaction and throws a `StateError`. That check is not
+  covered by a test.
+- **Failures are typed.** An aborted transaction fails with the error the
+  browser gave it, a request error, or what the body threw. A
+  `QuotaExceededError` (by its `name`, however it arrives) becomes
+  `StorageFullError`; anything else becomes `WriteError`. After a
+  backing-store error Chrome may close every connection of the origin, and the
+  later writes then fail with an `InvalidStateError`; the backend remembers
+  the first failure and says in that error's cause that it follows the
+  earlier one. It does not reconnect.
+- **A callback cannot strand its call.** A throw inside the handler of a
+  request or a transaction escapes into the page, and the future of the
+  call that waits on it never completes. Every such handler (`onsuccess`,
+  `onerror`, `oncomplete`, `onabort`, `onupgradeneeded`) is built by one
+  helper, `_guarded`, which completes the call's future with the error:
+  a `StorageError` or `StateError` as it is, anything else as a
+  `ReadError` or `WriteError` by the path the call is on; a handler of an
+  upgrade also aborts its transaction, so a half-built schema never
+  commits. The two exceptions have no future to settle: the connection's
+  `onversionchange` (it only closes the connection) and the read callback
+  of a write body, whose throw aborts the transaction and so fails the
+  write. Held by the "a callback that throws settles its call" group of
+  `test/platform/web/indexed_db_commit_battery.dart`.
+- **The level.** The transaction is opened with the bucket's `Durability`
+  as its `durability` option (see **Durability mechanics**).
+
+What the battery does not prove: a real quota abort in a real commit. Its
+cases make the browser abort a transaction after its last request succeeded
+or throw from `put`, which proves the waiting and the mapping.
+`navigator.storage.estimate()` is not used: its number is advisory. A
+browser may also evict an origin's data whatever the level.
+
+### The chunk layer
+
+`ChunkedBackend` (`lib/src/decorators/chunked/`) stores an object under a key
+`K` as a manifest record `K__manifest` (an empty body; its metadata holds
+`generation`, `chunkCount` and `totalSize`, then the caller's keys) and chunk
+records `K__g<generation>__c<index>`. A write puts the chunks of generation
+n+1, then the manifest naming n+1, then removes generation n.
+
+- **Exact keys, never a prefix.** The key grammar allows underscores, so the
+  prefix `a__g` also begins the records of an object stored as `a__gallery`.
+  Deleting or writing a key `a` that holds no object, by a prefix built from
+  `a`, destroyed `a__gallery`. The layer deletes exact record keys only, and
+  takes a record for `K` when it is exactly `K__g<digits>__c<digits>`
+  (`chunkRecordsOf`). Another object `U` owns `U__manifest` and
+  `U__g<n>__c<m>`, and the tail splits only one way, so none of them equals a
+  record of `K` unless `U` is `K`.
+- **`deletePrefix`.** A prefix is a raw string prefix of KEYS, not of
+  records. A prefix that is empty or ends in `/` is forwarded to the backing
+  as it is: a record is a key plus a suffix, a key cannot end in `/` and a
+  suffix holds none, so every record that begins with such a prefix belongs
+  to an object whose key begins with it. Any other prefix can end inside a
+  record's suffix or inside another key's `__g` (`a__g` begins the chunks of
+  `a` and the records of `a__gallery`; `a__man` begins the manifest of `a`).
+  The layer lists the records under it, takes those whose owner's key begins
+  with the prefix (a manifest's key, or a chunk record's, by
+  `chunkRecordOwner`), and removes each owner whole by exact record keys: the
+  manifest first, then its chunks. That includes chunk records no manifest
+  names. With the capability the owners go in atomic steps of at most 500
+  records, an owner never split across steps; one owner larger than that is a
+  step of its own.
+- **Garbage.** A chunk record of `K` is garbage when the manifest does not
+  name it: another generation, an index at or past `chunkCount`, or any chunk
+  when there is no manifest. A write or copy removes the destination's garbage
+  before it puts a chunk, so a shorter rewrite keeps no tail. A write that
+  fails removes the chunks it put, best effort. Garbage that neither removed
+  (a tab that died mid-stream, a failed removal) is removed by the next write
+  of that key. A `delete` removes the manifest and every chunk record of the
+  key, whatever its generation, so a deleted key leaves nothing behind.
+- **The commit with the capability.** A backing may offer three steps beyond
+  the contract (`ChunkStoreBacking`, not exported): key-only listing, a
+  batch of puts and exact deletes applied all or nothing, and a metadata
+  change that keeps the written time. The raw IndexedDB backend offers them
+  (`getAllKeys`, and one `_write` transaction each). A buffered `write`
+  puts every chunk, the manifest and the removal of the previous generation
+  in one transaction. `writeStream` and `copy` put each chunk as it fills (a
+  transaction cannot stay open across a stream) and commit with one
+  transaction: the manifest and the removal of the previous generation.
+  `delete` and `updateMetadata` are one transaction each, and the metadata
+  change takes the generation, chunk count and size it finds in that
+  transaction, so a write that committed meanwhile keeps its pointer.
+  `list` reads keys, then each manifest record once, and no chunk.
+- **The commit without it.** Over any other backing the same work is ordered
+  single-record steps: chunks, manifest, removal of the previous generation;
+  a delete removes the manifest first, then the chunks; a metadata change
+  reads the manifest and calls the backing's `updateMetadata`. A reader still
+  sees the old object or the new one, never a mix. The limits: more garbage
+  after a failure, and a write that commits between a metadata change's read
+  and its write has its pointer overwritten with the old generation, whose
+  chunks are gone, so the object is unreadable.
+
+Held by `chunk_records_battery.dart` (which records are a key's),
+`chunked_commit_battery.dart` (a key never destroys another; every failure
+point of `write`, `writeStream`, `copy`, `delete` and `deletePrefix` over a
+backing with no capability), `chunked_atomic_battery.dart` (the same layer over a backing with
+it) and the "chunk layer over the browser" group of
+`indexed_db_commit_battery.dart` (transactions counted in real Chrome, a
+listing that opens no value cursor, a commit that aborts leaves no record of
+the new object).
 
 ### The IndexedDB record shape
 
@@ -270,7 +569,11 @@ size split into chunk records + a manifest. Per-record fields: `body`
 (ArrayBuffer), `contentType`, `metadata`, `writtenAt` (ms-epoch UTC,
 stamped on every put — IndexedDB tracks no timestamps, and this is what
 makes `ObjectInfo.lastModified` non-null on web; a record without it is
-corruption, not a compat case). Schema changes bump `_dbVersion` with a
+corruption, not a compat case). A record's `body` is always all of its own
+buffer: the browser stores a typed-array view together with its whole
+underlying buffer, so `_buildRecord` copies bytes that are a slice of a
+larger buffer (a chunk cut from an object) before it hands them over, and no
+caller can reintroduce the copy per chunk. Schema changes bump `_dbVersion` with a
 migration in `onupgradeneeded`; a new null-defaulting field needs none.
 
 A bucket database holds two object stores, `_storeName` (the object
@@ -560,7 +863,9 @@ test/
                 parameterized over any backend), core vocabulary, scope,
                 chunked, encrypted, cellar facade, decorator stacks
   harness/      in-memory backend, forwarding backend, fake encryptor,
-                temp dirs
+                temp dirs, and the volatile file system: an in-memory
+                FileSystemOs that keeps durable and pending state apart
+                and builds every disk state a crash may leave
   example/      the example battery: pins every line example/main.dart
                 prints
   platform/
@@ -586,6 +891,9 @@ bullet (the `test-guards` target in the `Makefile` holds each one):
 - Browser imports (`package:web/`, `dart:js_interop`) appear only in
   the web runner and `test/platform/web/`.
 - No `dart:ffi` in `test/`: tests drive the OS seam, not syscalls.
+- `dart:io` in `lib/src/backends/file_system/` only under `os/`; the
+  backend imports `FileSystemException` alone, to catch what the port
+  throws.
 - No empty directory in `lib/` or `test/`.
 - No 64-bit ByteData accessor in `lib/` or `test/` (dart2js has none).
 - No two test files share a name.

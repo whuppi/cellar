@@ -1,15 +1,19 @@
 /// The full StorageBackend contract over the REAL filesystem — the one
 /// conformance run that needs a disk, so it lives in platform/native
-/// instead of the runners.
+/// instead of the runners — and again over the in-memory
+/// VolatileFileSystem, which proves the FileSystemOs port carries every
+/// operation the backend performs.
 library;
 
 import 'dart:io';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/core/durability.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/conformance_battery.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/volatile_file_system.dart';
 
 void main() {
   late Directory tempRoot;
@@ -24,9 +28,21 @@ void main() {
     }
   });
 
+  // Once per level: each runs its own flush calls against the real disk,
+  // which on this OS is the FFI path of `FileSystemOs.flush`.
+  for (final level in Durability.values) {
+    runStorageBackendConformance(
+      'FileSystemBackend at $level',
+      create: () =>
+          FileSystemBackend('${tempRoot.path}/${counter++}', durability: level),
+      supportsMaterialize: true,
+    );
+  }
+
   runStorageBackendConformance(
-    'FileSystemBackend',
-    create: () => FileSystemBackend('${tempRoot.path}/${counter++}'),
+    'FileSystemBackend over VolatileFileSystem',
+    create: () =>
+        FileSystemBackend('/volatile/${counter++}', os: VolatileFileSystem()),
     supportsMaterialize: true,
   );
 }

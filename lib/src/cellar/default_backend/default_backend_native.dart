@@ -1,5 +1,6 @@
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
+import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 
 /// Create a native (dart:io) [StorageBackend] for one bucket.
@@ -12,6 +13,8 @@ import 'package:cellar/src/core/storage_backend.dart';
 /// [osBackup] — when false on iOS/macOS, exclude the bucket's
 /// directory from iCloud backup (iOS) and Time Machine (macOS) via the
 /// `kCFURLIsExcludedFromBackupKey` resource property. No-op elsewhere.
+/// [durability] — what a power cut may take back from the bucket's writes;
+/// see [Durability].
 /// [roots] — the caller-supplied directories. REQUIRED on native: the
 /// core never guesses storage locations (no HOME/XDG/APPDATA
 /// conventions, no plugin asks). Flutter apps get them resolved by
@@ -22,6 +25,7 @@ Future<StorageBackend> initBackendForBucket({
   required String bucket,
   required bool osManaged,
   bool osBackup = true,
+  Durability durability = Durability.relaxed,
   StorageRoots? roots,
 }) async {
   if (roots == null) {
@@ -34,7 +38,11 @@ Future<StorageBackend> initBackendForBucket({
     );
   }
   final root = osManaged ? roots.cache : roots.support;
-  final backend = FileSystemBackend('$root/$name/$bucket', osBackup: osBackup);
+  final backend = FileSystemBackend(
+    '$root/$name/$bucket',
+    osBackup: osBackup,
+    durability: durability,
+  );
   // Best-effort sweep of any tombstones left by a prior session
   // (Windows delete-while-open workaround). No-op on POSIX.
   await backend.sweepTombstones();

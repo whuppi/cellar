@@ -105,6 +105,9 @@ lint-shell:
 #                    - no dart:ffi anywhere in test/ — FFI stays behind
 #                      the FileSystemOs seam; tests drive the seam, not
 #                      the syscalls
+#                    - dart:io in lib/src/backends/file_system/ only under
+#                      os/ (the backend may import FileSystemException
+#                      alone, to catch what the port throws)
 #                    - no empty directories in lib/ or test/ —
 #                      incomplete or superseded work
 #                    - no 64-bit ByteData accessors anywhere — dart2js
@@ -136,6 +139,15 @@ test-guards:
 	@bad=$$(grep -rln "dart:ffi" test/ --include="*.dart" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "dart:ffi in a test — FFI stays behind the FileSystemOs seam:"; \
+	  echo "$$bad"; exit 1; fi
+	@bad=$$(grep -rlE "import 'dart:io'" lib/src/backends/file_system --include="*.dart" \
+	  | grep -v "^lib/src/backends/file_system/os/" \
+	  | while read -r f; do \
+	      grep -E "import 'dart:io'" "$$f" | grep -qvE "^import 'dart:io' show FileSystemException;$$" && echo "$$f"; \
+	    done || true); \
+	if [ -n "$$bad" ]; then \
+	  echo "dart:io outside lib/src/backends/file_system/os/ — every file"; \
+	  echo "operation goes through the FileSystemOs port:"; \
 	  echo "$$bad"; exit 1; fi
 	@empty=$$(find lib test -type d -empty); \
 	if [ -n "$$empty" ]; then \

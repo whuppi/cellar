@@ -188,9 +188,10 @@ stays a plain backend.
 
 ## S5 — Add an OS quirk
 
-One new override on the `FileSystemOs` subclass for that OS (or a new
-subclass wired into `current()` — the package's only `Platform.isX`
-site). Never an inline branch in `file_system_backend_native.dart`.
+One new override of a `FileSystemOs` port member on the subclass for that
+OS (or a new subclass wired into `current()` — the package's only
+`Platform.isX` site). A member the port lacks is added to the port, to
+`DefaultFileSystemOs` and to `VolatileFileSystem` together. Never an inline branch in `file_system_backend_native.dart`.
 White-box tests import the native file directly and inject `os:`;
 cross-OS behavior is testable from any host that way, with the real-OS
 CI leg as the final proof. The gate is `make check`.

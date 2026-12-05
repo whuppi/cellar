@@ -8,7 +8,10 @@ library;
 
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
+import '../batteries/chunk_records_battery.dart';
+import '../batteries/chunked_atomic_battery.dart';
 import '../batteries/chunked_battery.dart';
+import '../batteries/chunked_commit_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
@@ -39,7 +42,10 @@ void main() {
   // ── The feature batteries ──
   runCoreBattery();
   runScopeBattery();
+  runChunkRecordsBattery();
   runChunkedBattery();
+  runChunkedAtomicBattery();
+  runChunkedCommitBattery();
   runEncryptedBattery();
   runCellarBattery();
   runChangesBattery();
