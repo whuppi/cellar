@@ -1,0 +1,259 @@
+/// The port's lock, set-time and clock calls: on the operating system this runs
+/// on, and on the fake disk.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:test/test.dart';
+
+import '../../harness/temp_dir.dart';
+import '../../harness/volatile_file_system.dart';
+
+const _bound = Duration(seconds: 10);
+
+/// Whether a lock on [path] is refused within [wait]: run in an isolate of its
+/// own, which Dart's own file lock could not tell apart from this one.
+Future<bool> _refusedElsewhere(String path, Duration wait) =>
+    Isolate.run(() async {
+      try {
+        final lock = await FileSystemOs.current().lockFile(path, wait: wait);
+        await lock.release();
+        return false;
+      } on FileSystemException {
+        return true;
+      }
+    });
+
+List<int> _sixteen(int value) => List.filled(16, value);
+
+/// The operating system's port, counting the files its lock creates.
+final class _CountingOs extends DefaultFileSystemOs {
+  final List<String> created = [];
+
+  @override
+  Future<void> createLockFile(String path) {
+    created.add(path);
+    return super.createLockFile(path);
+  }
+}
+
+void main() {
+  group('the lock of ${Platform.operatingSystem}', () {
+    late Directory folder;
+    late FileSystemOs os;
+    late String lock;
+
+    setUp(() async {
+      folder = await makeTempDir('cellar_lock_');
+      os = FileSystemOs.current();
+      lock = '${folder.path}/a/b/lock';
+    });
+
+    tearDown(() async {
+      await folder.delete(recursive: true);
+    });
+
+    test('creates the file and the folders above it, and keeps the file after '
+        'it is released', () async {
+      final held = await os.lockFile(lock);
+      expect(File(lock).existsSync(), isTrue);
+      await held.release();
+      await held.release();
+      expect(File(lock).existsSync(), isTrue);
+      expect(os.lockSupported, isTrue);
+    });
+
+    test('leaves the file readable and writable while it is held', () async {
+      final held = await os.lockFile(lock);
+      await File(lock).writeAsBytes([1, 2, 3]);
+      expect(await File(lock).readAsBytes(), [1, 2, 3]);
+      await held.release();
+    });
+
+    test('is refused to a second instance of this isolate until it is '
+        'released', () async {
+      final other = FileSystemOs.current();
+      final held = await os.lockFile(lock);
+      await expectLater(
+        other.lockFile(lock, wait: const Duration(milliseconds: 200)),
+        throwsA(isA<FileSystemException>()),
+      );
+      var granted = false;
+      final waiting = other.lockFile(lock, wait: _bound).then((l) {
+        granted = true;
+        return l;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(granted, isFalse, reason: 'it waits while the lock is held');
+      await held.release();
+      await (await waiting.timeout(_bound)).release();
+    });
+
+    test('is refused to another isolate until it is released', () async {
+      final held = await os.lockFile(lock);
+      expect(
+        await _refusedElsewhere(lock, const Duration(milliseconds: 200)),
+        isTrue,
+      );
+      await held.release();
+      expect(await _refusedElsewhere(lock, _bound), isFalse);
+    });
+
+    test('is refused to another process, and dropped when its holder is '
+        'killed', () async {
+      final config = await Isolate.packageConfig;
+      final process = await Process.start(Platform.resolvedExecutable, [
+        '--packages=${config!.toFilePath()}',
+        '${Directory.current.path}/test/harness/soak_worker.dart',
+        'lock',
+        lock,
+      ]);
+      addTearDown(() => process.kill(ProcessSignal.sigkill));
+      final lines = process.stdout
+          .transform(const SystemEncoding().decoder)
+          .transform(const LineSplitter());
+      expect(await lines.first.timeout(_bound), 'held');
+
+      await expectLater(
+        os.lockFile(lock, wait: const Duration(milliseconds: 200)),
+        throwsA(isA<FileSystemException>()),
+      );
+      process.kill(ProcessSignal.sigkill);
+      await process.exitCode;
+      await (await os.lockFile(lock, wait: _bound)).release();
+    });
+
+    test('does not block the isolate while it waits', () async {
+      final held = await os.lockFile(lock);
+      var ticks = 0;
+      final timer = Timer.periodic(
+        const Duration(milliseconds: 10),
+        (_) => ticks++,
+      );
+      await expectLater(
+        FileSystemOs.current().lockFile(
+          lock,
+          wait: const Duration(milliseconds: 300),
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      timer.cancel();
+      expect(ticks, greaterThan(10), reason: 'the event loop ran meanwhile');
+      await held.release();
+    });
+
+    test('opens a file that is there, and creates one that is missing only '
+        'when the open fails', () async {
+      final counting = _CountingOs();
+      final first = await counting.lockFile(lock);
+      expect(counting.created, [lock], reason: 'a missing file is created');
+      await first.release();
+      for (var i = 0; i < 3; i++) {
+        await (await counting.lockFile(lock)).release();
+      }
+      expect(counting.created, [lock], reason: 'a file that is there is not');
+    });
+
+    test('overwrites the start of a file in place, never at its end and never '
+        'after a truncate', () async {
+      final file = File('${folder.path}/clock')..writeAsBytesSync([]);
+      await os.overwriteFile(file.path, Uint8List.fromList(_sixteen(1)));
+      expect(file.readAsBytesSync(), _sixteen(1));
+      await os.overwriteFile(file.path, Uint8List.fromList(_sixteen(2)));
+      expect(file.readAsBytesSync(), _sixteen(2));
+      expect(file.lengthSync(), 16);
+      await os.overwriteFile(file.path, Uint8List.fromList([9, 9]));
+      expect(file.readAsBytesSync().sublist(0, 4), [9, 9, 2, 2]);
+      expect(file.lengthSync(), 16, reason: 'the tail is kept');
+    });
+
+    test(
+      'sets a modification time to the microsecond and tells the time',
+      () async {
+        final file = File('${folder.path}/f')..writeAsBytesSync([1]);
+        final time = DateTime.utc(2024, 5, 6, 7, 8, 9, 123, 456);
+        await os.setModified(file.path, time);
+        expect((await os.statFile(file.path))!.modified.toUtc(), time);
+        final before = DateTime.now();
+        expect(os.now().difference(before).abs(), lessThan(_bound));
+      },
+    );
+  });
+
+  group('the lock of the fake disk', () {
+    test('excludes every backend on the disk until it is released, and a '
+        'state after a kill holds none', () async {
+      final disk = VolatileFileSystem();
+      final held = await disk.lockFile('/s/.cellar/locks/0');
+      expect(disk.locksHeld, 1);
+      await expectLater(
+        disk.lockFile(
+          '/s/.cellar/locks/0',
+          wait: const Duration(milliseconds: 100),
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(disk.afterKill().locksHeld, 0);
+      await held.release();
+      await held.release();
+      expect(disk.locksHeld, 0);
+      await (await disk.lockFile('/s/.cellar/locks/0')).release();
+    });
+
+    test('creates the file in one mutation and its folders in another, and '
+        'no more once they are there', () async {
+      final disk = VolatileFileSystem();
+      await (await disk.lockFile('/s/.cellar/locks/0')).release();
+      expect(disk.mutations, 2);
+      await (await disk.lockFile('/s/.cellar/locks/1')).release();
+      expect(disk.mutations, 3);
+      await (await disk.lockFile('/s/.cellar/locks/1')).release();
+      expect(disk.mutations, 3);
+    });
+
+    test('overwrites the start of a file in one mutation, and fails for a '
+        'file that is missing', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/s');
+      await disk.writeFile('/s/f', Uint8List.fromList([1, 2, 3, 4]));
+      final before = disk.mutations;
+      await disk.overwriteFile('/s/f', Uint8List.fromList([9, 9]));
+      expect(disk.mutations - before, 1);
+      expect(await disk.readFile('/s/f'), [9, 9, 3, 4]);
+      await expectLater(
+        disk.overwriteFile('/s/none', Uint8List(1)),
+        throwsA(isA<FileSystemException>()),
+      );
+    });
+
+    test('overwrites the start of a file in one mutation, and fails for a '
+        'file that is missing', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/s');
+      await disk.writeFile('/s/f', Uint8List.fromList([1, 2, 3, 4]));
+      final before = disk.mutations;
+      await disk.overwriteFile('/s/f', Uint8List.fromList([9, 9]));
+      expect(disk.mutations - before, 1);
+      expect(await disk.readFile('/s/f'), [9, 9, 3, 4]);
+      await expectLater(
+        disk.overwriteFile('/s/none', Uint8List(1)),
+        throwsA(isA<FileSystemException>()),
+      );
+    });
+
+    test('holds nothing where locks are unsupported', () async {
+      final disk = VolatileFileSystem()..lockSupported = false;
+      final first = await disk.lockFile('/s/lock');
+      final second = await disk.lockFile('/s/lock');
+      expect(disk.locksHeld, 0);
+      await first.release();
+      await second.release();
+      expect(await disk.readFile('/s/lock'), Uint8List(0));
+    });
+  });
+}
