@@ -107,10 +107,16 @@ CONTENT RULES (never change)
 
 <!-- Add new versions below, newest first. -->
 
-## 2.0.0-dev.2
+## 2.0.0-dev.0
 
-Metadata that is checked and patched, listing in pages, declared backend capabilities, a key that is an object or a folder of objects, and `move` by rename. Migrating from 1.0.0: the [migration guide](https://github.com/whuppi/cellar/blob/dev/docs/MIGRATION.md#from-100-to-200) has the before and after code for each breaking change.
+Every directory name, IndexedDB database and store name, metadata key and sidecar filename keeps its 1.0.0 spelling, and no data migration runs. On web, the first open upgrades each IndexedDB database in place, and a 1.0.0 build cannot open it afterwards. Migrating from 1.0.0: the [migration guide](https://github.com/whuppi/cellar/blob/dev/docs/MIGRATION.md#from-100-to-200) has the before and after code for every breaking change below.
 
+- **Action:** on web, ship every tab and deployment on 2.0.0 together — the first open of each bucket upgrades its IndexedDB database to version 2 in place, and a 1.0.0 build then fails to open it with a version error, so a rollback needs a restore of the browser data
+- **Breaking:** the vocabulary is the object store's → rename `PartitionConfig`→`BucketConfig`, `defaultPartitionName`→`defaultBucketName`, `partitions:`/`defaultPartition:`/`partition:`→`buckets:`/`defaultBucket:`/`bucket:`, the `copyAcrossPartitions`/`moveAcrossPartitions`/`wipePartition`/`movePartition`/`partitionNames` family → their `Bucket` spellings, and `fileSize`→`objectSize`
+- **Breaking:** `FileEncryptor.decryptChunk` now takes a required `isFinalChunk` named argument → add `{required bool isFinalChunk}` to your implementation's signature; encryptors whose chunk authentication covers finality (the STREAM construction, as in age and Tink's Streaming AEAD) need it to verify a chunk at all, and can ignore it otherwise
+- **Breaking:** `updateMetadata` on a filesystem key that holds no object now throws `FileNotFoundError`, as it already did on web, and no longer writes metadata for nothing → write the object first, or catch `FileNotFoundError`
+- **Breaking:** a failed web write throws a `WriteError`, and a `StorageFullError` when the origin's storage is full, instead of a `StateError` → catch `WriteError` (or `StorageError`) where you caught `StateError` around a web write
+- **Breaking:** a failed filesystem operation throws a `WriteError` (a `StorageFullError` when the volume is full or over quota) or a `ReadError` instead of a `FileSystemException`, and a failed web read throws a `ReadError` instead of a `StateError` → catch `StorageError` where you caught either, and add a `ReadError` case to any exhaustive `switch` over `StorageError`, which no longer compiles without one
 - **Breaking:** `ObjectInfo` takes a required `encrypted` argument, and an encrypted object's `metadata` no longer holds `encrypted` and `originalSize` → read `info.encrypted` where you read `info.metadata['encrypted']` and `info.size` for the plain size; a custom `StorageBackend` passes `encrypted: false`
 - **Breaking:** a write, `updateMetadata` or `patchMetadata` whose metadata uses `generation`, `chunkCount`, `totalSize`, `encrypted`, `originalSize` or a name beginning `cellar.` throws an `ArgumentError` → rename the key; those names are cellar's own, and a caller's value could make a large or encrypted object unreadable
 - **Breaking:** `StorageBackend` has a new abstract member, `capabilities` → add `BackendCapabilities get capabilities => const BackendCapabilities.none();` to your backend, or build the value from your inner backend's when you wrap one; extend `ForwardingBackend` to wrap a backend without writing the forwarding
@@ -120,36 +126,25 @@ Metadata that is checked and patched, listing in pages, declared backend capabil
 - **Breaking:** the `BackendCapabilities` constructor has a new required argument, `move` → pass `move: null` where you build one, or `inner.capabilities.move` when your wrapper moves exactly as its inner backend does; a backend that can rename an object implements `ObjectMover` and passes itself
 - Added `listPage`, `ListPage` and `ObjectEntry` — use `Cellar.listPage` instead of `list` to walk a large bucket a page at a time, or when you do not need metadata; no order is promised, and an entry holds the key, the bytes stored (not the plain size) and the last-modified time
 - Added `KeyConflictError`, a `StorageError` with the refused `key` and the `conflictsWith` key of the object in the way — delete that object or choose another key, nothing was written
+- Added `StorageFullError`, a `WriteError` thrown when a write is refused because the store is full — free space or tell the user, the write did not happen
 - Added `ObjectInfo.encrypted` — whether an object is stored encrypted, set for what `head`, `list` and every stack above the encryption layer return
 - Added `Cellar.patchMetadata` and `StorageScope.patchMetadata` — change some metadata keys and remove others in one step, leaving the bytes and the content type as they are
 - Added `validateMetadata` — checks a metadata map against the names cellar keeps, before you write it
+- Added `ReadError`, a `StorageError` thrown when the store cannot be read (permission denied, a device error, a closed browser connection) — a missing key is still `FileNotFoundError`
+- Added `DatabaseFile` (`DatabaseFilePath` on native, `DatabaseFileIndexedDb` on web) — a second kind of key beside objects, one an engine holds open and rewrites in place (a database, a model)
+- Added `Cellar.databaseFile(key)` — a filesystem path on native, an IndexedDB database on web; `DatabaseFileHost` (`databaseFile`, `isDatabaseFile`, `copyDatabaseFile`) is the capability a backend implements beside the 14-method contract, found as `backend.capabilities.databaseFiles` and never by a type test
 - Added `BackendCapabilities` and `StorageBackend.capabilities` — what a backend can do beyond the contract, as a value read once; a decorator builds its value from its inner backend's, so a stack over a backend that cannot host database files offers none
 - Added `ObjectMover` and `capabilities.move` — a filesystem `move` now renames the file, so it no longer costs the object's size, and a move keeps the time the object was written on every stack `Cellar.open` builds, the browser's and the encrypted ones included
 - Added `ForwardingBackend` — the base for a decorator of your own: it forwards the whole contract, offers no capability until you pass one through, and never disposes the backend it wraps
 - Added `ChunkStoreBacking` — the atomic record steps a backend may offer the chunk layer, found as `capabilities.chunkStore`; without it the layer keeps the same promise in more steps
-- Changed `DatabaseFileHost` to be found as `backend.capabilities.databaseFiles` and never by a type test — a backend of your own that hosts database files returns itself there
-- Fixed listing a filesystem bucket reading one object's metadata at a time — `list` now reads many at once, in batches of 32
-- Fixed `move` or `moveAcrossBuckets` onto an object's own key deleting the object, and `moveBucket` onto the same bucket emptying it — a move onto the same key now leaves the object as it is and announces nothing, and `moveBucket` onto the same bucket throws an `ArgumentError`
-- Fixed a metadata key named like one of cellar's own (`generation`, `chunkCount`, `totalSize`, `encrypted`, `originalSize`) making a large or encrypted object unreadable or the wrong size — such a write now throws an `ArgumentError`, and reading metadata back and writing it again always works
-- Fixed `materialize` on web throwing `FileNotFoundError` for an object that exists but lost a chunk — it now throws `CorruptedFileError`, as `read` does
-- Fixed `copyDatabaseFile` onto the same host and key deleting the database on web before rewriting it, so a tab closed in between lost the file — it now does nothing when the source exists, and throws `FileNotFoundError` when it does not
-- Fixed an object on the filesystem being replaced by another object's metadata file — writing `x.meta.json` and then `x` with metadata overwrote the bytes of `x.meta.json`, and a write temp name could replace an object the same way; such keys are now refused for writes
-- Fixed an error from a `Cellar` or `StorageScope` with a `keyPrefix` naming `user/u1/x` where the caller wrote `x` — every `StorageError` now names the key the caller used, with its type, cause and stack unchanged
-- Fixed `moveBucket` under a `keyPrefix` moving the wrong key (a `FileNotFoundError`, or another object moved and deleted) and holding the whole bucket — it now moves each key as you wrote it, gives `filter` that key, and walks the bucket a page at a time
-- Fixed a filesystem write failing for ever when a crash left a metadata file or write temp in the key's folder — one over a day old is now removed, a younger one stops the write with an error naming the file, and `sweepTombstones` removes orphaned metadata files; a file that is not cellar's own is kept
-- Fixed a web write error saying the connection was closed after an earlier write failed, long after that failure — the earlier failure is forgotten once a write commits, and the message now says only that an earlier write failed and that this failure might follow from it
-
-## 2.0.0-dev.1
-
-A filesystem or web write now lands whole or not at all, and storage failures are typed errors that are the same on every platform. Migrating from 1.0.0: the [migration guide](https://github.com/whuppi/cellar/blob/dev/docs/MIGRATION.md#from-100-to-200) has the before and after code for each breaking change.
-
-- **Breaking:** `updateMetadata` on a filesystem key that holds no object now throws `FileNotFoundError`, as it already did on web, and no longer writes metadata for nothing → write the object first, or catch `FileNotFoundError`
-- **Breaking:** a failed web write throws a `WriteError`, and a `StorageFullError` when the origin's storage is full, instead of a `StateError` → catch `WriteError` (or `StorageError`) where you caught `StateError` around a web write
-- **Breaking:** a failed filesystem operation throws a `WriteError` (a `StorageFullError` when the volume is full or over quota) or a `ReadError` instead of a `FileSystemException`, and a failed web read throws a `ReadError` instead of a `StateError` → catch `StorageError` where you caught either, and add a `ReadError` case to any exhaustive `switch` over `StorageError`, which no longer compiles without one
-- Added `StorageFullError`, a `WriteError` thrown when a write is refused because the store is full — free space or tell the user, the write did not happen
-- Added `ReadError`, a `StorageError` thrown when the store cannot be read (permission denied, a device error, a closed browser connection) — a missing key is still `FileNotFoundError`
+- Added `Cellar.copyPrefixAcrossBuckets` — copies a whole key prefix from one bucket to another, database files included
+- Added IndexedDB schema changes running as rungs on the stored version, with orphaned database files swept at open; copying one into another scope is `StorageScope.copyDatabaseFileToScope`, and a backend without the capability answers `DatabaseFileUnsupportedError` instead of a raw failure
+- Added `Cellar.changes` — a broadcast stream of every write as it lands, `KeyChanged` or `PrefixChanged`, carrying the key the caller spelled and the resolved bucket; a lifecycle pass announces each key it evicted, so a reader re-reads on the event instead of being told to
+- Changed `EncryptedBackend` to pass `isFinalChunk` from the geometry it already resolves — the header's chunk count for a finalized file, the sidecar/ciphertext-length reconstruction for a streamed one — so a truncated file now fails to decrypt instead of reading as a short file
 - Added `Durability` and `BucketConfig.durability` — `relaxed` (the default) keeps every object whole through a power cut but may lose the last writes, `strict` also keeps every write that has returned; on web it is the `durability` option of every write transaction, which the browser may treat as a hint
 - Changed `head` and `list` to leave an unreadable `.meta.json` file where it is instead of deleting it on read — the object reads as having no metadata until its next write replaces the file
+- Fixed listing a filesystem bucket reading one object's metadata at a time — `list` now reads many at once, in batches of 32
+- Fixed zero-byte encrypted files failing to read — encryptors that frame an empty file as one empty final chunk (MAC only) no longer trip the geometry check, which now rejects only a final unit shorter than a bare MAC
 - Fixed a filesystem `write`, `copy` or `copyDatabaseFile` interrupted by a crash leaving a short or empty object that read as complete — each now fills a temp file and renames it over the key, so the old or the new object is always whole
 - Fixed a replaced object being briefly absent on Windows — the rename now replaces the file in one step
 - Fixed write temps left by a crash being kept forever — they are now removed at open once a day old
@@ -170,21 +165,15 @@ A filesystem or web write now lands whole or not at all, and storage failures ar
 - Fixed a listing with a prefix that ended inside cellar's own record suffix (`a__man`) returning an object whose key did not begin with that prefix — it now returns only objects whose key does
 - Fixed deleting by a prefix on web damaging an object whose key was a shorter form of that prefix (`deletePrefix('a__g')` left `a` listed but unreadable, `deletePrefix('a__man')` removed it) — only objects whose key begins with the prefix are removed, whole
 - Fixed a large buffered write on web storing the whole object once per chunk — each record now holds only its own bytes
-
-## 2.0.0-dev.0
-
-Every directory name, IndexedDB database and store name, metadata key and sidecar filename keeps its 1.0.0 spelling, and no data migration runs. On web, the first open upgrades each IndexedDB database in place, and a 1.0.0 build cannot open it afterwards. Migrating from 1.0.0: the [migration guide](https://github.com/whuppi/cellar/blob/dev/docs/MIGRATION.md#from-100-to-200) has the before and after code for every breaking change below.
-
-- **Action:** on web, ship every tab and deployment on 2.0.0 together — the first open of each bucket upgrades its IndexedDB database to version 2 in place, and a 1.0.0 build then fails to open it with a version error, so a rollback needs a restore of the browser data
-- **Breaking:** the vocabulary is the object store's → rename `PartitionConfig`→`BucketConfig`, `defaultPartitionName`→`defaultBucketName`, `partitions:`/`defaultPartition:`/`partition:`→`buckets:`/`defaultBucket:`/`bucket:`, the `copyAcrossPartitions`/`moveAcrossPartitions`/`wipePartition`/`movePartition`/`partitionNames` family → their `Bucket` spellings, and `fileSize`→`objectSize`
-- **Breaking:** `FileEncryptor.decryptChunk` now takes a required `isFinalChunk` named argument → add `{required bool isFinalChunk}` to your implementation's signature; encryptors whose chunk authentication covers finality (the STREAM construction, as in age and Tink's Streaming AEAD) need it to verify a chunk at all, and can ignore it otherwise
-- Added `DatabaseFile` (`DatabaseFilePath` on native, `DatabaseFileIndexedDb` on web) — a second kind of key beside objects, one an engine holds open and rewrites in place (a database, a model)
-- Added `Cellar.databaseFile(key)` — a filesystem path on native, an IndexedDB database on web; `DatabaseFileHost` (`databaseFile`, `isDatabaseFile`, `copyDatabaseFile`) is the capability a backend implements beside the 13-method contract, and decorators forward it
-- Added `Cellar.copyPrefixAcrossBuckets` — copies a whole key prefix from one bucket to another, database files included
-- Added IndexedDB schema changes running as rungs on the stored version, with orphaned database files swept at open; copying one into another scope is `StorageScope.copyDatabaseFileToScope`, and a backend without the capability answers `DatabaseFileUnsupportedError` instead of a raw failure
-- Added `Cellar.changes` — a broadcast stream of every write as it lands, `KeyChanged` or `PrefixChanged`, carrying the key the caller spelled and the resolved bucket; a lifecycle pass announces each key it evicted, so a reader re-reads on the event instead of being told to
-- Changed `EncryptedBackend` to pass `isFinalChunk` from the geometry it already resolves — the header's chunk count for a finalized file, the sidecar/ciphertext-length reconstruction for a streamed one — so a truncated file now fails to decrypt instead of reading as a short file
-- Fixed zero-byte encrypted files failing to read — encryptors that frame an empty file as one empty final chunk (MAC only) no longer trip the geometry check, which now rejects only a final unit shorter than a bare MAC
+- Fixed `move` or `moveAcrossBuckets` onto an object's own key deleting the object, and `moveBucket` onto the same bucket emptying it — a move onto the same key now leaves the object as it is and announces nothing, and `moveBucket` onto the same bucket throws an `ArgumentError`
+- Fixed a metadata key named like one of cellar's own (`generation`, `chunkCount`, `totalSize`, `encrypted`, `originalSize`) making a large or encrypted object unreadable or the wrong size — such a write now throws an `ArgumentError`, and reading metadata back and writing it again always works
+- Fixed `materialize` on web throwing `FileNotFoundError` for an object that exists but lost a chunk — it now throws `CorruptedFileError`, as `read` does
+- Fixed `copyDatabaseFile` onto the same host and key deleting the database on web before rewriting it, so a tab closed in between lost the file — it now does nothing when the source exists, and throws `FileNotFoundError` when it does not
+- Fixed an object on the filesystem being replaced by another object's metadata file — writing `x.meta.json` and then `x` with metadata overwrote the bytes of `x.meta.json`, and a write temp name could replace an object the same way; such keys are now refused for writes
+- Fixed an error from a `Cellar` or `StorageScope` with a `keyPrefix` naming `user/u1/x` where the caller wrote `x` — every `StorageError` now names the key the caller used, with its type, cause and stack unchanged
+- Fixed `moveBucket` under a `keyPrefix` moving the wrong key (a `FileNotFoundError`, or another object moved and deleted) and holding the whole bucket — it now moves each key as you wrote it, gives `filter` that key, and walks the bucket a page at a time
+- Fixed a filesystem write failing for ever when a crash left a metadata file or write temp in the key's folder — one over a day old is now removed, a younger one stops the write with an error naming the file, and `sweepTombstones` removes orphaned metadata files; a file that is not cellar's own is kept
+- Fixed a web write error saying the connection was closed after an earlier write failed, long after that failure — the earlier failure is forgotten once a write commits, and the message now says only that an earlier write failed and that this failure might follow from it
 
 ## 1.0.0-dev.0
 
