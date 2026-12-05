@@ -156,6 +156,8 @@ void main() {
         expect(File('${tempDir.path}/cache/a').existsSync(), isFalse);
         await cellar.close();
       },
+      // The folder is made unreadable with chmod, which Windows has not.
+      skip: Platform.isWindows ? 'POSIX permissions' : false,
     );
 
     test('close() prevents re-open', () async {

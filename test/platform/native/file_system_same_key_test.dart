@@ -3,6 +3,7 @@
 /// encryption layer, and the commit orders the battery cannot make by itself.
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -65,6 +66,28 @@ final class _HoldingDisk extends VolatileFileSystem {
   Future<void> deleteFile(String path) async {
     await _holdDelete();
     await super.deleteFile(path);
+  }
+}
+
+/// A disk that refuses to delete a write temp, or a folder that holds one, as
+/// Windows refuses a file some writer still has open.
+final class _OpenTempsStayDisk extends VolatileFileSystem {
+  static bool _isTemp(String path) => path.contains('.cellar_write.');
+
+  @override
+  Future<void> deleteFile(String path) async {
+    if (_isTemp(path)) throw FileSystemException('in use', path);
+    await super.deleteFile(path);
+  }
+
+  @override
+  Future<void> deleteFolder(String path, {required bool recursive}) async {
+    if (await folderExists(path)) {
+      await for (final entry in listFolder(path, recursive: true)) {
+        if (_isTemp(entry.path)) throw FileSystemException('in use', path);
+      }
+    }
+    await super.deleteFolder(path, recursive: recursive);
   }
 }
 
@@ -251,5 +274,29 @@ void main() {
     expect((await backend.head('b'))!.contentType, 'type/a');
     expect(await backend.read('a'), _bytes(70, 2));
     expect((await backend.head('a'))!.contentType, 'type/b');
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('a prefix delete on a disk that refuses to delete an open file leaves '
+      'the temp of a write that is filling to its writer, which lands '
+      'whole', () async {
+    final backend = FileSystemBackend('/store', os: _OpenTempsStayDisk());
+    await backend.write('photos/old', _bytes(10, 1));
+    final feed = StreamController<List<int>>();
+    final write = backend.writeStream('photos/one', feed.stream);
+    feed.add(_bytes(40, 2));
+    for (var i = 0; i < 50; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    await backend.deletePrefix('photos/').timeout(_bound);
+    expect(await backend.exists('photos/old'), isFalse);
+
+    feed.add(_bytes(40, 2));
+    await feed.close();
+    await write.timeout(_bound);
+    expect(await backend.read('photos/one'), _bytes(80, 2));
+    expect((await backend.list('photos/')).map((o) => o.key).toList(), [
+      'photos/one',
+    ]);
   }, timeout: const Timeout(Duration(seconds: 30)));
 }

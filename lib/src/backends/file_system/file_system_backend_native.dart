@@ -1011,6 +1011,7 @@ class FileSystemBackend
   /// the sidecars. A power cut then never keeps a sidecar's removal and
   /// loses its body's, which would leave an object that lost its metadata,
   /// and the cost is two flushes per folder, however many files there are.
+  /// A write temp that refuses to go stays, since it is not an object.
   Future<void> _deleteFiles(List<String> files) async {
     final sidecars = {
       for (final file in files)
@@ -1024,7 +1025,15 @@ class FileSystemBackend
       sidecars.toList(),
     ]) {
       for (final file in phase) {
-        await _os.deleteFile(file);
+        try {
+          await _os.deleteFile(file);
+        } on FileSystemException {
+          // A write temp is no object, and one that cannot be deleted is in
+          // use (Windows refuses a file its writer has open): it is left to
+          // its writer, which commits after this delete or removes it, and
+          // to the sweep of old temps at open when the writer died.
+          if (!_isWriteTemp(file)) rethrow;
+        }
       }
       await _flushFolders({for (final file in phase) _parentOf(file)});
     }
