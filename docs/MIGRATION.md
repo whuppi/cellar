@@ -73,7 +73,7 @@ Each section covers one release that broke something, newest first; a release th
 
 ## From 1.0.0 to 2.0.0
 
-2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Seven ideas changed shape:
+2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Eight ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
 2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`.
@@ -82,6 +82,7 @@ Each section covers one release that broke something, newest first; a release th
 5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write that uses one of those names throws.
 6. [Keys](#keys): a write refuses a key that names one of cellar's own files, and a key that would be both an object and a folder of objects.
 7. [Custom backends](#custom-backends): `StorageBackend` has a new member, `capabilities`.
+8. [Lifecycle](#lifecycle): `runLifecycleNow` is `runLifecycle`.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed](#renamed).
 
@@ -388,9 +389,12 @@ BackendCapabilities get capabilities => BackendCapabilities(
   databaseFiles: inner.capabilities.databaseFiles,
   chunkStore: inner.capabilities.chunkStore,
   move: inner.capabilities.move,
+  storedBytes: inner.capabilities.storedBytes,
 );
 ```
-The `BackendCapabilities` constructor has a required `move` field, so every call of it needs one more argument. Pass `move: null` and `StorageScope.move` keeps copying the object and then deleting the source, which is what it did before. Pass `inner.capabilities.move` only when moving through your wrapper gives the same result as moving through the inner backend: the inner mover is called with the keys as they are, and your wrapper never sees the call. A wrapper that stores an object under a name derived from its key (as a chunk layer does) passes `move: null`. A backend that can rename an object implements `ObjectMover` (`Future<void> move(String sourceKey, String destKey)`, whose documentation states the promise: the destination holds the object with its content type, metadata and last-modified time and the source none, a crash leaves the source or both and never neither, a missing source is a `FileNotFoundError`, and the key rule applies to the destination) and offers itself as `move: this`; `runStorageBackendConformance` then checks it.
+The `BackendCapabilities` constructor has a required `storedBytes` field, so every call of it needs one more argument. It is a `StoredBytesReporter` that says what the backend did to the stored bytes of its objects, or null when it says nothing (a caller must then walk the listing to know a total). Pass `storedBytes: null` for a backend that reports nothing. Pass `inner.capabilities.storedBytes` only when your wrapper's own listing names the same keys with the same sizes as the inner backend's, since a report speaks of what `listPage` would answer. A backend of your own that wants to report builds a `StoredBytesReports`, gives notice with `changing(key, before: …)` inside the key's commit queue before the first step that changes a listing, closes every notice with `changed(key, before: …, after: …)` (equal sizes when nothing changed) or `unknown(prefix)` on every path, calls `unknown(prefix)` before and after a change it does not measure, and offers the object as `storedBytes`; the documentation of `StoredBytesReporter` states the rules of a report.
+
+The `BackendCapabilities` constructor also has a required `move` field. Pass `move: null` and `StorageScope.move` keeps copying the object and then deleting the source, which is what it did before. Pass `inner.capabilities.move` only when moving through your wrapper gives the same result as moving through the inner backend: the inner mover is called with the keys as they are, and your wrapper never sees the call. A wrapper that stores an object under a name derived from its key (as a chunk layer does) passes `move: null`. A backend that can rename an object implements `ObjectMover` (`Future<void> move(String sourceKey, String destKey)`, whose documentation states the promise: the destination holds the object with its content type, metadata and last-modified time and the source none, a crash leaves the source or both and never neither, a missing source is a `FileNotFoundError`, and the key rule applies to the destination) and offers itself as `move: this`; `runStorageBackendConformance` then checks it.
 
 **`StorageBackend.listPage`** — The interface has a second new abstract member, `listPage(prefix, {cursor, limit})`: at most `limit` objects whose key begins with `prefix`, as a `ListPage` of `ObjectEntry` values (key, stored bytes, last-modified time), and a cursor that continues the walk, null when it is complete. A page promises no order and reads no metadata; an object that exists for the whole walk is returned once. A `limit` below 1, or a cursor you did not make for that prefix, is an `ArgumentError`. A decorator that extends `ForwardingBackend` already forwards it; one that hides or renames keys overrides it beside `list`.
 
@@ -424,7 +428,50 @@ Future<ListPage> listPage(
 ```
 This one does not check that the cursor starts with `prefix`; a backend whose cursor is more than a key should refuse one it cannot read.
 
+### Lifecycle
+
+**`runLifecycleNow`** — The method that runs a lifecycle pass on demand is `runLifecycle`. With no argument it does what `runLifecycleNow` did: a pass for every bucket that has a `maxAge` or `maxBytes`, and nothing when none has. Its new `bucket:` argument runs the pass of one bucket, and throws an `ArgumentError` for a name that is not a bucket and for a bucket that has neither rule.
+
+Before:
+```dart
+await cellar.runLifecycleNow();
+```
+After:
+```dart
+await cellar.runLifecycle();
+await cellar.runLifecycle(bucket: 'image_cache');
+```
+
+**Keeping a limit as you write** — If you listed a bucket after every write to keep it under a size, set `enforceOnWrite` on its `Lifecycle` instead. A write that takes the bucket over `maxBytes` starts a pass at once and does not wait for it; a write under the limit makes no listing. A pass evicts down to `evictTo`, which is nine tenths of `maxBytes` unless you set it, so one walk makes room for many writes. Set `evictTo` equal to `maxBytes` to evict only down to the limit. `Cellar.open` throws `ArgumentError` for `enforceOnWrite` or `evictTo` without `maxBytes`, and `UnsupportedError` when the bucket's backend reports no stored bytes (a backend of your own without `capabilities.storedBytes`).
+
+Before:
+```dart
+await cellar.write(key, bytes);
+if (await cellar.totalSize('') > limit) await cellar.shrinkTo(limit);
+```
+After:
+```dart
+// 'image_cache': BucketConfig(lifecycle: Lifecycle.cache(maxBytes: limit, enforceOnWrite: true))
+await cellar.write(key, bytes);
+```
+
+**Keeping what is read** — A pass evicts the oldest written object first, read or not, unless you set `order: EvictionOrder.unreadFirst` on the `Lifecycle`. Then a `read`, `readStream`, `readRange` or `materialize` marks the key in memory, and a marked object is kept for two turnovers of the bucket while the oldest unread ones go. If you rewrote an object to keep it young, set the order instead. A bucket with `unreadFirst` or `enforceOnWrite` also keeps a small record beside its objects, under a name no key can use; no listing, size or report shows it, and `deletePrefix('')` removes it. A custom `StorageBackend` needs nothing, but must accept the key `.cellar-state` and store it as an object.
+
+Before:
+```dart
+await cellar.write(key, bytes); // again, so the object counts as new
+```
+After:
+```dart
+// 'image_cache': BucketConfig(lifecycle: Lifecycle.cache(maxBytes: limit, order: EvictionOrder.unreadFirst))
+await cellar.read(key);
+```
+
+**Reading the size of a bucket** — `cellar.storedBytes()` answers the stored bytes of a bucket, the quantity `maxBytes` limits. After the first call it needs no listing, since the backend reports every change; `totalSize('')` lists the bucket each time.
+
 ### Behaviour that changes without a compile error
+
+A `maxBytes` limit counts the bytes a bucket stores, where 1.0.0 counted the length a read returns. The two differ for an encrypted object, which stores a header and a check on each chunk beside its bytes, so an encrypted bucket now starts evicting at a smaller total of plain bytes. Nothing fails to compile.
 
 The first open of a bucket on web upgrades its IndexedDB database to version 2 in place. A 1.0.0 build opening an upgraded database fails with a version error, so ship every tab and deployment on 2.0.0 together.
 
@@ -446,4 +493,5 @@ With a `keyPrefix` on `Cellar` (or on a `StorageScope`), every `StorageError` no
 | `wipePartition` · `movePartition` | `wipeBucket` · `moveBucket` |
 | `partitionNames` | `bucketNames` |
 | `Cellar.fileSize` · `StorageScope.fileSize` | `objectSize` |
+| `Cellar.runLifecycleNow` | `runLifecycle` |
 | `src/cellar/partition_config.dart` | `src/cellar/bucket_config.dart` |

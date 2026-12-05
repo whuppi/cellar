@@ -116,6 +116,48 @@ void main() {
       await cellar.close();
     });
 
+    test(
+      'an open that fails in the wipe of a later bucket rethrows that error, '
+      'and open can be called again once the cause is gone',
+      () async {
+        // A folder nobody may read where the scratch bucket's belongs: opening
+        // it fails.
+        final blocked = Directory('${tempDir.path}/cache')..createSync();
+        File('${blocked.path}/a').writeAsStringSync('x');
+        Process.runSync('chmod', ['000', blocked.path]);
+        addTearDown(() => Process.runSync('chmod', ['755', blocked.path]));
+        Cellar make() => Cellar.atPath(
+          tempDir.path,
+          name: 'exports',
+          buckets: {
+            'main': const BucketConfig(),
+            'cache': BucketConfig(lifecycle: Lifecycle.scratch()),
+          },
+          defaultBucket: 'main',
+        );
+        final cellar = make();
+
+        final error = await cellar.open().then<Object?>(
+          (_) => null,
+          onError: (Object e) => e,
+        );
+        expect(error, isNotNull);
+        expect(cellar.isOpen, isFalse);
+        final again = await cellar.open().then<Object?>(
+          (_) => null,
+          onError: (Object e) => e,
+        );
+        expect(again.runtimeType, error.runtimeType);
+
+        Process.runSync('chmod', ['755', blocked.path]);
+        await cellar.open();
+        await cellar.write('b', Uint8List.fromList([1]), bucket: 'cache');
+        expect(File('${tempDir.path}/cache/b').existsSync(), isTrue);
+        expect(File('${tempDir.path}/cache/a').existsSync(), isFalse);
+        await cellar.close();
+      },
+    );
+
     test('close() prevents re-open', () async {
       final cellar = Cellar.atPath(tempDir.path, name: 'exports');
       await cellar.open();

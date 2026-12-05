@@ -16,6 +16,7 @@ class CapabilityWrapper extends ForwardingBackend {
           databaseFiles: inner.capabilities.databaseFiles,
           chunkStore: inner.capabilities.chunkStore,
           move: inner.capabilities.move,
+          storedBytes: inner.capabilities.storedBytes,
         )
       : super.capabilities;
 }

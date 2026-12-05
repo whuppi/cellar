@@ -1,3 +1,61 @@
+import 'dart:async';
+
+import 'package:cellar/src/core/list_page.dart';
+
+/// Why the lifecycle runner deleted an object.
+enum EvictionReason {
+  /// The object was older than [Lifecycle.maxAge].
+  maxAge,
+
+  /// The bucket held more than [Lifecycle.maxBytes], and this was among the
+  /// oldest objects.
+  maxBytes,
+
+  /// The application asked for the bucket to shrink (`Cellar.shrinkTo`).
+  shrinkTo,
+}
+
+/// The order in which a pass that must free bytes picks the objects to evict.
+/// It never changes `Lifecycle.maxAge`, which evicts an object that is too old
+/// whether it was read or not.
+enum EvictionOrder {
+  /// The oldest written object goes first, read or not. An image shown every
+  /// day goes before one fetched once yesterday, once it was written first.
+  oldestWritten,
+
+  /// An object the application read recently stays; among the others the
+  /// oldest written goes first.
+  ///
+  /// A read of an object (`Cellar.read`, `readStream`, `readRange` and
+  /// `materialize`) marks its key, and a marked object is not evicted for size
+  /// while the mark lasts. A mark lasts two turnovers of the bucket: the
+  /// bucket turns over each time it has evicted for size, in any pass
+  /// (`Cellar.shrinkTo` included), as many bytes as its own target:
+  /// [Lifecycle.evictTo], else nine tenths of [Lifecycle.maxBytes] with
+  /// [Lifecycle.enforceOnWrite], else [Lifecycle.maxBytes]; a bucket with no
+  /// `maxBytes` turns over at the stored bytes it held when the pass began.
+  /// A mark made before the turnover before last is gone. An object read at
+  /// least once in two turnovers stays. When every object left is marked and
+  /// the bucket is still over its target, the pass turns the marks over at
+  /// once, twice at most, and then evicts the oldest written, so a mark never
+  /// holds a bucket over its limit. `head`, `exists` and listings are not
+  /// reads.
+  ///
+  /// A read costs nothing: it writes nothing, allocates nothing and touches no
+  /// object, and only sets one bit of a table in memory. The table is saved
+  /// in a small record of the bucket, now and then and when the cellar closes,
+  /// and loaded again by the next `Cellar.open`; a process that dies without
+  /// closing loses the marks made since the last save.
+  ///
+  /// The order is approximate, in one direction: a key's bit is chosen by a
+  /// hash, so an object nobody read can share a bit with one that was read,
+  /// and then it stays too until the bit ages out. An object that was read is
+  /// never evicted early. It is not a least-recently-used order: it does not
+  /// say which of two read objects was read last, only that each was read in
+  /// the last two turnovers.
+  unreadFirst,
+}
+
 /// Lifecycle policy attached to a bucket.
 ///
 /// Governs when stored items get evicted. Cellar runs a single background
@@ -19,13 +77,30 @@
 class Lifecycle {
   /// A policy with no [maxBytes], [maxAge], or [wipeOnOpen] has no rules
   /// and never evicts.
+  ///
+  /// [enforceOnWrite] needs a [maxBytes]; [evictTo] needs one too and may not
+  /// be above it or negative. `Cellar.open` throws [ArgumentError] for a
+  /// policy that breaks these (a `const` policy checks them as an assert).
   const Lifecycle({
     this.maxBytes,
     this.maxAge,
     this.wipeOnOpen = false,
     this.runInterval = const Duration(hours: 1),
     this.osManaged = false,
-  });
+    this.canEvict,
+    this.onEvicted,
+    this.enforceOnWrite = false,
+    this.evictTo,
+    this.order = EvictionOrder.oldestWritten,
+  }) : assert(
+         !enforceOnWrite || maxBytes != null,
+         'enforceOnWrite needs a maxBytes',
+       ),
+       assert(
+         evictTo == null ||
+             (maxBytes != null && evictTo >= 0 && evictTo <= maxBytes),
+         'evictTo needs a maxBytes, and must lie between 0 and it',
+       );
 
   /// Cache-style lifecycle. Bounded by [maxBytes] and/or [maxAge]; OS may
   /// also evict on iOS/Android by default.
@@ -34,13 +109,29 @@ class Lifecycle {
   /// Lifecycle.cache(maxBytes: 100 * 1024 * 1024)            // 100MB cap
   /// Lifecycle.cache(maxAge: Duration(days: 7))              // age cap
   /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, osManaged: false)  // no OS interference
+  /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, enforceOnWrite: true)  // kept as written
+  /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, order: EvictionOrder.unreadFirst)  // keeps what is read
   /// ```
   const Lifecycle.cache({
     this.maxBytes,
     this.maxAge,
     this.runInterval = const Duration(hours: 1),
     this.osManaged = true,
-  }) : wipeOnOpen = false;
+    this.canEvict,
+    this.onEvicted,
+    this.enforceOnWrite = false,
+    this.evictTo,
+    this.order = EvictionOrder.oldestWritten,
+  }) : wipeOnOpen = false,
+       assert(
+         !enforceOnWrite || maxBytes != null,
+         'enforceOnWrite needs a maxBytes',
+       ),
+       assert(
+         evictTo == null ||
+             (maxBytes != null && evictTo >= 0 && evictTo <= maxBytes),
+         'evictTo needs a maxBytes, and must lie between 0 and it',
+       );
 
   /// Scratch-style lifecycle. Wipes the bucket every time `Cellar.open`
   /// runs. For in-progress work that should never survive an app restart.
@@ -48,11 +139,77 @@ class Lifecycle {
     : maxBytes = null,
       maxAge = null,
       wipeOnOpen = true,
-      runInterval = const Duration(hours: 1);
+      runInterval = const Duration(hours: 1),
+      canEvict = null,
+      onEvicted = null,
+      enforceOnWrite = false,
+      evictTo = null,
+      order = EvictionOrder.oldestWritten;
 
-  /// Total bytes cap. When exceeded, oldest items are evicted until under
-  /// the cap. Null means no size cap.
+  /// Total bytes cap, counted as the bucket stores them (an encrypted object
+  /// counts its stored size, not the length a read returns). When exceeded,
+  /// oldest items are evicted until the bucket holds at most [evictTo]. Null
+  /// means no size cap.
+  ///
+  /// Without [enforceOnWrite] the cap is met at the end of a pass: on the
+  /// timer, or when the application calls `Cellar.runLifecycle`, and a
+  /// bucket can grow past it between passes. With it, a write that takes the
+  /// bucket over the cap starts a pass at once; the write does not wait for
+  /// it, so the bucket can exceed the cap by what is written while that pass
+  /// runs. Objects that [canEvict] keeps count: when they alone exceed the
+  /// cap, the bucket stays over it and each new object goes at once (see
+  /// [canEvict]).
   final int? maxBytes;
+
+  /// Start a pass as soon as a write takes the bucket over [maxBytes], so the
+  /// cap holds between timer passes too. Needs [maxBytes].
+  ///
+  /// The runner knows the bucket's stored bytes from the backend's reports,
+  /// and counts the bucket with one walk after open (and after a bulk delete
+  /// the backend cannot measure). A write that leaves the bucket within the
+  /// cap causes no listing and no call of the store. A write that takes it
+  /// over starts a pass that does not block the write; any number of writes
+  /// during a pass make one more pass. A pass that fails is reported through
+  /// `Cellar.onEvictionError` with a null key, and the next write that grows
+  /// the bucket asks again.
+  ///
+  /// When the objects that [canEvict] keeps alone exceed [maxBytes], every new
+  /// object is evicted as soon as it is written, at the cost of one walk for
+  /// each write; pin less than the cap.
+  ///
+  /// `Cellar.open` throws [UnsupportedError] when the bucket's backend does
+  /// not report its stored bytes (a backend of your own that offers no
+  /// `BackendCapabilities.storedBytes`): there is nothing to enforce on.
+  final bool enforceOnWrite;
+
+  /// The size a pass that found the bucket over [maxBytes] evicts down to.
+  /// Null means [maxBytes] without [enforceOnWrite], and nine tenths of it
+  /// (`maxBytes - maxBytes ~/ 10`) with it.
+  ///
+  /// With [enforceOnWrite], a bucket evicted exactly to its cap would start a
+  /// pass, and so a walk of the whole bucket, for every write after that. The
+  /// gap lets one walk buy room for a tenth of the cap. Set [evictTo] equal
+  /// to [maxBytes] to have none. A write that lands while the pass runs can
+  /// leave the bucket between [evictTo] and [maxBytes] when it ends: a pass
+  /// does not chase a writer once the bucket is within its cap.
+  final int? evictTo;
+
+  /// Which objects a pass that must free bytes evicts first. The default,
+  /// [EvictionOrder.oldestWritten], takes the oldest written. With
+  /// [EvictionOrder.unreadFirst] the objects the application read recently
+  /// stay.
+  ///
+  /// The marks of that order, and the bucket's size as the runner last knew
+  /// it, are saved in one small object of the bucket's own, under a name no
+  /// caller can use: `list`, `listPage`, `totalSize` and every size the cellar
+  /// reports leave it out, and `Cellar.deletePrefix('')` removes it like the
+  /// rest. A bucket with [enforceOnWrite] saves the same record, so the next
+  /// open does not count it again. The record is a hint, saved at `Cellar.close`
+  /// and a few minutes after a change: a process that dies without closing
+  /// leaves the record of the last save, marks a few minutes old and a size
+  /// that misses what was written since, and the first pass that walks the
+  /// bucket corrects the size.
+  final EvictionOrder order;
 
   /// Items older than this (by `ObjectInfo.lastModified`) are evicted.
   /// Null means no age cap.
@@ -81,6 +238,26 @@ class Lifecycle {
   /// Cellar's lifecycle rules ([maxBytes], [maxAge], [wipeOnOpen]) run on
   /// every backend regardless. OS eviction is a bonus, not a contract.
   final bool osManaged;
+
+  /// Asked before an object is evicted, for any reason; answering false
+  /// keeps it. A kept object still counts toward [maxBytes], so a bucket
+  /// whose objects all stay ends a pass over the cap, without an error.
+  ///
+  /// With [enforceOnWrite], when the objects you keep alone exceed
+  /// [maxBytes], every new object is evicted as soon as it is written, at the
+  /// cost of one walk for each write. Keep less than the cap.
+  ///
+  /// The entry's key is the key the caller wrote. The runner asks for many
+  /// objects on every pass, so the answer should be cheap. A call that
+  /// throws fails the pass.
+  final FutureOr<bool> Function(ObjectEntry entry)? canEvict;
+
+  /// Called once for each object the runner deleted, after the delete, with
+  /// the bucket's name and the key the caller wrote. A callback that throws
+  /// is reported through `Cellar.onEvictionError` with the object's key and
+  /// does not stop the pass.
+  final void Function(String bucket, ObjectEntry entry, EvictionReason reason)?
+  onEvicted;
 
   /// True if any rule is configured. Used internally to skip the runner
   /// for buckets with no policy.

@@ -8,12 +8,14 @@ import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/reserved_metadata.dart';
+import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 /// Transparent encryption decorator for [StorageBackend].
@@ -36,6 +38,22 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// Write and read paths are truly streaming. Memory is O(chunkSize),
 /// not O(the object's size). Safe for arbitrarily large objects.
+///
+/// ## Operations on one key at the same time
+///
+/// Every change of one key runs inside a queue for the key: `write`,
+/// `writeStream` (the encrypted one is two calls of the inner backend, its
+/// bytes and then its size), `updateMetadata`, `delete`, `copy` and `move`.
+/// A streamed write therefore holds its key until its stream ends, and every
+/// other change of the key waits for it. `deletePrefix` takes no queue, since
+/// it would wait for a stream: a streamed write whose second step finds the
+/// object gone completes, the write having happened before the delete.
+///
+/// A read sees one object. `read` and `readStream` consume one read of the
+/// inner object, cut it into chunks and decide from its first bytes whether
+/// it is encrypted. `readRange` needs several inner calls, so it compares
+/// the inner head before and after and starts over, at most four times, when
+/// the object changed under it; then it fails with a [ReadError].
 //
 // DESIGN NOTES.
 //
@@ -43,10 +61,12 @@ import 'package:cellar/src/core/write_options.dart';
 //    streaming encrypt, the original (plaintext) size isn't known
 //    until every chunk has been processed. The file header gets a
 //    provisional originalSize=0; once the stream finishes,
-//    updateMetadata writes the real size into the sidecar. readStream
-//    checks both header and sidecar, preferring sidecar when the
-//    header shows 0. Not a hack — it's how streaming encryption works
-//    when total size isn't known upfront.
+//    updateMetadata writes the real size into the sidecar. head and
+//    readRange take the size from the header, else the sidecar, else
+//    the ciphertext length; readStream and read need none of them,
+//    since the end of the stream says which chunk is the last. Not a
+//    hack — it's how streaming encryption works when total size isn't
+//    known upfront.
 //
 // 2. Reads auto-detect encryption via magic header bytes, not via
 //    metadata. So a file encrypted on one backend is readable on any
@@ -85,6 +105,12 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
       final inner? => _EncryptedMover(this, inner),
       null => null,
     },
+    // The listing is the inner backend's with the decrypt temps hidden, so
+    // its reports are too, and a size is the stored ciphertext's.
+    storedBytes: switch (_inner.capabilities.storedBytes) {
+      final inner? => _VisibleStoredBytes(inner),
+      null => null,
+    },
   );
 
   /// Reserved marker for one-shot plaintext temps written by [materialize].
@@ -102,6 +128,10 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   static int _freshCounter = 0;
 
   final StorageBackend _inner;
+
+  /// Holds a key across the steps of an operation that changes it in more
+  /// than one call of [_inner].
+  final KeyQueue _queue = KeyQueue();
   final FileEncryptor _encryptor;
   final EncryptionKeyResolver? _keyResolver;
 
@@ -141,8 +171,10 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     _refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
+    // Every change of a key waits for the one that holds it, so a write
+    // never lands between the two steps of a streamed write.
     if (!shouldEncrypt) {
-      return _inner.write(key, bytes, options);
+      return _queue.run(key, () => _inner.write(key, bytes, options));
     }
 
     final encKey = await _resolveKey(key, options);
@@ -156,7 +188,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
         metaOriginalSize: bytes.length.toString(),
       },
     );
-    return _inner.write(key, encrypted, encOptions);
+    return _queue.run(key, () => _inner.write(key, encrypted, encOptions));
   }
 
   @override
@@ -169,10 +201,27 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     _refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
+    // The key is held until the caller's stream ends: a streamed write of an
+    // encrypted object is two steps of the inner backend (its bytes, then its
+    // size), and a plain one must not land between them.
     if (!shouldEncrypt) {
-      return _inner.writeStream(key, byteStream, options);
+      return _queue.run(
+        key,
+        () => _inner.writeStream(key, byteStream, options),
+      );
     }
+    return _queue.run(
+      key,
+      () => _writeEncryptedStream(key, byteStream, options),
+    );
+  }
 
+  /// The encrypted streamed write of [key]; the caller holds [key].
+  Future<void> _writeEncryptedStream(
+    String key,
+    Stream<List<int>> byteStream,
+    WriteOptions options,
+  ) async {
     final encKey = await _resolveKey(key, options);
 
     // True streaming encrypt — per-chunk MACs, never buffers whole file.
@@ -206,15 +255,21 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // updateMetadata only touches the .meta.json sidecar (native)
     // or the metadata fields of the IndexedDB record (web).
     // It does NOT re-read or re-write the file bytes.
-    await _inner.updateMetadata(
-      key,
-      contentType: options.contentType,
-      metadata: {
-        ...options.metadata,
-        metaEncrypted: 'true',
-        metaOriginalSize: totalPlainSize.toString(),
-      },
-    );
+    try {
+      await _inner.updateMetadata(
+        key,
+        contentType: options.contentType,
+        metadata: {
+          ...options.metadata,
+          metaEncrypted: 'true',
+          metaOriginalSize: totalPlainSize.toString(),
+        },
+      );
+    } on FileNotFoundError {
+      // A prefix delete removed the object between the two steps (it takes
+      // no queue, since it would wait for a stream). The write happened, and
+      // then the delete did.
+    }
   }
 
   // ── Read ──
@@ -232,63 +287,117 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     if (encKey == null) throw EncryptionKeyMissingError(key);
 
     // A streaming write leaves a provisional header (originalSize == 0); the
-    // true size lives in the sidecar. decryptBytes trusts only the header, so
-    // for provisional headers decrypt via the streaming path — it reconciles
-    // the size from metadata the way readRange/readStream do. Skipping this
-    // returns an empty result for every streaming-written (or copied) object.
+    // true size is not in the header. decryptBytes trusts only the header, so
+    // for provisional headers cut the bytes already read into chunks the way
+    // [readStream] does, without a second read of the inner object.
     if (_encryptor.parseHeader(raw).originalSize > 0) {
       return _encryptor.decryptBytes(raw, encKey);
     }
     final builder = BytesBuilder(copy: false);
-    await for (final chunk in readStream(key)) {
+    await for (final chunk in _decrypting(key, Stream.value(raw))) {
       builder.add(chunk);
     }
     return builder.takeBytes();
   }
 
+  /// One read of the inner object, from its first byte to its last: the
+  /// object stays the one it started on, whatever happens to the key
+  /// meanwhile. Whether the bytes are encrypted is read from the bytes.
   @override
   Stream<List<int>> readStream(String key) async* {
     checkNotDisposed();
-    final info = await _inner.head(key);
-    if (info == null) throw FileNotFoundError(key);
+    yield* _decrypting(key, _inner.readStream(key));
+  }
 
-    if (info.metadata[metaEncrypted] != 'true') {
-      yield* _inner.readStream(key);
-      return;
-    }
+  /// Decrypts the inner object's [source], which is read once.
+  ///
+  /// The first [FileEncryptor.headerSize] bytes say what the object is: an
+  /// object that does not start with the encryption header, or that ends
+  /// before it, is plaintext and passes through as it comes. Otherwise the
+  /// rest is cut into pieces of one chunk and its MAC, with one piece of
+  /// look-ahead: a piece is the final chunk when the stream ends after it.
+  /// An object with no bytes after its header yields nothing.
+  Stream<List<int>> _decrypting(String key, Stream<List<int>> source) async* {
+    final iterator = StreamIterator<List<int>>(source);
+    try {
+      var buffer = Uint8List(0);
+      var ended = false;
+      Future<void> more() async {
+        if (await iterator.moveNext()) {
+          buffer = _joined(buffer, iterator.current);
+        } else {
+          ended = true;
+        }
+      }
 
-    final encKey = await _keyResolver?.resolveKey(key);
-    if (encKey == null) throw EncryptionKeyMissingError(key);
+      final headerSize = _encryptor.headerSize;
+      while (buffer.length < headerSize && !ended) {
+        await more();
+      }
+      if (buffer.length < headerSize || !_encryptor.isEncrypted(buffer)) {
+        if (buffer.isNotEmpty) yield buffer;
+        while (!ended && await iterator.moveNext()) {
+          yield iterator.current;
+        }
+        return;
+      }
 
-    final g = await _resolveGeometry(key, info);
-    if (g.chunkCount == 0 || g.originalSize == 0) return;
-
-    // Stream decrypt chunk by chunk
-    for (var i = 0; i < g.chunkCount; i++) {
-      final isLastChunk = i == g.chunkCount - 1;
-      final dataSize = isLastChunk
-          ? g.originalSize - (i * g.chunkSize)
-          : g.chunkSize;
-      final chunkTotalSize = dataSize + _encryptor.chunkMacSize;
-      final chunkStart =
-          g.headerSize + (i * (g.chunkSize + _encryptor.chunkMacSize));
-
-      final chunkData = await _inner.readRange(
-        key,
-        start: chunkStart,
-        length: chunkTotalSize,
+      final encKey = await _keyResolver?.resolveKey(key);
+      if (encKey == null) throw EncryptionKeyMissingError(key);
+      final header = _encryptor.parseHeader(
+        Uint8List.sublistView(buffer, 0, headerSize),
       );
-
-      yield await _encryptor.decryptChunk(
-        chunkData,
-        encKey,
-        g.nonce,
-        i,
-        isFinalChunk: isLastChunk,
-      );
+      if (header.chunkSize <= 0) {
+        throw InvalidHeaderError(key, cause: 'the chunk size is zero');
+      }
+      final unit = header.chunkSize + _encryptor.chunkMacSize;
+      buffer = Uint8List.sublistView(buffer, headerSize);
+      for (var index = 0; ; index++) {
+        while (buffer.length <= unit && !ended) {
+          await more();
+        }
+        if (buffer.isEmpty) return;
+        final isFinal = buffer.length <= unit;
+        final piece = Uint8List.sublistView(
+          buffer,
+          0,
+          isFinal ? buffer.length : unit,
+        );
+        buffer = Uint8List.sublistView(buffer, piece.length);
+        final plain = await _encryptor.decryptChunk(
+          piece,
+          encKey,
+          header.nonce,
+          index,
+          isFinalChunk: isFinal,
+        );
+        if (plain.isNotEmpty) yield plain;
+        if (isFinal) return;
+      }
+    } finally {
+      await iterator.cancel();
     }
   }
 
+  Uint8List _joined(Uint8List head, List<int> next) {
+    final bytes = next is Uint8List ? next : Uint8List.fromList(next);
+    if (head.isEmpty) return bytes;
+    return (BytesBuilder(copy: false)
+          ..add(head)
+          ..add(bytes))
+        .takeBytes();
+  }
+
+  /// How many times [readRange] starts over when the object changes under it.
+  static const int _rangeAttempts = 4;
+
+  /// A read of a range takes several calls of the inner backend, so it is
+  /// checked: the inner head before and after must agree in size and
+  /// modification time, or the whole read starts over. After
+  /// [_rangeAttempts] attempts the read fails with a [ReadError]. A failure
+  /// that comes with equal heads (a damaged chunk, a header that does not
+  /// parse) is rethrown when a second attempt fails the same way; with
+  /// different heads it is the object changing, and is retried.
   @override
   Future<Uint8List> readRange(
     String key, {
@@ -296,11 +405,64 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     required int length,
   }) async {
     checkNotDisposed();
-    final info = await _inner.head(key);
-    if (info == null) throw FileNotFoundError(key);
+    Object? earlier;
+    for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
+      final before = await _inner.head(key);
+      if (before == null) throw FileNotFoundError(key);
+      Uint8List? result;
+      Object? failure;
+      StackTrace? failureStack;
+      try {
+        result = await _readRangeOnce(key, before, start, length);
+      } on Object catch (error, stack) {
+        if (!_mayBeAChange(error)) rethrow;
+        failure = error;
+        failureStack = stack;
+      }
+      final after = await _inner.head(key);
+      final unchanged =
+          after != null &&
+          after.size == before.size &&
+          after.lastModified == before.lastModified;
+      if (failure == null) {
+        if (unchanged) return result!;
+        continue;
+      }
+      if (!unchanged) continue;
+      if (earlier != null && earlier.runtimeType == failure.runtimeType) {
+        Error.throwWithStackTrace(failure, failureStack!);
+      }
+      earlier = failure;
+    }
+    throw ReadError(key, cause: 'the object kept changing while it was read');
+  }
 
+  /// Whether [error], thrown while a range was read, may come from the object
+  /// changing between the calls the read made.
+  bool _mayBeAChange(Object error) {
+    if (error is StorageError) {
+      return error is ChunkVerificationError ||
+          error is CorruptedFileError ||
+          error is InvalidHeaderError ||
+          error is FileNotFoundError;
+    }
+    return error is _ShortRange ||
+        error is RangeError ||
+        error is ArgumentError;
+  }
+
+  /// One attempt of [readRange], on the object [info] describes.
+  Future<Uint8List> _readRangeOnce(
+    String key,
+    ObjectInfo info,
+    int start,
+    int length,
+  ) async {
     if (info.metadata[metaEncrypted] != 'true') {
-      return _inner.readRange(key, start: start, length: length);
+      final plain = await _inner.readRange(key, start: start, length: length);
+      final expected = _rangeLength(info.size, start, length);
+      if (plain.length < expected) throw const _ShortRange();
+      return plain;
     }
 
     final encKey = await _keyResolver?.resolveKey(key);
@@ -346,7 +508,17 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     final fullDecrypted = buffer.takeBytes();
     final end = (offsetInFirstChunk + length).clamp(0, fullDecrypted.length);
 
-    return Uint8List.sublistView(fullDecrypted, offsetInFirstChunk, end);
+    final slice = Uint8List.sublistView(fullDecrypted, offsetInFirstChunk, end);
+    if (slice.length < _rangeLength(g.originalSize, start, length)) {
+      throw const _ShortRange();
+    }
+    return slice;
+  }
+
+  /// How many bytes a range of an object of [size] bytes holds.
+  int _rangeLength(int size, int start, int length) {
+    final end = start + length < size ? start + length : size;
+    return end > start ? end - start : 0;
   }
 
   // ── Metadata ──
@@ -412,7 +584,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   @override
   Future<void> delete(String key) {
     checkNotDisposed();
-    return _inner.delete(key);
+    return _queue.run(key, () => _inner.delete(key));
   }
 
   @override
@@ -475,8 +647,13 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   // ── Copy ──
 
   @override
-  Future<void> copy(String sourceKey, String destKey) async {
+  Future<void> copy(String sourceKey, String destKey) {
     checkNotDisposed();
+    return _queue.run(destKey, () => _copy(sourceKey, destKey));
+  }
+
+  /// [copy], for a caller that holds [destKey].
+  Future<void> _copy(String sourceKey, String destKey) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw FileNotFoundError(sourceKey);
 
@@ -509,7 +686,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // metadata across. writeStream adds this layer's own names for the
     // destination.
     final plainStream = readStream(sourceKey);
-    await writeStream(
+    await _writeEncryptedStream(
       destKey,
       plainStream,
       WriteOptions(
@@ -532,12 +709,20 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   /// The inner moves keep the time the object was written; the re-encrypting
   /// move writes new bytes, so the destination takes a new time. It is the one
   /// move that does not keep it.
-  Future<void> _move(
+  Future<void> _move(String sourceKey, String destKey, ObjectMover inner) {
+    checkNotDisposed();
+    return _queue.runAll([
+      sourceKey,
+      destKey,
+    ], () => _moveHeld(sourceKey, destKey, inner));
+  }
+
+  /// [_move], for a caller that holds both keys.
+  Future<void> _moveHeld(
     String sourceKey,
     String destKey,
     ObjectMover inner,
   ) async {
-    checkNotDisposed();
     final info = await _inner.head(sourceKey);
     if (info == null) throw FileNotFoundError(sourceKey);
     if (info.metadata[metaEncrypted] != 'true') {
@@ -556,7 +741,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     if (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey) {
       return inner.move(sourceKey, destKey);
     }
-    await copy(sourceKey, destKey);
+    await _copy(sourceKey, destKey);
     await _inner.delete(sourceKey);
   }
 
@@ -573,25 +758,28 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // Preserve the internal encryption flags. metadata is REPLACED, not merged,
     // so passing only user metadata would strip metaEncrypted/metaOriginalSize —
     // leaving readStream, readRange, and head unable to tell the object is
-    // encrypted, handing back ciphertext as plaintext.
-    final info = await _inner.head(key);
-    if (info == null || info.metadata[metaEncrypted] != 'true') {
+    // encrypted, handing back ciphertext as plaintext. The head and the update
+    // are one step of the key's queue.
+    return _queue.run(key, () async {
+      final info = await _inner.head(key);
+      if (info == null || info.metadata[metaEncrypted] != 'true') {
+        return _inner.updateMetadata(
+          key,
+          contentType: contentType,
+          metadata: metadata,
+        );
+      }
+      final originalSize = info.metadata[metaOriginalSize];
       return _inner.updateMetadata(
         key,
         contentType: contentType,
-        metadata: metadata,
+        metadata: {
+          ...metadata,
+          metaEncrypted: 'true',
+          metaOriginalSize: ?originalSize,
+        },
       );
-    }
-    final originalSize = info.metadata[metaOriginalSize];
-    return _inner.updateMetadata(
-      key,
-      contentType: contentType,
-      metadata: {
-        ...metadata,
-        metaEncrypted: 'true',
-        metaOriginalSize: ?originalSize,
-      },
-    );
+    });
   }
 
   // ── Private helpers ──
@@ -883,6 +1071,35 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // their creators dispose them — this layer only arms its own guard.
     markDisposed();
     _cacheFills.clear();
+  }
+}
+
+/// A range read that returned fewer bytes than the object it was made on
+/// holds there: the object changed under it. Never leaves [EncryptedBackend].
+final class _ShortRange implements Exception {
+  const _ShortRange();
+}
+
+/// The reports of an inner backend, without the notices and changes of keys that
+/// [EncryptedBackend.listPage] hides.
+final class _VisibleStoredBytes implements StoredBytesReporter {
+  _VisibleStoredBytes(this._inner);
+
+  final StoredBytesReporter _inner;
+
+  @override
+  void Function() listen(void Function(StoredBytesReport report) onReport) {
+    return _inner.listen((report) {
+      final key = switch (report) {
+        StoredBytesChanged() => report.key,
+        StoredBytesChanging() => report.key,
+        StoredBytesUnknown() => null,
+      };
+      if (key != null && key.contains(EncryptedBackend.decryptTempMarker)) {
+        return;
+      }
+      onReport(report);
+    });
   }
 }
 

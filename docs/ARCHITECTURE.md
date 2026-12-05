@@ -196,10 +196,40 @@ Each names the test, or says that none exists.
    identifying a file never consults external state. Held by
    `test/batteries/encrypted_battery.dart`, which runs against a fake
    encryptor from `test/harness/`.
-9. **No internal locking.** Concurrent writes to the same key may
-   corrupt that object; the caller serializes same-key writes. Reads
-   are safe with reads. Documented contract, not an accident; no test
-   holds it, since the absence of a lock is not a behavior to pin.
+9. **Operations on one key at the same time are safe inside one
+   process.** Inside one backend instance: each mutation of a key lands
+   whole, and the last one to commit wins, with its own bytes, content
+   type and metadata together; a read that has started sees one object
+   from start to end, the one it started on, even when the key is
+   overwritten or deleted meanwhile; a long fill never holds a key, since
+   a stream being written takes no lock while it fills and only the commit
+   is serialised (the exceptions are a streamed write through the
+   encryption layer, which holds its key until its stream ends, and a
+   chunk-layer `move`, which holds both keys from the read of its source to
+   the end of its commit); and `deletePrefix` while a write under it is
+   filling leaves the key with no object or a whole one, the write failing
+   with `WriteError`, never an unreadable object. A `deletePrefix` holds
+   every key under its prefix (`KeyQueue.runPrefix`), so a commit of one
+   lands before the delete starts or after it ends, and a write that starts
+   while the delete runs starts after it, on every stack (a streamed write,
+   `copy` or `copyDatabaseFile` on the filesystem passes through the queue
+   once before it creates its folder and temp). A buffered filesystem write
+   holds its key for its short fill, since its bytes are in memory. The encryption layer
+   serialises every change of one key, but `deletePrefix` through it takes
+   no queue, since it would wait for a stream: a streamed write whose second
+   step finds the object deleted completes, the write having happened
+   before the delete. Encrypted reads see one object too: `readStream` and
+   `read` consume one read of the inner object and cut it into chunks
+   themselves, and `readRange`, which needs several inner calls, is checked
+   against the inner head before and after and starts over (at most four
+   attempts, then `ReadError`) when the object changed under it. Held by
+   `test/batteries/key_queue_battery.dart` (the per-key queue) and
+   `test/batteries/same_key_battery.dart`, run over every stack. The
+   limits: two processes, or two browser tabs, on one store are not
+   covered; `patchMetadata` on native is still a read followed by a write,
+   so two patches of one key at once can lose one of them; and a stream
+   that never ends keeps its temp or its chunks (and, through the encryption
+   layer, its key) until the process ends.
 10. **No `kIsWeb` in consumer code.** Every method works on every
     backend; where a platform genuinely can't deliver a behavior (e.g.
     `osManaged` on web), the parameter is accepted and the no-op is
@@ -248,7 +278,7 @@ never used for another.
 | scope | `StorageScope` (`lib/src/cellar/storage_scope.dart`): the view of one backend that applies the key prefix and speaks scope-relative keys. |
 | object | Bytes stored under a key, with metadata; described by `ObjectInfo` (`lib/src/core/object_info.dart`). |
 | database file | The second kind of key: a file an engine opens in place. Sealed type `DatabaseFile` (`lib/src/core/database_file.dart`); capability `DatabaseFileHost`. |
-| capability | Something a backend can do beyond the contract, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`databaseFiles`, `chunkStore`). Read from `StorageBackend.capabilities`, never found by a type test. |
+| capability | Something a backend can do beyond the contract, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`databaseFiles`, `chunkStore`, `move`, `storedBytes`). Read from `StorageBackend.capabilities`, never found by a type test. |
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
 | durability level | `Durability` (`lib/src/core/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned. |
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
@@ -569,6 +599,11 @@ key was already unreachable by listing, since a listing hides cellar's own
 files; `list` and `listPage` keep hiding them. Held by
 `test/batteries/key_namespace_battery.dart`.
 
+A fourth name belongs to cellar: `.cellar-state`, the record a bucket's runner
+keeps (see the lifecycle section). No segment may start with a dot, so every
+call refuses it with `InvalidKeyError`, and the scope hides it from listings,
+sizes and reports. Held by `test/batteries/state_scope_battery.dart`.
+
 **An object or a folder of objects, never both.** A store that keeps an object
 as a file at its key's path cannot hold `a` and `a/x`: one needs a file named
 `a`, the other a folder named `a`. Cellar keeps the body at that path, because
@@ -776,8 +811,12 @@ browser may also evict an origin's data whatever the level.
 `ChunkedBackend` (`lib/src/decorators/chunked/`) stores an object under a key
 `K` as a manifest record `K__manifest` (an empty body; its metadata holds
 `generation`, `chunkCount` and `totalSize`, then the caller's keys) and chunk
-records `K__g<generation>__c<index>`. A write puts the chunks of generation
-n+1, then the manifest naming n+1, then removes generation n.
+records `K__g<generation>__c<index>`. A write takes a generation no other
+write in the process holds (one more than the largest this process has seen
+for the key), puts its chunks, then the manifest naming it, then removes the
+records the manifest does not name. Only the commit is serialised, by a queue
+per key; a read of a key counts itself, and while one is running the removal
+is owed and the last reader runs it.
 
 - **Exact keys, never a prefix.** The key grammar allows underscores, so the
   prefix `a__g` also begins the records of an object stored as `a__gallery`.
@@ -803,21 +842,26 @@ n+1, then the manifest naming n+1, then removes generation n.
   step of its own.
 - **Garbage.** A chunk record of `K` is garbage when the manifest does not
   name it: another generation, an index at or past `chunkCount`, or any chunk
-  when there is no manifest. A write or copy removes the destination's garbage
-  before it puts a chunk, so a shorter rewrite keeps no tail. A write that
-  fails removes the chunks it put, best effort. Garbage that neither removed
-  (a tab that died mid-stream, a failed removal) is removed by the next write
-  of that key. A `delete` removes the manifest and every chunk record of the
-  key, whatever its generation, so a deleted key leaves nothing behind.
+  when there is no manifest. Every commit, and a `delete`, removes the key's
+  garbage except the chunks of a generation another write in this process is
+  still filling, so a shorter rewrite keeps no tail. A write that fails
+  removes the chunks it put, best effort. Garbage that neither removed (a tab
+  that died mid-stream, a failed removal) is removed by the next commit or
+  delete of that key. A `delete` removes the manifest and every such chunk
+  record of the key, whatever its generation, so a deleted key leaves nothing
+  behind. While a read of the key is running, the chunk records stay and the
+  last reader removes them. A `deletePrefix` cancels the writes that are
+  filling a key under the prefix: each removes what it put and fails with
+  `WriteError` at its commit.
 - **The commit with the capability.** A backing may offer three steps beyond
   the contract (`ChunkStoreBacking`, offered as `capabilities.chunkStore`): key-only listing, a
   batch of puts and exact deletes applied all or nothing, and a metadata
   change that keeps the written time. The raw IndexedDB backend offers them
   (`getAllKeys`, and one `_write` transaction each). A buffered `write`
-  puts every chunk, the manifest and the removal of the previous generation
-  in one transaction. `writeStream` and `copy` put each chunk as it fills (a
+  puts every chunk, the manifest and the removal of the garbage in one
+  transaction. `writeStream` and `copy` put each chunk as it fills (a
   transaction cannot stay open across a stream) and commit with one
-  transaction: the manifest and the removal of the previous generation.
+  transaction: the manifest and the removal of the garbage.
   `delete` and `updateMetadata` are one transaction each, and the metadata
   change takes the generation, chunk count and size it finds in that
   transaction, so a write that committed meanwhile keeps its pointer.
@@ -832,13 +876,14 @@ n+1, then the manifest naming n+1, then removes generation n.
   keeps the manifests among its records. An entry's size is the manifest's
   `totalSize`.
 - **The commit without it.** Over any other backing the same work is ordered
-  single-record steps: chunks, manifest, removal of the previous generation;
+  single-record steps: chunks, manifest, removal of the garbage;
   a delete removes the manifest first, then the chunks; a metadata change
-  reads the manifest and calls the backing's `updateMetadata`. A reader still
-  sees the old object or the new one, never a mix. The limits: more garbage
-  after a failure, and a write that commits between a metadata change's read
-  and its write has its pointer overwritten with the old generation, whose
-  chunks are gone, so the object is unreadable.
+  reads the manifest and calls the backing's `updateMetadata`, both inside the
+  key's queue. A reader still sees the old object or the new one, never a
+  mix. The limits: more garbage after a failure, and a write from another
+  process that commits between a metadata change's read and its write has its
+  pointer overwritten with the old generation, whose chunks are gone, so the
+  object is unreadable.
 
 Held by `chunk_records_battery.dart` (which records are a key's),
 `chunked_commit_battery.dart` (a key never destroys another; every failure
@@ -906,20 +951,22 @@ null: `databaseFiles` (a `DatabaseFileHost`), `chunkStore` (a
 `ChunkStoreBacking`, the atomic steps the chunk layer uses) and `move` (an
 `ObjectMover`, which moves an object to another key as one step of its store and
 keeps the time it was written: a rename where the store has one, a copy of the
-records committed in one step where it has none). The
+records committed in one step where it has none) and `storedBytes` (a
+`StoredBytesReporter`, which says what a backend did to the stored bytes of its
+objects, see [Stored-bytes reports](#stored-bytes-reports)). The
 value is fixed for the life of the backend and built once, in its constructor.
 
-| Backend | `databaseFiles` | `chunkStore` | `move` |
-|---|---|---|---|
-| `FileSystemBackend` (native) | itself | null | itself: a rename |
-| `FileSystemBackend` (web stub) | null | null | null |
-| the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename |
-| `IndexedDbBackend` | itself | null | its own: the chunk layer's for an object (below), a whole-database copy then the source's deletion for a database file |
-| `ChunkedBackend(backing)` | the backing's | null | its own when the backing offers a chunk store (below), else null |
-| `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) |
-| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise |
-| `InMemoryBackend` (test helper) | null | null | itself, so the batteries run both of `StorageScope.move`'s paths |
-| `AtomicBackend` (test helper) | null | itself | null |
+| Backend | `databaseFiles` | `chunkStore` | `move` | `storedBytes` |
+|---|---|---|---|---|
+| `FileSystemBackend` (native) | itself | null | itself: a rename | its own reports |
+| `FileSystemBackend` (web stub) | null | null | null | null |
+| the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename | null: its records are not objects |
+| `IndexedDbBackend` | itself | null | its own: the chunk layer's for an object (below), a whole-database copy then the source's deletion for a database file | the chunk layer's, with its own `unknown` reports for database files |
+| `ChunkedBackend(backing)` | the backing's | null | its own when the backing offers a chunk store (below), else null | its own, never the backing's |
+| `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) | the inner backend's, without the hidden decrypt temps; null when the inner offers none |
+| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | null, likewise |
+| `InMemoryBackend` (test helper) | null | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference |
+| `AtomicBackend` (test helper) | null | itself | null | null |
 
 **A move keeps the time the object was written, on every stack `Cellar.open`
 builds.** On the filesystem that time is the file's modification time, which
@@ -933,9 +980,11 @@ records of a replaced destination, under the key rule's checks for the
 destination with the waiver for an existing destination. A crash before the
 step leaves the source whole and, under the destination's names, chunk records
 no manifest names; after it, the destination only, never both. The records of a
-move that died are garbage like those of any dead write: the next write of the
+move that died are garbage like those of any dead write: the next commit to the
 destination key removes every chunk record of another generation, and a delete
-of it removes them all. A chunk layer over a backing with no chunk store cannot
+of it removes them all. The move reads its source as a reader, and its commit
+holds both keys: the source's chunk records go in the same step when no other
+read of the source is running, else the last reader removes them. A chunk layer over a backing with no chunk store cannot
 put a record's time, so it offers no mover and a move there is the scope's copy
 and delete, which takes the time of the copy: that is the one case outside the
 stacks cellar builds itself. A move that re-encrypts (two different keys) writes
@@ -993,6 +1042,126 @@ Two rules:
    anywhere in `lib/`.
 
 To add a capability, follow the recipe in [`UPDATING.md`](UPDATING.md).
+
+### Stored-bytes reports
+
+A size limit that is kept as writes happen needs a bucket's stored bytes
+without a walk. `capabilities.storedBytes` (`lib/src/core/stored_bytes.dart`)
+lets the store that performs a mutation say what it did, and the lifecycle
+runner keeps a total from those reports between walks.
+
+**The quantity.** Stored bytes are exactly what `listPage` answers as
+`ObjectEntry.storedBytes` for a key, on the same backend at the same moment:
+the body's size on the filesystem, the manifest's total size in the chunk
+layer, the ciphertext size through the encrypted layer. A key that a listing
+does not return (a sidecar, a write temp, a chunk record, a hidden decrypt
+temp) has none and is never reported. A report of 0 means no object, so an
+empty object is the same as none in a total.
+
+**The law of a report.** There are three reports: a notice,
+`StoredBytesChanging(key, before)`; `StoredBytesChanged(key, before, after)`;
+and `StoredBytesUnknown(prefix)` for objects whose keys begin with a raw string
+prefix and changed by an amount the backend did not measure.
+
+- A notice is made inside the key's commit queue, after `before` is read and
+  before the first step that can change what a listing answers for the key
+  (the sidecar commit and body rename; the manifest put or the atomic step;
+  the delete of a body or a manifest), synchronously. The queue is not
+  reentrant, so a report is made from inside the routine that holds the key.
+- Every notice is closed, on every path: by `changed` once the commit point
+  has passed (`after == before` when the mutation failed before it and nothing
+  changed), or by `unknown` when the backend cannot say what happened, as
+  when the source of a move cannot be checked after the rename. A failure
+  after the commit point still closes with what is true. A move gives a notice
+  for each of its two keys.
+- A mutation that changes nothing a listing answers and never starts a commit
+  (a delete of a key that does not exist, a refused key, a failure before
+  `before` is read) makes neither.
+- The closing `changed` is made before the mutation's future completes,
+  synchronously. A caller that awaits a write and then asks a listener's total
+  sees the write in it.
+- Reports for one key arrive in the order the mutations committed, and each
+  one's `before` is the previous one's `after`: the size is read inside the
+  key's commit queue, never before it.
+- A prefix delete, a database file and every other change that is not
+  measured report `unknown` before the work starts and again after it ends,
+  also when it fails part way, so a count that began in between is spoiled by
+  the second.
+- A listener that throws does not fail the mutation and does not stop the
+  other listeners; the error goes to `Zone.current.handleUncaughtError`.
+
+Nothing relies on when a listing changes relative to a report. A layer over a
+backing that goes on working after its record is visible (a chunk layer over a
+store whose `write` returns later than the record can be read) reports later
+than a listing can show the change, and the notice, which names the key before
+the first visible step, is what a walk relies on.
+
+**Who reports what.**
+
+| Layer | Operation | Report |
+|---|---|---|
+| `FileSystemBackend` | a commit at a key (write, writeStream, copy's destination, move's destination) | a notice with the body file's size read in the queue before the sidecar commit, and `changed` when the commit ends: the new size once the body is renamed, the old one when it failed before |
+| | `move`, the source | a notice with the notice of the destination, closed by `changed(source, size, 0)` once the source name is gone, or `unknown(source)` when another file holds the name afterwards or the name cannot be checked |
+| | `delete` | a notice with the size from the stat, closed by `changed(key, size, 0)` once the body file is deleted |
+| | `deletePrefix` | `unknown(prefix)` before the work and after it, also when it fails part way |
+| | `databaseFile` | `unknown(key)`: an engine writes there without telling cellar |
+| | `copyDatabaseFile` | nothing for the commit; `unknown(destKey)` on the destination backend, which `databaseFile` makes before the copy and the copy again after |
+| `ChunkedBackend` | a commit (write, writeStream, copy, move's destination) | a notice with the manifest's total size read inside the commit, closed by `changed` once the manifest is put or the atomic step succeeded (the old size when it failed) |
+| | `move`, the source; `delete` | a notice, closed by `changed(key, total, 0)` in the same place |
+| | `deletePrefix` | `unknown(prefix)` before the work and after it |
+| `IndexedDbBackend` | `databaseFile`, `delete` of a database file | `unknown(key)` |
+| | `deletePrefix`, `copyDatabaseFile` | `unknown(prefix)`, `unknown(destKey)` on the destination |
+| `EncryptedBackend` | all | the inner backend's, without notices and changes of a key with the decrypt-temp marker |
+| `StorageScope.storedBytes` | all | with a key prefix `p`: notices and `changed` for a key under `p/` with the prefix stripped, others dropped; `unknown(q)` as `unknown(q without p/)` when `q` begins with `p/`, as `unknown('')` when `p/` begins with `q`, else dropped; a notice or `changed` of the bucket's record (see the lifecycle section) is always dropped |
+
+`updateMetadata`, leftover sweeps, tombstones, sidecars, temps and
+`materialize` report nothing.
+
+**The runner's total.** `LifecycleRunner.knownBytes(bucket)` is the stored
+bytes of a bucket when the runner knows them, else null (`estimatedBytes` is
+the looser number, in the lifecycle section of the facade). Outside a walk a
+`changed` report moves the total and an `unknown` report makes it unknown; a
+notice changes nothing. A scope whose backend reports nothing never has a known
+total. The timer that starts a pass never arms a delay longer than
+`timerStep` (one day), since a browser fires a timer of more than 2^31 − 1
+milliseconds at once: a long `runInterval` is waited out in steps.
+
+**A walk beside writes.** A walk reads pages for a while and reports arrive
+meanwhile. The listing is unordered and its cursor opaque, so the runner
+cannot ask whether the walk has passed a key. It keeps the sum of the keys it
+meets that no report named, follows each key a report or a notice names (at
+most `maxTouched` of them, default 1024), and settles each at the end: a key
+the walk met after its first report counts as its last reported size, any
+other as its last reported size less its first reported `before`. A notice
+puts its key among the followed ones before any listing can show the change,
+which is why the rule needs no timing: whether a listing shows a change
+before or after its report, the key is followed already. The keys whose
+notice is open when the walk starts are followed from its first page. The runner's own age
+evictions take no room among the followed keys. The result is exact unless an
+`unknown` report arrived, more keys than `maxTouched` were named, a notice
+was still open when the walk ended (its commit has not said what it did), or a
+key that existed was deleted during the walk and not met after it (the one
+case of the rule itself: the walk either counted the key before the delete or
+reached its place after, and nothing says which). Then the total stays what
+the reports made of it (maybe unknown) and the walk's number is only an
+estimate. Every pass reseeds the total.
+
+**What a report cannot see.** An engine's writes to a database file, another
+process or browser tab, and a rename that the operating system hides from a
+directory read running at the same moment are seen only by the next walk.
+
+Held by `batteries/stored_bytes_battery.dart` (the reports of every stack, the
+law, the scope's mappings; with `platform/native/file_system_stored_bytes_test.dart`
+for the database-file rows, every notice closed and a report made exactly when
+the listing changes at every point where a filesystem operation fails, and the
+database-file group of `platform/web/database_file_battery.dart` in Chrome),
+the "the stored bytes it knows" and "a layer that reports after its record is
+visible" groups of `batteries/lifecycle_battery.dart` (the runner, a walk beside
+writes and its inexact cases, over a `SlowBackend` from `harness/slow_backend.dart`
+whose calls return a few turns after their record is visible), the "the timer"
+group of the same file (the stepped timer), and
+`batteries/stored_total_model_battery.dart` (seeded random sequences compared
+with a fresh walk, over the slow stack too).
 
 ---
 
@@ -1152,16 +1321,281 @@ The structural model — two organizational concepts:
   `deletePrefix('')`, which honors it).
 
 **Lifecycle.** Per-bucket `Lifecycle(maxBytes, maxAge, wipeOnOpen,
-runInterval, osManaged)` with `Lifecycle.cache(...)` and
-`Lifecycle.scratch()` shortcuts. One background timer per cellar
-evaluates every bucket; oldest objects evict first under a size cap;
-`runLifecycleNow()` runs a pass on demand; eviction errors surface
-through `onEvictionError` and never wedge the pass. `osManaged: true`
-(the `cache` default) places the bucket where the OS may also evict
-— real on iOS/Android (cache vs support directory), accepted-but-no-op
-on desktop, web, and `atPath` (documented, not faked). Cellar's own
-rules run everywhere regardless; OS eviction is a bonus, never the
-load-bearing story.
+runInterval, osManaged, canEvict, onEvicted, enforceOnWrite, evictTo, order)` with `Lifecycle.cache(...)` and
+`Lifecycle.scratch()` shortcuts. One background timer per cellar asks for a
+pass on every bucket with a `maxAge` or `maxBytes`; `runLifecycle()` asks for
+the same pass on demand, for every such bucket or for one; `shrinkTo(bytes)`
+runs a one-off pass that evicts the oldest objects until the bucket holds at
+most `bytes`, with no age rule. `osManaged: true` (the `cache` default)
+places the bucket where the OS may also evict — real on iOS/Android (cache
+vs support directory), accepted-but-no-op on desktop, web, and `atPath`
+(documented, not faked). Cellar's own rules run everywhere regardless; OS
+eviction is a bonus, never the load-bearing story.
+
+*A pass* walks one bucket with `listPage`, 256 entries a page, and never
+calls `list`. It adds each entry's `storedBytes` to a total, so `maxBytes`
+counts what the bucket takes in the store, an encrypted object's stored size
+included. An entry older than `maxAge` is evicted at once. Any other entry
+may become a candidate: the pass keeps the 8,192 oldest it has seen, ordered
+by `(lastModified, key)`, so objects written at one instant go by key. After
+the walk, when the total is over `maxBytes`, the pass evicts candidates oldest
+first until the total is at or under the target (`evictTo`, which is
+`maxBytes` unless set; see below). When candidates run out with the total
+still above the target, it walks again, and it ends when the total is at or
+under the target or when a whole walk removed nothing. Memory is one page, the
+candidates and the keys whose eviction failed, whatever the bucket holds. Held
+by the "bounded memory and order" group of
+`test/batteries/lifecycle_battery.dart`, which runs the pass with a page of
+three and four candidates and counts the walks, and by its "the walk" group,
+which proves no call to `list`.
+
+*Objects that may not be evicted.* A walk that left no candidate out offered
+every object that may be evicted, and each has been tried, so the pass ends
+there: another walk could find nothing. When the objects `canEvict` keeps
+alone exceed `maxBytes`, the bucket is over its limit and stays over it, so
+with `enforceOnWrite` every new object is evicted as soon as it is written
+(`onEvicted` reports each), at the cost of one walk for each write. The
+answer is to keep less than the limit.
+
+*Not chasing a writer.* A walk that held every candidate it needed, and ends
+with the bucket above its target only because writes landed while it ran, does
+not walk again once the bucket is within `maxBytes`: with writes arriving as
+fast as evictions, a pass that walked until it reached the target would walk
+three or four times to evict a few objects each time. A walk that left
+candidates out for the count bound walks again until the target.
+
+*The candidates a pass needs.* When the runner knows the bucket's estimated
+size before a walk (the estimate below), the walk also keeps no candidate that
+the older ones already cover: `need` is the estimate minus the target, at
+least one byte, and an entry is dropped from the newest end while the entries
+older than it sum to `need` or more. A pass that evicts three hundred objects
+of four hundred therefore holds about three hundred candidates and finishes in
+one walk, where a count bound alone would have walked again whenever it needed
+more than it held. The first pass after open, and the first after a change the
+backend could not measure, has no estimate and uses the count bound alone. A
+walk that left a candidate out for the need, and whose candidates then failed
+to delete, walks again: the failed keys are skipped from then on, so each such
+walk moves the pass forward. No queue of candidates is kept between passes: it
+would save a walk only when a pass leaves candidates unused, which is when the
+bucket is small and a walk is cheap, while a large bucket uses them all. The
+candidates are a binary max-heap by `(lastModified, key)` whose top is the
+newest entry held: an offer costs a logarithm of the entries held, however the
+listing orders the bucket (a sorted list took up to eight thousand moves per
+offer when the listing returned newer objects first), and one sort when the
+walk ends puts what is left in eviction order. The "candidate set" group of
+the lifecycle battery holds it against a plain statement of the rule over 200
+seeded offers, and bounds 200,000 offers newest first to a second.
+
+*Two numbers per bucket.* `known` is the total when the runner can prove it
+equals a walk. `estimate` is the total as far as the runner can tell: every
+walk sets it, exact or not, every `changed` report moves it, and it is null
+only before the first walk, after an `unknown` report, and after a walk during
+which one arrived (what that walk counted may be gone). When `known` is not
+null the two are equal. A walk that could not settle one deleted key leaves
+the estimate off by at most that key's size. Enforcement reads the estimate: a
+limit is not a promise to the byte, and waiting for an exact total would make
+a busy bucket walk again and again. `LifecycleRunner.estimatedBytes` and
+`Cellar.storedBytes` (which answers the known total without a call of the
+store, and otherwise counts the bucket with one walk that evicts nothing) are
+the two ways to read it; every bucket is registered with the runner, with or
+without a `Lifecycle`.
+
+*Enforcing on write.* `Lifecycle.enforceOnWrite` (it needs `maxBytes`) asks
+for a pass on every `changed` report of the bucket whose `after` is larger than
+its `before`, when the estimate is null or over `maxBytes`. The decision is
+made inside the report callback with no await and no call of the store, so a
+write that leaves the bucket within its limit costs nothing; the pass starts a
+microtask later, outside the store's own commit, and is not awaited by the
+write. Any number of triggers during a pass make the bucket's one extra pass,
+and a pass that only writes asked for looks before it walks: when it starts
+and the estimate is known and at or under `maxBytes`, it ends with no listing.
+A pass a caller asked for (`runLifecycle`, the timer, `shrinkTo`,
+`storedBytes`) always runs whole, and so does the one extra pass when a caller
+is among those who want it. A
+pass that fails goes to `onEvictionError` with a null key, once, and the next
+growing write asks again. The target of such a pass is `evictTo`, or nine
+tenths of `maxBytes` when unset: a bucket evicted exactly to its limit would
+walk for every write after that, while the gap lets one walk buy room for a
+tenth of the limit (with an `evictTo` equal to `maxBytes`, a walk for every
+write over the limit, which the lifecycle battery counts). `Cellar.open`
+throws `ArgumentError` for `enforceOnWrite` or `evictTo` without `maxBytes` and
+for an `evictTo` outside 0 to `maxBytes`, and `UnsupportedError` naming the
+bucket when its backend reports no stored bytes, before any pass or wipe runs.
+Held by the "enforceOnWrite" and "the candidates a pass needs" groups of the
+lifecycle battery, the "Cellar: enforceOnWrite over every stack" and
+"Cellar.storedBytes" groups, `platform/native/file_system_enforce_on_write_test.dart`,
+and the `enforceOnWrite` runs of `batteries/stored_total_model_battery.dart`.
+
+*What a write costs.* Measured on 2026-12-05 on one loaded Mac (load average
+14.7 before and 9.2 after), over a real folder with objects of 1 KiB under keys
+three segments deep: a bucket sitting at its limit, then 2,000 more objects
+written one at a time, the time each `write` call took.
+
+| Bucket at its limit | Lifecycle | Median | 95th percentile | Worst | Walks | Evicted |
+|---|---|---|---|---|---|---|
+| 2,000 objects | none | 1.03 ms | 2.30 ms | 60.51 ms | 0 | 0 |
+| 2,000 objects | `enforceOnWrite`, default `evictTo` | 0.96 ms | 1.96 ms | 9.80 ms | 9 | 2,055 |
+| 20,000 objects | none | 0.71 ms | 1.56 ms | 8.30 ms | 0 | 0 |
+| 20,000 objects | `enforceOnWrite`, default `evictTo` | 0.83 ms | 1.92 ms | 7.04 ms | 1 | 3,715 |
+
+The smaller bucket has room for 200 writes at a time, so 2,000 writes need
+about ten passes, and made nine walks in all: a pass walks once, and the extra
+pass that writes during a pass ask for lists nothing when the pass brought the
+bucket under its limit. The larger bucket cost one walk: the first write
+counted it, and the pass that followed evicted down to the target while the
+writes went on, so it removed more than a tenth, and the rest of the 2,000
+writes fit in the room.
+
+*An eviction* looks at the object again first. An object that is gone is not
+announced and no longer counts. An object whose `lastModified` is not the
+one the walk saw was rewritten, and it is kept and still counted. Only an
+object that is unchanged is deleted, then announced to `Cellar.changes` and
+to `Lifecycle.onEvicted` with its reason (`maxAge`, `maxBytes` or
+`shrinkTo`) and the key the caller wrote. A delete that fails is reported
+through `onEvictionError` once for the pass, the key is skipped for the rest of
+it, and its bytes stay counted, so newer objects are evicted in its place; a
+pass in which every candidate fails ends after one walk. `canEvict` is asked
+before an object becomes a candidate or is evicted for age; a kept object
+still counts toward the limit, so a bucket whose objects all stay ends over
+the limit without an error, and a `canEvict` that throws fails the pass. A
+callback that throws is reported with the object's key and does not stop the
+pass. Held by the "the walk", "bounded memory and order" and "Lifecycle
+callbacks" groups of the lifecycle battery, which run over the in-memory
+backend, the chunk layer and the encrypted layer.
+
+*Keeping what is read.* `Lifecycle.order` is `EvictionOrder.oldestWritten`
+(the default: the order above) or `EvictionOrder.unreadFirst`, which keeps what
+the application reads without writing on a read. The runner of such a bucket
+holds two bit sets in memory, `current` and `previous`, of `bits` bits each. A
+read sets one bit of `current`, `hash(key) & (bits - 1)`; an object is marked
+when its bit is set in either set; nothing is stored on a read, nothing is
+allocated, and no mark is ever cleared for one key. `Cellar.read`,
+`readStream`, `readRange` and `materialize` tell the runner the bucket and the
+key, synchronously, before they call the scope, so a read that then fails has
+marked all the same (a key that did not exist yet is then kept when it is
+written, until the bit ages out). `head`, `exists`, `list` and `listPage` are
+not reads, and neither are the reads cellar makes for `copyAcrossBuckets` and
+`moveBucket`.
+
+The hash is 32-bit FNV-1a over the key's UTF-16 code units
+(`lib/src/core/key_hash.dart`), written in the package because the bits are
+saved and loaded again: `String.hashCode` is not promised to give one number on
+the VM, in a browser and across runs. The multiplication works on two 16-bit
+halves, since a browser holds an integer as a double and loses the bits above
+2^53 of a plain product of two 32-bit numbers.
+
+*The size of the marks.* `bits` is the smallest power of two that is at least
+eight times the object count of the bucket's last walk, within 1,024 and 2^20
+(128 KiB a set). It changes only when a walk's count asks for a size at least
+four times larger or smaller than the one in use, and then both sets start
+empty: the keys are not known, so no mark can move to its new bit.
+
+*The order.* A pass does not offer a marked object to the candidates: it
+counts toward the total, and `canEvict` is not asked about it. Among the
+unmarked the order is the oldest written first, so a pass is still one walk
+bounded by need. `maxAge` ignores marks, and `shrinkTo` follows them.
+
+*Turns.* The marks age in turns: `previous` is dropped, `current` becomes
+`previous`, and a new empty `current` starts. A turn happens when the stored
+bytes the bucket has evicted for size since the last turn, in any pass
+(`shrinkTo` included), reach the bucket's own target, the one `_rulesOf`
+computes: `evictTo`, else nine tenths of `maxBytes` with `enforceOnWrite`,
+else `maxBytes`. That is one turnover of the bucket, so a `shrinkTo` to a small
+size does not wipe the recency. A bucket with no `maxBytes` (only `shrinkTo`
+ever evicts for size there) turns over at the stored bytes it held when the
+pass began: the estimate before the walk, else that walk's total, never under
+one. An object read at least once in two
+turnovers stays. A turn also happens inside a pass, when its walk skipped a
+marked object, evicted every candidate, and the bucket is still above the
+target: the pass turns the marks and walks again. A pass makes at most two such
+turns, and after the second it ignores marks until it ends, so a mark never
+holds a bucket over its limit. The bound of each loop: a walk ends with the
+backend's cursor; a pass makes at most two walks for a turn, and after the
+second turn no walk skips an object, so the walks that follow are the ones
+that the rule of the pass above already bounds (each removes an object or
+moves past a failed delete). Marks that every object holds therefore end a
+pass within three walks.
+
+*What is approximate, and in which direction.* A bit is chosen by a hash, so
+an object nobody read can share a bit with a read one and stay too until the
+bit ages out: the order keeps too much, never too little, and an object that
+was read is never evicted early. It is not a least-recently-used order. It
+says nothing about which of two read objects was read last, only that each was
+read in the last two turnovers. It resembles the generations of recency that
+multi-generation page reclaim keeps, and claims no more than that.
+
+*The record.* A bucket with `unreadFirst` or `enforceOnWrite`, and no
+`wipeOnOpen`, keeps one small object through its scope's backend at the key
+`.cellar-state` under the scope's key prefix. A key segment must start with a
+letter or a digit, so no caller can name it, and it collides with nothing. The
+scope hides it everywhere: `list`, `listPage`, `totalSize` and `listKeys` leave
+it out, its changes are dropped from the scope's stored-bytes view (so the
+runner's walk, its total and its eviction never see it, and its own save
+raises no report), and `deletePrefix('')` removes it like everything else, so
+the bucket then starts without one. `StorageScope.readState` and `writeState`
+are the only ways to it, and the write is unencrypted: it holds no object's
+bytes and no key. Its content is JSON, `{"v":1,"bits":N,"current":"<base64>",
+"previous":"<base64>","turnBytes":N,"estimate":N or null,"objects":N or
+null}`; a record that does not parse, holds another `v`, or gives sets that
+are not `bits` bits is ignored and replaced by the next save.
+
+`Cellar.open` loads it for each bucket that keeps one: the marks and
+`turnBytes` as they were, and `estimate` and `objects` as the runner's
+estimate only, never as the known total, since nothing proves they equal a
+walk. After a restart `enforceOnWrite` therefore needs no counting walk,
+`Cellar.storedBytes` still counts once, and every walk corrects the estimate.
+A load that fails is reported through `onEvictionError` and is not an error of
+`open`. The runner saves as the bucket's own exclusive job, like a pass: at
+`Cellar.close` before any backend is disposed, when something changed, and
+while the cellar is open `stateInterval` (five minutes) after the first change
+since the last save, by a one-shot timer armed only when there is something to
+save, in steps of `timerStep`. A failed save goes to `onEvictionError` with a
+null key and is tried again after the next change. A process that dies
+without closing leaves the last saved record: marks a few minutes old and an
+estimate that misses what was written since. That is what a hint is.
+
+Held by `batteries/key_hash_battery.dart` (fixed vectors, and 10,000 random
+keys against a `BigInt` implementation, on the VM and in Chrome), the
+"unreadFirst" groups of `batteries/eviction_order_battery.dart` (the order, the
+turns, the other rules, what a read is, the size of the marks),
+`batteries/eviction_order_model_battery.dart` (100 seeded random traces against
+a plain statement of the rule with exact marks, over the in-memory backend and
+a chunked stack), `batteries/state_scope_battery.dart` (the hidden record, over
+every stack), `batteries/state_record_battery.dart` (round trip, restart with
+`enforceOnWrite`, stale and damaged records, the save timer, close), and
+`platform/native/file_system_state_test.dart` for a real folder.
+
+*One pass at a time.* A bucket runs one pass at a time. A pass asked for
+while one runs marks that one more is wanted, however many ask, and each of
+those callers completes when that extra pass has ended. `Cellar.close` stops
+the timer, then waits for every running pass to stop before any backend is
+disposed; a pass looks at the closing flag before each page and each eviction,
+so no call reaches a backend once `close` has returned. A pass that fails as
+a whole is reported through `onEvictionError` with a null key on the timer and
+retried at the next tick, and is thrown to the caller of `runLifecycle` or
+`shrinkTo`. Held by the "one at a time, and close" and "one more pass, never
+two" groups of the lifecycle battery.
+
+*Not promised.* Two processes on one store each run their own passes, and
+cellar does not coordinate them. Without `enforceOnWrite` a limit is met at
+the end of a pass, not at every write: the bucket may exceed it until the next
+pass. With it, a bucket can exceed its limit by what is written while a pass
+runs, by one deleted key's size when a walk could not settle it, by an object
+larger than the limit (it goes only when it is the oldest of what may be
+evicted: written last, it takes every older object with it and then goes
+itself, and a bucket it pins with `canEvict` stays over its limit), and by
+objects `canEvict` keeps; a backend that reports no stored bytes cannot
+enforce on write. A walk follows
+what `listPage` promises: an object written or deleted while it runs may be
+seen or missed, and a pass that never stops finding new objects has no bound
+but the writer's. The wait of `close` is as long as the backend call a pass
+has in flight.
+
+*What no test holds.* A failed `open` disposes the backends the cellar built
+(never those of `Cellar.withBackends`), but no test sees it: a disposed
+backend of the cellar's own cannot be reached from outside, so the failed-open
+tests cover the `withBackends` and `atPath` origins by what they leave behind
+(no timer, `open` works again), and none covers `Cellar(name:, roots:)`.
 
 **Materialize.** `materialize(key)` returns the platform's notion of a
 usable handle — real file path on native (zero-copy when unencrypted
@@ -1175,7 +1609,7 @@ each mutating call returns — `KeyChanged` for one key, `PrefixChanged`
 for a prefix delete, wipe or bucket move — carrying the unprefixed key
 and the resolved bucket, so a reader matching with `touches(key,
 bucket:)` re-reads for itself. A lifecycle pass announces each key it
-evicted, on the timer's tick as well as `runLifecycleNow()`, so a pass
+evicted, on the timer's tick as well as `runLifecycle()`, so a pass
 that deletes nothing wakes nobody; database files are outside it, since
 the facade never writes their bytes.
 
