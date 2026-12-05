@@ -14,6 +14,7 @@ import '../batteries/chunk_records_battery.dart';
 import '../batteries/chunked_atomic_battery.dart';
 import '../batteries/chunked_battery.dart';
 import '../batteries/chunked_commit_battery.dart';
+import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
@@ -114,6 +115,33 @@ void main() {
       records: () async => [for (final info in await memory.list('')) info.key],
     );
   });
+  runConditionsBattery(
+    'InMemoryBackend',
+    () => (stack: InMemoryBackend(), files: null, close: null),
+    conditions: false,
+  );
+  runConditionsBattery(
+    'ChunkedBackend over InMemory',
+    () => (
+      stack: ChunkedBackend(backing: InMemoryBackend()),
+      files: null,
+      close: null,
+    ),
+    conditions: false,
+  );
+  runConditionsBattery(
+    'EncryptedBackend over InMemory',
+    () => (
+      stack: EncryptedBackend(
+        inner: InMemoryBackend(),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('conditions-key'),
+      ),
+      files: null,
+      close: null,
+    ),
+    conditions: false,
+  );
   runMoveBucketBattery('InMemoryBackend', InMemoryBackend.new);
   runMoveBucketBattery(
     'ChunkedBackend over InMemoryBackend',

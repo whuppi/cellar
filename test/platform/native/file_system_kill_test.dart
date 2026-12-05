@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/cellar_lowlevel.dart' show WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:test/test.dart';
 
@@ -121,6 +122,90 @@ void main() {
         act: (b) => b.writeStream('k', threeChunks()),
         check: (fresh, at) async {
           await expectAbsentOrNew(fresh, 'k', at);
+          await expectNoTempListed(fresh);
+        },
+      );
+    });
+  });
+
+  group('a conditional change', () {
+    Future<String> versionOf(FileSystemBackend b) async =>
+        (await b.head('k'))!.version!;
+
+    test('write over the version it names', () async {
+      await forEveryKillPoint(
+        arrange: (b) => b.write('k', oldBody),
+        act: (b) async =>
+            b.write('k', newBody, WriteOptions(ifMatch: await versionOf(b))),
+        check: (fresh, at) async {
+          await expectOldOrNew(fresh, 'k', at);
+          await expectNoTempListed(fresh);
+        },
+      );
+    });
+
+    test('write of a key that is absent', () async {
+      await forEveryKillPoint(
+        arrange: (b) => b.write('other', oldBody),
+        act: (b) => b.write('k', newBody, const WriteOptions(ifAbsent: true)),
+        check: (fresh, at) async {
+          await expectAbsentOrNew(fresh, 'k', at);
+          await expectNoTempListed(fresh);
+        },
+      );
+    });
+
+    test('streamed write over the version it names', () async {
+      await forEveryKillPoint(
+        arrange: (b) => b.write('k', oldBody),
+        act: (b) async => b.writeStream(
+          'k',
+          threeChunks(),
+          WriteOptions(ifMatch: await versionOf(b)),
+        ),
+        check: (fresh, at) async {
+          await expectOldOrNew(fresh, 'k', at);
+          await expectNoTempListed(fresh);
+        },
+      );
+    });
+
+    test('delete of the version it names', () async {
+      await forEveryKillPoint(
+        arrange: (b) =>
+            b.write('k', oldBody, const WriteOptions(contentType: 'c/t')),
+        act: (b) async => b.delete('k', ifMatch: await versionOf(b)),
+        check: (fresh, at) async {
+          final info = await fresh.head('k');
+          if (info != null) {
+            expect(await fresh.read('k'), oldBody, reason: 'killed at $at');
+          }
+          await expectNoTempListed(fresh);
+        },
+      );
+    });
+
+    test('metadata change of the version it names', () async {
+      await forEveryKillPoint(
+        arrange: (b) => b.write(
+          'k',
+          oldBody,
+          const WriteOptions(contentType: 'old/type', metadata: {'m': 'old'}),
+        ),
+        act: (b) async => b.updateMetadata(
+          'k',
+          contentType: 'new/type',
+          metadata: {'m': 'new'},
+          ifMatch: await versionOf(b),
+        ),
+        check: (fresh, at) async {
+          final info = (await fresh.head('k'))!;
+          expect(
+            (info.contentType, info.metadata['m']),
+            anyOf(('old/type', 'old'), ('new/type', 'new')),
+            reason: 'killed at $at',
+          );
+          expect(await fresh.read('k'), oldBody);
           await expectNoTempListed(fresh);
         },
       );

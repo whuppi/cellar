@@ -17,6 +17,7 @@ import '../batteries/chunk_records_battery.dart';
 import '../batteries/chunked_atomic_battery.dart';
 import '../batteries/chunked_battery.dart';
 import '../batteries/chunked_commit_battery.dart';
+import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
@@ -246,6 +247,49 @@ void main() {
       ),
     ),
   );
+  runConditionsBattery(
+    'InMemoryBackend',
+    () => (stack: InMemoryBackend(), files: null, close: null),
+    conditions: false,
+  );
+  runConditionsBattery(
+    'ChunkedBackend over InMemory',
+    () => (
+      stack: ChunkedBackend(backing: InMemoryBackend()),
+      files: null,
+      close: null,
+    ),
+    conditions: false,
+  );
+  runConditionsBattery(
+    'EncryptedBackend over InMemory',
+    () => (
+      stack: EncryptedBackend(
+        inner: InMemoryBackend(),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('conditions-key'),
+      ),
+      files: null,
+      close: null,
+    ),
+    conditions: false,
+  );
+  runConditionsBattery('IndexedDbBackend', () {
+    final idb = IndexedDbBackend(dbName: 'cellar_conditions_${dbCounter++}');
+    return (stack: idb, files: null, close: idb.dispose);
+  }, conditions: false);
+  runConditionsBattery('EncryptedBackend over IndexedDbBackend', () {
+    final idb = IndexedDbBackend(dbName: 'cellar_conditions_${dbCounter++}');
+    return (
+      stack: EncryptedBackend(
+        inner: idb,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('conditions-key'),
+      ),
+      files: null,
+      close: idb.dispose,
+    );
+  }, conditions: false);
   runMoveBucketBattery(
     'IndexedDbBackend',
     () => IndexedDbBackend(dbName: 'cellar_move_bucket_${dbCounter++}'),

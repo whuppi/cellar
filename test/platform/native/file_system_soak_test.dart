@@ -112,6 +112,71 @@ void main() {
     timeout: _timeout,
   );
 
+  const counterRounds = 2000;
+  const counterAttempts = 100000;
+
+  Future<int> counterValue(String path) async => int.parse(
+    String.fromCharCodes(await FileSystemBackend(path).read(counterKey)),
+  );
+
+  test('two processes adding one to a counter with ifMatch lose no increment, '
+      'and some conditions fail', () async {
+    final path = root.path;
+    final failed = await Future.wait([
+      for (var i = 0; i < 2; i++)
+        _process([
+          'counter',
+          path,
+          '$counterRounds',
+          '$counterAttempts',
+          'conditional',
+        ]).then((out) => int.parse(out.trim())),
+    ]);
+
+    expect(await counterValue(path), 2 * counterRounds);
+    expect(failed.fold(0, (a, b) => a + b), greaterThan(0));
+    stdout.writeln('counter, two processes: failed conditions $failed');
+    await _expectNoTemp(path);
+  }, timeout: _timeout);
+
+  test('two isolates adding one to a counter with ifMatch lose no increment, '
+      'and some conditions fail', () async {
+    final path = root.path;
+    final failed = await Future.wait([
+      for (var i = 0; i < 2; i++)
+        Isolate.run(
+          () => runCounterWriter(
+            root: path,
+            rounds: counterRounds,
+            maxAttempts: counterAttempts,
+          ),
+        ),
+    ]);
+
+    expect(await counterValue(path), 2 * counterRounds);
+    expect(failed.fold(0, (a, b) => a + b), greaterThan(0));
+    stdout.writeln('counter, two isolates: failed conditions $failed');
+    await _expectNoTemp(path);
+  }, timeout: _timeout);
+
+  test('without the condition two processes lose increments', () async {
+    final path = root.path;
+    await Future.wait([
+      for (var i = 0; i < 2; i++)
+        _process([
+          'counter',
+          path,
+          '$counterRounds',
+          '$counterAttempts',
+          'plain',
+        ]),
+    ]);
+
+    final value = await counterValue(path);
+    stdout.writeln('counter, no condition: $value of ${2 * counterRounds}');
+    expect(value, lessThan(2 * counterRounds));
+  }, timeout: _timeout);
+
   test('ten thousand commits of two processes on one bucket carry ten thousand '
       'different times, rising within each process', () async {
     final path = root.path;

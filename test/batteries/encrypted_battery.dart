@@ -841,14 +841,14 @@ class CountingMemory extends InMemoryBackend {
   }
 
   @override
-  Future<void> delete(String key) async {
+  Future<void> delete(String key, {String? ifMatch}) async {
     calls.add('delete');
     final hold = _deleteHold;
     if (hold != null) {
       _deleteHold = null;
       await hold.arrive();
     }
-    return super.delete(key);
+    return super.delete(key, ifMatch: ifMatch);
   }
 }
 

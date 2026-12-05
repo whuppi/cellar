@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/default_backend/default_backend.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
+import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart';
@@ -416,6 +417,14 @@ class Cellar {
   /// Use [writeStream] for large files — [write] buffers the entire
   /// body in memory. Progress reporting is a [writeStream] feature: a
   /// buffered write has no intermediate states to report.
+  ///
+  /// [ifAbsent] writes only when [key] holds no object ("create once").
+  /// [ifMatch] writes only when the object has that `ObjectInfo.version`
+  /// ("write if nobody changed it since I looked"). A condition that does
+  /// not hold throws `PreconditionFailedError`, changes nothing and
+  /// announces nothing on [changes]. Both together is an [ArgumentError], and
+  /// a bucket whose backend has no `capabilities.conditions` throws
+  /// `ConditionsUnsupportedError`.
   Future<void> write(
     String key,
     Uint8List bytes, {
@@ -423,7 +432,10 @@ class Cellar {
     String? contentType,
     Map<String, String> metadata = const {},
     bool? encrypt,
+    bool ifAbsent = false,
+    String? ifMatch,
   }) async {
+    checkConditionPair(ifAbsent: ifAbsent, ifMatch: ifMatch);
     await _scopeFor(bucket).write(
       key,
       bytes,
@@ -431,6 +443,8 @@ class Cellar {
         contentType: contentType,
         metadata: metadata,
         encrypt: encrypt,
+        ifAbsent: ifAbsent,
+        ifMatch: ifMatch,
       ),
     );
     _announce(KeyChanged(bucket ?? _defaultBucket, key));
@@ -441,6 +455,10 @@ class Cellar {
   /// [onProgress] reports bytes consumed from [byteStream] as they are
   /// written; the total is null (a stream's length is unknown until it
   /// ends). Big-file upload UIs pair this with a caller-known size.
+  ///
+  /// [ifAbsent] and [ifMatch] are as in [write]; a condition that already
+  /// does not hold when the call starts fails before [byteStream] is read, and
+  /// the one that counts is checked at the commit.
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, {
@@ -449,7 +467,10 @@ class Cellar {
     Map<String, String> metadata = const {},
     bool? encrypt,
     void Function(int bytesWritten, int? totalBytes)? onProgress,
+    bool ifAbsent = false,
+    String? ifMatch,
   }) async {
+    checkConditionPair(ifAbsent: ifAbsent, ifMatch: ifMatch);
     await _scopeFor(bucket).writeStream(
       key,
       byteStream,
@@ -458,6 +479,8 @@ class Cellar {
         metadata: metadata,
         encrypt: encrypt,
         onProgress: onProgress,
+        ifAbsent: ifAbsent,
+        ifMatch: ifMatch,
       ),
     );
     _announce(KeyChanged(bucket ?? _defaultBucket, key));
@@ -497,15 +520,23 @@ class Cellar {
       _scopeFor(bucket).exists(key);
 
   /// Update metadata for [key] without touching its bytes.
+  ///
+  /// With [ifMatch] the change is made only when the object has that
+  /// `ObjectInfo.version`; a missing object or another version throws
+  /// `PreconditionFailedError` and announces nothing.
   Future<void> updateMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
     String? bucket,
+    String? ifMatch,
   }) async {
-    await _scopeFor(
-      bucket,
-    ).updateMetadata(key, contentType: contentType, metadata: metadata);
+    await _scopeFor(bucket).updateMetadata(
+      key,
+      contentType: contentType,
+      metadata: metadata,
+      ifMatch: ifMatch,
+    );
     _announce(KeyChanged(bucket ?? _defaultBucket, key));
   }
 
@@ -516,15 +547,23 @@ class Cellar {
   /// when [set] uses a name cellar keeps (see `validateMetadata`).
   ///
   /// One step against a crash: the object has the old metadata or the new.
-  /// Like every write to one key it is not safe against another writer of
-  /// the same key at the same time.
+  /// Where the bucket's backend has `capabilities.conditions` it is also safe
+  /// against another writer of the same key: two patches at once both land,
+  /// and a change that lands between the read and the write makes the patch
+  /// read again, at most 16 times, then throw a `WriteError`. With [ifMatch]
+  /// it is one attempt on that version: a missing object or another version
+  /// throws `PreconditionFailedError`. On a backend without conditions it is
+  /// a read and a write, and a change made between them is lost.
   Future<void> patchMetadata(
     String key, {
     Map<String, String> set = const {},
     Iterable<String> remove = const {},
     String? bucket,
+    String? ifMatch,
   }) async {
-    await _scopeFor(bucket).patchMetadata(key, set: set, remove: remove);
+    await _scopeFor(
+      bucket,
+    ).patchMetadata(key, set: set, remove: remove, ifMatch: ifMatch);
     _announce(KeyChanged(bucket ?? _defaultBucket, key));
   }
 
@@ -533,8 +572,12 @@ class Cellar {
   // ══════════════════════════════════════════════════════════════════════
 
   /// Delete [key]. No-op if absent.
-  Future<void> delete(String key, {String? bucket}) async {
-    await _scopeFor(bucket).delete(key);
+  ///
+  /// With [ifMatch] the object is deleted only when it has that
+  /// `ObjectInfo.version`; a missing object or another version throws
+  /// `PreconditionFailedError` and announces nothing.
+  Future<void> delete(String key, {String? bucket, String? ifMatch}) async {
+    await _scopeFor(bucket).delete(key, ifMatch: ifMatch);
     _announce(KeyChanged(bucket ?? _defaultBucket, key));
   }
 

@@ -1227,9 +1227,9 @@ class _StickyKeyBackend extends ForwardingBackend {
       (inner as InMemoryBackend).setLastModified(key, when);
 
   @override
-  Future<void> delete(String key) {
+  Future<void> delete(String key, {String? ifMatch}) {
     if (key == stuckKey) throw StateError('object is held');
-    return super.delete(key);
+    return super.delete(key, ifMatch: ifMatch);
   }
 }
 

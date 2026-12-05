@@ -20,12 +20,17 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// ## Capabilities
 ///
-/// [capabilities] is [BackendCapabilities.none], whatever [inner] offers: a
-/// decorator that does not understand a capability must not offer it, since
-/// it may change what the capability's caller relies on. Override
-/// [capabilities] to pass one through, building the value from
-/// `inner.capabilities` with the full constructor so that a capability added
-/// to cellar later stops your decorator from compiling until you decide.
+/// [capabilities] is [BackendCapabilities.none], whatever [inner] offers, but
+/// for `conditions`: a write, a delete or a metadata change carries its
+/// condition to [inner] untouched, and every `ObjectInfo` it returns keeps the
+/// version [inner] gave it. A decorator that does not understand any other
+/// capability must not offer it, since it may change what the capability's
+/// caller relies on. Override [capabilities] to pass one through, building
+/// the value from `inner.capabilities` with the full constructor so that a
+/// capability added to cellar later stops your decorator from compiling until
+/// you decide. A decorator that changes what a condition would see (it hides
+/// or renames keys, or rewrites the stored bytes) overrides [capabilities]
+/// with `conditions: false` or handles the conditions itself.
 ///
 /// ## Disposal
 ///
@@ -43,7 +48,13 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
   String get disposeLabel => 'ForwardingBackend';
 
   @override
-  BackendCapabilities get capabilities => const BackendCapabilities.none();
+  BackendCapabilities get capabilities => BackendCapabilities(
+    databaseFiles: null,
+    chunkStore: null,
+    move: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+  );
 
   @override
   Future<void> write(
@@ -100,9 +111,9 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
   }
 
   @override
-  Future<void> delete(String key) async {
+  Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
-    return inner.delete(key);
+    return inner.delete(key, ifMatch: ifMatch);
   }
 
   @override
@@ -138,12 +149,14 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
+    String? ifMatch,
   }) async {
     checkNotDisposed();
     return inner.updateMetadata(
       key,
       contentType: contentType,
       metadata: metadata,
+      ifMatch: ifMatch,
     );
   }
 

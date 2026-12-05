@@ -81,7 +81,7 @@ Each section covers one release that broke something, newest first; a release th
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
 5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write that uses one of those names throws.
 6. [Keys](#keys): a write refuses a key that names one of cellar's own files, and a key that would be both an object and a folder of objects.
-7. [Custom backends](#custom-backends): `StorageBackend` has a new member, `capabilities`.
+7. [Custom backends](#custom-backends): `StorageBackend` has a new member, `capabilities`, and `delete` and `updateMetadata` take `ifMatch`.
 8. [Lifecycle](#lifecycle): `runLifecycleNow` is `runLifecycle`.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed](#renamed).
@@ -390,11 +390,47 @@ BackendCapabilities get capabilities => BackendCapabilities(
   chunkStore: inner.capabilities.chunkStore,
   move: inner.capabilities.move,
   storedBytes: inner.capabilities.storedBytes,
+  conditions: inner.capabilities.conditions,
 );
 ```
 The `BackendCapabilities` constructor has a required `storedBytes` field, so every call of it needs one more argument. It is a `StoredBytesReporter` that says what the backend did to the stored bytes of its objects, or null when it says nothing (a caller must then walk the listing to know a total). Pass `storedBytes: null` for a backend that reports nothing. Pass `inner.capabilities.storedBytes` only when your wrapper's own listing names the same keys with the same sizes as the inner backend's, since a report speaks of what `listPage` would answer. A backend of your own that wants to report builds a `StoredBytesReports`, gives notice with `changing(key, before: …)` inside the key's commit queue before the first step that changes a listing, closes every notice with `changed(key, before: …, after: …)` (equal sizes when nothing changed) or `unknown(prefix)` on every path, calls `unknown(prefix)` before and after a change it does not measure, and offers the object as `storedBytes`; the documentation of `StoredBytesReporter` states the rules of a report.
 
 The `BackendCapabilities` constructor also has a required `move` field. Pass `move: null` and `StorageScope.move` keeps copying the object and then deleting the source, which is what it did before. Pass `inner.capabilities.move` only when moving through your wrapper gives the same result as moving through the inner backend: the inner mover is called with the keys as they are, and your wrapper never sees the call. A wrapper that stores an object under a name derived from its key (as a chunk layer does) passes `move: null`. A backend that can rename an object implements `ObjectMover` (`Future<void> move(String sourceKey, String destKey)`, whose documentation states the promise: the destination holds the object with its content type, metadata and last-modified time and the source none, a crash leaves the source or both and never neither, a missing source is a `FileNotFoundError`, and the key rule applies to the destination) and offers itself as `move: this`; `runStorageBackendConformance` then checks it.
+
+**Conditions** — `delete` and `updateMetadata` of `StorageBackend` take a new optional named parameter, `ifMatch`, and `WriteOptions` carries `ifAbsent` and `ifMatch` for a write. The `BackendCapabilities` constructor has a required `conditions` field: true when the backend checks a condition as part of the change itself, so that no other change of the key lands between the check and the change, and gives every `ObjectInfo` a `version`; false otherwise. A backend that has no conditions answers `conditions: false`, returns null versions, and must throw `ConditionsUnsupportedError` (with the key) when a call carries `ifAbsent` or `ifMatch`, before it changes anything. It must never do the call without the condition. A backend that has them throws `PreconditionFailedError` (the `key`, the version `expected`, the version `actual` or null for no object) when the condition does not hold, also for `delete` and `updateMetadata` of a key that holds no object, and changes nothing. A wrapper passes the three through to its inner backend and answers the inner backend's `conditions`.
+
+Before:
+```dart
+@override
+Future<void> delete(String key) => inner.delete(key);
+
+@override
+Future<void> updateMetadata(
+  String key, {
+  String? contentType,
+  Map<String, String> metadata = const {},
+}) => inner.updateMetadata(key, contentType: contentType, metadata: metadata);
+```
+After, for a backend that has no conditions:
+```dart
+@override
+Future<void> delete(String key, {String? ifMatch}) async {
+  if (ifMatch != null) throw ConditionsUnsupportedError(key);
+  // ... delete as before
+}
+
+@override
+Future<void> updateMetadata(
+  String key, {
+  String? contentType,
+  Map<String, String> metadata = const {},
+  String? ifMatch,
+}) async {
+  if (ifMatch != null) throw ConditionsUnsupportedError(key);
+  // ... change as before
+}
+```
+and in `write` and `writeStream`: `if (options.ifAbsent || options.ifMatch != null) throw ConditionsUnsupportedError(key);`. A wrapper forwards `ifMatch: ifMatch` in both calls.
 
 **`StorageBackend.listPage`** — The interface has a second new abstract member, `listPage(prefix, {cursor, limit})`: at most `limit` objects whose key begins with `prefix`, as a `ListPage` of `ObjectEntry` values (key, stored bytes, last-modified time), and a cursor that continues the walk, null when it is complete. A page promises no order and reads no metadata; an object that exists for the whole walk is returned once. A `limit` below 1, or a cursor you did not make for that prefix, is an `ArgumentError`. A decorator that extends `ForwardingBackend` already forwards it; one that hides or renames keys overrides it beside `list`.
 

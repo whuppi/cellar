@@ -22,6 +22,7 @@ final class BackendCapabilities {
     required this.chunkStore,
     required this.move,
     required this.storedBytes,
+    required this.conditions,
   });
 
   /// A backend that offers nothing beyond the contract.
@@ -33,7 +34,8 @@ final class BackendCapabilities {
     : databaseFiles = null,
       chunkStore = null,
       move = null,
-      storedBytes = null;
+      storedBytes = null,
+      conditions = false;
 
   /// The host of database files, or null when this backend cannot hold a
   /// file an engine opens in place.
@@ -53,4 +55,13 @@ final class BackendCapabilities {
   /// only when they still speak of the keys the wrapper's own listing
   /// returns.
   final StoredBytesReporter? storedBytes;
+
+  /// Whether this backend checks `ifAbsent` and `ifMatch` as part of the
+  /// change itself, so that no other change of the key lands between the
+  /// check and the change, and gives every object an `ObjectInfo.version`.
+  /// A backend that answers false throws `ConditionsUnsupportedError` for a
+  /// call that carries a condition, before it changes anything, and returns
+  /// null versions. A wrapper answers true only when it passes every
+  /// condition to a backend that does.
+  final bool conditions;
 }

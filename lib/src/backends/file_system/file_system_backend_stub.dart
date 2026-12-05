@@ -86,7 +86,8 @@ class FileSystemBackend
   @override
   Future<bool> exists(String key) => throw UnsupportedError('stub');
   @override
-  Future<void> delete(String key) => throw UnsupportedError('stub');
+  Future<void> delete(String key, {String? ifMatch}) =>
+      throw UnsupportedError('stub');
   @override
   Future<void> deletePrefix(String prefix) => throw UnsupportedError('stub');
   @override
@@ -106,6 +107,7 @@ class FileSystemBackend
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
+    String? ifMatch,
   }) => throw UnsupportedError('stub');
   @override
   Future<MaterializedFile> materialize(

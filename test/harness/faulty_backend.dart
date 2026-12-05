@@ -144,6 +144,7 @@ class FaultyBackend extends ForwardingBackend {
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
+    String? ifMatch,
   }) async {
     _updateMetadataArrivals++;
     if (_failUpdateMetadata) {
@@ -159,6 +160,7 @@ class FaultyBackend extends ForwardingBackend {
       key,
       contentType: contentType,
       metadata: metadata,
+      ifMatch: ifMatch,
     );
   }
 
@@ -226,10 +228,10 @@ class FaultyBackend extends ForwardingBackend {
   }
 
   @override
-  Future<void> delete(String key) async {
+  Future<void> delete(String key, {String? ifMatch}) async {
     _deletes++;
     if (_deletes == _failDeleteAt) throw WriteError(key, cause: 'injected');
-    await inner.delete(key);
+    await inner.delete(key, ifMatch: ifMatch);
   }
 
   @override

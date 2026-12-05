@@ -130,4 +130,36 @@ void main() {
       expect(resolved(sidecar, size: 4, modified: 100), completion(('a/a', 0)));
     });
   });
+
+  group('objectVersion', () {
+    test('is the two times in base 36 joined by a dash', () {
+      expect(objectVersion(36, 71), '10-1z');
+      expect(
+        objectVersion(1780000000000000, 1780000000000001),
+        '${1780000000000000.toRadixString(36)}-${1780000000000001.toRadixString(36)}',
+      );
+    });
+
+    test('gives 0 for an object with no metadata file', () {
+      expect(objectVersion(36, null), '10-0');
+    });
+
+    test('differs when either time differs, and when the two swap', () {
+      final versions = {
+        objectVersion(5, 7),
+        objectVersion(6, 7),
+        objectVersion(5, 8),
+        objectVersion(7, 5),
+        objectVersion(5, null),
+      };
+      expect(versions, hasLength(5));
+    });
+
+    test('is equal for equal times', () {
+      expect(
+        objectVersion(123456789, 987654321),
+        objectVersion(123456789, 987654321),
+      );
+    });
+  });
 }

@@ -123,10 +123,10 @@ class _Probe extends ForwardingBackend {
   }
 
   @override
-  Future<void> delete(String key) async {
+  Future<void> delete(String key, {String? ifMatch}) async {
     _log('delete:$key');
     if (failingDeletes.contains(key)) throw StateError('object is held');
-    await super.delete(key);
+    await super.delete(key, ifMatch: ifMatch);
     deleted.add(key);
   }
 }
@@ -800,6 +800,7 @@ final class _PageHook extends CapabilityWrapper {
     chunkStore: null,
     move: inner.capabilities.move,
     storedBytes: reporter,
+    conditions: inner.capabilities.conditions,
   );
 
   @override
@@ -1462,10 +1463,10 @@ final class _Store extends CapabilityWrapper {
   }
 
   @override
-  Future<void> delete(String key) async {
+  Future<void> delete(String key, {String? ifMatch}) async {
     _call('delete');
     if (failingDeletes.contains(key)) throw StateError('object is held');
-    await super.delete(key);
+    await super.delete(key, ifMatch: ifMatch);
     deleted.add(key);
   }
 }

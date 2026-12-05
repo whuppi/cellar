@@ -102,7 +102,7 @@ class _UnreachableBacking implements StorageBackend {
   @override
   Future<bool> exists(String key) => _unreachable();
   @override
-  Future<void> delete(String key) => _unreachable();
+  Future<void> delete(String key, {String? ifMatch}) => _unreachable();
   @override
   Future<void> deletePrefix(String prefix) => _unreachable();
   @override
@@ -120,6 +120,7 @@ class _UnreachableBacking implements StorageBackend {
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
+    String? ifMatch,
   }) => _unreachable();
   @override
   Future<MaterializedFile> materialize(

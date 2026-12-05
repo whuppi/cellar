@@ -194,6 +194,46 @@ class ReadError extends StorageError {
       'ReadError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
+/// A change was made conditional on the state of an object, and the object
+/// is not in that state.
+///
+/// Thrown by a write with `ifAbsent` or `ifMatch`, and by a delete or a
+/// metadata change with `ifMatch`. Nothing was changed: the object, its
+/// version and its time are as they were. Read the object again and decide
+/// again; `Cellar.patchMetadata` does it for you.
+class PreconditionFailedError extends StorageError {
+  /// [key] is the object the condition named. [expected] is the version the
+  /// caller asked for, null when the condition was `ifAbsent`. [actual] is
+  /// the version the object has now, null when the key holds no object.
+  const PreconditionFailedError(String key, {this.expected, this.actual})
+    : super('Precondition failed', key: key);
+
+  /// The version the change was conditional on; null for `ifAbsent`.
+  final String? expected;
+
+  /// The version of the object now; null when the key holds no object.
+  final String? actual;
+
+  @override
+  String toString() =>
+      'PreconditionFailedError($key, expected: $expected, actual: $actual)';
+}
+
+/// A conditional change was asked of a backend that cannot check one.
+///
+/// A backend whose `capabilities.conditions` is false throws it, before it
+/// changes anything, for a call that carries `ifAbsent` or `ifMatch`. It never
+/// performs the call without the condition: a caller that asked for "only if
+/// unchanged" is never given "whatever the state".
+class ConditionsUnsupportedError extends StorageError {
+  /// [key] is the object the conditional call named.
+  const ConditionsUnsupportedError(String key)
+    : super('This backend cannot check conditions', key: key);
+
+  @override
+  String toString() => 'ConditionsUnsupportedError($key)';
+}
+
 /// The backend stack cannot hold a database file.
 ///
 /// Thrown by the database-file doors of a scope or a `Cellar` when the
