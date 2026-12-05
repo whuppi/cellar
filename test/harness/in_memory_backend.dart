@@ -1,13 +1,15 @@
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/core/key_validation.dart';
+import 'package:cellar/src/core/list_page.dart';
 
 /// In-memory [StorageBackend] for tests. No disk, no IndexedDB.
 ///
 /// Implements the full StorageBackend contract. `materialize` throws —
 /// in-memory has no filesystem, so use a real FileSystemBackend in tests
 /// that exercise materialize.
-class InMemoryBackend with DisposeGuard implements StorageBackend {
+class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   final Map<String, Uint8List> _data = {};
   final Map<String, Map<String, String>> _metadata = {};
   final Map<String, String?> _contentType = {};
@@ -15,6 +17,13 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
 
   @override
   String get disposeLabel => 'InMemoryBackend';
+
+  @override
+  late final BackendCapabilities capabilities = BackendCapabilities(
+    databaseFiles: null,
+    chunkStore: null,
+    move: this,
+  );
 
   /// Test hook: total bytes currently stored.
   int get totalBytes => _data.values.fold(0, (a, b) => a + b.length);
@@ -28,6 +37,32 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
     if (_data.containsKey(key)) _lastModified[key] = when.toUtc();
   }
 
+  /// Stores [bytes] at [key] without the key rule, as a store written by an
+  /// older version (which allowed both `a` and `a/x`) holds them.
+  void plant(String key, Uint8List bytes) {
+    _data[key] = Uint8List.fromList(bytes);
+    _contentType[key] = null;
+    _metadata[key] = {};
+    _lastModified[key] = DateTime.now().toUtc();
+  }
+
+  /// Throws [KeyConflictError] when [key] cannot become an object: one of its
+  /// ancestors is an object, or it is the folder of an object. A key that
+  /// already holds an object is never refused.
+  void requireFreeKey(String key) {
+    if (_data.containsKey(key)) return;
+    for (final ancestor in keyAncestors(key)) {
+      if (_data.containsKey(ancestor)) {
+        throw KeyConflictError(key, conflictsWith: ancestor);
+      }
+    }
+    final inside = _data.keys.where((k) => k.startsWith('$key/')).toList()
+      ..sort();
+    if (inside.isNotEmpty) {
+      throw KeyConflictError(key, conflictsWith: inside.first);
+    }
+  }
+
   @override
   Future<void> write(
     String key,
@@ -35,6 +70,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    requireFreeKey(key);
     _data[key] = Uint8List.fromList(bytes);
     _contentType[key] = options.contentType;
     _metadata[key] = Map.of(options.metadata);
@@ -93,6 +129,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
       contentType: _contentType[key],
       metadata: _metadata[key] ?? const {},
       lastModified: _lastModified[key]!,
+      encrypted: false,
     );
   }
 
@@ -131,11 +168,55 @@ class InMemoryBackend with DisposeGuard implements StorageBackend {
     return results;
   }
 
+  /// Pages in key order; the cursor is `m` and the last key returned.
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    checkNotDisposed();
+    validatePageLimit(limit);
+    final after = cursorKey(cursor, 'm', prefix);
+    final keys = [
+      for (final key in _data.keys)
+        if (key.startsWith(prefix) &&
+            (after == null || key.compareTo(after) > 0))
+          key,
+    ]..sort();
+    final page = keys.take(limit).toList();
+    return ListPage(
+      entries: [
+        for (final key in page)
+          ObjectEntry(
+            key: key,
+            storedBytes: _data[key]!.length,
+            lastModified: _lastModified[key]!,
+          ),
+      ],
+      cursor: keys.length > page.length ? 'm${page.last}' : null,
+    );
+  }
+
+  /// Renames the object: its bytes, content type, metadata and
+  /// last-modified time go to [destKey].
+  @override
+  Future<void> move(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    if (!_data.containsKey(sourceKey)) throw FileNotFoundError(sourceKey);
+    requireFreeKey(destKey);
+    _data[destKey] = _data.remove(sourceKey)!;
+    _contentType[destKey] = _contentType.remove(sourceKey);
+    _metadata[destKey] = _metadata.remove(sourceKey) ?? {};
+    _lastModified[destKey] = _lastModified.remove(sourceKey)!;
+  }
+
   @override
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
     final src = _data[sourceKey];
     if (src == null) throw FileNotFoundError(sourceKey);
+    requireFreeKey(destKey);
     _data[destKey] = Uint8List.fromList(src);
     _contentType[destKey] = _contentType[sourceKey];
     _metadata[destKey] = Map.of(_metadata[sourceKey] ?? const {});

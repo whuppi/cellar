@@ -30,23 +30,30 @@
 /// To plug in a brand-new backend (DynamoDB, GCS without S3 interop,
 /// an in-memory cache, …), implement `StorageBackend` and pass it to
 /// `Cellar.withBackends`. The Cellar surface is identical regardless
-/// of the backing store.
+/// of the backing store. A backend that offers nothing beyond the
+/// contract answers `BackendCapabilities.none()` from `capabilities`.
+///
+/// To wrap a backend, extend `ForwardingBackend` and override what you
+/// change. It offers no capability until you pass one through.
 library;
 
 // The contract every backend implements, plus the types its signatures
 // use — a custom backend must be writable against this entrypoint alone.
 export 'src/core/storage_backend.dart' show StorageBackend;
 export 'src/core/object_info.dart' show ObjectInfo;
+export 'src/core/list_page.dart' show ListPage, ObjectEntry;
 export 'src/core/materialized_file.dart' show MaterializedFile;
 export 'src/core/dispose_guard.dart' show DisposeGuard;
 export 'src/core/durability.dart' show Durability;
 
-// The database-file capability — beside the contract, not part of it. A
-// backend that can hold a file an engine opens in place implements this
-// too; the facade discovers it with `is DatabaseFileHost`.
+// What a backend can do beyond the contract, as a value read from
+// `StorageBackend.capabilities`. The database-file host is the first.
+export 'src/core/backend_capabilities.dart' show BackendCapabilities;
+export 'src/core/chunk_store_backing.dart' show ChunkStoreBacking;
 export 'src/core/database_file.dart'
     show DatabaseFile, DatabaseFilePath, DatabaseFileIndexedDb;
 export 'src/core/database_file_host.dart' show DatabaseFileHost;
+export 'src/core/object_mover.dart' show ObjectMover;
 
 // The typed errors every backend throws — part of the low-level contract.
 // A caller assembling backends directly catches these (FileNotFoundError,
@@ -78,6 +85,11 @@ export 'src/decorators/encrypted/encryption_key_resolver.dart'
 export 'src/decorators/encrypted/encrypted_backend.dart' show EncryptedBackend;
 export 'src/decorators/chunked/chunked_backend.dart'
     show ChunkedBackend, ChunkedManifest;
+
+// The base for a decorator of your own: forwards the whole contract and
+// offers no capability until you pass one through.
+export 'src/decorators/forwarding/forwarding_backend.dart'
+    show ForwardingBackend;
 
 // Key scoping — Cellar uses one StorageScope per bucket, but you
 // can wire your own.

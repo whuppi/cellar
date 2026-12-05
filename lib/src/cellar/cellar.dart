@@ -7,6 +7,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -450,6 +451,25 @@ class Cellar {
     _announce(KeyChanged(bucket ?? _defaultBucket, key));
   }
 
+  /// Change the metadata of [key]: the metadata with the names in [remove]
+  /// taken out and the entries of [set] put in. The content type and the
+  /// bytes are untouched. A key in both [set] and [remove] ends up set.
+  /// Throws `FileNotFoundError` when there is no object, and [ArgumentError]
+  /// when [set] uses a name cellar keeps (see `validateMetadata`).
+  ///
+  /// One step against a crash: the object has the old metadata or the new.
+  /// Like every write to one key it is not safe against another writer of
+  /// the same key at the same time.
+  Future<void> patchMetadata(
+    String key, {
+    Map<String, String> set = const {},
+    Iterable<String> remove = const {},
+    String? bucket,
+  }) async {
+    await _scopeFor(bucket).patchMetadata(key, set: set, remove: remove);
+    _announce(KeyChanged(bucket ?? _defaultBucket, key));
+  }
+
   // ══════════════════════════════════════════════════════════════════════
   // DELETE
   // ══════════════════════════════════════════════════════════════════════
@@ -476,6 +496,24 @@ class Cellar {
   Future<List<ObjectInfo>> list(String prefix, {String? bucket}) =>
       _scopeFor(bucket).list(prefix);
 
+  /// One page of at most [limit] objects whose key starts with [prefix], and
+  /// a cursor for the rest: pass the cursor back, with the same [prefix] and
+  /// [bucket], to continue; a null cursor means the walk is complete.
+  ///
+  /// Use it instead of [list] to walk a bucket that is large, or whose
+  /// metadata you do not need: nothing holds the whole bucket, and a page
+  /// reads no object's metadata. An object that exists for the whole walk is
+  /// returned exactly once; one written or deleted during it may be seen or
+  /// missed. No order is promised, a page may hold fewer than [limit] entries,
+  /// and an entry's size is the bytes the object occupies in the store (for
+  /// an encrypted object, as stored): [head] gives the logical size.
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+    String? bucket,
+  }) => _scopeFor(bucket).listPage(prefix, cursor: cursor, limit: limit);
+
   /// Same as [list] but returns just the keys.
   Future<List<String>> listKeys(String prefix, {String? bucket}) =>
       _scopeFor(bucket).listKeys(prefix);
@@ -490,9 +528,16 @@ class Cellar {
     _announce(KeyChanged(bucket ?? _defaultBucket, toKey));
   }
 
-  /// Move (copy + delete source) within a single bucket.
+  /// Move within a single bucket. Where the bucket's backend can rename an
+  /// object (the filesystem can), the move costs no copy of the object's
+  /// bytes; elsewhere it copies the object and then deletes the source.
+  ///
+  /// A move onto the same key leaves the object as it is and announces
+  /// nothing on [changes]; a missing object still throws
+  /// `FileNotFoundError`.
   Future<void> move(String fromKey, String toKey, {String? bucket}) async {
     await _scopeFor(bucket).move(fromKey, toKey);
+    if (fromKey == toKey) return;
     final resolved = bucket ?? _defaultBucket;
     _announce(KeyChanged(resolved, fromKey));
     _announce(KeyChanged(resolved, toKey));
@@ -569,12 +614,24 @@ class Cellar {
   }
 
   /// Move from one bucket to another (copy + delete source).
+  ///
+  /// Two buckets are two backends, so the object's bytes are copied and the
+  /// source is deleted afterwards, whatever the backends are; a crash between
+  /// the two leaves the object in both buckets. A [move] within one bucket is
+  /// a rename where the backend can rename.
+  ///
+  /// The same key in the same bucket is not a move: the object stays as it
+  /// is, and a missing object still throws `FileNotFoundError`.
   Future<void> moveAcrossBuckets({
     required String fromBucket,
     required String fromKey,
     required String toBucket,
     required String toKey,
   }) async {
+    if (fromBucket == toBucket && fromKey == toKey) {
+      await _scopeFor(fromBucket).move(fromKey, toKey);
+      return;
+    }
     await _copyAcrossBuckets(
       fromBucket: fromBucket,
       fromKey: fromKey,
@@ -600,29 +657,59 @@ class Cellar {
     _announce(PrefixChanged(bucket, ''));
   }
 
+  /// Objects `moveBucket` reads from the source at once: a page of keys and
+  /// sizes, never an object's metadata.
+  static const int _moveBucketPageSize = 100;
+
   /// Migrate keys from one bucket to another. Optional [filter]
-  /// lets you move only matching keys (by unscoped key name).
+  /// lets you move only matching keys; it receives each key as you wrote it.
+  ///
+  /// The bucket is walked a page at a time, so nothing holds the whole bucket
+  /// or reads every object's metadata at once. Each object is copied to
+  /// [toBucket] and then deleted from [fromBucket]: two buckets are two
+  /// backends, so the move costs the object's bytes twice, whatever the
+  /// backends are, and a crash between the two steps leaves the object in
+  /// both buckets.
+  ///
+  /// [fromBucket] and [toBucket] must differ: moving a bucket onto itself
+  /// throws [ArgumentError] before anything moves.
   Future<void> moveBucket({
     required String fromBucket,
     required String toBucket,
     bool Function(String key)? filter,
   }) async {
-    final src = _scopeFor(fromBucket);
-    final objects = await src.list('');
-    final effectivePrefix = keyPrefix == null ? '' : '$keyPrefix/';
-    for (final info in objects) {
-      final userKey = info.key.startsWith(effectivePrefix)
-          ? info.key.substring(effectivePrefix.length)
-          : info.key;
-      if (filter != null && !filter(userKey)) continue;
-      await _copyAcrossBuckets(
-        fromBucket: fromBucket,
-        fromKey: userKey,
-        toBucket: toBucket,
-        toKey: userKey,
+    if (fromBucket == toBucket) {
+      throw ArgumentError.value(
+        toBucket,
+        'toBucket',
+        'must differ from fromBucket',
       );
-      await src.delete(userKey);
     }
+    final src = _scopeFor(fromBucket);
+    // A page's keys are scope-relative already: the keys the caller wrote.
+    // Deleting the keys a page returned never costs the walk an object that
+    // stays, since a page promises every object that exists for the whole
+    // walk.
+    String? cursor;
+    do {
+      final page = await src.listPage(
+        '',
+        cursor: cursor,
+        limit: _moveBucketPageSize,
+      );
+      for (final entry in page.entries) {
+        final key = entry.key;
+        if (filter != null && !filter(key)) continue;
+        await _copyAcrossBuckets(
+          fromBucket: fromBucket,
+          fromKey: key,
+          toBucket: toBucket,
+          toKey: key,
+        );
+        await src.delete(key);
+      }
+      cursor = page.cursor;
+    } while (cursor != null);
     _announce(PrefixChanged(fromBucket, ''));
     _announce(PrefixChanged(toBucket, ''));
   }

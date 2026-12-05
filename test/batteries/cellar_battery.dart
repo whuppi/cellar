@@ -2,7 +2,6 @@
 /// eviction — pure, runs on every platform.
 library;
 
-import '../harness/forwarding_backend.dart';
 import '../harness/in_memory_backend.dart';
 import 'dart:typed_data';
 import 'package:cellar/cellar.dart';
@@ -233,6 +232,64 @@ void _facade() {
         expect(await cellar.read('final/x'), Uint8List.fromList([1, 2]));
       });
 
+      test('moveAcrossBuckets onto the same bucket and key keeps it', () async {
+        await cellar.write(
+          'a',
+          Uint8List.fromList([5]),
+          contentType: 'image/png',
+          metadata: {'k': 'v'},
+        );
+        await cellar.moveAcrossBuckets(
+          fromBucket: 'main',
+          fromKey: 'a',
+          toBucket: 'main',
+          toKey: 'a',
+        );
+        expect(await cellar.read('a'), Uint8List.fromList([5]));
+        final info = await cellar.head('a');
+        expect(info!.contentType, 'image/png');
+        expect(info.metadata['k'], 'v');
+      });
+
+      test('moveAcrossBuckets of a missing key onto itself throws', () {
+        expect(
+          cellar.moveAcrossBuckets(
+            fromBucket: 'main',
+            fromKey: 'a',
+            toBucket: 'main',
+            toKey: 'a',
+          ),
+          throwsA(isA<FileNotFoundError>()),
+        );
+      });
+
+      test('moveAcrossBuckets to another key of the bucket moves', () async {
+        await cellar.write('a', Uint8List.fromList([5]));
+        await cellar.moveAcrossBuckets(
+          fromBucket: 'main',
+          fromKey: 'a',
+          toBucket: 'main',
+          toKey: 'b',
+        );
+        expect(await cellar.exists('a'), isFalse);
+        expect(await cellar.read('b'), Uint8List.fromList([5]));
+      });
+
+      test('the same key in another bucket is a real move', () async {
+        await cellar.write('a', Uint8List.fromList([5]));
+        await cellar.moveAcrossBuckets(
+          fromBucket: 'main',
+          fromKey: 'a',
+          toBucket: 'cache',
+          toKey: 'a',
+        );
+        expect(await cellar.exists('a'), isFalse);
+        expect(
+          await cellar.read('a', bucket: 'cache'),
+          Uint8List.fromList([5]),
+        );
+      });
+
       test('cross-bucket operations preserve metadata', () async {
         await cellar.write(
           'src',
@@ -313,6 +370,21 @@ void _facade() {
         expect(await cellar.read('b', bucket: 'dst'), Uint8List.fromList([2]));
       });
 
+      test('moveBucket onto the same bucket is refused', () async {
+        final backend = InMemoryBackend();
+        final cellar = await _build(
+          backends: {'main': backend},
+          defaultBucket: 'main',
+        );
+        await cellar.write('a', Uint8List.fromList([1]));
+
+        await expectLater(
+          cellar.moveBucket(fromBucket: 'main', toBucket: 'main'),
+          throwsA(isA<ArgumentError>()),
+        );
+        expect(await cellar.read('a'), Uint8List.fromList([1]));
+      });
+
       test('moveBucket with filter migrates only matching keys', () async {
         final src = InMemoryBackend();
         final dst = InMemoryBackend();
@@ -333,6 +405,92 @@ void _facade() {
         expect(await cellar.exists('img/b', bucket: 'src'), isFalse);
         expect(await cellar.exists('audio/c', bucket: 'src'), isTrue);
         expect(dst.objectCount, 2);
+      });
+
+      group('under a key prefix', () {
+        late InMemoryBackend src;
+        late InMemoryBackend dst;
+        late Cellar cellar;
+        setUp(() async {
+          src = InMemoryBackend();
+          dst = InMemoryBackend();
+          cellar = await _build(
+            backends: {'one': src, 'two': dst},
+            defaultBucket: 'one',
+            keyPrefix: 'u',
+          );
+          await cellar.write('x', Uint8List.fromList([1]), bucket: 'one');
+          await cellar.write('u/x', Uint8List.fromList([2]), bucket: 'one');
+        });
+
+        test('moveBucket moves each key the caller wrote, whatever it '
+            'starts with', () async {
+          await cellar.moveBucket(fromBucket: 'one', toBucket: 'two');
+          expect(await cellar.read('x', bucket: 'two'), [1]);
+          expect(await cellar.read('u/x', bucket: 'two'), [2]);
+          expect(await cellar.listKeys('', bucket: 'one'), isEmpty);
+          expect(src.objectCount, 0);
+          expect(dst.objectCount, 2);
+        });
+
+        test('the filter receives the key the caller wrote', () async {
+          final seen = <String>[];
+          await cellar.moveBucket(
+            fromBucket: 'one',
+            toBucket: 'two',
+            filter: (key) {
+              seen.add(key);
+              return true;
+            },
+          );
+          expect(seen, unorderedEquals(['x', 'u/x']));
+        });
+
+        test('a filter that refuses a key leaves it, and only it, in the '
+            'source', () async {
+          await cellar.moveBucket(
+            fromBucket: 'one',
+            toBucket: 'two',
+            filter: (key) => key == 'u/x',
+          );
+          expect(await cellar.read('x', bucket: 'one'), [1]);
+          expect(await cellar.exists('u/x', bucket: 'one'), isFalse);
+          expect(await cellar.read('u/x', bucket: 'two'), [2]);
+          expect(await cellar.exists('x', bucket: 'two'), isFalse);
+        });
+      });
+
+      test('moveBucket walks the bucket in pages, never with list, and moves '
+          'every object once', () async {
+        final src = ListCountingMemory();
+        final dst = InMemoryBackend();
+        final cellar = await _build(
+          backends: {'src': src, 'dst': dst},
+          defaultBucket: 'src',
+        );
+        const count = 250;
+        for (var i = 0; i < count; i++) {
+          await cellar.write(
+            'k/${i % 7}/n$i',
+            Uint8List.fromList([i % 256, i ~/ 256]),
+            bucket: 'src',
+            metadata: {'i': '$i'},
+          );
+        }
+
+        await cellar.moveBucket(fromBucket: 'src', toBucket: 'dst');
+
+        expect(src.listCalls, 0, reason: 'list reads every object whole');
+        expect(src.listPageCalls, greaterThan(2), reason: 'several pages');
+        expect(src.objectCount, 0);
+        expect(dst.objectCount, count);
+        for (var i = 0; i < count; i++) {
+          final key = 'k/${i % 7}/n$i';
+          expect(await cellar.read(key, bucket: 'dst'), [i % 256, i ~/ 256]);
+          expect((await cellar.head(key, bucket: 'dst'))!.metadata, {
+            'i': '$i',
+          });
+        }
       });
     });
 
@@ -383,6 +541,31 @@ void _facade() {
         await cellar.move('src', 'dst');
         expect(await cellar.exists('src'), isFalse);
         expect(await cellar.read('dst'), Uint8List.fromList([42]));
+      });
+
+      test('move onto its own key keeps the object', () async {
+        await cellar.write(
+          'a',
+          Uint8List.fromList([42]),
+          contentType: 'image/png',
+          metadata: {'k': 'v'},
+        );
+        await cellar.move('a', 'a');
+        expect(await cellar.exists('a'), isTrue);
+        expect(await cellar.read('a'), Uint8List.fromList([42]));
+        final info = await cellar.head('a');
+        expect(info!.contentType, 'image/png');
+        expect(info.metadata['k'], 'v');
+      });
+
+      test('move of a missing key onto itself throws FileNotFoundError', () {
+        expect(cellar.move('a', 'a'), throwsA(isA<FileNotFoundError>()));
+      });
+
+      test('copy onto its own key keeps the object', () async {
+        await cellar.write('a', Uint8List.fromList([42]));
+        await cellar.copy('a', 'a');
+        expect(await cellar.read('a'), Uint8List.fromList([42]));
       });
 
       test('move into another bucket is NOT what move does', () async {
@@ -990,5 +1173,27 @@ class _StickyKeyBackend extends ForwardingBackend {
   Future<void> delete(String key) {
     if (key == stuckKey) throw StateError('object is held');
     return super.delete(key);
+  }
+}
+
+/// An in-memory backend that counts how it was listed.
+class ListCountingMemory extends InMemoryBackend {
+  int listCalls = 0;
+  int listPageCalls = 0;
+
+  @override
+  Future<List<ObjectInfo>> list(String prefix) {
+    listCalls++;
+    return super.list(prefix);
+  }
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) {
+    listPageCalls++;
+    return super.listPage(prefix, cursor: cursor, limit: limit);
   }
 }

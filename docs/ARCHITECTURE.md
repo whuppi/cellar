@@ -27,7 +27,7 @@ compares them.
 
 ## The contract
 
-Ten guarantees. Every decision in this document serves one of them.
+Eleven guarantees. Every decision in this document serves one of them.
 Each names the test, or says that none exists.
 
 1. **One interface, every backend.** `StorageBackend`
@@ -35,19 +35,33 @@ Each names the test, or says that none exists.
    implements: buffered, stream and range reads and writes, metadata,
    listing, copy, delete, `materialize` and `dispose`. Every method is
    implementable by every backend — filesystem, IndexedDB, both
-   decorators, and anything you implement. A capability that can't honor
-   that lives on the concrete class, never the interface. Database files
-   (below) are the shipped example: `DatabaseFileHost` sits BESIDE the
-   contract, the interface is unchanged, and a backend that cannot host a
-   file an engine opens simply is not a host. Held by
-   `runStorageBackendConformance` in `test/batteries/conformance_battery.dart`.
+   decorators, and anything you implement. A thing that can't honor that
+   is a capability, a value beside the contract: `StorageBackend.capabilities`
+   (`BackendCapabilities`, see [Capabilities](#capabilities)) holds the
+   object to call for each one, or null when the backend cannot. Database
+   files (below) are the shipped example. Nobody asks what type a backend
+   is. Held by `runStorageBackendConformance` in
+   `test/batteries/conformance_battery.dart`, and, for each stack the
+   package builds, by the capability tests of `test/batteries/stack_battery.dart`,
+   `test/platform/native/database_file_test.dart` and
+   `test/platform/web/database_file_battery.dart`.
 2. **Keys are a grammar, not paths.** `/`-separated segments matching
    `[a-zA-Z0-9][a-zA-Z0-9._-]*`; no traversal, no leading/trailing or
    doubled `/`, no Windows-unsafe characters. `validateKey` /
    `validatePrefix` (exported) are the single source of the rules.
-   Backends never inspect the key string to make decisions — routing is
-   by bucket, encryption is per-write via `WriteOptions`. Held by
-   `test/batteries/core_battery.dart`.
+   Routing is by bucket and encryption is per-write via `WriteOptions`,
+   never by what a key looks like. Two rules go beyond the grammar, and both
+   are the same on every platform (see [The key rule](#the-key-rule)):
+   a write refuses a key with a segment that names one of cellar's own
+   filesystem files (`validateKeyForWrite`, `InvalidKeyError`), and a write
+   refuses a key that would be both an object and a folder of objects
+   (`KeyConflictError`). Reads, `head`, `exists`, deletes and listings
+   refuse neither, so an object stored under such a key by an older version
+   stays reachable. Held by `test/batteries/core_battery.dart`, by
+   `test/batteries/key_namespace_battery.dart` (the first rule and the
+   conflict through the facade, over every stack, the filesystem and the
+   browser), and by the "a key is never both an object and a folder of
+   objects" group of `conformance_battery.dart`, which every backend runs.
 3. **Prefixes are raw string prefixes, S3-style.** `list('photos')`
    matches `photos/a` AND `photos_old/b`; end with `/` to scope to a
    pseudo-directory. Same rule on every backend. Held by the "raw
@@ -55,8 +69,23 @@ Each names the test, or says that none exists.
 4. **Stream-first, constant memory.** `writeStream`/`readStream` are
    the primary paths; buffered `write`/`read` are small-file sugar.
    `readRange` touches only the overlapping chunks (encrypted and
-   chunked included). Nothing reads a whole object to do part of a job.
-   Held by the `readRange` group of `conformance_battery.dart`.
+   chunked included). Nothing reads a whole object to do part of a job,
+   and nothing has to hold a whole bucket: `list` returns every object under
+   a prefix at once and suits a small bucket, while `listPage` is the way to
+   enumerate a large one. A page holds at most `limit` entries and a cursor
+   for the rest. It promises that an object that exists for the whole walk
+   is returned exactly once, however small the limit. It promises no order,
+   no minimum page size (a page may hold fewer entries than `limit`, or
+   none, while its cursor is not null), and no sizes beyond the stored
+   bytes: an entry's size is what the object occupies in the store, an
+   encrypted object's as stored, because the plaintext size is in metadata
+   and reading metadata is what makes `list` slow. An object written,
+   replaced or deleted while a walk runs may be seen or missed. A cursor is
+   opaque and means something only to the backend that made it, for the
+   same prefix; any other is an `ArgumentError`, as is a limit below 1.
+   Held by the `readRange` group and the `listPage` group of
+   `conformance_battery.dart`, run on every backend and stack of both
+   runners.
 5. **Typed errors end to end.** The sealed `StorageError` family
    (`lib/src/core/errors.dart`) is the only failure vocabulary.
    Not-found is decided by existence, not by exception subtype, so
@@ -76,10 +105,23 @@ Each names the test, or says that none exists.
    supplied. An error names the key the CALLER used, never a record of a
    decorator's own: a `StorageError` from the store below that names an
    object's `k__manifest` or `k__g3__c7` is rethrown by `ChunkedBackend`
-   (`namingKey`, and `_namingPrefix` for `list` and `deletePrefix`, which
+   (`_naming`, and `_namingPrefix` for `list` and `deletePrefix`, which
    report the prefix) as the same type with the caller's key, and the
    original failure as its `cause` when the type has none (`rekeyed` in
-   `lib/src/core/error_keys.dart`); `EncryptedBackend` passes keys through
+   `lib/src/core/error_keys.dart`; a `KeyConflictError` also maps the record
+   it names in `conflictsWith` to its object). The tenant prefix of a
+   `StorageScope` (and of a `Cellar` with a `keyPrefix`) is how it stores
+   keys, never something a caller sees: every call of the scope that reaches
+   the backend runs in one wrapper (`_forCaller`, and `_forCallerStream` for a
+   stream), which rethrows any `StorageError` whose key lies under the prefix
+   as the same error, with its type, cause and stack, naming the key the caller
+   wrote (`rekeyed`; a `KeyConflictError` maps both its keys). A call across
+   two scopes (`copyToScope`, `copyDatabaseFileToScope`) names a source key by
+   the source scope and a destination key by the destination scope. An error
+   whose key is not under the prefix passes through as it is, and a scope with
+   no prefix adds nothing to the call. The errors the scope raises itself name
+   the caller's key already. Held by the "errors name the caller's key" group of
+   `scope_battery.dart`; `EncryptedBackend` passes keys through
    and rekeys only the plaintext copy of `materialize`. A materialized
    copy that fails on the filesystem is a write of the key: a full volume
    is a `StorageFullError`. Held by `core_battery.dart`, the "missing key"
@@ -166,6 +208,27 @@ Each names the test, or says that none exists.
     `UnsupportedError` at `open()` on web so misuse fails loud. Held by
     `test/platform/native/cellar_at_path_test.dart` for the native side;
     no test holds the web throw.
+11. **A caller's metadata cannot touch cellar's.** A layer keeps its own
+    facts in the metadata map of the layer below, so what one layer is
+    given as "the caller's metadata" is the application's plus the names of
+    every layer above it. Each layer therefore owns its names and no
+    others: `chunkedMetadataNames` and `encryptedMetadataNames` in
+    `lib/src/core/reserved_metadata.dart`, whose stored spellings are
+    frozen. A layer writes its names after what it was given, so nothing
+    from above can replace them; it removes them from every `ObjectInfo` it
+    returns (the encryption layer's answer leaves as `ObjectInfo.encrypted`);
+    and it refuses its own with an `ArgumentError` that names the key and
+    the layer, never another layer's. The application's names are checked
+    once, at the top: `Cellar` and `StorageScope` call `validateMetadata`,
+    which refuses every reserved name and every name that begins `cellar.`
+    (`reservedMetadataPrefix`, held for names a later version adds). So
+    what a caller reads is what a caller wrote, and reading metadata and
+    writing it back always works. Held by the "reserved metadata names" and
+    "validateMetadata" groups of `core_battery.dart`, the "Caller metadata
+    over every stack", "Reserved metadata names at the facade" and "Each
+    layer refuses only its own names" groups of `stack_battery.dart`, and a
+    guard in `make test-guards` that these names are strings in no other
+    file of `lib/`.
 
 ---
 
@@ -185,6 +248,7 @@ never used for another.
 | scope | `StorageScope` (`lib/src/cellar/storage_scope.dart`): the view of one backend that applies the key prefix and speaks scope-relative keys. |
 | object | Bytes stored under a key, with metadata; described by `ObjectInfo` (`lib/src/core/object_info.dart`). |
 | database file | The second kind of key: a file an engine opens in place. Sealed type `DatabaseFile` (`lib/src/core/database_file.dart`); capability `DatabaseFileHost`. |
+| capability | Something a backend can do beyond the contract, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`databaseFiles`, `chunkStore`). Read from `StorageBackend.capabilities`, never found by a type test. |
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
 | durability level | `Durability` (`lib/src/core/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned. |
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
@@ -231,12 +295,14 @@ lib/
       storage_roots.dart      ← the caller-supplied support and cache roots
       storage_scope.dart      ← tenant prefixing; results are scope-relative
     core/                     ← the contract every backend implements
+      backend_capabilities.dart · chunk_store_backing.dart
       dispose_guard.dart · database_file.dart · database_file_host.dart
       errors.dart · key_validation.dart · materialized_file.dart
       object_info.dart · storage_backend.dart · write_options.dart
     decorators/               ← wrap any backend
       chunked/                ← chunk-and-manifest (fixed-size records)
       encrypted/              ← transparent encryption + the two BYO interfaces
+      forwarding/             ← ForwardingBackend, the base for your own decorator
 test/                         ← batteries, runners, platform suites (see Test architecture)
 example/
   main.dart                   ← the runnable tour; its output is pinned by test-example
@@ -342,11 +408,11 @@ empty object under the key. `writeFile` does not flush; the caller does.
 
 | Mechanism | Where | Guarantee |
 |---|---|---|
-| Temp + rename | filesystem writes | A crash mid-write leaves the previous object; readers never see a torn file. |
+| Temp + rename | filesystem writes | A crash mid-write leaves the previous object; readers never see a torn file. A move renames the existing body through the same step, and a crash leaves the source, the destination or both whole. |
 | Flush | filesystem writes and deletes | A returned write is stored to the bucket's durability level, and a returned delete stays deleted. See the limits below. |
 | Transaction complete | IndexedDB writes | A returned write, delete, copy or metadata change is stored: the call returns on the transaction's `complete`, and a transaction that aborts fails the call. The transaction's `durability` option is the bucket's level. |
 | Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is named by one step with its chunks (or written last, over a backing without one). See **The chunk layer**. |
-| Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (rename works with handles open) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and the key grammar (no `.`-leading segments) makes collision with real keys impossible. From the caller's view, `delete()` always succeeds immediately on every OS, and live materialize handles keep working (POSIX semantics; Windows-equivalent via the rename). POSIX pays nothing — plain `File.delete()`. |
+| Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (rename works with handles open) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and a write refuses a key with a segment that contains the tombstone marker, so a tombstone cannot collide with an object written by this version. From the caller's view, `delete()` always succeeds immediately on every OS, and live materialize handles keep working (POSIX semantics; Windows-equivalent via the rename). POSIX pays nothing — plain `File.delete()`. |
 | Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
 | Backup exclusion | iOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI) · macOS (`tmutil addexclusion`) | `BucketConfig(osBackup: false)` excludes the bucket root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
 
@@ -380,7 +446,9 @@ empty object under the key. `writeFile` does not flush; the caller does.
 - The power-cut tests run on a fake disk (`VolatileFileSystem`) that
   builds every disk state the unflushed work allows. It proves the order
   of the calls cellar makes, not what a real disk or file system does with
-  them. Windows, iOS and Android run the real flush only in CI's full
+  them. A rename between two folders never removes the old name before the
+  new one is on the disk, so a crash leaves the old name, the new name or
+  both; the fake builds those three and no state with neither. Windows, iOS and Android run the real flush only in CI's full
   matrix or on a device.
 - A body changed or restored from outside cellar, so that it matches
   neither identity in its sidecar, keeps the metadata last written.
@@ -439,6 +507,213 @@ body and then every sidecar, with one flush of each folder after each
 phase, so the cost is two flushes per folder however many objects it
 removes. A prefix that ends with `/` removes a folder in one step.
 
+**A move goes through the same writer.** `FileSystemBackend.move` renames the
+object's body instead of writing a new one: no temp is created, no byte of the
+body is read, written or flushed, since its bytes are not new. The sidecar of
+the destination names the moved body by the source file's size and modification
+time (the rename keeps both) and, when the source's own sidecar holds it, its
+CRC-32, and keeps the destination's old object as `previous`; it is committed
+first. The source file is then renamed over the destination: the one commit
+point. The move then looks at the source name once: a rename between two
+names of one file does nothing, and a crash can leave a body under both names,
+so when the source name is still there and `FileSystemOs.sameFile` says it is
+the moved file, that name is removed; a different file there is another
+writer's object and stays, with its sidecar. The destination's folder and the
+source's are flushed, and the source's sidecar is deleted last, without a
+flush, unless a different file holds the source name. The look costs one
+`fileExists` call per move, and a `sameFile` call only when the source name is
+still there. `sameFile` is `FileSystemEntity.identical`, which compares the
+files the two paths resolve to (two names of one file, not two files with the
+same bytes, and not a link and its target). When neither side has a sidecar and
+the source has no metadata, a move is the rename and the folder flush. A folder
+the move creates is flushed before the rename, since the rename removes the
+only other name of the body. A failure before the rename leaves the source body
+and its sidecar as they were; the cleanup of a failed call removes only the temps
+that call made, and a moved body is never one of them. After a crash the disk
+holds one of three states, each with the object's own content type and metadata
+under every name it has: the source whole with the destination as it was; the
+destination whole; or both names for the one body, which a rename between two
+folders can leave. A second `move` of the same pair then completes, or finds
+the source gone. Held by `platform/native/file_system_move_crash_test.dart`,
+which crashes a move at every one of its mutating calls and builds every disk
+state of `VolatileFileSystem`, in one folder and between two, over a free
+destination and over objects with other metadata, with the same size and
+modification time, and with no metadata, and which fails each mutating call in
+turn; and by `platform/native/file_system_move_test.dart` for the cost and on a
+real folder.
+
+### The key rule
+
+Two rules say which keys a write accepts. Both give the same answer on every
+platform, because an app built in a browser must not fail on a phone.
+
+**Names cellar keeps.** On the filesystem an object `x` with a content type or
+metadata keeps them in `x.meta.json`, a write fills `x.cellar_write.<hex>` and
+renames it over `x`, and a Windows delete renames `x` to
+`x.cellar_tombstone.<µs>`. A key `x.meta.json` would be overwritten by the
+metadata file of `x`, a key that is a write temp's name would be renamed away,
+and a listing hides all three. `validateKeyForWrite` (in
+`lib/src/core/key_validation.dart`, beside `validateKey`) throws
+`InvalidKeyError` naming the segment when any segment ends in `.meta.json` or
+contains `.cellar_write.` or `.cellar_tombstone.`. The three strings are
+declared there and the filesystem backend takes them from there; the
+"frozen strings" test pins their text. `StorageScope` applies it in `write`,
+`writeStream`, the destination of `copy`, `move` and `copyToScope`,
+`updateMetadata`, `patchMetadata`, `databaseFile` and the destination of
+`copyDatabaseFileToScope`; `Cellar` reaches every one of its creating calls
+(`copyAcrossBuckets`, `copyPrefixAcrossBuckets`, `moveAcrossBuckets`,
+`moveBucket`) through them. Reads, `head`, `exists`, `delete`, `deletePrefix`
+and listings use `validateKey`, so an object that an earlier version stored
+under such a key on web stays readable and deletable. On the filesystem such a
+key was already unreachable by listing, since a listing hides cellar's own
+files; `list` and `listPage` keep hiding them. Held by
+`test/batteries/key_namespace_battery.dart`.
+
+**An object or a folder of objects, never both.** A store that keeps an object
+as a file at its key's path cannot hold `a` and `a/x`: one needs a file named
+`a`, the other a folder named `a`. Cellar keeps the body at that path, because
+a caller can be handed the path itself (`materialize`, a database file), so
+the limit is applied everywhere. A write, `writeStream` or `copy` whose key has
+an ancestor that is an object, or whose key is the folder of an object, throws
+`KeyConflictError` with the key and one conflicting key (the nearest ancestor
+that is an object, or one object below the key), and writes nothing. A
+database file's key follows the same rule against objects and against other
+database files. The rule stops a conflict from being created, so a key that
+already holds an object (or a database file) is never refused: an overwrite
+creates nothing, and a store that an earlier version wrote on web, holding
+both `a` and `a/x`, keeps working for both keys. Only a new key that would
+join the conflict (`a/y` beside them) is refused. The waiver is by kind: an
+object at the key waives an object write, a database file at the key waives
+registering that database file, and neither waives the other. On the
+filesystem such a pair cannot exist. Each backend enforces the
+rule where it costs least, and `runStorageBackendConformance` holds every
+backend and stack to it:
+
+- `FileSystemBackend` adds no call on the way in. The filesystem refuses the
+  write, and the backend turns the refusal into the error, deciding by looking
+  at the path, never by the error number. When creating the key's folder fails
+  and a name on the way is a file, the conflict is the nearest ancestor that is
+  an object. When the rename onto the key fails and the key's path is a
+  folder, the conflict is an object below it; a folder with no object below it
+  (empty folders left by deleted objects) is removed and the rename goes once
+  more, unless a file that is not an object keeps it from being removed, in
+  which case the write fails as a `WriteError` whose cause names that file.
+  Only two kinds of file that are not objects are cleared, and only on this
+  failure path: a write temp, and a metadata file with no object beside it,
+  each over a day old, the age after which `sweepTombstones` treats a write as
+  dead (a write in flight is never that old). Cellar removes a file only when
+  it can tell the file is its own, since version 1.0.0 let a caller store an
+  object under a key that looks like one of cellar's files. A write temp is
+  one when its name ends with the temp marker and 16 lower-case hex digits (a
+  `tempName` of another shape is never recognised). A metadata file is one when
+  its whole content is a sidecar as cellar writes one
+  (`Sidecar.isWrittenByCellar`, stricter than the reader `Sidecar.parse`), so
+  it is read only when it is over a day old with no object beside it. Anything
+  else, with the same marker or ending, is kept and stops the write with an
+  error that names it. The limit: a caller's 1.0.0 object under such a key
+  whose content is, byte for byte, the shape of cellar's own metadata file
+  cannot be told apart, and is treated as cellar's after a day without an
+  object beside it. Anything younger stops it, since
+  it can belong to an operation in flight (a move's prepared metadata file has
+  no temp beside it). A crash between the two deletes of a `delete`, or between
+  a move's rename and its last delete, can leave such a metadata file, and a
+  dead process leaves its temp; without this, the key would stay blocked for
+  ever. `sweepTombstones` also removes such a metadata file and such a write
+  temp once they are a day old, and never touches a metadata file whose object
+  is there. A write that
+  fails this way removes its temp and the metadata file it had just added. Held
+  by `platform/native/file_system_leftover_test.dart` and
+  `platform/native/file_system_foreign_files_test.dart`. `databaseFile` has one
+  extra `folderExists` call, since the filesystem refuses nothing there.
+- `ChunkedBackend` over a chunk store checks inside the commit.
+  `ChunkStoreBacking.applyAtomically` takes `writtenAt` (a put's stored time,
+  for a move) and `absent` (the manifest records of
+  the key's ancestors, which must not exist), `noManifestUnder` (a record
+  prefix, `<key>/`, under which no manifest may exist) and `unlessExists` (the
+  key's own manifest record, whose presence waives both). The raw IndexedDB
+  backend places the checks first, in the same transaction, and places the
+  writes only after every check has answered, so nothing is written before
+  they pass and the waiver lookup sees the store as it was. It also checks the
+  registry of database files, looks under the prefix with a key cursor that
+  holds one key at a time and stops at the first manifest record (chunk
+  records and leftovers of a dead write are not objects), and looks for the
+  key's own record only when a check found a conflict. A violation aborts the
+  transaction. A streamed write or
+  `copy` also checks once before its first chunk, so it fails early, and the
+  commit's check is the one that counts. Without a chunk store the layer makes
+  the same checks as separate calls before it writes, and two writers can pass
+  each other there, as cellar does no locking.
+- The IndexedDB registry checks in the transaction that registers a database
+  file. `InMemoryBackend` and the other test backends check themselves.
+
+The cost, measured on 200 buffered writes of 4 KiB to a key four segments deep
+(`a/b/c/kNNN`), one write at a time, through `Cellar` with the default stack:
+in headless Chrome a write opened the same transactions (one read-write, two
+read-only) with and without the check. The median write took 0.8 ms without the
+check and 0.9 to 1.0 ms with it, in three rounds on a quiet machine. Two later
+runs of three rounds, on a machine with a load of about 25, gave 0.8 to 1.8 ms
+without and 1.0 to 2.0 ms with it, so the difference is smaller than the noise
+of that machine. The check does cost one more step of the transaction: the
+writes are placed after the checks have answered, so the transaction waits for
+one round of answers. Inside the read-write transaction the check adds one key
+cursor (it takes no step when nothing lies under the key), one key read of the
+registry, and two existence counts for each ancestor (6 at depth 4, 2 at
+depth 2, none at depth 1). On the filesystem the two
+medians were the same (the happy path runs the same calls, 2.6 to 4.2 ms with
+or without the rule, which is noise), and a write at depth 1, 2 and 4 makes
+the same calls to the disk as before. A chunk layer without a chunk store makes
+one `exists` per ancestor plus one `listPage` before a write: 0, 1 and 3
+`exists` calls at depth 1, 2 and 4, and one `listPage` at each depth. Over a chunk store, a
+buffered write makes no separate call, and a streamed write makes the same
+`exists` calls plus one `listKeys` page.
+
+The limits: two writers at once can still create such a pair, since cellar does
+no locking, and the operating system then refuses the second on the filesystem,
+as a `WriteError`. Looking for an object under a key steps a key cursor over
+the keys under `<key>/` until it meets a manifest record: with nothing under the
+key it takes no step, and with an object under it the steps are the keys that
+sort before the manifest (the chunk records of that object), one at a time.
+That is the cost of refusing a write, and a write that is not refused pays it
+only when something lies under its key.
+
+### The filesystem listing
+
+`list` and `listPage` share one walk, which lists a folder at a time and
+never recursively. Within a folder it takes the entry names sorted by code
+unit, files and folders together, and enters a folder where its name falls.
+That is not key order: `dir.k` sorts before `dir/k` as a key and after it in
+the walk, which is why a page promises no order and the cursor is a position
+in the walk, not a sort key. A key may not be both a file and a folder (see
+[The key rule](#the-key-rule)), so the walk never meets one name twice. It skips sidecars, write temps and
+tombstones, as `list` always has.
+
+- **A page.** The cursor is `k` and the key of the last entry examined. A
+  page costs one `statFile` for each entry it returns, issued in batches of
+  32, and no sidecar read: the size and time come from the stat. It looks
+  one entry past its limit to know whether the walk is done, which costs the
+  names of a folder but no stat.
+- **A resumed page.** The walk compares the cursor with the names of each
+  folder it reaches, one component at a time. Names before it are skipped
+  without being entered, the folder the cursor passes through is entered and
+  resumed inside, and names after it are taken. A resumed page therefore
+  lists the folders on the path to its cursor (the root and one folder for
+  each level of depth the cursor is under it), plus the folders it enters to
+  fill the page, and no folder that lies wholly before the cursor. It does
+  not cost the tree before the cursor. In a tree of 1,000 objects in
+  `g/s/o` folders, the last page of 10 lists four folders: the root, `g09`,
+  `g09/s08` and `g09/s09`.
+- **Memory.** The walk holds the names of one folder for each level of depth
+  it is in. That is the one limit: a single folder that holds a very large
+  number of objects holds that many names while it is walked, however small
+  the page.
+- **`list`.** It takes the keys of the whole walk, then reads the metadata
+  of 32 objects at a time (each read holds at most one open file, so 32
+  stays far below the descriptor limit of every platform) instead of one
+  after another.
+
+Held by `platform/native/file_system_list_page_test.dart`, which counts the
+calls the backend makes through the `FileSystemOs` port.
+
 ### The IndexedDB write transaction
 
 A request's `success` event does not mean its transaction will commit: the
@@ -468,8 +743,12 @@ same transaction code, with the destination key in their errors.
   `StorageFullError`; anything else becomes `WriteError`. After a
   backing-store error Chrome may close every connection of the origin, and the
   later writes then fail with an `InvalidStateError`; the backend remembers
-  the first failure and says in that error's cause that it follows the
-  earlier one. It does not reconnect.
+  the first failure and says in that error's cause that an earlier write
+  failed and that this failure might follow from it. It states no more: the
+  same error name can have another cause in another browser. The remembered
+  failure is forgotten when a write commits. It does not reconnect. Held by
+  the "an InvalidStateError after an earlier failed write" group of
+  `test/platform/web/indexed_db_commit_battery.dart`.
 - **A callback cannot strand its call.** A throw inside the handler of a
   request or a transaction escapes into the page, and the future of the
   call that waits on it never completes. Every such handler (`onsuccess`,
@@ -531,7 +810,7 @@ n+1, then the manifest naming n+1, then removes generation n.
   of that key. A `delete` removes the manifest and every chunk record of the
   key, whatever its generation, so a deleted key leaves nothing behind.
 - **The commit with the capability.** A backing may offer three steps beyond
-  the contract (`ChunkStoreBacking`, not exported): key-only listing, a
+  the contract (`ChunkStoreBacking`, offered as `capabilities.chunkStore`): key-only listing, a
   batch of puts and exact deletes applied all or nothing, and a metadata
   change that keeps the written time. The raw IndexedDB backend offers them
   (`getAllKeys`, and one `_write` transaction each). A buffered `write`
@@ -543,6 +822,15 @@ n+1, then the manifest naming n+1, then removes generation n.
   change takes the generation, chunk count and size it finds in that
   transaction, so a write that committed meanwhile keeps its pointer.
   `list` reads keys, then each manifest record once, and no chunk.
+  `listPage` pages the same keys: `listKeys` takes an `after` key and a
+  `limit`, and a page asks for `limit` RECORD keys, so an object's chunk
+  records fill a page too and a page may return fewer manifests than the
+  limit, or none. The cursor is `r` and the last record key examined, so a
+  page of chunk records only still moves the walk on, and it is null once
+  fewer records than the limit come back. Over a backing without the
+  capability the layer passes the backing's own `listPage` through, and
+  keeps the manifests among its records. An entry's size is the manifest's
+  `totalSize`.
 - **The commit without it.** Over any other backing the same work is ordered
   single-record steps: chunks, manifest, removal of the previous generation;
   a delete removes the manifest first, then the chunks; a metadata change
@@ -609,6 +897,105 @@ Three rules govern how that schema moves and how tabs share it:
 
 ---
 
+## Capabilities
+
+What a backend can do beyond the contract is a value, `BackendCapabilities`
+(`lib/src/core/backend_capabilities.dart`), read from
+`StorageBackend.capabilities`. Each field is the object to call, or
+null: `databaseFiles` (a `DatabaseFileHost`), `chunkStore` (a
+`ChunkStoreBacking`, the atomic steps the chunk layer uses) and `move` (an
+`ObjectMover`, which moves an object to another key as one step of its store and
+keeps the time it was written: a rename where the store has one, a copy of the
+records committed in one step where it has none). The
+value is fixed for the life of the backend and built once, in its constructor.
+
+| Backend | `databaseFiles` | `chunkStore` | `move` |
+|---|---|---|---|
+| `FileSystemBackend` (native) | itself | null | itself: a rename |
+| `FileSystemBackend` (web stub) | null | null | null |
+| the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename |
+| `IndexedDbBackend` | itself | null | its own: the chunk layer's for an object (below), a whole-database copy then the source's deletion for a database file |
+| `ChunkedBackend(backing)` | the backing's | null | its own when the backing offers a chunk store (below), else null |
+| `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) |
+| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise |
+| `InMemoryBackend` (test helper) | null | null | itself, so the batteries run both of `StorageScope.move`'s paths |
+| `AtomicBackend` (test helper) | null | itself | null |
+
+**A move keeps the time the object was written, on every stack `Cellar.open`
+builds.** On the filesystem that time is the file's modification time, which
+cellar never sets and a rename carries. In a record store it is a field cellar
+itself stores, so the chunk layer carries it with the bytes: over a chunk store
+its move copies the chunk records under the destination's names one at a time
+(never the whole object in memory), then makes ONE `applyAtomically` step that
+puts the destination's manifest with the source manifest's written time
+(`writtenAt`) and deletes the source's manifest and chunk records, and the old
+records of a replaced destination, under the key rule's checks for the
+destination with the waiver for an existing destination. A crash before the
+step leaves the source whole and, under the destination's names, chunk records
+no manifest names; after it, the destination only, never both. The records of a
+move that died are garbage like those of any dead write: the next write of the
+destination key removes every chunk record of another generation, and a delete
+of it removes them all. A chunk layer over a backing with no chunk store cannot
+put a record's time, so it offers no mover and a move there is the scope's copy
+and delete, which takes the time of the copy: that is the one case outside the
+stacks cellar builds itself. A move that re-encrypts (two different keys) writes
+new bytes and takes a new time.
+
+**Move.** `StorageScope.move` calls `capabilities.move` when the backend
+offers one, and copies then deletes the source when not; both go through the
+scope's error wrapper, and `Cellar.move` announces the same keys either way.
+`ObjectMover`'s promise: afterwards the destination holds the object with its
+content type, metadata and last-modified time and the source holds none (a move
+writes no bytes, so the time the object was written stays, as it does for a
+metadata change); a crash leaves the source,
+the destination or both, never neither, and never a destination that holds one
+object's bytes with another's metadata; a missing source throws
+`FileNotFoundError` naming it and changes nothing; the key rule of a write
+applies to the destination, and a refused move leaves the source as it was.
+`EncryptedBackend` moves by the keys its resolver gives, as `copy` decides:
+an object that is not encrypted, two keys that do not resolve (a locked copy)
+and the same key on both sides are the inner backend's move, since the
+ciphertext does not depend on the storage key; exactly one resolved key throws
+`EncryptionKeyMissingError` and moves nothing; two different keys re-encrypt
+into the destination and then delete the source; that move writes new bytes,
+so it is the one move that takes a new time. Held by the "the move
+capability" group of `batteries/conformance_battery.dart` (every backend that
+offers one), the "move over …" groups of `batteries/scope_battery.dart` (one
+result whether the stack renames or copies), the "move key-resolution matrix"
+group of `batteries/encrypted_battery.dart`, the "The mover" group of
+`batteries/stack_battery.dart`, `batteries/move_time_battery.dart` (the time,
+the records left, over a chunk store on the VM and over IndexedDB, plain and
+encrypted, in Chrome), the "move" and "a step with written times" groups of
+`batteries/chunked_atomic_battery.dart` (the one step, pinned) and the "a
+move" group of `platform/web/indexed_db_commit_battery.dart` (the requests of
+the commit, and a commit that aborts).
+
+`ForwardingBackend` (`lib/src/decorators/forwarding/forwarding_backend.dart`)
+is the public base for a decorator of one's own: it forwards the whole
+contract to `inner`, and it obeys the ownership law like the other
+decorators. Its `dispose()` marks the wrapper disposed and never touches
+`inner`, so every forwarded member then throws `StateError` while `inner`
+keeps working for whoever built it.
+
+Two rules:
+
+1. **A wrapper computes its value from its inner backend's, and never offers
+   what it cannot deliver.** A wrapper that does not understand a capability
+   offers null for it. A layer is not what it wraps: a chunk layer is not a
+   chunk store, and a wrapper that changes the bytes a database file holds
+   would not offer the host.
+2. **The full constructor is the wall.** Every field of the
+   `BackendCapabilities` constructor is required, so a capability added later
+   stops every wrapper from compiling until it decides to offer or hide it.
+   `BackendCapabilities.none()` is the answer of a backend that offers
+   nothing, and the default of `ForwardingBackend`. `make test-guards`
+   refuses a type test or a cast to `DatabaseFileHost` or `ChunkStoreBacking`
+   anywhere in `lib/`.
+
+To add a capability, follow the recipe in [`UPDATING.md`](UPDATING.md).
+
+---
+
 ## Database files
 
 Cellar stores **objects**: bytes by key, streamed whole. Some things an
@@ -630,14 +1017,16 @@ no platform.
 whatever the backend needs so an engine can open it), `isDatabaseFile`,
 and `copyDatabaseFile`. It is deliberately NOT part of `StorageBackend` —
 a remote object store cannot host a file an engine holds open, and the
-`StorageBackend` contract is what every backend can honor. `FileSystemBackend`
-and `IndexedDbBackend` implement it; `ChunkedBackend` and
-`EncryptedBackend` implement it by forwarding to what they wrap and
-throw `DatabaseFileUnsupportedError` when that is not a host.
+`StorageBackend` contract is what every backend can honor. A caller finds
+the host by reading `backend.capabilities.databaseFiles`: the host, or null.
+`FileSystemBackend` and `IndexedDbBackend` are hosts and offer themselves.
+`ChunkedBackend` and `EncryptedBackend` are not hosts: each offers the host
+of what it wraps, the same object, or null when that has none. `StorageScope`
+throws `DatabaseFileUnsupportedError` on a null.
 
 **Database files bypass encryption.** The engine owns the bytes and reads
-them through its own file handle, so `EncryptedBackend` forwards the
-three calls untouched. An app that needs the contents encrypted asks the
+them through its own file handle, so `EncryptedBackend` offers the inner
+host as it is. An app that needs the contents encrypted asks the
 engine to encrypt them.
 
 The facade doors: `Cellar.databaseFile(key, bucket:)` answers the file
@@ -660,10 +1049,12 @@ IndexedDB database is not a record.
 | creates storage | no — the engine creates the file | no — the engine creates the database |
 | `isDatabaseFile` | always false: every key is a file already | registry lookup |
 | `exists` / `head` / `list` | the ordinary object operations, because it IS a file | object first, then the registry; a registered key lists with `size` summed from the database, `contentType` null, empty metadata, and `lastModified` from the last resolve |
+| `listPage` | the file is an ordinary entry of the walk | the walk goes through the objects, then the registry, with one cursor whose first character names the source: `o` and the chunk layer's cursor while in the objects, `d` and the last registry key while in the registry (a bare `d` is the start of the registry). A page whose objects end inside it goes on into the registry for the room it has left. A registry key that is also an object is returned once, with the objects. A database file's `storedBytes` is the summed size `head` reports, so a page costs a connection for each database file it returns |
 | object read (`read`, `readStream`, `readRange`, `materialize`, `updateMetadata`) | the file's bytes, like any object | `FileNotFoundError` — there is no object body |
 | `delete` | removes the file | removes the object, then the database, then the registry record |
 | `deletePrefix` | removes every matching file, companions included | removes matching objects and every registered database file under the prefix |
 | `copy` | a byte copy | a whole-database copy: stores, key paths, auto-increment, indexes, keys and values |
+| `move` through a scope | a rename of the file: no byte is copied | a whole-database copy, then the source is deleted (IndexedDB has no rename); the destination is a database file with the same records and the source is gone, as on the filesystem |
 | companion files | an engine's own extra files (a journal, a lock file) are ordinary sibling keys, so a prefix with no trailing slash removes the file and its companions together | the engine keeps everything inside its one database |
 
 Two rules follow from the table:
@@ -734,7 +1125,23 @@ The structural model — two organizational concepts:
   method; defaults to `defaultBucket`). Cross-bucket operations
   (`copyAcrossBuckets`, `moveAcrossBuckets`, `moveBucket`
   with optional key filter) stream through the facade, carrying
-  metadata.
+  metadata. A move onto the same key in the same bucket (`move`,
+  `moveAcrossBuckets`) does nothing to the object and announces nothing,
+  and a missing object still throws `FileNotFoundError`: a move that copies
+  then deletes would, on one key, delete the object. `moveBucket` onto the
+  same bucket throws `ArgumentError`. A `move` within one bucket is a rename
+  where the backend offers `capabilities.move`; `moveAcrossBuckets` and
+  `moveBucket` are always a copy then a delete, because two buckets are two
+  backends: their cost is the object's bytes twice, whatever the backends are,
+  and a crash between the two steps leaves the object in both buckets.
+  `moveBucket` walks the source with `listPage`, a hundred keys at a time, and
+  moves and deletes each key a page returned: a page promises every object that
+  exists for the whole walk, so the deletes cost the walk nothing, and nothing
+  holds the whole bucket or reads every object's metadata. The keys of a page
+  and the key its filter receives are the ones the caller wrote.
+  `patchMetadata` is `head` then `updateMetadata` with the merged map and
+  the content type `head` returned: one crash-atomic step on one key, not
+  a method of the backend contract.
 - **keyPrefix** applies one namespace across the whole cellar (tenant
   scoping: `'user/$uid'`). One cellar = one namespace; apps needing
   several open several cellars. `StorageScope` stamps the prefix on
@@ -862,7 +1269,8 @@ test/
   batteries/    the specs: conformance (the StorageBackend contract,
                 parameterized over any backend), core vocabulary, scope,
                 chunked, encrypted, cellar facade, decorator stacks
-  harness/      in-memory backend, forwarding backend, fake encryptor,
+  harness/      in-memory backend, faulty and atomic backends, a capability
+                wrapper, fake encryptor,
                 temp dirs, and the volatile file system: an in-memory
                 FileSystemOs that keeps durable and pending state apart
                 and builds every disk state a crash may leave
@@ -925,4 +1333,4 @@ IndexedDB) run in its full-test CI matrix.
 
 ## The one-line summary
 
-> **One `StorageBackend` contract, pinned identically on the VM and in real Chrome by one conformance battery, is implemented by two backends and wrapped by two decorators under one `Cellar` facade that adds buckets, a key prefix and a lifecycle, with database files as a capability beside the contract.**
+> **One `StorageBackend` contract, pinned identically on the VM and in real Chrome by one conformance battery, is implemented by two backends and wrapped by two decorators under one `Cellar` facade that adds buckets, a key prefix and a lifecycle, with capabilities, database files the first, as a value beside the contract.**

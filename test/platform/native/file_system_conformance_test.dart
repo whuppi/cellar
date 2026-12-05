@@ -7,11 +7,14 @@ library;
 
 import 'dart:io';
 
+import 'package:cellar/cellar_lowlevel.dart'
+    show ChunkedBackend, EncryptedBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/conformance_battery.dart';
+import '../../harness/fake_encryptor.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -44,5 +47,28 @@ void main() {
     create: () =>
         FileSystemBackend('/volatile/${counter++}', os: VolatileFileSystem()),
     supportsMaterialize: true,
+  );
+
+  // The stacks a filesystem bucket is built into: records of the chunk layer
+  // in files, and the encryption layer over the files.
+  runStorageBackendConformance(
+    'ChunkedBackend over FileSystemBackend',
+    create: () => ChunkedBackend(
+      backing: FileSystemBackend(
+        '/volatile/${counter++}',
+        os: VolatileFileSystem(),
+      ),
+    ),
+  );
+  runStorageBackendConformance(
+    'EncryptedBackend over FileSystemBackend',
+    create: () => EncryptedBackend(
+      inner: FileSystemBackend(
+        '/volatile/${counter++}',
+        os: VolatileFileSystem(),
+      ),
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('conformance-key'),
+    ),
   );
 }

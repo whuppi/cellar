@@ -5,15 +5,19 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
-import 'package:cellar/src/decorators/chunked/chunk_store_backing.dart';
+import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
+import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/key_validation.dart';
+import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/core/errors.dart';
 
@@ -62,6 +66,21 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
 
   @override
   String get disposeLabel => 'IndexedDbBackend';
+
+  /// This backend hosts database files itself, through its registry; the
+  /// raw store beneath it is not offered, since the chunk layer above it is
+  /// this class.
+  @override
+  BackendCapabilities get capabilities => _capabilities;
+
+  // The chunk layer's mover: the raw store has a chunk store, so a move
+  // copies the chunk records and then commits in one step that keeps the
+  // time the object was written.
+  late final BackendCapabilities _capabilities = BackendCapabilities(
+    databaseFiles: this,
+    chunkStore: null,
+    move: _IndexedDbMover(this, super.capabilities.move!),
+  );
 
   @override
   Future<void> dispose() async {
@@ -122,6 +141,9 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
             'answers an IndexedDB database',
       );
     }
+    // A copy onto the database itself would delete it before rewriting it,
+    // and a tab that dies between the two loses the file.
+    if (target.databaseName == source.databaseName) return;
     await _copyDatabaseFileDb(
       source.databaseName,
       sourceKey,
@@ -156,6 +178,82 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
       if (listed.add(record.key)) results.add(await _databaseFileInfo(record));
     }
     return results;
+  }
+
+  // A walk covers two sources, objects first and then the database-file
+  // registry, with one cursor: its first character says which source the
+  // walk is in. `o<cursor of the chunk layer>` is in the objects. `d<key>` is
+  // in the registry and resumes after that registry key; a bare `d` is the
+  // start of the registry. A page whose objects end inside it goes on into
+  // the registry for the room it has left; when it has none left, its cursor
+  // is the bare `d`. A registry key that is also an object is returned with
+  // the objects, as [list] returns it, and skipped here.
+  static const String _objectsTag = 'o';
+  static const String _registryTag = 'd';
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) async {
+    checkNotDisposed();
+    validatePageLimit(limit);
+    var entries = <ObjectEntry>[];
+    var after = '';
+    if (cursor == null || cursor.startsWith(_objectsTag)) {
+      final page = await super.listPage(
+        prefix,
+        cursor: cursor?.substring(_objectsTag.length),
+        limit: limit,
+      );
+      final next = page.cursor;
+      if (next != null) {
+        return ListPage(entries: page.entries, cursor: '$_objectsTag$next');
+      }
+      if (page.entries.length >= limit) {
+        return ListPage(entries: page.entries, cursor: _registryTag);
+      }
+      entries = [...page.entries];
+    } else if (!cursor.startsWith(_registryTag)) {
+      throw ArgumentError.value(
+        cursor,
+        'cursor',
+        'not a cursor this backend made for the prefix "$prefix"',
+      );
+    } else {
+      after = cursor.substring(_registryTag.length);
+      if (after.isNotEmpty && !after.startsWith(prefix)) {
+        throw ArgumentError.value(
+          cursor,
+          'cursor',
+          'not a cursor this backend made for the prefix "$prefix"',
+        );
+      }
+    }
+    final room = limit - entries.length;
+    final records = await _raw.databaseFilesPage(
+      prefix,
+      after: after.isEmpty ? null : after,
+      limit: room,
+    );
+    for (final record in records) {
+      if (await super.exists(record.key)) continue;
+      entries.add(
+        ObjectEntry(
+          key: record.key,
+          storedBytes: await _databaseFileDbSize(
+            record.databaseName,
+            record.key,
+          ),
+          lastModified: record.openedAt,
+        ),
+      );
+    }
+    return ListPage(
+      entries: entries,
+      cursor: records.length < room ? null : '$_registryTag${records.last.key}',
+    );
   }
 
   @override
@@ -202,6 +300,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
         contentType: null,
         metadata: const {},
         lastModified: record.openedAt,
+        encrypted: false,
       );
 
   // ══════════════════════════════════════════════════════════════════════
@@ -250,10 +349,7 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     // names the object, not the chunk record.
     final parts = <JSAny>[];
     for (var i = 0; i < manifest.chunkCount; i++) {
-      final bytes = await namingKey(
-        key,
-        () => backing.read(chunkKeyFor(key, manifest.generation, i)),
-      );
+      final bytes = await readChunk(key, manifest.generation, i);
       parts.add(bytes.toJS);
     }
 
@@ -288,6 +384,26 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
 // backing — no JS runtime required for unit tests.
 // ══════════════════════════════════════════════════════════════════════════
 
+/// The mover [IndexedDbBackend] offers: the chunk layer's for an object, and a
+/// whole-database copy then deletion for a database file, which has no
+/// manifest and chunk records for the chunk layer to move.
+final class _IndexedDbMover implements ObjectMover {
+  _IndexedDbMover(this._backend, this._objects);
+
+  final IndexedDbBackend _backend;
+  final ObjectMover _objects;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) async {
+    if (await _backend.isDatabaseFile(sourceKey)) {
+      await _backend.copy(sourceKey, destKey);
+      await _backend.delete(sourceKey);
+      return;
+    }
+    return _objects.move(sourceKey, destKey);
+  }
+}
+
 class _RawIndexedDbBackend
     with DisposeGuard
     implements StorageBackend, ChunkStoreBacking {
@@ -315,6 +431,14 @@ class _RawIndexedDbBackend
 
   @override
   String get disposeLabel => 'IndexedDbBackend';
+
+  @override
+  late final BackendCapabilities capabilities = BackendCapabilities(
+    databaseFiles: null,
+    chunkStore: this,
+    // IndexedDB has no rename.
+    move: null,
+  );
 
   @override
   Future<void> dispose() async {
@@ -450,13 +574,16 @@ class _RawIndexedDbBackend
 
   // ── Write transactions ──
 
-  /// The first failure a write reported, kept as text. After a backing-store
-  /// error Chrome closes every connection of the origin, and the writes that
-  /// follow fail with an `InvalidStateError` that says nothing about why.
+  /// The first failure a write reported since a write last committed, kept as
+  /// text. A browser may close every connection of the origin after a
+  /// backing-store error (Chrome was observed to), and the writes that follow
+  /// then fail with an `InvalidStateError` that says nothing about why. The
+  /// failure is forgotten when a write commits: the connection works.
   String? _firstWriteFailure;
 
   /// The error a failed write to [key] is reported as. Records the first
-  /// failure, and ties a later `InvalidStateError` to it.
+  /// failure, and says of a later `InvalidStateError` that it may follow from
+  /// it: the error alone does not tell the cause.
   WriteError _writeFailed(String key, Object? failure) {
     final mapped = mapWriteFailure(key, failure);
     final earlier = _firstWriteFailure;
@@ -464,8 +591,8 @@ class _RawIndexedDbBackend
       return WriteError(
         key,
         cause:
-            'the connection was closed after an earlier write failed '
-            '($earlier): ${mapped.cause}',
+            'an earlier write failed ($earlier), and this failure might '
+            'follow from it: ${mapped.cause}',
       );
     }
     _firstWriteFailure ??= '${mapped.cause}';
@@ -482,14 +609,18 @@ class _RawIndexedDbBackend
     List<String> stores,
     String key,
     T Function(_WriteTx tx) body,
-  ) async => _commit(
-    await _getDb((failure) => _writeFailed(key, failure)),
-    stores,
-    key,
-    body,
-    durability: _durability,
-    failed: _writeFailed,
-  );
+  ) async {
+    final result = await _commit(
+      await _getDb((failure) => _writeFailed(key, failure)),
+      stores,
+      key,
+      body,
+      durability: _durability,
+      failed: _writeFailed,
+    );
+    _firstWriteFailure = null;
+    return result;
+  }
 
   // ── Write ──
 
@@ -643,39 +774,229 @@ class _RawIndexedDbBackend
 
   // ── The chunk layer's steps ──
 
+  /// The range of the keys that begin with [prefix] and, when [after] is
+  /// given, come after it. The browser keeps keys in UTF-16 code-unit order,
+  /// the order Dart compares strings in.
+  web.IDBKeyRange _recordRange(String prefix, String? after) => after == null
+      ? web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS)
+      : web.IDBKeyRange.bound(after.toJS, '$prefix\uffff'.toJS, true);
+
   @override
-  Future<List<String>> listKeys(String prefix) => _reading(prefix, () async {
-    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+  Future<List<String>> listKeys(String prefix, {String? after, int? limit}) =>
+      _reading(prefix, () async {
+        if (limit != null) validatePageLimit(limit);
+        final range = _recordRange(prefix, after);
+        final store = await _readStore(prefix);
+        final request = limit == null
+            ? store.getAllKeys(range)
+            : store.getAllKeys(range, limit);
+        final keys = await _readRequest(request, prefix);
+        return [
+          for (final key in (keys! as JSArray<JSAny?>).toDart)
+            (key! as JSString).toDart,
+        ];
+      });
+
+  /// Records of this store as entries, `r` plus the last key as the cursor.
+  /// The keys and the values come from two requests of one transaction over
+  /// the same range and count, so they are the same records in the same
+  /// order. Every record is an entry here: this layer knows no suffixes.
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) => _reading(prefix, () async {
+    validatePageLimit(limit);
+    final range = _recordRange(prefix, cursorKey(cursor, 'r', prefix));
     final store = await _readStore(prefix);
-    final keys = await _readRequest(store.getAllKeys(range), prefix);
-    return [
-      for (final key in (keys! as JSArray<JSAny?>).toDart)
-        (key! as JSString).toDart,
-    ];
+    final keysRequest = store.getAllKeys(range, limit);
+    final valuesRequest = store.getAll(range, limit);
+    final keys = (await _readRequest(keysRequest, prefix))! as JSArray<JSAny?>;
+    final values =
+        (await _readRequest(valuesRequest, prefix))! as JSArray<JSAny?>;
+    final entries = <ObjectEntry>[];
+    final dartKeys = keys.toDart;
+    final dartValues = values.toDart;
+    for (var i = 0; i < dartKeys.length; i++) {
+      final key = (dartKeys[i]! as JSString).toDart;
+      final info = _parseObjectInfo(key, dartValues[i]!);
+      entries.add(
+        ObjectEntry(
+          key: key,
+          storedBytes: info.size,
+          lastModified: info.lastModified,
+        ),
+      );
+    }
+    return ListPage(
+      entries: entries,
+      cursor: dartKeys.length < limit
+          ? null
+          : 'r${(dartKeys.last! as JSString).toDart}',
+    );
   });
 
   @override
   Future<void> applyAtomically({
     required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
     required List<String> deletes,
-  }) => _write(
-    [_storeName],
-    puts.keys.firstOrNull ?? deletes.firstOrNull ?? '',
-    (tx) {
-      final store = tx.store(_storeName);
-      for (final entry in puts.entries) {
-        final record = _buildRecord(
-          entry.value.bytes,
-          entry.value.options.contentType,
-          entry.value.options.metadata,
+    List<String> absent = const [],
+    String? noManifestUnder,
+    String? unlessExists,
+    Map<String, DateTime> writtenAt = const {},
+  }) async {
+    for (final key in writtenAt.keys) {
+      if (!puts.containsKey(key)) {
+        throw ArgumentError.value(
+          key,
+          'writtenAt',
+          'a time can only be given to a record among the puts',
         );
-        store.put(record, entry.key.toJS);
       }
-      for (final key in deletes) {
-        store.delete(key.toJS);
+    }
+    final errorKey = puts.keys.firstOrNull ?? deletes.firstOrNull ?? '';
+    final checked = absent.isNotEmpty || noManifestUnder != null;
+    return _write([_storeName, if (checked) _enginesStore], errorKey, (tx) {
+      void place() {
+        final store = tx.store(_storeName);
+        for (final entry in puts.entries) {
+          final record = _buildRecord(
+            entry.value.bytes,
+            entry.value.options.contentType,
+            entry.value.options.metadata,
+            writtenAt: writtenAt[entry.key],
+          );
+          store.put(record, entry.key.toJS);
+        }
+        for (final key in deletes) {
+          store.delete(key.toJS);
+        }
       }
-    },
-  );
+
+      if (checked) {
+        _requireFreeKey(
+          tx,
+          errorKey,
+          absent,
+          noManifestUnder,
+          unlessExists,
+          false,
+          place,
+        );
+      } else {
+        place();
+      }
+    });
+  }
+
+  /// Places, inside [tx] (which spans the objects and the registry of database
+  /// files), the requests that check the key rule for the object or database
+  /// file named by the error key [key]: none of the objects named by the
+  /// manifest records [absent] may exist, as an object or as a database
+  /// file, and no manifest record or registry key may begin with
+  /// [noManifestUnder]. A violation aborts the transaction with a
+  /// [KeyConflictError], so nothing the transaction wrote becomes visible.
+  /// The requests are placed nearest ancestor first, and their results are
+  /// delivered in that order, so the first violation is the nearest.
+  ///
+  /// A violation is waived when [unlessExists] exists in the store the write
+  /// is for: the manifest record of the object in the objects store, or the
+  /// key of the database file in the registry, when [inRegistry]. The waiver
+  /// is by kind: replacing an object creates no conflict, and neither does
+  /// reopening a database file, but a database file at the key does not waive
+  /// an object written there, nor an object a database file. That lookup is
+  /// placed only when a violation is found.
+  ///
+  /// [whenFree] places what the transaction writes. It runs after every check
+  /// and every waiver lookup has answered and none failed, so the lookup of
+  /// [unlessExists] sees the store as it was before this transaction, and
+  /// nothing is written before the checks pass. With no violation the checks
+  /// are one round of requests, answered together.
+  void _requireFreeKey(
+    _WriteTx tx,
+    String key,
+    List<String> absent,
+    String? noManifestUnder,
+    String? unlessExists,
+    bool inRegistry,
+    void Function() whenFree,
+  ) {
+    const suffix = ChunkedBackend.manifestSuffix;
+    String objectOf(String record) => record.endsWith(suffix)
+        ? record.substring(0, record.length - suffix.length)
+        : record;
+    bool found(JSAny? count) => (count! as JSNumber).toDartInt > 0;
+    final files = tx.store(_storeName);
+    final engines = tx.store(_enginesStore);
+
+    // Every request goes through [ask], which counts it until its answer has
+    // been handled, so the last answer places the writes.
+    var pending = 0;
+    void answered() {
+      pending--;
+      if (pending == 0 && !tx.failed) whenFree();
+    }
+
+    void ask(web.IDBRequest request, void Function(JSAny? value) then) {
+      pending++;
+      tx.read(request, (value) {
+        then(value);
+        answered();
+      });
+    }
+
+    void conflict(String object) {
+      final own = unlessExists;
+      if (own == null) {
+        tx.fail(KeyConflictError(key, conflictsWith: object));
+        return;
+      }
+      final store = inRegistry ? engines : files;
+      ask(store.count(own.toJS), (count) {
+        if (!found(count)) {
+          tx.fail(KeyConflictError(key, conflictsWith: object));
+        }
+      });
+    }
+
+    for (final record in absent) {
+      final object = objectOf(record);
+      ask(files.count(record.toJS), (count) {
+        if (found(count)) conflict(object);
+      });
+      ask(engines.count(object.toJS), (count) {
+        if (found(count)) conflict(object);
+      });
+    }
+    final prefix = noManifestUnder;
+    if (prefix != null) {
+      final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+      // A key cursor holds one key at a time, and stops at the first manifest
+      // record: chunk records and leftovers of a write that died have none
+      // and are not objects. The request answers once per key, so it counts
+      // as pending until the walk ends.
+      pending++;
+      tx.read(files.openKeyCursor(range), (cursor) {
+        if (cursor == null) {
+          answered();
+          return;
+        }
+        final recordKey = ((cursor as web.IDBCursor).key! as JSString).toDart;
+        if (recordKey.endsWith(suffix)) {
+          conflict(objectOf(recordKey));
+          answered();
+          return;
+        }
+        cursor.continue_();
+      });
+      ask(engines.getAllKeys(range, 1), (keys) {
+        final first = (keys! as JSArray<JSAny?>).toDart.firstOrNull;
+        if (first != null) conflict((first as JSString).toDart);
+      });
+    }
+    if (pending == 0) whenFree();
+  }
 
   @override
   Future<void> changeMetadata(
@@ -725,17 +1046,31 @@ class _RawIndexedDbBackend
   // ── Database-file registry — the keys this bucket hosts database files for ──
 
   Future<void> registerDatabaseFile(String key, String databaseName) =>
-      _write([_enginesStore], key, (tx) {
-        final record =
-            <String, Object?>{
-                  'databaseName': databaseName,
-                  // Refreshed on every resolve, and reported as the engine
-                  // file's lastModified — IndexedDB tracks no timestamps of
-                  // its own, and the engine writes without telling cellar.
-                  'openedAt': DateTime.now().toUtc().millisecondsSinceEpoch,
-                }.jsify()
-                as JSObject;
-        tx.store(_enginesStore).put(record, key.toJS);
+      _write([_enginesStore, _storeName], key, (tx) {
+        _requireFreeKey(
+          tx,
+          key,
+          [
+            for (final ancestor in keyAncestors(key))
+              '$ancestor${ChunkedBackend.manifestSuffix}',
+          ],
+          '$key/',
+          key,
+          true,
+          () {
+            final record =
+                <String, Object?>{
+                      'databaseName': databaseName,
+                      // Refreshed on every resolve, and reported as the
+                      // engine file's lastModified — IndexedDB tracks no
+                      // timestamps of its own, and the engine writes without
+                      // telling cellar.
+                      'openedAt': DateTime.now().toUtc().millisecondsSinceEpoch,
+                    }.jsify()
+                    as JSObject;
+            tx.store(_enginesStore).put(record, key.toJS);
+          },
+        );
       });
 
   Future<void> unregisterDatabaseFile(String key) =>
@@ -753,6 +1088,32 @@ class _RawIndexedDbBackend
 
   Future<List<_DatabaseFileRecord>> databaseFilesWithPrefix(String prefix) =>
       _reading(prefix, () => _databaseFilesWithPrefix(prefix));
+
+  /// At most [limit] registry records whose key begins with [prefix] and
+  /// comes after [after], in key order. The keys and the values come from two
+  /// requests of one transaction over the same range and count.
+  Future<List<_DatabaseFileRecord>> databaseFilesPage(
+    String prefix, {
+    required String? after,
+    required int limit,
+  }) => _reading(prefix, () async {
+    final range = _recordRange(prefix, after);
+    final store = await _readStoreNamed(_enginesStore, prefix);
+    final keysRequest = store.getAllKeys(range, limit);
+    final valuesRequest = store.getAll(range, limit);
+    final keys = (await _readRequest(keysRequest, prefix))! as JSArray<JSAny?>;
+    final values =
+        (await _readRequest(valuesRequest, prefix))! as JSArray<JSAny?>;
+    final dartKeys = keys.toDart;
+    final dartValues = values.toDart;
+    return [
+      for (var i = 0; i < dartKeys.length; i++)
+        _parseDatabaseFileRecord(
+          (dartKeys[i]! as JSString).toDart,
+          dartValues[i]!,
+        ),
+    ];
+  });
 
   Future<List<_DatabaseFileRecord>> _databaseFilesWithPrefix(
     String prefix,
@@ -901,6 +1262,7 @@ class _RawIndexedDbBackend
       contentType: contentType,
       metadata: metadata,
       lastModified: lastModified,
+      encrypted: false,
     );
   }
 }
@@ -989,6 +1351,9 @@ class _WriteTx {
 
   /// The first error handed to [fail], or thrown out of the body.
   Object? _failure;
+
+  /// Whether the write has been given up: the transaction is aborting.
+  bool get failed => _failure != null;
 
   /// The error of the first request that failed.
   web.DOMException? _requestError;
@@ -1106,14 +1471,17 @@ ReadError mapReadFailure(String key, Object? failure) {
 
 /// Runs [body], a read for [key]. What the browser fails with, a thrown JS
 /// error included, is a [ReadError]; a [StorageError] the body raised passes
-/// through, and so does a [StateError], which is a caller's mistake (a use
-/// after dispose), never the store's failure.
+/// through, and so do a [StateError] (a use after dispose) and an
+/// [ArgumentError] (a bad page limit or cursor), which are a caller's
+/// mistakes, never the store's failure.
 Future<T> _reading<T>(String key, Future<T> Function() body) async {
   try {
     return await body();
   } on StorageError {
     rethrow;
   } on StateError {
+    rethrow;
+  } on ArgumentError {
     rethrow;
   } catch (error, stack) {
     Error.throwWithStackTrace(mapReadFailure(key, error), stack);

@@ -107,6 +107,38 @@ CONTENT RULES (never change)
 
 <!-- Add new versions below, newest first. -->
 
+## 2.0.0-dev.2
+
+Metadata that is checked and patched, listing in pages, declared backend capabilities, a key that is an object or a folder of objects, and `move` by rename. Migrating from 1.0.0: the [migration guide](https://github.com/whuppi/cellar/blob/dev/docs/MIGRATION.md#from-100-to-200) has the before and after code for each breaking change.
+
+- **Breaking:** `ObjectInfo` takes a required `encrypted` argument, and an encrypted object's `metadata` no longer holds `encrypted` and `originalSize` → read `info.encrypted` where you read `info.metadata['encrypted']` and `info.size` for the plain size; a custom `StorageBackend` passes `encrypted: false`
+- **Breaking:** a write, `updateMetadata` or `patchMetadata` whose metadata uses `generation`, `chunkCount`, `totalSize`, `encrypted`, `originalSize` or a name beginning `cellar.` throws an `ArgumentError` → rename the key; those names are cellar's own, and a caller's value could make a large or encrypted object unreadable
+- **Breaking:** `StorageBackend` has a new abstract member, `capabilities` → add `BackendCapabilities get capabilities => const BackendCapabilities.none();` to your backend, or build the value from your inner backend's when you wrap one; extend `ForwardingBackend` to wrap a backend without writing the forwarding
+- **Breaking:** `StorageBackend` has a new abstract member, `listPage(prefix, {cursor, limit})` → implement it, returning at most `limit` objects as a `ListPage` with a cursor that is null when the walk is complete (a minimal body for a small backend is in the [migration guide](https://github.com/whuppi/cellar/blob/dev/docs/MIGRATION.md#custom-backends)); a decorator on `ForwardingBackend` that hides or renames keys overrides it beside `list`
+- **Breaking:** a write, copy, move, `databaseFile` or metadata change onto a key with a segment that ends in `.meta.json` or contains `.cellar_write.` or `.cellar_tombstone.` throws `InvalidKeyError` on every platform → rename the segment; cellar keeps an object's metadata file, a write's temp file and a Windows delete's tombstone under those names, and reading, deleting and listing a key already stored under one still work
+- **Breaking:** a write, copy, move or `databaseFile` that would make a key both an object and a folder of objects (`a/x` while `a` is an object, or `a` while `a/x` is) throws `KeyConflictError` naming both keys on every platform, where web allowed it and the filesystem threw a `WriteError` → keep the objects on separate paths; a store that already holds both keeps working, and a custom `StorageBackend` must throw it too
+- **Breaking:** the `BackendCapabilities` constructor has a new required argument, `move` → pass `move: null` where you build one, or `inner.capabilities.move` when your wrapper moves exactly as its inner backend does; a backend that can rename an object implements `ObjectMover` and passes itself
+- Added `listPage`, `ListPage` and `ObjectEntry` — use `Cellar.listPage` instead of `list` to walk a large bucket a page at a time, or when you do not need metadata; no order is promised, and an entry holds the key, the bytes stored (not the plain size) and the last-modified time
+- Added `KeyConflictError`, a `StorageError` with the refused `key` and the `conflictsWith` key of the object in the way — delete that object or choose another key, nothing was written
+- Added `ObjectInfo.encrypted` — whether an object is stored encrypted, set for what `head`, `list` and every stack above the encryption layer return
+- Added `Cellar.patchMetadata` and `StorageScope.patchMetadata` — change some metadata keys and remove others in one step, leaving the bytes and the content type as they are
+- Added `validateMetadata` — checks a metadata map against the names cellar keeps, before you write it
+- Added `BackendCapabilities` and `StorageBackend.capabilities` — what a backend can do beyond the contract, as a value read once; a decorator builds its value from its inner backend's, so a stack over a backend that cannot host database files offers none
+- Added `ObjectMover` and `capabilities.move` — a filesystem `move` now renames the file, so it no longer costs the object's size, and a move keeps the time the object was written on every stack `Cellar.open` builds, the browser's and the encrypted ones included
+- Added `ForwardingBackend` — the base for a decorator of your own: it forwards the whole contract, offers no capability until you pass one through, and never disposes the backend it wraps
+- Added `ChunkStoreBacking` — the atomic record steps a backend may offer the chunk layer, found as `capabilities.chunkStore`; without it the layer keeps the same promise in more steps
+- Changed `DatabaseFileHost` to be found as `backend.capabilities.databaseFiles` and never by a type test — a backend of your own that hosts database files returns itself there
+- Fixed listing a filesystem bucket reading one object's metadata at a time — `list` now reads many at once, in batches of 32
+- Fixed `move` or `moveAcrossBuckets` onto an object's own key deleting the object, and `moveBucket` onto the same bucket emptying it — a move onto the same key now leaves the object as it is and announces nothing, and `moveBucket` onto the same bucket throws an `ArgumentError`
+- Fixed a metadata key named like one of cellar's own (`generation`, `chunkCount`, `totalSize`, `encrypted`, `originalSize`) making a large or encrypted object unreadable or the wrong size — such a write now throws an `ArgumentError`, and reading metadata back and writing it again always works
+- Fixed `materialize` on web throwing `FileNotFoundError` for an object that exists but lost a chunk — it now throws `CorruptedFileError`, as `read` does
+- Fixed `copyDatabaseFile` onto the same host and key deleting the database on web before rewriting it, so a tab closed in between lost the file — it now does nothing when the source exists, and throws `FileNotFoundError` when it does not
+- Fixed an object on the filesystem being replaced by another object's metadata file — writing `x.meta.json` and then `x` with metadata overwrote the bytes of `x.meta.json`, and a write temp name could replace an object the same way; such keys are now refused for writes
+- Fixed an error from a `Cellar` or `StorageScope` with a `keyPrefix` naming `user/u1/x` where the caller wrote `x` — every `StorageError` now names the key the caller used, with its type, cause and stack unchanged
+- Fixed `moveBucket` under a `keyPrefix` moving the wrong key (a `FileNotFoundError`, or another object moved and deleted) and holding the whole bucket — it now moves each key as you wrote it, gives `filter` that key, and walks the bucket a page at a time
+- Fixed a filesystem write failing for ever when a crash left a metadata file or write temp in the key's folder — one over a day old is now removed, a younger one stops the write with an error naming the file, and `sweepTombstones` removes orphaned metadata files; a file that is not cellar's own is kept
+- Fixed a web write error saying the connection was closed after an earlier write failed, long after that failure — the earlier failure is forgotten once a write commits, and the message now says only that an earlier write failed and that this failure might follow from it
+
 ## 2.0.0-dev.1
 
 A filesystem or web write now lands whole or not at all, and storage failures are typed errors that are the same on every platform. Migrating from 1.0.0: the [migration guide](https://github.com/whuppi/cellar/blob/dev/docs/MIGRATION.md#from-100-to-200) has the before and after code for each breaking change.

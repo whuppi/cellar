@@ -1,0 +1,41 @@
+/// The metadata names cellar keeps in a stored record.
+///
+/// A layer stores its own facts in the metadata map of the layer below, next
+/// to what the application wrote. These five names are written to storage
+/// and never change; every other place that needs one imports it from here.
+library;
+
+/// The chunk layer's write generation.
+const String metaGeneration = 'generation';
+
+/// The chunk layer's number of chunk records.
+const String metaChunkCount = 'chunkCount';
+
+/// The chunk layer's logical size.
+const String metaTotalSize = 'totalSize';
+
+/// The encryption layer's marker for an object it stored encrypted.
+const String metaEncrypted = 'encrypted';
+
+/// The encryption layer's plaintext size.
+const String metaOriginalSize = 'originalSize';
+
+/// The names `ChunkedBackend` keeps in a manifest.
+const Set<String> chunkedMetadataNames = {
+  metaGeneration,
+  metaChunkCount,
+  metaTotalSize,
+};
+
+/// The names `EncryptedBackend` keeps in an object's metadata.
+const Set<String> encryptedMetadataNames = {metaEncrypted, metaOriginalSize};
+
+/// Every name a layer keeps. The application cannot use any of them.
+const Set<String> reservedMetadataNames = {
+  ...chunkedMetadataNames,
+  ...encryptedMetadataNames,
+};
+
+/// A prefix reserved for names cellar adds in later versions. The
+/// application cannot use a name that begins with it.
+const String reservedMetadataPrefix = 'cellar.';

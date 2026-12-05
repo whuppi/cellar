@@ -26,10 +26,14 @@
 /// almost always "the backend stores it itself" not "the contract bends."
 class ObjectInfo {
   /// All fields are required except the nullable [contentType].
+  ///
+  /// A backend states [encrypted] on purpose: `false` unless it is the
+  /// encryption layer, or a layer that passes the answer of the one below.
   const ObjectInfo({
     required this.key,
     required this.size,
     required this.lastModified,
+    required this.encrypted,
     this.contentType,
     this.metadata = const {},
   });
@@ -58,8 +62,9 @@ class ObjectInfo {
 
   /// Custom key-value metadata.
   ///
-  /// Used for encryption envelope, app-specific tags, etc. All values
-  /// are strings (no nesting, no typed values — keep it simple,
+  /// Exactly what the caller wrote: the names a layer keeps for itself
+  /// (chunking, encryption) are removed before an object is returned. All
+  /// values are strings (no nesting, no typed values — keep it simple,
   /// portable across substrates).
   ///
   /// Empty map means "no metadata," not "metadata unavailable" — every
@@ -79,6 +84,13 @@ class ObjectInfo {
   /// Don't make this nullable to "support" the broken backend.
   final DateTime lastModified;
 
+  /// Whether the object is stored encrypted.
+  ///
+  /// **Always non-null.** Set by the encryption layer for an object it
+  /// stored encrypted; `false` for every object a stack without that layer
+  /// returns, and for an object written as plaintext.
+  final bool encrypted;
+
   /// Create a copy with some fields replaced.
   ObjectInfo copyWith({
     String? key,
@@ -86,18 +98,20 @@ class ObjectInfo {
     String? contentType,
     Map<String, String>? metadata,
     DateTime? lastModified,
+    bool? encrypted,
   }) => ObjectInfo(
     key: key ?? this.key,
     size: size ?? this.size,
     contentType: contentType ?? this.contentType,
     metadata: metadata ?? this.metadata,
     lastModified: lastModified ?? this.lastModified,
+    encrypted: encrypted ?? this.encrypted,
   );
 
-  /// Identity equality: key + size + contentType only. [metadata] and
-  /// [lastModified] are deliberately excluded — a metadata edit or a
-  /// timestamp refresh describes the SAME object, and set/dedup logic
-  /// relies on that. Compare those fields explicitly when they matter.
+  /// Identity equality: key + size + contentType + encrypted only.
+  /// [metadata] and [lastModified] are deliberately excluded — a metadata
+  /// edit or a timestamp refresh describes the SAME object, and set/dedup
+  /// logic relies on that. Compare those fields explicitly when they matter.
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -105,12 +119,14 @@ class ObjectInfo {
           runtimeType == other.runtimeType &&
           key == other.key &&
           size == other.size &&
-          contentType == other.contentType;
+          contentType == other.contentType &&
+          encrypted == other.encrypted;
 
   @override
-  int get hashCode => Object.hash(key, size, contentType);
+  int get hashCode => Object.hash(key, size, contentType, encrypted);
 
   @override
   String toString() =>
-      'ObjectInfo($key, ${size}B${contentType != null ? ', $contentType' : ''})';
+      'ObjectInfo($key, ${size}B${contentType != null ? ', $contentType' : ''}'
+      '${encrypted ? ', encrypted' : ''})';
 }

@@ -73,12 +73,15 @@ Each section covers one release that broke something, newest first; a release th
 
 ## From 1.0.0 to 2.0.0
 
-2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Four ideas changed shape:
+2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `FileEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. Seven ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
 2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
+5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write that uses one of those names throws.
+6. [Keys](#keys): a write refuses a key that names one of cellar's own files, and a key that would be both an object and a folder of objects.
+7. [Custom backends](#custom-backends): `StorageBackend` has a new member, `capabilities`.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed](#renamed).
 
@@ -267,11 +270,167 @@ final text = switch (error) {
 
 A `StateError` that reports using a closed cellar, and an `ArgumentError` for a wrong argument, are programmer errors and are still thrown as they were.
 
+### Metadata
+
+**`ObjectInfo`** — `ObjectInfo.metadata` holds exactly what you wrote. In 1.0.0 an encrypted object's metadata also held cellar's own `encrypted` and `originalSize`; they are gone from it, and `ObjectInfo.encrypted` says whether the object is stored encrypted. `head` and `list` already reported the plain size of an encrypted object in `size`, so `originalSize` needs no replacement. The `encrypted` argument of the `ObjectInfo` constructor is required: a custom `StorageBackend` passes `encrypted: false`, since only the encryption layer knows otherwise. The code compiles unchanged unless it builds an `ObjectInfo`, so search for `metadata['encrypted']` and `metadata['originalSize']`.
+
+Before:
+```dart
+final info = await cellar.head('docs/report');
+final sealed = info!.metadata['encrypted'] == 'true';
+final plainSize = int.parse(info.metadata['originalSize']!);
+```
+After:
+```dart
+final info = await cellar.head('docs/report');
+final sealed = info!.encrypted;
+final plainSize = info.size;
+```
+A custom backend:
+```dart
+return ObjectInfo(
+  key: key,
+  size: size,
+  lastModified: modified,
+  encrypted: false,
+);
+```
+
+**`generation`** — Five metadata names are cellar's own: `generation`, `chunkCount`, `totalSize`, `encrypted` and `originalSize`, and so is every name that begins `cellar.`. A write, `updateMetadata` or `patchMetadata` that uses one now throws an `ArgumentError` naming it, on every platform. In 1.0.0 the write went through, and a caller's `generation` on a large object, or a caller's `encrypted`, could make the object unreadable. The stored spellings are unchanged, so no stored data needs a migration; rename a key of your own that uses one of these names, and rewrite the objects that hold it. `validateMetadata` runs the same check on a map before you write it.
+
+Before:
+```dart
+await cellar.write('docs/report', bytes, metadata: {'generation': '3'});
+```
+After:
+```dart
+await cellar.write('docs/report', bytes, metadata: {'revision': '3'});
+```
+
+### Keys
+
+**`x.meta.json`** — On the filesystem cellar keeps three kinds of file beside your objects: the metadata of an object `x` in `x.meta.json`, the file a write fills before it replaces the object in a name that contains `.cellar_write.`, and the file a Windows delete leaves in a name that contains `.cellar_tombstone.`. A key with a segment that ends in `.meta.json` or contains one of the two markers could be overwritten by one of those files, and a listing hides it. Now a write, copy, move, `databaseFile` or metadata change onto such a key throws `InvalidKeyError` naming the segment, on every platform. Reading, `head`, `exists`, deleting and listing do not refuse such a key, so an object that an earlier version stored under one on web stays readable and deletable. On the filesystem such an object was already unreachable by listing, because a listing hides cellar's own files. The code compiles unchanged: search for keys that end in `.meta.json`.
+
+Before:
+```dart
+await cellar.write('exports/data.meta.json', bytes);
+```
+After:
+```dart
+await cellar.write('exports/data-meta.json', bytes);
+```
+
+**`KeyConflictError`** — An object lives at its key, so a key cannot be both an object and the folder of other objects. On the filesystem, `a` is a file and `a/x` needs a folder named `a`: one of them could never be written. Web stored both. Now every platform refuses the second write with a `KeyConflictError` that carries `key` and `conflictsWith`, and nothing is written. Overwriting an object is never a conflict, and a key is free again once the object that stood in its way is deleted. A store that already holds both `a` and `a/x` on web (written by 1.0.0) keeps working for both keys: you can read, list, overwrite and delete each, and `databaseFile` of a database file that has an object above or below it still resolves. Only a new key that would join the conflict (`a/y` while `a` and `a/x` exist) is refused. The code compiles unchanged unless a `switch` over `StorageError` has no default branch: it needs a `KeyConflictError` case. Search for keys of one object that are a prefix, by `/`, of the key of another.
+
+Before:
+```dart
+await cellar.write('albums/summer', coverBytes);
+await cellar.write('albums/summer/1', photoBytes); // worked on web, WriteError on a phone
+```
+After:
+```dart
+await cellar.write('albums/summer/cover', coverBytes);
+await cellar.write('albums/summer/1', photoBytes);
+```
+
+A custom `StorageBackend` throws `KeyConflictError` in `write`, `writeStream` and `copy` when the key's ancestor is an object or the key is the folder of an object, and `runStorageBackendConformance` checks that. A custom `ChunkStoreBacking.applyAtomically` takes four more optional arguments, `absent`, `noManifestUnder`, `unlessExists` and `writtenAt`; see its documentation. `writtenAt` maps a key among the puts to the time its record is stored as written, instead of the time of the step: the chunk layer passes it when it moves an object, so the object keeps the time it was written, and a key that is not among the puts is an `ArgumentError`. A backing that offers a chunk store and ignores `writtenAt` makes a move stamp the destination with the time of the move; a backing that offers none is moved by a copy and a delete, and takes the time of the copy.
+
+### Custom backends
+
+**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host database files (`databaseFiles`), offer the chunk layer atomic record steps (`chunkStore`) and move an object to another key as one step of its store, keeping the time it was written (`move`, an `ObjectMover`). Each field is the object to call, or null. A backend that offers nothing extra answers `BackendCapabilities.none()`. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: when cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`, and its `dispose()` leaves the inner backend to whoever built it.
+
+Before:
+```dart
+class CountingBackend implements StorageBackend {
+  CountingBackend(this.inner);
+  final StorageBackend inner;
+  int writes = 0;
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) {
+    writes++;
+    return inner.write(key, bytes, options);
+  }
+
+  // ... every other method, each forwarded to inner
+}
+```
+After:
+```dart
+class CountingBackend extends ForwardingBackend {
+  CountingBackend(super.inner);
+  int writes = 0;
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) {
+    writes++;
+    return super.write(key, bytes, options);
+  }
+}
+```
+A backend that implements the interface itself adds the member:
+```dart
+@override
+BackendCapabilities get capabilities => const BackendCapabilities.none();
+```
+A wrapper that keeps its inner backend's capabilities, because it changes no byte a capability depends on:
+```dart
+@override
+BackendCapabilities get capabilities => BackendCapabilities(
+  databaseFiles: inner.capabilities.databaseFiles,
+  chunkStore: inner.capabilities.chunkStore,
+  move: inner.capabilities.move,
+);
+```
+The `BackendCapabilities` constructor has a required `move` field, so every call of it needs one more argument. Pass `move: null` and `StorageScope.move` keeps copying the object and then deleting the source, which is what it did before. Pass `inner.capabilities.move` only when moving through your wrapper gives the same result as moving through the inner backend: the inner mover is called with the keys as they are, and your wrapper never sees the call. A wrapper that stores an object under a name derived from its key (as a chunk layer does) passes `move: null`. A backend that can rename an object implements `ObjectMover` (`Future<void> move(String sourceKey, String destKey)`, whose documentation states the promise: the destination holds the object with its content type, metadata and last-modified time and the source none, a crash leaves the source or both and never neither, a missing source is a `FileNotFoundError`, and the key rule applies to the destination) and offers itself as `move: this`; `runStorageBackendConformance` then checks it.
+
+**`StorageBackend.listPage`** — The interface has a second new abstract member, `listPage(prefix, {cursor, limit})`: at most `limit` objects whose key begins with `prefix`, as a `ListPage` of `ObjectEntry` values (key, stored bytes, last-modified time), and a cursor that continues the walk, null when it is complete. A page promises no order and reads no metadata; an object that exists for the whole walk is returned once. A `limit` below 1, or a cursor you did not make for that prefix, is an `ArgumentError`. A decorator that extends `ForwardingBackend` already forwards it; one that hides or renames keys overrides it beside `list`.
+
+A minimal body for a small in-memory backend, whose cursor is the last key it returned:
+```dart
+@override
+Future<ListPage> listPage(
+  String prefix, {
+  String? cursor,
+  required int limit,
+}) async {
+  if (limit < 1) throw ArgumentError.value(limit, 'limit', 'must be at least 1');
+  final keys = [
+    for (final key in _data.keys)
+      if (key.startsWith(prefix) && (cursor == null || key.compareTo(cursor) > 0))
+        key,
+  ]..sort();
+  final page = keys.take(limit).toList();
+  return ListPage(
+    entries: [
+      for (final key in page)
+        ObjectEntry(
+          key: key,
+          storedBytes: _data[key]!.length,
+          lastModified: _written[key]!,
+        ),
+    ],
+    cursor: keys.length > page.length ? page.last : null,
+  );
+}
+```
+This one does not check that the cursor starts with `prefix`; a backend whose cursor is more than a key should refuse one it cannot read.
+
 ### Behaviour that changes without a compile error
 
 The first open of a bucket on web upgrades its IndexedDB database to version 2 in place. A 1.0.0 build opening an upgraded database fails with a version error, so ship every tab and deployment on 2.0.0 together.
 
 `updateMetadata` on a filesystem key that holds no object now throws `FileNotFoundError`. In 1.0.0 it wrote a metadata file for an object that did not exist. Web already threw, so code that runs on both platforms needs no change. Write the object first, or catch `FileNotFoundError`.
+
+With a `keyPrefix` on `Cellar` (or on a `StorageScope`), every `StorageError` now names the key you wrote. An error that came from the store used to name the stored key: `FileNotFoundError` from `read('x')` named `user/u1/x`, with the prefix. Code that compared `error.key` with the stored key, or cut the prefix off it, now gets the key without the prefix: remove the cutting.
 
 ### Renamed
 

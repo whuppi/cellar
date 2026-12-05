@@ -18,6 +18,10 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
   ChunkVerificationError() => ChunkVerificationError(key, error.chunkIndex),
   InvalidHeaderError() => InvalidHeaderError(key, cause: error.cause ?? error),
   InvalidKeyError() => InvalidKeyError(key, error.message),
+  KeyConflictError() => KeyConflictError(
+    key,
+    conflictsWith: error.conflictsWith,
+  ),
   StorageFullError() => StorageFullError(key, cause: error.cause ?? error),
   WriteError() => WriteError(key, cause: error.cause ?? error),
   ReadError() => ReadError(key, cause: error.cause ?? error),

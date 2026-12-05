@@ -76,6 +76,14 @@ abstract interface class FileSystemOs {
   /// promote step of an atomic write.
   Future<void> renameOver(String fromPath, String toPath);
 
+  /// Whether [pathA] and [pathB] name one file: two names of the same file on
+  /// one volume, which a rename between them leaves as they are. Two files that
+  /// hold the same bytes are two files. Both paths must exist; a missing one
+  /// throws a `FileSystemException`. A caller may rely on `true` only for two
+  /// names of one file, and on `false` for two files; a link to a file is not
+  /// the file, and cellar never stores an object as a link.
+  Future<bool> sameFile(String pathA, String pathB);
+
   /// Reap deferred-delete leftovers under [baseDir], if this OS produces
   /// any. Safe to call any time.
   Future<void> sweepTombstones(String baseDir);
@@ -210,6 +218,10 @@ class DefaultFileSystemOs implements FileSystemOs {
 
   @override
   Future<bool> fileExists(String path) => File(path).exists();
+
+  @override
+  Future<bool> sameFile(String pathA, String pathB) =>
+      FileSystemEntity.identical(pathA, pathB);
 
   @override
   Future<bool> folderExists(String path) => Directory(path).exists();

@@ -18,7 +18,8 @@ Maintenance recipes. For architecture see
 | A new backend is wanted | [S2 — Add a backend](#s2--add-a-backend) |
 | A new decorator is wanted | [S3 — Add a decorator](#s3--add-a-decorator) |
 | A backend can hold a file an engine opens in place | [S3b — Make a backend a database-file host](#s3b--make-a-backend-a-database-file-host) |
-| A new `Cellar` method or `StorageBackend` capability | [S4 — Add a facade method](#s4--add-a-facade-method) |
+| A thing only some backends can do | [S3c — Add a capability](#s3c--add-a-capability) |
+| A new `Cellar` method or `StorageBackend` member | [S4 — Add a facade method](#s4--add-a-facade-method) |
 | An OS behaves differently for a file operation | [S5 — Add an OS quirk](#s5--add-an-os-quirk) |
 | Before cutting a release | [S6 — Release](#s6--release) |
 | A change reaches what `cellar_flutter` re-exports or forwards | [S7 — Keep the satellite `cellar_flutter` in step](#s7--keep-the-satellite-cellar_flutter-in-step) |
@@ -108,7 +109,11 @@ file and a README, with no platform folders to compare.
 ## S2 — Add a backend
 
 1. New sibling folder under `lib/src/backends/<name>/` implementing
-   `StorageBackend`. Platform-variant code follows the seam rules
+   `StorageBackend`, `listPage` included: a page of at most `limit`
+   entries and a cursor in a form of your own, which you refuse with an
+   `ArgumentError` when it is not one you made for that prefix (`cursorKey`
+   in `lib/src/core/list_page.dart` does it for a tag and a key).
+   Platform-variant code follows the seam rules
    (**The platform seam** in `ARCHITECTURE.md`): plain-named switch,
    `_native`/`_web` impls, stub default that mirrors the full surface.
 2. `cellar/` and `core/` are not touched. If the backend needs a
@@ -128,8 +133,10 @@ file and a README, with no platform folders to compare.
 ## S3 — Add a decorator
 
 Same as a backend but under `lib/src/decorators/<name>/`: implement
-`StorageBackend`, wrap `inner`, never dispose what you didn't create.
-Conformance-run it over `InMemoryBackend` in both runners (the
+`StorageBackend` (or extend `ForwardingBackend`), wrap `inner`, never
+dispose what you didn't create. Build its `capabilities` from the inner
+backend's with the full `BackendCapabilities` constructor, offering only
+what the decorator can still deliver. Conformance-run it over `InMemoryBackend` in both runners (the
 chunked/encrypted invocations are the template). If it composes with
 others, add a stack to `stack_battery.dart`. The gate is `make check`.
 
@@ -142,7 +149,9 @@ hand an engine something to open; a remote object store cannot, and
 stays a plain backend.
 
 1. `implements DatabaseFileHost` on the concrete backend, never on
-   `StorageBackend`. Answer the `DatabaseFile` form the backend speaks,
+   `StorageBackend`, and offer it as `databaseFiles: this` in the value
+   the backend answers from `capabilities`. A decorator is not a host: it
+   offers its inner backend's `databaseFiles`. Answer the `DatabaseFile` form the backend speaks,
    or add a form to the sealed type when the backend is genuinely a
    third kind (a path and an IndexedDB database are the two that ship).
 2. `databaseFile` prepares whatever the backend needs so an engine can
@@ -171,12 +180,36 @@ stays a plain backend.
    table if the new host answers any of them differently. The gate is
    `make check`.
 
+## S3c — Add a capability
+
+A capability is something only some backends can do, offered as a field of
+`BackendCapabilities` (see **Capabilities** in `ARCHITECTURE.md`).
+
+1. Define the interface the caller will use, in `lib/src/core/`, and export
+   it from `cellar_lowlevel.dart`.
+2. Add a required field of that type, nullable, to `BackendCapabilities`
+   and to its `none()` constructor. Do not add a default to the full
+   constructor: the compile errors that follow are the list of every
+   backend and decorator that must decide.
+3. Fix each error by its rule: a backend that can do it offers itself; a
+   decorator offers its inner backend's value only when it still delivers it
+   (an encryption layer that changes the bytes does not), and null
+   otherwise. Update the table in **Capabilities** and the capability
+   tests in `stack_battery.dart` and the platform suites, which pin the
+   value of every stack the package builds.
+4. A caller reads `backend.capabilities.<field>`. A type test or cast to
+   the interface in `lib/` fails `make test-guards`: add the interface to
+   that guard in the `Makefile`.
+5. Changelog entry, migration entry (a new member of `BackendCapabilities`
+   breaks no one who calls `none()`, but breaks every full constructor),
+   roadmap row. The gate is `make check`.
+
 ## S4 — Add a facade method
 
 1. If it belongs to the per-backend contract, it goes on
    `StorageBackend` — and then it must be implementable by EVERY
    backend, with conformance cases pinning it. If only some backends
-   can honor it, it goes on the concrete class instead.
+   can honor it, it is a capability (S3c) instead.
 2. Facade-level orchestration (cross-bucket, lifecycle, scoping)
    goes on `Cellar`, routed through `StorageScope`. Results must speak
    scope-relative keys (`storage_scope.dart` `_unscoped` is the rule).

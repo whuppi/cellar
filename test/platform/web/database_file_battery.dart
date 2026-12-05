@@ -5,13 +5,16 @@ library;
 
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/capability_wrapper.dart';
 import '../../harness/fake_encryptor.dart';
+import '../../harness/planted_objects.dart';
 
 void runDatabaseFileBattery() {
   group('IndexedDbBackend database files', () {
@@ -45,6 +48,139 @@ void runDatabaseFileBattery() {
       final second = await backend.databaseFile('db/profile.db');
 
       expect(second, equals(first));
+    });
+
+    group('a database file follows the key rule of every object', () {
+      Matcher conflict(String key, String conflictsWith) =>
+          isA<KeyConflictError>()
+              .having((e) => e.key, 'key', key)
+              .having((e) => e.conflictsWith, 'conflictsWith', conflictsWith);
+
+      final one = Uint8List.fromList([1]);
+
+      test('a registered key refuses an object below it', () async {
+        await backend.databaseFile('d1');
+        await expectLater(
+          backend.write('d1/x', one),
+          throwsA(conflict('d1/x', 'd1')),
+        );
+        await expectLater(
+          backend.writeStream('d1/x', Stream.value(one)),
+          throwsA(conflict('d1/x', 'd1')),
+        );
+        expect(await backend.exists('d1/x'), isFalse);
+      });
+
+      test(
+        'a registered key below an object\'s key refuses that object',
+        () async {
+          await backend.databaseFile('d2/x');
+          await expectLater(
+            backend.write('d2', one),
+            throwsA(conflict('d2', 'd2/x')),
+          );
+          await expectLater(
+            backend.copy('d2/x', 'd2'),
+            throwsA(conflict('d2', 'd2/x')),
+          );
+          expect(await backend.exists('d2'), isFalse);
+        },
+      );
+
+      test('a registered key refuses another registered key below or above '
+          'it', () async {
+        await backend.databaseFile('e');
+        await expectLater(
+          backend.databaseFile('e/x'),
+          throwsA(conflict('e/x', 'e')),
+        );
+        await backend.databaseFile('f/x');
+        await expectLater(
+          backend.databaseFile('f'),
+          throwsA(conflict('f', 'f/x')),
+        );
+        expect(await backend.isDatabaseFile('e/x'), isFalse);
+        expect(await backend.isDatabaseFile('f'), isFalse);
+      });
+
+      test(
+        'an object refuses a database file below it, and above it',
+        () async {
+          await backend.write('g', one);
+          await backend.write('h/x', one);
+          await expectLater(
+            backend.databaseFile('g/db'),
+            throwsA(conflict('g/db', 'g')),
+          );
+          await expectLater(
+            backend.databaseFile('h'),
+            throwsA(conflict('h', 'h/x')),
+          );
+          expect(await backend.isDatabaseFile('g/db'), isFalse);
+          expect(await backend.isDatabaseFile('h'), isFalse);
+        },
+      );
+
+      test('a database file with an object below it, written by an earlier '
+          'version, resolves again', () async {
+        final file = await backend.databaseFile('j');
+        await plantChunkedObject(backend.backing, 'j/x', one);
+
+        expect(await backend.databaseFile('j'), file);
+        expect(await backend.isDatabaseFile('j'), isTrue);
+        expect(await backend.read('j/x'), one);
+        await expectLater(
+          backend.databaseFile('j/y'),
+          throwsA(conflict('j/y', 'j')),
+        );
+      });
+
+      test('a database file with an object above it, written by an earlier '
+          'version, resolves again', () async {
+        final file = await backend.databaseFile('k/db');
+        await plantChunkedObject(backend.backing, 'k', one);
+
+        expect(await backend.databaseFile('k/db'), file);
+        expect(await backend.isDatabaseFile('k/db'), isTrue);
+        expect(await backend.read('k'), one);
+        await expectLater(
+          backend.databaseFile('k/other'),
+          throwsA(conflict('k/other', 'k')),
+        );
+      });
+
+      test('a registered database file does not waive an object at its key, '
+          'whichever way the object is written', () async {
+        await backend.databaseFile('m');
+        await plantChunkedObject(backend.backing, 'm/x', one);
+
+        await expectLater(
+          backend.write('m', one),
+          throwsA(conflict('m', 'm/x')),
+        );
+        await expectLater(
+          backend.writeStream('m', Stream.value(one)),
+          throwsA(conflict('m', 'm/x')),
+        );
+        expect(await backend.exists('m/x'), isTrue);
+      });
+
+      test('an object does not waive a database file at its key', () async {
+        await plantChunkedObject(backend.backing, 'n', one);
+        await plantChunkedObject(backend.backing, 'n/x', one);
+
+        await expectLater(
+          backend.databaseFile('n'),
+          throwsA(conflict('n', 'n/x')),
+        );
+        expect(await backend.isDatabaseFile('n'), isFalse);
+      });
+
+      test('registering the same key again is not a conflict', () async {
+        await backend.databaseFile('i/db');
+        await backend.databaseFile('i/db');
+        expect(await backend.isDatabaseFile('i/db'), isTrue);
+      });
     });
 
     test('the key joins the key space — exists, head, list', () async {
@@ -119,6 +255,74 @@ void runDatabaseFileBattery() {
           await other.databaseFile('db/copy.db') as DatabaseFileIndexedDb;
       expect(dest.databaseName, isNot(source.databaseName));
       expect(await _snapshotDatabase(dest.databaseName), equals(before));
+    });
+
+    test('a copy or a move onto its own key keeps the database', () async {
+      final source = await backend.databaseFile('db/profile.db');
+      await _writeFakeDatabaseFile(
+        (source as DatabaseFileIndexedDb).databaseName,
+      );
+      final before = await _snapshotDatabase(source.databaseName);
+
+      await backend.copyDatabaseFile('db/profile.db', backend, 'db/profile.db');
+      expect(await _snapshotDatabase(source.databaseName), equals(before));
+
+      await backend.copy('db/profile.db', 'db/profile.db');
+      expect(await _snapshotDatabase(source.databaseName), equals(before));
+
+      await StorageScope(backend).move('db/profile.db', 'db/profile.db');
+      expect(await backend.isDatabaseFile('db/profile.db'), isTrue);
+      expect(await _snapshotDatabase(source.databaseName), equals(before));
+    });
+
+    test('a move to another key through a prefixed scope keeps the whole '
+        'database at the destination and leaves none at the source', () async {
+      final scope = StorageScope(backend, keyPrefix: 'u');
+      final source =
+          await scope.databaseFile('db/profile.db') as DatabaseFileIndexedDb;
+      await _writeFakeDatabaseFile(source.databaseName);
+      final before = await _snapshotDatabase(source.databaseName);
+
+      await scope.move('db/profile.db', 'db/moved.db');
+
+      expect(await scope.isDatabaseFile('db/profile.db'), isFalse);
+      expect(await scope.exists('db/profile.db'), isFalse);
+      expect(await _databaseNames(), isNot(contains(source.databaseName)));
+      expect(await scope.isDatabaseFile('db/moved.db'), isTrue);
+      final dest =
+          await scope.databaseFile('db/moved.db') as DatabaseFileIndexedDb;
+      expect(dest.key, 'db/moved.db');
+      expect(await _snapshotDatabase(dest.databaseName), equals(before));
+      expect((await scope.listKeys('')).where((k) => k.startsWith('db/')), [
+        'db/moved.db',
+      ]);
+    });
+
+    test('a copy onto its own key deletes no database', () async {
+      final source = await backend.databaseFile('db/profile.db');
+      await _writeFakeDatabaseFile(
+        (source as DatabaseFileIndexedDb).databaseName,
+      );
+
+      final deletes = _countDeleteDatabaseCalls();
+      try {
+        await backend.copyDatabaseFile(
+          'db/profile.db',
+          backend,
+          'db/profile.db',
+        );
+        await backend.copy('db/profile.db', 'db/profile.db');
+        expect(deletes.count(), 0);
+      } finally {
+        deletes.stop();
+      }
+    });
+
+    test('a copy onto its own key of a missing source is not found', () async {
+      await expectLater(
+        backend.copyDatabaseFile('db/none.db', backend, 'db/none.db'),
+        throwsA(isA<FileNotFoundError>()),
+      );
     });
 
     test(
@@ -224,18 +428,77 @@ void runDatabaseFileBattery() {
       expect(await _databaseNames(), contains(file.databaseName));
     });
 
-    test('a decorator forwards to the same database file', () async {
+    test(
+      'a decorator offers the same host and the same database file',
+      () async {
+        final encrypted = EncryptedBackend(
+          inner: backend,
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('database-file-key'),
+        );
+        final host = encrypted.capabilities.databaseFiles!;
+        expect(host, same(backend));
+
+        final direct = await backend.databaseFile('db/profile.db');
+        final throughDecorator = await StorageScope(
+          encrypted,
+        ).databaseFile('db/profile.db');
+
+        expect(throughDecorator, equals(direct));
+        expect(await host.isDatabaseFile('db/profile.db'), isTrue);
+      },
+    );
+
+    test('a wrapper that does not pass the host on hides it, typed', () async {
+      final hidden = CapabilityWrapper(backend);
+      final encryptedOverHidden = EncryptedBackend(
+        inner: hidden,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('database-file-key'),
+      );
+
+      for (final stack in <StorageBackend>[hidden, encryptedOverHidden]) {
+        expect(stack.capabilities.databaseFiles, isNull);
+        final scope = StorageScope(stack);
+        expect(await scope.isDatabaseFile('db/profile.db'), isFalse);
+        await expectLater(
+          scope.databaseFile('db/profile.db'),
+          throwsA(isA<DatabaseFileUnsupportedError>()),
+        );
+      }
+    });
+
+    test('a wrapper that passes the host on offers it', () async {
+      final open = CapabilityWrapper(backend, passesOn: true);
+
+      expect(open.capabilities.databaseFiles, same(backend));
+      final file = await StorageScope(open).databaseFile('db/profile.db');
+      expect(file, isA<DatabaseFileIndexedDb>());
+    });
+
+    test('every stack over IndexedDB says what it can do', () async {
+      final chunked = ChunkedBackend(backing: backend);
       final encrypted = EncryptedBackend(
         inner: backend,
         encryptor: FakeEncryptor(),
         keyResolver: const FixedKeyResolver('database-file-key'),
       );
+      final encryptedOverChunked = EncryptedBackend(
+        inner: chunked,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('database-file-key'),
+      );
 
-      final direct = await backend.databaseFile('db/profile.db');
-      final throughDecorator = await encrypted.databaseFile('db/profile.db');
-
-      expect(throughDecorator, equals(direct));
-      expect(await encrypted.isDatabaseFile('db/profile.db'), isTrue);
+      expect(backend.capabilities.databaseFiles, same(backend));
+      expect(backend.capabilities.chunkStore, isNull);
+      for (final stack in <StorageBackend>[
+        chunked,
+        encrypted,
+        encryptedOverChunked,
+      ]) {
+        expect(stack.capabilities.databaseFiles, same(backend));
+        expect(stack.capabilities.chunkStore, isNull);
+      }
     });
   });
 }
@@ -287,6 +550,39 @@ Future<void> _writeFakeDatabaseFile(String name) async {
   await _transactionDone(blocksTx);
 
   db.close();
+}
+
+/// Counts the calls to `indexedDB.deleteDatabase` until `stop` is called.
+({int Function() count, void Function() stop}) _countDeleteDatabaseCalls() {
+  final eval = web.window.getProperty<JSFunction>('eval'.toJS);
+  eval.callAsFunction(
+    null,
+    '''
+(() => {
+  const proto = IDBFactory.prototype;
+  const original = proto.deleteDatabase;
+  globalThis.__cellarDeleteCalls = 0;
+  globalThis.__cellarDeleteOriginal = original;
+  proto.deleteDatabase = function (...args) {
+    globalThis.__cellarDeleteCalls += 1;
+    return original.apply(this, args);
+  };
+})()
+'''
+        .toJS,
+  );
+  return (
+    count: () => (web.window.getProperty<JSNumber>(
+      '__cellarDeleteCalls'.toJS,
+    )).toDartInt,
+    stop: () {
+      eval.callAsFunction(
+        null,
+        'IDBFactory.prototype.deleteDatabase = globalThis.__cellarDeleteOriginal'
+            .toJS,
+      );
+    },
+  );
 }
 
 /// Everything about a database that a faithful copy must reproduce.

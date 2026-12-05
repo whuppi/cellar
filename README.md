@@ -125,6 +125,8 @@ Two organizational concepts. Everything else is a feature attached to them.
 
 Keys are a grammar, not file paths: `/`-separated segments of `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No traversal, no leading/trailing or doubled `/`, nothing Windows-unsafe. The same key works on every backend, and `validateKey` / `validatePrefix` are exported so you can pre-check user input.
 
+Two more rules apply to a write, and they are the same on every platform. A segment may not end in `.meta.json` or contain `.cellar_write.` or `.cellar_tombstone.`, because on the filesystem cellar keeps its own files under those names (`InvalidKeyError`). And a key cannot be both an object and a folder of other objects: while `albums/summer` is an object, `albums/summer/1` is refused, and the other way round (`KeyConflictError`, naming both keys). An object lives at its key's path, and a path is a file or a folder, never both. Overwriting is fine, a key is free again after you delete the object in the way, and a web store that an earlier version filled with both keys keeps working for both.
+
 Listing and bulk deletion use **raw string prefixes**, S3-style: `list('photos')` matches `photos/a` *and* `photos_old/b` — end with `/` to scope to a pseudo-directory.
 
 ### Buckets
@@ -152,7 +154,7 @@ await cellar.write('thumb/abc', smallBytes, bucket: 'image_cache');
 await cellar.wipeBucket('image_cache');                        // one atomic wipe
 ```
 
-Cross-bucket `copyAcrossBuckets` / `moveAcrossBuckets` stream through with metadata; `moveBucket` migrates whole buckets (optionally filtered by key).
+Cross-bucket `copyAcrossBuckets` / `moveAcrossBuckets` stream through with metadata; `moveBucket` migrates whole buckets (optionally filtered by key). A `move` inside one bucket renames the file on the filesystem, so it costs no copy of the object's bytes; across buckets, a move copies the object and then deletes the source, since two buckets are two backends.
 
 ### Tenant scoping with `keyPrefix`
 
@@ -207,16 +209,36 @@ final info = await cellar.head('docs/report');   // size, type, metadata, lastMo
 final all = await cellar.list('docs/');          // ObjectInfo per key, body-free
 await cellar.copy('docs/report', 'docs/report_backup');
 await cellar.deletePrefix('docs/');              // bulk delete by prefix
+
+// Change metadata only: bytes and content type stay.
+await cellar.patchMetadata('docs/report', set: {'v': '3'}, remove: ['source']);
 ```
 
-`head` returns `null` for an absent key; `ObjectInfo.lastModified` is non-null on every backend.
+`head` returns `null` for an absent key; `ObjectInfo.lastModified` is non-null on every backend, and `ObjectInfo.encrypted` says whether the object is stored encrypted.
+
+`list` returns every object under a prefix at once, which suits a small bucket. To walk a large one, ask for a page at a time; a null cursor ends the walk:
+
+```dart
+String? cursor;
+do {
+  final page = await cellar.listPage('docs/', cursor: cursor, limit: 100);
+  for (final entry in page.entries) {
+    print('${entry.key}: ${entry.storedBytes} bytes stored');
+  }
+  cursor = page.cursor;
+} while (cursor != null);
+```
+
+A page promises no order, may hold fewer entries than `limit`, and reads no object's metadata: an entry's size is what the object occupies in the store (for an encrypted object, as stored), and `head` gives the plain size. An object that exists for the whole walk is returned exactly once; one written or deleted during it may be seen or missed.
+
+`ObjectInfo.metadata` holds exactly what you wrote. Five names are cellar's own (`generation`, `chunkCount`, `totalSize`, `encrypted`, `originalSize`), and so is every name that begins `cellar.`: a write with one of them throws an `ArgumentError`, the same on every platform. `validateMetadata` runs the same check, so you can test a map before you write it.
 
 <details>
 <summary><b>🧰 the full facade — every method</b></summary>
 
 <br>
 
-The full facade, all the same shape: `write` / `writeStream`, `read` / `readStream` / `readRange`, `head`, `exists`, `list` / `listKeys`, `delete` / `deletePrefix`, `copy`, `move`, `copyAcrossBuckets` / `moveAcrossBuckets`, `wipeBucket`, `moveBucket`, `updateMetadata`, `materialize`, `totalSize`, `objectSize`.
+The full facade, all the same shape: `write` / `writeStream`, `read` / `readStream` / `readRange`, `head`, `exists`, `list` / `listPage` / `listKeys`, `delete` / `deletePrefix`, `copy`, `move`, `copyAcrossBuckets` / `moveAcrossBuckets`, `wipeBucket`, `moveBucket`, `updateMetadata` / `patchMetadata`, `materialize`, `totalSize`, `objectSize`.
 
 </details>
 
@@ -408,7 +430,7 @@ Native-only by design — it throws `UnsupportedError` at `open()` on web, so cr
 
 ### Bring your own backend
 
-`package:cellar/cellar_lowlevel.dart` exposes the raw pieces for hand-rolled stacks — every backend and decorator implements the same 13-method `StorageBackend` interface:
+`package:cellar/cellar_lowlevel.dart` exposes the raw pieces for hand-rolled stacks — every backend and decorator implements the same 14-method `StorageBackend` interface:
 
 ```dart
 import 'package:cellar/cellar.dart';
@@ -429,6 +451,29 @@ await cellar.open();
 ```
 
 A brand-new substrate (GCS, DynamoDB, an in-memory test double) is one class implementing `StorageBackend` — the whole facade (buckets, scoping, lifecycle, encryption) runs on top of it unchanged. The [example app](https://github.com/whuppi/cellar_flutter/tree/dev/example)'s Custom tab ships a complete in-memory backend; the conformance battery in `test/batteries/` is the contract a new backend must pass.
+
+What a backend can do beyond that contract is a value, `capabilities`. A backend that offers nothing extra answers `BackendCapabilities.none()`:
+
+```dart
+@override
+BackendCapabilities get capabilities => const BackendCapabilities.none();
+```
+
+A database file works through your stack only when every layer offers the host beneath it. `EncryptedBackend` and `ChunkedBackend` do; a decorator of your own, built on `ForwardingBackend`, offers nothing until you pass the capability on:
+
+```dart
+class AuditedBackend extends ForwardingBackend {
+  AuditedBackend(super.inner);
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    databaseFiles: inner.capabilities.databaseFiles,
+    chunkStore: inner.capabilities.chunkStore,
+  );
+}
+```
+
+Over a stack that offers no host, `cellar.databaseFile` throws `DatabaseFileUnsupportedError`.
 
 ---
 
@@ -461,7 +506,8 @@ try {
 | `CorruptedMetadataError` | Metadata present but broken, with no truth to rebuild from |
 | `ChunkVerificationError` | A chunk's MAC failed — carries the chunk index |
 | `InvalidHeaderError` | Encrypted-format header unparseable |
-| `InvalidKeyError` | Key violates the grammar |
+| `InvalidKeyError` | Key violates the grammar, or a write's key has a segment that names one of cellar's own filesystem files (`.meta.json`, `.cellar_write.`, `.cellar_tombstone.`) |
+| `KeyConflictError` | A write would make a key both an object and a folder of objects (`a` and `a/x`); carries `key` and `conflictsWith`, and nothing was written |
 | `WriteError` | The write itself failed (permission denied, a failed flush, a device error, the browser aborted the transaction); on the filesystem, any `FileSystemException` of a write, delete, copy or metadata change |
 | `StorageFullError` | A `WriteError` for a full store: on the filesystem, the volume has no room or the user is over their quota; on web, the origin's storage quota is used up. The write did not happen; free space or tell the user |
 | `ReadError` | The store could not be read (permission denied, a device error, a closed browser connection). A key that is not there is never this: it is `FileNotFoundError` |

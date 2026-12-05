@@ -7,6 +7,8 @@
 @TestOn('browser')
 library;
 
+import 'dart:typed_data';
+
 import 'package:test/test.dart';
 
 import '../batteries/cellar_battery.dart';
@@ -18,10 +20,17 @@ import '../batteries/chunked_commit_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/key_namespace_battery.dart';
+import '../batteries/legacy_pair_battery.dart';
+import '../batteries/move_bucket_battery.dart';
+import '../batteries/move_time_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
+import '../harness/atomic_backend.dart';
+import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/planted_objects.dart';
 import '../platform/web/database_file_battery.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
@@ -35,6 +44,20 @@ void main() {
     'ChunkedBackend over InMemory',
     create: () =>
         ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
+  );
+  runStorageBackendConformance(
+    'ChunkedBackend over a wrapper that hides a chunk store',
+    create: () => ChunkedBackend(
+      backing: CapabilityWrapper(AtomicBackend(InMemoryBackend())),
+      chunkSize: 64 * 1024,
+    ),
+  );
+  runStorageBackendConformance(
+    'ChunkedBackend over a chunk store',
+    create: () => ChunkedBackend(
+      backing: AtomicBackend(InMemoryBackend()),
+      chunkSize: 64 * 1024,
+    ),
   );
   runStorageBackendConformance(
     'EncryptedBackend over InMemory',
@@ -64,6 +87,65 @@ void main() {
     create: () => IndexedDbBackend(dbName: 'cellar_conformance_${dbCounter++}'),
     supportsMaterialize: true,
   );
+  runKeyNamespaceBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(dbName: 'cellar_namespace_${dbCounter++}'),
+    databaseFiles: true,
+  );
+  MoveTimeStack idbMoveTimeStack(
+    StorageBackend Function(IndexedDbBackend idb) wrap,
+  ) {
+    final idb = IndexedDbBackend(dbName: 'cellar_move_time_${dbCounter++}');
+    final store = idb.backing.capabilities.chunkStore!;
+    return (
+      stack: wrap(idb),
+      // The raw store, written to straight: the record that holds an
+      // object's manifest, stamped with an older time.
+      restamp: (String key, DateTime when) async {
+        final record = '$key${ChunkedBackend.manifestSuffix}';
+        final info = (await idb.backing.head(record))!;
+        await store.applyAtomically(
+          puts: {
+            record: (
+              bytes: Uint8List(0),
+              options: WriteOptions(
+                contentType: info.contentType,
+                metadata: info.metadata,
+              ),
+            ),
+          },
+          deletes: const [],
+          writtenAt: {record: when},
+        );
+      },
+      records: () => store.listKeys(''),
+    );
+  }
+
+  runMoveTimeBattery('IndexedDbBackend', () => idbMoveTimeStack((idb) => idb));
+  runMoveTimeBattery(
+    'EncryptedBackend over IndexedDbBackend',
+    () => idbMoveTimeStack(
+      (idb) => EncryptedBackend(
+        inner: idb,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('move-time-key'),
+      ),
+    ),
+  );
+  runMoveBucketBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(dbName: 'cellar_move_bucket_${dbCounter++}'),
+  );
+  runLegacyPairBattery('IndexedDbBackend', () {
+    final backend = IndexedDbBackend(dbName: 'cellar_legacy_${dbCounter++}');
+    return (
+      stack: backend,
+      plant: (String key, Uint8List bytes) =>
+          plantChunkedObject(backend.backing, key, bytes),
+      readable: true,
+    );
+  });
   runIndexedDbBlobBattery();
   runIndexedDbCommitBattery();
   runDatabaseFileBattery();

@@ -427,7 +427,8 @@ void main() {
       expect(names, {'[]', '[/d/tmp]', '[/d/new]'});
     });
 
-    test('a rename across folders is a link and an unlink', () async {
+    test('a rename across folders is a link and an unlink that cannot persist '
+        'without it', () async {
       final fs = await diskWithFolder();
       await fs.createFolder('/e');
       await fs.writeFile('/d/a', bytes('x'));
@@ -438,7 +439,74 @@ void main() {
         for (final state in fs.crashStates())
           (await files(state)).keys.toList().toString(),
       };
-      expect(names, {'[/d/a]', '[/e/a]', '[/d/a, /e/a]', '[]'});
+      expect(names, {'[/d/a]', '[/e/a]', '[/d/a, /e/a]'});
+    });
+
+    test('flushing the source folder of a rename makes its link durable, '
+        'flushing the destination folder leaves the unlink pending', () async {
+      Future<VolatileFileSystem> renamed() async {
+        final fs = await diskWithFolder();
+        await fs.createFolder('/e');
+        await fs.writeFile('/d/a', bytes('x'));
+        await fs.flushFile('/d/a');
+        await fs.flushFolder('/');
+        await fs.flushFolder('/d');
+        await fs.renameOver('/d/a', '/e/a');
+        return fs;
+      }
+
+      Future<Set<String>> afterFlushOf(String folder) async {
+        final fs = await renamed();
+        await fs.flushFolder(folder);
+        return {
+          for (final state in fs.crashStates())
+            (await files(state)).keys.toList().toString(),
+        };
+      }
+
+      expect(await afterFlushOf('/d'), {'[/e/a]'});
+      expect(await afterFlushOf('/e'), {'[/d/a, /e/a]', '[/e/a]'});
+    });
+
+    test('no crash state of a rename across folders has the file under '
+        'neither name', () async {
+      final fs = await diskWithFolder();
+      await fs.createFolder('/e');
+      await fs.writeFile('/d/a', bytes('x'));
+      await fs.flushFile('/d/a');
+      await fs.flushFolder('/');
+      await fs.flushFolder('/d');
+      await fs.renameOver('/d/a', '/e/a');
+      final names = {
+        for (final state in fs.crashStates())
+          (await files(state)).keys.toList().toString(),
+      };
+      expect(names, isNot(contains('[]')));
+      expect(names, {'[/d/a]', '[/e/a]', '[/d/a, /e/a]'});
+    });
+
+    test('a rename between two names of one file changes nothing and '
+        'succeeds', () async {
+      final fs = await diskWithFolder();
+      await fs.createFolder('/e');
+      await fs.writeFile('/d/a', bytes('x'));
+      await fs.flushFile('/d/a');
+      await fs.flushFolder('/');
+      await fs.flushFolder('/d');
+      await fs.renameOver('/d/a', '/e/a');
+      final both = <VolatileFileSystem>[];
+      for (final state in fs.crashStates()) {
+        if ((await files(state)).length == 2) both.add(state);
+      }
+      expect(both, hasLength(1), reason: 'the state with both names');
+      final state = both.single;
+
+      await state.renameOver('/d/a', '/e/a');
+
+      expect(await files(state), {'/d/a': 'x', '/e/a': 'x'});
+      for (final after in state.crashStates()) {
+        expect(await files(after), {'/d/a': 'x', '/e/a': 'x'});
+      }
     });
 
     test('deleteFile is a pending unlink', () async {
