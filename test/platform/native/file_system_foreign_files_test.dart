@@ -59,7 +59,8 @@ class FakeDisk implements Disk {
   @override
   Future<List<String>> files() async => [
     await for (final entry in disk.listFolder('/s', recursive: true))
-      if (entry.isFile) entry.path.substring('/s/'.length),
+      if (entry.isFile && !entry.path.startsWith('/s/.cellar/'))
+        entry.path.substring('/s/'.length),
   ]..sort();
 }
 
@@ -81,7 +82,8 @@ class RealDisk implements Disk {
   @override
   Future<List<String>> files() async => [
     await for (final entity in root.list(recursive: true))
-      if (entity is File) entity.path.substring(root.path.length + 1),
+      if (entity is File && !entity.path.startsWith('${root.path}/.cellar/'))
+        entity.path.substring(root.path.length + 1),
   ]..sort();
 }
 

@@ -66,19 +66,23 @@ void main() {
         final name = level.name;
         expect(disk.events, [
           'flush $name files=[$temp] folders=[]',
+          // The time of the commit is set on the temp after the fill, and at
+          // the strict level the temp is flushed again with it.
+          if (level == Durability.strict)
+            'flush $name files=[$temp] folders=[]',
           'rename',
           'flush $name files=[] folders=[$folders]',
         ]);
       }
 
-      test('write flushes the temp once, renames, flushes the folders', () {
+      test('write flushes the temp, renames, flushes the folders', () {
         return expectOneStoredWrite(
           () => backend.write('d/k', bytes('x')),
           '/store/d, /, /store',
         );
       });
 
-      test('writeStream flushes the temp once, renames, flushes the '
+      test('writeStream flushes the temp, renames, flushes the '
           'folders', () {
         return expectOneStoredWrite(
           () => backend.writeStream('d/k', oneChunk()),
@@ -86,17 +90,14 @@ void main() {
         );
       });
 
-      test(
-        'copy flushes the temp once, renames, flushes the folders',
-        () async {
-          await backend.write('src', bytes('x'));
-          disk.events.clear();
-          await expectOneStoredWrite(
-            () => backend.copy('src', 'd/k'),
-            '/store/d, /store',
-          );
-        },
-      );
+      test('copy flushes the temp, renames, flushes the folders', () async {
+        await backend.write('src', bytes('x'));
+        disk.events.clear();
+        await expectOneStoredWrite(
+          () => backend.copy('src', 'd/k'),
+          '/store/d, /store',
+        );
+      });
 
       test(
         'a write into an existing folder flushes only that folder',

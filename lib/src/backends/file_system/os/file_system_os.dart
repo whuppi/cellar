@@ -21,8 +21,13 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
+import 'package:cellar/src/backends/file_system/os/posix_lock.dart';
+import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:cellar/src/core/durability.dart';
+
+export 'package:cellar/src/backends/file_system/os/store_lock.dart'
+    show NoStoreLock, StoreLock, retryLock, storeLockWait;
 
 /// Size and modification time of a file.
 final class FileFacts {
@@ -159,6 +164,30 @@ abstract interface class FileSystemOs {
   /// [FileSystemException.osError]). The numbers differ between operating
   /// systems, so each OS class answers for its own.
   bool isStoreFull(FileSystemException error);
+
+  /// Creates the file at [path] when it is missing, with the folders above
+  /// it, and takes an exclusive lock on it that every instance on the machine
+  /// sees, in this process and in others. The lock is the file's, never the
+  /// content's: the file stays readable and writable through other handles.
+  ///
+  /// It never blocks the isolate: it asks without waiting and, while the lock
+  /// is held, asks again after a short pause that grows from 50 microseconds
+  /// to 5 milliseconds. After [wait] it throws a [FileSystemException]: the
+  /// store is busy. Where the system says it has no file locks, it answers a
+  /// handle that holds nothing and [lockSupported] becomes false.
+  ///
+  /// A lock file is never deleted: a lock on a file that another instance
+  /// deleted while it held it open would exclude nobody.
+  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait});
+
+  /// False once [lockFile] found that the system has no file locks here.
+  bool get lockSupported;
+
+  /// Sets the modification time of the file at [path] to [time].
+  Future<void> setModified(String path, DateTime time);
+
+  /// The time now, by the clock that stamps commits.
+  DateTime now();
 }
 
 /// The common behavior — POSIX semantics, no backup concept. Linux and
@@ -178,6 +207,42 @@ class DefaultFileSystemOs implements FileSystemOs {
     final code = error.osError?.errorCode;
     return code == linuxNoSpace || code == linuxOverQuota;
   }
+
+  /// The numbers `flock` and `open` use on this OS; Linux's by default.
+  PosixLockNumbers get lockNumbers => PosixLockNumbers.linux;
+
+  bool _locksSupported = true;
+
+  @override
+  bool get lockSupported => _locksSupported;
+
+  @override
+  Future<StoreLock> lockFile(
+    String path, {
+    Duration wait = storeLockWait,
+  }) async {
+    // Created through `dart:io`: `open` is variadic in C, and the lock call
+    // opens the existing file with two arguments.
+    await File(path).create(recursive: true);
+    if (!_locksSupported) return const NoStoreLock();
+    try {
+      return await retryLock(
+        path,
+        wait,
+        () async => tryFlock(path, lockNumbers),
+      );
+    } on LockUnsupported {
+      _locksSupported = false;
+      return const NoStoreLock();
+    }
+  }
+
+  @override
+  Future<void> setModified(String path, DateTime time) =>
+      File(path).setLastModified(time);
+
+  @override
+  DateTime now() => DateTime.now();
 
   @override
   Future<void> deleteFile(String path) async {

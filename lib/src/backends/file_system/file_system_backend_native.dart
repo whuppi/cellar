@@ -14,6 +14,7 @@ import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/key_hash.dart';
 import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
@@ -45,6 +46,16 @@ import 'package:cellar/src/core/write_options.dart';
 /// `dart:io` only — this class never compiles on web. The web build
 /// gets the throwing stub via the conditional re-export in
 /// `file_system_backend.dart` (the plain-named switch is the import point).
+///
+/// ## Several instances on one folder
+///
+/// A second instance on the same folder, in another isolate or another
+/// process, is coordinated with this one: every change takes the lock file of
+/// each key it changes, in the folder `.cellar` at the root, for the length of
+/// the commit, and each commit takes a time from the bucket's clock that no
+/// other commit of the bucket has; the times are the objects' `lastModified`.
+/// On a volume with no file locks the instances are not coordinated, and
+/// `onNotice` hears of it once.
 ///
 /// ## Per-OS behavior
 ///
@@ -79,15 +90,23 @@ class FileSystemBackend
   /// [tempName] supplies the 16 lower-case hex characters that name each write
   /// temp; tests fix it, the default is random. A name of another shape is not
   /// recognised as a temp by the sweep, which then never removes it.
+  /// [lockWait] is how long a commit waits for a lock another instance holds
+  /// before it fails with a [WriteError]. [onNotice] hears, once, that the
+  /// volume has no file locks, so instances on it are not coordinated with
+  /// each other.
   FileSystemBackend(
     this._baseDir, {
     bool osBackup = true,
     this.durability = Durability.relaxed,
     FileSystemOs? os,
     String Function()? tempName,
+    Duration lockWait = storeLockWait,
+    void Function(String message)? onNotice,
   }) : _osBackup = osBackup,
        _os = os ?? FileSystemOs.current(),
-       _tempName = tempName ?? _randomTempName;
+       _tempName = tempName ?? _randomTempName,
+       _lockWait = lockWait,
+       _onNotice = onNotice;
 
   /// Suffix marking Windows delete-while-open leftovers — see
   /// [WindowsFileSystemOs], the quirk's home.
@@ -146,6 +165,146 @@ class FileSystemBackend
   /// path: a commit, a delete, a metadata change. A body fills and is read
   /// without it.
   final KeyQueue _queue = KeyQueue();
+
+  final Duration _lockWait;
+  final void Function(String message)? _onNotice;
+  bool _noticed = false;
+
+  /// Serialises this instance's own holders of one lock file, so two commits
+  /// of one instance never poll for a lock the instance holds itself.
+  final KeyQueue _lockQueue = KeyQueue();
+
+  /// The lock files of a bucket: a key's commit holds the file of its stripe.
+  static const int _stripeCount = 16;
+
+  String get _reservedFolder => '$_baseDir/${keys.reservedFolderName}';
+
+  String _stripePath(int stripe) =>
+      '$_reservedFolder/locks/${stripe.toRadixString(16)}';
+
+  String get _clockPath => '$_reservedFolder/clock';
+
+  int _stripeOf(String key) => keyHash(key) & (_stripeCount - 1);
+
+  /// Runs [body] holding the lock file of each of [stripes], taken in index
+  /// order, after this instance's own earlier holders of them; the locks are
+  /// released on every way out. A lock that stays held by another instance for
+  /// the bucket's wait fails with a [FileSystemException] before [body] runs.
+  ///
+  /// With [onlyIfPresent], a bucket whose folder does not exist takes no lock:
+  /// there is nothing to change in it, and a lock file would create it.
+  ///
+  /// A caller holds the key queue for what it changes first, so the order is
+  /// always: key queue, stripe locks, then the clock's lock ([_tick]), and no
+  /// two holders can wait on each other.
+  Future<T> _underStripes<T>(
+    Iterable<int> stripes,
+    Future<T> Function() body, {
+    bool onlyIfPresent = false,
+  }) async {
+    if (onlyIfPresent && !await _os.folderExists(_baseDir)) return body();
+    final sorted = stripes.toSet().toList()..sort();
+    return _lockQueue.runAll(
+      [for (final s in sorted) _stripePath(s)],
+      () async {
+        final held = <StoreLock>[];
+        try {
+          for (final stripe in sorted) {
+            held.add(await _os.lockFile(_stripePath(stripe), wait: _lockWait));
+          }
+          _noticeMissingLocks();
+          return await body();
+        } finally {
+          for (final lock in held.reversed) {
+            await lock.release();
+          }
+        }
+      },
+    );
+  }
+
+  /// Tells [_onNotice], once, that the volume has no file locks.
+  void _noticeMissingLocks() {
+    if (_os.lockSupported || _noticed) return;
+    _noticed = true;
+    try {
+      _onNotice?.call(
+        'The file system of $_baseDir has no file locks: other processes or '
+        'isolates that write to it are not coordinated with this one.',
+      );
+    } catch (_) {
+      // A notice is told, never a reason to fail a write.
+    }
+  }
+
+  /// Serialises this instance's own reads and writes of the clock file.
+  final KeyQueue _clockQueue = KeyQueue();
+
+  /// The clock's file holds the last time issued and the number of commits,
+  /// each as eight bytes, least significant first.
+  static const int _clockBytes = 16;
+
+  /// Counts one commit and issues its time, which no other commit of the
+  /// bucket has had: the later of now and one microsecond past the last time
+  /// issued. The caller holds its stripe locks. A clock file that is missing or
+  /// short starts from now and zero.
+  Future<DateTime> _tick() => _clockQueue.run(_clockPath, () async {
+    final lock = await _os.lockFile(_clockPath, wait: _lockWait);
+    try {
+      final (:last, :commits) = await _readClockFile();
+      final now = _os.now().microsecondsSinceEpoch;
+      final stamp = last == null || now > last ? now : last + 1;
+      final bytes = Uint8List(_clockBytes);
+      for (var i = 0; i < 8; i++) {
+        bytes[i] = (stamp >> (8 * i)) & 0xff;
+        bytes[8 + i] = ((commits + 1) >> (8 * i)) & 0xff;
+      }
+      await _os.writeFile(_clockPath, bytes);
+      return DateTime.fromMicrosecondsSinceEpoch(stamp, isUtc: true);
+    } finally {
+      await lock.release();
+    }
+  });
+
+  /// The last time issued, null when the file is short, and the commits made.
+  /// The caller holds the clock's lock.
+  Future<({int? last, int commits})> _readClockFile() async {
+    final bytes = await _os.readFile(_clockPath);
+    if (bytes.length < _clockBytes) return (last: null, commits: 0);
+    int number(int from) {
+      var value = 0;
+      for (var i = 0; i < 8; i++) {
+        value |= bytes[from + i] << (8 * i);
+      }
+      return value;
+    }
+
+    return (last: number(0), commits: number(8));
+  }
+
+  /// The last time a commit of this bucket was issued (the epoch for a bucket
+  /// that has none) and how many commits it has had. Another instance has
+  /// written since a count was read when the count is higher now.
+  Future<({DateTime last, int commits})> readClock() async {
+    checkNotDisposed();
+    return _reading('', () async {
+      ({int? last, int commits}) clock = (last: null, commits: 0);
+      if (await _os.folderExists(_baseDir)) {
+        clock = await _clockQueue.run(_clockPath, () async {
+          final lock = await _os.lockFile(_clockPath, wait: _lockWait);
+          try {
+            return await _readClockFile();
+          } finally {
+            await lock.release();
+          }
+        });
+      }
+      return (
+        last: DateTime.fromMicrosecondsSinceEpoch(clock.last ?? 0, isUtc: true),
+        commits: clock.commits,
+      );
+    });
+  }
 
   String _file(String key) => '$_baseDir/$key';
 
@@ -462,7 +621,6 @@ class FileSystemBackend
     final created = await _createFolderOf(path);
     final temps = <String>[];
     final bodyPath = '$path$writeTempSuffix${_tempName()}';
-    final FileFacts bodyFacts;
     final int? crc;
     // The fill is the long part, and holds no key: another write of the key
     // may commit while this one fills.
@@ -470,11 +628,6 @@ class FileSystemBackend
       temps.add(bodyPath);
       crc = await body.fill(bodyPath);
       await _os.flush(files: [bodyPath], folders: const [], level: durability);
-      final facts = await _os.statFile(bodyPath);
-      if (facts == null) {
-        throw FileSystemException('Write temp is gone', bodyPath);
-      }
-      bodyFacts = facts;
     } catch (_) {
       await _removeTemps(temps);
       rethrow;
@@ -482,9 +635,7 @@ class FileSystemBackend
     Future<void> commit() => _commitObject(
       path,
       bodyPath: bodyPath,
-      bodyFacts: bodyFacts,
       crc: crc,
-      moved: false,
       created: created,
       temps: temps,
       contentType: contentType,
@@ -506,15 +657,55 @@ class FileSystemBackend
     }
   }
 
-  /// Steps 2 to 5 of [_replaceObject], for the body at [bodyPath] with
-  /// [bodyFacts]: a temp that is whole, or, when [moved], the file of another
-  /// object. The caller holds the queue for [path], and for the source of a
-  /// moved body, so the object at [path] and its sidecar are read and
-  /// replaced as one step; this never asks the queue for a key.
+  /// Steps 2 to 5 of [_replaceObject] for a filled body: the commit of the temp
+  /// at [bodyPath] to [path], under the lock file of the key's stripe, which
+  /// is held for all of it, so no other instance on the machine commits to the
+  /// key meanwhile. A lock that cannot be taken removes the temps and fails
+  /// the commit. The caller holds the queue for [path].
   Future<void> _commitObject(
     String path, {
     required String bodyPath,
-    required FileFacts bodyFacts,
+    required int? crc,
+    required List<String> created,
+    required List<String> temps,
+    required String? contentType,
+    required Map<String, String> metadata,
+    required bool reportChanges,
+  }) async {
+    var locked = false;
+    try {
+      await _underStripes({_stripeOf(_keyOfPath(path))}, () async {
+        locked = true;
+        await _commitLocked(
+          path,
+          bodyPath: bodyPath,
+          movedFacts: null,
+          crc: crc,
+          moved: false,
+          created: created,
+          temps: temps,
+          contentType: contentType,
+          metadata: metadata,
+          reportChanges: reportChanges,
+        );
+      });
+    } catch (_) {
+      if (!locked) await _removeTemps(temps);
+      rethrow;
+    }
+  }
+
+  /// The commit of [_commitObject] and [move], run by a caller that holds the
+  /// stripe locks of [path] and, for a moved body, of its source.
+  ///
+  /// The body at [bodyPath] is a temp that is whole, or, when [moved], the
+  /// file of another object with [movedFacts]. The commit takes a time from
+  /// the bucket's clock: a filled body's temp and the sidecar carry it, and a
+  /// moved body keeps its own time.
+  Future<void> _commitLocked(
+    String path, {
+    required String bodyPath,
+    required FileFacts? movedFacts,
     required int? crc,
     required bool moved,
     required List<String> created,
@@ -535,9 +726,32 @@ class FileSystemBackend
     var destBefore = 0;
     var destAfter = 0;
     String? sourceKey;
-    var sourceAfter = bodyFacts.size;
+    final sourceSize = movedFacts?.size ?? 0;
+    var sourceAfter = sourceSize;
     var sourceUnknown = false;
+    late final FileFacts bodyFacts;
     try {
+      final stamp = await _tick();
+      if (movedFacts != null) {
+        bodyFacts = movedFacts;
+      } else {
+        // The time is set before the facts are taken, and so before the
+        // sidecar names the body by them. At the strict level the temp is
+        // flushed once more, so the time it carries is on the disk with it.
+        await _os.setModified(bodyPath, stamp);
+        if (durability == Durability.strict) {
+          await _os.flush(
+            files: [bodyPath],
+            folders: const [],
+            level: durability,
+          );
+        }
+        final facts = await _os.statFile(bodyPath);
+        if (facts == null) {
+          throw FileSystemException('Write temp is gone', bodyPath);
+        }
+        bodyFacts = facts;
+      }
       // The rename of a moved body removes the source name, so the folders
       // this call created are on the disk before it: a crash must not lose
       // the only folder the body is in.
@@ -559,7 +773,7 @@ class FileSystemBackend
       }
       if (moved) {
         sourceKey = _keyOfPath(bodyPath);
-        _reports.changing(sourceKey, before: bodyFacts.size);
+        _reports.changing(sourceKey, before: sourceSize);
       }
       if (hasMetadata || hadSidecar) {
         final old = oldFacts == null
@@ -594,7 +808,7 @@ class FileSystemBackend
                 : _identityOf(oldFacts, crc32: oldCrc),
           ),
         );
-        await _commitSidecar(sidecarPath, sidecar, temps);
+        await _commitSidecar(sidecarPath, sidecar, temps, stamp);
         committedSidecar = !hadSidecar;
       }
 
@@ -668,11 +882,7 @@ class FileSystemBackend
         if (sourceUnknown) {
           _reports.unknown(sourceKey);
         } else {
-          _reports.changed(
-            sourceKey,
-            before: bodyFacts.size,
-            after: sourceAfter,
-          );
+          _reports.changed(sourceKey, before: sourceSize, after: sourceAfter);
         }
       }
     }
@@ -695,17 +905,20 @@ class FileSystemBackend
     }
   }
 
-  /// Writes [sidecar] to [sidecarPath] the way a body is written: a temp,
-  /// flushed, renamed over, and the folder flushed. The temp joins [temps]
-  /// so a failure can remove it.
+  /// Writes [sidecar] to [sidecarPath] the way a body is written: a temp
+  /// that carries [stamp] as its modification time, flushed, renamed over,
+  /// and the folder flushed. The temp joins [temps] so a failure can remove
+  /// it.
   Future<void> _commitSidecar(
     String sidecarPath,
     Sidecar sidecar,
     List<String> temps,
+    DateTime stamp,
   ) async {
     final temp = '$sidecarPath$writeTempSuffix${_tempName()}';
     temps.add(temp);
     await _os.writeFile(temp, Uint8List.fromList(sidecar.encode()));
+    await _os.setModified(temp, stamp);
     await _os.flush(files: [temp], folders: const [], level: durability);
     await _os.renameOver(temp, sidecarPath);
     await _flushFolders({_parentOf(sidecarPath)});
@@ -906,29 +1119,33 @@ class FileSystemBackend
     final file = _file(key);
     await _writing(
       key,
-      () => _queue.run(file, () async {
-        final sidecar = _sidecarOf(file);
-        // The body goes first and is flushed before the sidecar: a sidecar
-        // without a body is ignored, while a body without its sidecar would be
-        // an object that lost its metadata. Without the flushes a returned
-        // delete can come back after a power cut.
-        final facts = await _os.statFile(file);
-        if (facts != null) {
-          _reports.changing(key, before: facts.size);
-          var after = facts.size;
-          try {
-            await _os.deleteFile(file);
-            after = 0;
-            await _flushFolders({_parentOf(file)});
-          } finally {
-            _reports.changed(key, before: facts.size, after: after);
+      () => _queue.run(
+        file,
+        () => _underStripes([_stripeOf(key)], onlyIfPresent: true, () async {
+          final sidecar = _sidecarOf(file);
+          // The body goes first and is flushed before the sidecar: a sidecar
+          // without a body is ignored, while a body without its sidecar would be
+          // an object that lost its metadata. Without the flushes a returned
+          // delete can come back after a power cut.
+          final facts = await _os.statFile(file);
+          if (facts != null) {
+            await _tick();
+            _reports.changing(key, before: facts.size);
+            var after = facts.size;
+            try {
+              await _os.deleteFile(file);
+              after = 0;
+              await _flushFolders({_parentOf(file)});
+            } finally {
+              _reports.changed(key, before: facts.size, after: after);
+            }
           }
-        }
-        if (await _os.fileExists(sidecar)) {
-          await _os.deleteFile(sidecar);
-          await _flushFolders({_parentOf(sidecar)});
-        }
-      }),
+          if (await _os.fileExists(sidecar)) {
+            await _os.deleteFile(sidecar);
+            await _flushFolders({_parentOf(sidecar)});
+          }
+        }),
+      ),
     );
   }
 
@@ -937,19 +1154,27 @@ class FileSystemBackend
     checkNotDisposed();
     // Holds every path under the prefix, so a commit of one lands before the
     // delete starts or after it ends, never between its sidecar and its
-    // rename.
+    // rename; and every stripe, so no other instance commits meanwhile.
     await _writing(
       prefix,
-      () => _queue.runPrefix('$_baseDir/$prefix', () async {
-        // Before the work and after it: a count that began in between is
-        // spoiled by the second, also when the work fails part way.
-        _reports.unknown(prefix);
-        try {
-          await _deletePrefix(prefix);
-        } finally {
-          _reports.unknown(prefix);
-        }
-      }),
+      () => _queue.runPrefix(
+        '$_baseDir/$prefix',
+        () => _underStripes(
+          [for (var i = 0; i < _stripeCount; i++) i],
+          onlyIfPresent: true,
+          () async {
+            // Before the work and after it: a count that began in between is
+            // spoiled by the second, also when the work fails part way.
+            _reports.unknown(prefix);
+            try {
+              if (await _os.folderExists(_baseDir)) await _tick();
+              await _deletePrefix(prefix);
+            } finally {
+              _reports.unknown(prefix);
+            }
+          },
+        ),
+      ),
     );
   }
 
@@ -964,9 +1189,12 @@ class FileSystemBackend
     final changed = <String>{};
     if (prefix.isEmpty) {
       if (await _os.folderExists(_baseDir)) {
-        final entries = await _os
-            .listFolder(_baseDir, recursive: false)
-            .toList();
+        // The folder of cellar's own files stays: a lock file that is deleted
+        // while another instance holds it open would exclude nobody.
+        final entries = [
+          await for (final entry in _os.listFolder(_baseDir, recursive: false))
+            if (!_isReservedName(entry.path)) entry,
+        ];
         await _deleteFiles([
           for (final entry in entries)
             if (entry.isFile) entry.path,
@@ -1199,9 +1427,10 @@ class FileSystemBackend
   /// the body over the destination, flushes both folders and then deletes the
   /// source's sidecar. A crash leaves the source whole, the destination
   /// whole, or both names for the one body; [head] then answers the object's
-  /// own content type and metadata under each. The queue holds both keys from
-  /// the stat of the source to the end of the commit, so a write of either
-  /// key lands before the move or after it.
+  /// own content type and metadata under each. The queue and the lock files of
+  /// both keys are held from the stat of the source to the end of the commit,
+  /// so a write of either key, by this instance or another, lands before the
+  /// move or after it.
   @override
   Future<void> move(String sourceKey, String destKey) async {
     checkNotDisposed();
@@ -1209,25 +1438,32 @@ class FileSystemBackend
     final dest = _file(destKey);
     await _writing(
       destKey,
-      () => _queue.runAll([source, dest], () async {
-        final (facts, entry) = await _reading(sourceKey, () async {
-          final sourceFacts = await _os.statFile(source);
-          if (sourceFacts == null) throw FileNotFoundError(sourceKey);
-          return (sourceFacts, await _entryAt(source, sourceFacts));
-        });
-        await _commitObject(
-          dest,
-          bodyPath: source,
-          bodyFacts: facts,
-          crc: _crcIfSame(entry, facts),
-          moved: true,
-          created: await _createFolderOf(dest),
-          temps: [],
-          contentType: entry.contentType,
-          metadata: entry.metadata,
-          reportChanges: true,
-        );
-      }),
+      () => _queue.runAll(
+        [source, dest],
+        () => _underStripes(
+          {_stripeOf(sourceKey), _stripeOf(destKey)},
+          onlyIfPresent: true,
+          () async {
+            final (facts, entry) = await _reading(sourceKey, () async {
+              final sourceFacts = await _os.statFile(source);
+              if (sourceFacts == null) throw FileNotFoundError(sourceKey);
+              return (sourceFacts, await _entryAt(source, sourceFacts));
+            });
+            await _commitLocked(
+              dest,
+              bodyPath: source,
+              movedFacts: facts,
+              crc: _crcIfSame(entry, facts),
+              moved: true,
+              created: await _createFolderOf(dest),
+              temps: [],
+              contentType: entry.contentType,
+              metadata: entry.metadata,
+              reportChanges: true,
+            );
+          },
+        ),
+      ),
     );
   }
 
@@ -1241,19 +1477,22 @@ class FileSystemBackend
   }) async {
     checkNotDisposed();
     final path = _file(key);
-    await _queue.run(path, () async {
-      final facts = await _reading(key, () => _os.statFile(path));
-      if (facts == null) throw FileNotFoundError(key);
-      await _writing(
+    await _queue.run(
+      path,
+      () => _writing(
         key,
-        () => _replaceMetadata(
-          path,
-          facts,
-          contentType: contentType,
-          metadata: metadata,
-        ),
-      );
-    });
+        () => _underStripes([_stripeOf(key)], onlyIfPresent: true, () async {
+          final facts = await _reading(key, () => _os.statFile(path));
+          if (facts == null) throw FileNotFoundError(key);
+          await _replaceMetadata(
+            path,
+            facts,
+            contentType: contentType,
+            metadata: metadata,
+          );
+        }),
+      ),
+    );
   }
 
   // ── Internal: metadata sidecar ──
@@ -1305,11 +1544,13 @@ class FileSystemBackend
     final sidecarPath = _sidecarOf(path);
     if (contentType == null && metadata.isEmpty) {
       if (!await _os.fileExists(sidecarPath)) return;
+      await _tick();
       await _os.deleteFile(sidecarPath);
       await _flushFolders({_parentOf(sidecarPath)});
       return;
     }
     final current = await _entryAt(path, facts);
+    final stamp = await _tick();
     final temps = <String>[];
     try {
       await _commitSidecar(
@@ -1322,6 +1563,7 @@ class FileSystemBackend
           ),
         ),
         temps,
+        stamp,
       );
     } catch (_) {
       await _removeTemps(temps);
@@ -1336,6 +1578,11 @@ class FileSystemBackend
   /// `\`), so both prefix filtering and key reconstruction compare in
   /// key form.
   String _keyForm(String path) => path.replaceAll('\\', '/');
+
+  /// Whether [path], an entry of the bucket's root folder, is the folder of
+  /// cellar's own files.
+  bool _isReservedName(String path) =>
+      _keyForm(path).split('/').last == keys.reservedFolderName;
 
   bool _isUserFile(String path) {
     if (path.endsWith(keys.sidecarSuffix)) return false;
@@ -1390,6 +1637,7 @@ class FileSystemBackend
     entries.sort((a, b) => a.$1.compareTo(b.$1));
     final resume = after?.first;
     for (final (name, entry) in entries) {
+      if (relative.isEmpty && name == keys.reservedFolderName) continue;
       List<String>? below;
       if (resume != null) {
         final order = name.compareTo(resume);
@@ -1542,10 +1790,11 @@ class FileSystemBackend
     }
     if (target.path == source) return;
     // An engine's file carries no metadata, so none is kept from the object
-    // it replaces.
+    // it replaces. The commit runs on the host that owns the path, under its
+    // queue, its lock files and its clock.
     await _writing(
       destKey,
-      () => _replaceObject(
+      () => (dest is FileSystemBackend ? dest : this)._replaceObject(
         target.path,
         _FilledBody((temp) async {
           await _copyBody(source, sourceKey, temp);

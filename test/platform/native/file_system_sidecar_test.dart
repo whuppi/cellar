@@ -331,7 +331,7 @@ void main() {
       expect(await backend.head('missing'), isNull);
       final names = [
         await for (final entry in disk.listFolder('/store', recursive: true))
-          entry.path,
+          if (!entry.path.startsWith('/store/.cellar')) entry.path,
       ];
       expect(names, ['/store/other']);
     });

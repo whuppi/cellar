@@ -79,6 +79,11 @@ const String writeTempSuffix = '.cellar_write.';
 /// stored names carry it.
 const String tombstoneSuffix = '.cellar_tombstone.';
 
+/// The folder at the root of a filesystem bucket that holds cellar's own
+/// files (its lock files and its clock). Frozen: stored names carry it. No
+/// key can lie in it, since a segment starts with a letter or a digit.
+const String reservedFolderName = '.cellar';
+
 /// Validate [key] as the key of an object about to be created or replaced.
 ///
 /// Everything [validateKey] checks, and one more rule: no segment may end in

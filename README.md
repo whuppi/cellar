@@ -273,7 +273,7 @@ A filesystem write goes to a temp file and is renamed into place; an IndexedDB c
 
 A power cut is covered too, to the bucket's `Durability` level: with `relaxed` (the default) the last writes before the cut may be gone, each one whole; with `strict` a write that has returned is still there afterwards, at a higher cost per write on Apple platforms. Native only for now.
 
-The flip side you own: cellar takes no locks, so two concurrent writes to the *same key* can corrupt that object. Serialize same-key writes in your app; reads are always safe with reads.
+Concurrent writes to the *same key* are safe too: the last one to commit wins whole, with its own bytes, content type and metadata. On native, that holds across a second isolate or a second process of your app that uses the same folder, through lock files held for the length of a commit. What stays yours: a network filesystem with no file locks (cellar works there as one instance does; a `FileSystemBackend` you build yourself tells its `onNotice` once), and, in the browser, two tabs on one store.
 
 </details>
 
@@ -587,7 +587,7 @@ Scope edges, each with a reasoned WONT_DO row in the [capability roadmap](docs/C
 - **User-visible files** (Files app, Downloads, pickers, share sheets) — [`device_io`](https://pub.dev/packages/device_io); cellar stores the bytes those flows produce.
 - **Sync and remote backends** — implement `StorageBackend` over your remote of choice and run the same conformance battery the built-ins pass.
 - **Compression** — `gzip.encode` before write (and before encrypting — ciphertext doesn't compress).
-- **Locking** — serialize same-key writes in your app; reads are concurrent-safe.
+- **Locking across a network filesystem or two browser tabs** — cellar locks commits on a local native folder, across isolates and processes; a volume with no file locks and two tabs on one store stay yours to serialize.
 
 ---
 

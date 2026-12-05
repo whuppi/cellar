@@ -37,6 +37,36 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     return code == diskFull || code == handleDiskFull;
   }
 
+  /// `ERROR_LOCK_VIOLATION`, "The process cannot access the file because
+  /// another process has locked a portion of the file." (Win32 system error
+  /// code 33, 0x21, in `winerror.h`).
+  static const int lockViolation = 33;
+
+  /// A lock on Windows is mandatory: it refuses a read or a write of the
+  /// locked bytes through any other handle. The lock is taken on one byte far
+  /// beyond the content of a lock file, so the file stays readable and
+  /// writable.
+  static const int _lockedByte = 1 << 40;
+
+  @override
+  Future<StoreLock> lockFile(
+    String path, {
+    Duration wait = storeLockWait,
+  }) async {
+    await File(path).create(recursive: true);
+    return retryLock(path, wait, () async {
+      final handle = await File(path).open(mode: FileMode.append);
+      try {
+        await handle.lock(FileLock.exclusive, _lockedByte, _lockedByte + 1);
+      } on FileSystemException catch (error) {
+        await handle.close();
+        if (error.osError?.errorCode == lockViolation) return null;
+        rethrow;
+      }
+      return _WindowsLock(handle);
+    });
+  }
+
   String _tombstonePath(String filePath) {
     final stamp = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
     return '$filePath$tombstoneSuffix$stamp';
@@ -113,6 +143,27 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
       } on FileSystemException {
         // Still held by something. Try again next sweep.
       }
+    }
+  }
+}
+
+final class _WindowsLock implements StoreLock {
+  _WindowsLock(this._handle);
+
+  final RandomAccessFile _handle;
+  bool _released = false;
+
+  @override
+  Future<void> release() async {
+    if (_released) return;
+    _released = true;
+    try {
+      await _handle.unlock(
+        WindowsFileSystemOs._lockedByte,
+        WindowsFileSystemOs._lockedByte + 1,
+      );
+    } finally {
+      await _handle.close();
     }
   }
 }

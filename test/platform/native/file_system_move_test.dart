@@ -96,7 +96,8 @@ void main() {
     /// Every file under the root, relative, sorted.
     List<String> files() => [
       for (final entity in root.listSync(recursive: true))
-        if (entity is File) entity.path.substring(root.path.length + 1),
+        if (entity is File && !entity.path.startsWith('${root.path}/.cellar/'))
+          entity.path.substring(root.path.length + 1),
     ]..sort();
 
     test('renames the body and its metadata, and leaves no file of the '
@@ -186,11 +187,20 @@ void main() {
         bytes('moved'),
         const WriteOptions(contentType: 'moved/t', metadata: {'m': '1'}),
       );
-      disk.afterBodyRename = () => other.write(
-        'src',
-        bytes('another writer'),
-        const WriteOptions(contentType: 'other/t', metadata: {'o': '2'}),
-      );
+      // A writer that is not cellar takes none of its locks; one that is
+      // would wait for the move to end, which the hook is part of.
+      disk.afterBodyRename = () async {
+        disk.ignoreLocks = true;
+        try {
+          await other.write(
+            'src',
+            bytes('another writer'),
+            const WriteOptions(contentType: 'other/t', metadata: {'o': '2'}),
+          );
+        } finally {
+          disk.ignoreLocks = false;
+        }
+      };
 
       await backend.move('src', 'dst');
 
@@ -230,7 +240,7 @@ void main() {
       expect(
         [
           await for (final e in disk.listFolder('/store', recursive: true))
-            if (e.isFile) e.path,
+            if (e.isFile && !e.path.startsWith('/store/.cellar/')) e.path,
         ],
         ['/store/u/db/moved.db'],
       );
@@ -258,12 +268,14 @@ void main() {
 
       // The reads: the source's facts and its sidecar, the destination's
       // sidecar and facts, the source name after the rename (one read more
-      // than a move that did not look), and the metadata file to delete.
+      // than a move that did not look), and the metadata file to delete. The
+      // second read of a file is the bucket's clock, and the second look at a
+      // folder is the bucket's, before its lock files are taken.
       expect(disk.calls, {
         'statFile': 2,
         'fileExists': 4,
-        'readFile': 1,
-        'folderExists': 1,
+        'readFile': 2,
+        'folderExists': 2,
       });
       expect(disk.calls['openRead'] ?? 0, 0, reason: 'openRead');
       expect(disk.copies, 0, reason: 'copyFile');
@@ -287,13 +299,21 @@ void main() {
 
       await scope.move('src', 'dst');
 
-      expect(disk.calls, {'statFile': 2, 'fileExists': 4});
+      // The one read of a file is the bucket's clock, and the one look at a
+      // folder is the bucket's, before its lock files are taken.
+      expect(disk.calls, {
+        'statFile': 2,
+        'fileExists': 4,
+        'readFile': 1,
+        'folderExists': 1,
+      });
       expect(
         disk.mutations - before,
-        3,
+        6,
         reason:
-            'the folder is made sure of, the body is renamed, and the '
-            'folder is flushed',
+            'the lock file of the destination, the clock (two writes), the '
+            'folder is made sure of, the body is renamed, and the folder is '
+            'flushed',
       );
       expect(disk.renames, [(from: '/store/src', to: '/store/dst')]);
       expect(disk.flushedFiles, isEmpty);

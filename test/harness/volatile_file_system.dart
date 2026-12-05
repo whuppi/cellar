@@ -289,7 +289,7 @@ class VolatileFileSystem implements FileSystemOs {
           ..modified = node.modified,
     };
     final root = _copyFolder(_root, keep, copyNode);
-    return VolatileFileSystem._(root, _now);
+    return VolatileFileSystem._(root, _now)..lockSupported = lockSupported;
   }
 
   _Folder _copyFolder(
@@ -621,6 +621,81 @@ class VolatileFileSystem implements FileSystemOs {
     return code == 28 || code == 122;
   }
 
+  /// Whether this disk has file locks. A test sets it to false to model a
+  /// network volume; [lockFile] then creates the file and holds nothing.
+  @override
+  bool lockSupported = true;
+
+  /// While true, [lockFile] holds nothing and waits for nothing: a writer that
+  /// is not cellar takes none of its locks.
+  bool ignoreLocks = false;
+
+  /// The paths whose lock is held now, by any backend built on this disk. A
+  /// state that [afterKill] or [crashStates] builds holds none, since every
+  /// lock dies with its process.
+  final Set<String> _lockedPaths = {};
+
+  /// How many locks are held now.
+  int get locksHeld => _lockedPaths.length;
+
+  /// Creates the file when it is missing, as two mutations at most: the
+  /// folders above it, then the file; both are durable at once. The lock waits
+  /// as the real one does, in a retry loop that never blocks.
+  @override
+  Future<StoreLock> lockFile(
+    String path, {
+    Duration wait = storeLockWait,
+  }) async {
+    _alive();
+    final existing = _lookup(path);
+    if (existing is _Folder) throw _notAFile(path);
+    if (existing is! _Inode) {
+      final folder = path.substring(0, path.lastIndexOf('/'));
+      if (_lookup(folder) is! _Folder) {
+        _mutate();
+        _durableFolder(folder);
+      }
+      _mutate();
+      _durableFolder(folder).durable[_nameOf(path)] = _Inode()
+        ..durable = Uint8List(0);
+    }
+    if (!lockSupported || ignoreLocks) return const NoStoreLock();
+    return retryLock(path, wait, () async {
+      _alive();
+      return _lockedPaths.add(path) ? _HeldLock(_lockedPaths, path) : null;
+    });
+  }
+
+  /// The folder at [path], made durable at once with the folders above it:
+  /// the lock files a crash may lose are recreated by the next lock, so they
+  /// are no part of what a crash state varies.
+  _Folder _durableFolder(String path) {
+    var folder = _root;
+    for (final name in _segments(path)) {
+      final child = folder.view()[name];
+      if (child is _Inode) throw _notAFolder(path);
+      if (child is _Folder) {
+        folder = child;
+      } else {
+        final created = _Folder();
+        folder.durable[name] = created;
+        folder = created;
+      }
+    }
+    return folder;
+  }
+
+  @override
+  Future<void> setModified(String path, DateTime time) async {
+    _mutate();
+    final node = _lookup(path);
+    if (node is! _Inode) throw _missing(path);
+    node.modified = time;
+  }
+
+  @override
+  DateTime now() => _now();
+
   @override
   Future<bool> excludeFromBackup(String directoryPath) async {
     _alive();
@@ -756,6 +831,21 @@ final class _Rename extends _EntryOp {
   void apply(Map<String, _Node> entries) {
     final node = entries.remove(from);
     if (node != null) entries[to] = node;
+  }
+}
+
+final class _HeldLock implements StoreLock {
+  _HeldLock(this._held, this._path);
+
+  final Set<String> _held;
+  final String _path;
+  bool _released = false;
+
+  @override
+  Future<void> release() async {
+    if (_released) return;
+    _released = true;
+    _held.remove(_path);
   }
 }
 

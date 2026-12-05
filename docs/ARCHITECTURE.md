@@ -196,8 +196,14 @@ Each names the test, or says that none exists.
    identifying a file never consults external state. Held by
    `test/batteries/encrypted_battery.dart`, which runs against a fake
    encryptor from `test/harness/`.
-9. **Operations on one key at the same time are safe inside one
-   process.** Inside one backend instance: each mutation of a key lands
+9. **Operations on one key at the same time are safe on one machine for the
+   filesystem, and inside one process for everything else.** On the
+   filesystem every instance on the machine that uses the bucket's folder, a
+   second isolate or a second process included, is coordinated by lock files
+   (**The commit lock**), and every commit has a time of its own
+   (**The bucket's clock**). The chunk layer and the browser are still one
+   process, as the rest of this law says. Inside one backend instance: each
+   mutation of a key lands
    whole, and the last one to commit wins, with its own bytes, content
    type and metadata together; a read that has started sees one object
    from start to end, the one it started on, even when the key is
@@ -224,9 +230,12 @@ Each names the test, or says that none exists.
    against the inner head before and after and starts over (at most four
    attempts, then `ReadError`) when the object changed under it. Held by
    `test/batteries/key_queue_battery.dart` (the per-key queue) and
-   `test/batteries/same_key_battery.dart`, run over every stack. The
-   limits: two processes, or two browser tabs, on one store are not
-   covered; `patchMetadata` on native is still a read followed by a write,
+   `test/batteries/same_key_battery.dart`, run over every stack, and, for
+   the instances of one machine, `test/platform/native/file_system_two_instances_test.dart`,
+   `file_system_lock_test.dart` and `file_system_soak_test.dart`. The
+   limits: a filesystem volume with no file locks (a network share), two
+   processes on one chunk-layer store, and two browser tabs on one store are
+   not covered; `patchMetadata` on native is still a read followed by a write,
    so two patches of one key at once can lose one of them; and a stream
    that never ends keeps its temp or its chunks (and, through the encryption
    layer, its key) until the process ends.
@@ -504,7 +513,10 @@ describe a replace:
   none). `updateMetadata` writes no `previous`.
 
 A sidecar from 1.0.0 has the two top fields only and reads as current with
-no identity. Cellar never sets a modification time.
+no identity. The modification time of a filled body's temp is the time the
+commit takes from the bucket's clock (**The bucket's clock**), set before
+the body's identity is taken and so before the sidecar names it; a moved
+body keeps its own time.
 
 **The reader** (`head`, `list` and `copy` use it) stats the body, then:
 
@@ -572,6 +584,126 @@ modification time, and with no metadata, and which fails each mutating call in
 turn; and by `platform/native/file_system_move_test.dart` for the cost and on a
 real folder.
 
+### The commit lock
+
+A second isolate of one app (a background handler with a `Cellar` of its own)
+and a second process (an app extension, a service) can use the folder of a
+bucket the first one uses. Every commit of the filesystem backend is atomic
+against every one of them. The backend's queue (law 9) orders what one
+instance does; the lock files order the instances.
+
+**Why `flock`, and not Dart's own lock.** `RandomAccessFile.lock` is an `fcntl`
+record lock on Linux, Android, macOS and iOS. Such a lock belongs to the
+process, so a second isolate of the same process is granted a lock the first
+holds. `flock(2)` belongs to the open file description: every open of the file
+excludes every other, in one process or in two, and the kernel drops the lock
+when its holder dies. Cellar calls it through `dart:ffi`
+(`lib/src/backends/file_system/os/posix_lock.dart`), on a descriptor of its
+own, opened with `O_CLOEXEC` so a process cellar's host starts never keeps a
+lock alive. The file is created through `dart:io` first, and opened with two
+arguments: `open` is variadic in C, and a variadic call through a fixed
+`dart:ffi` signature passes its third argument wrongly on Apple arm64. On
+Windows the lock is `RandomAccessFile.lock(FileLock.exclusive)` on one byte
+far past the content, so the file stays readable and writable through other
+handles.
+
+**The lock never blocks the isolate.** `FileSystemOs.lockFile` asks without
+waiting (`LOCK_NB`) and, while the lock is held, asks again after a pause that
+grows from 50 microseconds to 5 milliseconds. After the wait (30 seconds, the
+constructor's `lockWait`) it throws a `FileSystemException`, which the backend
+reports as a `WriteError`; the key is as it was and the commit's temps are
+removed.
+
+**Sixteen files.** Each bucket's root holds `.cellar/locks/0` to
+`.cellar/locks/f`. A key's commit takes the file of its stripe,
+`keyHash(key) & 15`; a move takes the two stripes of its keys, and
+`deletePrefix` takes all sixteen, always in index order. Every operation that
+changes what a reader can see takes them: a write, a copy, a streamed write
+and `copyDatabaseFile` (the host that owns the destination's path takes them),
+a delete, a metadata change, a move and a prefix delete. A body's fill takes
+none. A move and a metadata change read the object they change inside the
+lock, so what they read is what they change. Locks are taken after the
+instance's own queue for the key and in this order only: the key queue, the
+stripe locks, then the clock's lock. Two holders therefore never wait on each
+other. Within one instance, the holders of one stripe also wait in a queue of
+their own, so they never poll for a lock their own instance holds.
+
+**A lock never outlives a commit.** It is taken for the commit and released
+when the commit ends, on every way out. iOS ends a suspended app that holds a
+file lock on a file in a container that processes share, so a lock held for
+longer than a commit would end the app. A lock file is never deleted, not by
+`deletePrefix('')` nor by a sweep: a lock file deleted while another instance
+holds it open would silently stop excluding anyone. A descriptor whose isolate
+was killed in the middle of a commit stays open, and its lock with it, until
+the process ends.
+
+**Where locks are not supported** (a network volume answers `ENOLCK`,
+`EOPNOTSUPP` or `ENOSYS`), `lockFile` answers a handle that holds nothing,
+`FileSystemOs.lockSupported` turns false, and the backend works as a single
+instance does: the queue and the clock still run in the process. The first
+commit tells the `onNotice` callback of the constructor once. No write fails
+because a lock is missing; instances on such a volume are not coordinated with
+each other. `Cellar` passes no callback. The chunk layer and the browser are
+still one process.
+
+Held by `test/platform/native/file_system_two_instances_test.dart` (two
+backends on one fake disk, one held in the middle of its commit),
+`file_system_lock_test.dart` (the port, across isolates and a killed process)
+and `file_system_soak_test.dart` (two isolates, then two processes, on a real
+folder).
+
+### The bucket's clock
+
+`.cellar/clock` holds two 64-bit numbers, least significant byte first: the
+last time issued, in microseconds since the epoch, and the number of commits
+ever made. A commit holds its stripes, locks the clock file, reads both,
+takes `stamp = max(now, last + 1)` and `commits + 1`, writes them back
+without a flush (after a power cut the time has moved on anyway) and
+releases the clock's lock. A clock file that is missing or short starts from
+now and zero. Then:
+
+- a commit that writes a new body sets its temp's modification time to the
+  stamp before it takes the temp's facts for the sidecar and before the
+  rename; at `Durability.strict` the temp is flushed once more after that,
+  inside the lock;
+- a commit of a sidecar (a write, a metadata change, a move) sets the sidecar
+  temp's modification time to the stamp before its rename;
+- a move keeps the body's time (law 6 on moves); a delete and a prefix delete
+  set none. Every commit counts one: a write, an overwrite, a copy, a delete
+  of an object that exists, a metadata change, a move and a `deletePrefix`.
+  A read, `head`, a listing, a delete of a missing key and a write that fails
+  before its commit count none.
+
+So every body and sidecar a commit writes carries a time no other commit of
+the bucket carries, across instances, restarts, a delete followed by a write,
+and a system clock set back. `ObjectInfo.lastModified` and
+`ObjectEntry.lastModified` of a filesystem object are these times, so an
+object rewritten with the same size is told from the one an earlier listing
+saw, and the lifecycle runner no longer deletes it as unchanged.
+`FileSystemBackend.readClock()` answers the last time and the count; another
+instance has written since a count was read when the count is higher.
+
+Held by `test/platform/native/file_system_clock_test.dart` and, for two
+processes, `file_system_soak_test.dart`.
+
+**The cost,** measured on 2026-12-05 on one loaded Mac (load average 9 to
+15): the latency of each of 5,000 writes of 1 KiB objects to a real temp
+folder, one at a time and 16 at a time, with the lock and the clock and
+without them (the version before), run back to back.
+
+| Writes | Version | Median | 95th percentile | Worst |
+|---|---|---|---|---|
+| one at a time | with lock and clock | 990 µs | 3,968 µs | 94,072 µs |
+| one at a time | before | 656 µs | 3,145 µs | 85,936 µs |
+| 16 at a time | with lock and clock | 5,187 µs | 15,730 µs | 42,555 µs |
+| 16 at a time | before | 3,546 µs | 13,085 µs | 93,851 µs |
+
+An earlier pair of runs on the same machine gave medians of 1,209 µs and 617 µs
+(one at a time) and 5,041 µs and 3,413 µs (16 at a time). The worst times
+differ more between runs than between the versions. A write one at a time
+costs 0.3 to 0.6 ms more at the median: the lock files, the clock's read and
+write, and the time set on the temp.
+
 ### The key rule
 
 Two rules say which keys a write accepts. Both give the same answer on every
@@ -603,6 +735,13 @@ A fourth name belongs to cellar: `.cellar-state`, the record a bucket's runner
 keeps (see the lifecycle section). No segment may start with a dot, so every
 call refuses it with `InvalidKeyError`, and the scope hides it from listings,
 sizes and reports. Held by `test/batteries/state_scope_battery.dart`.
+
+A fifth name belongs to cellar on the filesystem: the folder `.cellar` at the
+root of a bucket, which holds the lock files and the clock (**The commit
+lock**). No key can lie in it, for the same reason, and no walk, listing,
+count, sweep or empty-folder removal reaches it; `deletePrefix('')` leaves it
+and its files in place. Held by
+`test/platform/native/file_system_reserved_folder_test.dart`.
 
 **An object or a folder of objects, never both.** A store that keeps an object
 as a file at its key's path cannot hold `a` and `a/x`: one needs a file named
@@ -677,7 +816,8 @@ backend and stack to it:
   `copy` also checks once before its first chunk, so it fails early, and the
   commit's check is the one that counts. Without a chunk store the layer makes
   the same checks as separate calls before it writes, and two writers can pass
-  each other there, as cellar does no locking.
+  each other there: the two keys are different keys, and take different
+  locks.
 - The IndexedDB registry checks in the transaction that registers a database
   file. `InMemoryBackend` and the other test backends check themselves.
 
@@ -702,8 +842,9 @@ one `exists` per ancestor plus one `listPage` before a write: 0, 1 and 3
 buffered write makes no separate call, and a streamed write makes the same
 `exists` calls plus one `listKeys` page.
 
-The limits: two writers at once can still create such a pair, since cellar does
-no locking, and the operating system then refuses the second on the filesystem,
+The limits: two writers at once can still create such a pair, since the two keys
+are different keys and take different locks, and the operating system then
+refuses the second on the filesystem,
 as a `WriteError`. Looking for an object under a key steps a key cursor over
 the keys under `<key>/` until it meets a manifest record: with nothing under the
 key it takes no step, and with an object under it the steps are the keys that
