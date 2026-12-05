@@ -22,6 +22,7 @@ import 'package:ffi/ffi.dart';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
+import 'package:cellar/src/backends/file_system/os/posix_lock.dart';
 import 'package:cellar/src/core/durability.dart';
 
 typedef _CFURLCreateC =
@@ -116,6 +117,9 @@ final Pointer<Void> _kCFBooleanTrue = _process
 
 /// See library doc — the backup-exclusion override.
 class IosFileSystemOs extends DefaultFileSystemOs with AppleStoreFull {
+  @override
+  PosixLockNumbers get lockNumbers => PosixLockNumbers.apple;
+
   @override
   Future<void> flush({
     required List<String> files,

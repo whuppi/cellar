@@ -18,6 +18,51 @@ import '../../harness/temp_dir.dart';
 // these prove the happy paths and the wiring — the violation branch is
 // covered by the Windows CI leg.)
 void main() {
+  group('retryWhileShared', () {
+    FileSystemException refusal(int code) =>
+        FileSystemException('open', 'f', OSError('refused', code));
+
+    test('tries again after a sharing violation and answers', () async {
+      var calls = 0;
+      final answer = await retryWhileShared(() async {
+        if (++calls < 4) throw refusal(windowsSharingViolation);
+        return 7;
+      });
+      expect(answer, 7);
+      expect(calls, 4);
+    });
+
+    test('rethrows the sharing violation once the wait has passed', () async {
+      var calls = 0;
+      await expectLater(
+        retryWhileShared(() async {
+          calls++;
+          throw refusal(windowsSharingViolation);
+        }, wait: const Duration(milliseconds: 30)),
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.osError?.errorCode,
+            'code',
+            windowsSharingViolation,
+          ),
+        ),
+      );
+      expect(calls, greaterThan(1));
+    });
+
+    test('throws every other error at once', () async {
+      var calls = 0;
+      await expectLater(
+        retryWhileShared(() async {
+          calls++;
+          throw refusal(5);
+        }),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(calls, 1);
+    });
+  });
+
   group('FileSystemOs injection', () {
     test('Windows tombstone delete executes anywhere and leaves no '
         'residue when nothing holds the file', () async {

@@ -21,8 +21,13 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
+import 'package:cellar/src/backends/file_system/os/posix_lock.dart';
+import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:cellar/src/core/durability.dart';
+
+export 'package:cellar/src/backends/file_system/os/store_lock.dart'
+    show NoStoreLock, StoreLock, retryLock, storeLockWait;
 
 /// Size and modification time of a file.
 final class FileFacts {
@@ -159,6 +164,36 @@ abstract interface class FileSystemOs {
   /// [FileSystemException.osError]). The numbers differ between operating
   /// systems, so each OS class answers for its own.
   bool isStoreFull(FileSystemException error);
+
+  /// Writes [bytes] at offset 0 of the existing file at [path], in one write
+  /// call, without truncating it and without flushing: a process killed
+  /// meanwhile leaves the old bytes or the new ones, never an empty file.
+  Future<void> overwriteFile(String path, Uint8List bytes);
+
+  /// Opens the file at [path] and takes an exclusive lock on it that every
+  /// instance on the machine sees, in this process and in others; a file that
+  /// is not there is created first, with the folders above it, and opened once
+  /// more. The lock is the file's, never the
+  /// content's: the file stays readable and writable through other handles.
+  ///
+  /// It never blocks the isolate: it asks without waiting and, while the lock
+  /// is held, asks again after a short pause that grows from 50 microseconds
+  /// to 5 milliseconds. After [wait] it throws a [FileSystemException]: the
+  /// store is busy. Where the system says it has no file locks, it answers a
+  /// handle that holds nothing and [lockSupported] becomes false.
+  ///
+  /// A lock file is never deleted: a lock on a file that another instance
+  /// deleted while it held it open would exclude nobody.
+  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait});
+
+  /// False once [lockFile] found that the system has no file locks here.
+  bool get lockSupported;
+
+  /// Sets the modification time of the file at [path] to [time].
+  Future<void> setModified(String path, DateTime time);
+
+  /// The time now, by the clock that stamps commits.
+  DateTime now();
 }
 
 /// The common behavior — POSIX semantics, no backup concept. Linux and
@@ -178,6 +213,69 @@ class DefaultFileSystemOs implements FileSystemOs {
     final code = error.osError?.errorCode;
     return code == linuxNoSpace || code == linuxOverQuota;
   }
+
+  /// The numbers `flock` and `open` use on this OS; Linux's by default.
+  PosixLockNumbers get lockNumbers => PosixLockNumbers.linux;
+
+  bool _locksSupported = true;
+
+  @override
+  bool get lockSupported => _locksSupported;
+
+  @override
+  Future<StoreLock> lockFile(
+    String path, {
+    Duration wait = storeLockWait,
+  }) async {
+    // The file is opened first. A file that is not there is created through
+    // `dart:io` and opened once more: `open` is variadic in C, and the lock
+    // call opens the existing file with two arguments.
+    if (!_locksSupported) {
+      await createLockFile(path);
+      return const NoStoreLock();
+    }
+    var created = false;
+    try {
+      return await retryLock(path, wait, () async {
+        try {
+          return tryFlock(path, lockNumbers);
+        } on LockOpenFailed catch (failed) {
+          if (created) throw failed.error;
+          created = true;
+          await createLockFile(path);
+          return tryFlock(path, lockNumbers);
+        }
+      });
+    } on LockOpenFailed catch (failed) {
+      throw failed.error;
+    } on LockUnsupported {
+      _locksSupported = false;
+      return const NoStoreLock();
+    }
+  }
+
+  /// Creates the lock file at [path] with the folders above it; called by
+  /// [lockFile] only when opening the file failed.
+  Future<void> createLockFile(String path) =>
+      File(path).create(recursive: true);
+
+  @override
+  Future<void> overwriteFile(String path, Uint8List bytes) async {
+    final file = await File(path).open(mode: FileMode.append);
+    try {
+      await file.setPosition(0);
+      await file.writeFrom(bytes);
+    } finally {
+      await file.close();
+    }
+  }
+
+  @override
+  Future<void> setModified(String path, DateTime time) =>
+      File(path).setLastModified(time);
+
+  @override
+  DateTime now() => DateTime.now();
 
   @override
   Future<void> deleteFile(String path) async {

@@ -195,11 +195,17 @@ void main() {
           expect(classes.containsKey('source only'), isTrue);
           expect(classes.containsKey('destination only'), isTrue);
           // The states of every crash point of the move, by class. Two names
-          // for the one body are possible only between two folders.
+          // for the one body are possible only between two folders. The
+          // commit's clock write and the times it sets are more crash points,
+          // and the clock's unflushed bytes are more states at each.
           expect(classes, switch ((placement, before == null)) {
-            ('one folder', _) => {'source only': 18, 'destination only': 4},
-            (_, true) => {'source only': 20, 'both': 3, 'destination only': 6},
-            _ => {'source only': 18, 'both': 2, 'destination only': 5},
+            ('one folder', true) => {'source only': 72, 'destination only': 12},
+            ('one folder', false) => {
+              'source only': 71,
+              'destination only': 12,
+            },
+            (_, true) => {'source only': 79, 'both': 9, 'destination only': 18},
+            _ => {'source only': 71, 'both': 6, 'destination only': 15},
           }, reason: '$placement: ${scenario.name}');
         },
       );

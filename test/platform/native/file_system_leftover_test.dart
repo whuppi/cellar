@@ -49,7 +49,7 @@ void main() {
 
   Future<List<String>> files() async => [
     await for (final entry in disk.listFolder('/s', recursive: true))
-      if (entry.isFile) entry.path,
+      if (entry.isFile && !entry.path.startsWith('/s/.cellar/')) entry.path,
   ]..sort();
 
   const old = Duration(days: 3);
