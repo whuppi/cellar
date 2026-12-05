@@ -157,7 +157,8 @@ void main() {
         await (await counting.lockFile(lock)).release();
       }
       expect(counting.created, [lock], reason: 'a file that is there is not');
-    });
+      // The order of open and create is the POSIX lock's; Windows has its own.
+    }, skip: Platform.isWindows ? 'the POSIX lock' : false);
 
     test('overwrites the start of a file in place, never at its end and never '
         'after a truncate', () async {

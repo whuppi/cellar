@@ -10,10 +10,44 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
+
+/// `ERROR_SHARING_VIOLATION`, "The process cannot access the file because
+/// it is being used by another process." (Win32 system error code 32, 0x20,
+/// in `winerror.h`).
+const int windowsSharingViolation = 32;
+
+/// Runs [open], and runs it again while it fails with a sharing violation.
+///
+/// Windows refuses to open a file for the instant another handle has it
+/// without sharing: a commit of another process that is replacing the file, a
+/// virus scanner. The refusal says nothing about the file, so the open is
+/// tried again after a pause that grows from one millisecond to twenty. After
+/// [wait] the last refusal is rethrown. Every other error is thrown at once.
+Future<T> retryWhileShared<T>(
+  Future<T> Function() open, {
+  Duration wait = const Duration(seconds: 1),
+}) async {
+  const longest = Duration(milliseconds: 20);
+  final clock = Stopwatch()..start();
+  var pause = const Duration(milliseconds: 1);
+  while (true) {
+    try {
+      return await open();
+    } on FileSystemException catch (error) {
+      if (error.osError?.errorCode != windowsSharingViolation ||
+          clock.elapsed >= wait) {
+        rethrow;
+      }
+    }
+    await Future<void>.delayed(pause);
+    pause = pause * 2 > longest ? longest : pause * 2;
+  }
+}
 
 /// See library doc — the delete/rename overrides.
 class WindowsFileSystemOs extends DefaultFileSystemOs {
@@ -79,6 +113,42 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     final stamp = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
     return '$filePath$tombstoneSuffix$stamp';
   }
+
+  // A read opens the file, and another process that commits the same key
+  // has it without sharing for an instant: the open is tried again.
+
+  @override
+  Future<Uint8List> readFile(String path) =>
+      retryWhileShared(() => super.readFile(path));
+
+  @override
+  Future<Uint8List> readFileRange(
+    String path, {
+    required int start,
+    required int length,
+  }) => retryWhileShared(
+    () => super.readFileRange(path, start: start, length: length),
+  );
+
+  @override
+  Stream<List<int>> openRead(String path) async* {
+    // The handle is opened here, where a refusal can be tried again; a
+    // stream of `dart:io` opens on its first listen and reports it once.
+    final handle = await retryWhileShared(() => File(path).open());
+    try {
+      while (true) {
+        final chunk = await handle.read(_readChunk);
+        if (chunk.isEmpty) return;
+        yield chunk;
+      }
+    } finally {
+      await handle.close();
+    }
+  }
+
+  /// The bytes one read of [openRead] asks for, the chunk `dart:io` streams
+  /// a file in.
+  static const int _readChunk = 64 * 1024;
 
   @override
   Future<void> deleteFile(String path) async {
