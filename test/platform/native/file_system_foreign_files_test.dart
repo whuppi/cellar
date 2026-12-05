@@ -81,7 +81,9 @@ class RealDisk implements Disk {
   @override
   Future<List<String>> files() async => [
     await for (final entity in root.list(recursive: true))
-      if (entity is File) entity.path.substring(root.path.length + 1),
+      if (entity is File)
+        // In key form: Windows lists with backslashes.
+        entity.path.substring(root.path.length + 1).replaceAll(r'\', '/'),
   ]..sort();
 }
 

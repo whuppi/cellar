@@ -96,7 +96,9 @@ void main() {
     /// Every file under the root, relative, sorted.
     List<String> files() => [
       for (final entity in root.listSync(recursive: true))
-        if (entity is File) entity.path.substring(root.path.length + 1),
+        if (entity is File)
+          // In key form: Windows lists with backslashes.
+          entity.path.substring(root.path.length + 1).replaceAll(r'\', '/'),
     ]..sort();
 
     test('renames the body and its metadata, and leaves no file of the '
