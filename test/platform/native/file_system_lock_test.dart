@@ -29,6 +29,19 @@ Future<bool> _refusedElsewhere(String path, Duration wait) =>
       }
     });
 
+List<int> _sixteen(int value) => List.filled(16, value);
+
+/// The operating system's port, counting the files its lock creates.
+final class _CountingOs extends DefaultFileSystemOs {
+  final List<String> created = [];
+
+  @override
+  Future<void> createLockFile(String path) {
+    created.add(path);
+    return super.createLockFile(path);
+  }
+}
+
 void main() {
   group('the lock of ${Platform.operatingSystem}', () {
     late Directory folder;
@@ -134,6 +147,31 @@ void main() {
       await held.release();
     });
 
+    test('opens a file that is there, and creates one that is missing only '
+        'when the open fails', () async {
+      final counting = _CountingOs();
+      final first = await counting.lockFile(lock);
+      expect(counting.created, [lock], reason: 'a missing file is created');
+      await first.release();
+      for (var i = 0; i < 3; i++) {
+        await (await counting.lockFile(lock)).release();
+      }
+      expect(counting.created, [lock], reason: 'a file that is there is not');
+    });
+
+    test('overwrites the start of a file in place, never at its end and never '
+        'after a truncate', () async {
+      final file = File('${folder.path}/clock')..writeAsBytesSync([]);
+      await os.overwriteFile(file.path, Uint8List.fromList(_sixteen(1)));
+      expect(file.readAsBytesSync(), _sixteen(1));
+      await os.overwriteFile(file.path, Uint8List.fromList(_sixteen(2)));
+      expect(file.readAsBytesSync(), _sixteen(2));
+      expect(file.lengthSync(), 16);
+      await os.overwriteFile(file.path, Uint8List.fromList([9, 9]));
+      expect(file.readAsBytesSync().sublist(0, 4), [9, 9, 2, 2]);
+      expect(file.lengthSync(), 16, reason: 'the tail is kept');
+    });
+
     test(
       'sets a modification time to the microsecond and tells the time',
       () async {
@@ -176,6 +214,36 @@ void main() {
       expect(disk.mutations, 3);
       await (await disk.lockFile('/s/.cellar/locks/1')).release();
       expect(disk.mutations, 3);
+    });
+
+    test('overwrites the start of a file in one mutation, and fails for a '
+        'file that is missing', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/s');
+      await disk.writeFile('/s/f', Uint8List.fromList([1, 2, 3, 4]));
+      final before = disk.mutations;
+      await disk.overwriteFile('/s/f', Uint8List.fromList([9, 9]));
+      expect(disk.mutations - before, 1);
+      expect(await disk.readFile('/s/f'), [9, 9, 3, 4]);
+      await expectLater(
+        disk.overwriteFile('/s/none', Uint8List(1)),
+        throwsA(isA<FileSystemException>()),
+      );
+    });
+
+    test('overwrites the start of a file in one mutation, and fails for a '
+        'file that is missing', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/s');
+      await disk.writeFile('/s/f', Uint8List.fromList([1, 2, 3, 4]));
+      final before = disk.mutations;
+      await disk.overwriteFile('/s/f', Uint8List.fromList([9, 9]));
+      expect(disk.mutations - before, 1);
+      expect(await disk.readFile('/s/f'), [9, 9, 3, 4]);
+      await expectLater(
+        disk.overwriteFile('/s/none', Uint8List(1)),
+        throwsA(isA<FileSystemException>()),
+      );
     });
 
     test('holds nothing where locks are unsupported', () async {

@@ -199,13 +199,13 @@ void main() {
           // commit's clock write and the times it sets are more crash points,
           // and the clock's unflushed bytes are more states at each.
           expect(classes, switch ((placement, before == null)) {
-            ('one folder', true) => {'source only': 75, 'destination only': 12},
+            ('one folder', true) => {'source only': 72, 'destination only': 12},
             ('one folder', false) => {
-              'source only': 74,
+              'source only': 71,
               'destination only': 12,
             },
-            (_, true) => {'source only': 85, 'both': 9, 'destination only': 18},
-            _ => {'source only': 74, 'both': 6, 'destination only': 15},
+            (_, true) => {'source only': 79, 'both': 9, 'destination only': 18},
+            _ => {'source only': 71, 'both': 6, 'destination only': 15},
           }, reason: '$placement: ${scenario.name}');
         },
       );

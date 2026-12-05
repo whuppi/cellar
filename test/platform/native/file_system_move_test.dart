@@ -309,9 +309,9 @@ void main() {
       });
       expect(
         disk.mutations - before,
-        6,
+        5,
         reason:
-            'the lock file of the destination, the clock (two writes), the '
+            'the lock file of the destination, the clock write, the '
             'folder is made sure of, the body is renamed, and the folder is '
             'flushed',
       );

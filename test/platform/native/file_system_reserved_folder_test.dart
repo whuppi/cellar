@@ -88,6 +88,24 @@ void main() {
       expect(await disk.fileExists('/store/.cellar/clock'), isTrue);
     });
 
+    test('is not created by a delete, a prefix delete, a move or a metadata '
+        'change of a bucket whose folder does not exist', () async {
+      await backend.delete('a');
+      await backend.deletePrefix('');
+      await backend.deletePrefix('a/');
+      await expectLater(
+        backend.move('a', 'b'),
+        throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'a')),
+      );
+      await expectLater(
+        backend.updateMetadata('a', contentType: 'type/x'),
+        throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'a')),
+      );
+      expect(await disk.folderExists('/store'), isFalse);
+      expect(await disk.folderExists('/store/.cellar'), isFalse);
+      expect(disk.mutations, 0);
+    });
+
     test('takes no object: a key that would lie in it is refused', () async {
       final cellar = Cellar.withBackends({
         'main': backend,

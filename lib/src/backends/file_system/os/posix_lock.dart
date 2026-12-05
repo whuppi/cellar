@@ -69,6 +69,16 @@ final class LockUnsupported implements Exception {
   const LockUnsupported();
 }
 
+/// Thrown by [tryFlock] when the file could not be opened, whatever the
+/// reason: the caller creates the file and tries once more.
+final class LockOpenFailed implements Exception {
+  /// The open of the file failed with [error].
+  const LockOpenFailed(this.error);
+
+  /// What the failed open reported.
+  final FileSystemException error;
+}
+
 /// `O_RDWR` is 2 in `fcntl.h` on Linux, Android and Apple platforms.
 const int _openReadWrite = 2;
 
@@ -84,10 +94,10 @@ const int _interrupted = 4;
 /// The most times a call interrupted by a signal is made again.
 const int _interruptedTries = 16;
 
-/// Takes an exclusive lock on the existing file at [path] without waiting.
-/// Answers null when another holds it. Throws [LockUnsupported] when the
-/// volume has no file locks, and a [FileSystemException] for any other
-/// failure.
+/// Takes an exclusive lock on the file at [path] without waiting. Answers null
+/// when another holds it. Throws [LockOpenFailed] when the file cannot be
+/// opened, [LockUnsupported] when the volume has no file locks, and a
+/// [FileSystemException] for any other failure.
 StoreLock? tryFlock(String path, PosixLockNumbers numbers) {
   final native = path.toNativeUtf8();
   try {
@@ -95,7 +105,9 @@ StoreLock? tryFlock(String path, PosixLockNumbers numbers) {
     // through a fixed signature passes its third one wrongly on Apple arm64;
     // the file exists already, so no mode is needed.
     final fd = _open(native.cast<Char>(), _openReadWrite | numbers.closeOnExec);
-    if (fd < 0) throw posixFailure('open failed', path, posixErrno());
+    if (fd < 0) {
+      throw LockOpenFailed(posixFailure('open failed', path, posixErrno()));
+    }
     var code = 0;
     for (var attempt = 0; attempt < _interruptedTries; attempt++) {
       if (_flock(fd, _lockExclusive | _lockNonBlocking) == 0) {

@@ -685,6 +685,23 @@ class VolatileFileSystem implements FileSystemOs {
     return folder;
   }
 
+  /// One mutation: the bytes replace the first bytes of the file, pending
+  /// until a flush, and a longer file keeps its tail.
+  @override
+  Future<void> overwriteFile(String path, Uint8List bytes) async {
+    _mutate();
+    final node = _lookup(path);
+    if (node is! _Inode) throw _missing(path);
+    final visible = node.visible;
+    final length = bytes.length > visible.length
+        ? bytes.length
+        : visible.length;
+    node.pending = Uint8List(length)
+      ..setRange(0, visible.length, visible)
+      ..setRange(0, bytes.length, bytes);
+    node.modified = _now();
+  }
+
   @override
   Future<void> setModified(String path, DateTime time) async {
     _mutate();

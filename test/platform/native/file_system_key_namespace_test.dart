@@ -58,10 +58,10 @@ void main() {
 
         // The one read of a file is the bucket's clock.
         expect(disk.calls, {'statFile': 2, 'fileExists': 1, 'readFile': 1});
-        // The ten of the write, and the six of its commit's lock: the folder
+        // The ten of the write, and the five of its commit's lock: the folder
         // of the lock files, the stripe's file, the clock's file, the clock's
-        // two writes, and the time set on the body's temp.
-        expect(disk.mutations, 16);
+        // write, and the time set on the body's temp.
+        expect(disk.mutations, 15);
         expect(disk.listings, isEmpty);
       },
     );

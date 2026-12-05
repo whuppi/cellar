@@ -600,9 +600,10 @@ excludes every other, in one process or in two, and the kernel drops the lock
 when its holder dies. Cellar calls it through `dart:ffi`
 (`lib/src/backends/file_system/os/posix_lock.dart`), on a descriptor of its
 own, opened with `O_CLOEXEC` so a process cellar's host starts never keeps a
-lock alive. The file is created through `dart:io` first, and opened with two
-arguments: `open` is variadic in C, and a variadic call through a fixed
-`dart:ffi` signature passes its third argument wrongly on Apple arm64. On
+lock alive. The file is opened with two arguments, and a file that is not
+there (the open failed) is created through `dart:io` and opened once more:
+`open` is variadic in C, and a variadic call through a fixed `dart:ffi`
+signature passes its third argument wrongly on Apple arm64. On
 Windows the lock is `RandomAccessFile.lock(FileLock.exclusive)` on one byte
 far past the content, so the file stays readable and writable through other
 handles.
@@ -657,9 +658,11 @@ folder).
 `.cellar/clock` holds two 64-bit numbers, least significant byte first: the
 last time issued, in microseconds since the epoch, and the number of commits
 ever made. A commit holds its stripes, locks the clock file, reads both,
-takes `stamp = max(now, last + 1)` and `commits + 1`, writes them back
-without a flush (after a power cut the time has moved on anyway) and
-releases the clock's lock. A clock file that is missing or short starts from
+takes `stamp = max(now, last + 1)` and `commits + 1`, writes them back in
+place, in one write at offset 0 (`FileSystemOs.overwriteFile`), never
+truncating the file, so a process killed meanwhile leaves the old pair or
+the new one, and without a flush (after a power cut the time has moved on
+anyway), and releases the clock's lock. A clock file that is missing or short starts from
 now and zero. Then:
 
 - a commit that writes a new body sets its temp's modification time to the
@@ -681,28 +684,27 @@ and a system clock set back. `ObjectInfo.lastModified` and
 object rewritten with the same size is told from the one an earlier listing
 saw, and the lifecycle runner no longer deletes it as unchanged.
 `FileSystemBackend.readClock()` answers the last time and the count; another
-instance has written since a count was read when the count is higher.
+instance has written since a count was read when the count is different now.
 
 Held by `test/platform/native/file_system_clock_test.dart` and, for two
 processes, `file_system_soak_test.dart`.
 
-**The cost,** measured on 2026-12-05 on one loaded Mac (load average 9 to
-15): the latency of each of 5,000 writes of 1 KiB objects to a real temp
-folder, one at a time and 16 at a time, with the lock and the clock and
-without them (the version before), run back to back.
+**The cost,** measured on 2026-12-05 on one Mac (load average 4): the latency
+of each of 5,000 writes of 1 KiB objects to a real temp folder, one at a time
+and 16 at a time, with the lock and the clock and without them (the version
+before), run back to back.
 
 | Writes | Version | Median | 95th percentile | Worst |
 |---|---|---|---|---|
-| one at a time | with lock and clock | 990 µs | 3,968 µs | 94,072 µs |
-| one at a time | before | 656 µs | 3,145 µs | 85,936 µs |
-| 16 at a time | with lock and clock | 5,187 µs | 15,730 µs | 42,555 µs |
-| 16 at a time | before | 3,546 µs | 13,085 µs | 93,851 µs |
+| one at a time | with lock and clock | 748 µs | 1,355 µs | 19,396 µs |
+| one at a time | before | 632 µs | 913 µs | 366,259 µs |
+| 16 at a time | with lock and clock | 3,676 µs | 5,236 µs | 10,980 µs |
+| 16 at a time | before | 2,963 µs | 3,884 µs | 5,853 µs |
 
-An earlier pair of runs on the same machine gave medians of 1,209 µs and 617 µs
-(one at a time) and 5,041 µs and 3,413 µs (16 at a time). The worst times
-differ more between runs than between the versions. A write one at a time
-costs 0.3 to 0.6 ms more at the median: the lock files, the clock's read and
-write, and the time set on the temp.
+A second run of the new version gave medians of 814 µs and 3,622 µs. The worst
+times differ more between runs than between the versions. A write costs about
+0.1 to 0.7 ms more at the median: the lock files, the clock's read and write,
+and the time set on the temp.
 
 ### The key rule
 

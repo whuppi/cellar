@@ -53,9 +53,17 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     String path, {
     Duration wait = storeLockWait,
   }) async {
-    await File(path).create(recursive: true);
+    var created = false;
     return retryLock(path, wait, () async {
-      final handle = await File(path).open(mode: FileMode.append);
+      final RandomAccessFile handle;
+      try {
+        handle = await File(path).open(mode: FileMode.append);
+      } on FileSystemException {
+        if (created) rethrow;
+        created = true;
+        await createLockFile(path);
+        return null;
+      }
       try {
         await handle.lock(FileLock.exclusive, _lockedByte, _lockedByte + 1);
       } on FileSystemException catch (error) {

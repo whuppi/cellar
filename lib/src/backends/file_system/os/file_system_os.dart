@@ -165,9 +165,15 @@ abstract interface class FileSystemOs {
   /// systems, so each OS class answers for its own.
   bool isStoreFull(FileSystemException error);
 
-  /// Creates the file at [path] when it is missing, with the folders above
-  /// it, and takes an exclusive lock on it that every instance on the machine
-  /// sees, in this process and in others. The lock is the file's, never the
+  /// Writes [bytes] at offset 0 of the existing file at [path], in one write
+  /// call, without truncating it and without flushing: a process killed
+  /// meanwhile leaves the old bytes or the new ones, never an empty file.
+  Future<void> overwriteFile(String path, Uint8List bytes);
+
+  /// Opens the file at [path] and takes an exclusive lock on it that every
+  /// instance on the machine sees, in this process and in others; a file that
+  /// is not there is created first, with the folders above it, and opened once
+  /// more. The lock is the file's, never the
   /// content's: the file stays readable and writable through other handles.
   ///
   /// It never blocks the isolate: it asks without waiting and, while the lock
@@ -221,19 +227,46 @@ class DefaultFileSystemOs implements FileSystemOs {
     String path, {
     Duration wait = storeLockWait,
   }) async {
-    // Created through `dart:io`: `open` is variadic in C, and the lock call
-    // opens the existing file with two arguments.
-    await File(path).create(recursive: true);
-    if (!_locksSupported) return const NoStoreLock();
+    // The file is opened first. A file that is not there is created through
+    // `dart:io` and opened once more: `open` is variadic in C, and the lock
+    // call opens the existing file with two arguments.
+    if (!_locksSupported) {
+      await createLockFile(path);
+      return const NoStoreLock();
+    }
+    var created = false;
     try {
-      return await retryLock(
-        path,
-        wait,
-        () async => tryFlock(path, lockNumbers),
-      );
+      return await retryLock(path, wait, () async {
+        try {
+          return tryFlock(path, lockNumbers);
+        } on LockOpenFailed catch (failed) {
+          if (created) throw failed.error;
+          created = true;
+          await createLockFile(path);
+          return tryFlock(path, lockNumbers);
+        }
+      });
+    } on LockOpenFailed catch (failed) {
+      throw failed.error;
     } on LockUnsupported {
       _locksSupported = false;
       return const NoStoreLock();
+    }
+  }
+
+  /// Creates the lock file at [path] with the folders above it; called by
+  /// [lockFile] only when opening the file failed.
+  Future<void> createLockFile(String path) =>
+      File(path).create(recursive: true);
+
+  @override
+  Future<void> overwriteFile(String path, Uint8List bytes) async {
+    final file = await File(path).open(mode: FileMode.append);
+    try {
+      await file.setPosition(0);
+      await file.writeFrom(bytes);
+    } finally {
+      await file.close();
     }
   }
 

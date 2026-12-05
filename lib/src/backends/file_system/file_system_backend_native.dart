@@ -191,8 +191,9 @@ class FileSystemBackend
   /// released on every way out. A lock that stays held by another instance for
   /// the bucket's wait fails with a [FileSystemException] before [body] runs.
   ///
-  /// With [onlyIfPresent], a bucket whose folder does not exist takes no lock:
-  /// there is nothing to change in it, and a lock file would create it.
+  /// With [ifAbsent], a bucket whose folder does not exist answers
+  /// [ifAbsent] instead: there is nothing to change in it, and a lock file
+  /// would create it. [body] never runs without its locks.
   ///
   /// A caller holds the key queue for what it changes first, so the order is
   /// always: key queue, stripe locks, then the clock's lock ([_tick]), and no
@@ -200,9 +201,11 @@ class FileSystemBackend
   Future<T> _underStripes<T>(
     Iterable<int> stripes,
     Future<T> Function() body, {
-    bool onlyIfPresent = false,
+    FutureOr<T> Function()? ifAbsent,
   }) async {
-    if (onlyIfPresent && !await _os.folderExists(_baseDir)) return body();
+    if (ifAbsent != null && !await _os.folderExists(_baseDir)) {
+      return ifAbsent();
+    }
     final sorted = stripes.toSet().toList()..sort();
     return _lockQueue.runAll(
       [for (final s in sorted) _stripePath(s)],
@@ -259,7 +262,7 @@ class FileSystemBackend
         bytes[i] = (stamp >> (8 * i)) & 0xff;
         bytes[8 + i] = ((commits + 1) >> (8 * i)) & 0xff;
       }
-      await _os.writeFile(_clockPath, bytes);
+      await _os.overwriteFile(_clockPath, bytes);
       return DateTime.fromMicrosecondsSinceEpoch(stamp, isUtc: true);
     } finally {
       await lock.release();
@@ -284,7 +287,7 @@ class FileSystemBackend
 
   /// The last time a commit of this bucket was issued (the epoch for a bucket
   /// that has none) and how many commits it has had. Another instance has
-  /// written since a count was read when the count is higher now.
+  /// written since a count was read when the count is different now.
   Future<({DateTime last, int commits})> readClock() async {
     checkNotDisposed();
     return _reading('', () async {
@@ -1121,7 +1124,7 @@ class FileSystemBackend
       key,
       () => _queue.run(
         file,
-        () => _underStripes([_stripeOf(key)], onlyIfPresent: true, () async {
+        () => _underStripes([_stripeOf(key)], ifAbsent: () {}, () async {
           final sidecar = _sidecarOf(file);
           // The body goes first and is flushed before the sidecar: a sidecar
           // without a body is ignored, while a body without its sidecar would be
@@ -1161,13 +1164,13 @@ class FileSystemBackend
         '$_baseDir/$prefix',
         () => _underStripes(
           [for (var i = 0; i < _stripeCount; i++) i],
-          onlyIfPresent: true,
+          ifAbsent: () {},
           () async {
             // Before the work and after it: a count that began in between is
             // spoiled by the second, also when the work fails part way.
             _reports.unknown(prefix);
             try {
-              if (await _os.folderExists(_baseDir)) await _tick();
+              await _tick();
               await _deletePrefix(prefix);
             } finally {
               _reports.unknown(prefix);
@@ -1442,7 +1445,7 @@ class FileSystemBackend
         [source, dest],
         () => _underStripes(
           {_stripeOf(sourceKey), _stripeOf(destKey)},
-          onlyIfPresent: true,
+          ifAbsent: () => throw FileNotFoundError(sourceKey),
           () async {
             final (facts, entry) = await _reading(sourceKey, () async {
               final sourceFacts = await _os.statFile(source);
@@ -1481,16 +1484,20 @@ class FileSystemBackend
       path,
       () => _writing(
         key,
-        () => _underStripes([_stripeOf(key)], onlyIfPresent: true, () async {
-          final facts = await _reading(key, () => _os.statFile(path));
-          if (facts == null) throw FileNotFoundError(key);
-          await _replaceMetadata(
-            path,
-            facts,
-            contentType: contentType,
-            metadata: metadata,
-          );
-        }),
+        () => _underStripes(
+          [_stripeOf(key)],
+          ifAbsent: () => throw FileNotFoundError(key),
+          () async {
+            final facts = await _reading(key, () => _os.statFile(path));
+            if (facts == null) throw FileNotFoundError(key);
+            await _replaceMetadata(
+              path,
+              facts,
+              contentType: contentType,
+              metadata: metadata,
+            );
+          },
+        ),
       ),
     );
   }
