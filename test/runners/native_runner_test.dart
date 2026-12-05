@@ -6,7 +6,10 @@
 /// in test/platform/ and never appear here.
 library;
 
+import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
@@ -41,7 +44,22 @@ import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/same_key_stacks.dart';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/cellar_lowlevel.dart' hide FileSystemBackend;
+
+/// A stack over a [FileSystemBackend] on a temp folder that its `close`
+/// removes after it has disposed the stack.
+ConditionsStack _onDisk(StorageBackend Function(FileSystemBackend) wrap) {
+  final folder = Directory.systemTemp.createTempSync('cellar_conditions_');
+  final stack = wrap(FileSystemBackend(folder.path));
+  return (
+    stack: stack,
+    files: null,
+    close: () async {
+      await stack.dispose();
+      await folder.delete(recursive: true);
+    },
+  );
+}
 
 void main() {
   // ── The contract, over every pure backend ──
@@ -190,6 +208,22 @@ void main() {
       ),
       files: null,
       close: null,
+    ),
+    conditions: true,
+  );
+  runConditionsBattery(
+    'ChunkedBackend over FileSystemBackend',
+    () => _onDisk((backend) => ChunkedBackend(backing: backend)),
+    conditions: true,
+  );
+  runConditionsBattery(
+    'EncryptedBackend over ChunkedBackend over FileSystemBackend',
+    () => _onDisk(
+      (backend) => EncryptedBackend(
+        inner: ChunkedBackend(backing: backend),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('conditions-key'),
+      ),
     ),
     conditions: true,
   );
