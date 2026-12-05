@@ -1,6 +1,7 @@
 /// Options for write operations.
 ///
-/// Controls encryption behavior, content type, and custom metadata.
+/// Controls encryption behavior, content type, custom metadata, and whether
+/// the write is conditional on the state of the key.
 ///
 /// ## Encryption control
 ///
@@ -36,30 +37,65 @@
 // everything don't need to pass WriteOptions on every call.
 class WriteOptions {
   /// Defaults: defer encryption to the backend policy, no content type,
-  /// no metadata, no progress reporting.
+  /// no metadata, no progress reporting, no condition.
+  ///
+  /// [ifAbsent] and [ifMatch] cannot both be given.
   const WriteOptions({
     this.encrypt,
     this.encryptionKey,
     this.contentType,
     this.metadata = const {},
     this.onProgress,
-  });
+    this.ifAbsent = false,
+    this.ifMatch,
+  }) : assert(
+         !ifAbsent || ifMatch == null,
+         'ifAbsent and ifMatch cannot be given together',
+       );
 
   /// Write as plaintext — explicitly no encryption.
   const WriteOptions.plaintext({
     this.contentType,
     this.metadata = const {},
     this.onProgress,
+    this.ifAbsent = false,
+    this.ifMatch,
   }) : encrypt = false,
-       encryptionKey = null;
+       encryptionKey = null,
+       assert(
+         !ifAbsent || ifMatch == null,
+         'ifAbsent and ifMatch cannot be given together',
+       );
 
   /// Write encrypted — explicitly request encryption with resolved key.
   const WriteOptions.encrypted({
     this.contentType,
     this.metadata = const {},
     this.onProgress,
+    this.ifAbsent = false,
+    this.ifMatch,
   }) : encrypt = true,
-       encryptionKey = null;
+       encryptionKey = null,
+       assert(
+         !ifAbsent || ifMatch == null,
+         'ifAbsent and ifMatch cannot be given together',
+       );
+
+  /// Write only when the key holds no object. Otherwise the write throws
+  /// `PreconditionFailedError` and changes nothing: "create once".
+  ///
+  /// Needs a backend with `capabilities.conditions`; any other throws
+  /// `ConditionsUnsupportedError`. Not together with [ifMatch].
+  final bool ifAbsent;
+
+  /// Write only when the object at the key has this `ObjectInfo.version`.
+  /// A key that holds no object, or an object of another version, throws
+  /// `PreconditionFailedError` and changes nothing: "write if nobody changed
+  /// it since I looked".
+  ///
+  /// Needs a backend with `capabilities.conditions`; any other throws
+  /// `ConditionsUnsupportedError`. Not together with [ifAbsent].
+  final String? ifMatch;
 
   /// Whether to encrypt this object.
   ///

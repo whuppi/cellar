@@ -201,7 +201,9 @@ Each names the test, or says that none exists.
    filesystem every instance on the machine that uses the bucket's folder, a
    second isolate or a second process included, is coordinated by lock files
    (**The commit lock**), and every commit has a time of its own
-   (**The bucket's clock**). The chunk layer and the browser are still one
+   (**The bucket's clock**). A conditional change (`ifAbsent`, `ifMatch`) is
+   checked inside that commit, under the same locks (**Versions and
+   conditions**). The chunk layer and the browser are still one
    process, as the rest of this law says. Inside one backend instance: each
    mutation of a key lands
    whole, and the last one to commit wins, with its own bytes, content
@@ -706,6 +708,94 @@ times differ more between runs than between the versions. A write costs about
 0.1 to 0.7 ms more at the median: the lock files, the clock's read and write,
 and the time set on the temp.
 
+### Versions and conditions
+
+Read-then-write logic needs "write only if nobody changed it since I looked".
+`ObjectInfo.version` is an opaque string that names one state of an object,
+and `ifAbsent` and `ifMatch` on a write, `ifMatch` on a delete and on a
+metadata change make the change conditional on it. A condition that does not
+hold throws `PreconditionFailedError` (`key`, `expected`, `actual`) and
+changes nothing: no body, no sidecar, no time from the clock, no commit
+counted, no stored-bytes report, nothing announced, and the write's temps are
+removed. A condition is checked before anything else, so `ifMatch` on a key that
+holds no object is `PreconditionFailedError` with `actual: null` on `delete`
+and `updateMetadata` too, never `FileNotFoundError`.
+
+**What a version is made of.** On the filesystem it is the modification time of
+the body and of the sidecar, in microseconds since the epoch, each in base 36
+and joined by `-`, with `0` for an object that has no sidecar: `2f8k3a1b-2f8k3a1b`,
+`2f8k3a1b-0`. Every commit stamps what it writes with a time no other commit of
+the bucket has (**The bucket's clock**), so two commits never give one pair.
+File facts alone would not do: a coarse clock gives two commits in one tick, a
+reused inode gives a new object the old identity, and a delete and a write
+inside one tick leave the same size and time. The sidecar's time is part of it
+because a metadata change leaves the body alone. `head` and `list` take the
+sidecar's time from a `statFile` that replaces the existence check they made
+before, so they cost no call more; the time is taken before the sidecar is
+read, so a sidecar replaced in between gives a version older than the content
+read with it, never newer, and a write that uses it as `ifMatch` fails and the
+caller reads again. `ObjectEntry`, the entry of `listPage`, has no version:
+`listPage` reads no sidecar.
+
+**One repeat, and it is correct.** An object with no metadata, given metadata
+and then cleared of it again, has the version it had at first: the sidecar's
+time goes back to `0`, and the body has not changed. It is the same object as
+at first, same bytes and no metadata, so equal versions mean an equal object. A
+move keeps the body's time and stamps the destination's sidecar when it
+writes one, so a key a move lands on never takes the version of another object
+it held before (a body moved away and back is the same object).
+
+**Where the check runs.** Inside the stripe lock of the key, before the clock is
+touched: in the commit of a write, and in the locked body of `delete` and
+`updateMetadata`. Every instance on the machine takes that lock, so the check is
+exact against every isolate and process that uses the folder. A write also
+checks once before it fills, outside the lock, so a caller does not stream a
+gigabyte to learn that its condition already fails; that check decides
+nothing, and the one under the lock is the one that counts. A bucket whose
+folder is missing holds no object: `ifAbsent` writes, `ifMatch` fails with
+`actual: null`. `copy` and `move` take no condition.
+
+**A backend without conditions** (`capabilities.conditions` false: the chunk
+layer, IndexedDB, the in-memory test backing) returns null versions and throws
+`ConditionsUnsupportedError` for a call that carries a condition, before it
+changes anything. It never performs the call without the condition. The
+encryption layer and `ForwardingBackend` pass conditions and versions through
+untouched and answer their inner backend's `conditions`; a streamed encrypted
+write is two commits of the inner backend, the condition goes on the first, and
+the version read afterwards is the one after the second.
+
+**`patchMetadata`** is a read and a conditional write where the backend has
+conditions: it reads the object, builds the merged metadata and writes it with
+`ifMatch` of the version it read; when that fails it reads again, at most 16
+times, then throws a `WriteError` that says the object kept changing. Two
+patches of different names started together both land. With `ifMatch` it makes
+one attempt. Where the backend has no conditions it is the read and the write it
+was, and two patches at once can lose one.
+
+**The cost,** measured on 2026-12-05 on one Mac, against the version before
+(the commit lock and the clock), on a real temp folder with the machine busy
+(load average 4 to 8). `list('')` of a bucket of 20,000 objects of 1 KiB, half
+with metadata: ten rounds, each the median of three listings, parent and new
+alternating; the lowest round was 610 ms before and 617 ms now (+1%), the
+median of the ten rounds 658 ms before and 673 ms now (+2%). The listing costs
+no call more, since the sidecar's `statFile` replaces its existence check.
+`head` of one object, 5,000 times: median 20 to 24 µs before, 21 to 30 µs now.
+Writes of 1 KiB, 5,000 times: the unconditional write took a median of 831 and
+933 µs before and 1,012 µs now in the quieter run, a difference about as large
+as the one between the two runs of the version before, and a `head` followed by a write with `ifMatch` took a median of 1,187 µs
+and a 95th percentile of 2,369 µs, against 894 µs and 1,380 µs for a `head` and
+a plain write before. A run made while the load doubled gave medians of 21 µs,
+2,470 µs and 1,247 µs and is no measure of either version.
+
+Held by `batteries/conditions_battery.dart` (every stack: the cases on one that
+checks conditions, the refusal on one that does not),
+`platform/native/file_system_conditions_test.dart` (two instances with one held
+in its commit, a failed condition against the clock and the reports, a thousand
+rounds with a frozen clock, a model of versions over 2,000 steps, `patchMetadata`),
+the conditional groups of `file_system_kill_test.dart` and the counter tests of
+`file_system_soak_test.dart` (two processes and two isolates adding one to one
+object 2,000 times each).
+
 ### The key rule
 
 Two rules say which keys a write accepts. Both give the same answer on every
@@ -1096,8 +1186,16 @@ null: `databaseFiles` (a `DatabaseFileHost`), `chunkStore` (a
 keeps the time it was written: a rename where the store has one, a copy of the
 records committed in one step where it has none) and `storedBytes` (a
 `StoredBytesReporter`, which says what a backend did to the stored bytes of its
-objects, see [Stored-bytes reports](#stored-bytes-reports)). The
+objects, see [Stored-bytes reports](#stored-bytes-reports)) and `conditions`
+(a bool: the backend checks `ifAbsent` and `ifMatch` inside the commit and
+keeps an `ObjectInfo.version`, see [Versions and
+conditions](#versions-and-conditions)). The
 value is fixed for the life of the backend and built once, in its constructor.
+`conditions` is true for `FileSystemBackend`, and for `EncryptedBackend` over a
+backend that has it; it is false for `ChunkedBackend`, `IndexedDbBackend` and
+the in-memory test backing, and `BackendCapabilities.none()` has false.
+`ForwardingBackend` answers its inner backend's `conditions` and null for the
+rest of the table below.
 
 | Backend | `databaseFiles` | `chunkStore` | `move` | `storedBytes` |
 |---|---|---|---|---|
@@ -1180,7 +1278,8 @@ Two rules:
    `BackendCapabilities` constructor is required, so a capability added later
    stops every wrapper from compiling until it decides to offer or hide it.
    `BackendCapabilities.none()` is the answer of a backend that offers
-   nothing, and the default of `ForwardingBackend`. `make test-guards`
+   nothing, and the default of `ForwardingBackend` apart from `conditions`,
+   which it takes from its inner backend. `make test-guards`
    refuses a type test or a cast to `DatabaseFileHost` or `ChunkStoreBacking`
    anywhere in `lib/`.
 

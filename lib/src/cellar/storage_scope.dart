@@ -221,10 +221,15 @@ class StorageScope {
   ///
   /// Throws [ArgumentError] when the metadata uses a name cellar keeps (see
   /// [validateMetadata]).
+  ///
+  /// With [ifMatch] the change is made only when the object has that
+  /// `ObjectInfo.version`: a missing object or another version throws
+  /// `PreconditionFailedError`.
   Future<void> updateMetadata(
     String path, {
     String? contentType,
     Map<String, String> metadata = const {},
+    String? ifMatch,
   }) {
     validateKeyForWrite(path);
     validateMetadata(metadata);
@@ -233,9 +238,14 @@ class StorageScope {
         key(path),
         contentType: contentType,
         metadata: metadata,
+        ifMatch: ifMatch,
       ),
     );
   }
+
+  /// How many times [patchMetadata] reads and writes again when another
+  /// change of the object lands between its read and its write.
+  static const int _patchAttempts = 16;
 
   /// Change the metadata at the scoped key: the metadata with the names in
   /// [remove] taken out and the entries of [set] put in. The content type
@@ -244,28 +254,67 @@ class StorageScope {
   /// [ArgumentError] when [set] uses a name cellar keeps (see
   /// [validateMetadata]).
   ///
-  /// It reads the object's metadata and writes the merged map in one
-  /// [updateMetadata], so a crash leaves the old metadata or the new, never
-  /// a mix. Like every write to one key it is not safe against another
-  /// writer of the same key at the same time: a change made between the
-  /// read and the write is lost.
+  /// Where the backend has `capabilities.conditions` it reads the object and
+  /// writes the merged map in one [updateMetadata] that is conditional on the
+  /// version it read, so a crash leaves the old metadata or the new, never a
+  /// mix, and a change another writer makes between the read and the write is
+  /// never lost: the patch reads again and repeats, at most 16 times, then
+  /// throws a `WriteError`. With [ifMatch] it makes one attempt on that
+  /// version instead: a missing object or another version throws
+  /// `PreconditionFailedError`.
+  ///
+  /// On a backend without conditions it is a read and a write, and a change
+  /// made between them is lost; [ifMatch] there throws
+  /// `ConditionsUnsupportedError`.
   Future<void> patchMetadata(
     String path, {
     Map<String, String> set = const {},
     Iterable<String> remove = const {},
+    String? ifMatch,
   }) async {
     validateKeyForWrite(path);
     validateMetadata(set);
-    final info = await head(path);
-    if (info == null) throw FileNotFoundError(path);
-    await updateMetadata(
+    final conditions = _backend.capabilities.conditions;
+    if (ifMatch != null && !conditions) throw ConditionsUnsupportedError(path);
+    Future<void> change(ObjectInfo info, {required String? matching}) =>
+        updateMetadata(
+          path,
+          contentType: info.contentType,
+          metadata: {
+            for (final entry in info.metadata.entries)
+              if (!remove.contains(entry.key)) entry.key: entry.value,
+            ...set,
+          },
+          ifMatch: matching,
+        );
+    if (ifMatch != null) {
+      final info = await head(path);
+      if (info == null || info.version != ifMatch) {
+        throw PreconditionFailedError(
+          path,
+          expected: ifMatch,
+          actual: info?.version,
+        );
+      }
+      return change(info, matching: ifMatch);
+    }
+    if (!conditions) {
+      final info = await head(path);
+      if (info == null) throw FileNotFoundError(path);
+      return change(info, matching: null);
+    }
+    for (var attempt = 0; attempt < _patchAttempts; attempt++) {
+      final info = await head(path);
+      if (info == null) throw FileNotFoundError(path);
+      try {
+        return await change(info, matching: info.version);
+      } on PreconditionFailedError {
+        // Another change landed after the read: read the object again.
+      }
+    }
+    throw WriteError(
       path,
-      contentType: info.contentType,
-      metadata: {
-        for (final entry in info.metadata.entries)
-          if (!remove.contains(entry.key)) entry.key: entry.value,
-        ...set,
-      },
+      cause: 'the object kept changing while its metadata was patched',
     );
   }
 
@@ -274,9 +323,13 @@ class StorageScope {
   // ══════════════════════════════════════════════════════════════════════════
 
   /// Delete the scoped key. No-op when absent.
-  Future<void> delete(String path) {
+  ///
+  /// With [ifMatch] the object is deleted only when it has that
+  /// `ObjectInfo.version`: a missing object or another version throws
+  /// `PreconditionFailedError`.
+  Future<void> delete(String path, {String? ifMatch}) {
     validateKey(path);
-    return _forCaller(() => _backend.delete(key(path)));
+    return _forCaller(() => _backend.delete(key(path), ifMatch: ifMatch));
   }
 
   /// Delete every scoped key under [pathPrefix] (raw string prefix).

@@ -8,6 +8,7 @@ import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/decorators/chunked/chunk_records.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/chunk_store_backing.dart';
+import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/key_queue.dart';
@@ -159,6 +160,9 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     // The reports are this layer's own: they speak of objects, and the
     // backing's speak of records.
     storedBytes: _reports,
+    // A chunked object's commit is several records of the backing, and a
+    // version of it is not kept: a conditional call is refused.
+    conditions: false,
   );
 
   /// What this layer says about the stored bytes of its objects. Each report
@@ -297,6 +301,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    refuseWriteConditions(key, options);
     _refuseOwnNames(key, options.metadata);
     await _naming([key], () => _write(key, bytes, options));
   }
@@ -413,6 +418,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    refuseWriteConditions(key, options);
     _refuseOwnNames(key, options.metadata);
     await _naming([key], () => _writeStream(key, byteStream, options));
   }
@@ -856,8 +862,9 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   // ══════════════════════════════════════════════════════════════════════
 
   @override
-  Future<void> delete(String key) async {
+  Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
+    refuseMatchCondition(key, ifMatch);
     await _naming([key], () => _delete(key));
   }
 
@@ -1272,8 +1279,10 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
+    String? ifMatch,
   }) async {
     checkNotDisposed();
+    refuseMatchCondition(key, ifMatch);
     _refuseOwnNames(key, metadata);
     await _naming([key], () => _updateMetadata(key, contentType, metadata));
   }

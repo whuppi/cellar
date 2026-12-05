@@ -7,6 +7,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
+import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/database_file_host.dart';
@@ -56,6 +57,10 @@ import 'package:cellar/src/core/write_options.dart';
 /// other commit of the bucket has; the times are the objects' `lastModified`.
 /// On a volume with no file locks the instances are not coordinated, and
 /// `onNotice` hears of it once.
+///
+/// A condition (`ifAbsent`, `ifMatch`) is checked inside that commit, under
+/// the same lock, so it is exact against every isolate and process on the
+/// machine: see [ObjectInfo.version] for what a version is made of.
 ///
 /// ## Per-OS behavior
 ///
@@ -146,6 +151,7 @@ class FileSystemBackend
     chunkStore: null,
     move: this,
     storedBytes: _reports,
+    conditions: true,
   );
 
   /// What this backend says about the stored bytes of its objects. Each report
@@ -597,6 +603,8 @@ class FileSystemBackend
     required Map<String, String> metadata,
     bool holdWhileFilling = false,
     bool reportChanges = true,
+    bool ifAbsent = false,
+    String? ifMatch,
   }) {
     Future<void> replace({required bool held}) => _fillAndCommit(
       path,
@@ -605,6 +613,8 @@ class FileSystemBackend
       metadata: metadata,
       held: held,
       reportChanges: reportChanges,
+      ifAbsent: ifAbsent,
+      ifMatch: ifMatch,
     );
     if (holdWhileFilling) return _queue.run(path, () => replace(held: true));
     // A fill that holds no key still starts after what holds the key now: a
@@ -620,6 +630,8 @@ class FileSystemBackend
     required Map<String, String> metadata,
     required bool held,
     required bool reportChanges,
+    required bool ifAbsent,
+    required String? ifMatch,
   }) async {
     final created = await _createFolderOf(path);
     final temps = <String>[];
@@ -644,6 +656,8 @@ class FileSystemBackend
       contentType: contentType,
       metadata: metadata,
       reportChanges: reportChanges,
+      ifAbsent: ifAbsent,
+      ifMatch: ifMatch,
     );
     await (held ? commit() : _queue.run(path, commit));
   }
@@ -674,6 +688,8 @@ class FileSystemBackend
     required String? contentType,
     required Map<String, String> metadata,
     required bool reportChanges,
+    required bool ifAbsent,
+    required String? ifMatch,
   }) async {
     var locked = false;
     try {
@@ -690,6 +706,8 @@ class FileSystemBackend
           contentType: contentType,
           metadata: metadata,
           reportChanges: reportChanges,
+          ifAbsent: ifAbsent,
+          ifMatch: ifMatch,
         );
       });
     } catch (_) {
@@ -699,7 +717,9 @@ class FileSystemBackend
   }
 
   /// The commit of [_commitObject] and [move], run by a caller that holds the
-  /// stripe locks of [path] and, for a moved body, of its source.
+  /// stripe locks of [path] and, for a moved body, of its source. A condition
+  /// that does not hold throws [PreconditionFailedError] before anything is
+  /// changed, and the temps are removed.
   ///
   /// The body at [bodyPath] is a temp that is whole, or, when [moved], the
   /// file of another object with [movedFacts]. The commit takes a time from
@@ -716,6 +736,8 @@ class FileSystemBackend
     required String? contentType,
     required Map<String, String> metadata,
     required bool reportChanges,
+    bool ifAbsent = false,
+    String? ifMatch,
   }) async {
     final folder = _parentOf(path);
     final sidecarPath = _sidecarOf(path);
@@ -734,6 +756,9 @@ class FileSystemBackend
     var sourceUnknown = false;
     late final FileFacts bodyFacts;
     try {
+      // The condition is checked before the clock is touched, under the
+      // locks: a change that does not hold takes no time and counts no commit.
+      await _checkCondition(path, ifAbsent: ifAbsent, ifMatch: ifMatch);
       final stamp = await _tick();
       if (movedFacts != null) {
         bodyFacts = movedFacts;
@@ -898,6 +923,39 @@ class FileSystemBackend
     }
   }
 
+  /// The version of the object at [path], or null when there is none: the
+  /// modification times of its body and of its metadata file. Inside the
+  /// stripe lock of the key it is exact. Outside it, a commit in flight may
+  /// show the body of one commit with the metadata file of the next, which no
+  /// commit leaves: a check that reads it fails, and the check under the lock
+  /// decides.
+  Future<String?> _versionAt(String path) async {
+    final body = await _os.statFile(path);
+    if (body == null) return null;
+    return objectVersion(
+      body.modified.microsecondsSinceEpoch,
+      (await _os.statFile(_sidecarOf(path)))?.modified.microsecondsSinceEpoch,
+    );
+  }
+
+  /// Throws [PreconditionFailedError] unless the object at [path] meets the
+  /// condition: no object for [ifAbsent], the version [ifMatch] for that. A
+  /// call with neither does nothing and touches no file. It changes nothing.
+  Future<void> _checkCondition(
+    String path, {
+    required bool ifAbsent,
+    required String? ifMatch,
+  }) async {
+    if (!ifAbsent && ifMatch == null) return;
+    final actual = await _versionAt(path);
+    if (ifAbsent ? actual == null : actual == ifMatch) return;
+    throw PreconditionFailedError(
+      _keyOfPath(path),
+      expected: ifMatch,
+      actual: actual,
+    );
+  }
+
   /// Whether the two existing paths name one file. A failure to tell (a path
   /// that vanished meanwhile) answers false: nothing is then assumed.
   Future<bool> _namesOneFile(String pathA, String pathB) async {
@@ -963,6 +1021,7 @@ class FileSystemBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    checkConditionsExclusive(options);
     final file = _file(key);
 
     // The caller's stream is not the store: what it throws reaches the
@@ -976,6 +1035,14 @@ class FileSystemBackend
     );
     try {
       await _writing(key, () async {
+        // Fails fast when the condition already does not hold, before any
+        // byte is read from the stream. It decides nothing: the check at the
+        // commit is the one that counts.
+        await _checkCondition(
+          file,
+          ifAbsent: options.ifAbsent,
+          ifMatch: options.ifMatch,
+        );
         await _ensureBackupAttribute();
         // A stream that errors (or a crash) must never leave a readable
         // partial object at the key — a torn cache fill or interrupted
@@ -1007,6 +1074,8 @@ class FileSystemBackend
           }),
           contentType: options.contentType,
           metadata: options.metadata,
+          ifAbsent: options.ifAbsent,
+          ifMatch: options.ifMatch,
         );
       });
     } on _CallerStreamFailure catch (failure) {
@@ -1021,8 +1090,14 @@ class FileSystemBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    checkConditionsExclusive(options);
     final file = _file(key);
     await _writing(key, () async {
+      await _checkCondition(
+        file,
+        ifAbsent: options.ifAbsent,
+        ifMatch: options.ifMatch,
+      );
       await _ensureBackupAttribute();
       await _replaceObject(
         file,
@@ -1033,6 +1108,8 @@ class FileSystemBackend
         contentType: options.contentType,
         metadata: options.metadata,
         holdWhileFilling: true,
+        ifAbsent: options.ifAbsent,
+        ifMatch: options.ifMatch,
       );
     });
   }
@@ -1096,7 +1173,7 @@ class FileSystemBackend
       final path = _file(key);
       final stat = await _os.statFile(path);
       if (stat == null) return null;
-      final entry = await _entryAt(path, stat);
+      final (:entry, :sidecarModified) = await _readEntry(path, stat);
       return ObjectInfo(
         key: key,
         size: stat.size,
@@ -1104,6 +1181,10 @@ class FileSystemBackend
         metadata: entry.metadata,
         lastModified: stat.modified.toUtc(),
         encrypted: false,
+        version: objectVersion(
+          stat.modified.microsecondsSinceEpoch,
+          sidecarModified,
+        ),
       );
     });
   }
@@ -1117,37 +1198,48 @@ class FileSystemBackend
   // ── Delete ──
 
   @override
-  Future<void> delete(String key) async {
+  Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
     final file = _file(key);
     await _writing(
       key,
       () => _queue.run(
         file,
-        () => _underStripes([_stripeOf(key)], ifAbsent: () {}, () async {
-          final sidecar = _sidecarOf(file);
-          // The body goes first and is flushed before the sidecar: a sidecar
-          // without a body is ignored, while a body without its sidecar would be
-          // an object that lost its metadata. Without the flushes a returned
-          // delete can come back after a power cut.
-          final facts = await _os.statFile(file);
-          if (facts != null) {
-            await _tick();
-            _reports.changing(key, before: facts.size);
-            var after = facts.size;
-            try {
-              await _os.deleteFile(file);
-              after = 0;
-              await _flushFolders({_parentOf(file)});
-            } finally {
-              _reports.changed(key, before: facts.size, after: after);
+        // A bucket whose folder is missing holds no object: nothing to
+        // delete, and a version asked for is not there.
+        () => _underStripes(
+          [_stripeOf(key)],
+          ifAbsent: () {
+            if (ifMatch != null) {
+              throw PreconditionFailedError(key, expected: ifMatch);
             }
-          }
-          if (await _os.fileExists(sidecar)) {
-            await _os.deleteFile(sidecar);
-            await _flushFolders({_parentOf(sidecar)});
-          }
-        }),
+          },
+          () async {
+            await _checkCondition(file, ifAbsent: false, ifMatch: ifMatch);
+            final sidecar = _sidecarOf(file);
+            // The body goes first and is flushed before the sidecar: a sidecar
+            // without a body is ignored, while a body without its sidecar would be
+            // an object that lost its metadata. Without the flushes a returned
+            // delete can come back after a power cut.
+            final facts = await _os.statFile(file);
+            if (facts != null) {
+              await _tick();
+              _reports.changing(key, before: facts.size);
+              var after = facts.size;
+              try {
+                await _os.deleteFile(file);
+                after = 0;
+                await _flushFolders({_parentOf(file)});
+              } finally {
+                _reports.changed(key, before: facts.size, after: after);
+              }
+            }
+            if (await _os.fileExists(sidecar)) {
+              await _os.deleteFile(sidecar);
+              await _flushFolders({_parentOf(sidecar)});
+            }
+          },
+        ),
       ),
     );
   }
@@ -1477,6 +1569,7 @@ class FileSystemBackend
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
+    String? ifMatch,
   }) async {
     checkNotDisposed();
     final path = _file(key);
@@ -1486,8 +1579,13 @@ class FileSystemBackend
         key,
         () => _underStripes(
           [_stripeOf(key)],
-          ifAbsent: () => throw FileNotFoundError(key),
+          ifAbsent: () => throw ifMatch == null
+              ? FileNotFoundError(key)
+              : PreconditionFailedError(key, expected: ifMatch),
           () async {
+            // Before anything else: a missing object under a condition is a
+            // failed condition, never a missing file.
+            await _checkCondition(path, ifAbsent: false, ifMatch: ifMatch);
             final facts = await _reading(key, () => _os.statFile(path));
             if (facts == null) throw FileNotFoundError(key);
             await _replaceMetadata(
@@ -1511,23 +1609,45 @@ class FileSystemBackend
   ///
   /// The entry's body is the identity the sidecar gave the answer by: the
   /// body's own when it matched, else the current entry's.
-  Future<SidecarEntry> _entryAt(String path, FileFacts facts) async {
+  Future<SidecarEntry> _entryAt(String path, FileFacts facts) async =>
+      (await _readEntry(path, facts)).entry;
+
+  /// [_entryAt] with the modification time of the sidecar it read, in
+  /// microseconds since the epoch, null when there is none. The time is taken
+  /// before the sidecar is read, so a sidecar replaced in between gives an
+  /// older time than the content: a version made from it never matches the
+  /// object after the change.
+  Future<({SidecarEntry entry, int? sidecarModified})> _readEntry(
+    String path,
+    FileFacts facts,
+  ) async {
     final sidecarPath = _sidecarOf(path);
-    if (!await _os.fileExists(sidecarPath)) return SidecarEntry.none;
+    final sidecarFacts = await _os.statFile(sidecarPath);
+    if (sidecarFacts == null) {
+      return (entry: SidecarEntry.none, sidecarModified: null);
+    }
     final Uint8List raw;
     try {
       raw = await _os.readFile(sidecarPath);
     } on FileSystemException {
       // Deleted between the check and the read.
-      if (!await _os.fileExists(sidecarPath)) return SidecarEntry.none;
+      if (!await _os.fileExists(sidecarPath)) {
+        return (entry: SidecarEntry.none, sidecarModified: null);
+      }
       rethrow;
     }
+    final sidecarModified = sidecarFacts.modified.microsecondsSinceEpoch;
     final sidecar = Sidecar.parse(raw);
-    if (sidecar == null) return SidecarEntry.none;
-    return sidecar.resolve(
-      size: facts.size,
-      modified: facts.modified.microsecondsSinceEpoch,
-      bodyCrc32: () => _crcOf(path),
+    if (sidecar == null) {
+      return (entry: SidecarEntry.none, sidecarModified: sidecarModified);
+    }
+    return (
+      entry: await sidecar.resolve(
+        size: facts.size,
+        modified: facts.modified.microsecondsSinceEpoch,
+        bodyCrc32: () => _crcOf(path),
+      ),
+      sidecarModified: sidecarModified,
     );
   }
 

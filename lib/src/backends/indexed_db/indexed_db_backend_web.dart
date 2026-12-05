@@ -6,6 +6,7 @@ import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
 import 'package:cellar/src/core/chunk_store_backing.dart';
+import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
@@ -87,6 +88,8 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
       super.capabilities.storedBytes!,
       _databaseFileReports,
     ]),
+    // The versions of this store come with its commit step.
+    conditions: false,
   );
 
   final StoredBytesReports _databaseFileReports = StoredBytesReports();
@@ -269,8 +272,8 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   }
 
   @override
-  Future<void> delete(String key) async {
-    await super.delete(key);
+  Future<void> delete(String key, {String? ifMatch}) async {
+    await super.delete(key, ifMatch: ifMatch);
     final record = await _raw.databaseFileRecord(key);
     if (record == null) return;
     await _deleteDatabase(record.databaseName, key);
@@ -471,6 +474,7 @@ class _RawIndexedDbBackend
     // IndexedDB has no rename.
     move: null,
     storedBytes: null,
+    conditions: false,
   );
 
   @override
@@ -662,10 +666,13 @@ class _RawIndexedDbBackend
     String key,
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
-  ]) => _write([_storeName], key, (tx) {
-    final record = _buildRecord(bytes, options.contentType, options.metadata);
-    tx.store(_storeName).put(record, key.toJS);
-  });
+  ]) async {
+    refuseWriteConditions(key, options);
+    await _write([_storeName], key, (tx) {
+      final record = _buildRecord(bytes, options.contentType, options.metadata);
+      tx.store(_storeName).put(record, key.toJS);
+    });
+  }
 
   @override
   Future<void> writeStream(
@@ -673,6 +680,7 @@ class _RawIndexedDbBackend
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
   ]) async {
+    refuseWriteConditions(key, options);
     // Single-record backend — collect then write. The chunking layer
     // above breaks large inputs into many small records BEFORE they
     // reach this method, so the buffered size here is bounded by the
@@ -731,9 +739,12 @@ class _RawIndexedDbBackend
   // ── Delete ──
 
   @override
-  Future<void> delete(String key) => _write([_storeName], key, (tx) {
-    tx.store(_storeName).delete(key.toJS);
-  });
+  Future<void> delete(String key, {String? ifMatch}) async {
+    refuseMatchCondition(key, ifMatch);
+    await _write([_storeName], key, (tx) {
+      tx.store(_storeName).delete(key.toJS);
+    });
+  }
 
   @override
   Future<void> deletePrefix(String prefix) => _write([_storeName], prefix, (
@@ -800,10 +811,14 @@ class _RawIndexedDbBackend
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
-  }) => changeMetadata(
-    key,
-    (_, _) => (contentType: contentType, metadata: metadata),
-  );
+    String? ifMatch,
+  }) async {
+    refuseMatchCondition(key, ifMatch);
+    await changeMetadata(
+      key,
+      (_, _) => (contentType: contentType, metadata: metadata),
+    );
+  }
 
   // ── The chunk layer's steps ──
 

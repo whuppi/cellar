@@ -45,6 +45,7 @@ Pure Dart: no Flutter SDK, no plugins. The same package runs in a phone app, a d
 - [Usage](#usage)
   - [Store](#store)
   - [Stream](#stream)
+  - [Change only if unchanged](#change-only-if-unchanged)
   - [Lifecycle](#lifecycle)
   - [Encrypt](#encrypt)
   - [Materialize](#materialize)
@@ -295,6 +296,49 @@ Two shapes arrive. `KeyChanged` is one key: a write, a metadata update, a delete
 
 The event is added after the backend call returned, so the bytes are already there when it arrives. Database files are the one gap: cellar never writes their bytes, so it cannot announce them — the engine that holds one open is the only thing that knows.
 
+### Change only if unchanged
+
+Every object has a `version`, an opaque string that changes with every write, metadata change and content-type change. A write, a delete and a metadata change can say "only if nobody changed it since I looked":
+
+```dart
+// Read, change, write back — and start over when someone else got there first.
+while (true) {
+  final info = await cellar.head('counter');
+  final value = info == null ? 0 : int.parse(utf8.decode(await cellar.read('counter')));
+  try {
+    await cellar.write(
+      'counter',
+      Uint8List.fromList(utf8.encode('${value + 1}')),
+      ifMatch: info?.version, // null: nothing to match, so the object must not exist yet
+      ifAbsent: info == null, // "create once"
+    );
+    break;
+  } on PreconditionFailedError {
+    // Another writer changed it between the head and the write. Nothing was changed.
+  }
+}
+```
+
+`ifAbsent: true` writes only to a key that holds no object, which makes a write "create once". `delete` and `updateMetadata` take `ifMatch` too, and `patchMetadata` retries by itself, so two patches of one object at once both land. A condition that does not hold throws `PreconditionFailedError` with the `expected` and `actual` versions and changes nothing.
+
+The check is part of the commit, so it is exact against every isolate and process that uses the folder. It is there on the native filesystem and on an encryption layer over it. Elsewhere (IndexedDB, the chunk layer, a backend of your own that offers none) `version` is null and a conditional call throws `ConditionsUnsupportedError` before it changes anything; read `backend.capabilities.conditions` to know.
+
+**Changing several objects as one step.** Write the new objects under new keys, then switch one small object that names them, with an `ifMatch` write. Readers read the small object first and follow it, so they see the old set or the new one, never a mix:
+
+```dart
+final pointer = await cellar.head('album/current');
+final next = 'album/v${DateTime.now().microsecondsSinceEpoch}';
+await cellar.write('$next/cover', coverBytes);
+await cellar.write('$next/tracks', tracksBytes);
+await cellar.write(
+  'album/current',
+  Uint8List.fromList(utf8.encode(next)),
+  ifMatch: pointer?.version,
+  ifAbsent: pointer == null,
+);
+// Objects of the old set that nobody follows any more are deleted afterwards.
+```
+
 ### Lifecycle
 
 Self-cleaning buckets. Rules run identically on every backend; a background timer per cellar evaluates them, and `runLifecycle()` runs a pass on demand:
@@ -539,6 +583,8 @@ try {
 | `InvalidHeaderError` | Encrypted-format header unparseable |
 | `InvalidKeyError` | Key violates the grammar, or a write's key has a segment that names one of cellar's own filesystem files (`.meta.json`, `.cellar_write.`, `.cellar_tombstone.`) |
 | `KeyConflictError` | A write would make a key both an object and a folder of objects (`a` and `a/x`); carries `key` and `conflictsWith`, and nothing was written |
+| `PreconditionFailedError` | A write with `ifAbsent` or `ifMatch`, or a delete or metadata change with `ifMatch`, found the object in another state; carries `key`, `expected` and `actual` (the version now, null for no object), and nothing was changed |
+| `ConditionsUnsupportedError` | A conditional call on a backend that cannot check a condition (`capabilities.conditions` is false); nothing was changed |
 | `WriteError` | The write itself failed (permission denied, a failed flush, a device error, the browser aborted the transaction); on the filesystem, any `FileSystemException` of a write, delete, copy or metadata change |
 | `StorageFullError` | A `WriteError` for a full store: on the filesystem, the volume has no room or the user is over their quota; on web, the origin's storage quota is used up. The write did not happen; free space or tell the user |
 | `ReadError` | The store could not be read (permission denied, a device error, a closed browser connection). A key that is not there is never this: it is `FileNotFoundError` |
@@ -585,6 +631,7 @@ Scope edges, each with a reasoned WONT_DO row in the [capability roadmap](docs/C
 - **Small key-value prefs** — [`shared_preferences`](https://pub.dev/packages/shared_preferences); cellar is for bytes.
 - **Per-key TTL** — give expiring data its own bucket (`maxAge`), or evict by key prefix.
 - **User-visible files** (Files app, Downloads, pickers, share sheets) — [`device_io`](https://pub.dev/packages/device_io); cellar stores the bytes those flows produce.
+- **Atomic changes of several keys** — a conditional write changes one object; change a set by writing the new objects under new keys and switching one pointer object with `ifMatch` ([Change only if unchanged](#change-only-if-unchanged)).
 - **Sync and remote backends** — implement `StorageBackend` over your remote of choice and run the same conformance battery the built-ins pass.
 - **Compression** — `gzip.encode` before write (and before encrypting — ciphertext doesn't compress).
 - **Locking across a network filesystem or two browser tabs** — cellar locks commits on a local native folder, across isolates and processes; a volume with no file locks and two tabs on one store stay yours to serialize.

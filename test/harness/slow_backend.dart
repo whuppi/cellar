@@ -46,8 +46,8 @@ final class SlowBackend extends ForwardingBackend {
   }
 
   @override
-  Future<void> delete(String key) async {
-    await inner.delete(key);
+  Future<void> delete(String key, {String? ifMatch}) async {
+    await inner.delete(key, ifMatch: ifMatch);
     await _gap(key);
   }
 
@@ -56,11 +56,13 @@ final class SlowBackend extends ForwardingBackend {
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
+    String? ifMatch,
   }) async {
     await inner.updateMetadata(
       key,
       contentType: contentType,
       metadata: metadata,
+      ifMatch: ifMatch,
     );
     await _gap(key);
   }

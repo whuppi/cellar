@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
 
@@ -24,6 +25,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     chunkStore: null,
     move: this,
     storedBytes: _reports,
+    conditions: false,
   );
 
   final StoredBytesReports _reports = StoredBytesReports();
@@ -76,6 +78,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    refuseWriteConditions(key, options);
     requireFreeKey(key);
     final before = _data[key]?.length ?? 0;
     _reports.changing(key, before: before);
@@ -93,6 +96,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    refuseWriteConditions(key, options);
     final builder = BytesBuilder();
     await for (final chunk in byteStream) {
       builder.add(chunk);
@@ -149,8 +153,9 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   }
 
   @override
-  Future<void> delete(String key) async {
+  Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
+    refuseMatchCondition(key, ifMatch);
     final held = _data[key];
     if (held == null) return;
     _reports.changing(key, before: held.length);
@@ -260,8 +265,10 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
+    String? ifMatch,
   }) async {
     checkNotDisposed();
+    refuseMatchCondition(key, ifMatch);
     if (!_data.containsKey(key)) {
       throw FileNotFoundError(key);
     }
