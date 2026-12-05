@@ -1,0 +1,474 @@
+/// The record a bucket keeps of its marks and its size: what a restart loads,
+/// when it is saved, and what a damaged or stale one does — pure, runs on
+/// every platform.
+library;
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/cellar/bucket_state.dart';
+import 'package:cellar/src/cellar/lifecycle_runner.dart';
+import 'package:test/test.dart';
+
+import '../harness/capability_wrapper.dart';
+import '../harness/in_memory_backend.dart';
+
+/// The store of a test, as many backends as it asks for over one place: a
+/// restart is a new backend over what the last one left.
+typedef StoreFactory = StorageBackend Function();
+
+/// A store that counts what the runner does to it, can fail the write of the
+/// record, and notes every call after [closed] is set.
+final class _Spy extends CapabilityWrapper {
+  _Spy(super.inner) : super(passesOn: true);
+
+  /// Listings that began with no cursor.
+  int walks = 0;
+
+  /// Every call that named the record, as `read`, `write`, `delete`.
+  final List<String> stateCalls = [];
+
+  /// Writes of the record that were tried.
+  int get stateWrites => stateCalls.where((c) => c == 'write').length;
+
+  /// Set once the cellar's close has returned.
+  bool closed = false;
+
+  /// The calls made after [closed] was set.
+  final List<String> callsAfterClose = [];
+
+  /// While set, the write of the record throws.
+  bool failStateWrite = false;
+
+  bool _isState(String key) => key.endsWith('.cellar-state');
+
+  void _note(String call, [String? key]) {
+    if (closed) callsAfterClose.add(call);
+    if (key != null && _isState(key)) stateCalls.add(call);
+  }
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) {
+    _note('write', key);
+    if (failStateWrite && _isState(key)) {
+      return Future<void>.error(StateError('the record cannot be written'));
+    }
+    return super.write(key, bytes, options);
+  }
+
+  @override
+  Future<Uint8List> read(String key) {
+    _note('read', key);
+    return super.read(key);
+  }
+
+  @override
+  Future<void> delete(String key) {
+    _note('delete', key);
+    return super.delete(key);
+  }
+
+  @override
+  Future<void> deletePrefix(String prefix) {
+    _note('deletePrefix');
+    return super.deletePrefix(prefix);
+  }
+
+  @override
+  Future<ObjectInfo?> head(String key) {
+    _note('head');
+    return super.head(key);
+  }
+
+  @override
+  Future<bool> exists(String key) {
+    _note('exists');
+    return super.exists(key);
+  }
+
+  @override
+  Future<List<ObjectInfo>> list(String prefix) {
+    _note('list');
+    walks++;
+    return super.list(prefix);
+  }
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) {
+    _note('listPage');
+    if (cursor == null) walks++;
+    return super.listPage(prefix, cursor: cursor, limit: limit);
+  }
+}
+
+Uint8List _bytes(int n) => Uint8List(n);
+
+String _key(int i) => 'k${i.toString().padLeft(3, '0')}';
+
+Future<int> _listed(Cellar cellar) async {
+  var total = 0;
+  String? cursor;
+  for (var i = 0; i < 1000; i++) {
+    final page = await cellar.listPage('', cursor: cursor, limit: 50);
+    for (final entry in page.entries) {
+      total += entry.storedBytes;
+    }
+    cursor = page.cursor;
+    if (cursor == null) return total;
+  }
+  fail('a listing did not end');
+}
+
+/// A cellar over a spy of one bucket `cache`, not yet open, torn down by the
+/// test.
+Cellar _cellar(_Spy spy, Lifecycle lifecycle, {List<String?>? errors}) {
+  final cellar = Cellar.withBackends(
+    {'cache': spy},
+    defaultBucket: 'cache',
+    lifecycles: {'cache': lifecycle},
+    onEvictionError: errors == null
+        ? null
+        : (bucket, key, error) => errors.add(key),
+  );
+  addTearDown(cellar.close);
+  return cellar;
+}
+
+/// The records and what they do, over a store [newStore] makes for each test:
+/// it answers the function that builds a backend over that store, called again
+/// for each restart, and every backend it builds is disposed when the test
+/// ends.
+void runStateRecordBattery(String label, StoreFactory Function() newStore) {
+  group('state record: $label', () {
+    late StoreFactory make;
+    setUp(() => make = newStore());
+
+    _Spy makeSpy() {
+      final backend = make();
+      addTearDown(backend.dispose);
+      return _Spy(backend);
+    }
+
+    const read = Lifecycle(
+      maxBytes: 100,
+      order: EvictionOrder.unreadFirst,
+      runInterval: Duration(days: 30),
+    );
+    const enforcing = Lifecycle(
+      maxBytes: 100,
+      enforceOnWrite: true,
+      runInterval: Duration(days: 30),
+    );
+
+    test('marks, size and count saved at close are what the next open '
+        'starts with: an object read before the restart is kept', () async {
+      final first = await _openWith(makeSpy(), read);
+      for (var i = 0; i < 20; i++) {
+        await first.write(_key(i), _bytes(10));
+      }
+      await first.read(_key(0));
+      await first.close();
+
+      final second = await _openWith(makeSpy(), read);
+      await second.runLifecycle(bucket: 'cache');
+
+      expect((await second.listKeys('')).toList()..sort(), [
+        _key(0),
+        for (var i = 11; i < 20; i++) _key(i),
+      ]);
+    });
+
+    test('without the record the same object is evicted', () async {
+      final first = await _openWith(makeSpy(), read);
+      for (var i = 0; i < 20; i++) {
+        await first.write(_key(i), _bytes(10));
+      }
+      await first.read(_key(0));
+      // The record is removed with everything else by a bucket wipe, and the
+      // objects are written again.
+      await first.close();
+      final wipe = makeSpy();
+      await wipe.deletePrefix('');
+      final second = await _openWith(wipe, read);
+      for (var i = 0; i < 20; i++) {
+        await second.write(_key(i), _bytes(10));
+      }
+
+      await second.runLifecycle(bucket: 'cache');
+
+      expect(await second.exists(_key(0)), isFalse);
+    });
+
+    test('after a restart with enforceOnWrite, writes under the limit list '
+        'nothing, and a write over it makes one pass', () async {
+      final first = await _openWith(makeSpy(), enforcing);
+      for (var i = 0; i < 5; i++) {
+        await first.write(_key(i), _bytes(10));
+      }
+      expect(await first.storedBytes(), 50);
+      await first.close();
+
+      final spy = makeSpy();
+      final second = await _openWith(spy, enforcing);
+      for (var i = 5; i < 8; i++) {
+        await second.write(_key(i), _bytes(10));
+      }
+      await pumpEventQueue();
+      expect(spy.walks, 0, reason: 'writes under the limit list nothing');
+
+      for (var i = 8; i < 11; i++) {
+        await second.write(_key(i), _bytes(10));
+      }
+      await second.runLifecycle(bucket: 'cache');
+      expect(spy.walks, greaterThan(0));
+      expect(await second.storedBytes(), lessThanOrEqualTo(100));
+    });
+
+    test('after a restart storedBytes counts once and is then known', () async {
+      final first = await _openWith(makeSpy(), enforcing);
+      for (var i = 0; i < 5; i++) {
+        await first.write(_key(i), _bytes(10));
+      }
+      expect(await first.storedBytes(), 50);
+      await first.close();
+
+      final spy = makeSpy();
+      final second = await _openWith(spy, enforcing);
+      expect(spy.walks, 0);
+      expect(await second.storedBytes(), 50);
+      final counted = spy.walks;
+      expect(counted, 1);
+      await second.write(_key(9), _bytes(10));
+      expect(await second.storedBytes(), 60);
+      expect(spy.walks, counted, reason: 'known after one count');
+    });
+
+    test('a stale record: the first pass corrects the estimate and evicts '
+        'nothing the rule would keep', () async {
+      final first = await _openWith(makeSpy(), read);
+      for (var i = 0; i < 5; i++) {
+        await first.write(_key(i), _bytes(10));
+      }
+      await first.read(_key(0));
+      await first.close();
+
+      // Objects written without a save: a process that died.
+      final raw = makeSpy();
+      for (var i = 10; i < 25; i++) {
+        await raw.write(_key(i), _bytes(10));
+      }
+      final second = await _openWith(raw, read);
+      await second.runLifecycle(bucket: 'cache');
+
+      expect(await second.exists(_key(0)), isTrue);
+      final left = await _listed(second);
+      expect(left, lessThanOrEqualTo(100));
+      expect(await second.storedBytes(), left);
+    });
+
+    test('records that do not parse, hold another version or give sets of '
+        'the wrong size are ignored without an error, and replaced by the '
+        'next save', () async {
+      final good = BucketState(
+        bits: 1024,
+        current: Uint8List(128),
+        previous: Uint8List(128),
+        turnBytes: 0,
+        estimate: 0,
+        objects: 0,
+      );
+      final wrongSize = BucketState(
+        bits: 1024,
+        current: Uint8List(8),
+        previous: Uint8List(8),
+        turnBytes: 0,
+        estimate: 0,
+        objects: 0,
+      );
+      final bad = <String, Uint8List>{
+        'not json': Uint8List.fromList('not json'.codeUnits),
+        'another version': Uint8List.fromList(
+          String.fromCharCodes(
+            good.toBytes(),
+          ).replaceFirst('"v":1', '"v":2').codeUnits,
+        ),
+        'sets of the wrong size': wrongSize.toBytes(),
+        'bits that are no power of two': Uint8List.fromList(
+          String.fromCharCodes(
+            good.toBytes(),
+          ).replaceFirst('"bits":1024', '"bits":1000').codeUnits,
+        ),
+      };
+      for (final MapEntry(key: name, value: record) in bad.entries) {
+        make = newStore();
+        final spy = makeSpy();
+        await spy.write(StorageScope.stateKey, record);
+        final errors = <String?>[];
+        final cellar = _cellar(spy, read, errors: errors);
+        await cellar.open();
+        await cellar.write('a', _bytes(5));
+        expect(errors, isEmpty, reason: name);
+        await cellar.close();
+
+        final saved = BucketState.parse(await spy.read(StorageScope.stateKey));
+        expect(saved, isNotNull, reason: '$name was replaced');
+        expect(saved!.bits, 1024, reason: name);
+      }
+    });
+
+    test('close saves and then disposes: no call reaches the store after it '
+        'returns', () async {
+      final spy = makeSpy();
+      final cellar = await _openWith(spy, read);
+      await cellar.write('a', _bytes(5));
+      await cellar.read('a');
+      final before = spy.stateWrites;
+
+      await cellar.close();
+      spy.closed = true;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(spy.stateWrites, before + 1, reason: 'close saved the record');
+      expect(spy.callsAfterClose, isEmpty);
+    });
+
+    test('a bucket that wipes on open loads and saves nothing, and one with '
+        'neither order nor enforceOnWrite never touches the key', () async {
+      final wiping = makeSpy();
+      final cellar = await _openWith(
+        wiping,
+        const Lifecycle(
+          maxBytes: 100,
+          enforceOnWrite: true,
+          wipeOnOpen: true,
+          order: EvictionOrder.unreadFirst,
+          runInterval: Duration(days: 30),
+        ),
+      );
+      await cellar.write('a', _bytes(5));
+      await cellar.read('a');
+      await cellar.close();
+      expect(wiping.stateCalls, isEmpty);
+
+      final plain = makeSpy();
+      final other = await _openWith(
+        plain,
+        const Lifecycle(maxBytes: 100, runInterval: Duration(days: 30)),
+      );
+      await other.write('a', _bytes(5));
+      await other.read('a');
+      await other.runLifecycle(bucket: 'cache');
+      await other.close();
+      expect(plain.stateCalls, isEmpty);
+    });
+
+    test('the record is no object: not counted by storedBytes, and removed '
+        'by deletePrefix of the empty prefix', () async {
+      final spy = makeSpy();
+      final cellar = await _openWith(spy, read);
+      await cellar.write('a', _bytes(5));
+      await cellar.read('a');
+      await cellar.close();
+      expect(await spy.exists(StorageScope.stateKey), isTrue);
+
+      final again = await _openWith(spy, read);
+      expect(await again.storedBytes(), await _listed(again));
+      expect(await again.storedBytes(), 5);
+      expect(await again.listKeys(''), ['a']);
+      await again.deletePrefix('');
+      expect(await spy.exists(StorageScope.stateKey), isFalse);
+    });
+  });
+}
+
+Future<Cellar> _openWith(_Spy spy, Lifecycle lifecycle) async {
+  final cellar = _cellar(spy, lifecycle);
+  await cellar.open();
+  return cellar;
+}
+
+/// The timer that saves the record, over an in-memory store.
+void runStateTimerBattery() {
+  group('state record: the save timer', () {
+    Future<void> until(bool Function() done, String what) async {
+      for (var i = 0; i < 500; i++) {
+        if (done()) return;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      fail('after 5 s: $what');
+    }
+
+    Future<void> still(int milliseconds) =>
+        Future<void>.delayed(Duration(milliseconds: milliseconds));
+
+    (_Spy, LifecycleRunner, List<Object>) rig() {
+      final spy = _Spy(InMemoryBackend());
+      final errors = <Object>[];
+      final runner = LifecycleRunner(
+        stateInterval: const Duration(milliseconds: 50),
+        onEvictionError: (bucket, key, error) => errors.add(error),
+      );
+      runner.register(
+        'b',
+        StorageScope(spy),
+        const Lifecycle(
+          maxBytes: 100,
+          order: EvictionOrder.unreadFirst,
+          runInterval: Duration(days: 30),
+        ),
+      );
+      addTearDown(runner.close);
+      return (spy, runner, errors);
+    }
+
+    test('one save follows a change after the interval, and none follows '
+        'without a change', () async {
+      final (spy, runner, _) = rig();
+      await still(150);
+      expect(spy.stateWrites, 0, reason: 'an idle bucket saves nothing');
+
+      runner.noteRead('b', 'a');
+      expect(spy.stateWrites, 0, reason: 'not before the interval');
+      await until(() => spy.stateWrites == 1, 'the first save');
+      await still(200);
+      expect(spy.stateWrites, 1);
+
+      runner.noteRead('b', 'a');
+      await still(200);
+      expect(spy.stateWrites, 1, reason: 'the same bit changes nothing');
+
+      runner.noteRead('b', 'another');
+      await until(() => spy.stateWrites == 2, 'the second save');
+      await still(200);
+      expect(spy.stateWrites, 2);
+    });
+
+    test('a failed save reaches onEvictionError, and the next change saves '
+        'again', () async {
+      final (spy, runner, errors) = rig();
+      spy.failStateWrite = true;
+      runner.noteRead('b', 'a');
+      await until(() => errors.isNotEmpty, 'the error of the save');
+      expect(errors.single, isA<StateError>());
+      await still(200);
+      expect(spy.stateWrites, 1, reason: 'no retry without a change');
+
+      spy.failStateWrite = false;
+      runner.noteRead('b', 'second');
+      await until(() => spy.stateWrites == 2, 'the save after the change');
+      await still(100);
+      expect(spy.stateWrites, 2);
+      expect(await StorageScope(spy).readState(), isNotNull);
+    });
+  });
+}

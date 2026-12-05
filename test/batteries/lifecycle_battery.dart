@@ -2000,6 +2000,8 @@ final class _Loose implements Lifecycle {
   @override
   final int? evictTo;
   @override
+  EvictionOrder get order => EvictionOrder.oldestWritten;
+  @override
   Duration? get maxAge => null;
   @override
   bool get wipeOnOpen => false;

@@ -79,13 +79,44 @@ class StorageScope {
   /// stripped and any other key is dropped; an unknown change under a prefix
   /// arrives as the scope-relative prefix, as the whole scope when the
   /// backend's prefix is a parent of the scope's own, and is dropped when it
-  /// touches none of the scope's keys.
+  /// touches none of the scope's keys. The change of the hidden record (see
+  /// [stateKey]) is always dropped.
   StoredBytesReporter? get storedBytes {
     final inner = _backend.capabilities.storedBytes;
+    if (inner == null) return null;
     final p = keyPrefix;
-    if (inner == null || p == null) return inner;
-    return _ScopedStoredBytes(inner, '$p/');
+    return _ScopedStoredBytes(inner, p == null ? '' : '$p/');
   }
+
+  /// The key of the record a bucket's runner keeps beside its objects. No
+  /// caller can name it (a key segment must start with a letter or a digit),
+  /// and the scope leaves it out of [list], [listPage], [totalSize] and
+  /// [storedBytes], so it is never seen as an object. Only the empty prefix
+  /// reaches it: [deletePrefix] of `''` removes it with everything else.
+  static const String stateKey = '.cellar-state';
+
+  /// Whether the backend key [backendKey] is a record, under any prefix.
+  static bool _isState(String backendKey) =>
+      backendKey == stateKey || backendKey.endsWith('/$stateKey');
+
+  /// The bytes of the bucket's record, or null when there is none.
+  Future<Uint8List?> readState() async {
+    try {
+      return await _forCaller(() => _backend.read(key(stateKey)));
+    } on FileNotFoundError {
+      return null;
+    }
+  }
+
+  /// Replaces the bucket's record with [bytes], unencrypted: it holds no
+  /// object's bytes and no key.
+  Future<void> writeState(Uint8List bytes) => _forCaller(
+    () => _backend.write(
+      key(stateKey),
+      bytes,
+      const WriteOptions(encrypt: false),
+    ),
+  );
 
   /// Build the prefixed key for a user-supplied path. No-op when
   /// [keyPrefix] is null.
@@ -262,7 +293,10 @@ class StorageScope {
   Future<List<ObjectInfo>> list(String pathPrefix) async {
     validatePrefix(pathPrefix);
     final objects = await _forCaller(() => _backend.list(prefix(pathPrefix)));
-    return objects.map(_unscoped).toList();
+    return [
+      for (final info in objects)
+        if (!_isState(info.key)) _unscoped(info),
+    ];
   }
 
   /// One page of the scoped keys under [pathPrefix] (raw string prefix): see
@@ -278,7 +312,10 @@ class StorageScope {
       () => _backend.listPage(prefix(pathPrefix), cursor: cursor, limit: limit),
     );
     return ListPage(
-      entries: [for (final entry in page.entries) _unscopedEntry(entry)],
+      entries: [
+        for (final entry in page.entries)
+          if (!_isState(entry.key)) _unscopedEntry(entry),
+      ],
       cursor: page.cursor,
     );
   }
@@ -537,7 +574,7 @@ class StorageScope {
     final objects = await _forCaller(() => _backend.list(prefix(pathPrefix)));
     var total = 0;
     for (final o in objects) {
-      total += o.size;
+      if (!_isState(o.key)) total += o.size;
     }
     return total;
   }
@@ -573,7 +610,8 @@ class StorageScope {
 }
 
 /// The reports of [_inner] that concern the keys under [_scoped] (the scope's
-/// key prefix and its slash), with that prefix stripped.
+/// key prefix and its slash, or nothing), with that prefix stripped, and none
+/// that concerns a record.
 final class _ScopedStoredBytes implements StoredBytesReporter {
   _ScopedStoredBytes(this._inner, this._scoped);
 
@@ -585,7 +623,8 @@ final class _ScopedStoredBytes implements StoredBytesReporter {
     return _inner.listen((report) {
       switch (report) {
         case StoredBytesChanged():
-          if (report.key.startsWith(_scoped)) {
+          if (report.key.startsWith(_scoped) &&
+              !StorageScope._isState(report.key)) {
             onReport(
               StoredBytesChanged(
                 report.key.substring(_scoped.length),
@@ -595,7 +634,8 @@ final class _ScopedStoredBytes implements StoredBytesReporter {
             );
           }
         case StoredBytesChanging():
-          if (report.key.startsWith(_scoped)) {
+          if (report.key.startsWith(_scoped) &&
+              !StorageScope._isState(report.key)) {
             onReport(
               StoredBytesChanging(
                 report.key.substring(_scoped.length),

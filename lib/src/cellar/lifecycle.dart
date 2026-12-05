@@ -15,6 +15,44 @@ enum EvictionReason {
   shrinkTo,
 }
 
+/// The order in which a pass that must free bytes picks the objects to evict.
+/// It never changes `Lifecycle.maxAge`, which evicts an object that is too old
+/// whether it was read or not.
+enum EvictionOrder {
+  /// The oldest written object goes first, read or not. An image shown every
+  /// day goes before one fetched once yesterday, once it was written first.
+  oldestWritten,
+
+  /// An object the application read recently stays; among the others the
+  /// oldest written goes first.
+  ///
+  /// A read of an object (`Cellar.read`, `readStream`, `readRange` and
+  /// `materialize`) marks its key, and a marked object is not evicted for size
+  /// while the mark lasts. A mark lasts two turnovers of the bucket: the
+  /// bucket turns over each time it has evicted for size as many bytes as
+  /// [Lifecycle.evictTo], or [Lifecycle.maxBytes] when that is null, and a
+  /// mark made before the turnover before last is gone. An object read at
+  /// least once in two turnovers stays. When every object left is marked and
+  /// the bucket is still over its target, the pass turns the marks over at
+  /// once, twice at most, and then evicts the oldest written, so a mark never
+  /// holds a bucket over its limit. `head`, `exists` and listings are not
+  /// reads.
+  ///
+  /// A read costs nothing: it writes nothing, allocates nothing and touches no
+  /// object, and only sets one bit of a table in memory. The table is saved
+  /// in a small record of the bucket, now and then and when the cellar closes,
+  /// and loaded again by the next `Cellar.open`; a process that dies without
+  /// closing loses the marks made since the last save.
+  ///
+  /// The order is approximate, in one direction: a key's bit is chosen by a
+  /// hash, so an object nobody read can share a bit with one that was read,
+  /// and then it stays too until the bit ages out. An object that was read is
+  /// never evicted early. It is not a least-recently-used order: it does not
+  /// say which of two read objects was read last, only that each was read in
+  /// the last two turnovers.
+  unreadFirst,
+}
+
 /// Lifecycle policy attached to a bucket.
 ///
 /// Governs when stored items get evicted. Cellar runs a single background
@@ -50,6 +88,7 @@ class Lifecycle {
     this.onEvicted,
     this.enforceOnWrite = false,
     this.evictTo,
+    this.order = EvictionOrder.oldestWritten,
   }) : assert(
          !enforceOnWrite || maxBytes != null,
          'enforceOnWrite needs a maxBytes',
@@ -68,6 +107,7 @@ class Lifecycle {
   /// Lifecycle.cache(maxAge: Duration(days: 7))              // age cap
   /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, osManaged: false)  // no OS interference
   /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, enforceOnWrite: true)  // kept as written
+  /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, order: EvictionOrder.unreadFirst)  // keeps what is read
   /// ```
   const Lifecycle.cache({
     this.maxBytes,
@@ -78,6 +118,7 @@ class Lifecycle {
     this.onEvicted,
     this.enforceOnWrite = false,
     this.evictTo,
+    this.order = EvictionOrder.oldestWritten,
   }) : wipeOnOpen = false,
        assert(
          !enforceOnWrite || maxBytes != null,
@@ -99,7 +140,8 @@ class Lifecycle {
       canEvict = null,
       onEvicted = null,
       enforceOnWrite = false,
-      evictTo = null;
+      evictTo = null,
+      order = EvictionOrder.oldestWritten;
 
   /// Total bytes cap, counted as the bucket stores them (an encrypted object
   /// counts its stored size, not the length a read returns). When exceeded,
@@ -148,6 +190,23 @@ class Lifecycle {
   /// leave the bucket between [evictTo] and [maxBytes] when it ends: a pass
   /// does not chase a writer once the bucket is within its cap.
   final int? evictTo;
+
+  /// Which objects a pass that must free bytes evicts first. The default,
+  /// [EvictionOrder.oldestWritten], takes the oldest written. With
+  /// [EvictionOrder.unreadFirst] the objects the application read recently
+  /// stay.
+  ///
+  /// The marks of that order, and the bucket's size as the runner last knew
+  /// it, are saved in one small object of the bucket's own, under a name no
+  /// caller can use: `list`, `listPage`, `totalSize` and every size the cellar
+  /// reports leave it out, and `Cellar.deletePrefix('')` removes it like the
+  /// rest. A bucket with [enforceOnWrite] saves the same record, so the next
+  /// open does not count it again. The record is a hint, saved at `Cellar.close`
+  /// and a few minutes after a change: a process that dies without closing
+  /// leaves the record of the last save, marks a few minutes old and a size
+  /// that misses what was written since, and the first pass that walks the
+  /// bucket corrects the size.
+  final EvictionOrder order;
 
   /// Items older than this (by `ObjectInfo.lastModified`) are evicted.
   /// Null means no age cap.

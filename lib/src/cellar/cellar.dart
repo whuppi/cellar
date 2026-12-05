@@ -233,7 +233,8 @@ class Cellar {
   bool get isOpen => _opened && !_closed;
 
   /// Set up backends, apply OS hints, run `wipeOnOpen` lifecycle rules,
-  /// and start the lifecycle timer.
+  /// load the saved record of each bucket that keeps one (see
+  /// `Lifecycle.order`), and start the lifecycle timer.
   ///
   /// Idempotent — calling `open()` on an already-open cellar is a no-op.
   /// Calling `open()` after [close] throws [StateError].
@@ -317,6 +318,7 @@ class Cellar {
 
       // Scratch buckets wipe before we hand out the cellar.
       await runner.runWipeOnOpen();
+      await runner.loadStates();
     } catch (_) {
       await _abandonOpen(runner, rawBackends.values);
       rethrow;
@@ -356,7 +358,9 @@ class Cellar {
   /// reopened — construct a new one.
   ///
   /// A lifecycle pass that is running stops first: close completes after it
-  /// has, and no call reaches a backend once close has returned. Calling
+  /// has, then it saves the record of each bucket whose marks or size changed
+  /// since the last save, and no call reaches a backend once close has
+  /// returned. Calling
   /// close again while it runs waits for the same close.
   ///
   /// Ownership rule: backends passed to [Cellar.withBackends] belong to
@@ -465,11 +469,11 @@ class Cellar {
 
   /// Read the full body at [key]. Throws `FileNotFoundError` if absent.
   Future<Uint8List> read(String key, {String? bucket}) =>
-      _scopeFor(bucket).read(key);
+      _scopeForRead(bucket, key).read(key);
 
   /// Stream the body at [key]. Constant memory; throws on missing key.
   Stream<List<int>> readStream(String key, {String? bucket}) =>
-      _scopeFor(bucket).readStream(key);
+      _scopeForRead(bucket, key).readStream(key);
 
   /// Read a byte range from [key]. For chunked or encrypted objects,
   /// only the chunks overlapping the range are touched.
@@ -478,7 +482,7 @@ class Cellar {
     required int start,
     required int length,
     String? bucket,
-  }) => _scopeFor(bucket).readRange(key, start: start, length: length);
+  }) => _scopeForRead(bucket, key).readRange(key, start: start, length: length);
 
   // ══════════════════════════════════════════════════════════════════════
   // METADATA
@@ -808,8 +812,9 @@ class Cellar {
     String? bucket,
     bool decrypt = true,
     bool exclusive = false,
-  }) => _scopeFor(
+  }) => _scopeForRead(
     bucket,
+    key,
   ).materialize(key, decrypt: decrypt, exclusive: exclusive);
 
   // ══════════════════════════════════════════════════════════════════════
@@ -967,6 +972,15 @@ class Cellar {
         'unknown bucket; configured: ${_scopes!.keys.join(", ")}',
       );
     }
+    return scope;
+  }
+
+  /// The scope of [bucket] for a read of [key]: the runner marks the key
+  /// first, so that a bucket with `EvictionOrder.unreadFirst` keeps what is
+  /// read. A read that then fails has marked all the same.
+  StorageScope _scopeForRead(String? bucket, String key) {
+    final scope = _scopeFor(bucket);
+    _lifecycleRunner!.noteRead(bucket ?? _defaultBucket, key);
     return scope;
   }
 

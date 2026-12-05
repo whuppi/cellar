@@ -17,6 +17,9 @@ import '../batteries/chunked_commit_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/eviction_order_battery.dart';
+import '../batteries/eviction_order_model_battery.dart';
+import '../batteries/key_hash_battery.dart';
 import '../batteries/key_namespace_battery.dart';
 import '../batteries/key_queue_battery.dart';
 import '../batteries/legacy_pair_battery.dart';
@@ -26,6 +29,8 @@ import '../batteries/move_time_battery.dart';
 import '../batteries/same_key_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
+import '../batteries/state_record_battery.dart';
+import '../batteries/state_scope_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
 import '../harness/atomic_backend.dart';
@@ -69,6 +74,7 @@ void main() {
 
   // ── The feature batteries ──
   runCoreBattery();
+  runKeyHashBattery();
   runKeyQueueBattery();
   runPureSameKeyBatteries();
   runPureStoredBytesBatteries();
@@ -84,6 +90,19 @@ void main() {
   runCellarBattery();
   runChangesBattery();
   runLifecycleBattery();
+  runEvictionOrderBattery();
+  runEvictionOrderModelBattery(seeds: 100);
+  runPureStateScopeBatteries();
+  runStateEncryptionBattery();
+  runStateTimerBattery();
+  runStateRecordBattery('InMemoryBackend', () {
+    final memory = InMemoryBackend();
+    return () => memory;
+  });
+  runStateRecordBattery('ChunkedBackend over InMemory', () {
+    final memory = InMemoryBackend();
+    return () => ChunkedBackend(backing: memory, chunkSize: 64);
+  });
   runStackBattery();
   runKeyNamespaceBattery('InMemoryBackend', InMemoryBackend.new);
   runMoveTimeBattery('ChunkedBackend over a chunk store', () {

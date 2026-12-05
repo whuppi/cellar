@@ -455,6 +455,18 @@ After:
 await cellar.write(key, bytes);
 ```
 
+**Keeping what is read** — A pass evicts the oldest written object first, read or not, unless you set `order: EvictionOrder.unreadFirst` on the `Lifecycle`. Then a `read`, `readStream`, `readRange` or `materialize` marks the key in memory, and a marked object is kept for two turnovers of the bucket while the oldest unread ones go. If you rewrote an object to keep it young, set the order instead. A bucket with `unreadFirst` or `enforceOnWrite` also keeps a small record beside its objects, under a name no key can use; no listing, size or report shows it, and `deletePrefix('')` removes it. A custom `StorageBackend` needs nothing, but must accept the key `.cellar-state` and store it as an object.
+
+Before:
+```dart
+await cellar.write(key, bytes); // again, so the object counts as new
+```
+After:
+```dart
+// 'image_cache': BucketConfig(lifecycle: Lifecycle.cache(maxBytes: limit, order: EvictionOrder.unreadFirst))
+await cellar.read(key);
+```
+
 **Reading the size of a bucket** — `cellar.storedBytes()` answers the stored bytes of a bucket, the quantity `maxBytes` limits. After the first call it needs no listing, since the backend reports every change; `totalSize('')` lists the bucket each time.
 
 ### Behaviour that changes without a compile error

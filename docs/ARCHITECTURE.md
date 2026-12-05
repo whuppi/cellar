@@ -599,6 +599,11 @@ key was already unreachable by listing, since a listing hides cellar's own
 files; `list` and `listPage` keep hiding them. Held by
 `test/batteries/key_namespace_battery.dart`.
 
+A fourth name belongs to cellar: `.cellar-state`, the record a bucket's runner
+keeps (see the lifecycle section). No segment may start with a dot, so every
+call refuses it with `InvalidKeyError`, and the scope hides it from listings,
+sizes and reports. Held by `test/batteries/state_scope_battery.dart`.
+
 **An object or a folder of objects, never both.** A store that keeps an object
 as a file at its key's path cannot hold `a` and `a/x`: one needs a file named
 `a`, the other a folder named `a`. Cellar keeps the body at that path, because
@@ -1107,7 +1112,7 @@ the first visible step, is what a walk relies on.
 | `IndexedDbBackend` | `databaseFile`, `delete` of a database file | `unknown(key)` |
 | | `deletePrefix`, `copyDatabaseFile` | `unknown(prefix)`, `unknown(destKey)` on the destination |
 | `EncryptedBackend` | all | the inner backend's, without notices and changes of a key with the decrypt-temp marker |
-| `StorageScope.storedBytes` | all | with a key prefix `p`: notices and `changed` for a key under `p/` with the prefix stripped, others dropped; `unknown(q)` as `unknown(q without p/)` when `q` begins with `p/`, as `unknown('')` when `p/` begins with `q`, else dropped |
+| `StorageScope.storedBytes` | all | with a key prefix `p`: notices and `changed` for a key under `p/` with the prefix stripped, others dropped; `unknown(q)` as `unknown(q without p/)` when `q` begins with `p/`, as `unknown('')` when `p/` begins with `q`, else dropped; a notice or `changed` of the bucket's record (see the lifecycle section) is always dropped |
 
 `updateMetadata`, leftover sweeps, tombstones, sidecars, temps and
 `materialize` report nothing.
@@ -1316,7 +1321,7 @@ The structural model — two organizational concepts:
   `deletePrefix('')`, which honors it).
 
 **Lifecycle.** Per-bucket `Lifecycle(maxBytes, maxAge, wipeOnOpen,
-runInterval, osManaged, canEvict, onEvicted, enforceOnWrite, evictTo)` with `Lifecycle.cache(...)` and
+runInterval, osManaged, canEvict, onEvicted, enforceOnWrite, evictTo, order)` with `Lifecycle.cache(...)` and
 `Lifecycle.scratch()` shortcuts. One background timer per cellar asks for a
 pass on every bucket with a `maxAge` or `maxBytes`; `runLifecycle()` asks for
 the same pass on demand, for every such bucket or for one; `shrinkTo(bytes)`
@@ -1457,6 +1462,103 @@ callback that throws is reported with the object's key and does not stop the
 pass. Held by the "the walk", "bounded memory and order" and "Lifecycle
 callbacks" groups of the lifecycle battery, which run over the in-memory
 backend, the chunk layer and the encrypted layer.
+
+*Keeping what is read.* `Lifecycle.order` is `EvictionOrder.oldestWritten`
+(the default: the order above) or `EvictionOrder.unreadFirst`, which keeps what
+the application reads without writing on a read. The runner of such a bucket
+holds two bit sets in memory, `current` and `previous`, of `bits` bits each. A
+read sets one bit of `current`, `hash(key) & (bits - 1)`; an object is marked
+when its bit is set in either set; nothing is stored on a read, nothing is
+allocated, and no mark is ever cleared for one key. `Cellar.read`,
+`readStream`, `readRange` and `materialize` tell the runner the bucket and the
+key, synchronously, before they call the scope, so a read that then fails has
+marked all the same (a key that did not exist yet is then kept when it is
+written, until the bit ages out). `head`, `exists`, `list` and `listPage` are
+not reads, and neither are the reads cellar makes for `copyAcrossBuckets` and
+`moveBucket`.
+
+The hash is 32-bit FNV-1a over the key's UTF-16 code units
+(`lib/src/core/key_hash.dart`), written in the package because the bits are
+saved and loaded again: `String.hashCode` is not promised to give one number on
+the VM, in a browser and across runs. The multiplication works on two 16-bit
+halves, since a browser holds an integer as a double and loses the bits above
+2^53 of a plain product of two 32-bit numbers.
+
+*The size of the marks.* `bits` is the smallest power of two that is at least
+eight times the object count of the bucket's last walk, within 1,024 and 2^20
+(128 KiB a set). It changes only when a walk's count asks for a size at least
+four times larger or smaller than the one in use, and then both sets start
+empty: the keys are not known, so no mark can move to its new bit.
+
+*The order.* A pass does not offer a marked object to the candidates: it
+counts toward the total, and `canEvict` is not asked about it. Among the
+unmarked the order is the oldest written first, so a pass is still one walk
+bounded by need. `maxAge` ignores marks, and `shrinkTo` follows them.
+
+*Turns.* The marks age in turns: `previous` is dropped, `current` becomes
+`previous`, and a new empty `current` starts. A turn happens when the stored
+bytes the bucket has evicted for size since the last turn reach `evictTo`, or
+`maxBytes` when that is null (the bytes asked for, for a `shrinkTo`; never less
+than one): one turnover of the bucket. An object read at least once in two
+turnovers stays. A turn also happens inside a pass, when its walk skipped a
+marked object, evicted every candidate, and the bucket is still above the
+target: the pass turns the marks and walks again. A pass makes at most two such
+turns, and after the second it ignores marks until it ends, so a mark never
+holds a bucket over its limit. The bound of each loop: a walk ends with the
+backend's cursor; a pass makes at most two walks for a turn, and after the
+second turn no walk skips an object, so the walks that follow are the ones
+that the rule of the pass above already bounds (each removes an object or
+moves past a failed delete). Marks that every object holds therefore end a
+pass within three walks.
+
+*What is approximate, and in which direction.* A bit is chosen by a hash, so
+an object nobody read can share a bit with a read one and stay too until the
+bit ages out: the order keeps too much, never too little, and an object that
+was read is never evicted early. It is not a least-recently-used order. It
+says nothing about which of two read objects was read last, only that each was
+read in the last two turnovers. It resembles the generations of recency that
+multi-generation page reclaim keeps, and claims no more than that.
+
+*The record.* A bucket with `unreadFirst` or `enforceOnWrite`, and no
+`wipeOnOpen`, keeps one small object through its scope's backend at the key
+`.cellar-state` under the scope's key prefix. A key segment must start with a
+letter or a digit, so no caller can name it, and it collides with nothing. The
+scope hides it everywhere: `list`, `listPage`, `totalSize` and `listKeys` leave
+it out, its changes are dropped from the scope's stored-bytes view (so the
+runner's walk, its total and its eviction never see it, and its own save
+raises no report), and `deletePrefix('')` removes it like everything else, so
+the bucket then starts without one. `StorageScope.readState` and `writeState`
+are the only ways to it, and the write is unencrypted: it holds no object's
+bytes and no key. Its content is JSON, `{"v":1,"bits":N,"current":"<base64>",
+"previous":"<base64>","turnBytes":N,"estimate":N or null,"objects":N or
+null}`; a record that does not parse, holds another `v`, or gives sets that
+are not `bits` bits is ignored and replaced by the next save.
+
+`Cellar.open` loads it for each bucket that keeps one: the marks and
+`turnBytes` as they were, and `estimate` and `objects` as the runner's
+estimate only, never as the known total, since nothing proves they equal a
+walk. After a restart `enforceOnWrite` therefore needs no counting walk,
+`Cellar.storedBytes` still counts once, and every walk corrects the estimate.
+A load that fails is reported through `onEvictionError` and is not an error of
+`open`. The runner saves as the bucket's own exclusive job, like a pass: at
+`Cellar.close` before any backend is disposed, when something changed, and
+while the cellar is open `stateInterval` (five minutes) after the first change
+since the last save, by a one-shot timer armed only when there is something to
+save, in steps of `timerStep`. A failed save goes to `onEvictionError` with a
+null key and is tried again after the next change. A process that dies
+without closing leaves the last saved record: marks a few minutes old and an
+estimate that misses what was written since. That is what a hint is.
+
+Held by `batteries/key_hash_battery.dart` (fixed vectors, and 10,000 random
+keys against a `BigInt` implementation, on the VM and in Chrome), the
+"unreadFirst" groups of `batteries/eviction_order_battery.dart` (the order, the
+turns, the other rules, what a read is, the size of the marks),
+`batteries/eviction_order_model_battery.dart` (100 seeded random traces against
+a plain statement of the rule with exact marks, over the in-memory backend and
+a chunked stack), `batteries/state_scope_battery.dart` (the hidden record, over
+every stack), `batteries/state_record_battery.dart` (round trip, restart with
+`enforceOnWrite`, stale and damaged records, the save timer, close), and
+`platform/native/file_system_state_test.dart` for a real folder.
 
 *One pass at a time.* A bucket runs one pass at a time. A pass asked for
 while one runs marks that one more is wanted, however many ask, and each of
