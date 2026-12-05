@@ -38,6 +38,7 @@ class FaultyBackend extends ForwardingBackend {
   int failedConditionalWrites = 0;
 
   Hold? _deleteHold;
+  Hold? _writeHold;
   Hold? _readHold;
   Hold? _readRangeHold;
   Hold? _deletePrefixHold;
@@ -56,6 +57,11 @@ class FaultyBackend extends ForwardingBackend {
   /// changes anything.
   Hold holdNextDelete(bool Function(String key) matches) =>
       _deleteHold = Hold(matches);
+
+  /// Holds the next [write] of a record whose key [matches] open, after its
+  /// failures are decided and before it changes anything.
+  Hold holdNextWrite(bool Function(String key) matches) =>
+      _writeHold = Hold(matches);
 
   /// Holds the next [deletePrefix] open before it removes anything.
   Hold holdNextDeletePrefix() => _deletePrefixHold = Hold();
@@ -194,6 +200,11 @@ class FaultyBackend extends ForwardingBackend {
         expected: options.ifMatch,
         actual: 'changed-by-another',
       );
+    }
+    final hold = _writeHold;
+    if (hold != null && hold.matches(key)) {
+      _writeHold = null;
+      await hold.arrive();
     }
     await inner.write(key, bytes, options);
   }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -24,7 +26,9 @@ Future<StorageBackend> initBackendForBucket({
   Durability durability = Durability.relaxed,
   StorageRoots? roots,
 }) async {
-  return IndexedDbBackend(dbName: '${name}__$bucket', durability: durability);
+  return _sweeping(
+    IndexedDbBackend(dbName: '${name}__$bucket', durability: durability),
+  );
 }
 
 /// Return a platform-default [StorageBackend] suitable for consumers
@@ -36,5 +40,16 @@ Future<StorageBackend> initDefaultBackend({
   required String name,
   StorageRoots? roots,
 }) async {
-  return IndexedDbBackend(dbName: name);
+  return _sweeping(IndexedDbBackend(dbName: name));
+}
+
+/// Starts [backend]'s sweep without waiting for it, and ignores its failure:
+/// the next commit or delete of a key removes what a sweep would have. It
+/// starts only when the backend's locks reach every tab, since a sweep that
+/// does not see another tab's writers could remove what they are filling.
+IndexedDbBackend _sweeping(IndexedDbBackend backend) {
+  if (backend.coordination.acrossInstances) {
+    unawaited(backend.sweep().then<void>((_) {}, onError: (Object _) {}));
+  }
+  return backend;
 }

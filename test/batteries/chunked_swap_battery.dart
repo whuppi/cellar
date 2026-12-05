@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/decorators/chunked/chunk_coordination.dart';
 import 'package:test/test.dart';
 
 import '../harness/atomic_backend.dart';
@@ -22,11 +23,13 @@ typedef SwapStack = ({
   /// Disposes both layers and what they were built over.
   Future<void> Function() close,
 
-  /// Holds the next write of layer [a] just before its commit step, or null
-  /// when the layers put chunks outside the step: two layers writing one key
-  /// at once then pick the same generation (the next step gives them random
-  /// ones), so the battery never has them write one key together.
-  Hold Function()? holdNextWrite,
+  /// Holds the next write of layer [a] just before its commit step (over a
+  /// store with no chunk step, just before its manifest is written).
+  Hold Function() holdNextWrite,
+
+  /// Puts a chunk record straight into the store, as a writer that died left
+  /// it.
+  Future<void> Function(String recordKey) plant,
 
   /// Holds the next delete of layer [a] just before its commit step.
   Hold Function() holdNextDelete,
@@ -51,12 +54,27 @@ typedef SwapStack = ({
 
 const int _chunkSize = 64;
 
-/// Two layers on one `AtomicBackend`: the chunk layer over a chunk store.
-SwapStack atomicSwapStack() {
+Future<void> Function(String) _planter(InMemoryBackend memory) =>
+    (recordKey) => memory.write(recordKey, _bytes(8, 5));
+
+/// Two layers on one `AtomicBackend`: the chunk layer over a chunk store. The
+/// layers see each other's readers and writers through one coordination, as
+/// two tabs do; with [separate] each has its own, as two that do not see each
+/// other.
+SwapStack atomicSwapStack({bool separate = false}) {
   final memory = InMemoryBackend();
   final atomic = AtomicBackend(memory);
-  final a = ChunkedBackend(backing: atomic, chunkSize: _chunkSize);
-  final b = ChunkedBackend(backing: atomic, chunkSize: _chunkSize);
+  final shared = MemoryChunkCoordination();
+  final a = ChunkedBackend(
+    backing: atomic,
+    chunkSize: _chunkSize,
+    coordination: shared,
+  );
+  final b = ChunkedBackend(
+    backing: atomic,
+    chunkSize: _chunkSize,
+    coordination: separate ? MemoryChunkCoordination() : shared,
+  );
   return (
     a: a,
     b: b,
@@ -66,6 +84,7 @@ SwapStack atomicSwapStack() {
       await b.dispose();
     },
     holdNextWrite: atomic.holdNextApply,
+    plant: _planter(memory),
     holdNextDelete: atomic.holdNextApply,
     holdNextMetadata: null,
     failEveryCheck: () => atomic.failEveryCheck = true,
@@ -75,12 +94,22 @@ SwapStack atomicSwapStack() {
   );
 }
 
-/// Two layers on one in-memory store that has conditions and no chunk store.
-SwapStack conditionalSwapStack() {
+/// Two layers on one in-memory store that has conditions and no chunk store;
+/// [separate] as for [atomicSwapStack].
+SwapStack conditionalSwapStack({bool separate = false}) {
   final memory = InMemoryBackend();
   final faulty = FaultyBackend(memory);
-  final a = ChunkedBackend(backing: faulty, chunkSize: _chunkSize);
-  final b = ChunkedBackend(backing: memory, chunkSize: _chunkSize);
+  final shared = MemoryChunkCoordination();
+  final a = ChunkedBackend(
+    backing: faulty,
+    chunkSize: _chunkSize,
+    coordination: shared,
+  );
+  final b = ChunkedBackend(
+    backing: memory,
+    chunkSize: _chunkSize,
+    coordination: separate ? MemoryChunkCoordination() : shared,
+  );
   return (
     a: a,
     b: b,
@@ -89,7 +118,10 @@ SwapStack conditionalSwapStack() {
       await a.dispose();
       await b.dispose();
     },
-    holdNextWrite: null,
+    holdNextWrite: () => faulty.holdNextWrite(
+      (key) => key.endsWith(ChunkedBackend.manifestSuffix),
+    ),
+    plant: _planter(memory),
     holdNextDelete: () => faulty.holdNextDelete(
       (key) => key.endsWith(ChunkedBackend.manifestSuffix),
     ),
@@ -139,96 +171,104 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
 
         Future<Set<String>> records() => stack.records();
 
-        Set<String> recordsOf(String key, int generation, int chunkCount) => {
-          '$key${ChunkedBackend.manifestSuffix}',
-          for (var i = 0; i < chunkCount; i++)
-            a.chunkKeyFor(key, generation, i),
-        };
-
-        final writesHeld = stack0(create).holdNextWrite != null;
-
-        if (writesHeld) {
-          test('a conditional write held before its step fails when the other '
-              'layer overwrites, and the object reads whole', () async {
-            await a.write('k', _bytes(200, 1));
-            final version = (await a.head('k'))!.version;
-            final held = stack.holdNextWrite!();
-            final write = _failure(
-              () =>
-                  a.write('k', _bytes(130, 2), WriteOptions(ifMatch: version)),
-            );
-            await held.reached;
-
-            await b.write('k', _bytes(70, 3));
-            final theirs = (await b.head('k'))!.version;
-            held.release();
-            final error = await write;
-
-            expect(error.key, 'k');
-            expect(error.expected, version);
-            expect(error.actual, theirs);
-            expect(await b.read('k'), _bytes(70, 3));
-            expect(await records(), recordsOf('k', 1, 2));
-          });
-
-          test('an ifAbsent write held before its step fails when the other '
-              'layer creates the key', () async {
-            final held = stack.holdNextWrite!();
-            final write = _failure(
-              () => a.write(
-                'k',
-                _bytes(130, 2),
-                const WriteOptions(ifAbsent: true),
-              ),
-            );
-            await held.reached;
-
-            await b.write('k', _bytes(70, 3));
-            final theirs = (await b.head('k'))!.version;
-            held.release();
-            final error = await write;
-
-            expect(error.key, 'k');
-            expect(error.expected, isNull);
-            expect(error.actual, theirs);
-            expect(await b.read('k'), _bytes(70, 3));
-            expect(await records(), recordsOf('k', 0, 2));
-          });
-
-          test('an unconditional write held before its step lands after one '
-              'more round, and reports the size it replaced', () async {
-            await a.write('k', _bytes(200, 1));
-            final reports = <StoredBytesReport>[];
-            final stop = a.capabilities.storedBytes!.listen(reports.add);
-            final held = stack.holdNextWrite!();
-            final write = a.write('k', _bytes(130, 2));
-            await held.reached;
-
-            await b.write('k', _bytes(70, 3));
-            held.release();
-            await write;
-            stop();
-
-            expect(await a.read('k'), _bytes(130, 2));
-            expect(
-              [
-                for (final report in reports)
-                  switch (report) {
-                    StoredBytesChanging(:final before) => 'changing $before',
-                    StoredBytesChanged(:final before, :final after) =>
-                      'changed $before $after',
-                    StoredBytesUnknown() => 'unknown',
-                  },
-              ],
-              [
-                'changing 200',
-                'changed 200 200',
-                'changing 70',
-                'changed 70 130',
-              ],
-            );
-          });
+        /// The objects' records are all there, and once the garbage that the
+        /// hold of the other layer kept is swept, they are all there is.
+        Future<void> expectRecordsAfterSweep(Set<String> named) async {
+          expect(await records(), containsAll(named));
+          await b.sweep();
+          expect(await records(), named);
         }
+
+        /// The manifest and the [chunkCount] chunk records the manifest of
+        /// [key] names now: generations are random, so they are read.
+        Future<Set<String>> recordsOf(String key, int chunkCount) async {
+          final generation = (await a.manifestFor(key))!.generation;
+          return {
+            '$key${ChunkedBackend.manifestSuffix}',
+            for (var i = 0; i < chunkCount; i++)
+              a.chunkKeyFor(key, generation, i),
+          };
+        }
+
+        test('a conditional write held before its step fails when the other '
+            'layer overwrites, and the object reads whole', () async {
+          await a.write('k', _bytes(200, 1));
+          final version = (await a.head('k'))!.version;
+          final held = stack.holdNextWrite();
+          final write = _failure(
+            () => a.write('k', _bytes(130, 2), WriteOptions(ifMatch: version)),
+          );
+          await held.reached;
+
+          await b.write('k', _bytes(70, 3));
+          final theirs = (await b.head('k'))!.version;
+          held.release();
+          final error = await write;
+
+          expect(error.key, 'k');
+          expect(error.expected, version);
+          expect(error.actual, theirs);
+          expect(await b.read('k'), _bytes(70, 3));
+          await expectRecordsAfterSweep(await recordsOf('k', 2));
+        });
+
+        test('an ifAbsent write held before its step fails when the other '
+            'layer creates the key', () async {
+          final held = stack.holdNextWrite();
+          final write = _failure(
+            () => a.write(
+              'k',
+              _bytes(130, 2),
+              const WriteOptions(ifAbsent: true),
+            ),
+          );
+          await held.reached;
+
+          await b.write('k', _bytes(70, 3));
+          final theirs = (await b.head('k'))!.version;
+          held.release();
+          final error = await write;
+
+          expect(error.key, 'k');
+          expect(error.expected, isNull);
+          expect(error.actual, theirs);
+          expect(await b.read('k'), _bytes(70, 3));
+          await expectRecordsAfterSweep(await recordsOf('k', 2));
+        });
+
+        test('an unconditional write held before its step lands after one '
+            'more round, and reports the size it replaced', () async {
+          await a.write('k', _bytes(200, 1));
+          final reports = <StoredBytesReport>[];
+          final stop = a.capabilities.storedBytes!.listen(reports.add);
+          final held = stack.holdNextWrite();
+          final write = a.write('k', _bytes(130, 2));
+          await held.reached;
+
+          await b.write('k', _bytes(70, 3));
+          held.release();
+          await write;
+          stop();
+
+          expect(await a.read('k'), _bytes(130, 2));
+          expect(
+            [
+              for (final report in reports)
+                switch (report) {
+                  StoredBytesChanging(:final before) => 'changing $before',
+                  StoredBytesChanged(:final before, :final after) =>
+                    'changed $before $after',
+                  StoredBytesUnknown() => 'unknown',
+                },
+            ],
+            [
+              'changing 200',
+              'changed 200 200',
+              'changing 70',
+              'changed 70 130',
+            ],
+          );
+        });
 
         test('a delete with ifMatch held before its step fails when the other '
             'layer overwrites', () async {
@@ -246,7 +286,7 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
           expect(error.expected, version);
           expect(error.actual, (await b.head('k'))!.version);
           expect(await b.read('k'), _bytes(70, 3));
-          expect(await records(), recordsOf('k', 1, 2));
+          await expectRecordsAfterSweep(await recordsOf('k', 2));
         });
 
         test('a store that always fails the check gives a WriteError after '
@@ -262,43 +302,76 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
           expect(await records(), isEmpty);
         });
 
-        if (writesHeld) {
-          test('two layers that each add one to a counter 500 times make '
-              '1,000', () async {
-            Uint8List text(int value) => Uint8List.fromList('$value'.codeUnits);
-            WriteOptions holding(int value, {String? ifMatch}) =>
-                WriteOptions(metadata: {'n': '$value'}, ifMatch: ifMatch);
-            await a.write('n', text(0), holding(0));
+        test('two layers that each add one to a counter 500 times make '
+            '1,000', () async {
+          Uint8List text(int value) => Uint8List.fromList('$value'.codeUnits);
+          WriteOptions holding(int value, {String? ifMatch}) =>
+              WriteOptions(metadata: {'n': '$value'}, ifMatch: ifMatch);
+          await a.write('n', text(0), holding(0));
 
-            // The count is read from the metadata of the head, which comes
-            // with the version it is conditional on. Reading the bytes of an
-            // object that the other layer overwrites meanwhile is not covered
-            // yet.
-            Future<void> count(ChunkedBackend layer) async {
-              for (var i = 0; i < 500; i++) {
-                for (var attempt = 0; attempt < 10000; attempt++) {
-                  final info = (await layer.head('n'))!;
-                  final value = int.parse(info.metadata['n']!);
-                  try {
-                    await layer.write(
-                      'n',
-                      text(value + 1),
-                      holding(value + 1, ifMatch: info.version),
-                    );
-                    break;
-                  } on PreconditionFailedError {
-                    continue;
-                  }
+          // The count is read from the metadata of the head, which comes
+          // with the version it is conditional on.
+          Future<void> count(ChunkedBackend layer) async {
+            for (var i = 0; i < 500; i++) {
+              for (var attempt = 0; attempt < 10000; attempt++) {
+                final info = (await layer.head('n'))!;
+                final value = int.parse(info.metadata['n']!);
+                try {
+                  await layer.write(
+                    'n',
+                    text(value + 1),
+                    holding(value + 1, ifMatch: info.version),
+                  );
+                  break;
+                } on PreconditionFailedError {
+                  continue;
                 }
               }
             }
+          }
 
-            await Future.wait([count(a), count(b)]);
+          await Future.wait([count(a), count(b)]);
 
-            expect(String.fromCharCodes(await a.read('n')), '1000');
-            expect((await a.head('n'))!.metadata, {'n': '1000'});
-          }, timeout: const Timeout(Duration(minutes: 3)));
-        }
+          expect(String.fromCharCodes(await a.read('n')), '1000');
+          expect((await a.head('n'))!.metadata, {'n': '1000'});
+        }, timeout: const Timeout(Duration(minutes: 3)));
+
+        test('two layers that each add one to a counter they read as bytes '
+            '500 times make 1,000', () async {
+          Uint8List text(int value) => Uint8List.fromList('$value'.codeUnits);
+          await a.write('n', text(0));
+
+          // The version comes first and the bytes after: when the other
+          // layer overwrote in between, the bytes are newer than the
+          // version, the condition fails and the layer reads again. The
+          // read itself finishes on the object it started on while the
+          // other layer overwrites.
+          Future<void> count(ChunkedBackend layer) async {
+            for (var i = 0; i < 500; i++) {
+              for (var attempt = 0; attempt < 10000; attempt++) {
+                final version = (await layer.head('n'))!.version;
+                final value = int.parse(
+                  String.fromCharCodes(await layer.read('n')),
+                );
+                try {
+                  await layer.write(
+                    'n',
+                    text(value + 1),
+                    WriteOptions(ifMatch: version),
+                  );
+                  break;
+                } on PreconditionFailedError {
+                  continue;
+                }
+              }
+            }
+          }
+
+          await Future.wait([count(a), count(b)]);
+
+          expect(String.fromCharCodes(await a.read('n')), '1000');
+          await expectRecordsAfterSweep(await recordsOf('n', 1));
+        }, timeout: const Timeout(Duration(minutes: 3)));
 
         test('patchMetadata of different names from two layers at once keeps '
             'both', () async {
@@ -347,7 +420,7 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
 
             expect(await a.read('k'), _bytes(70, 3));
             expect((await a.head('k'))!.metadata, {'x': '1'});
-            expect(await records(), recordsOf('k', 1, 2));
+            expect(await records(), await recordsOf('k', 2));
           });
         }
 
@@ -357,7 +430,7 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
             'source, and fails when the other layer deletes the source',
             () async {
               await a.write('src', _bytes(200, 1));
-              final held = stack.holdNextWrite!();
+              final held = stack.holdNextWrite();
               final move = a.capabilities.move!.move('src', 'dst');
               await held.reached;
 
@@ -368,10 +441,11 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
               expect(await a.read('dst'), _bytes(200, 1));
               expect((await a.head('dst'))!.metadata, {'m': '2'});
               expect(await a.head('src'), isNull);
-              expect(await records(), recordsOf('dst', 0, 4));
+              final dst = await recordsOf('dst', 4);
+              expect(await records(), dst);
 
               await a.write('src2', _bytes(200, 4));
-              final held2 = stack.holdNextWrite!();
+              final held2 = stack.holdNextWrite();
               final move2 = a.capabilities.move!.move('src2', 'dst2');
               await held2.reached;
 
@@ -380,7 +454,7 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
               await expectLater(move2, throwsA(isA<FileNotFoundError>()));
 
               expect(await a.head('dst2'), isNull);
-              expect(await records(), recordsOf('dst', 0, 4));
+              await expectRecordsAfterSweep(dst);
             },
           );
         }
@@ -398,7 +472,7 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
             await a.settled();
 
             expect(await b.read('k'), _bytes(150, 3));
-            expect(await records(), recordsOf('k', 2, 3));
+            await expectRecordsAfterSweep(await recordsOf('k', 3));
           });
         }
       });

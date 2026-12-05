@@ -17,6 +17,7 @@ import '../batteries/chunk_records_battery.dart';
 import '../batteries/chunked_atomic_battery.dart';
 import '../batteries/chunked_battery.dart';
 import '../batteries/chunked_commit_battery.dart';
+import '../batteries/chunk_coordination_battery.dart';
 import '../batteries/chunked_swap_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
@@ -107,6 +108,7 @@ void main() {
   runChunkedAtomicBattery();
   runChunkedCommitBattery();
   runChunkedSwapBattery();
+  runChunkCoordinationBattery();
   runEncryptedBattery();
   runCellarBattery();
   runChangesBattery();

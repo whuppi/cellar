@@ -68,6 +68,13 @@ abstract interface class ChunkStoreBacking {
   /// key, `expected` the version asked for and `actual` the version the
   /// record has, or null when it has none; no record changes.
   ///
+  /// [present] lists record keys that must have a record when the step runs
+  /// (the chunks a streamed write put before it commits). It is checked in
+  /// the same step as [unchanged], after it and before the preconditions
+  /// above and before anything of the step is visible. A listed key with no
+  /// record fails the whole step with a `FileNotFoundError` whose `key` is that
+  /// record key, and no record changes.
+  ///
   /// [writtenAt] maps a key among [puts] to the time its record is stored as
   /// written, in place of the time of the step. It is for a record that carries
   /// an object's manifest from another key (a move), so the object keeps the
@@ -82,6 +89,7 @@ abstract interface class ChunkStoreBacking {
     String? unlessExists,
     Map<String, DateTime> writtenAt = const {},
     Map<String, String?> unchanged = const {},
+    List<String> present = const [],
   });
 
   /// Replaces [key]'s content type and metadata with what [change] returns

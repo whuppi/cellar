@@ -28,9 +28,11 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     required String dbName,
     Durability durability = Durability.relaxed,
     super.chunkSize = ChunkedBackend.defaultChunkSize,
+    void Function(String message)? onNotice,
   }) : super(backing: const _UnreachableBacking()) {
     throw UnsupportedError(
-      'IndexedDbBackend("$dbName", durability: ${durability.name}) requires dart:js_interop and is web-only. '
+      'IndexedDbBackend("$dbName", durability: ${durability.name}, '
+      'onNotice: ${onNotice == null ? 'none' : 'set'}) requires dart:js_interop and is web-only. '
       'On native, construct a Cellar with the default constructor — it '
       'selects the correct backend automatically — or use FileSystemBackend '
       'directly from cellar_lowlevel.dart.',

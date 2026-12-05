@@ -65,7 +65,10 @@ void runIndexedDbBlobBattery() {
           'media/clip',
           Uint8List.fromList(List<int>.generate(200 * 1024, (i) => i & 0xFF)),
         );
-        await _deleteRecord(dbName, 'media/clip__g0__c1');
+        final generation = (await backend.manifestFor(
+          'media/clip',
+        ))!.generation;
+        await _deleteRecord(dbName, 'media/clip__g${generation}__c1');
 
         await expectLater(
           backend.read('media/clip'),
