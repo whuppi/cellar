@@ -1,7 +1,11 @@
 /// Windows quirk: files can't be deleted (or replaced by a rename) while a
 /// handle is open — `ERROR_SHARING_VIOLATION`, where POSIX would
-/// succeed. Deletes rename to a tombstone first (rename-with-open-
-/// handles IS allowed), then reap; leftovers are swept later.
+/// succeed. Deletes rename to a tombstone first, then reap; leftovers are
+/// swept later. The rename to a tombstone is allowed only while every open
+/// handle shares delete access, and a handle `dart:io` opens does not: a
+/// file that a `dart:io` handle holds refuses the tombstone too, so each
+/// delete and rename is tried again for a bounded time ([retryWhileShared]),
+/// and a handle held longer than that fails the change.
 ///
 /// Flushing: a file's data is flushed through `dart:io` (the SDK calls
 /// `FlushFileBuffers`). A folder flush is a no-op: the SDK renames with
@@ -115,7 +119,9 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   }
 
   // A read opens the file, and another process that commits the same key
-  // has it without sharing for an instant: the open is tried again.
+  // has it without sharing for an instant: the open is tried again. A
+  // streamed read opens on its first listen inside `dart:io` and is not
+  // tried again.
 
   @override
   Future<Uint8List> readFile(String path) =>
@@ -130,28 +136,16 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     () => super.readFileRange(path, start: start, length: length),
   );
 
-  @override
-  Stream<List<int>> openRead(String path) async* {
-    // The handle is opened here, where a refusal can be tried again; a
-    // stream of `dart:io` opens on its first listen and reports it once.
-    final handle = await retryWhileShared(() => File(path).open());
-    try {
-      while (true) {
-        final chunk = await handle.read(_readChunk);
-        if (chunk.isEmpty) return;
-        yield chunk;
-      }
-    } finally {
-      await handle.close();
-    }
-  }
-
-  /// The bytes one read of [openRead] asks for, the chunk `dart:io` streams
-  /// a file in.
-  static const int _readChunk = 64 * 1024;
+  // A delete and a rename over a file are refused while another handle has
+  // the file without delete sharing, which is every handle `dart:io` opens:
+  // a read of another process, a virus scanner. Each is tried again for as
+  // long as [retryWhileShared] waits.
 
   @override
-  Future<void> deleteFile(String path) async {
+  Future<void> deleteFile(String path) =>
+      retryWhileShared(() => _deleteFileOnce(path));
+
+  Future<void> _deleteFileOnce(String path) async {
     final file = File(path);
     if (!await file.exists()) return;
     // Rename to tombstone (allowed even with open handles), then try to
@@ -173,7 +167,10 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   }
 
   @override
-  Future<void> renameOver(String fromPath, String toPath) async {
+  Future<void> renameOver(String fromPath, String toPath) =>
+      retryWhileShared(() => _renameOverOnce(fromPath, toPath));
+
+  Future<void> _renameOverOnce(String fromPath, String toPath) async {
     // The SDK renames with MOVEFILE_REPLACE_EXISTING, so an existing
     // destination is replaced in one step and the key is never absent.
     // That fails while another handle holds the destination open without
@@ -185,7 +182,7 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     } on FileSystemException {
       // Fall through to the two-step replace.
     }
-    await deleteFile(toPath);
+    await _deleteFileOnce(toPath);
     await File(fromPath).rename(toPath);
   }
 
