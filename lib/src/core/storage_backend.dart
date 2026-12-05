@@ -98,7 +98,14 @@ abstract interface class StorageBackend {
   /// Creates parent structure if needed. Replaces any existing object.
   /// Primary write path — [write] delegates to this.
   ///
-  /// [options] controls encryption, content type, and metadata.
+  /// [options] controls encryption, content type, and metadata, and may make
+  /// the write conditional: `ifAbsent` writes only to a key that holds no
+  /// object, `ifMatch` only over an object of that `ObjectInfo.version`. A
+  /// condition that does not hold throws `PreconditionFailedError` and
+  /// changes nothing; the check is part of the commit, so no other change of
+  /// the key lands between it and the write. A backend whose
+  /// `capabilities.conditions` is false throws `ConditionsUnsupportedError`
+  /// for a write that carries one. Both together is an [ArgumentError].
   ///
   /// Throws `KeyConflictError`, and writes nothing, when [key] is below an
   /// object (`a/x` while `a` is an object) or is the key of a folder of
@@ -149,7 +156,13 @@ abstract interface class StorageBackend {
   // ── Delete ──
 
   /// Delete a single object.
-  Future<void> delete(String key);
+  ///
+  /// With [ifMatch] the object is deleted only when its `ObjectInfo.version`
+  /// is that one; a key that holds no object, or another version, throws
+  /// `PreconditionFailedError` and changes nothing. Without it, a missing key
+  /// is a silent success. A backend whose `capabilities.conditions` is false
+  /// throws `ConditionsUnsupportedError` when [ifMatch] is given.
+  Future<void> delete(String key, {String? ifMatch});
 
   /// Delete every object whose key starts with [prefix] (batch delete).
   ///
@@ -216,10 +229,17 @@ abstract interface class StorageBackend {
   ///   updated metadata fields.
   /// - A remote store: copy-to-itself with new metadata (when it has no
   ///   in-place metadata update).
+  ///
+  /// With [ifMatch] the change is made only when the object's
+  /// `ObjectInfo.version` is that one; a key that holds no object, or another
+  /// version, throws `PreconditionFailedError` (never `FileNotFoundError`)
+  /// and changes nothing. A backend whose `capabilities.conditions` is false
+  /// throws `ConditionsUnsupportedError` when [ifMatch] is given.
   Future<void> updateMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
+    String? ifMatch,
   });
 
   // ── Materialize ──

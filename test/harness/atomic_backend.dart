@@ -18,6 +18,7 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
     chunkStore: this,
     move: null,
     storedBytes: null,
+    conditions: false,
   );
 
   /// The calls to [write], in order, by record key.
@@ -57,9 +58,9 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
   }
 
   @override
-  Future<void> delete(String key) {
+  Future<void> delete(String key, {String? ifMatch}) {
     deleted.add(key);
-    return super.delete(key);
+    return super.delete(key, ifMatch: ifMatch);
   }
 
   @override

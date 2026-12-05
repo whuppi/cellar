@@ -3,7 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart'
-    show FileNotFoundError, ObjectInfo, WriteOptions;
+    show FileNotFoundError, ObjectInfo, PreconditionFailedError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 
 /// The keys every writer of the soak works on.
@@ -121,6 +121,64 @@ Future<({List<String> problems, int checked})> sampleSoak(
   }
   return (problems: problems, checked: checked);
 }
+
+/// The key every counter writer adds to.
+const String counterKey = 'counter/n';
+
+/// One writer of the counter: adds one to the number stored at [counterKey]
+/// [rounds] times, by a read, an addition and a write that is conditional on
+/// the version the read started from, starting the object with an `ifAbsent`
+/// write. A change that fails its condition is read and tried again, up to
+/// [maxAttempts] attempts in all. With [conditional] false the write carries no
+/// condition, which loses increments: the fault the test shows the condition
+/// fixes. Answers how many conditions failed.
+Future<int> runCounterWriter({
+  required String root,
+  required int rounds,
+  required int maxAttempts,
+  bool conditional = true,
+}) async {
+  final backend = FileSystemBackend(root);
+  var failed = 0;
+  var attempts = 0;
+  for (var round = 0; round < rounds; round++) {
+    var added = false;
+    while (!added) {
+      if (++attempts > maxAttempts) {
+        throw StateError('the counter needed more than $maxAttempts attempts');
+      }
+      // The version is read before the bytes: bytes that are newer than their
+      // version only make the write fail.
+      final head = await backend.head(counterKey);
+      try {
+        if (head == null) {
+          await backend.write(
+            counterKey,
+            _counterBytes(1),
+            WriteOptions(ifAbsent: conditional),
+          );
+        } else {
+          final value = int.parse(
+            String.fromCharCodes(await backend.read(counterKey)),
+          );
+          await backend.write(
+            counterKey,
+            _counterBytes(value + 1),
+            WriteOptions(ifMatch: conditional ? head.version : null),
+          );
+        }
+        added = true;
+      } on PreconditionFailedError {
+        failed++;
+      } on FileNotFoundError {
+        // Cannot happen: nothing deletes the counter. Read again.
+      }
+    }
+  }
+  return failed;
+}
+
+Uint8List _counterBytes(int value) => Uint8List.fromList('$value'.codeUnits);
 
 /// [count] writes of one small object each under keys of its own, from a
 /// backend of its own on [root]; answers the modification time of each, in

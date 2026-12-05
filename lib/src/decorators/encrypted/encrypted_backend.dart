@@ -54,6 +54,14 @@ import 'package:cellar/src/core/write_options.dart';
 /// it is encrypted. `readRange` needs several inner calls, so it compares
 /// the inner head before and after and starts over, at most four times, when
 /// the object changed under it; then it fails with a [ReadError].
+///
+/// ## Conditions
+///
+/// `ifAbsent`, `ifMatch` and the versions of `ObjectInfo` are the inner
+/// backend's, and this layer offers conditions when it does. An encrypted
+/// streamed write is two commits of the inner backend: the condition goes on
+/// the first, and the version a caller reads afterwards is the one after the
+/// second.
 //
 // DESIGN NOTES.
 //
@@ -111,6 +119,9 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
       final inner? => _VisibleStoredBytes(inner),
       null => null,
     },
+    // A condition goes to the inner commit, and the version a caller reads is
+    // the inner object's: this layer changes no bytes between them.
+    conditions: _inner.capabilities.conditions,
   );
 
   /// Reserved marker for one-shot plaintext temps written by [materialize].
@@ -187,6 +198,8 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
         metaEncrypted: 'true',
         metaOriginalSize: bytes.length.toString(),
       },
+      ifAbsent: options.ifAbsent,
+      ifMatch: options.ifMatch,
     );
     return _queue.run(key, () => _inner.write(key, encrypted, encOptions));
   }
@@ -246,6 +259,8 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     final encOptions = WriteOptions(
       contentType: options.contentType,
       metadata: {...options.metadata, metaEncrypted: 'true'},
+      ifAbsent: options.ifAbsent,
+      ifMatch: options.ifMatch,
     );
 
     await _inner.writeStream(key, encryptedStream, encOptions);
@@ -582,9 +597,9 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   // ── Delete ──
 
   @override
-  Future<void> delete(String key) {
+  Future<void> delete(String key, {String? ifMatch}) {
     checkNotDisposed();
-    return _queue.run(key, () => _inner.delete(key));
+    return _queue.run(key, () => _inner.delete(key, ifMatch: ifMatch));
   }
 
   @override
@@ -752,6 +767,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
+    String? ifMatch,
   }) async {
     checkNotDisposed();
     _refuseOwnNames(key, metadata);
@@ -767,6 +783,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
           key,
           contentType: contentType,
           metadata: metadata,
+          ifMatch: ifMatch,
         );
       }
       final originalSize = info.metadata[metaOriginalSize];
@@ -778,6 +795,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
           metaEncrypted: 'true',
           metaOriginalSize: ?originalSize,
         },
+        ifMatch: ifMatch,
       );
     });
   }

@@ -25,6 +25,12 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
   StorageFullError() => StorageFullError(key, cause: error.cause ?? error),
   WriteError() => WriteError(key, cause: error.cause ?? error),
   ReadError() => ReadError(key, cause: error.cause ?? error),
+  PreconditionFailedError() => PreconditionFailedError(
+    key,
+    expected: error.expected,
+    actual: error.actual,
+  ),
+  ConditionsUnsupportedError() => ConditionsUnsupportedError(key),
   DatabaseFileUnsupportedError() => DatabaseFileUnsupportedError(
     key,
     backend: error.backend,

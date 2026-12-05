@@ -36,6 +36,7 @@ class ObjectInfo {
     required this.encrypted,
     this.contentType,
     this.metadata = const {},
+    this.version,
   });
 
   /// The storage key (e.g. `"user/u1/photos/sunset"`).
@@ -91,6 +92,24 @@ class ObjectInfo {
   /// returns, and for an object written as plaintext.
   final bool encrypted;
 
+  /// An opaque tag of the object's current state, for `ifMatch`.
+  ///
+  /// Two reads give equal versions exactly when the object's bytes and
+  /// metadata are the same commit: any write, metadata change or content type
+  /// change gives a new one, an overwrite with the same bytes included. Never
+  /// parse or order it. Null from a backend that keeps no versions (its
+  /// `capabilities.conditions` is false).
+  ///
+  /// One case repeats a version, and it is correct: an object that has no
+  /// metadata, given metadata and then cleared of it, has the version it had
+  /// at first, and it is the same object as at first (same bytes, no
+  /// metadata). Equal versions mean an equal object.
+  ///
+  /// A change made while the object is being read can give a version older
+  /// than the content read with it, never a newer one: a write that uses it
+  /// as `ifMatch` then fails and the caller reads again.
+  final String? version;
+
   /// Create a copy with some fields replaced.
   ObjectInfo copyWith({
     String? key,
@@ -99,6 +118,7 @@ class ObjectInfo {
     Map<String, String>? metadata,
     DateTime? lastModified,
     bool? encrypted,
+    String? version,
   }) => ObjectInfo(
     key: key ?? this.key,
     size: size ?? this.size,
@@ -106,12 +126,14 @@ class ObjectInfo {
     metadata: metadata ?? this.metadata,
     lastModified: lastModified ?? this.lastModified,
     encrypted: encrypted ?? this.encrypted,
+    version: version ?? this.version,
   );
 
   /// Identity equality: key + size + contentType + encrypted only.
-  /// [metadata] and [lastModified] are deliberately excluded — a metadata
-  /// edit or a timestamp refresh describes the SAME object, and set/dedup
-  /// logic relies on that. Compare those fields explicitly when they matter.
+  /// [metadata], [lastModified] and [version] are deliberately excluded — a
+  /// metadata edit or a timestamp refresh describes the SAME object, and
+  /// set/dedup logic relies on that. Compare those fields explicitly when they
+  /// matter.
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -128,5 +150,6 @@ class ObjectInfo {
   @override
   String toString() =>
       'ObjectInfo($key, ${size}B${contentType != null ? ', $contentType' : ''}'
-      '${encrypted ? ', encrypted' : ''})';
+      '${encrypted ? ', encrypted' : ''}'
+      '${version != null ? ', version: $version' : ''})';
 }

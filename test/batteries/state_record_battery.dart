@@ -69,9 +69,9 @@ final class _Spy extends CapabilityWrapper {
   }
 
   @override
-  Future<void> delete(String key) {
+  Future<void> delete(String key, {String? ifMatch}) {
     _note('delete', key);
-    return super.delete(key);
+    return super.delete(key, ifMatch: ifMatch);
   }
 
   @override

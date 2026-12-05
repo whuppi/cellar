@@ -271,10 +271,12 @@ void main() {
       // sidecar and facts, the source name after the rename (one read more
       // than a move that did not look), and the metadata file to delete. The
       // second read of a file is the bucket's clock, and the second look at a
-      // folder is the bucket's, before its lock files are taken.
+      // folder is the bucket's, before its lock files are taken. The source's
+      // metadata file is looked at by its facts, which give its time to the
+      // version, not by whether it exists.
       expect(disk.calls, {
-        'statFile': 2,
-        'fileExists': 4,
+        'statFile': 3,
+        'fileExists': 3,
         'readFile': 2,
         'folderExists': 2,
       });
@@ -303,8 +305,8 @@ void main() {
       // The one read of a file is the bucket's clock, and the one look at a
       // folder is the bucket's, before its lock files are taken.
       expect(disk.calls, {
-        'statFile': 2,
-        'fileExists': 4,
+        'statFile': 3,
+        'fileExists': 3,
         'readFile': 1,
         'folderExists': 1,
       });
