@@ -691,6 +691,50 @@ void _facade() {
         await cellar.close();
         expect(cellar.open, throwsStateError);
       });
+
+      test('withBackends: an open that fails in the wipe of a later bucket '
+          'rethrows that error, leaves no runner behind and no backend of '
+          'the caller disposed, and open can be called again', () async {
+        final first = InMemoryBackend();
+        for (var i = 0; i < 3; i++) {
+          await first.write('k$i', Uint8List(10));
+        }
+        final second = _WipeFailsBackend(InMemoryBackend());
+        final cellar = Cellar.withBackends(
+          {'cache': first, 'scratch': second},
+          defaultBucket: 'cache',
+          lifecycles: {
+            'cache': const Lifecycle(
+              maxBytes: 10,
+              runInterval: Duration(milliseconds: 20),
+            ),
+            'scratch': const Lifecycle.scratch(),
+          },
+        );
+
+        await expectLater(
+          cellar.open(),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'the wipe failed',
+            ),
+          ),
+        );
+        // A runner left running would evict the first bucket down to 10.
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(first.totalBytes, 30);
+        expect(cellar.isOpen, isFalse);
+        await first.write('still-mine', Uint8List(1));
+
+        second.failing = false;
+        await cellar.open();
+        addTearDown(cellar.close);
+        expect(cellar.isOpen, isTrue);
+        await cellar.runLifecycle(bucket: 'cache');
+        expect(await cellar.listKeys(''), ['still-mine']);
+      });
     });
 
     group('close', () {
@@ -737,6 +781,19 @@ class _DeleteCountingBackend extends ForwardingBackend {
   @override
   Future<void> deletePrefix(String prefix) {
     deletePrefixCalls++;
+    return super.deletePrefix(prefix);
+  }
+}
+
+/// A backend whose wipe throws while [failing] is set.
+class _WipeFailsBackend extends ForwardingBackend {
+  _WipeFailsBackend(super.inner);
+
+  bool failing = true;
+
+  @override
+  Future<void> deletePrefix(String prefix) {
+    if (failing) throw StateError('the wipe failed');
     return super.deletePrefix(prefix);
   }
 }

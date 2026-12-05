@@ -213,7 +213,7 @@ class LifecycleRunner {
     unawaited(
       _exclusive(bucket, () async {
         await Future<void>.value();
-        return _pass(bucket, _rulesOf(bucket));
+        return _pass(bucket, _rulesOf(bucket), writesOnly: true);
       }).then<void>((_) {}, onError: failed),
     );
   }
@@ -248,6 +248,7 @@ class LifecycleRunner {
     final bucket = _buckets[name];
     if (bucket == null || _closing) return Future<void>.value();
     if (bucket.active != null) {
+      bucket.extraFromCaller = true;
       return (bucket.extra ??= Completer<void>()).future;
     }
     return _exclusive(bucket, () => _pass(bucket, _rulesOf(bucket)));
@@ -388,7 +389,9 @@ class LifecycleRunner {
   void _startExtra(_Bucket bucket) {
     final extra = bucket.extra;
     if (extra == null) return;
+    final writesOnly = !bucket.extraFromCaller;
     bucket.extra = null;
+    bucket.extraFromCaller = false;
     if (_closing) {
       extra.complete();
       return;
@@ -396,7 +399,7 @@ class LifecycleRunner {
     unawaited(
       _exclusive(
         bucket,
-        () => _pass(bucket, _rulesOf(bucket)),
+        () => _pass(bucket, _rulesOf(bucket), writesOnly: writesOnly),
       ).then((_) => extra.complete(), onError: extra.completeError),
     );
   }
@@ -414,7 +417,20 @@ class LifecycleRunner {
   /// Each walk settles the bucket's known total, when the backend reports
   /// (see [_Walk]): the reports that arrive while pages are read are folded
   /// in at the walk's end. The evictions after a walk are ordinary reports.
-  Future<int> _pass(_Bucket bucket, _Rules rules) async {
+  Future<int> _pass(
+    _Bucket bucket,
+    _Rules rules, {
+    bool writesOnly = false,
+  }) async {
+    if (writesOnly) {
+      // Only writes asked for this pass: when the bucket is within its limit
+      // by the estimate, there is nothing to look for.
+      final estimate = bucket.estimate;
+      final limit = rules.byteLimit;
+      if (estimate != null && limit != null && estimate <= limit) {
+        return estimate;
+      }
+    }
     final failed = <String>{};
     final maxAge = rules.maxAge;
     final cutoff = maxAge == null ? null : _now().toUtc().subtract(maxAge);
@@ -441,7 +457,7 @@ class LifecycleRunner {
           : max(1, basis - target);
       final candidates = limit == null
           ? null
-          : _Candidates(maxCandidates, need: need);
+          : EvictionCandidates(maxCandidates, need: need);
       final failedBefore = failed.length;
       var removed = false;
       // A commit whose notice came before the walk may show its change to a
@@ -500,6 +516,7 @@ class LifecycleRunner {
       } finally {
         bucket.walk = null;
       }
+      candidates?.finish();
 
       if (limit == null || target == null) return current();
       if (current() > limit) evicting = true;
@@ -513,6 +530,12 @@ class LifecycleRunner {
         }
       }
       if (current() <= target) return current();
+      // The walk held every candidate it needed, and what is above the target
+      // now was written while the pass ran: a pass does not chase a writer
+      // once the bucket is within its limit.
+      if (current() <= limit && !candidates!.leftOutByCapacity) {
+        return current();
+      }
       // Candidates that were left out because older ones seemed enough may
       // be needed when those could not be deleted: a failure is skipped from
       // now on, so each such walk moves the pass on.
@@ -583,15 +606,26 @@ class _Rules {
 /// `(lastModified, key)`; never more than [capacity], and, when [need] is
 /// set, no entry that the older ones already cover: the entries older than
 /// the newest one held sum to less than [need] bytes.
-class _Candidates {
-  _Candidates(this.capacity, {this.need});
+///
+/// While a walk offers entries, the set is a binary max-heap whose top is the
+/// newest entry held, so an offer costs a logarithm of the entries held, not
+/// a move of them. [finish] sorts what is left once, and [takeOldest] then
+/// answers them oldest first.
+@visibleForTesting
+class EvictionCandidates {
+  /// Candidates of at most [capacity] entries, cut by [need] when it is set.
+  EvictionCandidates(this.capacity, {this.need});
 
+  /// The most entries held.
   final int capacity;
 
   /// The stored bytes the pass must free, or null when it does not know.
   final int? need;
-  final List<ObjectEntry> _sorted = [];
+
+  final List<ObjectEntry> _items = [];
   int _bytes = 0;
+  bool _sorted = false;
+  int _next = 0;
 
   /// The most entries held at once, before the need bound trimmed them.
   int largestHeld = 0;
@@ -600,7 +634,11 @@ class _Candidates {
   /// takes a walk of failed deletes as a reason to walk again then.
   bool leftOutByNeed = false;
 
-  bool get isNotEmpty => _sorted.isNotEmpty;
+  /// An entry was left out because [capacity] entries were held already.
+  bool leftOutByCapacity = false;
+
+  /// Whether [takeOldest] has an entry to give.
+  bool get isNotEmpty => _next < _items.length;
 
   static int _compare(ObjectEntry a, ObjectEntry b) {
     final byTime = a.lastModified.compareTo(b.lastModified);
@@ -611,8 +649,12 @@ class _Candidates {
   /// than the newest held, or there is room and the entries held do not cover
   /// [need] yet.
   bool wouldTake(ObjectEntry entry) {
-    if (_sorted.isEmpty || _compare(entry, _sorted.last) < 0) return true;
-    if (_sorted.length >= capacity) return false;
+    assert(!_sorted, 'the set was finished');
+    if (_items.isEmpty || _compare(entry, _items.first) < 0) return true;
+    if (_items.length >= capacity) {
+      leftOutByCapacity = true;
+      return false;
+    }
     final need = this.need;
     if (need != null && _bytes >= need) {
       leftOutByNeed = true;
@@ -621,36 +663,76 @@ class _Candidates {
     return true;
   }
 
+  /// Offers [entry]: it is kept unless it is among the newest of more than
+  /// [capacity] entries, or the older ones cover [need] without it.
   void add(ObjectEntry entry) {
-    var low = 0;
-    var high = _sorted.length;
-    while (low < high) {
-      final mid = (low + high) >> 1;
-      if (_compare(_sorted[mid], entry) < 0) {
-        low = mid + 1;
-      } else {
-        high = mid;
-      }
-    }
-    _sorted.insert(low, entry);
+    assert(!_sorted, 'the set was finished');
+    _items.add(entry);
+    _siftUp(_items.length - 1);
     _bytes += entry.storedBytes;
-    if (_sorted.length > capacity) _drop();
-    largestHeld = max(largestHeld, _sorted.length);
+    if (_items.length > capacity) {
+      _dropNewest();
+      leftOutByCapacity = true;
+    }
+    largestHeld = max(largestHeld, _items.length);
     final need = this.need;
     if (need == null) return;
-    while (_sorted.length > 1 && _bytes - _sorted.last.storedBytes >= need) {
-      _drop();
+    while (_items.length > 1 && _bytes - _items.first.storedBytes >= need) {
+      _dropNewest();
       leftOutByNeed = true;
     }
   }
 
-  ObjectEntry takeOldest() {
-    final entry = _sorted.removeAt(0);
-    _bytes -= entry.storedBytes;
-    return entry;
+  /// Ends the offers: sorts the entries held, oldest first, for [takeOldest].
+  void finish() {
+    _items.sort(_compare);
+    _sorted = true;
   }
 
-  void _drop() => _bytes -= _sorted.removeLast().storedBytes;
+  /// The oldest entry left. Call [finish] first.
+  ObjectEntry takeOldest() {
+    assert(_sorted, 'finish the set before taking from it');
+    return _items[_next++];
+  }
+
+  void _dropNewest() {
+    final newest = _items.first;
+    final last = _items.removeLast();
+    if (_items.isNotEmpty) {
+      _items[0] = last;
+      _siftDown(0);
+    }
+    _bytes -= newest.storedBytes;
+  }
+
+  void _siftUp(int index) {
+    final entry = _items[index];
+    var child = index;
+    while (child > 0) {
+      final parent = (child - 1) >> 1;
+      if (_compare(_items[parent], entry) >= 0) break;
+      _items[child] = _items[parent];
+      child = parent;
+    }
+    _items[child] = entry;
+  }
+
+  void _siftDown(int index) {
+    final entry = _items[index];
+    var parent = index;
+    while (true) {
+      var child = 2 * parent + 1;
+      if (child >= _items.length) break;
+      if (child + 1 < _items.length &&
+          _compare(_items[child + 1], _items[child]) > 0) {
+        child++;
+      }
+      if (_compare(_items[child], entry) <= 0) break;
+      _items[parent] = _items[child];
+      parent = child;
+    }
+    _items[parent] = entry;
+  }
 }
 
 class _Bucket {
@@ -667,6 +749,9 @@ class _Bucket {
 
   /// Set while one more pass is wanted after the running one.
   Completer<void>? extra;
+
+  /// Whether a caller (not only writes) wants [extra]: it then runs whole.
+  bool extraFromCaller = false;
 
   /// The stored bytes of the bucket when the runner knows them.
   int? known;

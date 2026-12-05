@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
@@ -31,6 +32,8 @@ void runLifecycleBattery() {
   _enforcing();
   _target();
   _enforcingCellar();
+  _oversized();
+  _candidateSet();
 }
 
 /// An in-memory bucket that records every call the runner makes, can hold a
@@ -1670,43 +1673,110 @@ void _enforcing() {
       expect(rig.runner.estimatedBytes('cache'), 20);
     });
 
-    test(
-      'twenty writes while a pass runs make exactly one more pass',
-      () async {
-        final rig = _EnforceRig(
-          const Lifecycle(
-            maxBytes: 1050,
-            evictTo: 880,
-            enforceOnWrite: true,
-            runInterval: interval,
-          ),
-        )..start();
-        await rig.write(0, 150);
-        await rig.idle();
-        for (var i = 1; i < 7; i++) {
-          await rig.write(i, 150);
-        }
-        await rig.idle();
-        expect(rig.stored, 1050);
-        expect(rig.store.walks, 1);
+    /// A bucket of seven objects of 150 bytes, at its limit of 1050 and
+    /// counted; the eighth write starts a pass that is held in its listing,
+    /// and twenty writes of one byte start together beside it. Answers the rig
+    /// with the held pass still waiting.
+    Future<_EnforceRig> heldPass({bool pinned = false}) async {
+      final rig = _EnforceRig(
+        Lifecycle(
+          maxBytes: 1050,
+          evictTo: 880,
+          enforceOnWrite: true,
+          canEvict: pinned ? (_) => false : null,
+          runInterval: interval,
+        ),
+      )..start();
+      await rig.write(0, 150);
+      await rig.idle();
+      for (var i = 1; i < 7; i++) {
+        await rig.write(i, 150);
+      }
+      await rig.idle();
+      expect(rig.stored, 1050);
+      expect(rig.store.walks, 1);
 
-        rig.store.hold = Completer<void>();
-        rig.store.held = Completer<void>();
-        await rig.write(7, 150);
-        await rig.store.held!.future.timeout(_wait);
-        expect(rig.store.walks, 2);
-        await Future.wait([
-          for (var i = 100; i < 120; i++) rig.write(i, 1),
-        ]).timeout(_wait);
-        expect(rig.store.walks, 2, reason: 'the writes did not start a walk');
+      rig.store.hold = Completer<void>();
+      rig.store.held = Completer<void>();
+      await rig.write(7, 150);
+      await rig.store.held!.future.timeout(_wait);
+      expect(rig.store.walks, 2);
+      await Future.wait([
+        for (var i = 100; i < 120; i++) rig.write(i, 1),
+      ]).timeout(_wait);
+      expect(rig.store.walks, 2, reason: 'the writes did not start a walk');
+      return rig;
+    }
+
+    test('twenty writes while a pass runs: the one more pass lists nothing '
+        'when the first brought the bucket under its limit', () async {
+      final rig = await heldPass();
+
+      rig.store.hold!.complete();
+      await rig.idle();
+
+      // The held pass evicted what the twenty writes needed too, and the
+      // extra pass found the bucket within its limit by the estimate.
+      expect(rig.store.walks, 2);
+      expect(rig.evicted, [_key(0), _key(1), _key(2)]);
+      expect(rig.stored, 770);
+    });
+
+    test('twenty writes while a pass runs: the one more pass walks when the '
+        'first could not bring the bucket under its limit', () async {
+      final rig = await heldPass(pinned: true);
+
+      rig.store.hold!.complete();
+      await rig.idle();
+
+      // Nothing may be evicted: the bucket is over its limit by the estimate
+      // when the held pass ends, so the one extra pass walks.
+      expect(rig.store.walks, 3);
+      expect(rig.evicted, isEmpty);
+      expect(rig.stored, 1220);
+    });
+
+    test('a write that lands during a walk does not make the pass walk again '
+        'when the bucket ends within its limit', () async {
+      final rig = _EnforceRig(
+        const Lifecycle(
+          maxBytes: 100,
+          enforceOnWrite: true,
+          runInterval: interval,
+        ),
+        pageSize: 3,
+      )..start();
+      for (var i = 0; i < 10; i++) {
+        await rig.write(i);
+        await rig.idle();
+      }
+      expect(rig.store.walks, 1);
+      // The pass for the write below needs 20 bytes; the write that lands
+      // during its walk makes it 30, and the pass ends at the limit.
+      rig.store.afterPage[1] = () => rig.write(100);
+
+      await rig.write(10);
+      await rig.idle();
+
+      expect(rig.store.walks, 2);
+      expect(rig.evicted, [_key(0), _key(1)]);
+      expect(rig.stored, 100);
+    });
+
+    test(
+      'a runLifecycle asked for meanwhile still gets its whole pass',
+      () async {
+        final rig = await heldPass();
+        var called = false;
+        final call = rig.runner.evaluate('cache').then((_) => called = true);
+        await pumpEventQueue();
+        expect(called, isFalse);
 
         rig.store.hold!.complete();
+        await call.timeout(_wait);
         await rig.idle();
 
-        // The held pass, and one more for all twenty writes; each pass takes
-        // one walk, as the need of the first is met by what it evicts.
-        expect(rig.store.walks, 3);
-        expect(rig.evicted, [_key(0), _key(1), _key(2)]);
+        expect(rig.store.walks, 3, reason: 'a caller is owed a whole pass');
         expect(rig.stored, 770);
       },
     );
@@ -2209,6 +2279,206 @@ void _enforcingCellar() {
       store.hold!.complete();
       await Future.wait([pass, asked]).timeout(_wait);
       expect(answer, 10);
+    });
+  });
+}
+
+void _oversized() {
+  group('Lifecycle: an object larger than the limit', () {
+    const interval = Duration(days: 30);
+    const limit = 100;
+
+    test('runner: it takes every older object with it, goes last, and starts '
+        'no pass after that', () async {
+      final rig = _EnforceRig(
+        const Lifecycle(
+          maxBytes: limit,
+          enforceOnWrite: true,
+          runInterval: interval,
+        ),
+      )..start();
+      for (var i = 0; i < 5; i++) {
+        await rig.write(i);
+        await rig.idle();
+      }
+      expect(rig.store.walks, 1);
+
+      await rig.write(100, 150);
+      await rig.idle();
+
+      expect(rig.evicted, [for (var i = 0; i < 5; i++) _key(i), _key(100)]);
+      expect(rig.stored, 0);
+      expect(rig.store.walks, 2, reason: 'the count, and one pass in one walk');
+      await rig.write(5);
+      await rig.idle();
+      expect(rig.store.walks, 2, reason: 'a small write under the limit');
+    });
+
+    test('Cellar: the same, announced with its reason', () async {
+      final store = _Store();
+      final evicted = <String>[];
+      final reasons = <EvictionReason>[];
+      final cellar = Cellar.withBackends(
+        {'cache': store},
+        defaultBucket: 'cache',
+        lifecycles: {
+          'cache': Lifecycle(
+            maxBytes: limit,
+            enforceOnWrite: true,
+            runInterval: interval,
+            onEvicted: (bucket, entry, reason) {
+              evicted.add(entry.key);
+              reasons.add(reason);
+            },
+          ),
+        },
+      );
+      await cellar.open();
+      addTearDown(cellar.close);
+      for (var i = 0; i < 5; i++) {
+        await cellar.write(_key(i), _bytes(10));
+        await cellar.storedBytes();
+      }
+
+      await cellar.write(_key(100), _bytes(150));
+      expect(await cellar.storedBytes(), 0);
+
+      expect(evicted, [for (var i = 0; i < 5; i++) _key(i), _key(100)]);
+      expect(reasons.every((r) => r == EvictionReason.maxBytes), isTrue);
+      expect(await cellar.listKeys(''), isEmpty);
+      expect(store.walks, 2);
+    });
+
+    test('runner: a pinned one ends the pass over the limit with no error, '
+        'and the small objects written after it go at once', () async {
+      final rig = _EnforceRig(
+        Lifecycle(
+          maxBytes: limit,
+          enforceOnWrite: true,
+          canEvict: (entry) => entry.key != _key(100),
+          runInterval: interval,
+        ),
+      )..start();
+      for (var i = 0; i < 5; i++) {
+        await rig.write(i);
+        await rig.idle();
+      }
+
+      await rig.write(100, 150);
+      await rig.idle();
+
+      expect(rig.errors, isEmpty);
+      expect(rig.evicted, [for (var i = 0; i < 5; i++) _key(i)]);
+      expect(rig.stored, 150);
+      expect(
+        rig.store.walks,
+        3,
+        reason:
+            'the count, then a walk that evicted '
+            'and a walk that found nothing more it may evict',
+      );
+
+      final before = rig.store.walks;
+      for (var i = 5; i < 10; i++) {
+        await rig.write(i);
+        await rig.idle();
+      }
+      // Each small write takes the bucket over its limit by the estimate and
+      // asks for a pass; the pass evicts that write and walks once more.
+      expect(rig.store.walks - before, 10, reason: 'two walks a write');
+      expect(rig.evicted.length, 10);
+      expect(rig.stored, 150);
+      expect(rig.errors, isEmpty);
+    });
+  });
+}
+
+/// A plain statement of what a walk's candidates are: of everything offered,
+/// the [capacity] oldest by `(lastModified, key)`, then the newest of them
+/// dropped while the others still sum to [need] or more.
+List<String> _plainCandidates(
+  List<ObjectEntry> offered,
+  int capacity,
+  int? need,
+) {
+  final sorted = [...offered]
+    ..sort((a, b) {
+      final byTime = a.lastModified.compareTo(b.lastModified);
+      return byTime != 0 ? byTime : a.key.compareTo(b.key);
+    });
+  final kept = sorted.take(capacity).toList();
+  if (need != null) {
+    var bytes = kept.fold<int>(0, (sum, e) => sum + e.storedBytes);
+    while (kept.length > 1 && bytes - kept.last.storedBytes >= need) {
+      bytes -= kept.removeLast().storedBytes;
+    }
+  }
+  return [for (final entry in kept) entry.key];
+}
+
+void _candidateSet() {
+  group('Lifecycle pass: the candidate set', () {
+    test('200 seeded random offers give what the plain definition gives', () {
+      for (var seed = 1; seed <= 200; seed++) {
+        final random = Random(seed);
+        final capacity = 1 + random.nextInt(50);
+        final need = random.nextBool() ? null : 1 + random.nextInt(400);
+        final count = random.nextInt(130);
+        final offered = [
+          for (var i = 0; i < count; i++)
+            ObjectEntry(
+              key: 'k${i.toString().padLeft(3, '0')}',
+              storedBytes: random.nextInt(41),
+              // Few distinct times, so most entries tie on time.
+              lastModified: DateTime.utc(2020, 1, 1 + random.nextInt(12)),
+            ),
+        ];
+        final set = EvictionCandidates(capacity, need: need);
+
+        for (final entry in offered) {
+          if (set.wouldTake(entry)) set.add(entry);
+        }
+        set.finish();
+        final taken = <String>[];
+        while (set.isNotEmpty) {
+          taken.add(set.takeOldest().key);
+        }
+
+        expect(
+          taken,
+          _plainCandidates(offered, capacity, need),
+          reason: 'seed $seed, capacity $capacity, need $need',
+        );
+      }
+    });
+
+    test('200,000 entries newest first, to a capacity of 8192, take under '
+        'a second', () {
+      final entries = [
+        for (var i = 199999; i >= 0; i--)
+          ObjectEntry(
+            key: 'k$i',
+            storedBytes: 10,
+            lastModified: DateTime.utc(2020).add(Duration(seconds: i)),
+          ),
+      ];
+      final clock = Stopwatch()..start();
+
+      final set = EvictionCandidates(8192);
+      for (final entry in entries) {
+        if (set.wouldTake(entry)) set.add(entry);
+      }
+      set.finish();
+      var taken = 0;
+      while (set.isNotEmpty) {
+        set.takeOldest();
+        taken++;
+      }
+      clock.stop();
+
+      expect(taken, 8192);
+      expect(set.largestHeld, 8192);
+      expect(clock.elapsed, lessThan(const Duration(seconds: 1)));
     });
   });
 }

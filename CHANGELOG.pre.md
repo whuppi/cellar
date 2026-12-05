@@ -190,6 +190,7 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - Fixed a `runInterval` longer than about 24 days on web running passes back to back, since a browser fires a timer of more than 2^31 − 1 milliseconds at once — the runner now waits a long interval out in steps of one day
 - Fixed a lifecycle pass holding every object of the bucket, with its metadata, in memory — a pass now walks the bucket a page at a time and keeps only the oldest objects it may evict, at most 8,192 and no more than it needs
 - Fixed a lifecycle pass deleting an object that was rewritten after the pass listed it — each victim is looked at again first, and one that changed is kept
+- Fixed an `open` that failed part way (a later bucket's backend, a wipe on open) leaving the earlier backends open and the lifecycle timer running — it now disposes what the cellar built, never the backends you gave `Cellar.withBackends`, and `open` can be called again
 - Fixed two lifecycle passes running on one bucket at once, and `close` returning while a pass still ran — a bucket runs one pass at a time, and `close` stops a running pass before it disposes any backend
 
 ## 1.0.0-dev.0

@@ -138,7 +138,9 @@ class Lifecycle {
   /// With [enforceOnWrite], a bucket evicted exactly to its cap would start a
   /// pass, and so a walk of the whole bucket, for every write after that. The
   /// gap lets one walk buy room for a tenth of the cap. Set [evictTo] equal
-  /// to [maxBytes] to have none.
+  /// to [maxBytes] to have none. A write that lands while the pass runs can
+  /// leave the bucket between [evictTo] and [maxBytes] when it ends: a pass
+  /// does not chase a writer once the bucket is within its cap.
   final int? evictTo;
 
   /// Items older than this (by `ObjectInfo.lastModified`) are evicted.

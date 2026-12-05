@@ -237,6 +237,11 @@ class Cellar {
   ///
   /// Idempotent — calling `open()` on an already-open cellar is a no-op.
   /// Calling `open()` after [close] throws [StateError].
+  ///
+  /// An open that fails throws its error and leaves nothing behind: the
+  /// backends this cellar built are disposed (those of [Cellar.withBackends]
+  /// stay the caller's) and the lifecycle timer is stopped, so `open()` can be
+  /// called again and builds afresh.
   Future<void> open() async {
     if (_closed) {
       throw StateError('Cellar has been closed and cannot be reopened.');
@@ -269,42 +274,37 @@ class Cellar {
           _announce(KeyChanged(bucket, entry.key)),
     );
 
-    for (final entry in _buckets.entries) {
-      final bucketName = entry.key;
-      final cfg = entry.value;
-      final osManaged = cfg.lifecycle?.osManaged ?? false;
+    try {
+      for (final entry in _buckets.entries) {
+        final bucketName = entry.key;
+        final cfg = entry.value;
+        final osManaged = cfg.lifecycle?.osManaged ?? false;
 
-      final raw = await _buildRawBackend(
-        bucket: bucketName,
-        osManaged: osManaged,
-        osBackup: cfg.osBackup,
-        durability: cfg.durability,
-      );
-      rawBackends[bucketName] = raw;
-
-      var backend = raw;
-      final enc = _encryption;
-      if (enc != null) {
-        backend = EncryptedBackend(
-          inner: backend,
-          encryptor: enc.encryptor,
-          keyResolver: enc.keyResolver,
-          encryptByDefault: enc.encryptByDefault,
+        final raw = await _buildRawBackend(
+          bucket: bucketName,
+          osManaged: osManaged,
+          osBackup: cfg.osBackup,
+          durability: cfg.durability,
         );
-      }
-      final scope = scopes[bucketName] = StorageScope(
-        backend,
-        keyPrefix: keyPrefix,
-      );
+        rawBackends[bucketName] = raw;
 
-      if (cfg.lifecycle?.enforceOnWrite ?? false) {
-        if (scope.storedBytes == null) {
-          await runner.close();
-          if (_origin != _Origin.withBackends) {
-            for (final built in rawBackends.values) {
-              await built.dispose();
-            }
-          }
+        var backend = raw;
+        final enc = _encryption;
+        if (enc != null) {
+          backend = EncryptedBackend(
+            inner: backend,
+            encryptor: enc.encryptor,
+            keyResolver: enc.keyResolver,
+            encryptByDefault: enc.encryptByDefault,
+          );
+        }
+        final scope = scopes[bucketName] = StorageScope(
+          backend,
+          keyPrefix: keyPrefix,
+        );
+
+        if ((cfg.lifecycle?.enforceOnWrite ?? false) &&
+            scope.storedBytes == null) {
           throw UnsupportedError(
             'Bucket "$bucketName" has Lifecycle.enforceOnWrite, but its '
             'backend does not report its stored bytes '
@@ -312,17 +312,43 @@ class Cellar {
             'enforce the limit on as writes happen.',
           );
         }
+        runner.register(bucketName, scope, cfg.lifecycle);
       }
-      runner.register(bucketName, scope, cfg.lifecycle);
-    }
 
-    // Scratch buckets wipe before we hand out the cellar.
-    await runner.runWipeOnOpen();
+      // Scratch buckets wipe before we hand out the cellar.
+      await runner.runWipeOnOpen();
+    } catch (_) {
+      await _abandonOpen(runner, rawBackends.values);
+      rethrow;
+    }
 
     _rawBackends = rawBackends;
     _scopes = scopes;
     _lifecycleRunner = runner;
     _opened = true;
+  }
+
+  /// Undoes a failed [open]: stops the runner and disposes the backends this
+  /// cellar built (never ones given to [Cellar.withBackends]), so the cellar
+  /// is as it was and [open] can run again. A failure here is dropped: the
+  /// error that failed the open is the one the caller gets.
+  Future<void> _abandonOpen(
+    LifecycleRunner runner,
+    Iterable<StorageBackend> built,
+  ) async {
+    try {
+      await runner.close();
+    } catch (_) {
+      // Dropped, as the doc says: the open's own error is reported.
+    }
+    if (_origin == _Origin.withBackends) return;
+    for (final backend in built.toList()) {
+      try {
+        await backend.dispose();
+      } catch (_) {
+        // Dropped, as above.
+      }
+    }
   }
 
   /// Stop the lifecycle runner, dispose the backends this cellar built,
