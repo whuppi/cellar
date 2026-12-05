@@ -20,7 +20,8 @@ THE RELEASED TAG IS THE FLOOR
   Before any edit, fetch the tags and read the changelog as it stands at
   the latest release tag; write the entry from the diff since that tag,
   never from memory. A heading that carries a tag keeps its FACTS: what
-  shipped under it never changes, nothing is added to it, and a bullet
+  shipped under it never changes, nothing is added to it but the
+  migration-guide sentence (CONTENT RULES), and a bullet
   found there for code that came after the tag moves to the open heading.
   Its WORDING may be rewritten to this standard's shape at any time, with
   every fact intact, since the standard moves and the released text
@@ -49,18 +50,42 @@ ADDING A VERSION
   Versions, commit lists, tags, publishing — the release tooling owns all
   of it; you only write the human summary.
 
+WHAT CUTS A RELEASE — a merge that ADDS a heading
+  A push to the lane's branch starts the release only when it adds a
+  version heading to the lane's file. Bullets added under the open
+  heading release nothing. So work that lands over many pull requests
+  keeps the ONE open heading, and each pull request adds its bullets to
+  it; never open a second heading for the next piece of the same
+  release. The pull request that first brings a heading starts that
+  release when it merges (the tag and the GitHub release are made at
+  once; the publish waits for approval).
+  To bring a heading before its release should start, put the
+  HTML-comment directive `release: hold` on a line of its own under it,
+  written like the `release: no-tag` directive. A held heading starts
+  nothing, on a merge or on a run by hand, and the pull request that
+  removes the line starts the release. The repo must pin whuppi/ci
+  2.11.0 or newer: an older pin ignores the line.
+  To release a heading that is already merged, has no tag and is not
+  held, run the Release workflow by hand: docs/UPDATING.md, "Release
+  mechanics".
+
 ENTRY SHAPE
   ## X.Y.Z-dev.0
-  <one-line prose lead — only to frame a big release or signal "no
-   behavior change"; omit when the bullets speak for themselves>
-  - **Breaking:** <what changed> → <migration step, INLINE>   ← always first
-  - <upgrade action, when one is required>                    ← any required action next
-  - Added/Changed <capability or improvement>                ← then improvements
+  <one prose lead paragraph — to frame a big release or signal "no
+   behavior change", at most 80 words, then the migration-guide sentence
+   when a Breaking bullet follows (CONTENT RULES, not counted); omit when
+   the bullets speak for themselves>
+  - **Action:** <a step every user must take, that no tool flags>  ← always first
+  - **Breaking:** <what changed> → <migration step, INLINE>        ← then breaks
+  - Added/Changed <capability or improvement>                     ← then improvements
   - Fixed <symptom> — <the fix, one clause> ([#N](issue-url) reported by [@user](abs-url))  ← fixes last
 
-  Order IS the grouping — Breaking → action → added/changed → fixed. No
-  `###` subsections: bullet order carries the categories. Only Breaking
-  is bold-tagged; everything else is verb-led. Fixes start with "Fixed".
+  Order IS the grouping — action → Breaking → added/changed → fixed. An
+  action comes first because nothing reminds a user who skips it, while
+  the analyzer finds every breaking change. No `###` subsections: bullet
+  order carries the categories. Only Action and Breaking are bold-tagged;
+  everything else is verb-led. Fixes start with "Fixed". No GitHub alert
+  blocks (`> [!NOTE]`): the bold tags already carry the emphasis.
 
 BULLET SHAPE — one change, one sentence
   A reader asks two things: does this touch me, and what do I change.
@@ -88,10 +113,21 @@ BULLET SHAPE — one change, one sentence
 
 CONTENT RULES (never change)
   • Migrate from the entry ALONE — breaking changes inline, old → new.
-    (pub.dev freezes each version's CHANGELOG as a snapshot, so an entry
-    can't rely on anything that later moves.)
-  • NEVER link a living doc (README, docs/*) from an entry — it rots when
-    the doc moves on. The migration guide is reached from the README.
+    (A reader may meet the entry without the guide: an offline copy, a
+    diff, a release note.)
+  • NEVER link a living doc (README, docs/*) — it rots when the doc moves
+    on. The one doc an entry links is the migration guide, whose sections
+    are never removed (a wall checks every anchor), on the default branch.
+  • MIGRATION GUIDE — when the repo has docs/MIGRATION.md, every entry
+    with a **Breaking:** bullet, released or open, has this sentence in its
+    lead paragraph
+    (the last sentence, when the lead has other prose; one paragraph,
+    since a second is refused), linking the guide section for the release:
+      Migrating from <previous>: the [migration guide](https://github.com/whuppi/cellar/blob/<default branch>/docs/MIGRATION.md#from-<previous, dots removed>-to-<X.Y.Z, dots removed>) has the before and after code for every breaking change below.
+    The bullets still carry the inline step (the entry alone must be
+    enough when the link is offline); the guide holds the code. Write the
+    guide's section in the same PR as the entry, never after. The genesis
+    entry of a rewrite links the guide's direct jump from the old package.
   • Links point only at IMMUTABLE targets. Credit the issue and its
     reporter when a reported issue drove the change:
     ([#N](https://github.com/whuppi/cellar/issues/N) reported by
