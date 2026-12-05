@@ -17,9 +17,9 @@ abstract interface class ChunkCoordination {
   Future<void Function()> holdRead(String key);
 
   /// Holds [generation] of [key] as its writer until the returned function
-  /// is called. Never waits. The returned function may be called more than
-  /// once.
-  Future<void Function()> holdFill(String key, int generation);
+  /// is called, or answers null when a writer holds that generation already.
+  /// Never waits. The returned function may be called more than once.
+  Future<void Function()?> holdFill(String key, int generation);
 
   /// Whether a writer holds [generation] of [key] now.
   Future<bool> isFilling(String key, int generation);
@@ -37,7 +37,7 @@ abstract interface class ChunkCoordination {
 final class MemoryChunkCoordination implements ChunkCoordination {
   final Map<String, int> _readers = {};
   final Map<String, Completer<void>> _alone = {};
-  final Map<String, Map<int, int>> _fills = {};
+  final Map<String, Set<int>> _fills = {};
 
   @override
   bool get acrossInstances => false;
@@ -63,27 +63,22 @@ final class MemoryChunkCoordination implements ChunkCoordination {
   }
 
   @override
-  Future<void Function()> holdFill(String key, int generation) async {
+  Future<void Function()?> holdFill(String key, int generation) async {
     final fills = _fills.putIfAbsent(key, () => {});
-    fills[generation] = (fills[generation] ?? 0) + 1;
+    if (!fills.add(generation)) return null;
     var released = false;
     return () {
       if (released) return;
       released = true;
       final held = _fills[key]!;
-      final left = held[generation]! - 1;
-      if (left == 0) {
-        held.remove(generation);
-        if (held.isEmpty) _fills.remove(key);
-      } else {
-        held[generation] = left;
-      }
+      held.remove(generation);
+      if (held.isEmpty) _fills.remove(key);
     };
   }
 
   @override
   Future<bool> isFilling(String key, int generation) async =>
-      _fills[key]?.containsKey(generation) ?? false;
+      _fills[key]?.contains(generation) ?? false;
 
   @override
   Future<T> alone<T>(String key, Future<T> Function(bool alone) body) async {

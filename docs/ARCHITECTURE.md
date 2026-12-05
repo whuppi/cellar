@@ -846,6 +846,9 @@ from one function (`readLockName`, `fillLockName`):
 - `cellar f <db> <key> <generation>`, the fill lock. A streamed write, a move
   and a buffered write over a backing with no chunk store hold it exclusively
   from before the first chunk until the commit or the discard has ended. A
+  buffered write over a backing with no chunk store has the shape of a streamed
+  write: its chunks are put once, under the fill lock and outside the hold of
+  the key, and only its commit rounds run on the key. A
   commit asks (shared, `ifAvailable`) before it removes a generation's records:
   a held lock means a writer is filling.
 
@@ -871,7 +874,9 @@ get keeps its records and its cleanup is owed.
 999,999 and `b` below 10^9, so at least 10^9 (never a generation a 1.0.0 store
 used) and below 10^15 (exact as a JavaScript number, and the most digits
 `chunk_records.dart` accepts). Two writers pick the same one with a chance of
-one in 10^15.
+one in 10^15, and a writer that holds its generation as filling draws again
+when `holdFill` answers null (another writer holds that one), at most 8 times,
+then fails with `WriteError`.
 
 **`present`.** A prefix delete removes the chunks of a write that is filling,
 in any tab. The commit of a streamed write and of a move therefore names its
@@ -885,12 +890,15 @@ the store's own truth and holds without Web Locks too.
 
 **The sweep** (`ChunkedBackend.sweep()`) removes what no commit will: chunk
 records of a key that is never written again (a tab that died mid-stream).
-It walks every record key in pages of 500, yields between pages, and for each
-key that owns chunk records on a page asks for the key alone without waiting,
-asks which generations are being filled, reads the manifest, and removes the
-page's records the manifest does not name and no writer fills, in one step held
-to the manifest. The writers are asked before the manifest is read, so a write
-that has released its generation has already committed it. `dispose` waits for
+It walks every record key in pages of 500, yields between pages, and reads
+the manifests of a page's keys at most 32 at once, with no hold: a key whose
+chunk records on the page the manifest names all costs that one read. For a
+key with records the manifest does not name it asks for the key alone without
+waiting, asks which of those generations are being filled, reads the manifest
+again, and removes the records the manifest does not name and no writer fills,
+in one step held to the manifest. The writers are asked before the second read
+of the manifest, so a write that has released its generation has already
+committed it. `dispose` waits for
 the page in flight and the walk stops there. `initBackendForBucket` and
 `initDefaultBackend` start it without waiting, and ignore its failure, only
 when the coordination reaches every tab: a sweep that cannot see another

@@ -5,6 +5,7 @@ library;
 
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
@@ -105,4 +106,102 @@ void runIndexedDbTwoInstancesBattery() {
       expect(await stack.b.read('k'), Uint8List(100));
     });
   });
+
+  group('a page with no Web Locks', () {
+    const orphan = 'orphan__g999999999999999__c0';
+
+    /// A database that holds one chunk record no object names.
+    Future<String> databaseWithGarbage(String prefix) async {
+      final name = '${prefix}_${_databases++}';
+      final planter = IndexedDbBackend(dbName: name, chunkSize: 64);
+      await planter.backing.write(orphan, Uint8List(8));
+      await planter.dispose();
+      return name;
+    }
+
+    Future<Set<String>> recordsOf(StorageBackend backend) async =>
+        (await (backend as IndexedDbBackend).backing.capabilities.chunkStore!
+                .listKeys(''))
+            .toSet();
+
+    tearDown(() {
+      _restoreLocks();
+      expect(
+        globalLockManager(),
+        isNotNull,
+        reason: 'the shadow over navigator.locks is removed',
+      );
+    });
+
+    test('a backend with no locks tells onNotice once, coordinates nothing '
+        'across instances, and still reads and writes', () async {
+      _shadowLocks();
+      expect(globalLockManager(), isNull);
+      final notices = <String>[];
+
+      final backend = IndexedDbBackend(
+        dbName: 'cellar_no_locks_${_databases++}',
+        chunkSize: 64,
+        onNotice: notices.add,
+      );
+      addTearDown(backend.dispose);
+      await backend.write('k', Uint8List(100));
+      expect(await backend.read('k'), Uint8List(100));
+      await backend.delete('k');
+
+      expect(notices, hasLength(1));
+      expect(backend.coordination.acrossInstances, isFalse);
+    });
+
+    test(
+      'initDefaultBackend starts a sweep with locks, and none without',
+      () async {
+        final swept = await databaseWithGarbage('cellar_swept');
+        final backend = await initDefaultBackend(name: swept);
+        addTearDown(backend.dispose);
+        final stop = DateTime.now().add(_bound);
+        while ((await recordsOf(backend)).contains(orphan)) {
+          if (DateTime.now().isAfter(stop)) {
+            fail('the sweep with locks never removed the garbage');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+
+        final kept = await databaseWithGarbage('cellar_unswept');
+        _shadowLocks();
+        expect(globalLockManager(), isNull);
+        final bare = await initDefaultBackend(name: kept);
+        addTearDown(bare.dispose);
+        // Opening the database is what a sweep would have started with; the
+        // wait is longer than the sweep above took to finish.
+        expect(await bare.exists('anything'), isFalse);
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+
+        expect(await recordsOf(bare), contains(orphan));
+      },
+    );
+  });
 }
+
+/// Makes `navigator.locks` undefined with an own property, as a page that is
+/// not a secure context has it.
+void _shadowLocks() {
+  final descriptor = JSObject()
+    ..setProperty('value'.toJS, globalContext.getProperty('undefined'.toJS))
+    ..setProperty('configurable'.toJS, true.toJS);
+  globalContext.getProperty<JSObject>('Object'.toJS).callMethodVarArgs(
+    'defineProperty'.toJS,
+    [_navigator, 'locks'.toJS, descriptor],
+  );
+}
+
+/// Removes the shadow over `navigator.locks`: `delete navigator.locks`.
+void _restoreLocks() {
+  globalContext.getProperty<JSObject>('Reflect'.toJS).callMethodVarArgs(
+    'deleteProperty'.toJS,
+    [_navigator, 'locks'.toJS],
+  );
+}
+
+JSObject get _navigator =>
+    globalContext.getProperty<JSObject>('navigator'.toJS);

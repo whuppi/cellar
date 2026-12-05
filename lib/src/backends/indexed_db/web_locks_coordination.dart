@@ -50,37 +50,30 @@ final class WebLocksCoordination implements ChunkCoordination {
   bool get acrossInstances => true;
 
   @override
-  Future<void Function()> holdRead(String key) => _hold(
-    readLockName(_dbName, key),
-    shared: true,
-    ifAvailable: false,
-    denied: () => StateError('cellar: a shared lock was not granted'),
-  );
+  Future<void Function()> holdRead(String key) async =>
+      (await _hold(readLockName(_dbName, key), shared: true))!;
 
   @override
-  Future<void Function()> holdFill(String key, int generation) => _hold(
+  Future<void Function()?> holdFill(String key, int generation) => _hold(
     fillLockName(_dbName, key, generation),
     shared: false,
     ifAvailable: true,
-    denied: () => StateError(
-      'cellar: generation $generation of "$key" is already held by a writer',
-    ),
   );
 
   /// Takes the lock [name] and keeps it until the returned function is
-  /// called. The lock is held by a promise only the release function settles.
-  Future<void Function()> _hold(
+  /// called, or answers null when [ifAvailable] and the lock is held. The
+  /// lock is held by a promise only the release function settles.
+  Future<void Function()?> _hold(
     String name, {
     required bool shared,
-    required bool ifAvailable,
-    required Object Function() denied,
+    bool ifAvailable = false,
   }) {
-    final granted = Completer<void Function()>();
+    final granted = Completer<void Function()?>();
     final release = Completer<void>();
     late final Future<void> settled;
     final callback = ((JSAny? lock) {
       if (lock.isUndefinedOrNull) {
-        granted.completeError(denied());
+        granted.complete(null);
         return null;
       }
       granted.complete(() {

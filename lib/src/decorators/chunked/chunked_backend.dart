@@ -382,102 +382,78 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         layer: 'ChunkedBackend',
       );
 
-  /// A buffered write has no fill phase to keep out of the queue: all of it
-  /// runs as one commit of [key].
-  Future<void> _write(String key, Uint8List bytes, WriteOptions options) =>
-      _queue.run(
+  /// Over a chunk store a buffered write is one commit of [key]: every chunk,
+  /// the manifest and the removal of the garbage are one step. Over any other
+  /// backing it has the shape of a streamed write: the chunks are put once,
+  /// under a generation held as filling and outside the key's queue and
+  /// hold, and only the commit rounds run on the key.
+  Future<void> _write(String key, Uint8List bytes, WriteOptions options) {
+    final store = _store;
+    if (store == null) {
+      return _writeChunkedStream(
         key,
-        () => _swap(
-          key,
-          ifAbsent: options.ifAbsent,
-          ifMatch: options.ifMatch,
-          // Over a chunk store the commit checks the key; without one the
-          // check comes first, as separate calls.
-          admit: _store == null ? () => _requireFreeKey(key) : null,
-          apply: (round) async {
-            final replaced = round.manifest;
-            round.notice(before: replaced?.totalSize ?? 0);
-            final generation = _newGeneration();
-            final store = _store;
-            if (store != null) {
-              // Every chunk, the manifest and the removal of every record the
-              // manifest does not name become visible together, or not at
-              // all.
-              final puts =
-                  <String, ({Uint8List bytes, WriteOptions options})>{};
-              var chunkCount = 0;
-              for (var offset = 0; offset < bytes.length; offset += chunkSize) {
-                final end = offset + chunkSize > bytes.length
-                    ? bytes.length
-                    : offset + chunkSize;
-                puts[chunkKeyFor(key, generation, chunkCount)] = (
-                  bytes: Uint8List.sublistView(bytes, offset, end),
-                  options: const WriteOptions(),
-                );
-                chunkCount++;
-              }
-              puts[_manifestKey(key)] = _manifestPut(
-                generation: generation,
-                chunkCount: chunkCount,
-                totalSize: bytes.length,
-                contentType: options.contentType,
-                metadata: options.metadata,
-              );
-              await _applyCreating(
-                store,
-                key,
-                puts: puts,
-                deletes: await _garbageOf(
-                  round,
-                  key,
-                  current: (generation: generation, chunkCount: chunkCount),
-                ),
-                unchanged: _unchangedOf(key, replaced),
-              );
-              round.after = bytes.length;
-              return;
-            }
-            // The chunks are put before the manifest, outside any step: the
-            // generation is held as filling until the manifest names it, so no
-            // other instance removes them as garbage.
-            final release = await _holdFill(key, generation);
-            try {
-              final put = <String>[];
-              final int chunkCount;
-              try {
-                chunkCount = await _writeChunksFromBytes(
-                  key,
-                  generation,
-                  bytes,
-                  put,
-                );
-                await _writeManifest(
-                  key,
-                  generation: generation,
-                  chunkCount: chunkCount,
-                  totalSize: bytes.length,
-                  contentType: options.contentType,
-                  metadata: options.metadata,
-                  replaced: replaced,
-                );
-              } on Object {
-                await _discard(put);
-                rethrow;
-              }
-              round.after = bytes.length;
-              await _removeRecords(
-                await _garbageOf(
-                  round,
-                  key,
-                  current: (generation: generation, chunkCount: chunkCount),
-                ),
-              );
-            } finally {
-              release();
-            }
-          },
-        ),
+        contentType: options.contentType,
+        metadata: options.metadata,
+        ifAbsent: options.ifAbsent,
+        ifMatch: options.ifMatch,
+        fill: (generation, put) async {
+          var chunkCount = 0;
+          for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+            final end = offset + chunkSize > bytes.length
+                ? bytes.length
+                : offset + chunkSize;
+            await put(chunkCount, Uint8List.sublistView(bytes, offset, end));
+            chunkCount++;
+          }
+          return (chunkCount: chunkCount, totalSize: bytes.length);
+        },
       );
+    }
+    return _queue.run(
+      key,
+      () => _swap(
+        key,
+        ifAbsent: options.ifAbsent,
+        ifMatch: options.ifMatch,
+        apply: (round) async {
+          final replaced = round.manifest;
+          round.notice(before: replaced?.totalSize ?? 0);
+          final generation = _newGeneration();
+          final puts = <String, ({Uint8List bytes, WriteOptions options})>{};
+          var chunkCount = 0;
+          for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+            final end = offset + chunkSize > bytes.length
+                ? bytes.length
+                : offset + chunkSize;
+            puts[chunkKeyFor(key, generation, chunkCount)] = (
+              bytes: Uint8List.sublistView(bytes, offset, end),
+              options: const WriteOptions(),
+            );
+            chunkCount++;
+          }
+          puts[_manifestKey(key)] = _manifestPut(
+            generation: generation,
+            chunkCount: chunkCount,
+            totalSize: bytes.length,
+            contentType: options.contentType,
+            metadata: options.metadata,
+          );
+          await _applyCreating(
+            store,
+            key,
+            puts: puts,
+            deletes: await _garbageOf(
+              round,
+              key,
+              current: (generation: generation, chunkCount: chunkCount),
+            ),
+            unchanged: _unchangedOf(key, replaced),
+          );
+          round.after = bytes.length;
+        },
+      ),
+    );
+  }
 
   /// The most times a change of one key reads the manifest, decides and
   /// applies again because another instance changed the object in between.
@@ -496,8 +472,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// another instance changed the object after the read: the round's report
   /// is closed as it stands (nothing changed) and the loop starts again, so
   /// the next round sees the true state. After [_swapRounds] rounds it throws
-  /// [WriteError]. [admit] runs at the start of every round, before the
-  /// manifest is read.
+  /// [WriteError].
   ///
   /// The rounds run inside [ChunkCoordination.alone] for [key] (and for
   /// [source], the key a move removes, taken first), so no reader of either
@@ -515,7 +490,6 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     String? ifMatch,
     String? source,
     bool removesGarbage = true,
-    Future<void> Function()? admit,
     required Future<void> Function(_Round round) apply,
   }) {
     Future<void> rounds({required bool alone, required bool sourceAlone}) =>
@@ -525,7 +499,6 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
           ifMatch: ifMatch,
           alone: alone,
           sourceAlone: sourceAlone,
-          admit: admit,
           apply: apply,
         );
     if (!removesGarbage) return rounds(alone: false, sourceAlone: false);
@@ -543,12 +516,10 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     required String? ifMatch,
     required bool alone,
     required bool sourceAlone,
-    required Future<void> Function()? admit,
     required Future<void> Function(_Round round) apply,
   }) async {
     final manifestKey = _manifestKey(key);
     for (var round = 0; round < _swapRounds; round++) {
-      await admit?.call();
       final manifest = await _readManifest(key);
       _checkCaller(key, manifest, ifAbsent: ifAbsent, ifMatch: ifMatch);
       final reported = _Round._(
@@ -594,14 +565,21 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     _manifestKey(key): manifest?.version,
   };
 
-  static final Random _random = Random.secure();
+  /// Where generations come from; a test replaces it to make two writers
+  /// draw the same one.
+  @visibleForTesting
+  static Random random = Random.secure();
 
   /// A generation no other write, in this instance or another, takes: a
   /// number from 10^9 up to 10^15, so it is exact on the web and never one
   /// a store written with small sequential generations holds. Two writers
-  /// that pick one together have a chance of one in 10^15.
+  /// that pick one together have a chance of one in 10^15, and a streamed
+  /// write that finds its pick held draws again ([_holdFill]).
   static int _newGeneration() =>
-      (_random.nextInt(999999) + 1) * 1000000000 + _random.nextInt(1000000000);
+      (random.nextInt(999999) + 1) * 1000000000 + random.nextInt(1000000000);
+
+  /// How many generations a write draws before it gives up.
+  static const int _generationDraws = 8;
 
   @override
   Future<void> writeStream(
@@ -708,13 +686,12 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     // chunk store the commit checks again, and that check is the one that
     // counts.
     await _requireFreeKey(key);
-    final generation = _newGeneration();
     // The hold is taken inside the key's queue, so a write that starts while
     // a prefix delete holds the key starts after it; a move holds the key
     // already.
-    final release = removeSource != null
-        ? await _holdFill(key, generation)
-        : await _queue.run(key, () => _holdFill(key, generation));
+    final (:generation, :release) = removeSource != null
+        ? await _holdFill(key)
+        : await _queue.run(key, () => _holdFill(key));
     final put = <String>[];
     try {
       final ({int chunkCount, int totalSize}) written;
@@ -748,28 +725,41 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     }
   }
 
-  /// Holds [generation] of [key] as filling until the returned function is
+  /// Draws a generation of [key] and holds it as filling until `release` is
   /// called, and counts the hold in the key's state so the layer knows it
-  /// holds something.
-  Future<void Function()> _holdFill(String key, int generation) async {
+  /// holds something. A generation another writer holds is drawn again, up
+  /// to [_generationDraws] times, then [WriteError]. The generation is drawn
+  /// here so no caller pairs it with another's hold.
+  Future<({int generation, void Function() release})> _holdFill(
+    String key,
+  ) async {
     final state = _states.putIfAbsent(key, _KeyState.new);
     state.fills++;
-    final void Function() release;
     try {
-      release = await _coordination.holdFill(key, generation);
+      for (var draw = 0; draw < _generationDraws; draw++) {
+        final generation = _newGeneration();
+        final release = await _coordination.holdFill(key, generation);
+        if (release == null) continue;
+        var released = false;
+        return (
+          generation: generation,
+          release: () {
+            if (released) return;
+            released = true;
+            release();
+            state.fills--;
+            _tidy(key);
+          },
+        );
+      }
     } on Object {
       state.fills--;
       _tidy(key);
       rethrow;
     }
-    var released = false;
-    return () {
-      if (released) return;
-      released = true;
-      release();
-      state.fills--;
-      _tidy(key);
-    };
+    state.fills--;
+    _tidy(key);
+    throw WriteError(key, cause: 'no free generation');
   }
 
   /// Puts the manifest of [generation], the last step of a streamed write,
@@ -855,10 +845,18 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
             }
             // Without a chunk store no step can name the chunks: they are
             // looked up just before the manifest, and a prefix delete that
-            // came after the first chunk shows as a chunk that is missing.
+            // came after the first chunk shows as a chunk that is missing. A
+            // backing may leave a record out of its listing (the filesystem
+            // hides names it keeps for itself), so a record the listing lacks
+            // is asked for by name before it counts as gone.
             if (put.isNotEmpty) {
               final listed = (await _listKeys('$key$generationPrefix')).toSet();
-              if (!listed.containsAll(put)) throw _deletedByPrefix(key);
+              for (final record in put) {
+                if (!listed.contains(record) &&
+                    !await _backing.exists(record)) {
+                  throw _deletedByPrefix(key);
+                }
+              }
             }
             await _writeManifest(
               key,
@@ -901,35 +899,6 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   Future<List<String>> _sourceRecordsOf(_Round round, String sourceKey) async {
     final chunks = await _garbageOf(round, sourceKey, source: true);
     return [_manifestKey(sourceKey), ...chunks];
-  }
-
-  /// Puts the chunks of [bytes] under [generation], recording each record
-  /// key in [put] as it lands. Returns the number of chunks.
-  Future<int> _writeChunksFromBytes(
-    String key,
-    int generation,
-    Uint8List bytes,
-    List<String> put,
-  ) async {
-    if (bytes.isEmpty) return 0;
-    var i = 0;
-    var offset = 0;
-    while (offset < bytes.length) {
-      final end = (offset + chunkSize) > bytes.length
-          ? bytes.length
-          : offset + chunkSize;
-      // Listed before the put: a put that failed may still have landed.
-      put.add(chunkKeyFor(key, generation, i));
-      await _putChunk(
-        key,
-        generation,
-        i,
-        Uint8List.sublistView(bytes, offset, end),
-      );
-      i++;
-      offset = end;
-    }
-    return i;
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -1770,20 +1739,50 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         final owner = chunkRecordOwner(recordKey)?.key;
         if (owner != null) byOwner.putIfAbsent(owner, () => []).add(recordKey);
       }
-      for (final MapEntry(key: owner, value: records) in byOwner.entries) {
+      final owners = byOwner.entries.toList();
+      for (var i = 0; i < owners.length; i += _listBatch) {
         if (_closing) return;
-        await _sweepKey(owner, records);
+        final batch = owners.sublist(
+          i,
+          i + _listBatch < owners.length ? i + _listBatch : owners.length,
+        );
+        // Without a hold: a key whose chunk records the manifest names all
+        // costs this one read.
+        final manifests = await Future.wait([
+          for (final MapEntry(key: owner) in batch) _readManifest(owner),
+        ]);
+        for (var j = 0; j < batch.length; j++) {
+          if (_closing) return;
+          final MapEntry(key: owner, value: records) = batch[j];
+          final candidates = _notNamedBy(owner, records, manifests[j]);
+          if (candidates.isNotEmpty) await _sweepKey(owner, candidates);
+        }
       }
       if (last) return;
       await Future<void>.delayed(Duration.zero);
     }
   }
 
-  /// Removes, from the chunk [records] of [key] listed on one page, those the
-  /// manifest does not name and no writer fills. The writers are asked about
-  /// first and the manifest read after, so a write that has released its
-  /// generation has committed it before the manifest is read; over a chunk
-  /// store the step also holds to that manifest.
+  /// The chunk records among [records] (record keys of [key] on one page)
+  /// that [manifest], read without a hold, does not name.
+  List<String> _notNamedBy(
+    String key,
+    List<String> records,
+    ChunkedManifest? manifest,
+  ) => [
+    for (final record in chunkRecordsOf(key, records))
+      if (!(manifest != null &&
+          record.generation == manifest.generation &&
+          record.index < manifest.chunkCount))
+        record.recordKey,
+  ];
+
+  /// Removes, from the chunk [records] of [key] that a first, unheld read of
+  /// the manifest did not name, those the manifest still does not name and no
+  /// writer fills. The writers are asked about first and the manifest read
+  /// again after, so a write that has released its generation has committed it
+  /// before the manifest is read; over a chunk store the step also holds to
+  /// that manifest.
   Future<void> _sweepKey(String key, List<String> records) =>
       _coordination.alone(key, (alone) async {
         if (!alone) return;

@@ -1,10 +1,16 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/decorators/chunked/chunk_coordination.dart';
 import 'package:test/test.dart';
 
+import '../harness/atomic_backend.dart';
+import '../harness/faulty_backend.dart';
 import '../harness/hold.dart';
+import '../harness/in_memory_backend.dart';
 import 'chunked_swap_battery.dart';
 
 /// Two chunk layers on one store that know of each other's readers and
@@ -55,6 +61,58 @@ final RegExp _chunkRecord = RegExp(r'__g[0-9]+__c[0-9]+$');
 
 int _chunkRecordsIn(Set<String> records) =>
     records.where(_chunkRecord.hasMatch).length;
+
+/// A source of random numbers that answers the numbers it was given, in
+/// order, whatever bound it is asked for.
+final class _Scripted implements Random {
+  _Scripted(Iterable<int> values) : _values = Queue.of(values);
+
+  final Queue<int> _values;
+
+  @override
+  int nextInt(int max) => _values.removeFirst();
+
+  @override
+  bool nextBool() => throw UnimplementedError();
+
+  @override
+  double nextDouble() => throw UnimplementedError();
+}
+
+/// The in-memory coordination, counting the calls the sweep makes.
+final class _CountingCoordination implements ChunkCoordination {
+  final MemoryChunkCoordination _inner = MemoryChunkCoordination();
+
+  int alones = 0;
+  int fillQuestions = 0;
+
+  void reset() {
+    alones = 0;
+    fillQuestions = 0;
+  }
+
+  @override
+  bool get acrossInstances => _inner.acrossInstances;
+
+  @override
+  Future<void Function()> holdRead(String key) => _inner.holdRead(key);
+
+  @override
+  Future<void Function()?> holdFill(String key, int generation) =>
+      _inner.holdFill(key, generation);
+
+  @override
+  Future<bool> isFilling(String key, int generation) {
+    fillQuestions++;
+    return _inner.isFilling(key, generation);
+  }
+
+  @override
+  Future<T> alone<T>(String key, Future<T> Function(bool alone) body) {
+    alones++;
+    return _inner.alone(key, body);
+  }
+}
 
 /// A streamed write the test feeds one piece at a time.
 final class _Streamed {
@@ -294,7 +352,7 @@ void runChunkCoordinationBattery() {
             await b.write('k', _bytes(70, 2));
             expect(await records(), containsAll(dead));
 
-            release();
+            release!();
             await b.write('k', _bytes(70, 3));
             expect(await records(), await recordsOf('k', 2));
           },
@@ -318,7 +376,7 @@ void runChunkCoordinationBattery() {
           await b.sweep();
           expect(await records(), containsAll(dead));
 
-          release();
+          release!();
           await b.sweep();
           expect(await records(), await recordsOf('o', 2));
           expect(await a.read('o'), _bytes(100, 1));
@@ -404,6 +462,37 @@ void runChunkCoordinationBattery() {
   });
 
   group('chunk coordination over a chunk store', () {
+    test('the sweep reads the manifest once for a key with no garbage, and '
+        'asks for a key alone only when the page holds a candidate', () async {
+      final memory = InMemoryBackend();
+      final atomic = AtomicBackend(memory);
+      final counting = _CountingCoordination();
+      final layer = ChunkedBackend(
+        backing: atomic,
+        chunkSize: 64,
+        coordination: counting,
+      );
+      addTearDown(layer.dispose);
+      for (var i = 0; i < 300; i++) {
+        await layer.write('o$i', _bytes(80, i));
+      }
+      final dead = layer.chunkKeyFor('o7', _deadGeneration, 0);
+      await memory.write(dead, _bytes(8, 5));
+      counting.reset();
+      atomic.heads.clear();
+
+      await layer.sweep();
+
+      expect(await memory.exists(dead), isFalse);
+      expect(counting.alones, 1, reason: 'only the key with garbage');
+      expect(counting.fillQuestions, 1, reason: 'only its one generation');
+      expect(
+        atomic.heads.where((key) => key.endsWith('__manifest')),
+        hasLength(300 + 1),
+        reason: 'one read for each key, and a second for the one with garbage',
+      );
+    });
+
     test('the sweep stops between pages when the layer is disposed, and '
         'dispose waits for the page in flight', () async {
       final stack = atomicSwapStack();
@@ -429,6 +518,116 @@ void runChunkCoordinationBattery() {
       expect(left, isNot(contains(early)), reason: 'the page in flight ended');
       expect(left, contains(late), reason: 'the walk stopped before the end');
     });
+  });
+
+  group('a buffered write over a store with no chunk store', () {
+    late FaultyBackend faulty;
+    late ChunkedBackend a;
+    late ChunkedBackend b;
+
+    setUp(() {
+      final memory = InMemoryBackend();
+      faulty = FaultyBackend(memory);
+      final shared = MemoryChunkCoordination();
+      a = ChunkedBackend(backing: faulty, chunkSize: 64, coordination: shared);
+      b = ChunkedBackend(backing: memory, chunkSize: 64, coordination: shared);
+    });
+
+    tearDown(() async {
+      await a.dispose();
+      await b.dispose();
+    });
+
+    int chunkWrites() => faulty.writtenKeys.where(_chunkRecord.hasMatch).length;
+
+    test('puts its chunks outside the hold of the key: a reader that arrives '
+        'meanwhile does not wait', () async {
+      await a.write('k', _bytes(100, 1));
+      final held = faulty.holdNextWrite((key) => key.endsWith('__c1'));
+      final writing = a.write('k', _bytes(200, 2));
+      await held.reached.timeout(_bound);
+
+      expect(await b.read('k').timeout(_bound), _bytes(100, 1));
+
+      held.release();
+      await writing.timeout(_bound);
+      expect(await b.read('k'), _bytes(200, 2));
+    });
+
+    test(
+      'puts its chunks once when it loses a round to another instance',
+      () async {
+        await a.write('k', _bytes(100, 1));
+        faulty.writtenKeys.clear();
+        final held = faulty.holdNextWrite(
+          (key) => key.endsWith(ChunkedBackend.manifestSuffix),
+        );
+        final writing = a.write('k', _bytes(200, 2));
+        await held.reached.timeout(_bound);
+
+        await b.write('k', _bytes(70, 3));
+        held.release();
+        await writing.timeout(_bound);
+
+        expect(await b.read('k'), _bytes(200, 2));
+        expect(chunkWrites(), 4, reason: 'four chunks of 64 bytes, put once');
+      },
+    );
+  });
+
+  group('a generation another writer holds', () {
+    Future<void> withDrawn(List<int> draws) async {
+      final saved = ChunkedBackend.random;
+      ChunkedBackend.random = _Scripted(draws);
+      addTearDown(() => ChunkedBackend.random = saved);
+    }
+
+    // The generation that two draws of `0` then `n` make is 10^9 + n.
+    const first = 1000000007;
+
+    for (final MapEntry(key: name, value: create) in stacks.entries) {
+      test('$name: a streamed write draws again when its generation is '
+          'held', () async {
+        final stack = create(separate: false);
+        addTearDown(stack.close);
+        final taken = await stack.a.coordination.holdFill('k', first);
+        expect(taken, isNotNull);
+        await withDrawn([0, 7, 0, 8]);
+
+        final bytes = _bytes(100, 1);
+        await stack.b.writeStream('k', Stream.value(bytes));
+
+        expect((await stack.b.manifestFor('k'))!.generation, first + 1);
+        expect(await stack.b.read('k'), bytes);
+        expect(await stack.a.coordination.isFilling('k', first), isTrue);
+        taken!();
+      });
+
+      test('$name: a write that finds eight generations held fails and holds '
+          'nothing', () async {
+        final stack = create(separate: false);
+        addTearDown(stack.close);
+        final taken = await stack.a.coordination.holdFill('k', first);
+        await withDrawn([
+          for (var i = 0; i < 8; i++) ...[0, 7],
+        ]);
+
+        await expectLater(
+          stack.b.writeStream('k', Stream.value(_bytes(100, 1))),
+          throwsA(
+            isA<WriteError>().having(
+              (e) => e.cause,
+              'cause',
+              contains('no free generation'),
+            ),
+          ),
+        );
+
+        expect(stack.b.keyStateIsEmpty, isTrue);
+        expect(await stack.records(), isEmpty);
+        taken!();
+      });
+    }
   });
 
   group('layers that do not see each other', () {
