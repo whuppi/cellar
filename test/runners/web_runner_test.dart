@@ -86,7 +86,7 @@ void main() {
   runKeyQueueBattery();
   runPureSameKeyBatteries();
   runPureStoredBytesBatteries();
-  runPureStoredTotalModelBatteries(seeds: 5);
+  runPureStoredTotalModelBatteries(seeds: 5, slowSeeds: 1);
   runSameKeyChunkBattery('over InMemory', atomic: false);
   runSameKeyChunkBattery('over a chunk store', atomic: true);
   runScopeBattery();

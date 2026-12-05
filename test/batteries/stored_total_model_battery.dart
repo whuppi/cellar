@@ -58,10 +58,17 @@ final class _Counts {
 }
 
 /// Runs the model test over every backend that needs no platform, with
-/// [seeds] seeds each.
-void runPureStoredTotalModelBatteries({required int seeds}) {
+/// [seeds] seeds each, and [slowSeeds] for the stacks over a slow backing
+/// when given. A turn of the slow backing is a timer, which a browser holds
+/// for milliseconds, so the web runner gives those stacks fewer seeds; the
+/// native runner runs them all.
+void runPureStoredTotalModelBatteries({required int seeds, int? slowSeeds}) {
   for (final (name, make) in pureStoredBytesBackends()) {
-    runStoredTotalModelBattery(name, make, seeds: seeds);
+    runStoredTotalModelBattery(
+      name,
+      make,
+      seeds: name.contains('slow backing') ? slowSeeds ?? seeds : seeds,
+    );
   }
 }
 
