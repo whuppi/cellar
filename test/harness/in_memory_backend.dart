@@ -10,11 +10,25 @@ import 'package:cellar/src/core/list_page.dart';
 /// Implements the full StorageBackend contract. `materialize` throws —
 /// in-memory has no filesystem, so use a real FileSystemBackend in tests
 /// that exercise materialize.
+///
+/// With [conditions] (the default) every record has a version that changes on
+/// every put and every metadata change, and the conditions of a call are
+/// checked as the filesystem checks them. Without it the store keeps no
+/// versions and refuses a conditional call, as a backing without conditions
+/// does.
 class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
+  /// A store that answers [conditions] in its capabilities.
+  InMemoryBackend({this.conditions = true});
+
+  /// Whether this store gives records versions and checks conditions.
+  final bool conditions;
+
   final Map<String, Uint8List> _data = {};
   final Map<String, Map<String, String>> _metadata = {};
   final Map<String, String?> _contentType = {};
   final Map<String, DateTime> _lastModified = {};
+  final Map<String, String> _versions = {};
+  int _versionCounter = 0;
 
   @override
   String get disposeLabel => 'InMemoryBackend';
@@ -25,8 +39,22 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     chunkStore: null,
     move: this,
     storedBytes: _reports,
-    conditions: false,
+    conditions: conditions,
   );
+
+  /// A version no record has had before.
+  void _stamp(String key) {
+    if (conditions) _versions[key] = 'v${++_versionCounter}';
+  }
+
+  /// Throws [PreconditionFailedError] unless the record at [key] meets the
+  /// condition: no record for [ifAbsent], the version [ifMatch] for that.
+  void _check(String key, {required bool ifAbsent, required String? ifMatch}) {
+    if (!ifAbsent && ifMatch == null) return;
+    final actual = _versions[key];
+    if (ifAbsent ? actual == null : actual == ifMatch) return;
+    throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
+  }
 
   final StoredBytesReports _reports = StoredBytesReports();
 
@@ -51,6 +79,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _contentType[key] = null;
     _metadata[key] = {};
     _lastModified[key] = DateTime.now().toUtc();
+    _stamp(key);
     _reports.changed(key, before: before, after: bytes.length);
   }
 
@@ -78,7 +107,12 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
-    refuseWriteConditions(key, options);
+    if (conditions) {
+      checkConditionsExclusive(options);
+      _check(key, ifAbsent: options.ifAbsent, ifMatch: options.ifMatch);
+    } else {
+      refuseWriteConditions(key, options);
+    }
     requireFreeKey(key);
     final before = _data[key]?.length ?? 0;
     _reports.changing(key, before: before);
@@ -86,6 +120,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _contentType[key] = options.contentType;
     _metadata[key] = Map.of(options.metadata);
     _lastModified[key] = DateTime.now().toUtc();
+    _stamp(key);
     _reports.changed(key, before: before, after: bytes.length);
   }
 
@@ -96,7 +131,11 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
-    refuseWriteConditions(key, options);
+    if (conditions) {
+      checkConditionsExclusive(options);
+    } else {
+      refuseWriteConditions(key, options);
+    }
     final builder = BytesBuilder();
     await for (final chunk in byteStream) {
       builder.add(chunk);
@@ -143,6 +182,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
       metadata: _metadata[key] ?? const {},
       lastModified: _lastModified[key]!,
       encrypted: false,
+      version: _versions[key],
     );
   }
 
@@ -155,7 +195,11 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   @override
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
-    refuseMatchCondition(key, ifMatch);
+    if (conditions) {
+      _check(key, ifAbsent: false, ifMatch: ifMatch);
+    } else {
+      refuseMatchCondition(key, ifMatch);
+    }
     final held = _data[key];
     if (held == null) return;
     _reports.changing(key, before: held.length);
@@ -168,6 +212,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _metadata.remove(key);
     _contentType.remove(key);
     _lastModified.remove(key);
+    _versions.remove(key);
     return before;
   }
 
@@ -241,6 +286,8 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _contentType[destKey] = _contentType.remove(sourceKey);
     _metadata[destKey] = _metadata.remove(sourceKey) ?? {};
     _lastModified[destKey] = _lastModified.remove(sourceKey)!;
+    _versions.remove(sourceKey);
+    _stamp(destKey);
     _reports.changed(sourceKey, before: moved.length, after: 0);
     _reports.changed(destKey, before: before, after: moved.length);
   }
@@ -257,6 +304,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _contentType[destKey] = _contentType[sourceKey];
     _metadata[destKey] = Map.of(_metadata[sourceKey] ?? const {});
     _lastModified[destKey] = DateTime.now().toUtc();
+    _stamp(destKey);
     _reports.changed(destKey, before: before, after: src.length);
   }
 
@@ -268,12 +316,17 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     String? ifMatch,
   }) async {
     checkNotDisposed();
-    refuseMatchCondition(key, ifMatch);
+    if (conditions) {
+      _check(key, ifAbsent: false, ifMatch: ifMatch);
+    } else {
+      refuseMatchCondition(key, ifMatch);
+    }
     if (!_data.containsKey(key)) {
       throw FileNotFoundError(key);
     }
     _contentType[key] = contentType;
     _metadata[key] = Map.of(metadata);
+    _stamp(key);
   }
 
   @override
@@ -296,5 +349,6 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _metadata.clear();
     _contentType.clear();
     _lastModified.clear();
+    _versions.clear();
   }
 }

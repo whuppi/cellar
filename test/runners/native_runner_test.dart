@@ -6,7 +6,10 @@
 /// in test/platform/ and never appear here.
 library;
 
+import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
@@ -14,6 +17,7 @@ import '../batteries/chunk_records_battery.dart';
 import '../batteries/chunked_atomic_battery.dart';
 import '../batteries/chunked_battery.dart';
 import '../batteries/chunked_commit_battery.dart';
+import '../batteries/chunked_swap_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
@@ -40,7 +44,22 @@ import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/same_key_stacks.dart';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/cellar_lowlevel.dart' hide FileSystemBackend;
+
+/// A stack over a [FileSystemBackend] on a temp folder that its `close`
+/// removes after it has disposed the stack.
+ConditionsStack _onDisk(StorageBackend Function(FileSystemBackend) wrap) {
+  final folder = Directory.systemTemp.createTempSync('cellar_conditions_');
+  final stack = wrap(FileSystemBackend(folder.path));
+  return (
+    stack: stack,
+    files: null,
+    close: () async {
+      await stack.dispose();
+      await folder.delete(recursive: true);
+    },
+  );
+}
 
 void main() {
   // ── The contract, over every pure backend ──
@@ -87,6 +106,7 @@ void main() {
   runChunkedBattery();
   runChunkedAtomicBattery();
   runChunkedCommitBattery();
+  runChunkedSwapBattery();
   runEncryptedBattery();
   runCellarBattery();
   runChangesBattery();
@@ -118,6 +138,11 @@ void main() {
   runConditionsBattery(
     'InMemoryBackend',
     () => (stack: InMemoryBackend(), files: null, close: null),
+    conditions: true,
+  );
+  runConditionsBattery(
+    'InMemoryBackend without conditions',
+    () => (stack: InMemoryBackend(conditions: false), files: null, close: null),
     conditions: false,
   );
   runConditionsBattery(
@@ -127,7 +152,25 @@ void main() {
       files: null,
       close: null,
     ),
+    conditions: true,
+  );
+  runConditionsBattery(
+    'ChunkedBackend over InMemory without conditions',
+    () => (
+      stack: ChunkedBackend(backing: InMemoryBackend(conditions: false)),
+      files: null,
+      close: null,
+    ),
     conditions: false,
+  );
+  runConditionsBattery(
+    'ChunkedBackend over a chunk store',
+    () => (
+      stack: ChunkedBackend(backing: AtomicBackend(InMemoryBackend())),
+      files: null,
+      close: null,
+    ),
+    conditions: true,
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory',
@@ -140,7 +183,49 @@ void main() {
       files: null,
       close: null,
     ),
+    conditions: true,
+  );
+  runConditionsBattery(
+    'EncryptedBackend over InMemory without conditions',
+    () => (
+      stack: EncryptedBackend(
+        inner: InMemoryBackend(conditions: false),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('conditions-key'),
+      ),
+      files: null,
+      close: null,
+    ),
     conditions: false,
+  );
+  runConditionsBattery(
+    'EncryptedBackend over ChunkedBackend over a chunk store',
+    () => (
+      stack: EncryptedBackend(
+        inner: ChunkedBackend(backing: AtomicBackend(InMemoryBackend())),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('conditions-key'),
+      ),
+      files: null,
+      close: null,
+    ),
+    conditions: true,
+  );
+  runConditionsBattery(
+    'ChunkedBackend over FileSystemBackend',
+    () => _onDisk((backend) => ChunkedBackend(backing: backend)),
+    conditions: true,
+  );
+  runConditionsBattery(
+    'EncryptedBackend over ChunkedBackend over FileSystemBackend',
+    () => _onDisk(
+      (backend) => EncryptedBackend(
+        inner: ChunkedBackend(backing: backend),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('conditions-key'),
+      ),
+    ),
+    conditions: true,
   );
   runMoveBucketBattery('InMemoryBackend', InMemoryBackend.new);
   runMoveBucketBattery(

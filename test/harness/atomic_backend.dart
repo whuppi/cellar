@@ -1,12 +1,19 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
 
 import 'faulty_backend.dart';
+import 'hold.dart';
 import 'in_memory_backend.dart';
 
 /// A [FaultyBackend] that offers the chunked layer's [ChunkStoreBacking], and
 /// records which calls the layer made to it.
+///
+/// A step ([applyAtomically], [changeMetadata]) runs alone: no other step of
+/// this backend, from any layer sharing it, runs between its checks and its
+/// changes. It answers conditions as the store under it does, and that store
+/// must give a chunk store versions.
 class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
   AtomicBackend(InMemoryBackend super.inner);
 
@@ -18,8 +25,36 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
     chunkStore: this,
     move: null,
     storedBytes: null,
-    conditions: false,
+    conditions: _memory.conditions,
   );
+
+  Future<void> _stepsEnd = Future<void>.value();
+
+  Future<T> _alone<T>(Future<T> Function() step) async {
+    final previous = _stepsEnd;
+    final done = Completer<void>();
+    _stepsEnd = done.future;
+    await previous;
+    try {
+      return await step();
+    } finally {
+      done.complete();
+    }
+  }
+
+  /// Whether every step that carries `unchanged` fails it, as a store that
+  /// another writer keeps changing does.
+  bool failEveryCheck = false;
+
+  /// How many steps failed their check because of [failEveryCheck].
+  int failedChecks = 0;
+
+  Hold? _applyHold;
+
+  /// Holds the next [applyAtomically] open before it checks or changes
+  /// anything: `reached` completes when the call has arrived, and the step
+  /// goes on when `release` is called.
+  Hold holdNextApply() => _applyHold = Hold();
 
   /// The calls to [write], in order, by record key.
   final List<String> writes = [];
@@ -35,7 +70,12 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
 
   /// The record keys of every [applyAtomically] call that applied.
   final List<
-    ({List<String> puts, List<String> deletes, Map<String, DateTime> writtenAt})
+    ({
+      List<String> puts,
+      List<String> deletes,
+      Map<String, DateTime> writtenAt,
+      Map<String, String?> unchanged,
+    })
   >
   applied = [];
 
@@ -100,6 +140,7 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
     String? noManifestUnder,
     String? unlessExists,
     Map<String, DateTime> writtenAt = const {},
+    Map<String, String?> unchanged = const {},
   }) async {
     for (final key in writtenAt.keys) {
       if (!puts.containsKey(key)) {
@@ -110,9 +151,50 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
         );
       }
     }
+    final hold = _applyHold;
+    if (hold != null) {
+      _applyHold = null;
+      await hold.arrive();
+    }
+    await _alone(
+      () => _apply(
+        puts: puts,
+        deletes: deletes,
+        absent: absent,
+        noManifestUnder: noManifestUnder,
+        unlessExists: unlessExists,
+        writtenAt: writtenAt,
+        unchanged: unchanged,
+      ),
+    );
+  }
+
+  Future<void> _apply({
+    required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
+    required List<String> deletes,
+    required List<String> absent,
+    required String? noManifestUnder,
+    required String? unlessExists,
+    required Map<String, DateTime> writtenAt,
+    required Map<String, String?> unchanged,
+  }) async {
     if (_failNextApply) {
       _failNextApply = false;
       throw WriteError(puts.keys.firstOrNull ?? '', cause: 'injected');
+    }
+    if (failEveryCheck && unchanged.isNotEmpty) {
+      failedChecks++;
+      throw PreconditionFailedError(
+        unchanged.keys.first,
+        expected: unchanged.values.first,
+        actual: 'changed-by-another',
+      );
+    }
+    for (final MapEntry(:key, value: expected) in unchanged.entries) {
+      final actual = (await inner.head(key))?.version;
+      if (actual != expected) {
+        throw PreconditionFailedError(key, expected: expected, actual: actual);
+      }
     }
     const suffix = ChunkedBackend.manifestSuffix;
     final errorKey = puts.keys.firstOrNull ?? '';
@@ -152,6 +234,7 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
       puts: puts.keys.toList(),
       deletes: List.of(deletes),
       writtenAt: Map.of(writtenAt),
+      unchanged: Map.of(unchanged),
     ));
   }
 
@@ -162,20 +245,34 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
       String? contentType,
       Map<String, String> metadata,
     )
-    change,
-  ) async {
+    change, {
+    String? ifMatch,
+  }) async {
     final hook = afterManifestHead;
     if (hook != null) {
       afterManifestHead = null;
       await hook();
     }
-    final current = await inner.head(key);
-    if (current == null) throw FileNotFoundError(key);
-    final changed = change(current.contentType, current.metadata);
-    await inner.updateMetadata(
-      key,
-      contentType: changed.contentType,
-      metadata: changed.metadata,
-    );
+    await _alone(() async {
+      final current = await inner.head(key);
+      if (current == null) {
+        throw ifMatch == null
+            ? FileNotFoundError(key)
+            : PreconditionFailedError(key, expected: ifMatch);
+      }
+      if (ifMatch != null && current.version != ifMatch) {
+        throw PreconditionFailedError(
+          key,
+          expected: ifMatch,
+          actual: current.version,
+        );
+      }
+      final changed = change(current.contentType, current.metadata);
+      await inner.updateMetadata(
+        key,
+        contentType: changed.contentType,
+        metadata: changed.metadata,
+      );
+    });
   }
 }

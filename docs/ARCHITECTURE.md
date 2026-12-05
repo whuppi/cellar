@@ -203,8 +203,15 @@ Each names the test, or says that none exists.
    (**The commit lock**), and every commit has a time of its own
    (**The bucket's clock**). A conditional change (`ifAbsent`, `ifMatch`) is
    checked inside that commit, under the same locks (**Versions and
-   conditions**). The chunk layer and the browser are still one
-   process, as the rest of this law says. Inside one backend instance: each
+   conditions**). On the web, every change of one object (a write, a delete,
+   a metadata change, a move, the cleanup readers owe) is held to the
+   manifest it was decided from, so two instances on one database, in two
+   tabs, never lose each other's change: a conditional change is exact, and
+   an unconditional one reads again and lands whole. What this does not yet
+   cover on the web: two instances that both STREAM to one key at once, a
+   buffered write over a backing with no chunk store, and a read that is
+   running while another instance overwrites the key; they come with random
+   generations and cross-instance locks. Inside one backend instance: each
    mutation of a key lands
    whole, and the last one to commit wins, with its own bytes, content
    type and metadata together; a read that has started sees one object
@@ -755,8 +762,77 @@ nothing, and the one under the lock is the one that counts. A bucket whose
 folder is missing holds no object: `ifAbsent` writes, `ifMatch` fails with
 `actual: null`. `copy` and `move` take no condition.
 
-**A backend without conditions** (`capabilities.conditions` false: the chunk
-layer, IndexedDB, the in-memory test backing) returns null versions and throws
+**On the chunk layer and in IndexedDB.** The raw IndexedDB store gives every
+record a field `rev`: the letter `r` and 24 lowercase hex digits drawn from
+`Random.secure()` (96 bits), new on every put and every metadata change. It is
+the record's version, so two instances need no shared counter and two puts
+never give one version. A record written by 1.0.0 has no `rev`: its version is
+`t` and its `writtenAt` in milliseconds, and the next put gives it an `r`
+version, so a store written before versions stays readable and takes an
+`ifMatch` of what `head` showed. The raw store checks a condition in the
+transaction of the change: a `get` of the key, then the put, the delete or the
+metadata change from its answer. An unconditional write stays one put with no
+read. The version of an object on the chunk layer is the version of its
+manifest record; a database file has none, and `delete` with `ifMatch` on a key
+that is only a database file fails with `actual: null`. `listPage` entries
+carry no version.
+
+The chunk layer holds every change to the manifest it was decided from, in
+three moves inside the key's queue: read the manifest `M` with its version,
+decide from `M` (the caller's condition, the size before for the stored-bytes
+report, the generation, the garbage), apply only if the manifest is still `M`.
+Over a chunk store the step carries `unchanged: {manifest record: M's version}`
+(or no record), checked inside the step before anything of it is visible and
+before the key rule, so a commit that lost its race reports that and never a
+key conflict decided from a stale view; over a backing with conditions and no
+chunk store the manifest's own write, delete or metadata change carries
+`ifAbsent` or `ifMatch: M's version`. When the apply fails with a
+`PreconditionFailedError` that names the manifest record, another instance
+changed the object between the read and the apply: the round closes its
+stored-bytes report with `after == before` (nothing changed), and the change
+goes back to the read. A caller's condition that no longer holds is then found
+at the decide move, with the true `actual`. After 32 rounds the change throws
+`WriteError('the object kept changing')`. The exactness is the browser's: read
+and write transactions over overlapping stores run one at a time across every
+connection and tab of the origin, so a step that checks `M` and then applies
+cannot be passed by another step. A streamed write or `copy` checks the
+caller's condition once before the fill (a `head`, which decides nothing),
+fills once, and loops around the commit step only: a second round re-reads the
+manifest and works out the garbage again, and never fills again. A move names
+both manifests in `unchanged`, the source as read at the start; when the source
+changed, the copy is discarded and the move starts again from the read of the
+source (at most 8 times), and when only the destination changed the commit
+round repeats. The cleanup readers owe applies its removals with `unchanged`
+too, and a failed check does nothing: the garbage waits for the next commit of
+the key. A metadata change over a chunk store is one `changeMetadata` with
+`ifMatch` and needs no loop; over a backing with conditions and no chunk store
+it is the loop, so a write of another instance between the read and the
+write is never overwritten.
+
+**The cost on the web,** measured on 2026-12-06 in headless Chrome on one Mac
+with the machine busy (load average 5 to 7), the version before and this one
+alternating, two rounds each. The browser's timer reads in steps of 0.1 ms, so
+a median below 1 ms is good to about that step. `write` of 1 KiB to 2,000
+distinct keys: median 0.4 and 0.3 ms before, 0.4 and 0.3 ms now; 95th
+percentile 1.0 and 0.6 ms before, 0.7 and 0.5 ms now. 2,000 overwrites of one
+key: median 0.6 and 0.4 ms before, 0.5 and 0.4 ms now; 95th percentile 1.3 and
+0.8 ms before, 0.8 and 0.7 ms now. 2,000 `head`s: median 0.1 and 0.0 ms before,
+0.1 and 0.1 ms now. `list` of 5,000 objects, median of three runs: 123 and
+127 ms before, 152 and 133 ms now (the three runs of one round spread from 119
+to 174 ms, wider than the difference). A write adds one `get` of the manifest
+record inside its step, which the numbers do not show above that noise.
+
+What the loop does not cover: what the layer keeps in memory (generations, the
+writers filling, the readers) knows nothing of another instance, so two
+instances that STREAM to one key at once, a buffered write over a backing with
+no chunk store (its chunks are put before the manifest, under generation
+numbers both instances can pick), and a read running while another instance
+overwrites the key are the next step's, with random generations and
+cross-instance locks.
+
+**A backend without conditions** (`capabilities.conditions` false: a backend of
+your own, the in-memory test backing built without them, and a chunk layer
+over either) returns null versions and throws
 `ConditionsUnsupportedError` for a call that carries a condition, before it
 changes anything. It never performs the call without the condition. The
 encryption layer and `ForwardingBackend` pass conditions and versions through
@@ -1135,7 +1211,9 @@ size split into chunk records + a manifest. Per-record fields: `body`
 (ArrayBuffer), `contentType`, `metadata`, `writtenAt` (ms-epoch UTC,
 stamped on every put — IndexedDB tracks no timestamps, and this is what
 makes `ObjectInfo.lastModified` non-null on web; a record without it is
-corruption, not a compat case). A record's `body` is always all of its own
+corruption, not a compat case), and `rev` (the record's version, new on every
+put and every metadata change; a record without it reads as `t` plus its
+`writtenAt`). A record's `body` is always all of its own
 buffer: the browser stores a typed-array view together with its whole
 underlying buffer, so `_buildRecord` copies bytes that are a slice of a
 larger buffer (a chunk cut from an object) before it hands them over, and no

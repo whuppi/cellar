@@ -29,6 +29,15 @@ class FaultyBackend extends ForwardingBackend {
   /// the gap between a read and the write that depends on it.
   Future<void> Function()? afterManifestHead;
 
+  /// Whether every [write] that carries a condition fails it, as a store
+  /// that another writer keeps changing does.
+  bool failConditionalWrites = false;
+
+  /// How many writes failed their condition because of
+  /// [failConditionalWrites].
+  int failedConditionalWrites = 0;
+
+  Hold? _deleteHold;
   Hold? _readHold;
   Hold? _readRangeHold;
   Hold? _deletePrefixHold;
@@ -42,6 +51,11 @@ class FaultyBackend extends ForwardingBackend {
 
   /// Holds the next [readRange] open, as [holdNextRead] does a read.
   Hold holdNextReadRange() => _readRangeHold = Hold();
+
+  /// Holds the next [delete] of a record whose key [matches] open, before it
+  /// changes anything.
+  Hold holdNextDelete(bool Function(String key) matches) =>
+      _deleteHold = Hold(matches);
 
   /// Holds the next [deletePrefix] open before it removes anything.
   Hold holdNextDeletePrefix() => _deletePrefixHold = Hold();
@@ -172,6 +186,15 @@ class FaultyBackend extends ForwardingBackend {
   ]) async {
     _writes++;
     if (_writes == _failWriteAt) throw WriteError(key, cause: 'injected');
+    if (failConditionalWrites &&
+        (options.ifAbsent || options.ifMatch != null)) {
+      failedConditionalWrites++;
+      throw PreconditionFailedError(
+        key,
+        expected: options.ifMatch,
+        actual: 'changed-by-another',
+      );
+    }
     await inner.write(key, bytes, options);
   }
 
@@ -231,6 +254,11 @@ class FaultyBackend extends ForwardingBackend {
   Future<void> delete(String key, {String? ifMatch}) async {
     _deletes++;
     if (_deletes == _failDeleteAt) throw WriteError(key, cause: 'injected');
+    final hold = _deleteHold;
+    if (hold != null && hold.matches(key)) {
+      _deleteHold = null;
+      await hold.arrive();
+    }
     await inner.delete(key, ifMatch: ifMatch);
   }
 

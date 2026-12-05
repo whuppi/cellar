@@ -9,9 +9,15 @@ import 'package:cellar/src/core/write_options.dart';
 /// the same promise (a reader sees the old object or the new one, never a
 /// mix) in more steps: chunks, then the manifest that names them, then the
 /// removal of the previous generation. It leaves more garbage when a step
-/// fails, and a metadata change there can lose to a write of the same key
-/// from another process. Offer it only when the backing can do each member below as one
-/// step that either happens completely or not at all.
+/// fails, and it cannot hold a commit to the manifest it was decided from.
+/// Offer it only when the backing can do each member below as one step that
+/// either happens completely or not at all.
+///
+/// A chunk store gives every record a version (`ObjectInfo.version` of the
+/// record, new on every put and every metadata change) and answers
+/// `capabilities.conditions` true: the chunk layer makes the version of the
+/// manifest record the version of the object, and `ChunkedBackend` throws an
+/// [ArgumentError] for a backing that offers a chunk store without conditions.
 ///
 /// A backend offers it by returning itself as
 /// `BackendCapabilities.chunkStore`. A wrapper never offers it unless it
@@ -53,6 +59,15 @@ abstract interface class ChunkStoreBacking {
   /// precondition is violated, inside the same step, so a step with no
   /// violation makes no request for it.
   ///
+  /// [unchanged] maps record keys to the version each must have when the step
+  /// runs; a null value means the key must have no record. It is checked
+  /// inside the same step, before anything of it is visible and before the
+  /// preconditions above, so a step that lost a race reports that and never a
+  /// key conflict decided from a stale view. A record that differs fails the
+  /// whole step with a `PreconditionFailedError` whose `key` is that record
+  /// key, `expected` the version asked for and `actual` the version the
+  /// record has, or null when it has none; no record changes.
+  ///
   /// [writtenAt] maps a key among [puts] to the time its record is stored as
   /// written, in place of the time of the step. It is for a record that carries
   /// an object's manifest from another key (a move), so the object keeps the
@@ -66,11 +81,17 @@ abstract interface class ChunkStoreBacking {
     String? noManifestUnder,
     String? unlessExists,
     Map<String, DateTime> writtenAt = const {},
+    Map<String, String?> unchanged = const {},
   });
 
   /// Replaces [key]'s content type and metadata with what [change] returns
   /// from the current ones, in one step, keeping its written time and its
-  /// bytes. Throws `FileNotFoundError` when [key] has no record.
+  /// bytes, and gives the record a new version. Throws `FileNotFoundError`
+  /// when [key] has no record and [ifMatch] is null.
+  ///
+  /// With [ifMatch] the record must have that version, checked inside the
+  /// step: another version, or no record, throws `PreconditionFailedError`
+  /// and changes nothing.
   ///
   /// [change] is synchronous and runs once, inside the step.
   Future<void> changeMetadata(
@@ -79,6 +100,7 @@ abstract interface class ChunkStoreBacking {
       String? contentType,
       Map<String, String> metadata,
     )
-    change,
-  );
+    change, {
+    String? ifMatch,
+  });
 }
