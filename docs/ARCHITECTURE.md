@@ -1344,6 +1344,14 @@ by the "bounded memory and order" group of
 three and four candidates and counts the walks, and by its "the walk" group,
 which proves no call to `list`.
 
+*Objects that may not be evicted.* A walk that left no candidate out offered
+every object that may be evicted, and each has been tried, so the pass ends
+there: another walk could find nothing. When the objects `canEvict` keeps
+alone exceed `maxBytes`, the bucket is over its limit and stays over it, so
+with `enforceOnWrite` every new object is evicted as soon as it is written
+(`onEvicted` reports each), at the cost of one walk for each write. The
+answer is to keep less than the limit.
+
 *Not chasing a writer.* A walk that held every candidate it needed, and ends
 with the bucket above its target only because writes landed while it ran, does
 not walk again once the bucket is within `maxBytes`: with writes arriving as
@@ -1475,6 +1483,12 @@ what `listPage` promises: an object written or deleted while it runs may be
 seen or missed, and a pass that never stops finding new objects has no bound
 but the writer's. The wait of `close` is as long as the backend call a pass
 has in flight.
+
+*What no test holds.* A failed `open` disposes the backends the cellar built
+(never those of `Cellar.withBackends`), but no test sees it: a disposed
+backend of the cellar's own cannot be reached from outside, so the failed-open
+tests cover the `withBackends` and `atPath` origins by what they leave behind
+(no timer, `open` works again), and none covers `Cellar(name:, roots:)`.
 
 **Materialize.** `materialize(key)` returns the platform's notion of a
 usable handle — real file path on native (zero-copy when unencrypted

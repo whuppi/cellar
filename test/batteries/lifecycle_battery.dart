@@ -2372,10 +2372,10 @@ void _oversized() {
       expect(rig.stored, 150);
       expect(
         rig.store.walks,
-        3,
+        2,
         reason:
-            'the count, then a walk that evicted '
-            'and a walk that found nothing more it may evict',
+            'the count, then one walk: every object that may go was a '
+            'candidate, so another walk finds nothing',
       );
 
       final before = rig.store.walks;
@@ -2384,8 +2384,8 @@ void _oversized() {
         await rig.idle();
       }
       // Each small write takes the bucket over its limit by the estimate and
-      // asks for a pass; the pass evicts that write and walks once more.
-      expect(rig.store.walks - before, 10, reason: 'two walks a write');
+      // asks for a pass; the pass evicts that write, in one walk.
+      expect(rig.store.walks - before, 5, reason: 'one walk a write');
       expect(rig.evicted.length, 10);
       expect(rig.stored, 150);
       expect(rig.errors, isEmpty);

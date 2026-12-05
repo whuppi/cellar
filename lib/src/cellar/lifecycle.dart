@@ -111,7 +111,9 @@ class Lifecycle {
   /// bucket can grow past it between passes. With it, a write that takes the
   /// bucket over the cap starts a pass at once; the write does not wait for
   /// it, so the bucket can exceed the cap by what is written while that pass
-  /// runs.
+  /// runs. Objects that [canEvict] keeps count: when they alone exceed the
+  /// cap, the bucket stays over it and each new object goes at once (see
+  /// [canEvict]).
   final int? maxBytes;
 
   /// Start a pass as soon as a write takes the bucket over [maxBytes], so the
@@ -125,6 +127,10 @@ class Lifecycle {
   /// during a pass make one more pass. A pass that fails is reported through
   /// `Cellar.onEvictionError` with a null key, and the next write that grows
   /// the bucket asks again.
+  ///
+  /// When the objects that [canEvict] keeps alone exceed [maxBytes], every new
+  /// object is evicted as soon as it is written, at the cost of one walk for
+  /// each write; pin less than the cap.
   ///
   /// `Cellar.open` throws [UnsupportedError] when the bucket's backend does
   /// not report its stored bytes (a backend of your own that offers no
@@ -174,6 +180,10 @@ class Lifecycle {
   /// Asked before an object is evicted, for any reason; answering false
   /// keeps it. A kept object still counts toward [maxBytes], so a bucket
   /// whose objects all stay ends a pass over the cap, without an error.
+  ///
+  /// With [enforceOnWrite], when the objects you keep alone exceed
+  /// [maxBytes], every new object is evicted as soon as it is written, at the
+  /// cost of one walk for each write. Keep less than the cap.
   ///
   /// The entry's key is the key the caller wrote. The runner asks for many
   /// objects on every pass, so the answer should be cheap. A call that

@@ -536,10 +536,15 @@ class LifecycleRunner {
       if (current() <= limit && !candidates!.leftOutByCapacity) {
         return current();
       }
+      // A walk that left no candidate out offered every object that may be
+      // evicted, and each has been tried: another walk finds nothing.
+      if (!candidates!.leftOutByCapacity && !candidates.leftOutByNeed) {
+        return current();
+      }
       // Candidates that were left out because older ones seemed enough may
       // be needed when those could not be deleted: a failure is skipped from
       // now on, so each such walk moves the pass on.
-      final blocked = candidates!.leftOutByNeed && failed.length > failedBefore;
+      final blocked = candidates.leftOutByNeed && failed.length > failedBefore;
       if (!removed && !blocked) return current();
     }
   }
