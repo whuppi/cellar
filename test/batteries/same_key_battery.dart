@@ -9,6 +9,7 @@ import '../harness/atomic_backend.dart';
 import '../harness/faulty_backend.dart';
 import '../harness/hold.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/timeouts.dart';
 
 /// A stack under test, and what the battery needs to look behind it.
 typedef SameKeyStack = ({
@@ -34,7 +35,7 @@ typedef SameKeyStack = ({
 });
 
 const _bound = Duration(seconds: 10);
-const _testTimeout = Timeout(Duration(seconds: 30));
+final Timeout _testTimeout = t(15);
 
 Uint8List _pattern(int length, int salt) =>
     Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);

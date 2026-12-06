@@ -128,7 +128,7 @@ void runTwoWritersBattery(
         final store = await create();
         addTearDown(store.close);
         await _runModel(store, seed, steps, counts);
-      }, timeout: const Timeout(Duration(minutes: 3)));
+      });
     }
     for (var seed = 1; seed <= seeds; seed++) {
       test('seed $seed: each of two writers enforces the limit, and a pass of '
@@ -136,7 +136,7 @@ void runTwoWritersBattery(
         final store = await create();
         addTearDown(store.close);
         await _runEnforce(store, seed);
-      }, timeout: const Timeout(Duration(minutes: 3)));
+      });
     }
   });
 }

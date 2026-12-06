@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 import '../harness/counting_backend.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/reshaping_encryptor.dart';
+import '../harness/timeouts.dart';
 
 /// A store under test, and how to release it.
 typedef OneCommitStore = ({
@@ -16,7 +17,7 @@ typedef OneCommitStore = ({
 });
 
 const _bound = Duration(seconds: 10);
-const _testTimeout = Timeout(Duration(seconds: 120));
+final Timeout _testTimeout = t(25);
 const _chunkName = 'cellar.encryptionChunkSize';
 const _defaultChunk = FileEncryptor.defaultChunkSize;
 

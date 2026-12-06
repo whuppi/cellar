@@ -10,6 +10,7 @@ import '../harness/faulty_backend.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/slow_backend.dart';
+import '../harness/timeouts.dart';
 
 /// A stack under test: the backend, and a scope over it when the reports are
 /// to be read through the scope.
@@ -36,7 +37,7 @@ typedef StoredBytesStack = ({
 
 const _bound = Duration(seconds: 10);
 const _pageBound = 10000;
-const _testTimeout = Timeout(Duration(seconds: 60));
+final Timeout _testTimeout = t(5);
 
 Uint8List _bytes(int length, [int salt = 1]) =>
     Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
