@@ -130,14 +130,12 @@ class LifecycleRunner {
   /// [lifecycle] has no rules and no timer, and the runner only counts it.
   void register(String name, StorageScope scope, Lifecycle? lifecycle) {
     _buckets[name]?.stopListening?.call();
-    _buckets[name]?.stopSeeing?.call();
     _buckets[name]?.stateTimer?.cancel();
     final bucket = _Bucket(name, scope, lifecycle);
     bucket.stopListening = scope.storedBytes?.listen(
       (report) => _onReport(bucket, report),
     );
     bucket.writers = scope.otherWriters;
-    bucket.stopSeeing = bucket.writers?.listen(() => _onSeen(bucket));
     _buckets[name] = bucket;
     _restartTimer();
   }
@@ -178,16 +176,6 @@ class LifecycleRunner {
     }
   }
 
-  /// A commit of this instance found that another instance has committed
-  /// since this one last looked: what the reports of this instance say is no
-  /// longer the whole of the bucket. The estimate stays, as the best number
-  /// there is; the walk that runs is not exact.
-  void _onSeen(_Bucket bucket) {
-    bucket.known = null;
-    bucket.others = true;
-    bucket.walk?.spoiled = true;
-  }
-
   void _onReport(_Bucket bucket, StoredBytesReport report) {
     switch (report) {
       case StoredBytesChanged():
@@ -199,10 +187,7 @@ class LifecycleRunner {
         if (estimate != null) bucket.estimate = estimate + change;
         bucket.walk?.changed(report);
         if (change != 0) _changed(bucket);
-        if (change > 0) {
-          bucket.grown += change;
-          _enforce(bucket);
-        }
+        if (change > 0) _enforce(bucket);
       case StoredBytesChanging():
         bucket.open[report.key] = report.before;
         bucket.walk?.changing(report);
@@ -322,8 +307,8 @@ class LifecycleRunner {
   void _enforce(_Bucket bucket) {
     final lifecycle = bucket.lifecycle;
     if (lifecycle == null || !lifecycle.enforceOnWrite || _closing) return;
-    final assumed = bucket.assumed;
-    if (assumed == null || assumed > lifecycle.maxBytes!) _ask(bucket);
+    final estimate = bucket.estimate;
+    if (estimate == null || estimate > lifecycle.maxBytes!) _ask(bucket);
   }
 
   /// Asks for a pass that no caller waits for. A pass asked for while one
@@ -360,8 +345,6 @@ class LifecycleRunner {
     for (final bucket in _buckets.values) {
       bucket.stopListening?.call();
       bucket.stopListening = null;
-      bucket.stopSeeing?.call();
-      bucket.stopSeeing = null;
     }
     for (final bucket in _buckets.values) {
       bucket.extra?.complete();
@@ -436,7 +419,6 @@ class LifecycleRunner {
           writers != null &&
           await writers.mark() != bucket.mark) {
         bucket.known = null;
-        bucket.others = true;
       }
       return bucket.known ??
           await _pass(bucket, _Rules(null, null, EvictionReason.maxBytes));
@@ -579,10 +561,10 @@ class LifecycleRunner {
     if (writesOnly) {
       // Only writes asked for this pass: when the bucket is within its limit
       // by the estimate, there is nothing to look for.
-      final assumed = bucket.assumed;
+      final estimate = bucket.estimate;
       final limit = rules.byteLimit;
-      if (assumed != null && limit != null && assumed <= limit) {
-        return bucket.estimate!;
+      if (estimate != null && limit != null && estimate <= limit) {
+        return estimate;
       }
     }
     final failed = <String>{};
@@ -684,17 +666,14 @@ class LifecycleRunner {
         estimate = walk.total;
         walked = true;
         began ??= estimate;
-        bucket.grown = 0;
         if (reports) {
           final alone = markBefore == markAfter;
           if (walk.isExact && alone) {
             bucket.known = estimate;
             bucket.mark = markBefore;
-            bucket.others = false;
           } else if (!alone) {
             // An instance that is not this one wrote beside the walk.
             bucket.known = null;
-            bucket.others = true;
           }
           // A walk that saw a report without an amount may have counted what
           // is gone; any other inexact walk is off by one deleted key at most.
@@ -1037,29 +1016,9 @@ class _Bucket {
   /// What the scope's backend knows of other instances on the store, or null.
   OtherWriters? writers;
 
-  /// Stops the listener of [writers]; null when there is none.
-  void Function()? stopSeeing;
-
   /// The backend's mark at which [known] was proven. Another instance has
   /// written since when the backend's mark is different now.
   int? mark;
-
-  /// Another instance was seen since the last exact walk.
-  bool others = false;
-
-  /// The stored bytes this instance's own writes added since the last walk,
-  /// never counting what they took away.
-  int grown = 0;
-
-  /// The size the bucket's limit is held against: the estimate, and once
-  /// another instance was seen, the estimate plus the growth of this
-  /// instance since its last walk, as if the other had grown the bucket as
-  /// much. Null when there is no estimate.
-  int? get assumed {
-    final estimate = this.estimate;
-    if (estimate == null) return null;
-    return others ? estimate + grown : estimate;
-  }
 
   /// The walk of the running pass, while it reads pages.
   _Walk? walk;

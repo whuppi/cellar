@@ -1026,7 +1026,7 @@ void runIndexedDbCommitBattery() {
             [
               for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', dest, i),
               // The number of commits, raised in the commit's transaction.
-              '.cellar/commits',
+              '',
               'b__manifest',
             ],
           );

@@ -1,6 +1,6 @@
 /// The lifecycle runner of one instance against a second instance on the same
 /// store: its known total against a fresh walk over seeded random operations
-/// of both, and the size limit of two runners that both enforce it on write.
+/// of both, and two runners that both enforce a size limit on write.
 library;
 
 import 'dart:async';
@@ -131,15 +131,12 @@ void runTwoWritersBattery(
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
     for (var seed = 1; seed <= seeds; seed++) {
-      test(
-        'seed $seed: enforceOnWrite holds the limit with two writers',
-        () async {
-          final store = await create();
-          addTearDown(store.close);
-          await _runEnforce(store, seed);
-        },
-        timeout: const Timeout(Duration(minutes: 3)),
-      );
+      test('seed $seed: each of two writers enforces the limit, and a pass of '
+          'either leaves the bucket within it', () async {
+        final store = await create();
+        addTearDown(store.close);
+        await _runEnforce(store, seed);
+      }, timeout: const Timeout(Duration(minutes: 3)));
     }
   });
 }
@@ -264,6 +261,12 @@ const _maxBytes = 700;
 /// The largest object the enforcement test writes.
 const _largest = 400;
 
+/// Two runners on one store, each with `enforceOnWrite`, take turns. A turn
+/// is one instance's: a pass of its runner (which walks, so it sees what the
+/// other added), then writes of it alone. The bucket is within its limit after
+/// the pass, and after each of those writes once its runner is idle: each
+/// instance still enforces the limit from its own view. What the other added
+/// before the pass is counted by the pass, never by the writes.
 Future<void> _runEnforce(TwoWriterStore store, int seed) async {
   final random = Random(seed);
   final scopeA = StorageScope(store.a, keyPrefix: 'limit');
@@ -289,27 +292,45 @@ Future<void> _runEnforce(TwoWriterStore store, int seed) async {
   final runnerA = runnerOf(scopeA);
   final runnerB = runnerOf(scopeB);
   final log = <String>[];
-  var largest = 0;
+
+  Future<void> within(String after) async {
+    await runnerA.idle.timeout(_bound);
+    await runnerB.idle.timeout(_bound);
+    final total = await _walk(scopeA);
+    if (errors.isNotEmpty) fail('eviction errors $errors');
+    if (total > _maxBytes) {
+      fail(
+        'seed $seed: the bucket holds $total bytes after $after, over '
+        '$_maxBytes\nstep log:\n${log.join('\n')}',
+      );
+    }
+  }
+
   try {
-    for (var step = 0; step < 80; step++) {
-      final writer = random.nextBool();
+    for (var turn = 0; turn < 20; turn++) {
+      final first = random.nextBool();
+      final (scope, runner, name) = first
+          ? (scopeA, runnerA, 'A')
+          : (scopeB, runnerB, 'B');
+      // The other instance wrote since this one last walked: the pass sees it.
+      await runner.evaluate('m').timeout(_bound);
+      log.add('$name pass');
+      await within('a pass of $name');
+      for (var i = 0; i < 1 + random.nextInt(6); i++) {
+        final key = _keys[random.nextInt(_keys.length)];
+        final size = 1 + random.nextInt(_largest);
+        await scope.write(key, _bytes(size, seed)).timeout(_bound);
+        log.add('$name write $key $size');
+        await within('$name write $key $size');
+      }
+      // The other instance adds objects without a pass of its own, as a
+      // writer under its limit does: the next turn's pass finds them.
+      final other = first ? scopeB : scopeA;
       final key = _keys[random.nextInt(_keys.length)];
       final size = 1 + random.nextInt(_largest);
-      if (size > largest) largest = size;
-      await (writer ? scopeA : scopeB)
-          .write(key, _bytes(size, seed))
-          .timeout(_bound);
-      log.add('${writer ? 'A' : 'B'} write $key $size');
-      await runnerA.idle.timeout(_bound);
-      await runnerB.idle.timeout(_bound);
-      final total = await _walk(scopeA);
-      if (errors.isNotEmpty) fail('eviction errors $errors');
-      if (total > _maxBytes + 2 * largest) {
-        fail(
-          'seed $seed: the bucket holds $total bytes after step $step, over '
-          '$_maxBytes plus twice $largest\nstep log:\n${log.join('\n')}',
-        );
-      }
+      await other.write(key, _bytes(size, seed + 1)).timeout(_bound);
+      log.add('${first ? 'B' : 'A'} write $key $size');
+      await (first ? runnerB : runnerA).idle.timeout(_bound);
     }
   } finally {
     await runnerA.close();

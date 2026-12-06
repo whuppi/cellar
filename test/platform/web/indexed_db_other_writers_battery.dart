@@ -103,13 +103,11 @@ void runIndexedDbOtherWritersBattery() {
 
   group('the count of commits in IndexedDB', () {
     test(
-      'own commits raise no alarm, however many are in flight or fail',
+      'own commits move no mark, however many are in flight or fail',
       () async {
         final (:a, :b) = _twoTabs();
         final writers = _writers(a);
         final raw = a.backing.capabilities.chunkStore!;
-        var seen = 0;
-        writers.listen(() => seen++);
         await a.write('seed', _bytes(10));
         final before = await writers.mark();
         final random = Random(7);
@@ -141,17 +139,10 @@ void runIndexedDbOtherWritersBattery() {
         expect(answers, hasLength(50));
         expect(answers.toSet(), {before}, reason: 'no mark moved');
         expect(await writers.mark(), before);
-        expect(seen, 0);
 
-        // The control: a commit of the other instance moves the mark, and the
-        // next commit of this one that finds it says so.
+        // The control: a commit of the other instance moves the mark.
         await b.write('other', _bytes(5));
         expect(await writers.mark(), isNot(before));
-        await a.write('k0', _bytes(3));
-        expect(seen, 0, reason: 'mark() looked: nothing is new');
-        await b.write('other', _bytes(6));
-        await a.write('k0', _bytes(4));
-        expect(seen, 1);
       },
     );
 
@@ -166,51 +157,75 @@ void runIndexedDbOtherWritersBattery() {
       expect(await _writers(a).mark(), isNot(mark));
     });
 
-    test('the record that holds the count is in no listing, and a wipe '
-        'keeps it', () async {
+    test('the record that holds the count is in no listing and hides no other '
+        'record, and a wipe keeps it', () async {
       final (:a, :b) = _twoTabs();
       for (var i = 0; i < 5; i++) {
         await a.write('o$i', _bytes(100 + i));
       }
+      // The record of the lifecycle runner at the root: its records sort
+      // before every object's, as the count's key must not hide.
+      await StorageScope(a).writeState(_bytes(40));
+      const stateManifest = '.cellar-state__manifest';
       final raw = a.backing;
       final store = raw.capabilities.chunkStore!;
 
-      Future<void> expectHidden() async {
-        expect([for (final info in await a.list('')) info.key], hasLength(5));
-        expect([
-          for (final info in await raw.list('')) info.key,
-        ], isNot(contains(startsWith('.'))));
-        final paged = <String>[];
+      Future<void> pagesOf(
+        Future<ListPage> Function(String? cursor) page,
+        List<String> into,
+      ) async {
         String? cursor;
         for (var i = 0; i < 100; i++) {
-          final page = await raw.listPage('', cursor: cursor, limit: 3);
-          // A page is never one short: a hidden record cannot cost a slot.
-          if (page.cursor != null) expect(page.entries, hasLength(3));
-          paged.addAll([for (final entry in page.entries) entry.key]);
-          cursor = page.cursor;
-          if (cursor == null) break;
+          final got = await page(cursor);
+          into.addAll([for (final entry in got.entries) entry.key]);
+          cursor = got.cursor;
+          if (cursor == null) return;
         }
-        expect(paged, isNot(contains(startsWith('.'))));
-        expect(await store.listKeys(''), isNot(contains(startsWith('.'))));
-        expect(
-          await store.listKeys('', limit: 2),
-          isNot(contains(startsWith('.'))),
-        );
-        expect(await store.listKeys('', limit: 2), hasLength(2));
-        final listed = <String>[];
-        String? at;
-        for (var i = 0; i < 100; i++) {
-          final page = await a.listPage('', cursor: at, limit: 2);
-          listed.addAll([for (final entry in page.entries) entry.key]);
-          at = page.cursor;
-          if (at == null) break;
-        }
-        expect(listed, hasLength(5));
-        await a.sweep();
-        expect(await a.list(''), hasLength(5));
+        fail('a walk did not end');
       }
 
-      await expectHidden();
+      Future<void> expectListings() async {
+        // The five objects and the state record, as the layer lists them; the
+        // scope hides the state record.
+        expect(await a.list(''), hasLength(6));
+        expect(await StorageScope(a).list(''), hasLength(5));
+        // The count's key is the empty string: in no listing of the raw store.
+        expect([
+          for (final info in await raw.list('')) info.key,
+        ], allOf(isNot(contains('')), contains(stateManifest)));
+        final paged = <String>[];
+        await pagesOf(
+          (cursor) => raw.listPage('', cursor: cursor, limit: 3),
+          paged,
+        );
+        expect(paged, allOf(isNot(contains('')), contains(stateManifest)));
+        final keys = await store.listKeys('');
+        expect(keys, allOf(isNot(contains('')), contains(stateManifest)));
+        // A page of keys is never one short: a hidden record costs no slot.
+        expect(await store.listKeys('', limit: 2), [keys[0], keys[1]]);
+        final listed = <String>[];
+        await pagesOf(
+          (cursor) => a.listPage('', cursor: cursor, limit: 2),
+          listed,
+        );
+        expect(listed, hasLength(6));
+      }
+
+      await expectListings();
+
+      // A chunk record under the state key that no manifest names is garbage
+      // like any other, and the sweep, which walks the raw listing, finds it.
+      final garbage = a.chunkKeyFor('.cellar-state', 999999999999999, 0);
+      await raw.write(garbage, _bytes(8));
+      expect(await store.listKeys(''), contains(garbage));
+      final stop = DateTime.now().add(_bound);
+      while ((await store.listKeys('')).contains(garbage)) {
+        if (DateTime.now().isAfter(stop)) fail('the sweep never removed it');
+        await a.sweep();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await expectListings();
+
       final before = await _writers(b).mark();
       await a.deletePrefix('');
       expect(await a.list(''), isEmpty);

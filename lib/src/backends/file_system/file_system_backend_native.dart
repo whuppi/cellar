@@ -260,51 +260,32 @@ class FileSystemBackend
   /// issued. The caller holds its stripe locks. A clock file that is missing or
   /// short starts from now and zero.
   ///
-  /// A commit that [counts] raises the number of commits and, when another
-  /// instance has committed since this one last looked, tells the listeners
-  /// of [OtherWriters.listen] once the clock's lock is released. A commit that
-  /// does not (the record of the lifecycle runner) takes its time only.
-  Future<DateTime> _tick({bool counts = true}) async {
-    final (issued, seen) = await _clockQueue.run(_clockPath, () async {
-      final lock = await _os.lockFile(_clockPath, wait: _lockWait);
-      try {
-        final (:last, :commits) = await _readClockFile();
-        final now = _os.now().microsecondsSinceEpoch;
-        final stamp = last == null || now > last ? now : last + 1;
-        final raised = counts ? commits + 1 : commits;
-        final bytes = Uint8List(_clockBytes);
-        for (var i = 0; i < 8; i++) {
-          bytes[i] = (stamp >> (8 * i)) & 0xff;
-          bytes[8 + i] = (raised >> (8 * i)) & 0xff;
+  /// A commit that [counts] raises the number of commits, and this instance's
+  /// own share of it. A commit that does not (the record of the lifecycle
+  /// runner) takes its time only.
+  Future<DateTime> _tick({bool counts = true}) =>
+      _clockQueue.run(_clockPath, () async {
+        final lock = await _os.lockFile(_clockPath, wait: _lockWait);
+        try {
+          final (:last, :commits) = await _readClockFile();
+          final now = _os.now().microsecondsSinceEpoch;
+          final stamp = last == null || now > last ? now : last + 1;
+          final raised = counts ? commits + 1 : commits;
+          final bytes = Uint8List(_clockBytes);
+          for (var i = 0; i < 8; i++) {
+            bytes[i] = (stamp >> (8 * i)) & 0xff;
+            bytes[8 + i] = (raised >> (8 * i)) & 0xff;
+          }
+          await _os.overwriteFile(_clockPath, bytes);
+          if (counts) _own++;
+          return DateTime.fromMicrosecondsSinceEpoch(stamp, isUtc: true);
+        } finally {
+          await lock.release();
         }
-        await _os.overwriteFile(_clockPath, bytes);
-        var seen = false;
-        if (counts) {
-          // The number of commits of every other instance: the file's count
-          // less this instance's own, which the line below adds to.
-          final others = commits - _own;
-          _own++;
-          seen = _othersSeen != null && _othersSeen != others;
-          _othersSeen = others;
-        }
-        return (DateTime.fromMicrosecondsSinceEpoch(stamp, isUtc: true), seen);
-      } finally {
-        await lock.release();
-      }
-    });
-    if (seen) _otherWriterListeners.seen();
-    return issued;
-  }
+      });
 
   /// The commits this instance has counted in the clock's file.
   int _own = 0;
-
-  /// What [mark] answered, or a commit of this instance found, last: the
-  /// commits of every other instance, as the file counted them. Null before
-  /// this instance has looked.
-  int? _othersSeen;
-
-  final OtherWritersListeners _otherWriterListeners = OtherWritersListeners();
 
   /// The commits of every other instance on this bucket's folder, as a
   /// number that is different when one has committed (see
@@ -320,7 +301,7 @@ class FileSystemBackend
         final lock = await _os.lockFile(_clockPath, wait: _lockWait);
         try {
           final (:last, :commits) = await _readClockFile();
-          return _othersSeen = commits - _own;
+          return commits - _own;
         } finally {
           await lock.release();
         }
@@ -344,10 +325,6 @@ class FileSystemBackend
       ),
     );
   }
-
-  @override
-  void Function() listen(void Function() onSeen) =>
-      _otherWriterListeners.add(onSeen);
 
   /// The last time issued, null when the file is short, and the commits made.
   /// The caller holds the clock's lock.

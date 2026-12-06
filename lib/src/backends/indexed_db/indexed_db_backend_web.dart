@@ -693,8 +693,8 @@ class _RawIndexedDbBackend
   /// is placed before the body's own requests, so a prefix delete that wipes
   /// the store still finds the number it read and puts it back, raised, after
   /// its range delete. A counted write opens the objects store as well. When
-  /// the transaction has completed, the count is told to [_commitCounted],
-  /// and then [onCommitted] runs; both before the returned future completes.
+  /// the transaction has completed, this instance's own count is raised and
+  /// [onCommitted] runs, before the returned future completes.
   Future<T> _write<T>(
     List<String> stores,
     String key,
@@ -703,7 +703,6 @@ class _RawIndexedDbBackend
     void Function()? onCommitted,
   }) async {
     final db = await _getDb((failure) => _writeFailed(key, failure));
-    int? others;
     final result = await _commit(
       db,
       [...stores, if (counts && !stores.contains(_storeName)) _storeName],
@@ -713,7 +712,6 @@ class _RawIndexedDbBackend
           final files = tx.store(_storeName);
           tx.read(files.get(_commitsKey.toJS), (current) {
             final count = current == null ? 0 : (current as JSNumber).toDartInt;
-            others = count - _own;
             files.put((count + 1).toJS, _commitsKey.toJS);
           });
         }
@@ -722,7 +720,7 @@ class _RawIndexedDbBackend
       durability: _durability,
       failed: _writeFailed,
       onCommitted: () {
-        if (counts) _commitCounted(others);
+        if (counts) _own++;
         onCommitted?.call();
       },
     );
@@ -743,28 +741,13 @@ class _RawIndexedDbBackend
   // whatever this instance has in flight, and a commit that fails is in
   // neither.
 
-  /// The key of the number of commits. No object key can be this one: a
-  /// segment of a key starts with a letter or a digit.
-  static const String _commitsKey = '$reservedFolderName/commits';
+  /// The key of the number of commits: the empty string. No record key is
+  /// empty, and it sorts before every other key, so a range that begins after
+  /// it loses no record.
+  static const String _commitsKey = '';
 
   /// The commits of this instance that have completed and were counted.
   int _own = 0;
-
-  /// What [mark] answered, or the last counted commit read, last: the commits
-  /// of other instances. Null before this instance has looked.
-  int? _othersSeen;
-
-  final OtherWritersListeners _otherWriterListeners = OtherWritersListeners();
-
-  /// A counted commit of this instance completed; [others] is what it read
-  /// of the commits of other instances, null when it read nothing.
-  void _commitCounted(int? others) {
-    _own++;
-    if (others == null) return;
-    final seen = _othersSeen != null && _othersSeen != others;
-    _othersSeen = others;
-    if (seen) _otherWriterListeners.seen();
-  }
 
   @override
   Future<int> mark() async {
@@ -783,7 +766,7 @@ class _RawIndexedDbBackend
         });
       },
       counts: false,
-      onCommitted: () => others = _othersSeen = count! - _own,
+      onCommitted: () => others = count! - _own,
     );
     return others!;
   }
@@ -794,10 +777,6 @@ class _RawIndexedDbBackend
   Future<void> settle() async {
     checkNotDisposed();
   }
-
-  @override
-  void Function() listen(void Function() onSeen) =>
-      _otherWriterListeners.add(onSeen);
 
   // ── Write ──
 
@@ -1007,14 +986,12 @@ class _RawIndexedDbBackend
   /// given, come after it. The browser keeps keys in UTF-16 code-unit order,
   /// the order Dart compares strings in.
   ///
-  /// The number of commits ([_commitsKey]) sorts before every key an object
-  /// record can have, so a range that would begin at or before it begins after
-  /// it: no listing shows it, and a page of records is never one short.
+  /// The number of commits ([_commitsKey]) sorts before every record key, so
+  /// a range of the empty prefix begins after it: no listing shows it, and a
+  /// page of records is never one short. A range of any other prefix begins
+  /// after it already.
   web.IDBKeyRange _recordRange(String prefix, String? after) {
-    if (_commitsKey.startsWith(prefix) &&
-        (after == null || after.compareTo(_commitsKey) < 0)) {
-      after = _commitsKey;
-    }
+    if (prefix.isEmpty && after == null) after = _commitsKey;
     return after == null
         ? web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS)
         : web.IDBKeyRange.bound(after.toJS, '$prefix\uffff'.toJS, true);

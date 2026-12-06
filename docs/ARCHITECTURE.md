@@ -1585,9 +1585,8 @@ moment the other commits. `capabilities.otherWriters` (`OtherWriters`,
 `lib/src/core/other_writers.dart`) lets a backend say so: `mark()` answers a
 number that is different from the last answer when another instance has
 committed since, `settle()` completes when every commit counted before the last
-`mark()` is visible to a listing, and `listen` calls back from inside a commit
-of this instance that finds the number moved. A commit of this instance, whether
-it succeeds or fails and however many are in flight, never moves the mark. A
+`mark()` is visible to a listing. A commit of this instance, whether it
+succeeds or fails and however many are in flight, never moves the mark. A
 backend that cannot tell offers null, and the runner then works as it does for
 one writer.
 
@@ -1595,11 +1594,15 @@ one writer.
 bucket's clock file (`.cellar/clock`), which every commit raises under the
 clock's lock; the backend subtracts the commits it made itself, so the mark is
 the commits of the others. On IndexedDB it is one record of the objects store at
-the key `.cellar/commits` (no object key can be that one), raised inside the
+the key `''`, the empty string (no record key is empty, and it sorts before every
+other, so a range that begins after it loses nothing), raised inside the
 transaction of every commit of an object: `applyAtomically`, `changeMetadata`,
 `delete`, `deletePrefix`, `copy` and the database-file registry, never a put of
-a chunk of a fill. Every listing of the raw store begins after it, so it is in
-no listing, count or sweep, and a wipe puts it back raised. The record of the
+a chunk of a fill. The range of every listing of the empty prefix begins after
+it, so it is in no listing, count or sweep, and a wipe puts it back raised. The
+other ranges of the store start at a key that is not empty: the checks of a
+write (`present`, the look for an object under a key) and every prefix of a
+key. The record of the
 lifecycle runner is no object: a commit whose only records belong to the state
 key leaves the count alone.
 
@@ -1621,14 +1624,11 @@ flight nor a failed one (never counted, since it never completes) moves the mark
 **The runner.** Each bucket keeps the mark at which its known total was proven.
 A walk takes a mark, settles, reads its pages, takes a mark again, and is exact
 only if the two are equal; `countBytes` asks for the mark before it answers from
-the known total, and walks when it differs. A commit of this instance that finds
-the mark moved calls the runner, which forgets the known total. With
-`enforceOnWrite`, once another instance was seen, the runner holds the limit
-against its estimate plus this instance's own growth since its last walk (the
-`assumed` size): it assumes the other instance grew the bucket as much as it did
-itself. That is an estimate, not a bound: with two writers a walk comes after
-about half the room is used by this instance, and with one writer nothing
-changes.
+the known total, and walks when it differs. With `enforceOnWrite` each instance
+holds its own view of the size, its last walk plus its own changes, within the
+limit: with several instances the bucket can pass its limit by what the others
+added since this instance's last walk, and the timer's pass, which always walks,
+corrects it.
 
 **Limits.** Without file locks (`onNotice` of the filesystem backend says so) the
 count is not exact. A scope with a key prefix hears of commits under other
@@ -1646,10 +1646,11 @@ nothing.
 
 Held by `platform/native/file_system_other_writers_test.dart` and
 `platform/web/indexed_db_other_writers_battery.dart` (the count, own commits that
-fail or are in flight, the state record, the reserved record),
+fail or are in flight, the state record, the reserved record and the records
+that sort after it),
 `batteries/two_writers_battery.dart` (a known total against a fresh walk with a
-second instance, and `enforceOnWrite` with two writers, on the filesystem and in
-Chrome) and the owed-cleanup case of `batteries/chunk_coordination_battery.dart`.
+second instance, and two writers that each enforce a limit, a pass of either
+leaving the bucket within it, on the filesystem and in Chrome) and the owed-cleanup case of `batteries/chunk_coordination_battery.dart`.
 
 ---
 

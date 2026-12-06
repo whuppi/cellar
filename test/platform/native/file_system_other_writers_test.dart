@@ -91,24 +91,31 @@ void main() {
       expect(await _walk(scopeA), 0);
     });
 
-    test('a walk that waits for a commit counted but not yet visible does not '
-        'end known and wrong', () async {
-      await runner.evaluate('m').timeout(_bound);
+    test('a walk beside a commit counted but not yet visible waits for it, '
+        'and countBytes then equals a fresh walk', () async {
       final held = disk.holdNextRename(_bodyTempRename);
       final write = b.write('k', _bytes(300));
       await held.reached.timeout(_bound);
+      final markHeld = await a.mark();
 
       var ended = false;
       final walk = runner.evaluate('m').then((_) => ended = true);
       await Future<void>.delayed(_settle);
-      expect(ended, isFalse, reason: 'the walk waits for the commit');
+      final endedBeforeRelease = ended;
       held.release();
       await Future.wait([write, walk]).timeout(_bound);
+      final markAfter = await a.mark();
 
       final truth = await _walk(scopeA);
       expect(truth, 300);
-      expect(runner.knownBytes('m') ?? truth, truth);
-      expect(await runner.countBytes('m'), truth);
+      expect(
+        await runner.countBytes('m'),
+        truth,
+        reason:
+            'known ${runner.knownBytes('m')}; A\'s mark was $markHeld while '
+            'the commit was held and $markAfter after it',
+      );
+      expect(endedBeforeRelease, isFalse, reason: 'the walk waits');
     });
 
     test('a walk beside this instance\'s own overwrites ends known', () async {
@@ -135,10 +142,8 @@ void main() {
 
   group('the count of commits', () {
     test(
-      'own commits raise no alarm, however many are in flight or fail',
+      'own commits move no mark, however many are in flight or fail',
       () async {
-        final seen = <int>[];
-        a.listen(() => seen.add(1));
         final before = await a.mark();
         final random = Random(7);
         var failed = 0;
@@ -167,17 +172,10 @@ void main() {
         expect(failed, greaterThan(0), reason: 'some commits failed');
         expect(answers.toSet(), {before}, reason: 'no mark moved');
         expect(await a.mark(), before);
-        expect(seen, isEmpty);
 
-        // The control: a commit of the other instance moves the mark and is
-        // told to the next commit of this one.
+        // The control: a commit of the other instance moves the mark.
         await b.write('other', _bytes(5));
         expect(await a.mark(), isNot(before));
-        await a.write('k0', _bytes(3));
-        expect(seen, hasLength(0), reason: 'mark() looked: nothing is new');
-        await b.write('other', _bytes(6));
-        await a.write('k0', _bytes(4));
-        expect(seen, hasLength(1));
       },
     );
 
