@@ -567,6 +567,8 @@ The first open of a bucket on web upgrades its IndexedDB database to version 3 i
 
 With a `keyPrefix` on `Cellar` (or on a `StorageScope`), every `StorageError` now names the key you wrote. An error that came from the store used to name the stored key: `FileNotFoundError` from `read('x')` named `user/u1/x`, with the prefix. Code that compared `error.key` with the stored key, or cut the prefix off it, now gets the key without the prefix: remove the cutting.
 
+The decrypted copy that `materialize` hands out for an encrypted object no longer goes into the bucket. In 1.0.0 it was written beside the ciphertext, under a hidden key, and stayed there until a later `materialize` swept it. Now `Cellar(name:, roots:)` writes it to `<cache>/<name>/.cellar-plaintext/<bucket>/` and `Cellar.atPath` to `<path>/.cellar-plaintext/<bucket>/`, removes it when the last handle of the object is released, and wipes that folder at every `open()`. A cellar opened on a 1.0.0 store removes the old leftovers in the bucket at the first `materialize`. An encrypted object is now decrypted again at the first `materialize` after its last handle was released, where 1.0.0 could reuse a copy. A file under the plaintext folder is a copy, never data: leave it out of your own backup and never read it after `release()`. Web keeps its path: there the copy goes into the bucket's own database. `Cellar.withBackends` is unchanged: give your own `EncryptedBackend` a `decryptCache`.
+
 ### Renamed
 
 | Old | New |

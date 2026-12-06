@@ -4,7 +4,40 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:cellar/cellar.dart';
 
+import '../../harness/fake_encryptor.dart';
 import '../../harness/temp_dir.dart';
+
+final Uint8List _secret = Uint8List.fromList(
+  'the plaintext of an encrypted object'.codeUnits,
+);
+
+CellarEncryption _encryption() => CellarEncryption(
+  encryptor: FakeEncryptor(),
+  keyResolver: const FixedKeyResolver('key'),
+);
+
+bool _contains(Uint8List haystack, Uint8List needle) {
+  for (var i = 0; i + needle.length <= haystack.length; i++) {
+    var at = 0;
+    while (at < needle.length && haystack[i + at] == needle[at]) {
+      at++;
+    }
+    if (at == needle.length) return true;
+  }
+  return false;
+}
+
+/// The files anywhere under [root] (the reserved folders included) whose
+/// bytes hold the secret.
+Future<List<String>> _filesHoldingSecret(Directory root) async {
+  final found = <String>[];
+  if (!root.existsSync()) return found;
+  await for (final entity in root.list(recursive: true, followLinks: false)) {
+    if (entity is! File) continue;
+    if (_contains(await entity.readAsBytes(), _secret)) found.add(entity.path);
+  }
+  return found;
+}
 
 void registerCellarAtPathTests() {
   group('Cellar.atPath on a real folder', () {
@@ -42,6 +75,106 @@ void registerCellarAtPathTests() {
         expect(await throwing.read('b'), Uint8List.fromList([4]));
         await throwing.close();
       });
+    });
+
+    group('Cellar.atPath with encryption', () {
+      test('the plaintext of a materialized object is outside the bucket and '
+          'gone at release', () async {
+        final cellar = Cellar.atPath(
+          tempDir.path,
+          name: 'exports',
+          encryption: _encryption(),
+        );
+        await cellar.open();
+        await cellar.write('k', _secret);
+
+        final handle = await cellar.materialize('k');
+        expect(await File(handle.path!).readAsBytes(), _secret);
+        expect(
+          handle.path!,
+          startsWith('${tempDir.path}/.cellar-plaintext/default/'),
+        );
+        expect(
+          await _filesHoldingSecret(Directory('${tempDir.path}/default')),
+          isEmpty,
+        );
+
+        await handle.release();
+        expect(
+          await _filesHoldingSecret(
+            Directory('${tempDir.path}/.cellar-plaintext'),
+          ),
+          isEmpty,
+        );
+        await cellar.close();
+      });
+
+      test('a leftover in the plaintext store is gone after open', () async {
+        final leftover = File(
+          '${tempDir.path}/.cellar-plaintext/default/k.dec.1-1',
+        );
+        await leftover.parent.create(recursive: true);
+        await leftover.writeAsBytes(_secret);
+
+        final cellar = Cellar.atPath(
+          tempDir.path,
+          name: 'exports',
+          encryption: _encryption(),
+        );
+        await cellar.open();
+        expect(leftover.existsSync(), isFalse);
+        await cellar.close();
+      });
+
+      test('list, stored bytes and bucket names do not show the plaintext '
+          'store', () async {
+        final cellar = Cellar.atPath(
+          tempDir.path,
+          name: 'exports',
+          encryption: _encryption(),
+        );
+        await cellar.open();
+        await cellar.write('k', _secret);
+        final stored = await cellar.storedBytes();
+
+        final handle = await cellar.materialize('k');
+        expect((await cellar.list('')).map((o) => o.key), ['k']);
+        expect(await cellar.storedBytes(), stored);
+        expect(cellar.bucketNames, ['default']);
+        await handle.release();
+        await cellar.close();
+      });
+    });
+
+    group('Cellar with roots and encryption', () {
+      test(
+        'the plaintext is under the cache root, never the support root',
+        () async {
+          final support = await makeTempDir('cellar_support_');
+          final cache = await makeTempDir('cellar_cache_');
+          addTearDown(() async {
+            await support.delete(recursive: true);
+            await cache.delete(recursive: true);
+          });
+          final cellar = Cellar(
+            name: 'app',
+            roots: StorageRoots(support: support.path, cache: cache.path),
+            encryption: _encryption(),
+          );
+          await cellar.open();
+          await cellar.write('k', _secret);
+
+          final handle = await cellar.materialize('k');
+          expect(await File(handle.path!).readAsBytes(), _secret);
+          expect(
+            handle.path!,
+            startsWith('${cache.path}/app/.cellar-plaintext/default/'),
+          );
+          expect(await _filesHoldingSecret(support), isEmpty);
+          await handle.release();
+          await cellar.close();
+        },
+      );
     });
 
     group('Cellar.atPath', () {

@@ -38,6 +38,15 @@ Future<StorageBackend> initBackendForBucket({
   );
 }
 
+/// The store an encrypted bucket decrypts into for `materialize`: none on
+/// the web, so it keeps today's path (the plaintext goes into the bucket's
+/// own database) until the web handle is rebuilt.
+Future<StorageBackend?> initPlaintextBackend({
+  required String root,
+  required String bucket,
+  void Function(String message)? onNotice,
+}) async => null;
+
 /// Return a platform-default [StorageBackend] suitable for consumers
 /// that need a bare local backend with no buckets — e.g. as the
 /// local-cache layer of a custom remote-backend composition.

@@ -53,6 +53,28 @@ Future<StorageBackend> initBackendForBucket({
   return backend;
 }
 
+/// The store an encrypted bucket decrypts into for `materialize`, or null
+/// where this step builds none (the web).
+///
+/// Native: a [FileSystemBackend] under `[root]/.cellar-plaintext/[bucket]`,
+/// outside the bucket's own folder and excluded from the system's backup
+/// where the system can. A bucket name starts with a letter, so no bucket
+/// can be named `.cellar-plaintext`. Leftovers of dead instances are swept.
+/// [onNotice] is as in [initBackendForBucket].
+Future<StorageBackend?> initPlaintextBackend({
+  required String root,
+  required String bucket,
+  void Function(String message)? onNotice,
+}) async {
+  final backend = FileSystemBackend(
+    '$root/.cellar-plaintext/$bucket',
+    osBackup: false,
+    onNotice: onNotice,
+  );
+  await backend.sweepTombstones();
+  return backend;
+}
+
 /// Return a platform-default [StorageBackend] suitable for consumers
 /// that need a bare local backend with no buckets — e.g. as the
 /// local-cache layer of a custom remote-backend composition.
