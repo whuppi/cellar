@@ -6,7 +6,7 @@
 /// resource property is a concept Time Machine ignores.)
 ///
 /// Flushing: Dart's own `File.flush` is plain `fsync` here, which neither
-/// orders a rename after its data on the drive nor reaches the media. So
+/// orders a rename after its data on the disk nor reaches the media. So
 /// [MacosFileSystemOs.flush] asks for `F_BARRIERFSYNC` at `relaxed` and
 /// `F_FULLFSYNC` at `strict`.
 library;

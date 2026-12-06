@@ -218,7 +218,7 @@ void main() {
       expect(disk.locksHeldAtCopy, everyElement(0));
     });
 
-    group('a move between file systems', () {
+    group('a move between filesystems', () {
       late _Disk disk;
       late FileSystemBackend a;
       late FileSystemBackend b;

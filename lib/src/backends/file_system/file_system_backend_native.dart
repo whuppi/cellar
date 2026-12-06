@@ -240,7 +240,7 @@ class FileSystemBackend
     _noticed = true;
     try {
       _onNotice?.call(
-        'The file system of $_baseDir has no file locks: other processes or '
+        'The filesystem of $_baseDir has no file locks: other processes or '
         'isolates that write to it are not coordinated with this one.',
       );
     } catch (_) {
@@ -2343,7 +2343,7 @@ class FileSystemBackend
           () => _moveLocked(key, dest, destKey),
         );
         if (crossing == null) return;
-        // The two folders are on different file systems: a copy that commits,
+        // The two folders are on different filesystems: a copy that commits,
         // then a delete of the source. The copy is made with no lock held;
         // under the locks only what must be checked and renamed is done.
         final copy = staged = await _stage(key, crossing, dest);
@@ -2377,7 +2377,7 @@ class FileSystemBackend
   /// The move of [_volumeMoveTo], run holding the volume lock of both buckets:
   /// one rename of the incarnation folder to a new incarnation under [destKey].
   /// Answers null when it is done, and the path of the source's incarnation
-  /// when the system says the two folders are on different file systems and
+  /// when the system says the two folders are on different filesystems and
   /// the volume must be copied.
   Future<String?> _moveLocked(
     String key,

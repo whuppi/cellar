@@ -27,11 +27,11 @@ final class SimulatedCrash implements Exception {
 /// pending entry operations (link, unlink, rename inside the folder). Every
 /// call sees the durable state with all pending work applied. A flush makes
 /// pending work durable; [crashStates] builds every disk state the pending
-/// work allows, since a file system promises neither that unflushed
+/// work allows, since a filesystem promises neither that unflushed
 /// operations persist together nor in the order they were issued.
 ///
 /// A rename between two folders is a link in the destination folder and an
-/// unlink in the source folder. A file system never removes the old name
+/// unlink in the source folder. A filesystem never removes the old name
 /// before the new one exists on disk, so a crash leaves the old name, the new
 /// name, or both, and never neither: a crash state keeps the unlink only
 /// together with its link. Flushing the source folder therefore makes the
@@ -42,7 +42,7 @@ final class SimulatedCrash implements Exception {
 /// says, so a state that holds both names keeps both after it.
 ///
 /// A rename of a folder is atomic even between two folders, as it is on a
-/// journaled file system: a crash state holds the old name or the new one,
+/// journaled filesystem: a crash state holds the old name or the new one,
 /// never both, and a flush of either parent makes it durable.
 class VolatileFileSystem implements FileSystemOs {
   /// An empty disk. [now] stamps modification times; the default is a
@@ -429,7 +429,7 @@ class VolatileFileSystem implements FileSystemOs {
   bool isFolderInUse(FileSystemException error) =>
       error.osError?.errorCode == 32;
 
-  /// The fake numbers a rename across file systems as POSIX numbers `EXDEV`:
+  /// The fake numbers a rename across filesystems as POSIX numbers `EXDEV`:
   /// 18.
   @override
   bool isCrossDevice(FileSystemException error) =>

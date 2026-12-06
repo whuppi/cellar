@@ -59,7 +59,7 @@ abstract interface class FileWriter {
   void add(List<int> bytes);
 
   /// Finish the write; completes when every byte has been handed to the
-  /// file system.
+  /// filesystem.
   Future<void> close();
 }
 
@@ -96,7 +96,7 @@ abstract interface class FileSystemOs {
   bool isFolderInUse(FileSystemException error);
 
   /// Whether [error], thrown by [renameFolder], says the two paths are on
-  /// different file systems, so the folder cannot be renamed and must be
+  /// different filesystems, so the folder cannot be renamed and must be
   /// copied.
   bool isCrossDevice(FileSystemException error);
 

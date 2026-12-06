@@ -16,14 +16,14 @@ enum Durability {
   /// The last writes before a power cut may be gone, each one whole: a
   /// write that returned a moment before the cut can leave the old object,
   /// or no object, and a delete that returned can leave the object back.
-  /// On Apple platforms this asks the drive for an ordering barrier, not
+  /// On Apple platforms this asks the disk for an ordering barrier, not
   /// for a flush to the media.
   relaxed,
 
   /// Also survives a power cut after the call returned: a write that has
   /// returned is stored, and a delete that has returned stays deleted.
   ///
-  /// On Apple platforms this asks the drive to flush to the media, which is
+  /// On Apple platforms this asks the disk to flush to the media, which is
   /// several times slower per write than [relaxed]. On the other operating
   /// systems the two levels do the same work.
   strict,
