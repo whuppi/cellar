@@ -101,6 +101,7 @@ class Cellar {
     this.keyPrefix,
     CellarEncryption? encryption,
     this.onEvictionError,
+    this.onNotice,
     StorageRoots? roots,
   }) : _buckets = _resolveBuckets(buckets, defaultBucket),
        _defaultBucket = defaultBucket,
@@ -129,6 +130,7 @@ class Cellar {
     this.keyPrefix,
     CellarEncryption? encryption,
     this.onEvictionError,
+    this.onNotice,
   }) : _buckets = _resolveBuckets(buckets, defaultBucket),
        _defaultBucket = defaultBucket,
        _encryption = encryption,
@@ -153,6 +155,7 @@ class Cellar {
     Map<String, Lifecycle>? lifecycles,
     this.onEvictionError,
   }) : name = null,
+       onNotice = null,
        _buckets = _bucketConfigsFor(backends, lifecycles),
        _defaultBucket = defaultBucket,
        _encryption = encryption,
@@ -185,6 +188,15 @@ class Cellar {
   /// Observer for lifecycle-eviction failures. Null = silent (failed
   /// victims still retry on the next tick). See [EvictionErrorCallback].
   final EvictionErrorCallback? onEvictionError;
+
+  /// Hears, once for each bucket, that the store cannot coordinate with other
+  /// instances on it: the volume has no file locks (native), or the page has
+  /// no Web Locks (web). Two instances on such a store can then remove what
+  /// the other is reading or filling, and a total the lifecycle runner keeps
+  /// is not exact. A callback that throws never fails an open or a write.
+  /// A cellar built over backends of your own ([Cellar.withBackends]) has
+  /// none: give the notice callback to the backend you build.
+  final void Function(String message)? onNotice;
 
   /// Internal variant — which origin this cellar was constructed with.
   final _Origin _origin;
@@ -936,7 +948,9 @@ class Cellar {
   ///
   /// The cellar keeps the number from the backend's reports once a walk has
   /// counted it, and answers it with no call of the store. Until then, and
-  /// after a change the backend could not measure (a bulk delete), it counts
+  /// after a change the backend could not measure (a bulk delete) or another
+  /// instance on the same store committed a change (see
+  /// `BackendCapabilities.otherWriters`), it counts
   /// the bucket with one walk that evicts nothing, after any pass that runs
   /// now. A bucket whose backend reports nothing is counted again on every
   /// call. The bucket can have no [Lifecycle].
@@ -1070,12 +1084,14 @@ class Cellar {
           osBackup: osBackup,
           durability: durability,
           roots: _roots,
+          onNotice: onNotice,
         );
       case _Origin.atPath:
         final local = FileSystemBackend(
           '$_atPath/$bucket',
           osBackup: osBackup,
           durability: durability,
+          onNotice: onNotice,
         );
         await local.sweepTombstones();
         return local;

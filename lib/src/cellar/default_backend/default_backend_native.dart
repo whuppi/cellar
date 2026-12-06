@@ -20,6 +20,8 @@ import 'package:cellar/src/core/storage_backend.dart';
 /// conventions, no plugin asks). Flutter apps get them resolved by
 /// `package:cellar_flutter`'s `openCellar`; servers and CLIs pass their
 /// configured paths.
+/// [onNotice] hears, once, that the volume has no file locks, so other
+/// processes on the bucket's folder are not coordinated with this one.
 Future<StorageBackend> initBackendForBucket({
   required String name,
   required String bucket,
@@ -27,6 +29,7 @@ Future<StorageBackend> initBackendForBucket({
   bool osBackup = true,
   Durability durability = Durability.relaxed,
   StorageRoots? roots,
+  void Function(String message)? onNotice,
 }) async {
   if (roots == null) {
     throw StateError(
@@ -42,6 +45,7 @@ Future<StorageBackend> initBackendForBucket({
     '$root/$name/$bucket',
     osBackup: osBackup,
     durability: durability,
+    onNotice: onNotice,
   );
   // Best-effort sweep of any tombstones left by a prior session
   // (Windows delete-while-open workaround). No-op on POSIX.
@@ -57,10 +61,12 @@ Future<StorageBackend> initBackendForBucket({
 /// is required here for the same no-guessing rule as
 /// [initBackendForBucket].
 /// Web (via the conditional import): an `IndexedDbBackend` named
-/// [name]; roots are not consulted.
+/// [name]; roots are not consulted. [onNotice] is as in
+/// [initBackendForBucket].
 Future<StorageBackend> initDefaultBackend({
   required String name,
   StorageRoots? roots,
+  void Function(String message)? onNotice,
 }) async {
   if (roots == null) {
     throw StateError(
@@ -68,7 +74,10 @@ Future<StorageBackend> initDefaultBackend({
       'pass StorageRoots(support: ..., cache: ...).',
     );
   }
-  final backend = FileSystemBackend('${roots.support}/$name');
+  final backend = FileSystemBackend(
+    '${roots.support}/$name',
+    onNotice: onNotice,
+  );
   await backend.sweepTombstones();
   return backend;
 }

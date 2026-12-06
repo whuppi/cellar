@@ -10,6 +10,7 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/write_options.dart';
 
@@ -88,16 +89,10 @@ class StorageScope {
     return _ScopedStoredBytes(inner, p == null ? '' : '$p/');
   }
 
-  /// The key of the record a bucket's runner keeps beside its objects. No
-  /// caller can name it (a key segment must start with a letter or a digit),
-  /// and the scope leaves it out of [list], [listPage], [totalSize] and
-  /// [storedBytes], so it is never seen as an object. Only the empty prefix
-  /// reaches it: [deletePrefix] of `''` removes it with everything else.
-  static const String stateKey = '.cellar-state';
-
-  /// Whether the backend key [backendKey] is a record, under any prefix.
-  static bool _isState(String backendKey) =>
-      backendKey == stateKey || backendKey.endsWith('/$stateKey');
+  /// What the backend knows of other instances that change its store, or null
+  /// when it cannot tell. With a [keyPrefix] it speaks of the whole store: a
+  /// commit under another prefix is a false alarm, which costs a walk.
+  OtherWriters? get otherWriters => _backend.capabilities.otherWriters;
 
   /// The bytes of the bucket's record, or null when there is none.
   Future<Uint8List?> readState() async {
@@ -348,7 +343,7 @@ class StorageScope {
     final objects = await _forCaller(() => _backend.list(prefix(pathPrefix)));
     return [
       for (final info in objects)
-        if (!_isState(info.key)) _unscoped(info),
+        if (!isStateKey(info.key)) _unscoped(info),
     ];
   }
 
@@ -367,7 +362,7 @@ class StorageScope {
     return ListPage(
       entries: [
         for (final entry in page.entries)
-          if (!_isState(entry.key)) _unscopedEntry(entry),
+          if (!isStateKey(entry.key)) _unscopedEntry(entry),
       ],
       cursor: page.cursor,
     );
@@ -627,7 +622,7 @@ class StorageScope {
     final objects = await _forCaller(() => _backend.list(prefix(pathPrefix)));
     var total = 0;
     for (final o in objects) {
-      if (!_isState(o.key)) total += o.size;
+      if (!isStateKey(o.key)) total += o.size;
     }
     return total;
   }
@@ -676,8 +671,7 @@ final class _ScopedStoredBytes implements StoredBytesReporter {
     return _inner.listen((report) {
       switch (report) {
         case StoredBytesChanged():
-          if (report.key.startsWith(_scoped) &&
-              !StorageScope._isState(report.key)) {
+          if (report.key.startsWith(_scoped) && !isStateKey(report.key)) {
             onReport(
               StoredBytesChanged(
                 report.key.substring(_scoped.length),
@@ -687,8 +681,7 @@ final class _ScopedStoredBytes implements StoredBytesReporter {
             );
           }
         case StoredBytesChanging():
-          if (report.key.startsWith(_scoped) &&
-              !StorageScope._isState(report.key)) {
+          if (report.key.startsWith(_scoped) && !isStateKey(report.key)) {
             onReport(
               StoredBytesChanging(
                 report.key.substring(_scoped.length),

@@ -54,6 +54,7 @@ export 'src/core/database_file.dart'
     show DatabaseFile, DatabaseFilePath, DatabaseFileIndexedDb;
 export 'src/core/database_file_host.dart' show DatabaseFileHost;
 export 'src/core/object_mover.dart' show ObjectMover;
+export 'src/core/other_writers.dart' show OtherWriters;
 export 'src/core/stored_bytes.dart'
     show
         StoredBytesChanged,

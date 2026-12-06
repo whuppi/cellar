@@ -1025,6 +1025,8 @@ void runIndexedDbCommitBattery() {
             [for (final call in puts) call.key],
             [
               for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', dest, i),
+              // The number of commits, raised in the commit's transaction.
+              '',
               'b__manifest',
             ],
           );
@@ -1095,10 +1097,12 @@ void runIndexedDbCommitBattery() {
           opened.map((t) => t.mode),
           unorderedEquals(['readonly', 'readonly', 'readwrite']),
         );
-        expect(puts, hasLength(2));
-        // The read of the manifest the write decides from, and the read of it
-        // inside the step that holds the write to it.
-        expect(gets, hasLength(2));
+        // The chunk, the manifest, and the number of commits.
+        expect(puts, hasLength(3));
+        // The read of the manifest the write decides from, the read of it
+        // inside the step that holds the write to it, and the read of the
+        // number of commits.
+        expect(gets, hasLength(3));
         // The look for leftovers of the key, and one key of the registry; the
         // look for an object under the key is a key cursor.
         expect(keyReads, hasLength(2));

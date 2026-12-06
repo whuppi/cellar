@@ -122,6 +122,8 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // A condition goes to the inner commit, and the version a caller reads is
     // the inner object's: this layer changes no bytes between them.
     conditions: _inner.capabilities.conditions,
+    // The commits are the inner backend's.
+    otherWriters: _inner.capabilities.otherWriters,
   );
 
   /// Reserved marker for one-shot plaintext temps written by [materialize].

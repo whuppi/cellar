@@ -290,6 +290,40 @@ void runTwoInstanceStreamCases(
           expect(await a.head('p/k'), isNull);
           expect(await records(), isEmpty);
         });
+
+        test('the chunks that readers of the other instance kept are removed '
+            'by later commits of other keys, with no sweep', () async {
+          await a.write('k', _bytes(200, 1));
+          await a.write('d', _bytes(200, 1));
+          final readingK = StreamIterator(b.readStream('k'));
+          expect(await readingK.moveNext(), isTrue);
+          final readingD = StreamIterator(b.readStream('d'));
+          expect(await readingD.moveNext(), isTrue);
+
+          await a.write('k', _bytes(130, 2)).timeout(_bound);
+          await a.delete('d').timeout(_bound);
+          expect(
+            _chunkRecordsIn(await records()),
+            4 + 3 + 4,
+            reason: 'both commits left the chunks the reads still needed',
+          );
+          while (await readingK.moveNext()) {}
+          while (await readingD.moveNext()) {}
+          await untilFree('k');
+          await untilFree('d');
+
+          await a.write('x', _bytes(10, 5)).timeout(_bound);
+          await a.write('y', _bytes(10, 6)).timeout(_bound);
+          final wanted = {
+            ...await recordsOf('k', 3),
+            ...await recordsOf('x', 1),
+            ...await recordsOf('y', 1),
+          };
+          await _until(() async {
+            final have = await records();
+            return have.length == wanted.length && have.containsAll(wanted);
+          }, 'the old records of k and d are removed');
+        });
       });
     }
   });
@@ -490,6 +524,31 @@ void runChunkCoordinationBattery() {
         atomic.heads.where((key) => key.endsWith('__manifest')),
         hasLength(300 + 1),
         reason: 'one read for each key, and a second for the one with garbage',
+      );
+    });
+
+    test('a commit on a store with nothing owed asks the coordination for one '
+        'hold of its key and nothing else', () async {
+      final counting = _CountingCoordination();
+      final layer = ChunkedBackend(
+        backing: AtomicBackend(InMemoryBackend()),
+        chunkSize: 64,
+        coordination: counting,
+      );
+      addTearDown(layer.dispose);
+      await layer.write('k', _bytes(200, 1));
+      counting.reset();
+
+      await layer.write('k', _bytes(130, 2));
+      await layer.write('j', _bytes(130, 3));
+      await layer.delete('k');
+      await layer.settled();
+
+      expect(counting.alones, 3, reason: 'one hold for each commit');
+      expect(
+        counting.fillQuestions,
+        2,
+        reason: 'one for the old generation each of two commits removes',
       );
     });
 

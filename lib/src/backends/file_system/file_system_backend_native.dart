@@ -22,6 +22,7 @@ import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_mover.dart';
+import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/write_options.dart';
 
@@ -80,7 +81,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// there's no async setup step in the constructor.
 class FileSystemBackend
     with DisposeGuard
-    implements StorageBackend, DatabaseFileHost, ObjectMover {
+    implements StorageBackend, DatabaseFileHost, ObjectMover, OtherWriters {
   /// Create a backend rooted at `baseDir`.
   ///
   /// [osBackup] (default `true`) controls whether the directory
@@ -152,6 +153,7 @@ class FileSystemBackend
     move: this,
     storedBytes: _reports,
     conditions: true,
+    otherWriters: this,
   );
 
   /// What this backend says about the stored bytes of its objects. Each report
@@ -257,23 +259,72 @@ class FileSystemBackend
   /// bucket has had: the later of now and one microsecond past the last time
   /// issued. The caller holds its stripe locks. A clock file that is missing or
   /// short starts from now and zero.
-  Future<DateTime> _tick() => _clockQueue.run(_clockPath, () async {
-    final lock = await _os.lockFile(_clockPath, wait: _lockWait);
-    try {
-      final (:last, :commits) = await _readClockFile();
-      final now = _os.now().microsecondsSinceEpoch;
-      final stamp = last == null || now > last ? now : last + 1;
-      final bytes = Uint8List(_clockBytes);
-      for (var i = 0; i < 8; i++) {
-        bytes[i] = (stamp >> (8 * i)) & 0xff;
-        bytes[8 + i] = ((commits + 1) >> (8 * i)) & 0xff;
-      }
-      await _os.overwriteFile(_clockPath, bytes);
-      return DateTime.fromMicrosecondsSinceEpoch(stamp, isUtc: true);
-    } finally {
-      await lock.release();
-    }
-  });
+  ///
+  /// A commit that [counts] raises the number of commits, and this instance's
+  /// own share of it. A commit that does not (the record of the lifecycle
+  /// runner) takes its time only.
+  Future<DateTime> _tick({bool counts = true}) =>
+      _clockQueue.run(_clockPath, () async {
+        final lock = await _os.lockFile(_clockPath, wait: _lockWait);
+        try {
+          final (:last, :commits) = await _readClockFile();
+          final now = _os.now().microsecondsSinceEpoch;
+          final stamp = last == null || now > last ? now : last + 1;
+          final raised = counts ? commits + 1 : commits;
+          final bytes = Uint8List(_clockBytes);
+          for (var i = 0; i < 8; i++) {
+            bytes[i] = (stamp >> (8 * i)) & 0xff;
+            bytes[8 + i] = (raised >> (8 * i)) & 0xff;
+          }
+          await _os.overwriteFile(_clockPath, bytes);
+          if (counts) _own++;
+          return DateTime.fromMicrosecondsSinceEpoch(stamp, isUtc: true);
+        } finally {
+          await lock.release();
+        }
+      });
+
+  /// The commits this instance has counted in the clock's file.
+  int _own = 0;
+
+  /// The commits of every other instance on this bucket's folder, as a
+  /// number that is different when one has committed (see
+  /// [OtherWriters.mark]). Reads the clock's file under its lock, in the order
+  /// of this instance's own commits of the clock. A folder that does not exist
+  /// answers 0 and is not created.
+  @override
+  Future<int> mark() async {
+    checkNotDisposed();
+    return _reading('', () async {
+      if (!await _os.folderExists(_baseDir)) return 0;
+      return _clockQueue.run(_clockPath, () async {
+        final lock = await _os.lockFile(_clockPath, wait: _lockWait);
+        try {
+          final (:last, :commits) = await _readClockFile();
+          return commits - _own;
+        } finally {
+          await lock.release();
+        }
+      });
+    });
+  }
+
+  /// Passes through every stripe's lock, so that each commit that was counted
+  /// before the last [mark] has ended: a commit holds its stripe from before it
+  /// counts until its change is visible. A folder that does not exist has no
+  /// commit to wait for and is not created.
+  @override
+  Future<void> settle() async {
+    checkNotDisposed();
+    await _writing(
+      '',
+      () => _underStripes(
+        [for (var i = 0; i < _stripeCount; i++) i],
+        () async {},
+        ifAbsent: () {},
+      ),
+    );
+  }
 
   /// The last time issued, null when the file is short, and the commits made.
   /// The caller holds the clock's lock.
@@ -759,7 +810,7 @@ class FileSystemBackend
       // The condition is checked before the clock is touched, under the
       // locks: a change that does not hold takes no time and counts no commit.
       await _checkCondition(path, ifAbsent: ifAbsent, ifMatch: ifMatch);
-      final stamp = await _tick();
+      final stamp = await _tick(counts: !keys.isStateKey(_keyOfPath(path)));
       if (movedFacts != null) {
         bodyFacts = movedFacts;
       } else {
@@ -1223,7 +1274,7 @@ class FileSystemBackend
             // delete can come back after a power cut.
             final facts = await _os.statFile(file);
             if (facts != null) {
-              await _tick();
+              await _tick(counts: !keys.isStateKey(key));
               _reports.changing(key, before: facts.size);
               var after = facts.size;
               try {
@@ -1680,13 +1731,13 @@ class FileSystemBackend
     final sidecarPath = _sidecarOf(path);
     if (contentType == null && metadata.isEmpty) {
       if (!await _os.fileExists(sidecarPath)) return;
-      await _tick();
+      await _tick(counts: !keys.isStateKey(_keyOfPath(path)));
       await _os.deleteFile(sidecarPath);
       await _flushFolders({_parentOf(sidecarPath)});
       return;
     }
     final current = await _entryAt(path, facts);
-    final stamp = await _tick();
+    final stamp = await _tick(counts: !keys.isStateKey(_keyOfPath(path)));
     final temps = <String>[];
     try {
       await _commitSidecar(
