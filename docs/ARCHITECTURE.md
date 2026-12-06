@@ -344,8 +344,9 @@ lib/
         file_system_backend_stub.dart     ← web stub (mirrors the surface)
         os/                               ← the FileSystemOs seam (see **The platform seam**)
           file_system_os.dart             ← the port + POSIX default + current()
-          ios_file_system_os.dart         ← backup exclusion via CFURL FFI
-          macos_file_system_os.dart       ← backup exclusion via tmutil
+          apple_backup_exclusion.dart     ← backup exclusion via CFURL FFI, iOS and macOS
+          ios_file_system_os.dart         ← the iOS flush and lock numbers
+          macos_file_system_os.dart       ← the macOS flush and lock numbers
           windows_file_system_os.dart     ← tombstoned deletes + rename-over
       indexed_db/
         indexed_db_backend.dart           ← switch · _web impl · _stub
@@ -480,7 +481,7 @@ empty object under the key. `writeFile` does not flush; the caller does.
 | Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is named by one step with its chunks (or written last, over a backing without one). See **The chunk layer**. |
 | Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (a rename works while every open handle shares delete access, which cellar's own streamed reads do) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and a write refuses a key with a segment that contains the tombstone marker, so a tombstone cannot collide with an object written by this version. A streamed read that is open stops neither a delete nor an overwrite on any OS, and reads the object it opened to the end. On Windows a handle without delete sharing (one `dart:io` or another program opened on the path of a shared `materialize`) refuses both: the change is tried again for a second and then fails with a `WriteError`. POSIX pays nothing — plain `File.delete()`. |
 | Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
-| Backup exclusion | iOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI) · macOS (`tmutil addexclusion`) | `BucketConfig(osBackup: false)` excludes the bucket root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
+| Backup exclusion | iOS and macOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI; on macOS it writes the attribute Time Machine reads) | `BucketConfig(osBackup: false)` excludes the bucket root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
 
 ### Limits of the durability promise
 

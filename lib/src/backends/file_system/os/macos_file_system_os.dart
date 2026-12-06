@@ -1,9 +1,8 @@
 /// macOS quirks.
 ///
 /// Backup: Time Machine backs up everything unless a directory carries the
-/// sticky exclusion — set via `tmutil addexclusion`, the supported,
-/// owner-callable mechanism. (iOS's `kCFURLIsExcludedFromBackupKey`
-/// resource property is a concept Time Machine ignores.)
+/// sticky exclusion, which [AppleBackupExclusion] sets with the call iOS
+/// uses: on macOS it writes the attribute that `tmutil addexclusion` writes.
 ///
 /// Flushing: Dart's own `File.flush` is plain `fsync` here, which neither
 /// orders a rename after its data on the disk nor reaches the media. So
@@ -11,15 +10,15 @@
 /// `F_FULLFSYNC` at `strict`.
 library;
 
-import 'dart:io';
-
+import 'package:cellar/src/backends/file_system/os/apple_backup_exclusion.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
 import 'package:cellar/src/backends/file_system/os/posix_lock.dart';
 import 'package:cellar/src/core/durability.dart';
 
 /// See library doc — the backup-exclusion and flush overrides.
-class MacosFileSystemOs extends DefaultFileSystemOs with AppleStoreFull {
+class MacosFileSystemOs extends DefaultFileSystemOs
+    with AppleStoreFull, AppleBackupExclusion {
   @override
   PosixLockNumbers get lockNumbers => PosixLockNumbers.apple;
 
@@ -35,10 +34,4 @@ class MacosFileSystemOs extends DefaultFileSystemOs with AppleStoreFull {
         ? PosixSync.fullFsync
         : PosixSync.barrierFsync,
   );
-
-  @override
-  Future<bool> excludeFromBackup(String directoryPath) async {
-    final result = await Process.run('tmutil', ['addexclusion', directoryPath]);
-    return result.exitCode == 0;
-  }
 }

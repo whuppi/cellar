@@ -11,6 +11,7 @@ import 'dart:isolate';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
@@ -326,6 +327,26 @@ void main() {
           ? 'CoreFoundation round-trip needs an Apple host'
           : false,
     );
+
+    test('macOS exclusion is the same call: it writes the attribute Time '
+        'Machine reads, and a folder beside it has none', () async {
+      final dir = await makeTempDir('os_seam_macos_');
+      addTearDown(() => dir.delete(recursive: true));
+      final excluded = await Directory('${dir.path}/excluded').create();
+      final control = await Directory('${dir.path}/control').create();
+      final os = MacosFileSystemOs();
+
+      expect(await os.excludeFromBackup(excluded.path), isTrue);
+
+      expect(await os.isExcludedFromBackup(excluded.path), isTrue);
+      expect(await os.isExcludedFromBackup(control.path), isFalse);
+      Future<int> attribute(Directory folder) async => (await Process.run(
+        'xattr',
+        ['-p', 'com.apple.metadata:com_apple_backup_excludeItem', folder.path],
+      )).exitCode;
+      expect(await attribute(excluded), 0);
+      expect(await attribute(control), isNot(0));
+    }, skip: !Platform.isMacOS ? 'a macOS attribute' : false);
 
     test(
       'backup exclusion survives a full-prefix wipe (the wipeBucket '
