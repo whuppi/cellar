@@ -7,14 +7,22 @@
 /// delete and rename is tried again for a bounded time ([retryWhileShared]),
 /// and a handle held longer than that fails the change.
 ///
+/// A rename over a file always replaces it in one step, so its name is never
+/// absent: the SDK's rename first, and while a handle that shares delete
+/// access holds the destination, a rename with POSIX semantics
+/// ([_replaceWithPosixSemantics]).
+///
 /// Flushing: a file's data is flushed through `dart:io` (the SDK calls
 /// `FlushFileBuffers`). A folder flush is a no-op: the SDK renames with
 /// `MOVEFILE_WRITE_THROUGH`, so a rename has reached the disk when it
 /// returns, and a delete is a rename to a tombstone first.
 library;
 
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/core/durability.dart';
@@ -25,7 +33,13 @@ import 'package:cellar/src/core/key_validation.dart' as keys;
 /// in `winerror.h`).
 const int windowsSharingViolation = 32;
 
-/// Runs [open], and runs it again while it fails with a sharing violation.
+/// `ERROR_ACCESS_DENIED`, "Access is denied." (Win32 system error code 5,
+/// 0x5, in `winerror.h`): what a rename over a file answers while another
+/// handle has that file open, and also what a permission failure answers.
+const int windowsAccessDenied = 5;
+
+/// Runs [open], and runs it again while it fails with one of [codes], a
+/// sharing violation unless given.
 ///
 /// Windows refuses to open a file for the instant another handle has it
 /// without sharing: a commit of another process that is replacing the file, a
@@ -35,6 +49,7 @@ const int windowsSharingViolation = 32;
 Future<T> retryWhileShared<T>(
   Future<T> Function() open, {
   Duration wait = const Duration(seconds: 1),
+  Set<int> codes = const {windowsSharingViolation},
 }) async {
   const longest = Duration(milliseconds: 20);
   final clock = Stopwatch()..start();
@@ -43,8 +58,7 @@ Future<T> retryWhileShared<T>(
     try {
       return await open();
     } on FileSystemException catch (error) {
-      if (error.osError?.errorCode != windowsSharingViolation ||
-          clock.elapsed >= wait) {
+      if (!codes.contains(error.osError?.errorCode) || clock.elapsed >= wait) {
         rethrow;
       }
     }
@@ -167,23 +181,30 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   }
 
   @override
-  Future<void> renameOver(String fromPath, String toPath) =>
-      retryWhileShared(() => _renameOverOnce(fromPath, toPath));
+  Future<void> renameOver(String fromPath, String toPath) => retryWhileShared(
+    () => _renameOverOnce(fromPath, toPath),
+    codes: const {windowsSharingViolation, windowsAccessDenied},
+  );
 
   Future<void> _renameOverOnce(String fromPath, String toPath) async {
     // The SDK renames with MOVEFILE_REPLACE_EXISTING, so an existing
-    // destination is replaced in one step and the key is never absent.
-    // That fails while another handle holds the destination open without
-    // delete sharing; then the destination is tombstoned (rename is
-    // allowed with open handles) and the source takes its place.
+    // destination is replaced in one step and the key is never absent. That
+    // is refused with access denied while any other handle holds the
+    // destination open. A holder that shares delete access (a virus scanner,
+    // an indexer) lets a rename with POSIX semantics through, still in one
+    // step; a holder that does not (every handle `dart:io` opens) refuses
+    // both, and the caller tries again until that handle closes. The
+    // destination is never moved aside first: a reader that looked between
+    // the two steps saw no object where there is one.
     try {
       await File(fromPath).rename(toPath);
-      return;
-    } on FileSystemException {
-      // Fall through to the two-step replace.
+    } on FileSystemException catch (error) {
+      final code = error.osError?.errorCode;
+      if (code != windowsAccessDenied && code != windowsSharingViolation) {
+        rethrow;
+      }
+      if (!_replaceWithPosixSemantics(fromPath, toPath)) rethrow;
     }
-    await _deleteFileOnce(toPath);
-    await File(fromPath).rename(toPath);
   }
 
   @override
@@ -242,3 +263,110 @@ final class _WindowsLock implements StoreLock {
     }
   }
 }
+
+// ── A rename with POSIX semantics ──
+
+/// Renames [fromPath] over [toPath] with `FILE_RENAME_FLAG_POSIX_SEMANTICS`,
+/// and flushes the renamed file; false when Windows refused the rename, which
+/// leaves both files as they were.
+///
+/// With that flag a rename replaces a destination that other handles hold
+/// open, as long as each of them shares delete access: those handles keep
+/// reading the file they opened, and the name answers with the new file at
+/// once. NTFS takes the flag from Windows 10 version 1709; a file system
+/// that does not take it refuses the call.
+bool _replaceWithPosixSemantics(String fromPath, String toPath) {
+  final from = fromPath.toNativeUtf16();
+  final handle = _createFile(
+    from,
+    _deleteAccess | _synchronize | _genericWrite,
+    _shareRead | _shareWrite | _shareDelete,
+    nullptr,
+    _openExisting,
+    _attributeNormal,
+    0,
+  );
+  calloc.free(from);
+  if (handle == _invalidHandle) return false;
+  // FILE_RENAME_INFO: the flags (4 bytes, then 4 of padding), the root
+  // folder's handle (8 bytes, zero for a full path), the length of the name
+  // in bytes (4 bytes), and the name in UTF-16.
+  final name = toPath.codeUnits;
+  final size = _renameNameOffset + name.length * 2 + 2;
+  final info = calloc<Uint8>(size);
+  try {
+    final data = ByteData.sublistView(info.asTypedList(size))
+      ..setUint32(
+        0,
+        _renameReplaceIfExists | _renamePosixSemantics,
+        Endian.little,
+      )
+      ..setUint32(_renameLengthOffset, name.length * 2, Endian.little);
+    for (var i = 0; i < name.length; i++) {
+      data.setUint16(_renameNameOffset + i * 2, name[i], Endian.little);
+    }
+    if (_setFileInformationByHandle(
+          handle,
+          _fileRenameInfoEx,
+          info.cast(),
+          size,
+        ) ==
+        0) {
+      return false;
+    }
+    _flushFileBuffers(handle);
+    return true;
+  } finally {
+    calloc.free(info);
+    _closeHandle(handle);
+  }
+}
+
+// Values from `winnt.h`, `fileapi.h` and `winbase.h`.
+const int _deleteAccess = 0x00010000;
+const int _synchronize = 0x00100000;
+const int _genericWrite = 0x40000000;
+const int _shareRead = 0x1;
+const int _shareWrite = 0x2;
+const int _shareDelete = 0x4;
+const int _openExisting = 3;
+const int _attributeNormal = 0x80;
+const int _invalidHandle = -1;
+
+/// `FileRenameInfoEx` in `FILE_INFO_BY_HANDLE_CLASS`.
+const int _fileRenameInfoEx = 22;
+const int _renameReplaceIfExists = 0x1;
+const int _renamePosixSemantics = 0x2;
+const int _renameLengthOffset = 16;
+const int _renameNameOffset = 20;
+
+final DynamicLibrary _kernel32 = DynamicLibrary.open('kernel32.dll');
+
+final int Function(Pointer<Utf16>, int, int, Pointer<Void>, int, int, int)
+_createFile = _kernel32
+    .lookupFunction<
+      IntPtr Function(
+        Pointer<Utf16>,
+        Uint32,
+        Uint32,
+        Pointer<Void>,
+        Uint32,
+        Uint32,
+        IntPtr,
+      ),
+      int Function(Pointer<Utf16>, int, int, Pointer<Void>, int, int, int)
+    >('CreateFileW');
+
+final int Function(int, int, Pointer<Void>, int) _setFileInformationByHandle =
+    _kernel32.lookupFunction<
+      Int32 Function(IntPtr, Int32, Pointer<Void>, Uint32),
+      int Function(int, int, Pointer<Void>, int)
+    >('SetFileInformationByHandle');
+
+final int Function(int) _flushFileBuffers = _kernel32
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+      'FlushFileBuffers',
+    );
+
+final int Function(int) _closeHandle = _kernel32
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');

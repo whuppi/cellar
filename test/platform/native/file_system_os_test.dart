@@ -3,7 +3,10 @@ import 'dart:typed_data';
 // White-box test of the NATIVE impl: imports the suffixed file directly
 // (the switch's analyzer view resolves to the web stub, which cannot
 // carry the io-typed `os:` parameter).
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
@@ -17,6 +20,24 @@ import '../../harness/temp_dir.dart';
 // injection. (POSIX can't simulate Windows' sharing violations, so
 // these prove the happy paths and the wiring — the violation branch is
 // covered by the Windows CI leg.)
+/// A PowerShell process that holds [path] open with a handle that shares
+/// read, write and delete access, as a virus scanner or an indexer opens a
+/// file. It prints `open` once it has the handle; when the file [release]
+/// appears it prints the first byte it reads through the handle, closes it
+/// and exits.
+Future<Process> _holdSharingDelete(String path, {required String release}) =>
+    Process.start('powershell', [
+      '-NoProfile',
+      '-Command',
+      [
+        "\$f = [IO.File]::Open('$path', 'Open', 'Read', 'ReadWrite,Delete')",
+        "[Console]::Out.WriteLine('open')",
+        "while (-not (Test-Path '$release')) { Start-Sleep -Milliseconds 20 }",
+        r'[Console]::Out.WriteLine($f.ReadByte())',
+        r'$f.Close()',
+      ].join('; '),
+    ]);
+
 void main() {
   group('retryWhileShared', () {
     FileSystemException refusal(int code) =>
@@ -112,6 +133,118 @@ void main() {
           ? 'the single-step replace is a Windows call'
           : false,
     );
+
+    test(
+      'Windows renameOver replaces a file that a handle with delete sharing '
+      'holds open, in one step: the holder keeps the file it opened',
+      () async {
+        final dir = await makeTempDir('os_seam_win_');
+        addTearDown(() => dir.delete(recursive: true));
+        final from = File('${dir.path}\\from');
+        final to = File('${dir.path}\\to');
+        await from.writeAsBytes([9, 9]);
+        await to.writeAsBytes([1]);
+        final release = File('${dir.path}\\release');
+        final holder = await _holdSharingDelete(to.path, release: release.path);
+        addTearDown(holder.kill);
+        final said = StreamIterator(
+          holder.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+        );
+        expect(await said.moveNext(), isTrue);
+        expect(said.current, 'open');
+
+        await WindowsFileSystemOs().renameOver(from.path, to.path);
+
+        expect(await to.readAsBytes(), Uint8List.fromList([9, 9]));
+        expect(await from.exists(), isFalse);
+        await release.writeAsBytes([]);
+        expect(await said.moveNext(), isTrue);
+        expect(said.current, '1', reason: 'the holder reads the old file');
+        expect(await holder.exitCode, 0);
+        await release.delete();
+        expect(
+          [for (final entity in dir.listSync()) entity.uri.pathSegments.last],
+          ['to'],
+          reason: 'nothing was moved aside',
+        );
+      },
+      timeout: const Timeout(Duration(minutes: 1)),
+      skip: !Platform.isWindows ? 'a Windows handle' : false,
+    );
+
+    test(
+      'Windows renameOver waits for a handle without delete sharing, and the '
+      'name answers with the old file until the rename is through',
+      () async {
+        final dir = await makeTempDir('os_seam_win_');
+        addTearDown(() => dir.delete(recursive: true));
+        final from = File('${dir.path}\\from');
+        final to = File('${dir.path}\\to');
+        await from.writeAsBytes([9, 9]);
+        await to.writeAsBytes([1]);
+        final holder = await to.open();
+        var held = true;
+        addTearDown(() async {
+          if (held) await holder.close();
+        });
+
+        var through = false;
+        final rename = WindowsFileSystemOs()
+            .renameOver(from.path, to.path)
+            .whenComplete(() => through = true);
+        for (var look = 0; look < 10; look++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          expect(through, isFalse);
+          expect(to.existsSync(), isTrue);
+        }
+        held = false;
+        await holder.close();
+        await rename;
+
+        expect(await to.readAsBytes(), Uint8List.fromList([9, 9]));
+      },
+      skip: !Platform.isWindows ? 'a Windows handle' : false,
+    );
+
+    test('a file replaced over and over is never absent to a reader that opens '
+        'it all along', () async {
+      final dir = await makeTempDir('os_seam_replace_');
+      addTearDown(() => dir.delete(recursive: true));
+      final sep = Platform.pathSeparator;
+      final path = '${dir.path}${sep}object';
+      await File(path).writeAsBytes([0]);
+
+      var replacing = true;
+      final replaced = Isolate.run(() async {
+        final os = FileSystemOs.current();
+        for (var round = 1; round <= 400; round++) {
+          final temp = '$path.next';
+          await File(temp).writeAsBytes([round & 0xff]);
+          await os.renameOver(temp, path);
+        }
+      }).whenComplete(() => replacing = false);
+
+      var reads = 0;
+      final absent = <String>[];
+      while (replacing) {
+        try {
+          await File(path).readAsBytes();
+          reads++;
+        } on PathNotFoundException catch (error) {
+          absent.add('$error');
+        } on FileSystemException catch (error) {
+          // Windows refuses an open for the instant of the rename.
+          if (error.osError?.errorCode != windowsSharingViolation &&
+              error.osError?.errorCode != windowsAccessDenied) {
+            rethrow;
+          }
+        }
+      }
+      await replaced;
+
+      expect(absent, isEmpty);
+      expect(reads, greaterThan(0));
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test(
       'iOS exclusion round-trips through the CFURL resource layer',
