@@ -173,11 +173,17 @@ void registerMaterializeBehaviorTests() {
         'exclusive=false returns the original file path (zero copy)',
         () async {
           final handle = await adapter.materialize('hello', exclusive: false);
-          expect(handle.path!, '${baseDir.path}/hello');
+          expect(handle.path!, startsWith('${baseDir.path}/.cellar/handles/'));
+          expect(handle.path!, isNot('${baseDir.path}/hello'));
           expect(handle.uri, Uri.file(handle.path!));
-          expect(handle.isSnapshot, isFalse);
+          expect(handle.isSnapshot, isTrue);
+          expect(
+            await File(handle.path!).readAsBytes(),
+            Uint8List.fromList('world'.codeUnits),
+          );
           await handle.release();
-          // Release is a no-op; the original must still exist.
+          // Release removes the link; the original must still exist.
+          expect(await File(handle.path!).exists(), isFalse);
           expect(await File('${baseDir.path}/hello').exists(), isTrue);
         },
       );
@@ -266,18 +272,30 @@ void registerMaterializeBehaviorTests() {
           // Path lives inside the cache dir — not the original ciphertext
           // location.
           expect(h1.path!.startsWith(cacheDir.path), isTrue);
-          expect(h1.isSnapshot, isFalse);
+          expect(h1.isSnapshot, isTrue);
           await h1.release();
-          // Release is a no-op for cache entries; the cached plaintext
+          // Release removes the handle's link; the cached plaintext entry
           // must still exist for reuse.
-          expect(await File(h1.path!).exists(), isTrue);
+          expect(await File(h1.path!).exists(), isFalse);
+          expect(
+            (await cacheAdapter.list(
+              '',
+            )).where((o) => o.key.startsWith('secret.dec.')),
+            hasLength(1),
+          );
 
-          // Second call hits the cache — same path, no re-decrypt.
+          // Second call hits the cache — one entry, no re-decrypt.
           final h2 = await encryptedWithCache.materialize(
             'secret',
             decrypt: true,
           );
-          expect(h2.path!, h1.path!);
+          expect(await File(h2.path!).readAsBytes(), bytes1);
+          expect(
+            (await cacheAdapter.list(
+              '',
+            )).where((o) => o.key.startsWith('secret.dec.')),
+            hasLength(1),
+          );
           await h2.release();
         },
       );

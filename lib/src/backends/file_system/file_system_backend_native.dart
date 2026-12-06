@@ -1,7 +1,9 @@
 import 'dart:async';
-import 'dart:io' show FileSystemException;
+import 'dart:io' show FileSystemException, PathNotFoundException;
 import 'dart:math';
 import 'dart:typed_data';
+
+import 'package:meta/meta.dart';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
@@ -580,6 +582,7 @@ class FileSystemBackend
       await _os.sweepTombstones(_baseDir);
       await _sweepWriteTemps();
       await _sweepVolumeSpaces();
+      await _sweepHandles();
     });
   }
 
@@ -1883,44 +1886,190 @@ class FileSystemBackend
     final present = await _reading(key, () => _os.fileExists(file));
     if (!present) throw FileNotFoundError(key);
 
-    if (!exclusive) {
-      // Shared access — return the original path. Zero copy.
+    // The handle is counted before anything is awaited, so the lease cannot
+    // be removed between its creation and the handle's folder.
+    _liveHandles++;
+    try {
+      await (exclusive ? _writing(key, _holdLease) : _reading(key, _holdLease));
+      final folder = '$_handlesFolder/$_handleInstance/${_handleCounter++}';
+      final path = '$folder/${file.split('/').last}';
+      final MaterializedFile? handle;
+      try {
+        handle = exclusive
+            ? await _copyHandle(key, file, folder, path)
+            : await _linkHandle(key, file, folder, path);
+      } catch (_) {
+        await _removeHandle(folder, path);
+        rethrow;
+      }
+      if (handle != null) return handle;
+      await _removeHandle(folder, path);
+      _liveHandles--;
+      await _holdLease();
+      _noticeMissingLinks();
       return MaterializedFile.file(
         path: file,
         key: key,
         isSnapshot: false,
-        release: () async {}, // no-op — original stays
+        release: () async {},
       );
+    } catch (_) {
+      _liveHandles--;
+      await _holdLease();
+      rethrow;
     }
+  }
 
-    // Exclusive — copy to a temp file the caller owns. The copy is a write:
-    // a full disk stops it as it stops any other.
-    final (tempDir, tempFile) = await _writing(key, () async {
-      final dir = await _os.createTempFolder('cellar_');
-      final copy = '$dir/${file.split('/').last}';
-      await _os.copyFile(file, copy);
-      return (dir, copy);
+  /// Hands out a copy of the object's file in the handle folder [folder]: a
+  /// write, so a full disk stops it as it stops any other.
+  Future<MaterializedFile> _copyHandle(
+    String key,
+    String file,
+    String folder,
+    String path,
+  ) async {
+    await _writing(key, () async {
+      await _os.createFolder(folder);
+      await _copyBody(file, key, path);
     });
+    return _handle(key, folder, path);
+  }
 
+  /// Hands out a hard link of the object's file in the handle folder
+  /// [folder]; null when the filesystem or the system makes no links and the
+  /// object's file exists, so the caller falls back to the object's own path.
+  Future<MaterializedFile?> _linkHandle(
+    String key,
+    String file,
+    String folder,
+    String path,
+  ) => _reading(key, () async {
+    await _os.createFolder(folder);
+    try {
+      await _os.hardLink(file, path);
+    } on PathNotFoundException {
+      throw FileNotFoundError(key);
+    } on FileSystemException {
+      if (!await _os.fileExists(file)) throw FileNotFoundError(key);
+      return null;
+    }
+    return _handle(key, folder, path);
+  });
+
+  MaterializedFile _handle(String key, String folder, String path) {
     return MaterializedFile.file(
-      path: tempFile,
+      path: path,
       key: key,
       isSnapshot: true,
       release: () async {
-        // Best-effort: an undeletable temp is orphaned in systemTemp,
-        // which the OS reclaims.
-        try {
-          await _os.deleteFile(tempFile);
-        } on FileSystemException {
-          return;
-        }
-        try {
-          await _os.deleteFolder(tempDir, recursive: false);
-        } on FileSystemException {
-          // Non-empty or held — the OS temp reaper owns it now.
-        }
+        await _removeHandle(folder, path);
+        _liveHandles--;
+        await _holdLease();
       },
     );
+  }
+
+  /// Removes the handle's file and its folder, not recursively. A failure is
+  /// swallowed: on Windows a file that a program holds open without delete
+  /// sharing cannot be removed, and the sweep removes it later.
+  Future<void> _removeHandle(String folder, String path) async {
+    try {
+      await _os.deleteFile(path);
+      await _os.deleteFolder(folder, recursive: false);
+    } on FileSystemException {
+      // Left for the sweep.
+    }
+  }
+
+  /// Tells [_onNotice], once, that the filesystem makes no hard links.
+  void _noticeMissingLinks() {
+    if (_linksNoticed) return;
+    _linksNoticed = true;
+    try {
+      _onNotice?.call(
+        'The filesystem of $_baseDir makes no hard links: the path that '
+        'materialize hands out is the stored file itself, so a write of the '
+        'key changes it and a delete of the key removes it.',
+      );
+    } catch (_) {
+      // A notice is told, never a reason to fail a read.
+    }
+  }
+
+  // ── Handles ──
+  //
+  // `handles/<instance>/<n>/<name>`, under the reserved folder: one folder
+  // per backend object, one per handle, so a handle never names another's
+  // file. `handles/<instance>/lease` says the instance is alive: a timer
+  // touches it while any handle is held, and the sweep of another instance
+  // removes an instance folder whose lease is a day old.
+
+  static const String _handlesFolderName = 'handles';
+
+  /// How often the lease of the backend object's handles is touched while one
+  /// is held; the sweep removes a lease after a day.
+  @visibleForTesting
+  static Duration handleLeasePeriod = const Duration(minutes: 10);
+
+  String get _handlesFolder => '$_reservedFolder/$_handlesFolderName';
+
+  String? _handleInstance;
+  int _handleCounter = 0;
+  int _liveHandles = 0;
+  bool _linksNoticed = false;
+  bool _leaseHeld = false;
+  Timer? _leaseTimer;
+
+  /// Serialises the creation and the removal of the lease, so a release that
+  /// takes the count to zero never removes the lease a new handle just made.
+  final KeyQueue _leaseQueue = KeyQueue();
+
+  String get _leasePath => '$_handlesFolder/$_handleInstance/lease';
+
+  /// Makes the lease exist while a handle is counted, and removes it, with
+  /// its timer and the instance folder, once none is.
+  Future<void> _holdLease() => _leaseQueue.run(_handlesFolder, () async {
+    if (_liveHandles > 0 && !_leaseHeld) {
+      final instance = _handleInstance ??= _randomTempName();
+      try {
+        await _os.createFolder('$_handlesFolder/$instance');
+        await _os.writeFile(_leasePath, Uint8List(0));
+      } on FileSystemException {
+        await _removeLease();
+        rethrow;
+      }
+      _leaseHeld = true;
+      _leaseTimer = Timer.periodic(handleLeasePeriod, (_) {
+        unawaited(_touchLease());
+      });
+    } else if (_liveHandles == 0 && _leaseHeld) {
+      _leaseHeld = false;
+      _leaseTimer?.cancel();
+      _leaseTimer = null;
+      await _removeLease();
+    }
+  });
+
+  /// Removes the lease and the instance folder, not recursively; a failure
+  /// is swallowed and the sweep of another instance removes what is left.
+  Future<void> _removeLease() async {
+    try {
+      await _os.deleteFile(_leasePath);
+      await _os.deleteFolder(
+        '$_handlesFolder/$_handleInstance',
+        recursive: false,
+      );
+    } on FileSystemException {
+      // Left for the sweep.
+    }
+  }
+
+  Future<void> _touchLease() async {
+    try {
+      await _os.setModified(_leasePath, DateTime.now());
+    } on FileSystemException {
+      // The next touch tries again.
+    }
   }
 
   // ── Volumes ──
@@ -2442,12 +2591,46 @@ class FileSystemBackend
     }
   }
 
+  /// Removes the instance folders of handles, those of backend objects that
+  /// died, whose lease is a day old by the rule and the clock of
+  /// [_removeIfOld]; a folder with no lease is judged by its own time. This
+  /// object's own folder stays whatever its age.
+  Future<void> _sweepHandles() async {
+    if (!await _os.folderExists(_handlesFolder)) return;
+    final cutoff = DateTime.now().subtract(_writeTempMaxAge);
+    final instances = [
+      await for (final entry in _os.listFolder(
+        _handlesFolder,
+        recursive: false,
+      ))
+        if (!entry.isFile) entry.path,
+    ];
+    for (final path in instances) {
+      if (path.substring(_parentOf(path).length + 1) == _handleInstance) {
+        continue;
+      }
+      try {
+        final modified =
+            (await _os.statFile('$path/lease'))?.modified ??
+            await _os.statFolder(path);
+        if (modified == null || !modified.isBefore(cutoff)) continue;
+        await _os.deleteFolder(path, recursive: true);
+      } on FileSystemException {
+        // Left for the next sweep.
+      }
+    }
+  }
+
   // ── Lifecycle ──
 
   @override
   Future<void> dispose() async {
-    // The filesystem needs no releasing — dispose just arms the guard so
-    // use-after-dispose fails fast instead of racing a torn-down owner.
+    // A handle stays valid until its release, and the sweep of another
+    // instance removes what is never released; dispose only stops the lease
+    // timer and arms the guard so use-after-dispose fails fast instead of
+    // racing a torn-down owner.
+    _leaseTimer?.cancel();
+    _leaseTimer = null;
     markDisposed();
   }
 }

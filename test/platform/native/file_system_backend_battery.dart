@@ -286,10 +286,19 @@ void registerFileSystemBackendTests() {
           () async {
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
             final handle = await backend.materialize('a', exclusive: false);
-            expect(handle.path!, '${tempDir.path}/a');
-            expect(File(handle.path!).existsSync(), isTrue);
+            expect(
+              handle.path!,
+              startsWith('${tempDir.path}/.cellar/handles/'),
+            );
+            expect(handle.path!, isNot('${tempDir.path}/a'));
+            expect(handle.isSnapshot, isTrue);
+            expect(
+              File(handle.path!).readAsBytesSync(),
+              Uint8List.fromList([1, 2, 3]),
+            );
             await handle.release();
-            // Original still exists (release was a no-op).
+            // Release removed the link; the original still exists.
+            expect(File(handle.path!).existsSync(), isFalse);
             expect(File('${tempDir.path}/a').existsSync(), isTrue);
           },
         );
