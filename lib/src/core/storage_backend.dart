@@ -301,7 +301,9 @@ abstract interface class StorageBackend {
   /// Fixed for the life of the backend: read it once, never probe by
   /// calling. A backend that offers nothing extra answers
   /// `BackendCapabilities.none()`; a decorator builds its value from its
-  /// inner backend's.
+  /// inner backend's. A backend that shares its store with other instances
+  /// and can count their commits offers `otherWriters`; without it the
+  /// lifecycle runner trusts the reports of this instance alone.
   BackendCapabilities get capabilities;
 
   // ── Lifecycle ──

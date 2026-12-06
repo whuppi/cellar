@@ -40,6 +40,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     move: this,
     storedBytes: _reports,
     conditions: conditions,
+    otherWriters: null,
   );
 
   /// A version no record has had before.

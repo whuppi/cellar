@@ -1,6 +1,7 @@
 import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/object_mover.dart';
+import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 
 /// What a backend can do beyond the `StorageBackend` contract, as a value.
@@ -23,6 +24,7 @@ final class BackendCapabilities {
     required this.move,
     required this.storedBytes,
     required this.conditions,
+    required this.otherWriters,
   });
 
   /// A backend that offers nothing beyond the contract.
@@ -35,7 +37,8 @@ final class BackendCapabilities {
       chunkStore = null,
       move = null,
       storedBytes = null,
-      conditions = false;
+      conditions = false,
+      otherWriters = null;
 
   /// The host of database files, or null when this backend cannot hold a
   /// file an engine opens in place.
@@ -64,4 +67,10 @@ final class BackendCapabilities {
   /// null versions. A wrapper answers true only when it passes every
   /// condition to a backend that does.
   final bool conditions;
+
+  /// What this backend knows of other instances that change the same store,
+  /// or null when it cannot tell: a caller that keeps a total then works as
+  /// it does for a store with one writer. A wrapper offers its inner backend's
+  /// object, unchanged.
+  final OtherWriters? otherWriters;
 }

@@ -17,6 +17,32 @@ void main() {
     if (tempDir.existsSync()) await tempDir.delete(recursive: true);
   });
 
+  group('Cellar.atPath notices', () {
+    test('a volume with file locks tells nothing, and a callback that throws '
+        'fails no open and no write', () async {
+      final notices = <String>[];
+      final quiet = Cellar.atPath(
+        tempDir.path,
+        name: 'notices',
+        onNotice: notices.add,
+      );
+      await quiet.open();
+      await quiet.write('a', Uint8List.fromList([1, 2, 3]));
+      await quiet.close();
+      expect(notices, isEmpty);
+
+      final throwing = Cellar.atPath(
+        tempDir.path,
+        name: 'notices',
+        onNotice: (_) => throw StateError('the callback failed'),
+      );
+      await throwing.open();
+      await throwing.write('b', Uint8List.fromList([4]));
+      expect(await throwing.read('b'), Uint8List.fromList([4]));
+      await throwing.close();
+    });
+  });
+
   group('Cellar.atPath', () {
     test('default bucket writes to {path}/default', () async {
       final cellar = Cellar.atPath(tempDir.path, name: 'exports');

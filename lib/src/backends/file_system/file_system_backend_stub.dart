@@ -30,9 +30,11 @@ class FileSystemBackend
     String baseDir, {
     bool osBackup = true,
     this.durability = Durability.relaxed,
+    void Function(String message)? onNotice,
   }) {
     throw UnsupportedError(
-      'FileSystemBackend($baseDir, osBackup: $osBackup) requires dart:io and is '
+      'FileSystemBackend($baseDir, osBackup: $osBackup, '
+      'onNotice: ${onNotice == null ? 'none' : 'set'}) requires dart:io and is '
       'not available on web.',
     );
   }

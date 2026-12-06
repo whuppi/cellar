@@ -8,6 +8,7 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
+import 'package:cellar/cellar.dart' show Cellar;
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
 import 'package:test/test.dart';
@@ -151,6 +152,32 @@ void runIndexedDbTwoInstancesBattery() {
 
       expect(notices, hasLength(1));
       expect(backend.coordination.acrossInstances, isFalse);
+    });
+
+    test('Cellar(onNotice:) hears once for the bucket, and a callback that '
+        'throws fails no open and no write', () async {
+      _shadowLocks();
+      expect(globalLockManager(), isNull);
+      final notices = <String>[];
+      final cellar = Cellar(
+        name: 'cellar_notice_${_databases++}',
+        onNotice: notices.add,
+      );
+      await cellar.open();
+      await cellar.write('k', Uint8List(10));
+      await cellar.write('k', Uint8List(20));
+      await cellar.close();
+      expect(notices, hasLength(1));
+      expect(notices.single, contains('Web Locks'));
+
+      final throwing = Cellar(
+        name: 'cellar_notice_${_databases++}',
+        onNotice: (_) => throw StateError('the callback failed'),
+      );
+      await throwing.open();
+      await throwing.write('k', Uint8List(10));
+      expect(await throwing.read('k'), Uint8List(10));
+      await throwing.close();
     });
 
     test(

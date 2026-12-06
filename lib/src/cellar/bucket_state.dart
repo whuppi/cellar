@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/cellar/eviction_marks.dart';
 
 /// What the runner saves about a bucket in the record under
-/// `StorageScope.stateKey`: the marks, the bytes evicted since the last turn,
+/// `stateKey`: the marks, the bytes evicted since the last turn,
 /// and the size and object count the runner last had. It is a hint, never a
 /// total: the runner loads the size as an estimate only.
 class BucketState {

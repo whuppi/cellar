@@ -11,6 +11,7 @@ Future<StorageBackend> initBackendForBucket({
   bool osBackup = true,
   Durability durability = Durability.relaxed,
   StorageRoots? roots,
+  void Function(String message)? onNotice,
 }) {
   throw UnsupportedError('Platform not supported');
 }
@@ -20,6 +21,7 @@ Future<StorageBackend> initBackendForBucket({
 Future<StorageBackend> initDefaultBackend({
   required String name,
   StorageRoots? roots,
+  void Function(String message)? onNotice,
 }) {
   throw UnsupportedError('Platform not supported');
 }

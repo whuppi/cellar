@@ -207,6 +207,9 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     // held to the manifest it was decided from: over a backing with no
     // conditions a conditional call is refused.
     conditions: _conditional,
+    // The commits of another instance are the backing's commits: this layer
+    // adds none of its own to count.
+    otherWriters: _backing.capabilities.otherWriters,
   );
 
   /// What this layer says about the stored bytes of its objects. Each report
@@ -286,7 +289,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
 
   /// The key of the object that owns the record [recordKey], or null when
   /// it is not one of this layer's records.
-  String? _ownerOf(String recordKey) {
+  static String? recordOwner(String recordKey) {
     if (recordKey.endsWith(manifestSuffix)) {
       return recordKey.substring(0, recordKey.length - manifestSuffix.length);
     }
@@ -299,13 +302,13 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   StorageError _named(StorageError error, List<String> keys) {
     final named = error.key;
     if (named == null || keys.contains(named)) return error;
-    final owner = _ownerOf(named);
+    final owner = recordOwner(named);
     if (owner == null || !keys.contains(owner)) return error;
     // A conflict between two records names the other record too.
     if (error is KeyConflictError) {
       return KeyConflictError(
         owner,
-        conflictsWith: _ownerOf(error.conflictsWith) ?? error.conflictsWith,
+        conflictsWith: recordOwner(error.conflictsWith) ?? error.conflictsWith,
       );
     }
     return rekeyed(error, owner);
@@ -338,7 +341,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       return await body();
     } on StorageError catch (error, stack) {
       final named = error.key;
-      if (named == null || named == prefix || _ownerOf(named) == null) {
+      if (named == null || named == prefix || recordOwner(named) == null) {
         rethrow;
       }
       Error.throwWithStackTrace(rekeyed(error, prefix), stack);
@@ -491,7 +494,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     String? source,
     bool removesGarbage = true,
     required Future<void> Function(_Round round) apply,
-  }) {
+  }) async {
     Future<void> rounds({required bool alone, required bool sourceAlone}) =>
         _rounds(
           key,
@@ -501,13 +504,47 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
           sourceAlone: sourceAlone,
           apply: apply,
         );
-    if (!removesGarbage) return rounds(alone: false, sourceAlone: false);
     Future<void> holdingKey(bool sourceAlone) => _coordination.alone(
       key,
       (alone) => rounds(alone: alone, sourceAlone: sourceAlone),
     );
-    if (source == null) return holdingKey(false);
-    return _coordination.alone(source, holdingKey);
+    try {
+      if (!removesGarbage) {
+        return await rounds(alone: false, sourceAlone: false);
+      }
+      if (source == null) return await holdingKey(false);
+      return await _coordination.alone(source, holdingKey);
+    } finally {
+      _retryOwed();
+    }
+  }
+
+  /// The keys whose cleanup the reader of another instance left owed, oldest
+  /// first, and the most it holds: a key forgotten when it is full is found
+  /// by the sweep at the next open.
+  final Set<String> _owedElsewhere = {};
+  static const int _owedLimit = 1024;
+
+  /// Notes that the cleanup of [key] was refused because another instance
+  /// reads it. The key goes to the end of the set.
+  void _owedByOthers(String key) {
+    _owedElsewhere
+      ..remove(key)
+      ..add(key);
+    if (_owedElsewhere.length > _owedLimit) {
+      _owedElsewhere.remove(_owedElsewhere.first);
+    }
+  }
+
+  /// When a commit or delete of any key ends: tries the cleanup of the oldest
+  /// key that another instance's reader left owed, in the background, as the
+  /// sweep does. A refusal puts the key back at the end of the set. With the
+  /// set empty a commit does nothing more than it did.
+  void _retryOwed() {
+    if (_closing || _owedElsewhere.isEmpty) return;
+    final key = _owedElsewhere.first;
+    _owedElsewhere.remove(key);
+    _oweCleanUp(key);
   }
 
   Future<void> _rounds(
@@ -1056,7 +1093,11 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     if (_closing || state == null || state.readers > 0) return;
     state.cleanupOwed = false;
     await _coordination.alone(key, (alone) async {
-      if (!alone) return;
+      if (!alone) {
+        _owedByOthers(key);
+        return;
+      }
+      _owedElsewhere.remove(key);
       final manifest = await _readManifest(key);
       final garbage = await _garbageAmong(
         key,
@@ -1329,9 +1370,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     final owned = <String, List<String>>{};
     for (final recordKey in await _listKeys(prefix)) {
       final isManifest = recordKey.endsWith(manifestSuffix);
-      final owner = isManifest
-          ? recordKey.substring(0, recordKey.length - manifestSuffix.length)
-          : chunkRecordOwner(recordKey)?.key;
+      final owner = recordOwner(recordKey);
       if (owner == null || !owner.startsWith(prefix)) continue;
       final records = owned.putIfAbsent(owner, () => []);
       // The manifest goes first, as in [delete].

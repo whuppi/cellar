@@ -38,6 +38,7 @@ import '../batteries/state_record_battery.dart';
 import '../batteries/state_scope_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
+import '../batteries/two_writers_battery.dart';
 import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
@@ -50,6 +51,7 @@ import '../platform/web/database_file_battery.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
 import '../platform/web/indexed_db_conditions_battery.dart';
+import '../platform/web/indexed_db_other_writers_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
 
 import 'package:cellar/cellar_lowlevel.dart';
@@ -370,5 +372,19 @@ void main() {
   runIndexedDbCommitBattery();
   runIndexedDbConditionsBattery();
   runIndexedDbTwoInstancesBattery();
+  runIndexedDbOtherWritersBattery();
+  runTwoWritersBattery('IndexedDbBackend', () {
+    final name = 'cellar_two_writers_${dbCounter++}';
+    final a = IndexedDbBackend(dbName: name, chunkSize: sameKeyChunkSize);
+    final b = IndexedDbBackend(dbName: name, chunkSize: sameKeyChunkSize);
+    return (
+      a: a,
+      b: b,
+      close: () async {
+        await a.dispose();
+        await b.dispose();
+      },
+    );
+  }, seeds: 4);
   runDatabaseFileBattery();
 }

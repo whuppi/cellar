@@ -24,6 +24,7 @@ import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_mover.dart';
+import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/core/errors.dart';
 
@@ -128,6 +129,8 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
     // The chunk layer's: the version of an object is the version of its
     // manifest record, and a database file has none.
     conditions: super.capabilities.conditions,
+    // The raw store's: every commit of an object is one of its transactions.
+    otherWriters: super.capabilities.otherWriters,
   );
 
   final StoredBytesReports _databaseFileReports = StoredBytesReports();
@@ -479,7 +482,7 @@ final class _IndexedDbMover implements ObjectMover {
 
 class _RawIndexedDbBackend
     with DisposeGuard
-    implements StorageBackend, ChunkStoreBacking {
+    implements StorageBackend, ChunkStoreBacking, OtherWriters {
   _RawIndexedDbBackend({required String dbName, required Durability durability})
     : _dbName = dbName,
       _durability = durability;
@@ -515,6 +518,7 @@ class _RawIndexedDbBackend
     // Every record has a version, and a condition is checked inside the
     // transaction of the change.
     conditions: true,
+    otherWriters: this,
   );
 
   @override
@@ -682,22 +686,118 @@ class _RawIndexedDbBackend
   ///
   /// [body] is synchronous and must stay so: a body written `async` is
   /// refused at run time.
+  ///
+  /// A write that [counts] reads the number of commits of the objects store
+  /// first and puts it back raised by one, in the same transaction, so a
+  /// change that commits is counted and one that does not is not. The read
+  /// is placed before the body's own requests, so a prefix delete that wipes
+  /// the store still finds the number it read and puts it back, raised, after
+  /// its range delete. A counted write opens the objects store as well. When
+  /// the transaction has completed, the count is told to [_commitCounted],
+  /// and then [onCommitted] runs; both before the returned future completes.
   Future<T> _write<T>(
     List<String> stores,
     String key,
-    T Function(_WriteTx tx) body,
-  ) async {
+    T Function(_WriteTx tx) body, {
+    bool counts = true,
+    void Function()? onCommitted,
+  }) async {
+    final db = await _getDb((failure) => _writeFailed(key, failure));
+    int? others;
     final result = await _commit(
-      await _getDb((failure) => _writeFailed(key, failure)),
-      stores,
+      db,
+      [...stores, if (counts && !stores.contains(_storeName)) _storeName],
       key,
-      body,
+      (tx) {
+        if (counts) {
+          final files = tx.store(_storeName);
+          tx.read(files.get(_commitsKey.toJS), (current) {
+            final count = current == null ? 0 : (current as JSNumber).toDartInt;
+            others = count - _own;
+            files.put((count + 1).toJS, _commitsKey.toJS);
+          });
+        }
+        return body(tx);
+      },
       durability: _durability,
       failed: _writeFailed,
+      onCommitted: () {
+        if (counts) _commitCounted(others);
+        onCommitted?.call();
+      },
     );
     _firstWriteFailure = null;
     return result;
   }
+
+  // ── Other writers ──
+  //
+  // The objects store holds one more record, at [_commitsKey]: the number of
+  // commits ever made to the store by any instance, raised by each commit
+  // inside its own transaction. This instance counts its own commits, when
+  // their transactions complete, in [_own]. Transactions with overlapping
+  // scopes run in the order they were created, and every counted commit
+  // opens the objects store, so a commit created before another has
+  // completed, and been counted in [_own], before the other reads the number:
+  // what a transaction reads less [_own] is the commits of other instances,
+  // whatever this instance has in flight, and a commit that fails is in
+  // neither.
+
+  /// The key of the number of commits. No object key can be this one: a
+  /// segment of a key starts with a letter or a digit.
+  static const String _commitsKey = '$reservedFolderName/commits';
+
+  /// The commits of this instance that have completed and were counted.
+  int _own = 0;
+
+  /// What [mark] answered, or the last counted commit read, last: the commits
+  /// of other instances. Null before this instance has looked.
+  int? _othersSeen;
+
+  final OtherWritersListeners _otherWriterListeners = OtherWritersListeners();
+
+  /// A counted commit of this instance completed; [others] is what it read
+  /// of the commits of other instances, null when it read nothing.
+  void _commitCounted(int? others) {
+    _own++;
+    if (others == null) return;
+    final seen = _othersSeen != null && _othersSeen != others;
+    _othersSeen = others;
+    if (seen) _otherWriterListeners.seen();
+  }
+
+  @override
+  Future<int> mark() async {
+    checkNotDisposed();
+    int? count;
+    int? others;
+    // A write transaction that writes nothing: it is ordered among this
+    // instance's own commits, which are counted in [_own] when theirs
+    // complete, before this one's completes.
+    await _write<void>(
+      [_storeName],
+      '',
+      (tx) {
+        tx.read(tx.store(_storeName).get(_commitsKey.toJS), (current) {
+          count = current == null ? 0 : (current as JSNumber).toDartInt;
+        });
+      },
+      counts: false,
+      onCommitted: () => others = _othersSeen = count! - _own,
+    );
+    return others!;
+  }
+
+  /// A commit counts and becomes visible in one transaction, so there is
+  /// nothing to wait for.
+  @override
+  Future<void> settle() async {
+    checkNotDisposed();
+  }
+
+  @override
+  void Function() listen(void Function() onSeen) =>
+      _otherWriterListeners.add(onSeen);
 
   // ── Write ──
 
@@ -733,7 +833,9 @@ class _RawIndexedDbBackend
         );
         put();
       });
-    });
+      // A put of one record is a chunk of a fill, not a commit of an object:
+      // nothing a listing shows changes until the commit that names it.
+    }, counts: false);
   }
 
   @override
@@ -827,7 +929,7 @@ class _RawIndexedDbBackend
 
   @override
   Future<List<ObjectInfo>> list(String prefix) => _reading(prefix, () async {
-    final keyRange = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+    final keyRange = _recordRange(prefix, null);
     final store = await _readStore(prefix);
     final cursorRequest = store.openCursor(keyRange);
 
@@ -904,9 +1006,19 @@ class _RawIndexedDbBackend
   /// The range of the keys that begin with [prefix] and, when [after] is
   /// given, come after it. The browser keeps keys in UTF-16 code-unit order,
   /// the order Dart compares strings in.
-  web.IDBKeyRange _recordRange(String prefix, String? after) => after == null
-      ? web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS)
-      : web.IDBKeyRange.bound(after.toJS, '$prefix\uffff'.toJS, true);
+  ///
+  /// The number of commits ([_commitsKey]) sorts before every key an object
+  /// record can have, so a range that would begin at or before it begins after
+  /// it: no listing shows it, and a page of records is never one short.
+  web.IDBKeyRange _recordRange(String prefix, String? after) {
+    if (_commitsKey.startsWith(prefix) &&
+        (after == null || after.compareTo(_commitsKey) < 0)) {
+      after = _commitsKey;
+    }
+    return after == null
+        ? web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS)
+        : web.IDBKeyRange.bound(after.toJS, '$prefix\uffff'.toJS, true);
+  }
 
   @override
   Future<List<String>> listKeys(String prefix, {String? after, int? limit}) =>
@@ -986,6 +1098,15 @@ class _RawIndexedDbBackend
     }
     final errorKey = puts.keys.firstOrNull ?? deletes.firstOrNull ?? '';
     final checked = absent.isNotEmpty || noManifestUnder != null;
+    // The step of the record the lifecycle runner keeps is not a change of an
+    // object: every record it puts or deletes belongs to a state key.
+    final records = [...puts.keys, ...deletes];
+    final isStateStep =
+        records.isNotEmpty &&
+        records.every((record) {
+          final owner = ChunkedBackend.recordOwner(record);
+          return owner != null && isStateKey(owner);
+        });
     return _write([_storeName, if (checked) _enginesStore], errorKey, (tx) {
       void place() {
         final store = tx.store(_storeName);
@@ -1070,7 +1191,7 @@ class _RawIndexedDbBackend
           if (pending == 0 && !tx.failed) checkPresent();
         });
       }
-    });
+    }, counts: !isStateStep);
   }
 
   /// Places, inside [tx] (which spans the objects and the registry of database
@@ -1523,6 +1644,7 @@ Future<T> _commit<T>(
   T Function(_WriteTx tx) body, {
   required Durability durability,
   required WriteError Function(String key, Object? failure) failed,
+  void Function()? onCommitted,
 }) {
   final web.IDBTransaction tx;
   try {
@@ -1540,6 +1662,7 @@ Future<T> _commit<T>(
   T? result;
   StorageError failedWrite(Object? failure) => failed(key, failure);
   tx.oncomplete = _guarded(completer, failedWrite, (web.Event event) {
+    onCommitted?.call();
     completer.complete(result as T);
   }).toJS;
   // A failed request bubbles its error here, then aborts the transaction.

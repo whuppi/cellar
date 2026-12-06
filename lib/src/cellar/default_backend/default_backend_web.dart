@@ -18,6 +18,8 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 /// `osBackup` is also a no-op on web — there's no iCloud/Time Machine
 /// equivalent for IndexedDB.
 /// `durability` is the durability hint of every write transaction.
+/// `onNotice` hears, once, that the page has no Web Locks, so other tabs on
+/// the bucket's database are not coordinated with this one.
 Future<StorageBackend> initBackendForBucket({
   required String name,
   required String bucket,
@@ -25,9 +27,14 @@ Future<StorageBackend> initBackendForBucket({
   bool osBackup = true,
   Durability durability = Durability.relaxed,
   StorageRoots? roots,
+  void Function(String message)? onNotice,
 }) async {
   return _sweeping(
-    IndexedDbBackend(dbName: '${name}__$bucket', durability: durability),
+    IndexedDbBackend(
+      dbName: '${name}__$bucket',
+      durability: durability,
+      onNotice: onNotice,
+    ),
   );
 }
 
@@ -35,12 +42,14 @@ Future<StorageBackend> initBackendForBucket({
 /// that need a bare local backend with no buckets — e.g. as the
 /// local-cache layer of a custom remote-backend composition.
 ///
-/// On web this is an [IndexedDbBackend] named [name].
+/// On web this is an [IndexedDbBackend] named [name]. [onNotice] is as in
+/// [initBackendForBucket].
 Future<StorageBackend> initDefaultBackend({
   required String name,
   StorageRoots? roots,
+  void Function(String message)? onNotice,
 }) async {
-  return _sweeping(IndexedDbBackend(dbName: name));
+  return _sweeping(IndexedDbBackend(dbName: name, onNotice: onNotice));
 }
 
 /// Starts [backend]'s sweep without waiting for it, and ignores its failure:

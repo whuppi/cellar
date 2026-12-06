@@ -39,11 +39,13 @@ import '../batteries/state_record_battery.dart';
 import '../batteries/state_scope_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
+import '../batteries/two_writers_battery.dart';
 import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/same_key_stacks.dart';
+import '../harness/volatile_file_system.dart';
 
 import 'package:cellar/cellar_lowlevel.dart' hide FileSystemBackend;
 
@@ -100,6 +102,19 @@ void main() {
   runPureSameKeyBatteries();
   runPureStoredBytesBatteries();
   runPureStoredTotalModelBatteries(seeds: 20);
+  runTwoWritersBattery('FileSystemBackend', () {
+    final disk = VolatileFileSystem();
+    final a = FileSystemBackend('/store', os: disk);
+    final b = FileSystemBackend('/store', os: disk);
+    return (
+      a: a,
+      b: b,
+      close: () async {
+        await a.dispose();
+        await b.dispose();
+      },
+    );
+  }, seeds: 10);
   runSameKeyChunkBattery('over InMemory', atomic: false);
   runSameKeyChunkBattery('over a chunk store', atomic: true);
   runScopeBattery();

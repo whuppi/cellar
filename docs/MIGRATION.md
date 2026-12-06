@@ -391,8 +391,11 @@ BackendCapabilities get capabilities => BackendCapabilities(
   move: inner.capabilities.move,
   storedBytes: inner.capabilities.storedBytes,
   conditions: inner.capabilities.conditions,
+  otherWriters: inner.capabilities.otherWriters,
 );
 ```
+The `BackendCapabilities` constructor has a required `otherWriters` field: an `OtherWriters` that says whether another instance (a tab, a process, an isolate) has changed the store since a number it gave earlier. Pass `otherWriters: null` when your backend cannot tell, and the lifecycle runner then trusts the reports of this instance alone, as it does for a store with one writer. Pass `inner.capabilities.otherWriters` when your wrapper's commits are the inner backend's. A backend of your own that can count the commits of every instance (a shared counter raised inside each commit of an object, never by a put of a chunk) implements `OtherWriters` (`mark`, `settle`, `listen`) and offers itself; the documentation of `OtherWriters` states what a mark must and must not move.
+
 The `BackendCapabilities` constructor has a required `storedBytes` field, so every call of it needs one more argument. It is a `StoredBytesReporter` that says what the backend did to the stored bytes of its objects, or null when it says nothing (a caller must then walk the listing to know a total). Pass `storedBytes: null` for a backend that reports nothing. Pass `inner.capabilities.storedBytes` only when your wrapper's own listing names the same keys with the same sizes as the inner backend's, since a report speaks of what `listPage` would answer. A backend of your own that wants to report builds a `StoredBytesReports`, gives notice with `changing(key, before: …)` inside the key's commit queue before the first step that changes a listing, closes every notice with `changed(key, before: …, after: …)` (equal sizes when nothing changed) or `unknown(prefix)` on every path, calls `unknown(prefix)` before and after a change it does not measure, and offers the object as `storedBytes`; the documentation of `StoredBytesReporter` states the rules of a report.
 
 The `BackendCapabilities` constructor also has a required `move` field. Pass `move: null` and `StorageScope.move` keeps copying the object and then deleting the source, which is what it did before. Pass `inner.capabilities.move` only when moving through your wrapper gives the same result as moving through the inner backend: the inner mover is called with the keys as they are, and your wrapper never sees the call. A wrapper that stores an object under a name derived from its key (as a chunk layer does) passes `move: null`. A backend that can rename an object implements `ObjectMover` (`Future<void> move(String sourceKey, String destKey)`, whose documentation states the promise: the destination holds the object with its content type, metadata and last-modified time and the source none, a crash leaves the source or both and never neither, a missing source is a `FileNotFoundError`, and the key rule applies to the destination) and offers itself as `move: this`; `runStorageBackendConformance` then checks it.
@@ -532,7 +535,7 @@ After:
 await cellar.read(key);
 ```
 
-**Reading the size of a bucket** — `cellar.storedBytes()` answers the stored bytes of a bucket, the quantity `maxBytes` limits. After the first call it needs no listing, since the backend reports every change; `totalSize('')` lists the bucket each time.
+**Reading the size of a bucket** — `cellar.storedBytes()` answers the stored bytes of a bucket, the quantity `maxBytes` limits. After the first call it needs no listing, since the backend reports every change, until another instance (a tab, a process) writes to the same store: the next call then lists again; `totalSize('')` lists the bucket each time.
 
 ### Behaviour that changes without a compile error
 
