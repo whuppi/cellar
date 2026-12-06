@@ -379,6 +379,60 @@ void registerFileSystemOsTests() {
           : false,
     );
 
+    group('hardLink', () {
+      late Directory dir;
+      late FileSystemOs os;
+      late String first;
+      late String link;
+
+      setUp(() async {
+        dir = await makeTempDir('os_link_');
+        addTearDown(() => dir.delete(recursive: true));
+        os = FileSystemOs.current();
+        first = '${dir.path}${Platform.pathSeparator}first';
+        link = '${dir.path}${Platform.pathSeparator}link';
+        await File(first).writeAsBytes([1, 2, 3]);
+      });
+
+      test('a link reads the same bytes as the first name', () async {
+        await os.hardLink(first, link);
+        expect(await File(link).readAsBytes(), Uint8List.fromList([1, 2, 3]));
+      });
+
+      test('after renameOver of a new file over the first name the link '
+          'still reads the old bytes', () async {
+        await os.hardLink(first, link);
+        final next = '${dir.path}${Platform.pathSeparator}next';
+        await File(next).writeAsBytes([9, 9]);
+        await os.renameOver(next, first);
+        expect(await File(first).readAsBytes(), Uint8List.fromList([9, 9]));
+        expect(await File(link).readAsBytes(), Uint8List.fromList([1, 2, 3]));
+      });
+
+      test('after deleteFile of the first name the link still reads the '
+          'bytes', () async {
+        await os.hardLink(first, link);
+        await os.deleteFile(first);
+        expect(await File(first).exists(), isFalse);
+        expect(await File(link).readAsBytes(), Uint8List.fromList([1, 2, 3]));
+      });
+
+      test('a missing source throws PathNotFoundException', () async {
+        await expectLater(
+          os.hardLink('${dir.path}${Platform.pathSeparator}none', link),
+          throwsA(isA<PathNotFoundException>()),
+        );
+        expect(await File(link).exists(), isFalse);
+      });
+
+      test('deleting the link leaves the first name whole', () async {
+        await os.hardLink(first, link);
+        await os.deleteFile(link);
+        expect(await File(link).exists(), isFalse);
+        expect(await File(first).readAsBytes(), Uint8List.fromList([1, 2, 3]));
+      });
+    });
+
     test('current() returns the default on Linux-like fallthrough', () {
       // On the machine running this suite, current() must return SOME
       // implementation without throwing.

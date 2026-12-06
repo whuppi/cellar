@@ -21,6 +21,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
+import 'package:cellar/src/backends/file_system/os/posix_link.dart';
 import 'package:cellar/src/backends/file_system/os/posix_lock.dart';
 import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
@@ -183,6 +184,12 @@ abstract interface class FileSystemOs {
     required Durability level,
   });
 
+  /// Makes [linkPath] a second name of the file at [existingPath]: the same
+  /// bytes, no copy. Throws a [PathNotFoundException] when [existingPath]
+  /// names no file, and a [FileSystemException] carrying the system's error
+  /// when the filesystem or the system refuses links.
+  Future<void> hardLink(String existingPath, String linkPath);
+
   /// Whether [error] says the disk has no room left or the user is over
   /// their quota, by the error number of this OS (see
   /// [FileSystemException.osError]). The numbers differ between operating
@@ -293,6 +300,10 @@ class DefaultFileSystemOs implements FileSystemOs {
       await file.close();
     }
   }
+
+  @override
+  Future<void> hardLink(String existingPath, String linkPath) =>
+      linkPosix(existingPath, linkPath);
 
   @override
   Future<void> setModified(String path, DateTime time) =>
