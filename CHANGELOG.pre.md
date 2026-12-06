@@ -222,7 +222,7 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - Fixed listing a filesystem bucket reading one object's metadata at a time — `list` now reads many at once, in batches of 32
 - Fixed zero-byte encrypted files failing to read — encryptors that frame an empty file as one empty final chunk (MAC only) no longer trip the geometry check, which now rejects only a final unit shorter than a bare MAC
 - Fixed a filesystem `write` or `copy` interrupted by a crash leaving a short or empty object that read as complete — each now fills a temp file and renames it over the key, so the old or the new object is always whole
-- Fixed a replaced object being briefly absent on Windows — the rename now replaces the file in one step
+- Fixed a replaced object being briefly absent on Windows — the rename now replaces the file in one step, also while another handle has the file open: a handle that shares delete access (a virus scanner) no longer makes the write move the old file aside first, and a handle that does not is waited for
 - Fixed write temps left by a crash being kept forever — they are now removed at open once a day old
 - Fixed a filesystem write that had returned being lost, or left empty, by a power cut — the data is now flushed before the rename and the folder after it
 - Fixed a deleted object coming back after a power cut — a delete now flushes its folder before it returns
