@@ -144,6 +144,27 @@ class _CountingBackend extends ForwardingBackend {
   }
 }
 
+/// Removes the object once, just before its first materialize, as another
+/// instance that wipes the store between the check and the call does.
+class _VanishingOnce extends ForwardingBackend {
+  _VanishingOnce(super.inner);
+
+  bool armed = true;
+
+  @override
+  Future<MaterializedFile> materialize(
+    String key, {
+    bool decrypt = true,
+    bool exclusive = false,
+  }) async {
+    if (armed) {
+      armed = false;
+      await inner.delete(key);
+    }
+    return super.materialize(key, decrypt: decrypt, exclusive: exclusive);
+  }
+}
+
 // ══════════════════════════════════════════════════════════════════════════
 // Tests
 // ══════════════════════════════════════════════════════════════════════════
@@ -510,6 +531,21 @@ void registerMaterializeBehaviorTests() {
         expect(await File(again.path!).readAsBytes(), content);
         await again.release();
         await held.release();
+        expect(await cacheAdapter.list(''), isEmpty);
+      });
+
+      test('an entry removed between the check and the call is filled '
+          'again', () async {
+        final vanishing = _VanishingOnce(cacheAdapter);
+        final enc = build(cache: vanishing);
+        final content = Uint8List.fromList(List<int>.generate(5000, (i) => i));
+        await enc.write('k', content);
+
+        final handle = await enc.materialize('k');
+
+        expect(vanishing.armed, isFalse);
+        expect(await File(handle.path!).readAsBytes(), content);
+        await handle.release();
         expect(await cacheAdapter.list(''), isEmpty);
       });
 

@@ -1181,19 +1181,32 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   /// first-materialize waits for the sweep instead of racing it — a temp
   /// written mid-sweep could otherwise be reclaimed while still in use.
   Future<void> _sweepDecryptTemps() => _tempSweep ??= () async {
+    // By pages of keys: the walk reads no object's metadata, whatever the
+    // store holds.
     for (final store in [?_decryptCache, _inner]) {
-      final leftovers = await store.list('');
-      for (final obj in leftovers) {
-        if (!obj.key.contains(decryptTempMarker)) continue;
-        try {
-          await store.delete(obj.key);
-        } on StorageError {
-          // Best-effort — an undeletable leftover is retried on the
-          // next instance's sweep.
+      String? cursor;
+      do {
+        final page = await store.listPage(
+          '',
+          cursor: cursor,
+          limit: _tempSweepPage,
+        );
+        for (final entry in page.entries) {
+          if (!entry.key.contains(decryptTempMarker)) continue;
+          try {
+            await store.delete(entry.key);
+          } on StorageError {
+            // Best-effort — an undeletable leftover is retried on the
+            // next instance's sweep.
+          }
         }
-      }
+        cursor = page.cursor;
+      } while (cursor != null);
     }
   }();
+
+  /// Keys read at once by [_sweepDecryptTemps].
+  static const int _tempSweepPage = 500;
 
   /// Content-addressed cache key — stable across calls for the same file
   /// version, superseded (and reaped) when the file is rewritten.
