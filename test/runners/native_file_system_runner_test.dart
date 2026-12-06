@@ -17,6 +17,7 @@ import '../platform/native/file_system_errors_battery.dart';
 import '../platform/native/file_system_flush_battery.dart';
 import '../platform/native/file_system_flush_calls_battery.dart';
 import '../platform/native/file_system_foreign_files_battery.dart';
+import '../platform/native/file_system_handle_battery.dart';
 import '../platform/native/file_system_key_namespace_battery.dart';
 import '../platform/native/file_system_kill_battery.dart';
 import '../platform/native/file_system_leftover_battery.dart';
@@ -61,6 +62,7 @@ void main() {
   registerFileSystemFlushTests();
   registerFileSystemFlushCallsTests();
   registerFileSystemForeignFilesTests();
+  registerFileSystemHandleTests();
   registerFileSystemKeyNamespaceTests();
   registerFileSystemKillTests();
   registerFileSystemLeftoverTests();

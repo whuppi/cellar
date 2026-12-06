@@ -1,6 +1,6 @@
 // vm-only: implements FileSystemOs, whose port file imports dart:io.
 import 'dart:async';
-import 'dart:io' show FileSystemException;
+import 'dart:io' show FileSystemException, OSError, PathNotFoundException;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
@@ -537,6 +537,39 @@ class VolatileFileSystem implements FileSystemOs {
     inode.pending = Uint8List.fromList(source.visible);
     inode.modified = _now();
     await onCopyFile?.call(fromPath, toPath);
+  }
+
+  /// When true, [hardLink] throws as a filesystem that has no links does.
+  bool refuseHardLinks = false;
+
+  @override
+  Future<void> hardLink(String existingPath, String linkPath) async {
+    _mutate();
+    if (refuseHardLinks) {
+      throw FileSystemException(
+        'links refused',
+        linkPath,
+        const OSError('EPERM', 1),
+      );
+    }
+    final source = _lookup(existingPath);
+    if (source is! _Inode) {
+      throw PathNotFoundException(
+        existingPath,
+        const OSError('No such file or directory', 2),
+      );
+    }
+    final parent = _parentOf(linkPath);
+    if (parent == null) throw _missing(linkPath);
+    if (parent.view().containsKey(_nameOf(linkPath))) {
+      throw FileSystemException(
+        'File exists',
+        linkPath,
+        const OSError('EEXIST', 17),
+      );
+    }
+    parent.modified = _folderNow();
+    parent.pending.add(_Link(_nameOf(linkPath), source));
   }
 
   /// How many locks were held, by any backend on this disk, at each

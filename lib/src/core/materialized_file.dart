@@ -63,9 +63,10 @@ class MaterializedFile {
   /// completes with the first.
   ///
   /// What the first call does depends on how this was made:
-  /// - Local + `exclusive: false` + unencrypted: nothing (the stored file is
-  ///   what was returned).
-  /// - Local + `exclusive: true`: deletes the temp copy.
+  /// - Local + `exclusive: false` + unencrypted: removes the hard link (the
+  ///   stored file stays); where the filesystem has no links, nothing, since
+  ///   the stored file is what was returned.
+  /// - Local + `exclusive: true`: removes the copy.
   /// - Local + decrypted-cache: the cache entry remains; cleaned on the
   ///   next eviction sweep.
   /// - Web (IndexedDB): revokes the Blob URL.

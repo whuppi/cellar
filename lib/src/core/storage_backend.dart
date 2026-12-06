@@ -263,16 +263,16 @@ abstract interface class StorageBackend {
   /// no effect. Default: `true` (callers usually want readable content).
   ///
   /// [exclusive] — if `true`, the caller gets a private copy they may
-  /// modify or delete. If `false`, the caller gets shared access; on local
-  /// backends this returns the original file path (zero copy). Default:
-  /// `false`.
+  /// modify or delete. If `false`, the caller gets shared access; on the
+  /// filesystem this is a hard link to the stored file (no copy), which a
+  /// write or a delete of the key does not change. Default: `false`.
   ///
   /// ## Behavior matrix
   ///
   /// | Backend   | encrypted? | decrypt | exclusive | Result                        |
   /// |-----------|-----------|---------|-----------|-------------------------------|
-  /// | Local     | no        | any     | false     | Original path (zero copy)     |
-  /// | Local     | no        | any     | true      | Copy to temp                  |
+  /// | Local     | no        | any     | false     | Hard link to the stored file (no copy); the object's own path where the filesystem has no links |
+  /// | Local     | no        | any     | true      | Copy in the bucket's handles folder |
   /// | Local     | yes       | true    | false     | Decrypt to cache (reusable)   |
   /// | Local     | yes       | true    | true      | Decrypt to temp (caller owns) |
   /// | Local     | yes       | false   | false     | Original encrypted path       |
@@ -284,9 +284,10 @@ abstract interface class StorageBackend {
   /// ## Lifecycle
   ///
   /// Call [MaterializedFile.release] when done.
-  /// - Local, `exclusive: false`, unencrypted: no-op (original stays).
+  /// - Local, `exclusive: false`, unencrypted: the link is removed (the
+  ///   stored file stays); where the filesystem has no links, nothing.
   /// - Local, `exclusive: false`, decrypted: cached; cleaned on eviction.
-  /// - Local, `exclusive: true`: temp deleted.
+  /// - Local, `exclusive: true`: the copy is removed.
   /// - IndexedDB: blob URL revoked.
   Future<MaterializedFile> materialize(
     String key, {

@@ -449,8 +449,10 @@ void registerFileSystemErrorsTests() {
       test('a full disk at any mutation is a StorageFullError naming the '
           'key', () async {
         final probe = disk.mutations;
-        await backend.materialize('k', exclusive: true);
+        final probed = await backend.materialize('k', exclusive: true);
         final points = disk.mutations - probe;
+        // The first handle makes the lease; each run below must make it too.
+        await probed.release();
         expect(points, greaterThan(0));
         for (var n = 1; n <= points; n++) {
           disk.throwAt(n, noSpace());

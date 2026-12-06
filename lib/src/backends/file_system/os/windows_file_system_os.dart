@@ -231,6 +231,32 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     }
   }
 
+  /// The system's error code is not read: by the time a second call could
+  /// ask for it the runtime may have replaced it. Whether the source is
+  /// there tells the one failure a caller treats differently.
+  @override
+  Future<void> hardLink(String existingPath, String linkPath) async {
+    final existing = existingPath.toNativeUtf16();
+    final link = linkPath.toNativeUtf16();
+    final made = _createHardLink(link, existing, nullptr) != 0;
+    calloc
+      ..free(existing)
+      ..free(link);
+    if (made) return;
+    if (!await File(existingPath).exists()) {
+      throw PathNotFoundException(
+        existingPath,
+        const OSError('CreateHardLinkW failed'),
+        'link failed',
+      );
+    }
+    throw FileSystemException(
+      'link failed',
+      linkPath,
+      const OSError('CreateHardLinkW failed'),
+    );
+  }
+
   @override
   Future<void> flush({
     required List<String> files,
@@ -449,6 +475,13 @@ _readFile = _kernel32
       ),
       int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)
     >('ReadFile');
+
+final int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>)
+_createHardLink = _kernel32
+    .lookupFunction<
+      Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>),
+      int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>)
+    >('CreateHardLinkW');
 
 final int Function(int) _flushFileBuffers = _kernel32
     .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
