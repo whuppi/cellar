@@ -24,11 +24,13 @@ void main() {
   test('no test has a fixed Timeout of a Duration', () {
     final found = <String>[];
     for (final f in Directory('test').listSync(recursive: true)) {
-      if (f is! File || !f.path.endsWith('.dart') || f.path == _harness) {
+      // One separator on every platform: Windows lists with `\`.
+      final path = f.path.replaceAll(r'\', '/');
+      if (f is! File || !path.endsWith('.dart') || path == _harness) {
         continue;
       }
       for (final (index, line) in f.readAsLinesSync().indexed) {
-        if (_fixed.hasMatch(line)) found.add('${f.path}:${index + 1}');
+        if (_fixed.hasMatch(line)) found.add('$path:${index + 1}');
       }
     }
     expect(
