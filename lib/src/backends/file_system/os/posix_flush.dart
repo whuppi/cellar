@@ -61,7 +61,7 @@ void _flushNow(List<String> files, List<String> folders, PosixSync how) {
 /// (each returns 0 on success); true when the flush succeeded.
 ///
 /// A level is never weakened silently, with one exception that does not
-/// depend on `errno`: when the barrier call fails for any reason (a volume
+/// depend on `errno`: when the barrier call fails for any reason (a filesystem
 /// without the command, such as FAT or a network share), `relaxed` falls
 /// back to [plain] on the same descriptor, and fails only if that fails
 /// too. [PosixSync.fullFsync] has no fallback.
@@ -82,7 +82,7 @@ String flushFailureMessage(PosixSync how) => switch (how) {
   PosixSync.barrierFsync =>
     'fcntl(F_BARRIERFSYNC) and the fsync after it failed',
   PosixSync.fullFsync =>
-    'fcntl(F_FULLFSYNC) failed: the volume could not make the write '
+    'fcntl(F_FULLFSYNC) failed: the disk could not make the write '
         'durable to the strict level',
 };
 

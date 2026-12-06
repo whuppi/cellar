@@ -23,7 +23,7 @@
 /// - [VolumeDirectory] — a native folder. The engine names its own files in
 ///   it.
 /// - [VolumeIndexedDb] — an IndexedDB database name. An engine with an
-///   IndexedDB-backed virtual file system lives inside it.
+///   IndexedDB-backed virtual filesystem lives inside it.
 ///
 /// A consumer switches on the sealed type exactly once, at the place that
 /// opens the engine. Application code above that point holds a [Volume] and
@@ -63,7 +63,7 @@ final class VolumeIndexedDb extends Volume {
   /// Creates the web form.
   const VolumeIndexedDb({required super.key, required this.databaseName});
 
-  /// The IndexedDB database an engine's virtual file system opens by this
+  /// The IndexedDB database an engine's virtual filesystem opens by this
   /// name. Valid until the volume is deleted or moved; ask `at` again for the
   /// name of the volume now.
   final String databaseName;

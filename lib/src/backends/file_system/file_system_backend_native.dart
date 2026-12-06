@@ -56,7 +56,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// each key it changes, in the folder `.cellar` at the root, for the length of
 /// the commit, and each commit takes a time from the bucket's clock that no
 /// other commit of the bucket has; the times are the objects' `lastModified`.
-/// On a volume with no file locks the instances are not coordinated, and
+/// On a filesystem with no file locks the instances are not coordinated, and
 /// `onNotice` hears of it once.
 ///
 /// A condition (`ifAbsent`, `ifMatch`) is checked inside that commit, under
@@ -98,7 +98,7 @@ class FileSystemBackend
   /// recognised as a temp by the sweep, which then never removes it.
   /// [lockWait] is how long a commit waits for a lock another instance holds
   /// before it fails with a [WriteError]. [onNotice] hears, once, that the
-  /// volume has no file locks, so instances on it are not coordinated with
+  /// filesystem has no file locks, so instances on it are not coordinated with
   /// each other.
   FileSystemBackend(
     this._baseDir, {
@@ -234,13 +234,13 @@ class FileSystemBackend
     );
   }
 
-  /// Tells [_onNotice], once, that the volume has no file locks.
+  /// Tells [_onNotice], once, that the filesystem has no file locks.
   void _noticeMissingLocks() {
     if (_os.lockSupported || _noticed) return;
     _noticed = true;
     try {
       _onNotice?.call(
-        'The file system of $_baseDir has no file locks: other processes or '
+        'The filesystem of $_baseDir has no file locks: other processes or '
         'isolates that write to it are not coordinated with this one.',
       );
     } catch (_) {
@@ -469,7 +469,7 @@ class FileSystemBackend
   // dispose guard is a caller's mistake, not a failure of the store.
 
   /// Runs [body], a write of the object (or prefix) [key]: a failed
-  /// operation is a [StorageFullError] when the OS says the volume is full
+  /// operation is a [StorageFullError] when the OS says the disk is full
   /// or over quota, else a [WriteError].
   Future<T> _writing<T>(String key, Future<T> Function() body) async {
     try {
@@ -1894,7 +1894,7 @@ class FileSystemBackend
     }
 
     // Exclusive — copy to a temp file the caller owns. The copy is a write:
-    // a full volume stops it as it stops any other.
+    // a full disk stops it as it stops any other.
     final (tempDir, tempFile) = await _writing(key, () async {
       final dir = await _os.createTempFolder('cellar_');
       final copy = '$dir/${file.split('/').last}';
@@ -2343,7 +2343,7 @@ class FileSystemBackend
           () => _moveLocked(key, dest, destKey),
         );
         if (crossing == null) return;
-        // The two folders are on different file systems: a copy that commits,
+        // The two folders are on different filesystems: a copy that commits,
         // then a delete of the source. The copy is made with no lock held;
         // under the locks only what must be checked and renamed is done.
         final copy = staged = await _stage(key, crossing, dest);
@@ -2377,7 +2377,7 @@ class FileSystemBackend
   /// The move of [_volumeMoveTo], run holding the volume lock of both buckets:
   /// one rename of the incarnation folder to a new incarnation under [destKey].
   /// Answers null when it is done, and the path of the source's incarnation
-  /// when the system says the two folders are on different file systems and
+  /// when the system says the two folders are on different filesystems and
   /// the volume must be copied.
   Future<String?> _moveLocked(
     String key,

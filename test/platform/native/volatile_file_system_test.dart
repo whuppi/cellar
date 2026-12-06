@@ -1,4 +1,4 @@
-/// The volatile file system's own rules: what is visible, what a flush
+/// The volatile filesystem's own rules: what is visible, what a flush
 /// makes durable, which disk states a crash may leave, and where a crash
 /// point stops the work.
 library;

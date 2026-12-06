@@ -98,7 +98,7 @@ Each names the test, or says that none exists.
    reaches a caller of either backend: on the filesystem two private
    wrappers of `FileSystemBackend` (`_writing` and `_reading`) are the only
    place a `FileSystemException` becomes a `StorageError`, and every public
-   method runs in one; the error number for "the volume is full" is the
+   method runs in one; the error number for "the disk is full" is the
    operating system's own, answered by `FileSystemOs.isStoreFull`. What
    stays a plain throw is a caller's mistake: the dispose guard's
    `StateError`, an `ArgumentError`, and the error of a stream the caller
@@ -123,7 +123,7 @@ Each names the test, or says that none exists.
    the caller's key already. Held by the "errors name the caller's key" group of
    `scope_battery.dart`; `EncryptedBackend` passes keys through
    and rekeys only the plaintext copy of `materialize`. A materialized
-   copy that fails on the filesystem is a write of the key: a full volume
+   copy that fails on the filesystem is a write of the key: a full disk
    is a `StorageFullError`. Held by `core_battery.dart`, the "missing key"
    and "copy" groups of `conformance_battery.dart`,
    `test/platform/native/file_system_errors_test.dart` (every mutation of
@@ -257,7 +257,7 @@ Each names the test, or says that none exists.
    `test/batteries/same_key_battery.dart`, run over every stack, and, for
    the instances of one machine, `test/platform/native/file_system_two_instances_test.dart`,
    `file_system_lock_test.dart` and `file_system_soak_test.dart`. The
-   limits: a filesystem volume with no file locks (a network share), two
+   limits: a filesystem with no file locks (a network share), two
    processes on one chunk-layer store, and a browser page with no Web Locks are
    not covered; `patchMetadata` on native is still a read followed by a write,
    so two patches of one key at once can lose one of them; and a stream
@@ -310,6 +310,8 @@ never used for another.
 | keyPrefix | One namespace applied to the whole cellar, stamped on the way in and stripped on the way out. |
 | scope | `StorageScope` (`lib/src/cellar/storage_scope.dart`): the view of one backend that applies the key prefix and speaks scope-relative keys. |
 | object | Bytes stored under a key, with metadata; described by `ObjectInfo` (`lib/src/core/object_info.dart`). |
+| filesystem | The files and folders the operating system keeps, and one of them where its rules matter: whether it has file locks, whether a rename stays inside it, what a flush asks of it. A network share is a filesystem. One word, never "file system". |
+| disk | The hardware under a filesystem: where a flush makes data arrive, the cache it keeps, the room it has. Never "drive", except in a vendor's own words. |
 | volume | A space inside a bucket that an engine opens in place and rewrites, never an object. Sealed type `Volume` (`lib/src/core/volume.dart`); capability `VolumeHost`; the doors are `Cellar.volumes` and `StorageScope.volumes` (`lib/src/cellar/volumes.dart`). |
 | incarnation | The identity a volume gets when it is made: a random id in the folder name on native and in the database name on web. A delete removes it, and a later `at` makes a new one. |
 | capability | Something a backend can do beyond the contract, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`volumes`, `chunkStore`, `move`, `storedBytes`). Read from `StorageBackend.capabilities`, never found by a type test. |
@@ -493,23 +495,23 @@ empty object under the key. `writeFile` does not flush; the caller does.
   where a flush reaches the media.
 - Apple documents `F_BARRIERFSYNC` by one line in the kernel header
   (`fsync + issue barrier to drive`). The promise that a rename cannot reach
-  the drive before the data it names rests on that line and on the
-  behavior of the drive, which no test here can observe.
-- On a volume that has no barrier command (FAT, a network share),
+  the disk before the data it names rests on that line and on the
+  behavior of the disk, which no test here can observe.
+- On a filesystem that has no barrier command (FAT, a network share),
   `relaxed` on Apple platforms is a plain `fsync` there: the call after a
   failed `F_BARRIERFSYNC` is made on any failure, whatever the error
-  number. A plain `fsync` orders nothing in the drive's cache.
-- `strict` fails rather than promise what the volume cannot do: a failed
-  `F_FULLFSYNC` fails the flush, and the message says the volume could not
+  number. A plain `fsync` orders nothing in the disk's cache.
+- `strict` fails rather than promise what the disk cannot do: a failed
+  `F_FULLFSYNC` fails the flush, and the message says the disk could not
   make the write durable to the `strict` level and names the path.
 - The error number in a flush failure's message is read after the call
   returns and is best effort.
 - A failed flush fails the write with a `WriteError` (a `StorageFullError`
-  when the error number says the volume is full) whose `cause` is the
+  when the error number says the disk is full) whose `cause` is the
   `FileSystemException`, like every other native file failure.
 - The power-cut tests run on a fake disk (`VolatileFileSystem`) that
   builds every disk state the unflushed work allows. It proves the order
-  of the calls cellar makes, not what a real disk or file system does with
+  of the calls cellar makes, not what a real disk or filesystem does with
   them. A rename between two folders never removes the old name before the
   new one is on the disk, so a crash leaves the old name, the new name or
   both; the fake builds those three and no state with neither. Windows, iOS and Android run the real flush only in CI's full
@@ -530,7 +532,7 @@ top are the current object's, where version 1.0.0 put them. Two fields
 describe a replace:
 
 - `body` identifies the bytes the top fields were written with: `size`,
-  `modified` (microseconds since the epoch, UTC, as the file system reports
+  `modified` (microseconds since the epoch, UTC, as the filesystem reports
   it for the flushed temp before it is renamed) and, for bytes that passed
   through Dart, `crc32`.
 - `previous` holds `contentType`, `metadata` and `body` of the object that
@@ -663,12 +665,12 @@ holds it open would silently stop excluding anyone. A descriptor whose isolate
 was killed in the middle of a commit stays open, and its lock with it, until
 the process ends.
 
-**Where locks are not supported** (a network volume answers `ENOLCK`,
+**Where locks are not supported** (a network filesystem answers `ENOLCK`,
 `EOPNOTSUPP` or `ENOSYS`), `lockFile` answers a handle that holds nothing,
 `FileSystemOs.lockSupported` turns false, and the backend works as a single
 instance does: the queue and the clock still run in the process. The first
 commit tells the `onNotice` callback of the constructor once. No write fails
-because a lock is missing; instances on such a volume are not coordinated with
+because a lock is missing; instances on such a filesystem are not coordinated with
 each other. `Cellar` passes no callback. The chunk layer and the browser are
 still one process.
 
@@ -1751,7 +1753,7 @@ The one place the two backends genuinely differ.
 | creates storage | the folder; the engine names its files in it | no — the engine creates the database |
 | `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
 | `move` in a bucket | one rename of the incarnation folder to a new incarnation under the destination key | one transaction re-keys the record: the database is not copied |
-| `move` to another bucket | the same rename; across file systems, a copy that commits and then a delete of the source | a copy that commits, then a delete of the source |
+| `move` to another bucket | the same rename; across filesystems, a copy that commits and then a delete of the source | a copy that commits, then a delete of the source |
 | `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
 | `size` | the bytes of the files under the incarnation | a cursor walk over the records of the database, paid here and nowhere else |
 | what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open (`sweepTombstones`) empties `trash/` at once and `staging/` once a folder is a day old, best effort | a tombstone, which `IndexedDbBackend.sweepTombstones` asks the browser to delete again, started without waiting for each bucket a `Cellar` opens; a copy's only once it is a day old |
@@ -1785,7 +1787,7 @@ Rules that follow from the table:
   volume's trash runs after the lock is let go. A move between two buckets
   holds both buckets' locks, taken in the order of the buckets' folder names so
   two moves in opposite directions never wait on each other, only for its
-  rename; where that fails because the two are on different file systems, the
+  rename; where that fails because the two are on different filesystems, the
   volume is copied with no lock held, and then, under both locks, the source's
   incarnation is checked to be the one that was copied, the copy is renamed
   into place and the source is renamed to the trash. A source that changed
@@ -2275,7 +2277,7 @@ test/
                 chunked, encrypted, cellar facade, decorator stacks
   harness/      in-memory backend, faulty and atomic backends, a capability
                 wrapper, fake encryptor,
-                temp dirs, and the volatile file system: an in-memory
+                temp dirs, and the volatile filesystem: an in-memory
                 FileSystemOs that keeps durable and pending state apart
                 and builds every disk state a crash may leave
   example/      the example battery: pins every line example/main.dart

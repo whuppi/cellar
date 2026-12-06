@@ -59,7 +59,7 @@ abstract interface class FileWriter {
   void add(List<int> bytes);
 
   /// Finish the write; completes when every byte has been handed to the
-  /// file system.
+  /// filesystem.
   Future<void> close();
 }
 
@@ -96,12 +96,12 @@ abstract interface class FileSystemOs {
   bool isFolderInUse(FileSystemException error);
 
   /// Whether [error], thrown by [renameFolder], says the two paths are on
-  /// different file systems, so the folder cannot be renamed and must be
+  /// different filesystems, so the folder cannot be renamed and must be
   /// copied.
   bool isCrossDevice(FileSystemException error);
 
   /// Whether [pathA] and [pathB] name one file: two names of the same file on
-  /// one volume, which a rename between them leaves as they are. Two files that
+  /// one filesystem, which a rename between them leaves as they are. Two files that
   /// hold the same bytes are two files. Both paths must exist; a missing one
   /// throws a `FileSystemException`. A caller may rely on `true` only for two
   /// names of one file, and on `false` for two files; a link to a file is not
@@ -183,7 +183,7 @@ abstract interface class FileSystemOs {
     required Durability level,
   });
 
-  /// Whether [error] says the volume has no room left or the user is over
+  /// Whether [error] says the disk has no room left or the user is over
   /// their quota, by the error number of this OS (see
   /// [FileSystemException.osError]). The numbers differ between operating
   /// systems, so each OS class answers for its own.
@@ -448,7 +448,7 @@ class DefaultFileSystemOs implements FileSystemOs {
       flushPosix(files: files, folders: folders, how: PosixSync.fsync);
 }
 
-/// The error numbers of a full volume on Apple platforms, which number them
+/// The error numbers of a full disk on Apple platforms, which number them
 /// differently from Linux. Mixed into the macOS and iOS classes.
 mixin AppleStoreFull on DefaultFileSystemOs {
   /// `ENOSPC`, "No space left on device" (xnu `bsd/sys/errno.h`:

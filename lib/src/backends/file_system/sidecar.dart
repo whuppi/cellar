@@ -13,7 +13,7 @@ String objectVersion(int bodyModified, int? sidecarModified) =>
     '${bodyModified.toRadixString(36)}-'
     '${(sidecarModified ?? 0).toRadixString(36)}';
 
-/// The identity of one body: the size and modification time the file system
+/// The identity of one body: the size and modification time the filesystem
 /// reported for it, and the CRC-32 of its bytes when they passed through
 /// Dart. The modification time is in microseconds since the epoch, UTC.
 final class BodyIdentity {

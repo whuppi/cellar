@@ -1,6 +1,6 @@
 /// Every failure of the filesystem backend is one of cellar's typed errors:
 /// a refused or failed write is a `WriteError` (a `StorageFullError` when the
-/// volume is out of room), a failed read is a `ReadError`, and a missing key
+/// disk is out of room), a failed read is a `ReadError`, and a missing key
 /// is a `FileNotFoundError`, decided by existence.
 library;
 
@@ -22,7 +22,7 @@ Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 final oldBody = bytes('old body, longer than the new one');
 final newBody = bytes('new body');
 
-/// The exception a full volume raises on Linux (`ENOSPC`, 28).
+/// The exception a full disk raises on Linux (`ENOSPC`, 28).
 FileSystemException noSpace([String path = '/store']) => FileSystemException(
   'No space left on device',
   path,
@@ -249,7 +249,7 @@ void main() {
         );
       }
 
-      test('a full volume is a StorageFullError naming the key', () {
+      test('a full disk is a StorageFullError naming the key', () {
         return everyPoint(
           noSpace(),
           isA<StorageFullError>().having((e) => e.key, 'key', path.key),
@@ -263,7 +263,7 @@ void main() {
         );
       });
 
-      test('another failure is a WriteError that is not a full volume', () {
+      test('another failure is a WriteError that is not a full disk', () {
         return everyPoint(
           denied(),
           allOf(
@@ -395,12 +395,12 @@ void main() {
       return expectLater(backend.head('k'), throwsA(readError('k')));
     });
 
-    test('head is a ReadError when the volume fails', () {
+    test('head is a ReadError when the disk fails', () {
       disk.throwOnRead('/store/k', denied('/store/k'), existence: true);
       return expectLater(backend.head('k'), throwsA(readError('k')));
     });
 
-    test('exists is a ReadError when the volume fails', () {
+    test('exists is a ReadError when the disk fails', () {
       disk.throwOnRead('/store/k', denied('/store/k'), existence: true);
       return expectLater(backend.exists('k'), throwsA(readError('k')));
     });
@@ -415,7 +415,7 @@ void main() {
       return expectLater(backend.list(''), throwsA(isA<ReadError>()));
     });
 
-    test('materialize is a ReadError when the volume fails', () {
+    test('materialize is a ReadError when the disk fails', () {
       disk.throwOnRead('/store/k', denied('/store/k'), existence: true);
       return expectLater(backend.materialize('k'), throwsA(readError('k')));
     });
@@ -439,7 +439,7 @@ void main() {
       await backend.write('k', oldBody);
     });
 
-    test('a full volume at any mutation is a StorageFullError naming the '
+    test('a full disk at any mutation is a StorageFullError naming the '
         'key', () async {
       final probe = disk.mutations;
       await backend.materialize('k', exclusive: true);
@@ -455,7 +455,7 @@ void main() {
       }
     });
 
-    test('another failure is a WriteError that is not a full volume', () async {
+    test('another failure is a WriteError that is not a full disk', () async {
       disk.throwAt(2, denied());
       await expectLater(
         backend.materialize('k', exclusive: true),

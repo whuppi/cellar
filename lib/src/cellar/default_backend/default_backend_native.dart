@@ -20,7 +20,7 @@ import 'package:cellar/src/core/storage_backend.dart';
 /// conventions, no plugin asks). Flutter apps get them resolved by
 /// `package:cellar_flutter`'s `openCellar`; servers and CLIs pass their
 /// configured paths.
-/// [onNotice] hears, once, that the volume has no file locks, so other
+/// [onNotice] hears, once, that the filesystem has no file locks, so other
 /// processes on the bucket's folder are not coordinated with this one.
 Future<StorageBackend> initBackendForBucket({
   required String name,

@@ -291,7 +291,7 @@ final class _WindowsLock implements StoreLock {
 /// With that flag a rename replaces a destination that other handles hold
 /// open, as long as each of them shares delete access: those handles keep
 /// reading the file they opened, and the name answers with the new file at
-/// once. NTFS takes the flag from Windows 10 version 1709; a file system
+/// once. NTFS takes the flag from Windows 10 version 1709; a filesystem
 /// that does not take it refuses the call.
 bool _replaceWithPosixSemantics(String fromPath, String toPath) {
   final from = fromPath.toNativeUtf16();
