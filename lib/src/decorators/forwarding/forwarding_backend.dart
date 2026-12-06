@@ -49,7 +49,7 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
 
   @override
   BackendCapabilities get capabilities => BackendCapabilities(
-    databaseFiles: null,
+    volumes: null,
     chunkStore: null,
     move: null,
     storedBytes: null,

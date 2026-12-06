@@ -57,6 +57,11 @@ Future<StorageBackend> initDefaultBackend({
 /// starts only when the backend's locks reach every tab, since a sweep that
 /// does not see another tab's writers could remove what they are filling.
 IndexedDbBackend _sweeping(IndexedDbBackend backend) {
+  // The tombstones of deleted volumes need no coordination: a database that
+  // is asked to go goes for every tab, and an open never waits for it.
+  unawaited(
+    backend.sweepTombstones().then<void>((_) {}, onError: (Object _) {}),
+  );
   if (backend.coordination.acrossInstances) {
     unawaited(backend.sweep().then<void>((_) {}, onError: (Object _) {}));
   }

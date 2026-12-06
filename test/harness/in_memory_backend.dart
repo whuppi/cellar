@@ -35,7 +35,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
 
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
-    databaseFiles: null,
+    volumes: null,
     chunkStore: null,
     move: this,
     storedBytes: _reports,

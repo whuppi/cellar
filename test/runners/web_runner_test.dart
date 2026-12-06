@@ -1,6 +1,6 @@
 /// Runs the IDENTICAL batteries as native_runner_test.dart, in a real
 /// Chrome — plus the suites only a browser can host: conformance over
-/// real IndexedDB, Blob-URL materialization, and database files.
+/// real IndexedDB, Blob-URL materialization, and volumes.
 ///
 /// Run with `dart test -p chrome test/runners/web_runner_test.dart`
 /// (never `flutter test --platform chrome` — see dart_test.yaml).
@@ -48,12 +48,12 @@ import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/planted_objects.dart';
 import '../harness/same_key_stacks.dart';
-import '../platform/web/database_file_battery.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
 import '../platform/web/indexed_db_conditions_battery.dart';
 import '../platform/web/indexed_db_other_writers_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
+import '../platform/web/volumes_battery.dart';
 
 import 'package:cellar/cellar_lowlevel.dart';
 
@@ -238,7 +238,6 @@ void main() {
   runKeyNamespaceBattery(
     'IndexedDbBackend',
     () => IndexedDbBackend(dbName: 'cellar_namespace_${dbCounter++}'),
-    databaseFiles: true,
   );
   MoveTimeStack idbMoveTimeStack(
     StorageBackend Function(IndexedDbBackend idb) wrap,
@@ -412,5 +411,5 @@ void main() {
       },
     );
   }, seeds: 4);
-  runDatabaseFileBattery();
+  runVolumesBattery();
 }

@@ -22,7 +22,7 @@ import 'legacy_pair_battery.dart';
 void runStackBattery() {
   _callerMetadata();
   _reservedNames();
-  _databaseFileClaims();
+  _volumeClaims();
   _forwardingDisposal();
   _keyNamespace();
   _legacyPairs();
@@ -264,12 +264,12 @@ void _forwardingDisposal() {
   });
 }
 
-/// A decorator is not a database-file host because it wraps a backend: over a
+/// A decorator is not a volume host because it wraps a backend: over a
 /// backend that cannot host one, it must not say it can. The stacks over a
 /// host are pinned in the platform suites, since the hosts are platform
 /// backends.
-void _databaseFileClaims() {
-  group('A stack over a backend with no database files', () {
+void _volumeClaims() {
+  group('A stack over a backend with no volumes', () {
     final stacks = <String, StorageBackend Function()>{
       'InMemory': InMemoryBackend.new,
       'Chunked over InMemory': () =>
@@ -288,23 +288,38 @@ void _databaseFileClaims() {
 
     for (final entry in stacks.entries) {
       group(entry.key, () {
-        test('is not a DatabaseFileHost', () {
-          expect(entry.value(), isNot(isA<DatabaseFileHost>()));
+        test('is not a VolumeHost', () {
+          expect(entry.value(), isNot(isA<VolumeHost>()));
         });
 
         test('offers no capability', () {
           final capabilities = entry.value().capabilities;
-          expect(capabilities.databaseFiles, isNull);
+          expect(capabilities.volumes, isNull);
           expect(capabilities.chunkStore, isNull);
         });
 
-        test('refuses a database file with a typed error', () async {
+        test('refuses every volume call with a typed error, and its bulk '
+            'operations work on its objects', () async {
           final scope = StorageScope(entry.value());
-          expect(await scope.isDatabaseFile('db.sqlite'), isFalse);
-          await expectLater(
-            scope.databaseFile('db.sqlite'),
-            throwsA(isA<DatabaseFileUnsupportedError>()),
-          );
+          final calls = <String, Future<Object?> Function()>{
+            'at': () => scope.volumes.at('db'),
+            'list': () => scope.volumes.list(),
+            'size': () => scope.volumes.size('db'),
+            'delete': () => scope.volumes.delete('db'),
+            'copy': () => scope.volumes.copy('db', 'db2'),
+            'move': () => scope.volumes.move('db', 'db2'),
+          };
+          for (final MapEntry(key: name, value: call) in calls.entries) {
+            await expectLater(
+              call(),
+              throwsA(isA<VolumesUnsupportedError>()),
+              reason: name,
+            );
+          }
+          await scope.write('p/a', Uint8List.fromList([1]));
+          await scope.write('q/b', Uint8List.fromList([2]));
+          await scope.deletePrefix('p/');
+          expect(await scope.listKeys(''), ['q/b']);
         });
       });
     }
@@ -425,7 +440,7 @@ void _databaseFileClaims() {
       final bytes = Uint8List.fromList(List.generate(200, (i) => i % 256));
 
       expect(hidden.capabilities.chunkStore, isNull);
-      expect(hidden.capabilities.databaseFiles, isNull);
+      expect(hidden.capabilities.volumes, isNull);
 
       await chunked.write('k', bytes);
       await chunked.write('k', bytes);

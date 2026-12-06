@@ -85,14 +85,6 @@ void main() {
     });
   }
 
-  test('a database file at the key of such a folder clears an old leftover '
-      'too', () async {
-    await plant(sidecar, old, sidecarContent);
-    await backend.databaseFile('a');
-    expect(await files(), isEmpty);
-    expect(await disk.folderExists('/s/a'), isFalse);
-  });
-
   test('a metadata file beside an object is no leftover, and the folder of '
       'an object is still a key conflict', () async {
     await backend.write(

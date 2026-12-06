@@ -21,7 +21,7 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
 
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
-    databaseFiles: null,
+    volumes: null,
     chunkStore: this,
     move: null,
     storedBytes: null,

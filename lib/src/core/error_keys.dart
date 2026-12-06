@@ -31,8 +31,12 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
     actual: error.actual,
   ),
   ConditionsUnsupportedError() => ConditionsUnsupportedError(key),
-  DatabaseFileUnsupportedError() => DatabaseFileUnsupportedError(
-    key,
+  VolumesUnsupportedError() => VolumesUnsupportedError(
+    key: key,
     backend: error.backend,
   ),
+  VolumeInUseError() => VolumeInUseError([
+    key,
+    ...error.keys.where((other) => other != error.key),
+  ]),
 };

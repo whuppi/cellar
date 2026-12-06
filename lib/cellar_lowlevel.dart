@@ -47,12 +47,12 @@ export 'src/core/dispose_guard.dart' show DisposeGuard;
 export 'src/core/durability.dart' show Durability;
 
 // What a backend can do beyond the contract, as a value read from
-// `StorageBackend.capabilities`. The database-file host is the first.
+// `StorageBackend.capabilities`. The volume host is the first.
 export 'src/core/backend_capabilities.dart' show BackendCapabilities;
 export 'src/core/chunk_store_backing.dart' show ChunkStoreBacking;
-export 'src/core/database_file.dart'
-    show DatabaseFile, DatabaseFilePath, DatabaseFileIndexedDb;
-export 'src/core/database_file_host.dart' show DatabaseFileHost;
+export 'src/core/volume.dart' show Volume, VolumeDirectory, VolumeIndexedDb;
+export 'src/core/volume_host.dart' show VolumeHost;
+export 'src/cellar/volumes.dart' show Volumes;
 export 'src/core/object_mover.dart' show ObjectMover;
 export 'src/core/other_writers.dart' show OtherWriters;
 export 'src/core/stored_bytes.dart'

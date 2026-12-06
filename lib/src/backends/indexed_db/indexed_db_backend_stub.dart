@@ -12,8 +12,6 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
-import 'package:cellar/src/core/database_file.dart';
-import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -22,7 +20,7 @@ import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 /// Native stub for the web-only IndexedDB backend — constructor throws.
-class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
+class IndexedDbBackend extends ChunkedBackend {
   /// Throws [UnsupportedError]: IndexedDB requires a browser.
   IndexedDbBackend({
     required String dbName,
@@ -50,20 +48,9 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   Future<void> dispose() =>
       throw UnsupportedError('IndexedDbBackend is web-only.');
 
-  @override
-  Future<DatabaseFile> databaseFile(String key) =>
+  /// Throws [UnsupportedError] — see the web variant.
+  Future<void> sweepTombstones() =>
       throw UnsupportedError('IndexedDbBackend is web-only.');
-
-  @override
-  Future<bool> isDatabaseFile(String key) =>
-      throw UnsupportedError('IndexedDbBackend is web-only.');
-
-  @override
-  Future<void> copyDatabaseFile(
-    String sourceKey,
-    DatabaseFileHost dest,
-    String destKey,
-  ) => throw UnsupportedError('IndexedDbBackend is web-only.');
 }
 
 /// A StorageBackend that throws on every call. Exists solely to
