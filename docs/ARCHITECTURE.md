@@ -1319,8 +1319,14 @@ migration in `onupgradeneeded`; a new null-defaulting field needs none.
 A bucket database holds two object stores, `_storeName` (the object
 records above) and `_volumesStore` (the volume registry, one record per key:
 `databaseName`, and under `.tombstone/<database name>` one for each database
-that is to be deleted); `_dbVersion` names the
-schema version, all in `lib/src/backends/indexed_db/indexed_db_backend_web.dart`.
+that is to be deleted, with its `kind` (a delete or a copy) and the time it
+was put); `_dbVersion` names the schema version (3), all in
+`lib/src/backends/indexed_db/indexed_db_backend_web.dart`. A database made by
+1.0.0 (version 1) goes straight to version 3. A development build made version
+2 with the registry in a store called `engines`; the upgrade to 3 deletes that
+store when it exists, and the databases a development build named
+`<bucket>__engine__<key>` are not looked for, so someone who ran one removes
+them from the browser's storage by hand.
 
 Three rules govern how that schema moves and how tabs share it:
 
@@ -1351,7 +1357,9 @@ Three rules govern how that schema moves and how tabs share it:
   never when a blocked one finishes. A copy puts the tombstone of its new
   database first and removes it in the transaction that puts the
   destination's record, so a copy that dies before that commit leaves a
-  tombstone, and the sweep removes the half copy.
+  tombstone, and the sweep removes the half copy once it is a day old (see
+  [Volumes](#volumes)). That transaction requires the tombstone to be there
+  still.
 
 ---
 
@@ -1741,12 +1749,12 @@ The one place the two backends genuinely differ.
 | where a volume lives | `<bucket>/.cellar/volumes/<key>/.v<16 hex>/`, a folder where no key can lie (a key segment starts with a letter or a digit) | a database `{bucket db}__volume__{16 hex}`, registered in the bucket's `volumes` store by key |
 | `at(key)` | under the volume lock (`.cellar/locks/10`): find a `.v…` folder under the key, else create one, flush the folders it created. More than one (only possible without file locks) answers the first by name | one transaction reads the record and puts a new one when there is none |
 | creates storage | the folder; the engine names its files in it | no — the engine creates the database |
-| `delete` | rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, then remove it and the key's empty folders. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
+| `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
 | `move` in a bucket | one rename of the incarnation folder to a new incarnation under the destination key | one transaction re-keys the record: the database is not copied |
 | `move` to another bucket | the same rename; across file systems, a copy that commits and then a delete of the source | a copy that commits, then a delete of the source |
 | `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
 | `size` | the bytes of the files under the incarnation | a cursor walk over the records of the database, paid here and nowhere else |
-| what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open (`sweepTombstones`) empties them, best effort | a tombstone, which `IndexedDbBackend.sweepTombstones` asks the browser to delete again, started without waiting for each bucket a `Cellar` opens |
+| what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open (`sweepTombstones`) empties `trash/` at once and `staging/` once a folder is a day old, best effort | a tombstone, which `IndexedDbBackend.sweepTombstones` asks the browser to delete again, started without waiting for each bucket a `Cellar` opens; a copy's only once it is a day old |
 | time, commit count, stored-bytes report | none: a volume change is no object change | none: the registry writes count no commit |
 
 Rules that follow from the table:
@@ -1766,14 +1774,40 @@ Rules that follow from the table:
 - **A copy of a volume an engine is writing is not consistent.** Cellar cannot
   make it so. Close the engine, or use its own tool: SQLite's backup or
   `VACUUM INTO`, LMDB's copy, RocksDB's checkpoint.
-- **A lock on the whole volume space of a bucket.** Every change of a volume
-  on the filesystem holds one lock file for its whole length. Volume changes
-  are rare, and one lock makes the folders of a key, which other keys share,
-  safe to remove. A move between two buckets holds both buckets' locks, taken
-  in the order of the buckets' folder names so two moves in opposite
-  directions never wait on each other. The sweep at open does not take it, so
-  a copy that another instance of the folder is running while a second one
-  opens fails and leaves its source as it was.
+- **A lock on the whole volume space of a bucket, for a commit only.** The
+  filesystem takes one lock file for the length of each step that changes
+  what a volume's place is: finding or making an incarnation, a rename and its
+  flush, the removal of a key's empty folders. Volume changes are rare, and one
+  lock makes the folders of a key, which other keys share, safe to remove. A
+  lock is never held for long work, since the operating system may kill a
+  suspended app that holds one (iOS does, in a shared container): a copy fills
+  its staging folder with no lock held, and the recursive removal of a deleted
+  volume's trash runs after the lock is let go. A move between two buckets
+  holds both buckets' locks, taken in the order of the buckets' folder names so
+  two moves in opposite directions never wait on each other, only for its
+  rename; where that fails because the two are on different file systems, the
+  volume is copied with no lock held, and then, under both locks, the source's
+  incarnation is checked to be the one that was copied, the copy is renamed
+  into place and the source is renamed to the trash. A source that changed
+  incarnation meanwhile discards the copy and throws `VolumeInUseError`, and a
+  source that is gone throws `FileNotFoundError`.
+- **What a copy is filling is not what a delete left.** The sweep at open
+  removes a delete's leftovers (`trash/` on the filesystem, a delete's
+  tombstone on web) at once, since nobody uses them. A copy that is being
+  filled belongs to another instance that may be running now: its staging
+  folder (the folder's own modified time against the clock) and its tombstone
+  (the time it was put, which a record carries beside its kind) are removed
+  only when they are over a day old, as a Windows tombstone is. A copy that
+  runs past a day can be swept, and then it fails instead of committing: on the
+  filesystem the rename into place finds the staging folder gone, and on web
+  the commit transaction finds its tombstone gone, and either is a
+  `WriteError` for the destination key with no volume put there.
+
+Held also by `platform/native/file_system_volume_concurrency_test.dart` (a copy
+in flight against another instance's sweep, the day rule, no lock held across a
+copy or a removal, a source that vanishes) and, on web, the "a copy in flight",
+"the sweep of tombstones" and "the schema" groups of
+`platform/web/volumes_battery.dart`.
 
 Held by `platform/native/file_system_volumes_test.dart` (the fence, one
 incarnation under a race, that objects never see a volume, the operations and

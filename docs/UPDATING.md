@@ -177,7 +177,10 @@ object store cannot, and stays a plain backend.
 5. Every step that a crash can cut leaves the old volume or the new one,
    whole: a rename in one step on a filesystem, one transaction on a
    store. What a crash leaves behind (a trash folder, a half copy) is
-   removed by a sweep at open that never slows the open.
+   removed by a sweep at open that never slows the open. What a delete left
+   goes at once; what a copy is filling goes only when it is a day old, since
+   another instance may be running it, and a copy swept late fails instead of
+   committing. No lock is held across a copy or a removal.
 6. The stub mirrors the surface, so the analyzer resolves real
    signatures on every platform.
 7. Battery under `test/platform/<world>/`, invoked from that world's

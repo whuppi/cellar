@@ -200,10 +200,19 @@ class IndexedDbBackend extends ChunkedBackend {
   /// it itself.
   Future<void> sweepTombstones() async {
     checkNotDisposed();
-    for (final name in await _raw.tombstoneNames()) {
-      await _discard(name);
+    final cutoff = DateTime.now().toUtc().subtract(_copyLeftoverAge);
+    for (final tombstone in await _raw.tombstones()) {
+      // A copy puts its tombstone first and removes it in the transaction
+      // that commits it, so a young one is a copy another tab is filling:
+      // deleting its database would leave a record that names nothing.
+      if (tombstone.copy && !tombstone.putAt.isBefore(cutoff)) continue;
+      await _discard(tombstone.name);
     }
   }
+
+  /// How old the tombstone of a copy must be before the sweep takes it for
+  /// a copy that died.
+  static const Duration _copyLeftoverAge = Duration(days: 1);
 
   /// A name for the database of a new volume of this bucket, from the
   /// bucket's own database name, so the same key in two buckets is two
@@ -263,6 +272,7 @@ class IndexedDbBackend extends ChunkedBackend {
     final name = dest._newVolumeName();
     await dest._raw.putTombstone(name, destKey);
     await _copyVolumeDb(source, key, name, destKey, dest._raw._durability);
+    await volumeCopyBeforeCommit?.call(destKey);
     await dest._raw.commitVolumeCopy(destKey, name);
   }
 
@@ -406,6 +416,12 @@ final class _IndexedDbVolumes implements VolumeHost {
   }
 }
 
+/// Called by every volume copy between the fill of its new database and its
+/// commit, with the destination key, so a test can hold a copy at the point
+/// where it is exposed to another tab's sweep. Not exported by the package.
+@visibleForTesting
+Future<void> Function(String destKey)? volumeCopyBeforeCommit;
+
 /// 16 random lowercase hex digits: the name of one incarnation of a volume.
 String _newIncarnation() => [
   for (var i = 0; i < 8; i++)
@@ -434,7 +450,11 @@ class _RawIndexedDbBackend
   static const _tombstonePrefix = '.tombstone/';
 
   // The current schema version — the last rung of _upgrade.
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
+
+  /// The registry store a development build made at version 2; the upgrade to
+  /// version 3 deletes it.
+  static const _legacyRegistryStore = 'engines';
 
   /// The bucket's database name — the stem every volume this bucket owns is
   /// named from.
@@ -537,7 +557,15 @@ class _RawIndexedDbBackend
     int oldVersion,
   ) {
     if (oldVersion < 1) db.createObjectStore(_storeName);
-    if (oldVersion < 2) db.createObjectStore(_volumesStore);
+    // Version 2 existed only in development builds, with the registry in a
+    // store of another name; a rung of its own would never run on a released
+    // database.
+    if (oldVersion < 3) {
+      if (db.objectStoreNames.contains(_legacyRegistryStore)) {
+        db.deleteObjectStore(_legacyRegistryStore);
+      }
+      db.createObjectStore(_volumesStore);
+    }
   }
 
   // Reads only. A write never reaches these: a request's `success` says
@@ -1285,7 +1313,10 @@ class _RawIndexedDbBackend
         final found = _parseVolumeRecord(key, current);
         name = found;
         store.delete(key.toJS);
-        store.put(_volumeRecord(found), '$_tombstonePrefix$found'.toJS);
+        store.put(
+          _tombstoneRecord(found, _deleteKind),
+          '$_tombstonePrefix$found'.toJS,
+        );
       });
     }, counts: false);
     return name;
@@ -1315,12 +1346,15 @@ class _RawIndexedDbBackend
       }, counts: false);
 
   /// Puts the tombstone of the database [name], which a copy for [key] is
-  /// about to create.
+  /// about to create. It is a copy's: the sweep leaves it alone for a day.
   Future<void> putTombstone(String name, String key) =>
       _write<void>([_volumesStore], key, (tx) {
         tx
             .store(_volumesStore)
-            .put(_volumeRecord(name), '$_tombstonePrefix$name'.toJS);
+            .put(
+              _tombstoneRecord(name, _copyKind),
+              '$_tombstonePrefix$name'.toJS,
+            );
       }, counts: false);
 
   /// Removes the tombstone of the database [name].
@@ -1331,37 +1365,100 @@ class _RawIndexedDbBackend
 
   /// Puts the record of the volume at [key], naming the database [name], and
   /// removes the tombstone of [name], in one transaction: the copy is whole
-  /// from here on. A [key] that has a volume is a [KeyConflictError], with
-  /// the tombstone left for the sweep.
+  /// from here on. The tombstone must still be there: a copy that ran past a
+  /// day may have been swept, and its database deleted, so a record naming
+  /// that database is a [WriteError] for [key] and none is put. A [key] that
+  /// has a volume is a [KeyConflictError], with the tombstone left for the
+  /// sweep.
   Future<void> commitVolumeCopy(String key, String name) =>
       _write<void>([_volumesStore], key, (tx) {
         final store = tx.store(_volumesStore);
-        tx.read(store.count(key.toJS), (taken) {
-          if ((taken! as JSNumber).toDartInt > 0) {
-            tx.fail(KeyConflictError(key, conflictsWith: key));
+        tx.read(store.count('$_tombstonePrefix$name'.toJS), (present) {
+          if ((present! as JSNumber).toDartInt == 0) {
+            tx.fail(
+              WriteError(
+                key,
+                cause:
+                    'the copy was removed before it committed: its '
+                    'tombstone is gone',
+              ),
+            );
             return;
           }
-          store.put(_volumeRecord(name), key.toJS);
-          store.delete('$_tombstonePrefix$name'.toJS);
+          tx.read(store.count(key.toJS), (taken) {
+            if ((taken! as JSNumber).toDartInt > 0) {
+              tx.fail(KeyConflictError(key, conflictsWith: key));
+              return;
+            }
+            store.put(_volumeRecord(name), key.toJS);
+            store.delete('$_tombstonePrefix$name'.toJS);
+          });
         });
       }, counts: false);
 
-  /// The names of the databases that have a tombstone.
-  Future<List<String>> tombstoneNames() => _reading('', () async {
-    final range = web.IDBKeyRange.bound(
-      _tombstonePrefix.toJS,
-      '$_tombstonePrefix\uffff'.toJS,
+  /// The tombstones: the name of each database to delete, what left the
+  /// tombstone (a delete or a copy) and when.
+  Future<List<({String name, bool copy, DateTime putAt})>> tombstones() =>
+      _reading('', () async {
+        final range = web.IDBKeyRange.bound(
+          _tombstonePrefix.toJS,
+          '$_tombstonePrefix\uffff'.toJS,
+        );
+        final store = await _readStoreNamed(_volumesStore, '');
+        final keys =
+            (await _readRequest(store.getAllKeys(range), ''))!
+                as JSArray<JSAny?>;
+        final values =
+            (await _readRequest(store.getAll(range), ''))! as JSArray<JSAny?>;
+        final dartKeys = keys.toDart;
+        final dartValues = values.toDart;
+        return [
+          for (var i = 0; i < dartKeys.length; i++)
+            _parseTombstone(
+              (dartKeys[i]! as JSString).toDart.substring(
+                _tombstonePrefix.length,
+              ),
+              dartValues[i]!,
+            ),
+        ];
+      });
+
+  /// A tombstone's kind and time; a record without them (a development
+  /// build's) is a delete's, which the sweep removes at once.
+  ({String name, bool copy, DateTime putAt}) _parseTombstone(
+    String name,
+    JSAny record,
+  ) {
+    final entry = record as _VolumeIdbRecord;
+    final kind = entry.kind;
+    final putAt = entry.putAt;
+    return (
+      name: name,
+      copy: kind.isA<JSString>() && (kind! as JSString).toDart == _copyKind,
+      putAt: putAt.isA<JSNumber>()
+          ? DateTime.fromMillisecondsSinceEpoch(
+              (putAt! as JSNumber).toDartInt,
+              isUtc: true,
+            )
+          : DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
-    final store = await _readStoreNamed(_volumesStore, '');
-    final keys = await _readRequest(store.getAllKeys(range), '');
-    return [
-      for (final key in (keys! as JSArray<JSAny?>).toDart)
-        (key! as JSString).toDart.substring(_tombstonePrefix.length),
-    ];
-  });
+  }
+
+  /// What a tombstone's `kind` says of a copy that filled its database, and of
+  /// a delete.
+  static const String _copyKind = 'copy';
+  static const String _deleteKind = 'delete';
 
   JSObject _volumeRecord(String databaseName) =>
       <String, Object?>{'databaseName': databaseName}.jsify() as JSObject;
+
+  JSObject _tombstoneRecord(String databaseName, String kind) =>
+      <String, Object?>{
+            'databaseName': databaseName,
+            'kind': kind,
+            'putAt': DateTime.now().toUtc().millisecondsSinceEpoch,
+          }.jsify()
+          as JSObject;
 
   String _parseVolumeRecord(String key, JSAny record) {
     final databaseName = (record as _VolumeIdbRecord).databaseName;
@@ -1787,6 +1884,8 @@ void Function(E) _guarded<E>(
 @JS()
 extension type _VolumeIdbRecord._(JSObject _) implements JSObject {
   external JSAny? get databaseName;
+  external JSAny? get kind;
+  external JSAny? get putAt;
 }
 
 /// The shape of one object store, enough to recreate it identically.

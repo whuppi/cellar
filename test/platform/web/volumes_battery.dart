@@ -10,6 +10,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart' show IndexedDbBackend, VolumeHost;
+import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
+    show volumeCopyBeforeCommit;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
@@ -102,8 +104,14 @@ Future<List<String>> _storeKeys(String dbName, String store) async {
 }
 
 /// Puts [name] among the tombstones of the bucket database [dbName] straight
-/// through the browser, as a delete that a closing tab left would have.
-Future<void> _plantTombstone(String dbName, String name) async {
+/// through the browser, as a delete (or, with [kind] `copy`, a copy) that a
+/// closing tab left would have, put at [putAt] (now by default).
+Future<void> _plantTombstone(
+  String dbName,
+  String name, {
+  String kind = 'delete',
+  DateTime? putAt,
+}) async {
   final opened = Completer<web.IDBDatabase>();
   final request = _factory.open(dbName);
   request.onsuccess = (web.Event event) {
@@ -118,7 +126,94 @@ Future<void> _plantTombstone(String dbName, String name) async {
     }.toJS;
     tx
         .objectStore('volumes')
-        .put({'databaseName': name}.jsify(), '.tombstone/$name'.toJS);
+        .put(
+          {
+            'databaseName': name,
+            'kind': kind,
+            'putAt': (putAt ?? DateTime.now()).toUtc().millisecondsSinceEpoch,
+          }.jsify(),
+          '.tombstone/$name'.toJS,
+        );
+    await done.future.timeout(_bound);
+  } finally {
+    db.close();
+  }
+}
+
+/// Deletes the record [key] of the object store [store] of the bucket
+/// database [dbName] straight through the browser.
+Future<void> _deleteRecord(String dbName, String store, String key) async {
+  final opened = Completer<web.IDBDatabase>();
+  final request = _factory.open(dbName);
+  request.onsuccess = (web.Event event) {
+    opened.complete(request.result as web.IDBDatabase);
+  }.toJS;
+  final db = await opened.future.timeout(_bound);
+  try {
+    final tx = db.transaction(store.toJS, 'readwrite');
+    final done = Completer<void>();
+    tx.oncomplete = (web.Event event) {
+      done.complete();
+    }.toJS;
+    tx.objectStore(store).delete(key.toJS);
+    await done.future.timeout(_bound);
+  } finally {
+    db.close();
+  }
+}
+
+/// The version and the object store names of the database [name].
+Future<(int, List<String>)> _shapeOf(String name) async {
+  final opened = Completer<web.IDBDatabase>();
+  final request = _factory.open(name);
+  request.onsuccess = (web.Event event) {
+    opened.complete(request.result as web.IDBDatabase);
+  }.toJS;
+  final db = await opened.future.timeout(_bound);
+  try {
+    return (
+      db.version,
+      [
+        for (var i = 0; i < db.objectStoreNames.length; i++)
+          db.objectStoreNames.item(i)!,
+      ]..sort(),
+    );
+  } finally {
+    db.close();
+  }
+}
+
+/// Makes the database [name] at [version] with the object stores [stores],
+/// and puts one record in each, as an older build would have left it.
+Future<void> _makeOldDatabase(
+  String name,
+  int version,
+  List<String> stores,
+) async {
+  final opened = Completer<web.IDBDatabase>();
+  final request = _factory.open(name, version);
+  request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
+    final db = request.result as web.IDBDatabase;
+    for (final store in stores) {
+      db.createObjectStore(store);
+    }
+  }.toJS;
+  request.onsuccess = (web.Event event) {
+    opened.complete(request.result as web.IDBDatabase);
+  }.toJS;
+  final db = await opened.future.timeout(_bound);
+  try {
+    final tx = db.transaction(
+      [for (final store in stores) store.toJS].toJS,
+      'readwrite',
+    );
+    final done = Completer<void>();
+    tx.oncomplete = (web.Event event) {
+      done.complete();
+    }.toJS;
+    for (final store in stores) {
+      tx.objectStore(store).put('old'.toJS, 'k'.toJS);
+    }
     await done.future.timeout(_bound);
   } finally {
     db.close();
@@ -391,6 +486,159 @@ void runVolumesBattery() {
       });
     });
 
+    group('a copy in flight', () {
+      test('survives another instance opening: its sweep leaves the new '
+          'database, and the copy commits with every byte', () async {
+        final source = await volumes.at('db/a') as VolumeIndexedDb;
+        await engineOpens(source.databaseName, bytes: 12);
+        final otherName = '${dbName}_other';
+        final other = open(otherName);
+        final reached = Completer<void>();
+        final release = Completer<void>();
+        volumeCopyBeforeCommit = (destKey) async {
+          volumeCopyBeforeCommit = null;
+          reached.complete();
+          await release.future;
+        };
+        addTearDown(() => volumeCopyBeforeCommit = null);
+
+        final copy = volumes.copyTo(
+          'db/a',
+          other.capabilities.volumes!,
+          'db/copy',
+        );
+        await reached.future.timeout(_bound);
+        final tombstones = (await _storeKeys(
+          otherName,
+          'volumes',
+        )).where((key) => key.startsWith('.tombstone/'));
+        expect(tombstones, hasLength(1));
+        final half = tombstones.single.substring('.tombstone/'.length);
+
+        await open(otherName).sweepTombstones().timeout(_bound);
+        expect(await _databaseNames(), contains(half));
+        expect(
+          await _storeKeys(otherName, 'volumes'),
+          contains('.tombstone/$half'),
+        );
+
+        release.complete();
+        await copy.timeout(_bound);
+        final made =
+            await other.capabilities.volumes!.at('db/copy') as VolumeIndexedDb;
+        expect(made.databaseName, half);
+        expect(await _engineReads(made.databaseName), 12);
+        expect(await _databaseNames(), contains(half));
+      });
+
+      test('whose tombstone was removed fails with a WriteError for the '
+          'destination key and leaves no record', () async {
+        final source = await volumes.at('db/a') as VolumeIndexedDb;
+        await engineOpens(source.databaseName);
+        final otherName = '${dbName}_other';
+        final other = open(otherName);
+        volumeCopyBeforeCommit = (destKey) async {
+          volumeCopyBeforeCommit = null;
+          for (final key in await _storeKeys(otherName, 'volumes')) {
+            if (key.startsWith('.tombstone/')) {
+              await _deleteRecord(otherName, 'volumes', key);
+            }
+          }
+        };
+        addTearDown(() => volumeCopyBeforeCommit = null);
+
+        await expectLater(
+          volumes.copyTo('db/a', other.capabilities.volumes!, 'db/copy'),
+          throwsA(isA<WriteError>().having((e) => e.key, 'key', 'db/copy')),
+        );
+
+        expect(await other.capabilities.volumes!.keys(''), isEmpty);
+        expect(await _storeKeys(otherName, 'volumes'), isEmpty);
+      });
+    });
+
+    group('the sweep of tombstones', () {
+      test('removes a delete\'s at once and a copy\'s only when it is a day '
+          'old', () async {
+        Future<String> leftover(String key) async {
+          final volume = await volumes.at(key) as VolumeIndexedDb;
+          final engine = await engineOpens(volume.databaseName);
+          engine.close();
+          held.remove(engine);
+          return volume.databaseName;
+        }
+
+        final oldCopy = await leftover('x/oldcopy');
+        final youngCopy = await leftover('x/youngcopy');
+        final freshDelete = await leftover('x/delete');
+        await backend.dispose();
+        await _deleteRecord(dbName, 'volumes', 'x/oldcopy');
+        await _deleteRecord(dbName, 'volumes', 'x/youngcopy');
+        await _deleteRecord(dbName, 'volumes', 'x/delete');
+        final now = DateTime.now();
+        await _plantTombstone(
+          dbName,
+          oldCopy,
+          kind: 'copy',
+          putAt: now.subtract(const Duration(days: 2)),
+        );
+        await _plantTombstone(
+          dbName,
+          youngCopy,
+          kind: 'copy',
+          putAt: now.subtract(const Duration(hours: 1)),
+        );
+        await _plantTombstone(dbName, freshDelete);
+
+        await open(dbName).sweepTombstones().timeout(_bound);
+
+        await _eventually(
+          () async {
+            final names = await _databaseNames();
+            return !names.contains(oldCopy) &&
+                !names.contains(freshDelete) &&
+                names.contains(youngCopy);
+          },
+          'the removal of the old copy and of the delete, and not of the young copy',
+        );
+        expect(
+          (await _storeKeys(
+            dbName,
+            'volumes',
+          )).where((key) => key.startsWith('.tombstone/')),
+          ['.tombstone/$youngCopy'],
+        );
+      });
+    });
+
+    group('the schema', () {
+      test('a database a development build made at version 2 loses its '
+          'registry store, and takes volumes', () async {
+        await _makeOldDatabase(dbName, 2, ['files', 'engines']);
+        final fresh = open(dbName);
+
+        final volume = await fresh.capabilities.volumes!.at('db/a');
+
+        expect(volume, isA<VolumeIndexedDb>());
+        final (version, stores) = await _shapeOf(dbName);
+        expect(version, 3);
+        expect(stores, ['files', 'volumes']);
+        expect(await fresh.capabilities.volumes!.keys(''), ['db/a']);
+      });
+
+      test('a database made by 1.0.0, at version 1, opens and takes '
+          'volumes', () async {
+        await _makeOldDatabase(dbName, 1, ['files']);
+        final fresh = open(dbName);
+
+        await fresh.capabilities.volumes!.at('db/a');
+
+        final (version, stores) = await _shapeOf(dbName);
+        expect(version, 3);
+        expect(stores, ['files', 'volumes']);
+      });
+    });
+
     group('a copy that does not commit', () {
       test('leaves a tombstone and no record, and the sweep removes the half '
           'copy', () async {
@@ -417,6 +665,16 @@ void runVolumesBattery() {
         final half = tombstones.single.substring('.tombstone/'.length);
         expect(await _databaseNames(), contains(half));
 
+        // A copy's tombstone is left alone for a day, since a tab may still be
+        // filling the database.
+        await other.sweepTombstones().timeout(_bound);
+        expect(await _databaseNames(), contains(half));
+        await _plantTombstone(
+          otherName,
+          half,
+          kind: 'copy',
+          putAt: DateTime.now().subtract(const Duration(days: 2)),
+        );
         await other.sweepTombstones().timeout(_bound);
         await _eventually(
           () async => !(await _databaseNames()).contains(half),

@@ -132,6 +132,11 @@ abstract interface class FileSystemOs {
   /// is there or it is not a file.
   Future<FileFacts?> statFile(String path);
 
+  /// The modification time of the folder at [path], the last time an entry
+  /// was added to it or removed from it; null when nothing is there or it is
+  /// not a folder.
+  Future<DateTime?> statFolder(String path);
+
   /// The whole content of the file at [path].
   Future<Uint8List> readFile(String path);
 
@@ -365,6 +370,12 @@ class DefaultFileSystemOs implements FileSystemOs {
     final stat = await File(path).stat();
     if (stat.type != FileSystemEntityType.file) return null;
     return FileFacts(size: stat.size, modified: stat.modified);
+  }
+
+  @override
+  Future<DateTime?> statFolder(String path) async {
+    final stat = await Directory(path).stat();
+    return stat.type == FileSystemEntityType.directory ? stat.modified : null;
   }
 
   @override

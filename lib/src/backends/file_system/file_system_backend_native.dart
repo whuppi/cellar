@@ -571,9 +571,8 @@ class FileSystemBackend
   /// to call any time; a write in flight is never that old.
   ///
   /// It also empties the folders where a delete of a volume and a copy of one
-  /// work, which hold only what a crash left. A copy that another instance of
-  /// the folder is running meanwhile fails and leaves the volume it was
-  /// copying as it was.
+  /// work, which hold only what a crash left: the trash at once, and a staging
+  /// folder once it is a day old, since another instance may be filling it.
   ///
   /// A failure is a [WriteError] with an empty key: no object is the cause.
   Future<void> sweepTombstones() async {
@@ -2094,23 +2093,32 @@ class FileSystemBackend
   Future<void> _volumeDelete(String key) async {
     checkNotDisposed();
     keys.validateKey(key);
-    await _writing(
-      key,
-      () => _underVolumeLock(ifAbsent: () {}, () async {
-        for (final incarnation in await _incarnationsOf(key)) {
-          await _removeIncarnation(key, incarnation);
-        }
-      }),
-    );
+    final trashed = <String>[];
+    try {
+      await _writing(
+        key,
+        () => _underVolumeLock(ifAbsent: () {}, () async {
+          for (final incarnation in await _incarnationsOf(key)) {
+            trashed.add(await _trashIncarnation(key, incarnation));
+          }
+        }),
+      );
+    } finally {
+      // The removal of a tree is long work, and no lock is held for it.
+      for (final trash in trashed) {
+        await _discardTrash(trash);
+      }
+    }
   }
 
-  /// Removes the incarnation folder [incarnation] of [key]: one rename to the
-  /// trash, flushed, then the removal of what is there. A rename the system
+  /// Takes the incarnation folder [incarnation] of [key] out of the volume
+  /// space: one rename to the trash, flushed, and the key's empty folders
+  /// removed. Answers the folder's place in the trash, which [_discardTrash]
+  /// removes once the caller has let go of the lock. A rename the system
   /// refuses because a file is open in the folder (Windows) throws
-  /// [VolumeInUseError] with nothing changed. A removal that fails after the
-  /// rename leaves the folder in the trash for the sweep at open, and the
-  /// volume is gone all the same. The caller holds the volume lock.
-  Future<void> _removeIncarnation(String key, String incarnation) async {
+  /// [VolumeInUseError] with nothing changed. The caller holds the volume
+  /// lock.
+  Future<String> _trashIncarnation(String key, String incarnation) async {
     final trash =
         '$_trashFolder/${_keyForm(incarnation).split('/').last.substring(2)}';
     await _flushCreated(await _os.createFolder(_trashFolder));
@@ -2121,13 +2129,20 @@ class FileSystemBackend
       rethrow;
     }
     await _flushFolders({_parentOf(incarnation), _trashFolder});
+    await _removeEmptyKeyFolders(key);
+    return trash;
+  }
+
+  /// Removes what [_trashIncarnation] put in the trash, with no lock held. A
+  /// removal that fails leaves the folder there for the sweep at open, and the
+  /// volume is gone all the same.
+  Future<void> _discardTrash(String trash) async {
     try {
       await _os.deleteFolder(trash, recursive: true);
       await _flushFolders({_trashFolder});
     } on FileSystemException {
       // The sweep at open removes it.
     }
-    await _removeEmptyKeyFolders(key);
   }
 
   /// Removes the folders of [key] that no incarnation and no other key's
@@ -2209,7 +2224,12 @@ class FileSystemBackend
         }
       }
       final after = await _treeFacts(source);
-      if (!_sameFacts(before, after)) throw VolumeInUseError([key]);
+      if (!_sameFacts(before, after)) {
+        // A folder that is gone was deleted meanwhile, which is no engine's
+        // write.
+        if (!await _os.folderExists(source)) throw FileNotFoundError(key);
+        throw VolumeInUseError([key]);
+      }
       await dest._os.flush(
         files: copied,
         folders: [for (final folder in folders) folder],
@@ -2220,8 +2240,13 @@ class FileSystemBackend
         for (final folder in created) _parentOf(folder),
       });
       return staging;
-    } catch (_) {
+    } catch (error) {
       await dest._discardStaging(staging);
+      // Another instance deleted the volume while it was copied: the key has
+      // none now, and the listing or the copy that failed says nothing more.
+      if (error is FileSystemException && !await _os.folderExists(source)) {
+        throw FileNotFoundError(key);
+      }
       rethrow;
     }
   }
@@ -2261,15 +2286,27 @@ class FileSystemBackend
 
   /// Renames the staged folder [staging] into place as the new incarnation of
   /// [destKey] and flushes both folders. The caller holds the volume lock. A
-  /// volume at the key already is a conflict, found under the lock.
+  /// volume at the key already is a conflict, found under the lock. A staged
+  /// folder that is gone (a sweep removed a copy that ran past a day) is a
+  /// [WriteError] for [destKey]: nothing is put in place.
   Future<void> _adopt(String staging, String destKey) async {
     if (await _incarnationOf(destKey) != null) {
       throw KeyConflictError(destKey, conflictsWith: destKey);
     }
+    final removed = WriteError(
+      destKey,
+      cause: 'the staged copy was removed before it was put in place',
+    );
+    if (!await _os.folderExists(staging)) throw removed;
     final id = _keyForm(staging).split('/').last;
     final folder = _volumeFolder(destKey);
     await _flushCreated(await _os.createFolder(folder));
-    await _os.renameFolder(staging, '$folder/.v$id');
+    try {
+      await _os.renameFolder(staging, '$folder/.v$id');
+    } on FileSystemException {
+      if (!await _os.folderExists(staging)) throw removed;
+      rethrow;
+    }
     await _flushFolders({folder, _stagingFolder});
   }
 
@@ -2294,18 +2331,55 @@ class FileSystemBackend
     dest.checkNotDisposed();
     keys.validateKey(key);
     keys.validateKeyForWrite(destKey);
-    await _writing(key, () async {
-      if (await _incarnationOf(key) == null) throw FileNotFoundError(key);
-      await dest._ensureBackupAttribute();
-      await _underVolumeLocks(dest, () => _moveLocked(key, dest, destKey));
-    });
+    // Folders that a lock was let go of before their removal.
+    final trashed = <(FileSystemBackend, String)>[];
+    String? staged;
+    try {
+      await _writing(key, () async {
+        if (await _incarnationOf(key) == null) throw FileNotFoundError(key);
+        await dest._ensureBackupAttribute();
+        final crossing = await _underVolumeLocks(
+          dest,
+          () => _moveLocked(key, dest, destKey),
+        );
+        if (crossing == null) return;
+        // The two folders are on different file systems: a copy that commits,
+        // then a delete of the source. The copy is made with no lock held;
+        // under the locks only what must be checked and renamed is done.
+        final copy = staged = await _stage(key, crossing, dest);
+        await _underVolumeLocks(dest, () async {
+          final now = await _incarnationOf(key);
+          if (now == null) throw FileNotFoundError(key);
+          if (now != crossing) throw VolumeInUseError([key]);
+          await dest._adopt(copy, destKey);
+          try {
+            trashed.add((this, await _trashIncarnation(key, crossing)));
+          } on VolumeInUseError {
+            // The source cannot go from under an engine: take the committed
+            // copy back, so the move has changed nothing.
+            final made = await dest._incarnationOf(destKey);
+            if (made != null) {
+              trashed.add((dest, await dest._trashIncarnation(destKey, made)));
+            }
+            rethrow;
+          }
+        });
+      });
+    } finally {
+      final left = staged;
+      if (left != null) await dest._discardStaging(left);
+      for (final (owner, trash) in trashed) {
+        await owner._discardTrash(trash);
+      }
+    }
   }
 
   /// The move of [_volumeMoveTo], run holding the volume lock of both buckets:
   /// one rename of the incarnation folder to a new incarnation under [destKey].
-  /// Where the system says the two folders are on different file systems, a
-  /// copy that commits and then a delete of the source.
-  Future<void> _moveLocked(
+  /// Answers null when it is done, and the path of the source's incarnation
+  /// when the system says the two folders are on different file systems and
+  /// the volume must be copied.
+  Future<String?> _moveLocked(
     String key,
     FileSystemBackend dest,
     String destKey,
@@ -2323,45 +2397,23 @@ class FileSystemBackend
     } on FileSystemException catch (error) {
       if (_os.isFolderInUse(error)) throw VolumeInUseError([key]);
       if (!_os.isCrossDevice(error)) rethrow;
-      await _moveByCopy(key, source, dest, destKey);
-      return;
+      return source;
     }
     await _flushFolders({_parentOf(source)});
     await dest._flushFolders({folder});
     await _removeEmptyKeyFolders(key);
+    return null;
   }
 
-  /// The move across file systems: the volume is copied and committed at the
-  /// destination, then deleted at the source. A source that cannot be removed
-  /// because an engine holds it open takes the committed copy back, so the
-  /// move has changed nothing.
-  Future<void> _moveByCopy(
-    String key,
-    String source,
-    FileSystemBackend dest,
-    String destKey,
-  ) async {
-    final staging = await _stage(key, source, dest);
-    try {
-      await dest._adopt(staging, destKey);
-    } catch (_) {
-      await dest._discardStaging(staging);
-      rethrow;
-    }
-    try {
-      await _removeIncarnation(key, source);
-    } on VolumeInUseError {
-      final copy = await dest._incarnationOf(destKey);
-      if (copy != null) await dest._removeIncarnation(destKey, copy);
-      rethrow;
-    }
-  }
-
-  /// Removes the contents of the trash and the staging folders: what a delete
-  /// or a copy that a crash cut off left, since nothing else puts anything
-  /// there. A file a dead engine's process still holds stays for the next
-  /// open.
+  /// Removes the contents of the trash and the staging folders, since nothing
+  /// else puts anything there. What a delete left in the trash goes at once. A
+  /// staging folder is another instance's copy that may still be filling it, so
+  /// it goes only when it is over a day old, as a write temp does: a folder that
+  /// has taken no entry for that long is a copy that died. A copy that is
+  /// swept this late finds its staged folder gone and fails. A file a dead
+  /// engine's process still holds stays for the next open.
   Future<void> _sweepVolumeSpaces() async {
+    final cutoff = _os.now().subtract(_writeTempMaxAge);
     for (final folder in [_trashFolder, _stagingFolder]) {
       if (!await _os.folderExists(folder)) continue;
       final entries = [
@@ -2370,6 +2422,12 @@ class FileSystemBackend
       ];
       for (final entry in entries) {
         try {
+          if (folder == _stagingFolder) {
+            final modified = entry.isFile
+                ? (await _os.statFile(entry.path))?.modified
+                : await _os.statFolder(entry.path);
+            if (modified == null || !modified.isBefore(cutoff)) continue;
+          }
           if (entry.isFile) {
             await _os.deleteFile(entry.path);
           } else {

@@ -234,7 +234,11 @@ void main() {
         source,
         contains("static const _tombstonePrefix = '.tombstone/';"),
       );
-      expect(source, contains('static const _dbVersion = 2;'));
+      expect(source, contains('static const _dbVersion = 3;'));
+      expect(
+        source,
+        contains("static const _legacyRegistryStore = 'engines';"),
+      );
       expect('__volume__'.allMatches(source).length, 1);
       expect(source, contains("db.createObjectStore(_storeName)"));
       expect(source, contains("db.createObjectStore(_volumesStore)"));

@@ -49,9 +49,10 @@ class VolatileFileSystem implements FileSystemOs {
   /// counter that advances one millisecond per call.
   VolatileFileSystem({DateTime Function()? now})
     : _now = now ?? _counterClock(),
+      _folderNow = now ?? _counterClock(),
       _root = _Folder();
 
-  VolatileFileSystem._(this._root, this._now);
+  VolatileFileSystem._(this._root, this._now, this._folderNow);
 
   /// The most states [crashStates] builds.
   static const int maxCrashStates = 4096;
@@ -62,6 +63,10 @@ class VolatileFileSystem implements FileSystemOs {
   }
 
   final DateTime Function() _now;
+
+  /// The clock of folder modification times: the given one, or a counter of
+  /// its own, so a folder's time never moves the counter that stamps files.
+  final DateTime Function() _folderNow;
   final _Folder _root;
   int _mutations = 0;
   int? _crashAt;
@@ -298,7 +303,8 @@ class VolatileFileSystem implements FileSystemOs {
           ..modified = node.modified,
     };
     final root = _copyFolder(_root, keep, copyNode);
-    return VolatileFileSystem._(root, _now)..lockSupported = lockSupported;
+    return VolatileFileSystem._(root, _now, _folderNow)
+      ..lockSupported = lockSupported;
   }
 
   _Folder _copyFolder(
@@ -310,7 +316,7 @@ class VolatileFileSystem implements FileSystemOs {
     for (var i = 0; i < folder.pending.length; i++) {
       if (keep(folder, i)) folder.pending[i].apply(entries);
     }
-    final copy = _Folder();
+    final copy = _Folder()..modified = folder.modified;
     for (final entry in entries.entries) {
       copy.durable[entry.key] = copyNode(entry.value);
     }
@@ -403,6 +409,7 @@ class VolatileFileSystem implements FileSystemOs {
     if (toParent.view().containsKey(_nameOf(toPath))) {
       throw FileSystemException('File exists', toPath);
     }
+    toParent.modified = _folderNow();
     if (identical(fromParent, toParent)) {
       fromParent.pending.add(_Rename(_nameOf(fromPath), _nameOf(toPath)));
       return;
@@ -441,7 +448,8 @@ class VolatileFileSystem implements FileSystemOs {
       if (child is _Folder) {
         folder = child;
       } else {
-        final created = _Folder();
+        final created = _Folder()..modified = _folderNow();
+        folder.modified = created.modified;
         folder.pending.add(_Link(names[i], created));
         folder = created;
         made.add('$lead${names.sublist(0, i + 1).join('/')}');
@@ -509,10 +517,12 @@ class VolatileFileSystem implements FileSystemOs {
     // Two mutations, as the real call has two: it opens the destination,
     // truncating it or creating it, then copies the data in.
     _mutate();
+    locksHeldAtCopy.add(locksHeld);
     final source = _lookup(fromPath);
     if (source is! _Inode) throw _missing(fromPath);
     final parent = _parentOf(toPath);
     if (parent == null) throw _missing(toPath);
+    parent.modified = _folderNow();
     final existing = parent.view()[_nameOf(toPath)];
     if (existing is _Folder) throw _notAFile(toPath);
     final _Inode inode;
@@ -529,6 +539,13 @@ class VolatileFileSystem implements FileSystemOs {
     await onCopyFile?.call(fromPath, toPath);
   }
 
+  /// How many locks were held, by any backend on this disk, at each
+  /// [copyFile] and at each recursive [deleteFolder], in order.
+  final List<int> locksHeldAtCopy = [];
+
+  /// See [locksHeldAtCopy].
+  final List<int> locksHeldAtRecursiveDelete = [];
+
   /// Called after each [copyFile] has copied its data, with its two paths: a
   /// test changes the source here, as an engine writing during a copy does.
   Future<void> Function(String fromPath, String toPath)? onCopyFile;
@@ -536,6 +553,7 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> deleteFolder(String path, {required bool recursive}) async {
     _mutate();
+    if (recursive) locksHeldAtRecursiveDelete.add(locksHeld);
     final node = _lookup(path);
     final parent = _parentOf(path);
     if (node is! _Folder || parent == null) throw _missing(path);
@@ -560,6 +578,15 @@ class VolatileFileSystem implements FileSystemOs {
     _alive();
     _answerable(path);
     return _lookup(path) is _Inode;
+  }
+
+  @override
+  Future<DateTime?> statFolder(String path) async {
+    _count('statFolder');
+    _alive();
+    _answerable(path);
+    final node = _lookup(path);
+    return node is _Folder ? node.modified : null;
   }
 
   @override
@@ -856,6 +883,9 @@ final class _Inode extends _Node {
 }
 
 final class _Folder extends _Node {
+  /// The time the folder last gained an entry or was made.
+  DateTime modified = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
   final Map<String, _Node> durable = {};
   final List<_EntryOp> pending = [];
 
