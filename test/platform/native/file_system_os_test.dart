@@ -152,11 +152,32 @@ void main() {
         );
         expect(await said.moveNext(), isTrue);
         expect(said.current, 'open');
+        // Every change of a name in the folder, as Windows reports it: a
+        // destination moved aside first shows as a change of a tombstone.
+        final changes = <String>[];
+        final watch = dir.watch().listen((event) {
+          changes.add('$event');
+        });
+        addTearDown(watch.cancel);
 
         await WindowsFileSystemOs().renameOver(from.path, to.path);
 
         expect(await to.readAsBytes(), Uint8List.fromList([9, 9]));
         expect(await from.exists(), isFalse);
+        final arrived = Stopwatch()..start();
+        while (changes.isEmpty &&
+            arrived.elapsed < const Duration(seconds: 5)) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(changes, isNotEmpty, reason: 'the watch saw the rename');
+        expect(
+          changes.where(
+            (change) => change.contains(WindowsFileSystemOs.tombstoneSuffix),
+          ),
+          isEmpty,
+          reason: 'the old file was never moved aside',
+        );
         await release.writeAsBytes([]);
         expect(await said.moveNext(), isTrue);
         expect(said.current, '1', reason: 'the holder reads the old file');
