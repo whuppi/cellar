@@ -301,7 +301,7 @@ class IndexedDbBackend extends ChunkedBackend {
 
   /// Materialize on IndexedDB — returns a **Blob URL**.
   ///
-  /// Web has no filesystem, so [MaterializedFile.localPath] is an object
+  /// Web has no filesystem, so [MaterializedFile.uri] is an object
   /// URL (e.g. `blob:https://app.example.com/uuid`). Usable with most
   /// browser APIs (`<audio src=...>`, `<img src=...>`, `fetch(url)`,
   /// anchor downloads). NOT usable with native FFI — which doesn't run
@@ -356,9 +356,10 @@ class IndexedDbBackend extends ChunkedBackend {
         return web.URL.createObjectURL(blob);
       });
 
-      return MaterializedFile(
-        localPath: url,
+      return MaterializedFile.url(
+        uri: Uri.parse(url),
         key: key,
+        isSnapshot: true,
         release: () async {
           web.URL.revokeObjectURL(url);
         },

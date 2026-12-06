@@ -83,10 +83,11 @@ Each section covers one release that broke something, newest first; a release th
 6. [Keys](#keys): a write refuses a key that names one of cellar's own files, and a key that would be both an object and a folder of objects.
 7. [Custom backends](#custom-backends): `StorageBackend` has a new member, `capabilities`, and `delete` and `updateMetadata` take `ifMatch`.
 8. [Lifecycle](#lifecycle): `runLifecycleNow` is `runLifecycle`.
+9. [Materialized files](#materialized-files): `MaterializedFile.localPath` is `path` on native and `uri` on web.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed](#renamed).
 
-The snippets assume a `bytes` (a `Uint8List`), a `roots` (a `StorageRoots`), a `cellar` and a `myEncryptor` of the types in the cellar API.
+The snippets assume a `bytes` (a `Uint8List`), a `roots` (a `StorageRoots`), a `cellar` and a `myEncryptor` of the types in the cellar API, and a `nativeLib` of your own that opens a file by its path.
 
 ### Buckets
 
@@ -537,6 +538,23 @@ await cellar.read(key);
 
 **Reading the size of a bucket** — `cellar.storedBytes()` answers the stored bytes of a bucket, the quantity `maxBytes` limits. After the first call it needs no listing, since the backend reports every change, until another instance (a tab, a process) writes to the same store: the next call then lists again; `totalSize('')` lists the bucket each time.
 
+### Materialized files
+
+**`MaterializedFile.localPath`** — One string held a filesystem path on native and a Blob URL on web. Now `path` is the filesystem path, null on web, and `uri` is where the bytes are on every platform: a `file:` URI on native, a `blob:` URL on web. Give `path` to native code that opens a file, and `uri` to anything that takes a URL. The new `isSnapshot` says whether you hold a copy that stays as it is until `release`, or a file the store still owns, which a write of the key can change and a delete can remove. A second `release()` does nothing more.
+
+Before:
+```dart
+final handle = await cellar.materialize('models/tiny');
+nativeLib.load(handle.localPath);
+```
+After:
+```dart
+final handle = await cellar.materialize('models/tiny');
+nativeLib.load(handle.path!);
+```
+
+A backend of your own builds the value with one of two constructors, `MaterializedFile.file(path:, key:, isSnapshot:, release:)` or `MaterializedFile.url(uri:, key:, isSnapshot:, release:)`; the constructor that took `localPath` is gone.
+
 ### Behaviour that changes without a compile error
 
 A `maxBytes` limit counts the bytes a bucket stores, where 1.0.0 counted the length a read returns. The two differ for an encrypted object, which stores a header and a check on each chunk beside its bytes, so an encrypted bucket now starts evicting at a smaller total of plain bytes. Nothing fails to compile.
@@ -562,4 +580,5 @@ With a `keyPrefix` on `Cellar` (or on a `StorageScope`), every `StorageError` no
 | `partitionNames` | `bucketNames` |
 | `Cellar.fileSize` · `StorageScope.fileSize` | `objectSize` |
 | `Cellar.runLifecycleNow` | `runLifecycle` |
+| `MaterializedFile.localPath` | `path` (native) · `uri` (every platform) |
 | `src/cellar/partition_config.dart` | `src/cellar/bucket_config.dart` |

@@ -248,11 +248,11 @@ abstract interface class StorageBackend {
 
   /// Make a stored object available as a platform-local accessible resource.
   ///
-  /// Returns a [MaterializedFile] whose `localPath` is a filesystem
-  /// path on native (usable for FFI, platform channels, native plugins
-  /// taking a `File`/path, OS file dialogs, mmap) or a Blob URL on web
+  /// Returns a [MaterializedFile]: on native a file, with its filesystem
+  /// `path` (usable for FFI, platform channels, native plugins
+  /// taking a `File`/path, OS file dialogs, mmap); on web a Blob URL in `uri`
   /// (usable in `<audio>`/`<img>`/`<video>` `src`, `fetch()`, anchor
-  /// downloads, Web Workers). The path is LOCAL to this device — it
+  /// downloads, Web Workers). Either is LOCAL to this device — it
   /// MUST NOT be persisted, synced, or shared across devices.
   ///
   /// ## Parameters

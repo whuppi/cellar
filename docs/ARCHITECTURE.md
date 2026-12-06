@@ -320,7 +320,7 @@ never used for another.
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
 | roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied support and cache directories of a native cellar. |
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle.dart`): the eviction rules of one bucket. |
-| materialize | Turning a key into a handle a platform tool can use: a file path on native, a Blob URL on web (`MaterializedFile`, `lib/src/core/materialized_file.dart`). |
+| materialize | Turning a key into a handle a platform tool can use: a file on native (`path`, and `uri` as a `file:` URI), a Blob URL on web (`uri`) (`MaterializedFile`, `lib/src/core/materialized_file.dart`). |
 | battery | A test suite, a library with no `main` that exposes one function, that no file names as its own entry point: platform-blind ones in `test/batteries/`, the rest under `test/platform/` and `test/stress/`. |
 | runner | A `*_test.dart` entry under `test/runners/` that executes batteries in one world. |
 | conformance | The exam every backend passes: `runStorageBackendConformance` in `test/batteries/conformance_battery.dart`. |
@@ -2189,8 +2189,9 @@ tests cover the `withBackends` and `atPath` origins by what they leave behind
 (no timer, `open` works again), and none covers `Cellar(name:, roots:)`.
 
 **Materialize.** `materialize(key)` returns the platform's notion of a
-usable handle — real file path on native (zero-copy when unencrypted
-and shared), Blob URL on web — with `decrypt`/`exclusive` axes and
+usable handle — real file path on native (`path`; zero-copy when unencrypted
+and shared), Blob URL on web (`uri`) — with `decrypt`/`exclusive` axes,
+`isSnapshot` saying whether it is a copy that stays until release, and
 `release()` as the caller's end of the deal. Deleting a key never
 invalidates a live handle. The full per-backend behavior matrix lives
 on `StorageBackend.materialize`'s doc comment.

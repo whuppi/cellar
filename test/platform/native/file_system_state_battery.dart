@@ -62,7 +62,7 @@ void registerFileSystemStateTests() {
         await cellar.write(_key(i), Uint8List(10));
       }
       final handle = await cellar.materialize(_key(0));
-      expect(File(handle.localPath).existsSync(), isTrue);
+      expect(File(handle.path!).existsSync(), isTrue);
       await handle.release();
 
       await cellar.runLifecycle(bucket: 'cache');

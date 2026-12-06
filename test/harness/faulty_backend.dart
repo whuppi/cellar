@@ -290,7 +290,12 @@ class FaultyBackend extends ForwardingBackend {
       _failMaterialize = false;
       throw WriteError(key, cause: 'injected');
     }
-    return MaterializedFile(localPath: key, key: key, release: () async {});
+    return MaterializedFile.file(
+      path: key,
+      key: key,
+      isSnapshot: false,
+      release: () async {},
+    );
   }
 
   @override
