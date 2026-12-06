@@ -2219,6 +2219,28 @@ proven on Linux and by the reading of Android's policy, and not yet run on
 a device. Held by
 `test/platform/native/file_system_handle_battery.dart`.
 
+The plaintext of an encrypted object never goes into its bucket. `Cellar`
+gives each encrypted bucket on native a store of its own for it,
+`.cellar-plaintext/<bucket>/` under the cache root of
+`Cellar(name:, roots:)` (`<cache>/<name>/`) or under the path of
+`Cellar.atPath`: a `FileSystemBackend` that asks the system to leave it out of
+a backup, and that the bucket's `list`, stored total and `bucketNames` never
+show. A shared handle of an encrypted object is a handle of an entry there,
+and the entry lives while a handle of this instance holds it: the last
+release removes it, and every open wipes the store, so a crash leaves nothing
+for longer than the next open. An exclusive handle is a one-shot entry in the
+same store, removed at its release. Where an engine builds the encryption
+layer itself (`Cellar.withBackends`), the caller gives it a `decryptCache` of
+their own; without one, the layer writes the copy into the bucket's own
+backend, under a hidden key that the first `materialize` of a later layer
+sweeps. The cost is one sentence: an encrypted object is decrypted again at
+the first `materialize` after its last handle was released, which is the price
+of leaving no plaintext at rest. The web keeps its path until the web handle
+is rebuilt: the copy goes into the bucket's own database. Held by the
+decrypt-cache group of `test/platform/native/materialize_behavior_battery.dart`
+and the encryption groups of
+`test/platform/native/cellar_at_path_battery.dart`.
+
 **Changes.** `changes` is a broadcast stream the facade adds to after
 each mutating call returns — `KeyChanged` for one key, `PrefixChanged`
 for a prefix delete, wipe or bucket move — carrying the unprefixed key

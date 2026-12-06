@@ -273,8 +273,8 @@ abstract interface class StorageBackend {
   /// |-----------|-----------|---------|-----------|-------------------------------|
   /// | Local     | no        | any     | false     | Hard link to the stored file (no copy); where links are refused, the path of an open descriptor on Linux and Android, the object's own path elsewhere |
   /// | Local     | no        | any     | true      | Copy in the bucket's handles folder |
-  /// | Local     | yes       | true    | false     | Decrypt to cache (reusable)   |
-  /// | Local     | yes       | true    | true      | Decrypt to temp (caller owns) |
+  /// | Local     | yes       | true    | false     | Decrypt to the plaintext store (shared; removed at the last release) |
+  /// | Local     | yes       | true    | true      | Decrypt to temp (caller owns; removed at release) |
   /// | Local     | yes       | false   | false     | Original encrypted path       |
   /// | Local     | yes       | false   | true      | Copy encrypted to temp        |
   /// | IndexedDB | no        | any     | any       | Blob URL                      |
@@ -287,7 +287,9 @@ abstract interface class StorageBackend {
   /// - Local, `exclusive: false`, unencrypted: the link is removed (the
   ///   stored file stays); where links are refused on Linux and Android, the
   ///   descriptor is closed; on a filesystem with no links elsewhere, nothing.
-  /// - Local, `exclusive: false`, decrypted: cached; cleaned on eviction.
+  /// - Local, `exclusive: false`, decrypted: the decrypted copy is shared by
+  ///   the handles of the object and removed when the last of them is
+  ///   released.
   /// - Local, `exclusive: true`: the copy is removed.
   /// - IndexedDB: blob URL revoked.
   Future<MaterializedFile> materialize(

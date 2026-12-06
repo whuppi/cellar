@@ -118,7 +118,10 @@ class Cellar {
   /// directories, anything you got from the platform yourself.
   ///
   /// [path] is treated as the root; buckets become subdirectories
-  /// (`$path/$bucket`).
+  /// (`$path/$bucket`). With encryption, `$path/.cellar-plaintext/$bucket`
+  /// holds the decrypted copies that [materialize] hands out; it is inside
+  /// the folder you chose, so a backup the system does not ask cellar about
+  /// may take it.
   ///
   /// Native-only by design. Throws [UnsupportedError] at [open] time
   /// on web (web has no filesystem concept).
@@ -146,7 +149,11 @@ class Cellar {
   /// interop, your own server).
   ///
   /// Encryption and lifecycle are wrapped around your backends the same
-  /// way the standard constructor does.
+  /// way the standard constructor does, except that the encryption layer gets
+  /// no store for decrypted copies: a caller who passes an `EncryptedBackend`
+  /// gives it a `decryptCache` of their own. Without one, [materialize]
+  /// writes the decrypted copy into the bucket's own backend, under a key
+  /// hidden from `list`.
   Cellar.withBackends(
     Map<String, StorageBackend> backends, {
     required String defaultBucket,
@@ -220,6 +227,10 @@ class Cellar {
   /// `wipeBucket` which bypasses `keyPrefix`.
   Map<String, StorageBackend>? _rawBackends;
 
+  /// The stores encrypted buckets decrypt into for `materialize`, built by
+  /// [open] and disposed with the raw backends.
+  List<StorageBackend> _plaintextBackends = const [];
+
   /// Lifecycle runner. Null if no bucket has rules, or before open.
   LifecycleRunner? _lifecycleRunner;
 
@@ -281,6 +292,7 @@ class Cellar {
       _checkLifecycle(entry.key, entry.value.lifecycle);
     }
     final rawBackends = <String, StorageBackend>{};
+    final plaintextBackends = <StorageBackend>[];
     final scopes = <String, StorageScope>{};
     final runner = LifecycleRunner(
       onEvictionError: onEvictionError,
@@ -305,12 +317,19 @@ class Cellar {
         var backend = raw;
         final enc = _encryption;
         if (enc != null) {
-          backend = EncryptedBackend(
+          final plaintext = await _buildPlaintextBackend(bucketName);
+          if (plaintext != null) plaintextBackends.add(plaintext);
+          final encrypted = EncryptedBackend(
             inner: backend,
             encryptor: enc.encryptor,
             keyResolver: enc.keyResolver,
             encryptByDefault: enc.encryptByDefault,
+            decryptCache: plaintext,
           );
+          // What a process that died left there, before any caller can
+          // materialize.
+          await encrypted.sweepDecryptCache();
+          backend = encrypted;
         }
         final scope = scopes[bucketName] = StorageScope(
           backend,
@@ -333,11 +352,12 @@ class Cellar {
       await runner.runWipeOnOpen();
       await runner.loadStates();
     } catch (_) {
-      await _abandonOpen(runner, rawBackends.values);
+      await _abandonOpen(runner, [...rawBackends.values, ...plaintextBackends]);
       rethrow;
     }
 
     _rawBackends = rawBackends;
+    _plaintextBackends = plaintextBackends;
     _scopes = scopes;
     _lifecycleRunner = runner;
     _opened = true;
@@ -387,9 +407,13 @@ class Cellar {
       for (final backend in _rawBackends?.values ?? const <StorageBackend>[]) {
         await backend.dispose();
       }
+      for (final backend in _plaintextBackends) {
+        await backend.dispose();
+      }
     }
     _scopes = null;
     _rawBackends = null;
+    _plaintextBackends = const [];
     _closed = true;
     await _changes.close();
   }
@@ -1137,6 +1161,26 @@ class Cellar {
       case _Origin.withBackends:
         return _providedBackends![bucket]!;
     }
+  }
+
+  /// Build the store an encrypted bucket decrypts into for `materialize`,
+  /// outside the bucket: under the cache root for the platform origin, beside
+  /// the buckets for [Cellar.atPath]. Null for [Cellar.withBackends], where
+  /// the caller builds the encryption layer's cache, and where the platform
+  /// has no such store.
+  Future<StorageBackend?> _buildPlaintextBackend(String bucket) {
+    final String root;
+    switch (_origin) {
+      case _Origin.platform:
+        final roots = _roots;
+        if (roots == null) return Future.value();
+        root = '${roots.cache}/$name';
+      case _Origin.atPath:
+        root = _atPath!;
+      case _Origin.withBackends:
+        return Future.value();
+    }
+    return initPlaintextBackend(root: root, bucket: bucket, onNotice: onNotice);
   }
 
   // ── Static helpers used only at construction time ──

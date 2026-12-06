@@ -144,6 +144,27 @@ class _CountingBackend extends ForwardingBackend {
   }
 }
 
+/// Removes the object once, just before its first materialize, as another
+/// instance that wipes the store between the check and the call does.
+class _VanishingOnce extends ForwardingBackend {
+  _VanishingOnce(super.inner);
+
+  bool armed = true;
+
+  @override
+  Future<MaterializedFile> materialize(
+    String key, {
+    bool decrypt = true,
+    bool exclusive = false,
+  }) async {
+    if (armed) {
+      armed = false;
+      await inner.delete(key);
+    }
+    return super.materialize(key, decrypt: decrypt, exclusive: exclusive);
+  }
+}
+
 // ══════════════════════════════════════════════════════════════════════════
 // Tests
 // ══════════════════════════════════════════════════════════════════════════
@@ -261,7 +282,8 @@ void registerMaterializeBehaviorTests() {
       });
 
       test(
-        'decrypt=true + exclusive=false caches plaintext; reused on repeat',
+        'decrypt=true + exclusive=false shares plaintext while held; removed '
+        'at the last release',
         () async {
           final h1 = await encryptedWithCache.materialize(
             'secret',
@@ -274,17 +296,12 @@ void registerMaterializeBehaviorTests() {
           expect(h1.path!.startsWith(cacheDir.path), isTrue);
           expect(h1.isSnapshot, isTrue);
           await h1.release();
-          // Release removes the handle's link; the cached plaintext entry
-          // must still exist for reuse.
+          // Release removes the handle's link and, as the last handle, the
+          // cached plaintext entry: no plaintext stays at rest.
           expect(await File(h1.path!).exists(), isFalse);
-          expect(
-            (await cacheAdapter.list(
-              '',
-            )).where((o) => o.key.startsWith('secret.dec.')),
-            hasLength(1),
-          );
+          expect(await cacheAdapter.list(''), isEmpty);
 
-          // Second call hits the cache — one entry, no re-decrypt.
+          // The next call decrypts again.
           final h2 = await encryptedWithCache.materialize(
             'secret',
             decrypt: true,
@@ -297,6 +314,7 @@ void registerMaterializeBehaviorTests() {
             hasLength(1),
           );
           await h2.release();
+          expect(await cacheAdapter.list(''), isEmpty);
         },
       );
 
@@ -402,14 +420,12 @@ void registerMaterializeBehaviorTests() {
         final enc = build(cache: cacheAdapter);
         await enc.write('k', Uint8List.fromList(List.filled(100, 1)));
         final h1 = await enc.materialize('k');
-        await h1.release();
 
         // Different length → different version tag, deterministically.
         final v2 = Uint8List.fromList(List.filled(40, 2));
         await enc.write('k', v2);
         final h2 = await enc.materialize('k');
         expect(await File(h2.path!).readAsBytes(), v2);
-        await h2.release();
 
         final entries = (await cacheAdapter.list(
           '',
@@ -419,6 +435,9 @@ void registerMaterializeBehaviorTests() {
           hasLength(1),
           reason: 'the v1 entry must be reaped, not orphaned forever',
         );
+        await h1.release();
+        await h2.release();
+        expect(await cacheAdapter.list(''), isEmpty);
       });
 
       test('concurrent materialize misses share a single cache fill', () async {
@@ -458,6 +477,99 @@ void registerMaterializeBehaviorTests() {
         );
         await h.release();
         expect(await File(h.path!).exists(), isFalse);
+      });
+
+      test(
+        'the last release of a shared handle removes the cache entry',
+        () async {
+          final enc = build(cache: cacheAdapter);
+          await enc.write('k', Uint8List.fromList('data'.codeUnits));
+          final h = await enc.materialize('k');
+          expect(await cacheAdapter.list(''), hasLength(1));
+          await h.release();
+          expect(await cacheAdapter.list(''), isEmpty);
+        },
+      );
+
+      test('a shared entry stays until the second of two handles is '
+          'released', () async {
+        final enc = build(cache: cacheAdapter);
+        final content = Uint8List.fromList('data'.codeUnits);
+        await enc.write('k', content);
+        final h1 = await enc.materialize('k');
+        final h2 = await enc.materialize('k');
+        await h1.release();
+        expect(await cacheAdapter.list(''), hasLength(1));
+        expect(await File(h2.path!).readAsBytes(), content);
+        await h2.release();
+        expect(await cacheAdapter.list(''), isEmpty);
+      });
+
+      test('a materialize after the last release decrypts again', () async {
+        final enc = build(cache: cacheAdapter);
+        final content = Uint8List.fromList('data'.codeUnits);
+        await enc.write('k', content);
+        await (await enc.materialize('k')).release();
+        final h = await enc.materialize('k');
+        expect(await File(h.path!).readAsBytes(), content);
+        await h.release();
+        expect(await cacheAdapter.list(''), isEmpty);
+      });
+
+      test('sweepDecryptCache while a handle is held leaves the handle '
+          'readable and the object materializable again', () async {
+        final first = build(cache: cacheAdapter);
+        final other = build(cache: cacheAdapter);
+        final content = Uint8List.fromList(List<int>.generate(5000, (i) => i));
+        await first.write('k', content);
+        final held = await first.materialize('k');
+        await other.sweepDecryptCache();
+        expect(await cacheAdapter.list(''), isEmpty);
+        expect(await File(held.path!).readAsBytes(), content);
+
+        final again = await first.materialize('k');
+        expect(await File(again.path!).readAsBytes(), content);
+        await again.release();
+        await held.release();
+        expect(await cacheAdapter.list(''), isEmpty);
+      });
+
+      test('an entry removed between the check and the call is filled '
+          'again', () async {
+        final vanishing = _VanishingOnce(cacheAdapter);
+        final enc = build(cache: vanishing);
+        final content = Uint8List.fromList(List<int>.generate(5000, (i) => i));
+        await enc.write('k', content);
+
+        final handle = await enc.materialize('k');
+
+        expect(vanishing.armed, isFalse);
+        expect(await File(handle.path!).readAsBytes(), content);
+        await handle.release();
+        expect(await cacheAdapter.list(''), isEmpty);
+      });
+
+      test('sweepDecryptCache does nothing without a cache', () async {
+        await build().sweepDecryptCache();
+      });
+
+      test('the first materialize removes the one-shot temps a layer '
+          'without a cache left in the inner store', () async {
+        final enc = build(cache: cacheAdapter);
+        await enc.write('k', Uint8List.fromList('data'.codeUnits));
+        final leftover = '${EncryptedBackend.decryptTempMarker}1-0';
+        await innerAdapter.write(
+          'k$leftover',
+          Uint8List.fromList('plaintext'.codeUnits),
+        );
+        final h = await enc.materialize('k');
+        expect(
+          (await innerAdapter.list(
+            '',
+          )).where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
+          isEmpty,
+        );
+        await h.release();
       });
 
       test('cacheless temps are hidden from list() while held', () async {

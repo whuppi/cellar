@@ -154,15 +154,24 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   /// whoever materializes the half-written entry).
   final Map<String, Future<void>> _cacheFills = {};
 
+  /// Live shared handles per cache key. The entry is removed when the count
+  /// returns to zero; the count is read and changed inside `_queue.run` of
+  /// the cache key.
+  final Map<String, int> _cacheHolds = {};
+
+  /// How often a shared materialize fills an entry that another instance
+  /// removed between the check and the handle.
+  static const int _cacheFillRounds = 3;
+
   /// Memoized crash-leftover sweep — see [_sweepDecryptTemps].
   Future<void>? _tempSweep;
 
-  /// Optional cache for decrypted plaintext. When provided,
+  /// Optional store for decrypted plaintext. When provided,
   /// [materialize] with `decrypt: true, exclusive: false` writes the
-  /// decrypted bytes here keyed by `{key}+{mtime}` so repeated calls
-  /// for the same file version reuse the cached entry (no re-decrypt).
-  /// When null, every materialize call decrypts fresh into a temp
-  /// via the inner backend.
+  /// decrypted bytes here keyed by `{key}+{mtime}`; calls for the same file
+  /// version share the entry while a handle of it is held, and the last
+  /// release removes it. When null, every materialize call decrypts fresh
+  /// into a temp via the inner backend.
   ///
   /// The cache is itself a [StorageBackend] — typically a
   /// `FileSystemBackend` rooted at a cache directory on native, or a
@@ -974,7 +983,8 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // stream-decrypt to a platform-local location. Two paths:
     //
     // 1. _decryptCache present → shared entries are content-addressed by
-    //    {key, mtime, size} and reused across calls; exclusive entries are
+    //    {key, mtime, size}, shared while a handle holds them and deleted at
+    //    the last release; exclusive entries are
     //    one-shot keys the caller owns, deleted on release. Either way the
     //    plaintext lands in the cache — the one store the app designated
     //    for plaintext-at-rest — never in the primary store.
@@ -985,6 +995,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     //    Every call re-decrypts. Correct, just not reused.
     final cache = _decryptCache;
     try {
+      await _sweepDecryptTemps();
       if (cache != null && !exclusive) {
         return await _materializeViaCache(cache, key, info);
       }
@@ -998,42 +1009,86 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   }
 
   /// Stream-decrypt into [cache] at a content-addressed key and materialize
-  /// from the cache. Subsequent calls for the same {key, mtime, size}
-  /// return the cached materialization directly — no re-decrypt.
+  /// from the cache. While a handle of the same {key, mtime, size} is held,
+  /// further calls reuse the entry — no re-decrypt. The entry is removed at
+  /// the last release, so no plaintext stays at rest.
   Future<MaterializedFile> _materializeViaCache(
     StorageBackend cache,
     String key,
     ObjectInfo info,
   ) async {
     final cacheKey = _decryptCacheKey(key, info);
-    if (!await cache.exists(cacheKey)) {
-      // Single-flight: concurrent misses for the same version share one
-      // fill. Without this, the second caller can see exists() flip true
-      // while the first is still streaming and materialize a torn entry.
-      await (_cacheFills[cacheKey] ??=
-          _fillDecryptCache(
-            cache,
-            key,
-            cacheKey,
-            // The cleanup must not hand the removed future back to
-            // whenComplete: whenComplete AWAITS a future returned by its
-            // callback, and Map.remove returns the very future being
-            // completed — this future would wait on itself, forever.
-          ).whenComplete(() {
-            unawaited(_cacheFills.remove(cacheKey));
-          }));
+    final MaterializedFile handle;
+    try {
+      handle = await _queue.run(cacheKey, () async {
+        _cacheHolds[cacheKey] = (_cacheHolds[cacheKey] ?? 0) + 1;
+        for (var round = 1; ; round++) {
+          if (!await cache.exists(cacheKey)) {
+            // Single-flight: concurrent misses for the same version share
+            // one fill. Without this, the second caller can see exists()
+            // flip true while the first is still streaming and materialize
+            // a torn entry.
+            await (_cacheFills[cacheKey] ??=
+                _fillDecryptCache(
+                  cache,
+                  key,
+                  cacheKey,
+                  // The cleanup must not hand the removed future back to
+                  // whenComplete: whenComplete AWAITS a future returned by
+                  // its callback, and Map.remove returns the very future
+                  // being completed — this future would wait on itself,
+                  // forever.
+                ).whenComplete(() {
+                  unawaited(_cacheFills.remove(cacheKey));
+                }));
+          }
+          try {
+            return await cache.materialize(cacheKey, exclusive: false);
+          } on FileNotFoundError {
+            // Another instance removed the entry between the check and the
+            // call: fill it again.
+            if (round == _cacheFillRounds) rethrow;
+          }
+        }
+      });
+    } catch (_) {
+      await _releaseCacheHold(cache, cacheKey);
+      rethrow;
     }
-    // Shared cache entry: it ages out under the eviction policy of the cache
-    // backend the app wired in.
-    final handle = await cache.materialize(cacheKey, exclusive: false);
     // What the cache hands out for its entry, a snapshot or its own file: the
-    // entry itself is reaped by a rewrite of the object and may be evicted.
-    return _plaintextOf(
-      handle,
-      key,
-      isSnapshot: handle.isSnapshot,
-      handle.release,
-    );
+    // entry itself is reaped by a rewrite of the object and removed at the
+    // last release.
+    return _plaintextOf(handle, key, isSnapshot: handle.isSnapshot, () async {
+      await handle.release();
+      await _releaseCacheHold(cache, cacheKey);
+    });
+  }
+
+  /// Takes one hold off [cacheKey]; at zero the entry is removed. A failed
+  /// delete is left to the sweep at the next open.
+  Future<void> _releaseCacheHold(StorageBackend cache, String cacheKey) =>
+      _queue.run(cacheKey, () async {
+        final holds = (_cacheHolds[cacheKey] ?? 1) - 1;
+        if (holds > 0) {
+          _cacheHolds[cacheKey] = holds;
+          return;
+        }
+        _cacheHolds.remove(cacheKey);
+        try {
+          await cache.delete(cacheKey);
+        } on StorageError {
+          // Best-effort — the sweep at open removes what is left.
+        }
+      });
+
+  /// Removes every plaintext entry of the decrypt cache: what a process that
+  /// died left there. Does nothing without a cache. A handle that another
+  /// live instance holds is not disturbed where the cache hands out snapshots
+  /// (`MaterializedFile.isSnapshot`); that instance decrypts again at its
+  /// next `materialize`.
+  Future<void> sweepDecryptCache() async {
+    checkNotDisposed();
+    await _decryptCache?.deletePrefix('');
   }
 
   /// Reap superseded cache entries for [key], then stream-decrypt the
@@ -1064,7 +1119,6 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   /// [decryptTempMarker] namespace.
   Future<MaterializedFile> _materializeFresh(String key) async {
     final store = _decryptCache ?? _inner;
-    await _sweepDecryptTemps(store);
     final freshKey = _freshDecryptKey(key, flat: _decryptCache != null);
     await store.writeStream(
       freshKey,
@@ -1118,25 +1172,41 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
           );
   }
 
-  /// Delete crash leftovers under the [decryptTempMarker] namespace.
+  /// Delete crash leftovers under the [decryptTempMarker] namespace, in the
+  /// decrypt cache and, when there is one, in the inner store too: where a
+  /// layer without a cache left its one-shot temps.
   ///
   /// Runs once per backend instance, on the first materialize (apps that
   /// never materialize pay nothing). Memoized as a future so a concurrent
   /// first-materialize waits for the sweep instead of racing it — a temp
   /// written mid-sweep could otherwise be reclaimed while still in use.
-  Future<void> _sweepDecryptTemps(StorageBackend store) =>
-      _tempSweep ??= () async {
-        final leftovers = await store.list('');
-        for (final obj in leftovers) {
-          if (!obj.key.contains(decryptTempMarker)) continue;
+  Future<void> _sweepDecryptTemps() => _tempSweep ??= () async {
+    // By pages of keys: the walk reads no object's metadata, whatever the
+    // store holds.
+    for (final store in [?_decryptCache, _inner]) {
+      String? cursor;
+      do {
+        final page = await store.listPage(
+          '',
+          cursor: cursor,
+          limit: _tempSweepPage,
+        );
+        for (final entry in page.entries) {
+          if (!entry.key.contains(decryptTempMarker)) continue;
           try {
-            await store.delete(obj.key);
+            await store.delete(entry.key);
           } on StorageError {
             // Best-effort — an undeletable leftover is retried on the
             // next instance's sweep.
           }
         }
-      }();
+        cursor = page.cursor;
+      } while (cursor != null);
+    }
+  }();
+
+  /// Keys read at once by [_sweepDecryptTemps].
+  static const int _tempSweepPage = 500;
 
   /// Content-addressed cache key — stable across calls for the same file
   /// version, superseded (and reaped) when the file is rewritten.
@@ -1182,6 +1252,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // their creators dispose them — this layer only arms its own guard.
     markDisposed();
     _cacheFills.clear();
+    _cacheHolds.clear();
   }
 }
 
