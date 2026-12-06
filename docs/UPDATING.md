@@ -44,7 +44,7 @@ trust memory or docs):
 | Windows refuses a rename of a folder that holds an open file (`ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`), and POSIX renames it and keeps the open files working | `os/windows_file_system_os.dart` `isFolderInUse`, the volume fence test | never expected to change; the CI Windows leg runs the fence test and accepts either outcome |
 | dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in lib, example, and test | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
 | `dart test -p chrome`, never `flutter test --platform chrome` | `make test-web` | flutter_test bumps — CanvasKit hangs headless Chrome (see dart_test.yaml) |
-| Every string cellar persists — filesystem suffixes, directory names, IndexedDB database and store names, metadata keys, sidecar filenames | `test/platform/native/frozen_strings_test.dart` | any rename sweep — a renamed identifier is free, a renamed stored string orphans every object already written |
+| Every string cellar persists — filesystem suffixes, directory names, IndexedDB database and store names, metadata keys, sidecar filenames | `test/platform/native/frozen_strings_battery.dart` | any rename sweep — a renamed identifier is free, a renamed stored string orphans every object already written |
 
 ---
 

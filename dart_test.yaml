@@ -1,6 +1,6 @@
 # Default test target is the VM. Web tests run explicitly with -p chrome.
 #
-#   dart test                                            # VM batteries + native suites
+#   dart test                                            # VM batteries + native runners
 #   dart test -p chrome test/runners/web_runner_test.dart  # every battery in real Chrome
 #
 # Or use the Makefile:
@@ -12,6 +12,11 @@
 # no dart:ui — so plain `dart test` runs it anywhere Chrome exists.
 
 platforms: [vm]
+
+# Stress tests put two processes or isolates on one real folder for thousands
+# of commits. `--exclude-tags=stress` skips them for a fast local run.
+tags:
+  stress:
 
 # Every test is bounded: one with no bound of its own gets five seconds at a
 # desk (0.1666 of the runner's 30), and thirty times that on CI, which passes
