@@ -49,7 +49,7 @@ Pure Dart: no Flutter SDK, no plugins. The same package runs in a phone app, a d
   - [Lifecycle](#lifecycle)
   - [Encrypt](#encrypt)
   - [Materialize](#materialize)
-  - [Database files](#database-files)
+  - [Volumes](#volumes)
   - [Bring your own path — `Cellar.atPath`](#bring-your-own-path--cellaratpath)
   - [Bring your own backend](#bring-your-own-backend)
 - [Error handling](#error-handling)
@@ -294,7 +294,7 @@ Stream<Uint8List> avatarOf(String userId) async* {
 
 Two shapes arrive. `KeyChanged` is one key: a write, a metadata update, a delete, the target of a copy, one object a lifecycle pass evicted — eviction names its victims, so nothing re-reads for a pass that deleted nothing. `PrefixChanged` is everything under a prefix: `deletePrefix`, `wipeBucket`, `moveBucket`; its prefix is empty when the whole bucket moved. Both answer `touches(key, bucket:)`, and both speak the key you passed, before `keyPrefix` was applied.
 
-The event is added after the backend call returned, so the bytes are already there when it arrives. Database files are the one gap: cellar never writes their bytes, so it cannot announce them — the engine that holds one open is the only thing that knows.
+The event is added after the backend call returned, so the bytes are already there when it arrives. Volumes are the one gap: they are no objects, and cellar never writes what an engine keeps in one, so it announces nothing for them — the engine that holds one open is the only thing that knows.
 
 ### Change only if unchanged
 
@@ -457,33 +457,37 @@ Deleting a key never invalidates a live handle. POSIX systems give this for free
 
 </details>
 
-### Database files
+### Volumes
 
-Cellar stores objects: bytes by key, streamed whole. A database is not that. An engine opens it where it sits and pages through it, and nobody streams it. A **database file** is a key cellar names for an engine to open:
+An object lands whole and is never edited where it sits. A database is not that: an engine opens it where it is and rewrites it as it goes. A **volume** is a space inside a bucket for such an engine. Cellar gives it a place and a lifetime, and never reads or writes what the engine keeps in it:
 
 ```dart
-final file = await cellar.databaseFile('profiles/ada/profile.db', bucket: 'profiles');
+final volume = await cellar.volumes.at('profiles/ada', bucket: 'profiles');
 
-final database = switch (file) {
-  DatabaseFilePath(:final path) => openDatabaseAtPath(path),           // native
-  DatabaseFileIndexedDb(:final databaseName) => openDatabaseIn(databaseName),  // web
+final database = switch (volume) {
+  VolumeDirectory(:final path) => openDatabaseInFolder(path),                 // native
+  VolumeIndexedDb(:final databaseName) => openDatabaseIn(databaseName),       // web
 };
 ```
 
-Cellar names the file, lists it, copies it and deletes it. It never reads or writes the bytes — the engine owns those, which is also why database files are outside cellar's encryption.
+`at` makes the volume when there is none and answers a value: nothing to close, nothing to release. `list`, `size`, `delete`, `copy` and `move` complete the set, and a volume key follows the rules of a write. A volume and an object may have the same key: they are two spaces. No object operation reaches a volume, so no listing, count, lifecycle pass or `storedBytes` total ever sees one.
 
-That one switch is the only place your app names a platform. Everything above it holds a `DatabaseFile`, so a profile becomes an ordinary prefix — a database beside its objects — and moving, backing up or evicting the whole profile is `copyPrefixAcrossBuckets` and `deletePrefix`, identical on every platform.
+That one switch is the only place your app names a platform. A profile is an ordinary prefix, and `deletePrefix`, `wipeBucket`, `moveBucket` and `copyPrefixAcrossBuckets` carry the volumes under it after the objects, identical on every platform. A volume that refuses does not stop the rest: everything else is done, and one `VolumeInUseError` names those that stayed.
+
+**What a delete promises.** A delete or move of a volume that an engine holds open either succeeds and cuts that engine off, or throws `VolumeInUseError` having changed nothing. It never damages a volume and never waits on the engine. Each time a volume is made it gets a new incarnation (a new folder name, a new database name), so an engine still open on a deleted volume can never touch the volume that a later `at` makes. The promise is exact on safety and best effort on loudness: an engine with every file already open may go on writing into a deleted volume until it closes them. Close the engine before a delete.
+
+**What a bucket's settings mean for a volume.** Its location, its backup flag and the `keyPrefix` apply. Its size limit, eviction, durability, encryption, checksums and versions do not: the engine encrypts its own file.
+
+**A consistent copy.** Cellar cannot make a copy of a live engine consistent. Close the engine first, or use the engine's own tool: SQLite's backup or `VACUUM INTO`, LMDB's copy, RocksDB's checkpoint. On native a copy checks the size and modification time of every file before and after, and a file that changed fails the copy with `VolumeInUseError`; that is a net, not a promise. On web no such net exists.
 
 <details>
 <summary><b>🧩 what a key means on each substrate</b></summary>
 
 <br>
 
-On a filesystem the key IS a file, so nothing special happens: `list` sees it, reading it reads its bytes, and any extra files the engine keeps beside it (a journal, a lock file) are ordinary sibling keys — which is why a prefix with no trailing slash deletes the file and its companions together.
+On a filesystem a volume is a folder under the bucket's `.cellar` folder, where no key can lie: `.cellar/volumes/<key>/.v<16 hex digits>/`. The engine names its own files in it. The `.v…` folder is the incarnation. A delete renames it to `.cellar/trash` in one step and then removes it, so a crash leaves the old volume or none. On POSIX the open files of an engine keep working after the rename, and the engine is cut off from the volume. On Windows the rename fails while a file is open, and the call throws `VolumeInUseError` with the volume untouched and still usable. `size` is the bytes of the files in the folder.
 
-On web the key names a whole IndexedDB database that an engine with an IndexedDB-backed virtual filesystem opens. Cellar tracks those keys in a registry, so `exists`, `head`, `list`, `delete` and `copy` treat them as members of the key space — but there is no object body to read, so `read` answers `FileNotFoundError`. `head.size` there is the summed byte length of the database's records, and it is zero until the engine first opens it.
-
-Close the engine before deleting its file. On web the delete completes once the last connection to the database closes; on native an open handle behaves as the OS says it does.
+On web a volume is a whole IndexedDB database that an engine with an IndexedDB-backed virtual filesystem opens, named `<bucket database>__volume__<16 hex digits>`. A registry store beside the object records maps each key to the name. `delete` removes the record and puts a tombstone for the database in one transaction, then asks the browser to delete the database. It returns after that transaction and never waits: the browser deletes the database when the last connection to it closes, and a tombstone that is left (a tab closed first) is retried by a sweep that `Cellar` starts without waiting each time it opens a bucket. The sweep leaves what a copy is filling alone until it is a day old, on both platforms, so opening a second tab never breaks a copy in flight; a copy that runs past a day can be swept, and then fails with a `WriteError` instead of committing. `size` reads every record of the database, and is paid only there. The database does not exist until the engine first opens it, so its size is zero before.
 
 </details>
 
@@ -534,7 +538,7 @@ What a backend can do beyond that contract is a value, `capabilities`. A backend
 BackendCapabilities get capabilities => const BackendCapabilities.none();
 ```
 
-A database file works through your stack only when every layer offers the host beneath it. `EncryptedBackend` and `ChunkedBackend` do; a decorator of your own, built on `ForwardingBackend`, offers nothing until you pass the capability on:
+A volume works through your stack only when every layer offers the host beneath it. `EncryptedBackend` and `ChunkedBackend` do; a decorator of your own, built on `ForwardingBackend`, offers nothing until you pass the capability on:
 
 ```dart
 class AuditedBackend extends ForwardingBackend {
@@ -542,13 +546,17 @@ class AuditedBackend extends ForwardingBackend {
 
   @override
   BackendCapabilities get capabilities => BackendCapabilities(
-    databaseFiles: inner.capabilities.databaseFiles,
+    volumes: inner.capabilities.volumes,
     chunkStore: inner.capabilities.chunkStore,
+    move: inner.capabilities.move,
+    storedBytes: inner.capabilities.storedBytes,
+    conditions: inner.capabilities.conditions,
+    otherWriters: inner.capabilities.otherWriters,
   );
 }
 ```
 
-Over a stack that offers no host, `cellar.databaseFile` throws `DatabaseFileUnsupportedError`.
+Over a stack that offers no host, every call of `cellar.volumes` throws `VolumesUnsupportedError`, and the bulk operations work on the objects alone.
 
 ---
 

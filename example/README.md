@@ -3,7 +3,7 @@
 A console tour of every cellar capability: storing and listing objects,
 streaming and range reads, buckets with lifecycle rules, key-prefix
 scoping, the changes stream, bring-your-own encryption, materialized
-paths, database files, a hand-built backend stack and typed errors.
+paths, volumes, a hand-built backend stack and typed errors.
 Everything runs on the VM against a throwaway directory that the tour
 deletes at the end, so it needs no setup and leaves nothing behind.
 
@@ -41,7 +41,7 @@ Ten sections, one per capability area:
 | **watch** | `Cellar.changes` | `KeyChanged` for a write, `PrefixChanged` for a prefix delete |
 | **encrypt** | `CellarEncryption`, `FileEncryptor`, `EncryptionKeyResolver` | A toy cipher behind both seams: reads decrypt, bytes at rest are ciphertext, `encrypt: false` stays plain |
 | **materialize** | `materialize`, `MaterializedFile.release` | A real file path for code that cannot take Dart bytes |
-| **database** | `databaseFile`, `DatabaseFilePath` | A key an engine opens in place; cellar names, sizes and deletes it |
+| **volume** | `Cellar.volumes`, `VolumeDirectory` | A space an engine rewrites in place; cellar makes, lists, sizes and deletes it, and no object listing sees it |
 | **backend** | `Cellar.withBackends`, `ChunkedBackend`, `FileSystemBackend` | A hand-built stack under a key prefix |
 | **errors** | `FileNotFoundError`, `InvalidKeyError` | Typed errors from reads and key validation |
 

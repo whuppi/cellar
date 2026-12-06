@@ -9,8 +9,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
-import 'package:cellar/src/core/database_file.dart';
-import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/write_options.dart';
@@ -183,19 +181,36 @@ final writePaths = <WritePath>[
     partial: true,
   ),
   WritePath(
-    'databaseFile',
+    'volume at',
     arrange: (b) => b.write('other', oldBody),
-    act: (b) => b.databaseFile('db/deep/a.db'),
-    key: 'db/deep/a.db',
+    act: (b) => b.capabilities.volumes!.at('db/deep/a'),
+    key: 'db/deep/a',
   ),
   WritePath(
-    'copyDatabaseFile',
-    arrange: (b) async {
-      await b.write('src', newBody);
-      await b.write('dst', oldBody);
-    },
-    act: (b) => b.copyDatabaseFile('src', b, 'dst'),
-    key: 'dst',
+    'volume delete',
+    arrange: (b) => b.capabilities.volumes!.at('src'),
+    act: (b) => b.capabilities.volumes!.delete('src'),
+    key: 'src',
+    // The removal of the trash after the rename is left to the sweep at
+    // open, and a failure there does not fail the delete.
+    partial: true,
+  ),
+  WritePath(
+    'volume copyTo',
+    arrange: (b) => b.capabilities.volumes!.at('src'),
+    act: (b) =>
+        b.capabilities.volumes!.copyTo('src', b.capabilities.volumes!, 'dst'),
+    key: 'src',
+  ),
+  WritePath(
+    'volume moveTo',
+    arrange: (b) => b.capabilities.volumes!.at('src'),
+    act: (b) =>
+        b.capabilities.volumes!.moveTo('src', b.capabilities.volumes!, 'dst'),
+    key: 'src',
+    // The rename is the move: removing the source's empty folders after it
+    // is best effort, and a failure there does not fail the move.
+    partial: true,
   ),
 ];
 
@@ -522,44 +537,18 @@ void main() {
       await expectLater(backend.list(''), throwsStateError);
     });
 
-    test(
-      'a database file copied to a host without a path is an ArgumentError',
-      () async {
-        final backend = FileSystemBackend('/store', os: VolatileFileSystem());
-        await backend.write('src', newBody);
-        await expectLater(
-          backend.copyDatabaseFile('src', _NoPathHost(), 'dst'),
-          throwsArgumentError,
-        );
-      },
-    );
-
     test('a StorageError raised inside a call passes through unchanged', () {
       final backend = FileSystemBackend('/store', os: VolatileFileSystem());
       return expectLater(
-        backend.copyDatabaseFile('nope', backend, 'dst'),
+        backend.capabilities.volumes!.copyTo(
+          'nope',
+          backend.capabilities.volumes!,
+          'dst',
+        ),
         throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
       );
     });
   });
-}
-
-/// A host that answers an IndexedDB database, which a filesystem file cannot
-/// be copied to.
-class _NoPathHost implements DatabaseFileHost {
-  @override
-  Future<DatabaseFile> databaseFile(String key) async =>
-      DatabaseFileIndexedDb(key: key, databaseName: 'db');
-
-  @override
-  Future<bool> isDatabaseFile(String key) async => true;
-
-  @override
-  Future<void> copyDatabaseFile(
-    String sourceKey,
-    DatabaseFileHost dest,
-    String destKey,
-  ) async {}
 }
 
 /// A disk whose flush fails once switched on.

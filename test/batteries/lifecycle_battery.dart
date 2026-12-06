@@ -796,7 +796,7 @@ final class _PageHook extends CapabilityWrapper {
 
   @override
   BackendCapabilities get capabilities => BackendCapabilities(
-    databaseFiles: null,
+    volumes: null,
     chunkStore: null,
     move: inner.capabilities.move,
     storedBytes: reporter,

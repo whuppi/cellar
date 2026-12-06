@@ -1,0 +1,94 @@
+import 'package:cellar/src/cellar/storage_scope.dart';
+import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/volume.dart';
+
+/// The volumes of a `Cellar` or of one scope: spaces inside a bucket that an
+/// engine keeps open and rewrites in place.
+///
+/// An object lands whole and is never edited where it sits. A volume is the
+/// other kind of thing: a database, an index or a model an engine opens where
+/// it is and rewrites as it goes. Cellar gives a volume a place and a
+/// lifetime and never reads or writes what the engine keeps in it. A volume
+/// key follows the rules of an object's key, and a volume and an object may
+/// have the same key: they are two spaces. No object operation reaches a
+/// volume, and no volume appears in an object listing, a count, a lifecycle
+/// pass or the stored-bytes total.
+///
+/// **A delete or a move of a volume an engine holds open either succeeds and
+/// cuts that engine off, or throws [VolumeInUseError] having changed nothing.
+/// It never damages a volume and it never waits on the engine.** On every
+/// platform, a delete is exact on safety and best effort on loudness: an
+/// engine whose files are all open already may go on writing into a deleted
+/// volume until it closes them. Close the engine before a delete.
+///
+/// What a bucket's settings mean for a volume: its location, its backup flag
+/// and the key prefix apply. Its size limit, eviction, durability, encryption,
+/// checksums and versions do not: the engine encrypts its own file.
+///
+/// Every call on a `Cellar`'s volumes takes the bucket to use; on a scope's it
+/// is always null, since a scope is one bucket. Backends that host no
+/// volumes throw `VolumesUnsupportedError`.
+final class Volumes {
+  /// Volumes of the buckets [scopeFor] answers; for the scope of one bucket it
+  /// answers that scope for a null bucket and refuses any other.
+  Volumes(StorageScope Function(String? bucket) scopeFor)
+    : _scopeFor = scopeFor;
+
+  final StorageScope Function(String? bucket) _scopeFor;
+
+  /// The volume at [key], made when there is none. The answer is a value:
+  /// nothing to close, nothing to release. Asking makes the volume, so there
+  /// is no `exists`.
+  Future<Volume> at(String key, {String? bucket}) =>
+      _scopeFor(bucket).volumeAt(key);
+
+  /// The keys that have a volume and begin with [prefix] (a raw string
+  /// prefix), sorted.
+  Future<List<String>> list({String prefix = '', String? bucket}) =>
+      _scopeFor(bucket).volumeKeys(prefix);
+
+  /// The bytes the volume at [key] holds now: the files in the folder on
+  /// native, a walk over the database's records on web, which is paid here
+  /// and nowhere else. 0 for a key with none.
+  Future<int> size(String key, {String? bucket}) =>
+      _scopeFor(bucket).volumeSize(key);
+
+  /// Deletes the volume at [key]; a key with none is not an error. Throws
+  /// [VolumeInUseError] when the platform cannot remove it from under an open
+  /// engine (Windows), having changed nothing.
+  Future<void> delete(String key, {String? bucket}) =>
+      _scopeFor(bucket).volumeDelete(key);
+
+  /// Copies the volume at [from] to [to], in [toBucket] when it is given.
+  /// Throws `FileNotFoundError` when [from] has no volume and
+  /// `KeyConflictError` when [to] has one.
+  ///
+  /// Cellar cannot make a copy of a live engine consistent: close the engine
+  /// first, or use the engine's own tool for a consistent copy (SQLite's
+  /// backup or `VACUUM INTO`, LMDB's copy, RocksDB's checkpoint). On native
+  /// the copy is checked as a net, not a promise: a file that changed while
+  /// it was copied fails the copy with [VolumeInUseError]. On web no such net
+  /// exists.
+  Future<void> copy(
+    String from,
+    String to, {
+    String? bucket,
+    String? toBucket,
+  }) => _scopeFor(
+    bucket,
+  ).copyVolumeToScope(from, _scopeFor(toBucket ?? bucket), to);
+
+  /// Moves the volume at [from] to [to], in [toBucket] when it is given, with
+  /// the errors of [copy]. On native the destination is a new incarnation: an
+  /// engine still open on the old place is cut off from it. On web, within one
+  /// bucket, only the key changes and the volume keeps its database; ask `at`
+  /// again for what the engine opens.
+  Future<void> move(
+    String from,
+    String to, {
+    String? bucket,
+    String? toBucket,
+  }) => _scopeFor(
+    bucket,
+  ).moveVolumeToScope(from, _scopeFor(toBucket ?? bucket), to);
+}

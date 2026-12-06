@@ -1,0 +1,550 @@
+/// Volumes on the filesystem: a folder under the reserved folder that an
+/// engine rewrites in place, fenced by an incarnation id, never seen by an
+/// object operation.
+library;
+
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+import 'package:cellar/cellar_lowlevel.dart' show VolumeHost;
+import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:test/test.dart';
+
+import '../../harness/temp_dir.dart';
+import '../../harness/volatile_file_system.dart';
+
+const _bound = Duration(seconds: 20);
+
+Uint8List _bytes(int length, [int value = 7]) =>
+    Uint8List.fromList(List.filled(length, value));
+
+/// What an engine does: write [bytes] into the file [name] of [volume].
+Future<void> _engineWrites(Volume volume, String name, List<int> bytes) async {
+  final file = File('${(volume as VolumeDirectory).path}/$name');
+  await file.parent.create(recursive: true);
+  await file.writeAsBytes(bytes, flush: true);
+}
+
+/// Every file under [volume] with its bytes, by its path below the volume.
+Map<String, List<int>> _filesOf(Volume volume) {
+  final root = (volume as VolumeDirectory).path;
+  return {
+    for (final entity in Directory(root).listSync(recursive: true))
+      if (entity is File)
+        entity.path.substring(root.length): entity.readAsBytesSync(),
+  };
+}
+
+void main() {
+  late Directory tempDir;
+
+  setUp(() async {
+    tempDir = await makeTempDir('cellar_volumes_');
+  });
+  tearDown(() async {
+    if (tempDir.existsSync()) await tempDir.delete(recursive: true);
+  });
+
+  VolumeHost hostOf(FileSystemBackend backend) => backend.capabilities.volumes!;
+
+  group('the fence', () {
+    test('a delete cuts off an engine that holds a file open, and the next '
+        'volume of the key is another place', () async {
+      final backend = FileSystemBackend('${tempDir.path}/main');
+      final host = hostOf(backend);
+      final first = await host.at('db/a') as VolumeDirectory;
+      await _engineWrites(first, 'data', [1, 2, 3]);
+      final file = File('${first.path}/data');
+      final reader = await file.open();
+      final writer = await file.open(mode: FileMode.append);
+      addTearDown(() async {
+        await reader.close();
+        await writer.close();
+      });
+
+      VolumeInUseError? refused;
+      try {
+        await host.delete('db/a').timeout(_bound);
+      } on VolumeInUseError catch (error) {
+        refused = error;
+      }
+
+      if (refused != null) {
+        // The Windows outcome: the delete refused and changed nothing.
+        expect(Platform.isWindows, isTrue);
+        expect(refused.keys, ['db/a']);
+        expect(await host.at('db/a'), first);
+        await writer.writeFrom([4]);
+        await writer.flush();
+        expect(await file.readAsBytes(), [1, 2, 3, 4]);
+        return;
+      }
+
+      // The POSIX outcome: the engine is cut off from the volume.
+      await writer.writeFrom([4, 5]);
+      await writer.flush();
+      await reader.setPosition(0);
+      expect(await reader.read(10), [
+        1,
+        2,
+        3,
+        4,
+        5,
+      ], reason: 'the open handles still work on the file they hold');
+      expect(
+        File('${first.path}/other').create(),
+        throwsA(isA<FileSystemException>()),
+        reason: 'the old path is gone',
+      );
+      final second = await host.at('db/a') as VolumeDirectory;
+      expect(second.path, isNot(first.path));
+      expect(
+        _filesOf(second),
+        isEmpty,
+        reason:
+            'nothing written through the old handle appears in the new '
+            'volume',
+      );
+      expect(File('${first.path}/data').existsSync(), isFalse);
+    });
+  });
+
+  group('one incarnation', () {
+    test('two instances racing at(key) always answer the same path', () async {
+      final a = FileSystemBackend('${tempDir.path}/main');
+      final b = FileSystemBackend('${tempDir.path}/main');
+      for (var i = 0; i < 50; i++) {
+        final key = 'race/k$i';
+        final answers = await Future.wait([
+          hostOf(a).at(key),
+          hostOf(b).at(key),
+        ]).timeout(_bound);
+        expect(answers[0], answers[1], reason: 'round $i made two volumes');
+      }
+      expect((await hostOf(a).keys('')).length, 50);
+    });
+
+    test('a key and a key below it are both volumes at once', () async {
+      final backend = FileSystemBackend('${tempDir.path}/main');
+      final host = hostOf(backend);
+      final outer = await host.at('a');
+      final inner = await host.at('a/b');
+      expect(outer, isNot(inner));
+      await _engineWrites(outer, 'x', [1]);
+      await _engineWrites(inner, 'y', [2, 2]);
+      expect(await host.keys(''), ['a', 'a/b']);
+      expect(await host.size('a'), 1);
+      expect(await host.size('a/b'), 2);
+      await host.delete('a');
+      expect(await host.keys(''), ['a/b']);
+      expect(await host.size('a/b'), 2);
+    });
+
+    test('a volume and an object may have the same key', () async {
+      final backend = FileSystemBackend('${tempDir.path}/main');
+      await backend.write('k', _bytes(10));
+      final volume = await hostOf(backend).at('k');
+      await _engineWrites(volume, 'f', _bytes(50));
+      expect(await backend.read('k'), _bytes(10));
+      expect(await hostOf(backend).size('k'), 50);
+      await backend.delete('k');
+      expect(await hostOf(backend).keys(''), ['k']);
+    });
+  });
+
+  group('objects never see a volume', () {
+    test('listings, reads, counts and the lifecycle pass are as without '
+        'volumes', () async {
+      Future<Cellar> open(String root) async {
+        final cellar = Cellar.atPath(
+          root,
+          name: 'objects',
+          buckets: {
+            'cache': const BucketConfig(
+              lifecycle: Lifecycle(
+                maxBytes: 25,
+                runInterval: Duration(days: 30),
+              ),
+            ),
+          },
+          defaultBucket: 'cache',
+        );
+        await cellar.open();
+        addTearDown(cellar.close);
+        for (var i = 0; i < 5; i++) {
+          await cellar.write('k$i', _bytes(10));
+          File(
+            '$root/cache/k$i',
+          ).setLastModifiedSync(DateTime.utc(2020).add(Duration(days: i)));
+        }
+        return cellar;
+      }
+
+      Future<Map<String, Object?>> snapshot(
+        Cellar cellar,
+        FileSystemBackend other,
+      ) async => {
+        'list': [
+          for (final info in await cellar.list('')) '${info.key}:${info.size}',
+        ],
+        'page': [
+          for (final entry in (await cellar.listPage('', limit: 100)).entries)
+            '${entry.key}:${entry.storedBytes}',
+        ],
+        'keys': await cellar.listKeys(''),
+        'head': (await cellar.head('k3'))?.size,
+        'exists': await cellar.exists('k3'),
+        'read': await cellar.read('k3'),
+        'stored': await cellar.storedBytes(),
+        'total': await cellar.totalSize(''),
+        'mark': await other.capabilities.otherWriters!.mark(),
+      };
+
+      final plain = await open('${tempDir.path}/plain');
+      final withVolumes = await open('${tempDir.path}/with');
+      final plainOther = FileSystemBackend('${tempDir.path}/plain/cache');
+      final withOther = FileSystemBackend('${tempDir.path}/with/cache');
+      final before = await snapshot(withVolumes, withOther);
+      expect(before, await snapshot(plain, plainOther));
+
+      for (final key in ['k3', 'k0', 'db/main']) {
+        final volume = await withVolumes.volumes.at(key);
+        await _engineWrites(volume, 'data', _bytes(500));
+        await _engineWrites(volume, 'journal', _bytes(500));
+      }
+      expect(
+        await snapshot(withVolumes, withOther),
+        before,
+        reason:
+            'a volume at the key of an object, and an engine writing '
+            'into it, change no listing, read, count or mark',
+      );
+
+      await plain.runLifecycle();
+      await withVolumes.runLifecycle();
+      expect(await withVolumes.listKeys(''), ['k3', 'k4']);
+      expect(
+        await snapshot(withVolumes, withOther),
+        await snapshot(plain, plainOther),
+      );
+      expect(await withVolumes.volumes.list(), [
+        'db/main',
+        'k0',
+        'k3',
+      ], reason: 'the pass evicted no volume');
+      expect(await withVolumes.volumes.size('k3'), 1000);
+
+      await withVolumes.delete('k3');
+      expect(await withVolumes.volumes.size('k3'), 1000);
+    });
+  });
+
+  group('the operations', () {
+    late Cellar cellar;
+
+    setUp(() async {
+      cellar = Cellar.atPath(
+        tempDir.path,
+        name: 'ops',
+        buckets: {'one': const BucketConfig(), 'two': const BucketConfig()},
+        defaultBucket: 'one',
+      );
+      await cellar.open();
+      addTearDown(cellar.close);
+    });
+
+    test('list answers the keys by raw prefix, sorted', () async {
+      for (final key in ['b/c', 'a2', 'a/b', 'a']) {
+        await cellar.volumes.at(key);
+      }
+      expect(await cellar.volumes.list(), ['a', 'a/b', 'a2', 'b/c']);
+      expect(await cellar.volumes.list(prefix: 'a'), ['a', 'a/b', 'a2']);
+      expect(await cellar.volumes.list(prefix: 'a/'), ['a/b']);
+      expect(await cellar.volumes.list(prefix: 'zz'), isEmpty);
+      expect(await cellar.volumes.list(bucket: 'two'), isEmpty);
+    });
+
+    test('size is 0 for a key with none, and counts the files an engine '
+        'writes, nested ones included', () async {
+      expect(await cellar.volumes.size('none'), 0);
+      final volume = await cellar.volumes.at('db/main');
+      expect(await cellar.volumes.size('db/main'), 0);
+      await _engineWrites(volume, 'data', _bytes(5));
+      await _engineWrites(volume, 'wal/segment', _bytes(7));
+      expect(await cellar.volumes.size('db/main'), 12);
+      await _engineWrites(volume, 'data', _bytes(9));
+      expect(await cellar.volumes.size('db/main'), 16);
+    });
+
+    test('asking again answers the same volume', () async {
+      expect(
+        await cellar.volumes.at('db/main'),
+        await cellar.volumes.at('db/main'),
+      );
+      expect(
+        await cellar.volumes.at('db/main'),
+        isNot(await cellar.volumes.at('db/main', bucket: 'two')),
+      );
+    });
+
+    test('delete of a key with none is no error, and a delete removes the '
+        'folders of the key', () async {
+      await cellar.volumes.delete('nothing/here');
+      await cellar.volumes.at('deep/er/key');
+      await cellar.volumes.delete('deep/er/key');
+      expect(await cellar.volumes.list(), isEmpty);
+      expect(
+        Directory('${tempDir.path}/one/.cellar/volumes').listSync(),
+        isEmpty,
+        reason: 'no folder of the key is left behind',
+      );
+      expect(
+        Directory('${tempDir.path}/one/.cellar/trash').listSync(),
+        isEmpty,
+      );
+    });
+
+    test('a key follows the key rules of a write', () async {
+      await expectLater(
+        cellar.volumes.at('a/../b'),
+        throwsA(isA<InvalidKeyError>()),
+      );
+      await expectLater(
+        cellar.volumes.at('x.meta.json'),
+        throwsA(isA<InvalidKeyError>()),
+      );
+    });
+
+    for (final (label, bucket, toBucket) in [
+      ('in a bucket', 'one', null),
+      ('across buckets', 'one', 'two'),
+    ]) {
+      group(label, () {
+        late Volume source;
+
+        setUp(() async {
+          source = await cellar.volumes.at('src', bucket: bucket);
+          await _engineWrites(source, 'data', [1, 2, 3]);
+          await _engineWrites(source, 'sub/more', [4, 5]);
+        });
+
+        test(
+          'copy leaves the source and makes the destination whole',
+          () async {
+            await cellar.volumes.copy(
+              'src',
+              'dst',
+              bucket: bucket,
+              toBucket: toBucket,
+            );
+            final copy = await cellar.volumes.at('dst', bucket: toBucket);
+            expect(copy, isNot(source));
+            expect(_filesOf(copy), _filesOf(source));
+            expect(_filesOf(copy), {
+              '/data': [1, 2, 3],
+              '/sub/more': [4, 5],
+            });
+            expect(
+              Directory(
+                '${tempDir.path}/${toBucket ?? bucket}/.cellar/staging',
+              ).listSync(),
+              isEmpty,
+            );
+          },
+        );
+
+        test(
+          'move leaves no source, and the destination is a new place',
+          () async {
+            await cellar.volumes.move(
+              'src',
+              'dst',
+              bucket: bucket,
+              toBucket: toBucket,
+            );
+            expect(
+              await cellar.volumes.list(bucket: bucket),
+              toBucket == null ? ['dst'] : isEmpty,
+            );
+            final moved = await cellar.volumes.at('dst', bucket: toBucket);
+            expect(_filesOf(moved), {
+              '/data': [1, 2, 3],
+              '/sub/more': [4, 5],
+            });
+            final old = (source as VolumeDirectory).path;
+            expect(Directory(old).existsSync(), isFalse);
+            expect((moved as VolumeDirectory).path, isNot(old));
+          },
+        );
+
+        test('a destination that has a volume is a KeyConflictError and '
+            'nothing changes', () async {
+          final other = await cellar.volumes.at('dst', bucket: toBucket);
+          await _engineWrites(other, 'mine', [9]);
+          for (final act in [cellar.volumes.copy, cellar.volumes.move]) {
+            await expectLater(
+              act('src', 'dst', bucket: bucket, toBucket: toBucket),
+              throwsA(
+                isA<KeyConflictError>().having((e) => e.key, 'key', 'dst'),
+              ),
+            );
+          }
+          expect(_filesOf(other), {
+            '/mine': [9],
+          });
+          expect(_filesOf(source), hasLength(2));
+        });
+
+        test('a source with no volume is a FileNotFoundError', () async {
+          for (final act in [cellar.volumes.copy, cellar.volumes.move]) {
+            await expectLater(
+              act('absent', 'dst', bucket: bucket, toBucket: toBucket),
+              throwsA(
+                isA<FileNotFoundError>().having((e) => e.key, 'key', 'absent'),
+              ),
+            );
+          }
+          expect(
+            await cellar.volumes.list(bucket: toBucket),
+            isNot(contains('dst')),
+          );
+        });
+      });
+    }
+
+    test('copy and move across two roots', () async {
+      final a = FileSystemBackend('${tempDir.path}/rootA/main');
+      final b = FileSystemBackend('${tempDir.path}/rootB/main');
+      final volume = await hostOf(a).at('k');
+      await _engineWrites(volume, 'f', [1, 2]);
+
+      await hostOf(a).copyTo('k', hostOf(b), 'k');
+      expect(_filesOf(await hostOf(b).at('k')), {
+        '/f': [1, 2],
+      });
+      await hostOf(a).moveTo('k', hostOf(b), 'moved');
+      expect(await hostOf(a).keys(''), isEmpty);
+      expect(await hostOf(b).keys(''), ['k', 'moved']);
+      expect(_filesOf(await hostOf(b).at('moved')), {
+        '/f': [1, 2],
+      });
+    });
+
+    test('a copy to a host of another kind is an ArgumentError', () async {
+      final backend = FileSystemBackend('${tempDir.path}/main');
+      await hostOf(backend).at('k');
+      await expectLater(
+        hostOf(backend).copyTo('k', _OtherHost(), 'k'),
+        throwsArgumentError,
+      );
+    });
+
+    test('keys of a scope are the caller\'s, and so are the errors', () async {
+      final scoped = Cellar.atPath(
+        tempDir.path,
+        name: 'scoped',
+        keyPrefix: 'user/u1',
+      );
+      await scoped.open();
+      addTearDown(scoped.close);
+      final volume = await scoped.volumes.at('db/main');
+      expect(volume.key, 'db/main');
+      expect(
+        (volume as VolumeDirectory).path,
+        contains('/.cellar/volumes/user/u1/db/main/.v'),
+      );
+      expect(await scoped.volumes.list(), ['db/main']);
+      expect(await scoped.volumes.list(prefix: 'db/'), ['db/main']);
+      await expectLater(
+        scoped.volumes.move('db/main', 'db/main'),
+        throwsA(isA<KeyConflictError>().having((e) => e.key, 'key', 'db/main')),
+      );
+      await expectLater(
+        scoped.volumes.copy('gone', 'x'),
+        throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'gone')),
+      );
+    });
+
+    test('a bucket setting that is not a volume\'s does not apply: a size '
+        'limit leaves the volume alone', () async {
+      final capped = Cellar.atPath(
+        tempDir.path,
+        name: 'capped',
+        buckets: {
+          'c': const BucketConfig(
+            lifecycle: Lifecycle(maxBytes: 10, runInterval: Duration(days: 30)),
+          ),
+        },
+        defaultBucket: 'c',
+      );
+      await capped.open();
+      addTearDown(capped.close);
+      final volume = await capped.volumes.at('big');
+      await _engineWrites(volume, 'f', _bytes(1000));
+      await capped.runLifecycle();
+      expect(await capped.volumes.size('big'), 1000);
+    });
+  });
+
+  group('the copy net', () {
+    test('a file that changed during a copy fails it with VolumeInUseError '
+        'and leaves no staging folder', () async {
+      final disk = VolatileFileSystem();
+      final backend = FileSystemBackend('/store', os: disk);
+      final volume = await hostOf(backend).at('db') as VolumeDirectory;
+      await disk.writeFile('${volume.path}/data', _bytes(10));
+      await disk.writeFile('${volume.path}/other', _bytes(10));
+      disk.onCopyFile = (from, to) async {
+        if (from.endsWith('/data')) {
+          await disk.writeFile(from, _bytes(11));
+        }
+      };
+
+      await expectLater(
+        hostOf(backend).copyTo('db', hostOf(backend), 'copy'),
+        throwsA(isA<VolumeInUseError>().having((e) => e.keys, 'keys', ['db'])),
+      );
+
+      expect(await hostOf(backend).keys(''), ['db']);
+      expect([
+        await for (final e in disk.listFolder(
+          '/store/.cellar/staging',
+          recursive: false,
+        ))
+          e,
+      ], isEmpty);
+    });
+
+    test('a copy of files that did not change commits', () async {
+      final disk = VolatileFileSystem();
+      final backend = FileSystemBackend('/store', os: disk);
+      final volume = await hostOf(backend).at('db') as VolumeDirectory;
+      await disk.writeFile('${volume.path}/data', _bytes(10));
+      await hostOf(backend).copyTo('db', hostOf(backend), 'copy');
+      expect(await hostOf(backend).size('copy'), 10);
+    });
+  });
+}
+
+/// A host of another substrate than the filesystem.
+final class _OtherHost implements VolumeHost {
+  @override
+  Future<Volume> at(String key) =>
+      Future.value(const VolumeIndexedDb(key: 'k', databaseName: 'n'));
+
+  @override
+  Future<List<String>> keys(String prefix) async => const [];
+
+  @override
+  Future<int> size(String key) async => 0;
+
+  @override
+  Future<void> delete(String key) async {}
+
+  @override
+  Future<void> copyTo(String key, VolumeHost dest, String destKey) async {}
+
+  @override
+  Future<void> moveTo(String key, VolumeHost dest, String destKey) async {}
+}

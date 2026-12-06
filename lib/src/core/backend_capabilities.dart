@@ -1,14 +1,14 @@
 import 'package:cellar/src/core/chunk_store_backing.dart';
-import 'package:cellar/src/core/database_file_host.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
+import 'package:cellar/src/core/volume_host.dart';
 
 /// What a backend can do beyond the `StorageBackend` contract, as a value.
 ///
 /// Each field is the object to call, or null when the backend cannot do it.
 /// A caller never asks what type a backend is: it reads
-/// `backend.capabilities.databaseFiles` and gets the host, or null.
+/// `backend.capabilities.volumes` and gets the host, or null.
 ///
 /// Every field is required in the full constructor. A capability added to
 /// cellar later stops every caller of that constructor from compiling until
@@ -19,7 +19,7 @@ final class BackendCapabilities {
   /// A backend that offers each capability named here, or null for the ones
   /// it does not.
   const BackendCapabilities({
-    required this.databaseFiles,
+    required this.volumes,
     required this.chunkStore,
     required this.move,
     required this.storedBytes,
@@ -33,16 +33,16 @@ final class BackendCapabilities {
   /// uses this: it then never offers what it cannot deliver, and keeps
   /// compiling when cellar adds a capability.
   const BackendCapabilities.none()
-    : databaseFiles = null,
+    : volumes = null,
       chunkStore = null,
       move = null,
       storedBytes = null,
       conditions = false,
       otherWriters = null;
 
-  /// The host of database files, or null when this backend cannot hold a
-  /// file an engine opens in place.
-  final DatabaseFileHost? databaseFiles;
+  /// The host of volumes, or null when this backend cannot hold a space an
+  /// engine opens in place.
+  final VolumeHost? volumes;
 
   /// The atomic record steps the chunk layer uses over this backend, or null
   /// when the layer must do the same work in ordered single-record steps.

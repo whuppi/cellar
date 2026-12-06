@@ -528,36 +528,26 @@ void runStorageBackendConformance(
         );
       });
 
-      test(
-        'a database file is returned once where the stack hosts it',
-        () async {
-          final host = backend.capabilities.databaseFiles;
-          if (host == null) return;
-          await fill();
-          const key = 'db/engine.sqlite';
-          final file = await host.databaseFile(key);
-          // On a filesystem the engine's file is a file at the key's path.
-          if (file is DatabaseFilePath) {
-            await backend.write(key, sized(32));
-          }
-          for (final limit in [1, 4, 100]) {
-            final keys = (await walk('', limit)).map((entry) => entry.key);
-            expect(
-              keys.where((candidate) => candidate == key),
-              hasLength(1),
-              reason: 'limit $limit',
-            );
-            expect(
-              keys.toSet(),
-              hasLength(keys.length),
-              reason: 'limit $limit',
-            );
-          }
-          final listed = (await backend.list('')).map((info) => info.key);
-          final walked = (await walk('', 4)).map((entry) => entry.key);
-          expect(walked.toSet(), listed.toSet());
-        },
-      );
+      test('a volume is in no listing and no page where the stack hosts '
+          'one', () async {
+        final host = backend.capabilities.volumes;
+        if (host == null) return;
+        await fill();
+        const key = 'db/engine.sqlite';
+        final before = (await backend.list('')).map((info) => info.key);
+        await host.at(key);
+        await host.at(before.first);
+        for (final limit in [1, 4, 100]) {
+          final keys = (await walk('', limit)).map((entry) => entry.key);
+          expect(keys.toSet(), before.toSet(), reason: 'limit $limit');
+          expect(keys.toSet(), hasLength(keys.length), reason: 'limit $limit');
+        }
+        expect(
+          (await backend.list('')).map((info) => info.key),
+          before,
+          reason: 'the listing is as without volumes',
+        );
+      });
     });
 
     // ── copy ────────────────────────────────────────────────────────────

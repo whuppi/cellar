@@ -28,7 +28,7 @@ void registerExampleTests() {
       hasLength(output.length),
       reason: 'duplicate showcase labels would hide a pinned line',
     );
-    expect(output, hasLength(32));
+    expect(output, hasLength(33));
   });
 
   test('store — write, head, copy, list, deletePrefix', () {
@@ -76,11 +76,13 @@ void registerExampleTests() {
     expect(lines['materialize.contents'], 'weights');
   });
 
-  test('database files — named, sized and deleted by cellar', () {
-    expect(lines['database.form'], 'DatabaseFilePath');
-    expect(lines['database.exists'], 'true');
-    expect(lines['database.size'], '4');
-    expect(lines['database.deleted'], 'true');
+  test('volumes — made, listed, sized and deleted by cellar, never an '
+      'object', () {
+    expect(lines['volume.form'], 'VolumeDirectory');
+    expect(lines['volume.listed'], 'profiles/ada');
+    expect(lines['volume.size'], '4');
+    expect(lines['volume.objects'], '0');
+    expect(lines['volume.deleted'], 'true');
   });
 
   test('backend — a hand-built chunked stack under a key prefix', () {

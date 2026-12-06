@@ -5,7 +5,6 @@ import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/default_backend/default_backend.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
 import 'package:cellar/src/core/conditions.dart';
-import 'package:cellar/src/core/database_file.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/list_page.dart';
@@ -20,6 +19,7 @@ import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/cellar/lifecycle.dart';
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
 import 'package:cellar/src/cellar/bucket_config.dart';
+import 'package:cellar/src/cellar/volumes.dart';
 
 /// Cross-platform object storage.
 ///
@@ -415,9 +415,10 @@ class Cellar {
   /// prefixes are unprefixed (as the caller spelled them) and the bucket
   /// is the resolved one — match with [CellarChange.touches].
   ///
-  /// A database file's bytes belong to the engine that holds it open, so
-  /// nothing this cellar does to them is announced here. The stream ends
-  /// at [close].
+  /// What an engine keeps in a volume belongs to the engine that holds it
+  /// open, and a volume is no object, so nothing this cellar does to one
+  /// is announced here. A prefix delete that carried volumes announces its
+  /// prefix. The stream ends at [close].
   Stream<CellarChange> get changes => _changes.stream;
 
   // ══════════════════════════════════════════════════════════════════════
@@ -594,9 +595,17 @@ class Cellar {
   }
 
   /// Delete every object whose key starts with [prefix] within the
-  /// chosen bucket (honors [keyPrefix]).
+  /// chosen bucket (honors [keyPrefix]), and then every volume under the same
+  /// prefix. A volume that refuses (see [VolumeInUseError]) does not stop the
+  /// rest: everything else is removed, and then one error names the volumes
+  /// that stayed.
   Future<void> deletePrefix(String prefix, {String? bucket}) async {
-    await _scopeFor(bucket).deletePrefix(prefix);
+    try {
+      await _scopeFor(bucket).deletePrefix(prefix);
+    } on VolumeInUseError {
+      _announce(PrefixChanged(bucket ?? _defaultBucket, prefix));
+      rethrow;
+    }
     _announce(PrefixChanged(bucket ?? _defaultBucket, prefix));
   }
 
@@ -656,10 +665,7 @@ class Cellar {
     _announce(KeyChanged(resolved, toKey));
   }
 
-  /// Copy from one bucket to another (both honor keyPrefix).
-  ///
-  /// A database file copies as a database file — a whole-database copy on
-  /// web, a file copy on native — never as a stream of its bytes.
+  /// Copy an object from one bucket to another (both honor keyPrefix).
   Future<void> copyAcrossBuckets({
     required String fromBucket,
     required String fromKey,
@@ -685,10 +691,6 @@ class Cellar {
   }) async {
     final src = _scopeFor(fromBucket);
     final dst = _scopeFor(toBucket);
-    if (await src.isDatabaseFile(fromKey)) {
-      await src.copyDatabaseFileToScope(fromKey, dst, toKey);
-      return;
-    }
     final stream = src.readStream(fromKey);
     final head = await src.head(fromKey);
     await dst.writeStream(
@@ -701,20 +703,25 @@ class Cellar {
     );
   }
 
-  /// Copy every key under [fromPrefix] in [fromBucket] to [toPrefix]
+  /// Copy every object under [fromPrefix] in [fromBucket] to [toPrefix]
   /// in [toBucket], each landing at `toPrefix + rest` where `rest` is
-  /// the key past [fromPrefix]. Raw string-prefix semantics, like [list].
+  /// the key past [fromPrefix], and then every volume under the same prefix
+  /// the same way. Raw string-prefix semantics, like [list].
   ///
-  /// Keys already under [toPrefix] are left as they are — a caller that
-  /// wants a clean target calls [deletePrefix] on it first. Database files
-  /// copy as database files (see [copyAcrossBuckets]).
+  /// Objects already under [toPrefix] are left as they are, or replaced when
+  /// the same key is copied — a caller that wants a clean target calls
+  /// [deletePrefix] on it first. A volume is not replaced: one already at a
+  /// destination key throws `KeyConflictError`. A volume that is written
+  /// meanwhile and refuses the copy (see [VolumeInUseError]) does not stop
+  /// the rest, and one error names those that were not copied.
   Future<void> copyPrefixAcrossBuckets({
     required String fromBucket,
     required String fromPrefix,
     required String toBucket,
     required String toPrefix,
   }) async {
-    final keys = await _scopeFor(fromBucket).listKeys(fromPrefix);
+    final src = _scopeFor(fromBucket);
+    final keys = await src.listKeys(fromPrefix);
     for (final key in keys) {
       await _copyAcrossBuckets(
         fromBucket: fromBucket,
@@ -723,7 +730,23 @@ class Cellar {
         toKey: '$toPrefix${key.substring(fromPrefix.length)}',
       );
     }
+    final dst = _scopeFor(toBucket);
+    final refused = <String>[];
+    if (src.backend.capabilities.volumes != null) {
+      for (final key in await src.volumeKeys(fromPrefix)) {
+        try {
+          await src.copyVolumeToScope(
+            key,
+            dst,
+            '$toPrefix${key.substring(fromPrefix.length)}',
+          );
+        } on VolumeInUseError catch (error) {
+          refused.addAll(error.keys);
+        }
+      }
+    }
     _announce(PrefixChanged(toBucket, toPrefix));
+    if (refused.isNotEmpty) throw VolumeInUseError(refused);
   }
 
   /// Move from one bucket to another (copy + delete source).
@@ -764,9 +787,19 @@ class Cellar {
   ///
   /// For per-tenant cleanup, use [deletePrefix] with the empty prefix
   /// instead (that honors keyPrefix).
+  ///
+  /// The volumes of the bucket go with its objects. A volume that refuses (see
+  /// [VolumeInUseError]) does not stop the rest: everything else is removed,
+  /// and then one error names the volumes that stayed.
   Future<void> wipeBucket(String bucket) async {
     final raw = _requireBucket(bucket);
     await raw.deletePrefix('');
+    try {
+      await StorageScope(raw).deleteVolumesUnder('');
+    } on VolumeInUseError {
+      _announce(PrefixChanged(bucket, ''));
+      rethrow;
+    }
     _announce(PrefixChanged(bucket, ''));
   }
 
@@ -775,14 +808,17 @@ class Cellar {
   static const int _moveBucketPageSize = 100;
 
   /// Migrate keys from one bucket to another. Optional [filter]
-  /// lets you move only matching keys; it receives each key as you wrote it.
+  /// lets you move only matching keys; it receives each key as you wrote it,
+  /// the keys of volumes included.
   ///
   /// The bucket is walked a page at a time, so nothing holds the whole bucket
   /// or reads every object's metadata at once. Each object is copied to
   /// [toBucket] and then deleted from [fromBucket]: two buckets are two
   /// backends, so the move costs the object's bytes twice, whatever the
   /// backends are, and a crash between the two steps leaves the object in
-  /// both buckets.
+  /// both buckets. The volumes move after the objects, each as `Volumes.move`
+  /// says; a volume that refuses (see [VolumeInUseError]) does not stop the
+  /// rest, and one error names those that stayed.
   ///
   /// [fromBucket] and [toBucket] must differ: moving a bucket onto itself
   /// throws [ArgumentError] before anything moves.
@@ -823,33 +859,36 @@ class Cellar {
       }
       cursor = page.cursor;
     } while (cursor != null);
+    final dst = _scopeFor(toBucket);
+    final refused = <String>[];
+    if (src.backend.capabilities.volumes != null) {
+      for (final key in await src.volumeKeys('')) {
+        if (filter != null && !filter(key)) continue;
+        try {
+          await src.moveVolumeToScope(key, dst, key);
+        } on VolumeInUseError catch (error) {
+          refused.addAll(error.keys);
+        }
+      }
+    }
     _announce(PrefixChanged(fromBucket, ''));
     _announce(PrefixChanged(toBucket, ''));
+    if (refused.isNotEmpty) throw VolumeInUseError(refused);
   }
 
   // ══════════════════════════════════════════════════════════════════════
-  // DATABASE FILES
+  // VOLUMES
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Resolve [key] as a database file — a key an engine holds open and
-  /// rewrites in place (a database, a model), addressed like any
-  /// other key and handed to the engine in the form its substrate has:
-  /// a path on native, an IndexedDB database on web.
+  /// The volumes of this cellar: spaces an engine keeps open and rewrites in
+  /// place (a database, an index, a model), made by key and handed to the
+  /// engine in the form its substrate has: a folder on native, an IndexedDB
+  /// database on web. See [Volumes] for the contract.
   ///
-  /// Cellar never reads or writes a database file's bytes. It creates what
-  /// the substrate needs for the engine to open it (a parent directory on
-  /// native; a registry record on web), lists it beside objects, copies it
-  /// with [copyAcrossBuckets] / [copyPrefixAcrossBuckets], and
-  /// removes it with [deletePrefix] over its key — which on native also
-  /// takes the companion files an engine keeps beside it (a journal, a
-  /// lock file), because they sit under the same raw prefix.
-  ///
-  /// Database files are outside encryption: the engine owns the bytes.
-  /// Throws [DatabaseFileUnsupportedError] when the bucket's backend has
-  /// no substrate an engine can open in place (an in-memory backend, a
-  /// remote store).
-  Future<DatabaseFile> databaseFile(String key, {String? bucket}) =>
-      _scopeFor(bucket).databaseFile(key);
+  /// Throws [VolumesUnsupportedError] from every call on a bucket whose
+  /// backend has no substrate an engine can open in place (an in-memory
+  /// backend, a remote store).
+  late final Volumes volumes = Volumes(_scopeFor);
 
   // ══════════════════════════════════════════════════════════════════════
   // MATERIALIZE

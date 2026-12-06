@@ -224,16 +224,24 @@ void main() {
   group('frozen: browser-only literals', () {
     // The VM cannot construct an IndexedDB backend, so these are pinned as
     // source text. Every fragment is free of renamed identifiers.
-    test('the IndexedDB object stores and the database-file name shape', () {
+    test('the IndexedDB object stores and the volume name shape', () {
       final source = _read(
         'lib/src/backends/indexed_db/indexed_db_backend_web.dart',
       );
       expect(source, contains("static const _storeName = 'files';"));
-      expect(source, contains("static const _enginesStore = 'engines';"));
-      expect(source, contains('static const _dbVersion = 2;'));
-      expect('__engine__'.allMatches(source).length, 2);
+      expect(source, contains("static const _volumesStore = 'volumes';"));
+      expect(
+        source,
+        contains("static const _tombstonePrefix = '.tombstone/';"),
+      );
+      expect(source, contains('static const _dbVersion = 3;'));
+      expect(
+        source,
+        contains("static const _legacyRegistryStore = 'engines';"),
+      );
+      expect('__volume__'.allMatches(source).length, 1);
       expect(source, contains("db.createObjectStore(_storeName)"));
-      expect(source, contains("db.createObjectStore(_enginesStore)"));
+      expect(source, contains("db.createObjectStore(_volumesStore)"));
     });
 
     test('a web bucket is one IndexedDB database named '

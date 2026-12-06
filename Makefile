@@ -121,7 +121,7 @@ lint-shell:
 #                      written as a string only in
 #                      lib/src/core/reserved_metadata.dart
 #                    - no type test, cast or pattern (`case`, a switch
-#                      arm, an object pattern) naming DatabaseFileHost,
+#                      arm, an object pattern) naming VolumeHost,
 #                      ChunkStoreBacking or StoredBytesReporter in lib/
 #                      — what a backend can
 #                      do is read from its capabilities value
@@ -221,7 +221,7 @@ test-guards:
 	  echo "a reserved metadata name written as a string outside"; \
 	  echo "lib/src/core/reserved_metadata.dart — import the constant:"; \
 	  echo "$$bad"; exit 1; fi
-	@name='(DatabaseFileHost|ChunkStoreBacking|StoredBytesReporter)'; \
+	@name='(VolumeHost|ChunkStoreBacking|StoredBytesReporter)'; \
 	pre='(^|[^A-Za-z0-9_])'; post='([^A-Za-z0-9_]|$$)'; \
 	bad=$$(grep -rnE \
 	  -e "$$pre(is!?|as)[[:space:]]+$$name$$post" \

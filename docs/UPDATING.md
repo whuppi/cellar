@@ -17,7 +17,7 @@ Maintenance recipes. For architecture see
 | A pins pull request (`chore/pins`) | [The pins](#the-pins) |
 | A new backend is wanted | [S2 — Add a backend](#s2--add-a-backend) |
 | A new decorator is wanted | [S3 — Add a decorator](#s3--add-a-decorator) |
-| A backend can hold a file an engine opens in place | [S3b — Make a backend a database-file host](#s3b--make-a-backend-a-database-file-host) |
+| A backend can hold a space an engine opens in place | [S3b — Make a backend a volume host](#s3b--make-a-backend-a-volume-host) |
 | A thing only some backends can do | [S3c — Add a capability](#s3c--add-a-capability) |
 | A new `Cellar` method or `StorageBackend` member | [S4 — Add a facade method](#s4--add-a-facade-method) |
 | An OS behaves differently for a file operation | [S5 — Add an OS quirk](#s5--add-an-os-quirk) |
@@ -38,9 +38,10 @@ trust memory or docs):
 |---|---|---|
 | Native roots are caller-supplied — `initBackendForBucket` throws without them; the core reads no environment | `default_backend_native.dart` | if anyone proposes re-adding convention guessing: autos live in cellar_flutter, never here |
 | `package:web` IndexedDB surface (`indexedDB.open/deleteDatabase`, request event model) | `indexed_db_backend_web.dart` | any package:web major |
-| `indexedDB.databases()` reports every database of the origin — how a database file's copy and size answer "does this exist yet" without opening (and creating) it | `indexed_db_backend_web.dart`, database-file helpers | any package:web major; a browser that drops or gates the method would need an existence check that does not create the database as a side effect |
+| `indexedDB.databases()` reports every database of the origin — how a volume's copy and size answer "does this exist yet" without opening (and creating) it | `indexed_db_backend_web.dart`, volume helpers | any package:web major; a browser that drops or gates the method would need an existence check that does not create the database as a side effect |
 | `kCFURLIsExcludedFromBackupKey` via `CFURLSetResourcePropertyForKey` (iOS, FFI) and `tmutil addexclusion` (macOS) as the backup-exclusion mechanism — the raw `com.apple.MobileBackup` xattr is deprecated since iOS 5.1 and must never come back | `os/ios_…` + `os/macos_…` | OS majors; both halves are observed end-to-end (roadmap) |
 | Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/windows_file_system_os.dart` tombstones | never expected to change; the CI Windows leg would catch it |
+| Windows refuses a rename of a folder that holds an open file (`ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`), and POSIX renames it and keeps the open files working | `os/windows_file_system_os.dart` `isFolderInUse`, the volume fence test | never expected to change; the CI Windows leg runs the fence test and accepts either outcome |
 | dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in lib, example, and test | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
 | `dart test -p chrome`, never `flutter test --platform chrome` | `make test-web` | flutter_test bumps — CanvasKit hangs headless Chrome (see dart_test.yaml) |
 | Every string cellar persists — filesystem suffixes, directory names, IndexedDB database and store names, metadata keys, sidecar filenames | `test/platform/native/frozen_strings_test.dart` | any rename sweep — a renamed identifier is free, a renamed stored string orphans every object already written |
@@ -140,43 +141,53 @@ what the decorator can still deliver. Conformance-run it over `InMemoryBackend` 
 chunked/encrypted invocations are the template). If it composes with
 others, add a stack to `stack_battery.dart`. The gate is `make check`.
 
-## S3b — Make a backend a database-file host
+## S3b — Make a backend a volume host
 
-A database file is a key an engine opens in place — see **Database files**
-in `ARCHITECTURE.md` for the kind and **The per-backend truths** for how
-the two backends differ. A backend earns the capability only when it can
-hand an engine something to open; a remote object store cannot, and
-stays a plain backend.
+A volume is a space inside a bucket that an engine opens in place and
+rewrites — see **Volumes** in `ARCHITECTURE.md` for the kind and **The
+per-backend truths** for how the two backends differ. A backend earns the
+capability only when it can hand an engine something to open; a remote
+object store cannot, and stays a plain backend.
 
-1. `implements DatabaseFileHost` on the concrete backend, never on
-   `StorageBackend`, and offer it as `databaseFiles: this` in the value
-   the backend answers from `capabilities`. A decorator is not a host: it
-   offers its inner backend's `databaseFiles`. Answer the `DatabaseFile` form the backend speaks,
-   or add a form to the sealed type when the backend is genuinely a
-   third kind (a path and an IndexedDB database are the two that ship).
-2. `databaseFile` prepares whatever the backend needs so an engine can
-   open the key, and touches no bytes. Calling it twice answers the same
-   file. It does not create the storage — the engine does that on its
-   first open, and until then the key reads as empty.
-3. `isDatabaseFile` answers whether this backend tracks the key as one. A
-   backend where every key is already a file answers false and lets
-   its ordinary object operations cover database files. A backend that
-   keeps them apart answers from its own registry, and then owes
-   overrides of `exists`, `head`, `list`, `delete`, `deletePrefix` and
-   `copy` so the key is a member of the key space rather than a secret.
-4. `copyDatabaseFile` resolves the destination through
-   `dest.databaseFile(destKey)` — never by type-testing `dest`, which a
-   decorator wrapping the same backend would fail. Check the answer's
-   form instead and throw `ArgumentError` when it belongs to another
-   kind.
-5. The stub mirrors the surface, so the analyzer resolves real
+1. Write a class that `implements VolumeHost` (`at`, `keys`, `size`,
+   `delete`, `copyTo`, `moveTo`) and offer an instance of it as `volumes:`
+   in the value the backend answers from `capabilities`. It is an object of
+   its own, never the backend: the backend's `delete` is an object's. A
+   decorator is not a host: it offers its inner backend's `volumes`.
+   Answer the `Volume` form the backend speaks, or add a form to the sealed
+   type when the backend is genuinely a third kind (a folder and an
+   IndexedDB database are the two that ship).
+2. `at` makes the volume when there is none and answers the same volume
+   when asked again, also when two instances ask at once: decide it in one
+   step of the store (a lock, a transaction), never by looking and then
+   making. Give each volume that is made a random incarnation id as part
+   of what the engine is given, so a delete can remove the incarnation and
+   a later `at` can never hand an old engine the new volume. It touches no
+   bytes.
+3. The volume space is outside the object space: no override of `exists`,
+   `head`, `list`, `listPage`, `delete`, `deletePrefix` or `copy` sees
+   it, and no change of it raises the commit count `OtherWriters` reports.
+4. `delete`, `copyTo` and `moveTo` keep the contract: a delete or move
+   either succeeds and cuts an open engine off, or throws
+   `VolumeInUseError` having changed nothing. They never wait for the
+   engine. `copyTo` and `moveTo` throw `FileNotFoundError` for a source
+   with no volume and `KeyConflictError` for a destination that has one;
+   they reach the destination through `dest` and throw `ArgumentError`
+   when it belongs to another kind.
+5. Every step that a crash can cut leaves the old volume or the new one,
+   whole: a rename in one step on a filesystem, one transaction on a
+   store. What a crash leaves behind (a trash folder, a half copy) is
+   removed by a sweep at open that never slows the open. What a delete left
+   goes at once; what a copy is filling goes only when it is a day old, since
+   another instance may be running it, and a copy swept late fails instead of
+   committing. No lock is held across a copy or a removal.
+6. The stub mirrors the surface, so the analyzer resolves real
    signatures on every platform.
-6. Battery under `test/platform/<world>/`, invoked from that world's
-   runner. Cover the round trip, key-space membership, the copy's
-   fidelity, delete and deletePrefix, and what object reads do to a
-   database-file key — that last one is the sharpest edge and differs
-   by backend.
-7. Roadmap row + changelog entry, and a row in the per-backend truths
+7. Battery under `test/platform/<world>/`, invoked from that world's
+   runner. Cover the fence (an open engine, then a delete), one incarnation
+   under a race, a crash at each step, that no object operation sees a
+   volume, and the bulk operations.
+8. Roadmap row + changelog entry, and a row in the per-backend truths
    table if the new host answers any of them differently. The gate is
    `make check`.
 

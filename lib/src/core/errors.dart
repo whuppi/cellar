@@ -234,22 +234,43 @@ class ConditionsUnsupportedError extends StorageError {
   String toString() => 'ConditionsUnsupportedError($key)';
 }
 
-/// The backend stack cannot hold a database file.
+/// The backend stack cannot hold a volume.
 ///
-/// Thrown by the database-file doors of a scope or a `Cellar` when the
-/// bucket's `capabilities.databaseFiles` is null: the backend is not a host
-/// (an in-memory backend, a remote store), or a decorator wraps one that is
-/// not. Database files need a substrate an engine can open in place; not
-/// every backend has one, and that is the design, not a gap.
-class DatabaseFileUnsupportedError extends StorageError {
-  /// [key] is the database file asked for; [backend] names the stack that
-  /// refused, for the message a developer reads.
-  const DatabaseFileUnsupportedError(String key, {required this.backend})
-    : super('Database files are not supported by this backend', key: key);
+/// Thrown by the volume doors of a scope or a `Cellar` when the bucket's
+/// `capabilities.volumes` is null: the backend is not a host (an in-memory
+/// backend, a remote store), or a decorator wraps one that is not. Volumes
+/// need a substrate an engine can open in place; not every backend has one,
+/// and that is the design, not a gap.
+class VolumesUnsupportedError extends StorageError {
+  /// [key] is the volume asked for, or null for a call that names none;
+  /// [backend] names the stack that refused, for the message a developer
+  /// reads.
+  const VolumesUnsupportedError({super.key, required this.backend})
+    : super('Volumes are not supported by this backend');
 
-  /// A label for the refusing backend (its `disposeLabel` or class name).
+  /// A label for the refusing backend (its class name).
   final String backend;
 
   @override
-  String toString() => 'DatabaseFileUnsupportedError($key): $backend';
+  String toString() => 'VolumesUnsupportedError($key): $backend';
+}
+
+/// A volume cannot be removed from under the engine that holds it open.
+///
+/// Thrown by a delete or a move of a volume when the system refuses to rename
+/// the volume's folder because files in it are open (Windows does). Nothing
+/// was changed: the volume is whole and usable at its place. Close the engine,
+/// then ask again. A bulk operation removes every volume that does not refuse
+/// and then throws one of these naming those that did.
+class VolumeInUseError extends StorageError {
+  /// [keys] are the volumes that refused, at least one. [key] is the first.
+  VolumeInUseError(List<String> keys)
+    : keys = List.unmodifiable(keys),
+      super('A volume is open in an engine', key: keys.first);
+
+  /// Every volume that refused, in the order they were tried.
+  final List<String> keys;
+
+  @override
+  String toString() => 'VolumeInUseError(${keys.join(', ')})';
 }

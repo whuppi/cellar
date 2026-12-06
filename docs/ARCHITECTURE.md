@@ -38,13 +38,13 @@ Each names the test, or says that none exists.
    decorators, and anything you implement. A thing that can't honor that
    is a capability, a value beside the contract: `StorageBackend.capabilities`
    (`BackendCapabilities`, see [Capabilities](#capabilities)) holds the
-   object to call for each one, or null when the backend cannot. Database
-   files (below) are the shipped example. Nobody asks what type a backend
+   object to call for each one, or null when the backend cannot. Volumes
+   (below) are the shipped example. Nobody asks what type a backend
    is. Held by `runStorageBackendConformance` in
    `test/batteries/conformance_battery.dart`, and, for each stack the
    package builds, by the capability tests of `test/batteries/stack_battery.dart`,
-   `test/platform/native/database_file_test.dart` and
-   `test/platform/web/database_file_battery.dart`.
+   `test/platform/native/file_system_volumes_test.dart` and
+   `test/platform/web/volumes_battery.dart`.
 2. **Keys are a grammar, not paths.** `/`-separated segments matching
    `[a-zA-Z0-9][a-zA-Z0-9._-]*`; no traversal, no leading/trailing or
    doubled `/`, no Windows-unsafe characters. `validateKey` /
@@ -116,7 +116,7 @@ Each names the test, or says that none exists.
    stream), which rethrows any `StorageError` whose key lies under the prefix
    as the same error, with its type, cause and stack, naming the key the caller
    wrote (`rekeyed`; a `KeyConflictError` maps both its keys). A call across
-   two scopes (`copyToScope`, `copyDatabaseFileToScope`) names a source key by
+   two scopes (`copyToScope`, `copyVolumeToScope`) names a source key by
    the source scope and a destination key by the destination scope. An error
    whose key is not under the prefix passes through as it is, and a scope with
    no prefix adds nothing to the call. The errors the scope raises itself name
@@ -134,7 +134,7 @@ Each names the test, or says that none exists.
    settles its call" groups of
    `test/platform/web/indexed_db_commit_battery.dart`.
 6. **Writes are atomic.** Every filesystem body write (`write`,
-   `writeStream`, `copy`, `copyDatabaseFile`) fills a randomly named temp
+   `writeStream`, `copy`) fills a randomly named temp
    beside the key and renames it over the key, so a process killed at any
    point leaves the old body or the new one, whole, and never truncates a
    body in place; on Windows the rename replaces in one step. A returned
@@ -241,7 +241,7 @@ Each names the test, or says that none exists.
    every key under its prefix (`KeyQueue.runPrefix`), so a commit of one
    lands before the delete starts or after it ends, and a write that starts
    while the delete runs starts after it, on every stack (a streamed write,
-   `copy` or `copyDatabaseFile` on the filesystem passes through the queue
+   `copy` on the filesystem passes through the queue
    once before it creates its folder and temp). A buffered filesystem write
    holds its key for its short fill, since its bytes are in memory. The encryption layer
    serialises every change of one key, but `deletePrefix` through it takes
@@ -310,8 +310,9 @@ never used for another.
 | keyPrefix | One namespace applied to the whole cellar, stamped on the way in and stripped on the way out. |
 | scope | `StorageScope` (`lib/src/cellar/storage_scope.dart`): the view of one backend that applies the key prefix and speaks scope-relative keys. |
 | object | Bytes stored under a key, with metadata; described by `ObjectInfo` (`lib/src/core/object_info.dart`). |
-| database file | The second kind of key: a file an engine opens in place. Sealed type `DatabaseFile` (`lib/src/core/database_file.dart`); capability `DatabaseFileHost`. |
-| capability | Something a backend can do beyond the contract, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`databaseFiles`, `chunkStore`, `move`, `storedBytes`). Read from `StorageBackend.capabilities`, never found by a type test. |
+| volume | A space inside a bucket that an engine opens in place and rewrites, never an object. Sealed type `Volume` (`lib/src/core/volume.dart`); capability `VolumeHost`; the doors are `Cellar.volumes` and `StorageScope.volumes` (`lib/src/cellar/volumes.dart`). |
+| incarnation | The identity a volume gets when it is made: a random id in the folder name on native and in the database name on web. A delete removes it, and a later `at` makes a new one. |
+| capability | Something a backend can do beyond the contract, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`volumes`, `chunkStore`, `move`, `storedBytes`). Read from `StorageBackend.capabilities`, never found by a type test. |
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
 | durability level | `Durability` (`lib/src/core/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned. |
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
@@ -359,7 +360,7 @@ lib/
       storage_scope.dart      ← tenant prefixing; results are scope-relative
     core/                     ← the contract every backend implements
       backend_capabilities.dart · chunk_store_backing.dart
-      dispose_guard.dart · database_file.dart · database_file_host.dart
+      dispose_guard.dart · volume.dart · volume_host.dart
       errors.dart · key_validation.dart · materialized_file.dart
       object_info.dart · storage_backend.dart · write_options.dart
     decorators/               ← wrap any backend
@@ -554,7 +555,7 @@ body keeps its own time.
 4. anything else, a body that matches neither included: the current
    content type and metadata.
 
-**The writer** (`write`, `writeStream`, `copy`, `copyDatabaseFile`) fills
+**The writer** (`write`, `writeStream`, `copy`) fills
 and flushes a body temp, then commits a sidecar describing both outcomes
 (a temp, flushed, renamed over, its folder flushed), then renames the body
 temp over the key (the commit point) and flushes the folders. When the
@@ -644,9 +645,9 @@ removed.
 `keyHash(key) & 15`; a move takes the two stripes of its keys, and
 `deletePrefix` takes all sixteen, always in index order. Every operation that
 changes what a reader can see takes them: a write, a copy, a streamed write
-and `copyDatabaseFile` (the host that owns the destination's path takes them),
 a delete, a metadata change, a move and a prefix delete. A body's fill takes
-none. A move and a metadata change read the object they change inside the
+none. A change of a volume takes one more file, `.cellar/locks/10`, for its
+whole length (see [Volumes](#volumes)); no object change takes it. A move and a metadata change read the object they change inside the
 lock, so what they read is what they change. Locks are taken after the
 instance's own queue for the key and in this order only: the key queue, the
 stripe locks, then the clock's lock. Two holders therefore never wait on each
@@ -788,9 +789,9 @@ version, so a store written before versions stays readable and takes an
 transaction of the change: a `get` of the key, then the put, the delete or the
 metadata change from its answer. An unconditional write stays one put with no
 read. The version of an object on the chunk layer is the version of its
-manifest record; a database file has none, and `delete` with `ifMatch` on a key
-that is only a database file fails with `actual: null`. `listPage` entries
-carry no version.
+manifest record; a volume is no object, so `head` of its key answers null and
+`delete` with `ifMatch` on a key that is only a volume fails with
+`actual: null`. `listPage` entries carry no version.
 
 The chunk layer holds every change to the manifest it was decided from, in
 three moves inside the key's queue: read the manifest `M` with its version,
@@ -987,8 +988,8 @@ contains `.cellar_write.` or `.cellar_tombstone.`. The three strings are
 declared there and the filesystem backend takes them from there; the
 "frozen strings" test pins their text. `StorageScope` applies it in `write`,
 `writeStream`, the destination of `copy`, `move` and `copyToScope`,
-`updateMetadata`, `patchMetadata`, `databaseFile` and the destination of
-`copyDatabaseFileToScope`; `Cellar` reaches every one of its creating calls
+`updateMetadata`, `patchMetadata`, `volumeAt` and the destination of
+`copyVolumeToScope` and `moveVolumeToScope`; `Cellar` reaches every one of its creating calls
 (`copyAcrossBuckets`, `copyPrefixAcrossBuckets`, `moveAcrossBuckets`,
 `moveBucket`) through them. Reads, `head`, `exists`, `delete`, `deletePrefix`
 and listings use `validateKey`, so an object that an earlier version stored
@@ -1012,19 +1013,17 @@ and its files in place. Held by
 **An object or a folder of objects, never both.** A store that keeps an object
 as a file at its key's path cannot hold `a` and `a/x`: one needs a file named
 `a`, the other a folder named `a`. Cellar keeps the body at that path, because
-a caller can be handed the path itself (`materialize`, a database file), so
+a caller can be handed the path itself (`materialize`), so
 the limit is applied everywhere. A write, `writeStream` or `copy` whose key has
 an ancestor that is an object, or whose key is the folder of an object, throws
 `KeyConflictError` with the key and one conflicting key (the nearest ancestor
-that is an object, or one object below the key), and writes nothing. A
-database file's key follows the same rule against objects and against other
-database files. The rule stops a conflict from being created, so a key that
-already holds an object (or a database file) is never refused: an overwrite
-creates nothing, and a store that an earlier version wrote on web, holding
-both `a` and `a/x`, keeps working for both keys. Only a new key that would
-join the conflict (`a/y` beside them) is refused. The waiver is by kind: an
-object at the key waives an object write, a database file at the key waives
-registering that database file, and neither waives the other. On the
+that is an object, or one object below the key), and writes nothing. A volume
+is not an object and takes no part in the rule: `a` and `a/b` may both be
+volumes, and a volume may have the key of an object. The rule stops a conflict
+from being created, so a key that already holds an object is never refused: an
+overwrite creates nothing, and a store that an earlier version wrote on web,
+holding both `a` and `a/x`, keeps working for both keys. Only a new key that
+would join the conflict (`a/y` beside them) is refused. On the
 filesystem such a pair cannot exist. Each backend enforces the
 rule where it costs least, and `runStorageBackendConformance` holds every
 backend and stack to it:
@@ -1063,8 +1062,7 @@ backend and stack to it:
   is there. A write that
   fails this way removes its temp and the metadata file it had just added. Held
   by `platform/native/file_system_leftover_test.dart` and
-  `platform/native/file_system_foreign_files_test.dart`. `databaseFile` has one
-  extra `folderExists` call, since the filesystem refuses nothing there.
+  `platform/native/file_system_foreign_files_test.dart`.
 - `ChunkedBackend` over a chunk store checks inside the commit.
   `ChunkStoreBacking.applyAtomically` takes `writtenAt` (a put's stored time,
   for a move) and `absent` (the manifest records of
@@ -1073,8 +1071,7 @@ backend and stack to it:
   key's own manifest record, whose presence waives both). The raw IndexedDB
   backend places the checks first, in the same transaction, and places the
   writes only after every check has answered, so nothing is written before
-  they pass and the waiver lookup sees the store as it was. It also checks the
-  registry of database files, looks under the prefix with a key cursor that
+  they pass and the waiver lookup sees the store as it was. It looks under the prefix with a key cursor that
   holds one key at a time and stops at the first manifest record (chunk
   records and leftovers of a dead write are not objects), and looks for the
   key's own record only when a check found a conflict. A violation aborts the
@@ -1162,10 +1159,11 @@ A request's `success` event does not mean its transaction will commit: the
 transaction can still fail after it, and the IndexedDB standard says to
 listen for the transaction's `complete` event instead. So every write of
 the raw IndexedDB backend (`write`, `delete`, `deletePrefix`, `copy`,
-`updateMetadata` and the database-file registry's writes) goes through one
+`updateMetadata` and the volume registry's writes) goes through one
 private helper, `_write`, and no write reaches the request-level read helper.
-The records a database-file copy writes into the destination database use the
-same transaction code, with the destination key in their errors.
+The records a volume copy writes into the destination database use the
+same transaction code, with the destination key in their errors. A write of the
+registry opens no counted commit: it is no change of an object.
 
 - **One transaction per call.** The helper opens one read-write transaction
   over the stores the call needs and completes the call's future on the
@@ -1319,9 +1317,16 @@ caller can reintroduce the copy per chunk. Schema changes bump `_dbVersion` with
 migration in `onupgradeneeded`; a new null-defaulting field needs none.
 
 A bucket database holds two object stores, `_storeName` (the object
-records above) and `_enginesStore` (the database-file registry, one
-record per key: `databaseName` and `openedAt`); `_dbVersion` names the
-schema version, all in `lib/src/backends/indexed_db/indexed_db_backend_web.dart`.
+records above) and `_volumesStore` (the volume registry, one record per key:
+`databaseName`, and under `.tombstone/<database name>` one for each database
+that is to be deleted, with its `kind` (a delete or a copy) and the time it
+was put); `_dbVersion` names the schema version (3), all in
+`lib/src/backends/indexed_db/indexed_db_backend_web.dart`. A database made by
+1.0.0 (version 1) goes straight to version 3. A development build made version
+2 with the registry in a store called `engines`; the upgrade to 3 deletes that
+store when it exists, and the databases a development build named
+`<bucket>__engine__<key>` are not looked for, so someone who ran one removes
+them from the browser's storage by hand.
 
 Three rules govern how that schema moves and how tabs share it:
 
@@ -1339,15 +1344,22 @@ Three rules govern how that schema moves and how tabs share it:
   die. Operations reopen lazily, so a closed connection costs nothing,
   and a `blocked` open is therefore not an error: it proceeds as soon as
   the other connection lets go.
-- **Orphaned database files are swept at open.** A crash between naming
-  a database file and writing its registry record would leave a database
-  no record claims. On its first operation a backend lists the origin's
-  databases, and deletes those under its own engine prefix that the
-  registry does not name — the same idea as the filesystem backend's
-  tombstone sweep. The reverse residue (a record whose database is
-  already gone) is harmless: it reports size zero and the next delete
-  clears it, which is why delete removes the database first and the
-  record second.
+- **A deleted volume's database is removed by tombstone, never waited
+  for.** `IDBFactory.deleteDatabase` stays pending while any connection to
+  the database is open, and an engine may hold one for as long as the tab
+  lives. So a delete removes the record and puts a tombstone, in one
+  transaction, and then asks for the deletion without waiting: the call
+  returns after the transaction. A tombstone is removed when the browser
+  reports the database gone. A tab that closes first leaves it, and
+  `IndexedDbBackend.sweepTombstones` asks again for every tombstone. `Cellar`
+  starts it without waiting each time it opens a bucket, so an open is never
+  slower for it, and it returns when each request is answered or blocked,
+  never when a blocked one finishes. A copy puts the tombstone of its new
+  database first and removes it in the transaction that puts the
+  destination's record, so a copy that dies before that commit leaves a
+  tombstone, and the sweep removes the half copy once it is a day old (see
+  [Volumes](#volumes)). That transaction requires the tombstone to be there
+  still.
 
 ---
 
@@ -1356,7 +1368,7 @@ Three rules govern how that schema moves and how tabs share it:
 What a backend can do beyond the contract is a value, `BackendCapabilities`
 (`lib/src/core/backend_capabilities.dart`), read from
 `StorageBackend.capabilities`. Each field is the object to call, or
-null: `databaseFiles` (a `DatabaseFileHost`), `chunkStore` (a
+null: `volumes` (a `VolumeHost`), `chunkStore` (a
 `ChunkStoreBacking`, the atomic steps the chunk layer uses) and `move` (an
 `ObjectMover`, which moves an object to another key as one step of its store and
 keeps the time it was written: a rename where the store has one, a copy of the
@@ -1378,12 +1390,12 @@ the in-memory test backing, and `BackendCapabilities.none()` has false.
 `ForwardingBackend` answers its inner backend's `conditions` and null for the
 rest of the table below.
 
-| Backend | `databaseFiles` | `chunkStore` | `move` | `storedBytes` |
+| Backend | `volumes` | `chunkStore` | `move` | `storedBytes` |
 |---|---|---|---|---|
-| `FileSystemBackend` (native) | itself | null | itself: a rename | its own reports |
+| `FileSystemBackend` (native) | a host of its own | null | itself: a rename | its own reports |
 | `FileSystemBackend` (web stub) | null | null | null | null |
 | the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename | null: its records are not objects |
-| `IndexedDbBackend` | itself | null | its own: the chunk layer's for an object (below), a whole-database copy then the source's deletion for a database file | the chunk layer's, with its own `unknown` reports for database files |
+| `IndexedDbBackend` | a host of its own | null | the chunk layer's (below) | the chunk layer's: a volume is no object, so it reports nothing |
 | `ChunkedBackend(backing)` | the backing's | null | its own when the backing offers a chunk store (below), else null | its own, never the backing's |
 | `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) | the inner backend's, without the hidden decrypt temps; null when the inner offers none |
 | `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | null, likewise |
@@ -1453,15 +1465,15 @@ Two rules:
 1. **A wrapper computes its value from its inner backend's, and never offers
    what it cannot deliver.** A wrapper that does not understand a capability
    offers null for it. A layer is not what it wraps: a chunk layer is not a
-   chunk store, and a wrapper that changes the bytes a database file holds
-   would not offer the host.
+   chunk store, and a wrapper that changed the bytes a volume holds would
+   not offer the host.
 2. **The full constructor is the wall.** Every field of the
    `BackendCapabilities` constructor is required, so a capability added later
    stops every wrapper from compiling until it decides to offer or hide it.
    `BackendCapabilities.none()` is the answer of a backend that offers
    nothing, and the default of `ForwardingBackend` apart from `conditions`,
    which it takes from its inner backend. `make test-guards`
-   refuses a type test or a cast to `DatabaseFileHost` or `ChunkStoreBacking`
+   refuses a type test or a cast to `VolumeHost` or `ChunkStoreBacking`
    anywhere in `lib/`.
 
 To add a capability, follow the recipe in [`UPDATING.md`](UPDATING.md).
@@ -1506,8 +1518,8 @@ prefix and changed by an amount the backend did not measure.
 - Reports for one key arrive in the order the mutations committed, and each
   one's `before` is the previous one's `after`: the size is read inside the
   key's commit queue, never before it.
-- A prefix delete, a database file and every other change that is not
-  measured report `unknown` before the work starts and again after it ends,
+- A prefix delete and every other change of objects that is not measured
+  report `unknown` before the work starts and again after it ends,
   also when it fails part way, so a count that began in between is spoiled by
   the second.
 - A listener that throws does not fail the mutation and does not stop the
@@ -1527,13 +1539,10 @@ the first visible step, is what a walk relies on.
 | | `move`, the source | a notice with the notice of the destination, closed by `changed(source, size, 0)` once the source name is gone, or `unknown(source)` when another file holds the name afterwards or the name cannot be checked |
 | | `delete` | a notice with the size from the stat, closed by `changed(key, size, 0)` once the body file is deleted |
 | | `deletePrefix` | `unknown(prefix)` before the work and after it, also when it fails part way |
-| | `databaseFile` | `unknown(key)`: an engine writes there without telling cellar |
-| | `copyDatabaseFile` | nothing for the commit; `unknown(destKey)` on the destination backend, which `databaseFile` makes before the copy and the copy again after |
+| | the volume operations | nothing: a volume is no object, and no listing shows a change of one |
 | `ChunkedBackend` | a commit (write, writeStream, copy, move's destination) | a notice with the manifest's total size read inside the commit, closed by `changed` once the manifest is put or the atomic step succeeded (the old size when it failed) |
 | | `move`, the source; `delete` | a notice, closed by `changed(key, total, 0)` in the same place |
 | | `deletePrefix` | `unknown(prefix)` before the work and after it |
-| `IndexedDbBackend` | `databaseFile`, `delete` of a database file | `unknown(key)` |
-| | `deletePrefix`, `copyDatabaseFile` | `unknown(prefix)`, `unknown(destKey)` on the destination |
 | `EncryptedBackend` | all | the inner backend's, without notices and changes of a key with the decrypt-temp marker |
 | `StorageScope.storedBytes` | all | with a key prefix `p`: notices and `changed` for a key under `p/` with the prefix stripped, others dropped; `unknown(q)` as `unknown(q without p/)` when `q` begins with `p/`, as `unknown('')` when `p/` begins with `q`, else dropped; a notice or `changed` of the bucket's record (see the lifecycle section) is always dropped |
 
@@ -1569,16 +1578,15 @@ reached its place after, and nothing says which). Then the total stays what
 the reports made of it (maybe unknown) and the walk's number is only an
 estimate. Every pass reseeds the total.
 
-**What a report cannot see.** An engine's writes to a database file, and a
-rename that the operating system hides from a directory read running at the
+**What a report cannot see.** A rename that the operating system hides from a directory read running at the
 same moment, are seen only by the next walk. The writes of another process or
 browser tab are seen through [Other writers](#other-writers).
 
 Held by `batteries/stored_bytes_battery.dart` (the reports of every stack, the
 law, the scope's mappings; with `platform/native/file_system_stored_bytes_test.dart`
-for the database-file rows, every notice closed and a report made exactly when
-the listing changes at every point where a filesystem operation fails, and the
-database-file group of `platform/web/database_file_battery.dart` in Chrome),
+for the silence of volumes, every notice closed and a report made exactly when
+the listing changes at every point where a filesystem operation fails, and
+`platform/web/volumes_battery.dart` in Chrome),
 the "the stored bytes it knows" and "a layer that reports after its record is
 visible" groups of `batteries/lifecycle_battery.dart` (the runner, a walk beside
 writes and its inexact cases, over a `SlowBackend` from `harness/slow_backend.dart`
@@ -1607,8 +1615,8 @@ the commits of the others. On IndexedDB it is one record of the objects store at
 the key `''`, the empty string (no record key is empty, and it sorts before every
 other, so a range that begins after it loses nothing), raised inside the
 transaction of every commit of an object: `applyAtomically`, `changeMetadata`,
-`delete`, `deletePrefix`, `copy` and the database-file registry, never a put of
-a chunk of a fill. The range of every listing of the empty prefix begins after
+`delete`, `deletePrefix` and `copy`, never a put of a chunk of a fill and never
+a change of the volume registry. The range of every listing of the empty prefix begins after
 it, so it is in no listing, count or sweep, and a wipe puts it back raised. The
 other ranges of the store start at a key that is not empty: the checks of a
 write (`present`, the look for an object under a key) and every prefix of a
@@ -1642,8 +1650,8 @@ corrects it.
 
 **Limits.** Without file locks (`onNotice` of the filesystem backend says so) the
 count is not exact. A scope with a key prefix hears of commits under other
-prefixes, a false alarm that costs a walk. An engine's writes to a database file
-are never counted.
+prefixes, a false alarm that costs a walk. An engine's writes to a volume are
+never counted, and neither is a change of a volume's place.
 
 **Owed cleanups.** When another instance reads a key, a commit cannot remove the
 old chunks of it, and the cleanup it owes is refused. The chunk layer keeps up to
@@ -1663,89 +1671,152 @@ leaving the bucket within it, on the filesystem and in Chrome) and the owed-clea
 
 ---
 
-## Database files
+## Volumes
 
-Cellar stores **objects**: bytes by key, streamed whole. Some things an
-app keeps are not objects. A database, a model file — an engine opens
-them where they sit and pages through them, and nobody streams them. A
-**database file** is cellar's second kind of key: cellar names it, lists
-it, copies it and deletes it, and hands the engine what the engine needs
-to open it. Cellar never reads or writes its bytes.
+Cellar stores **objects**: bytes that land whole and are never edited
+where they sit. Some things an app keeps are not objects. A database, a
+model file — an engine opens them where they are and rewrites them as it
+goes. A **volume** is cellar's second kind of space: a managed place in a
+bucket that an engine keeps open and rewrites in place. Cellar gives it a
+place and a lifetime and never reads or writes what the engine keeps in it.
+No object operation, listing, count, lifecycle pass, stored-bytes report or
+commit count reaches a volume, and a volume and an object may have the same
+key: they are two spaces.
 
-`DatabaseFile` is sealed and has one form per backend kind. `DatabaseFilePath`
-carries an absolute path inside the backend's directory for the key.
-`DatabaseFileIndexedDb` carries the name of an IndexedDB database cellar
-owns for the key, which an engine with an IndexedDB-backed virtual
-filesystem opens. A consumer switches on the type exactly once, where it
-opens the engine; everything above that holds a `DatabaseFile` and names
-no platform.
+`Volume` is sealed and has one form per backend kind. `VolumeDirectory`
+carries the absolute path of a folder the engine names its own files in.
+`VolumeIndexedDb` carries the name of an IndexedDB database cellar owns for
+the key, which an engine with an IndexedDB-backed virtual filesystem opens.
+A consumer switches on the type exactly once, where it opens the engine;
+everything above that holds a `Volume` and names no platform.
 
-`DatabaseFileHost` is the capability: `databaseFile` (resolve a key, doing
-whatever the backend needs so an engine can open it), `isDatabaseFile`,
-and `copyDatabaseFile`. It is deliberately NOT part of `StorageBackend` —
-a remote object store cannot host a file an engine holds open, and the
-`StorageBackend` contract is what every backend can honor. A caller finds
-the host by reading `backend.capabilities.databaseFiles`: the host, or null.
-`FileSystemBackend` and `IndexedDbBackend` are hosts and offer themselves.
-`ChunkedBackend` and `EncryptedBackend` are not hosts: each offers the host
-of what it wraps, the same object, or null when that has none. `StorageScope`
-throws `DatabaseFileUnsupportedError` on a null.
+`VolumeHost` is the capability: `at` (the volume at a key, made when there
+is none), `keys` (by raw prefix, sorted), `size`, `delete`, `copyTo` and
+`moveTo`. It is deliberately NOT part of `StorageBackend` — a remote object
+store cannot host a space an engine holds open, and the `StorageBackend`
+contract is what every backend can honor. A caller finds the host by reading
+`backend.capabilities.volumes`: the host, or null. `FileSystemBackend` and
+`IndexedDbBackend` each offer a host of their own, a small object and not the
+backend, since the backend's `delete` is an object's. `ChunkedBackend` and
+`EncryptedBackend` are not hosts: each offers the host of what it wraps, the
+same object, or null when that has none. `StorageScope` throws
+`VolumesUnsupportedError` on a null.
 
-**Database files bypass encryption.** The engine owns the bytes and reads
-them through its own file handle, so `EncryptedBackend` offers the inner
-host as it is. An app that needs the contents encrypted asks the
-engine to encrypt them.
+**The contract, on every platform.** A delete or move of a volume an engine
+holds open either succeeds and cuts that engine off, or throws
+`VolumeInUseError` having changed nothing. It never damages a volume, and it
+never waits on the engine. It is exact on safety and best effort on loudness:
+an engine with every file already open may go on writing into a deleted
+volume until it closes them.
 
-The facade doors: `Cellar.databaseFile(key, bucket:)` answers the file
-with a scope-relative key. `copyAcrossBuckets` copies a database file
-as a database file when the source backend is a host and the key is one;
-`copyPrefixAcrossBuckets` walks a prefix through that same door,
-which is how a whole subtree of objects and database files moves in one
-call.
+**Fencing by incarnation.** Each time a volume comes into being it gets a
+random incarnation id (16 hex digits from `Random.secure()`), which is part of
+what the engine is given. A delete removes the incarnation, and a later `at`
+makes a new one with a new path or a new database name, so an engine that was
+still open on the old one can never touch the new one. That is why a delete
+needs no lease and no lock held for the life of an engine: an operating
+system lock is held only for the length of a commit.
+
+**Volumes bypass encryption and most settings.** The engine owns the bytes
+and reads them through its own handle, so `EncryptedBackend` offers the inner
+host as it is. A bucket's location, backup flag and `keyPrefix` apply to a
+volume; its size limit, eviction, durability, encryption, checksums and
+versions do not. An app that needs the contents encrypted asks the engine to
+encrypt them.
+
+**The doors and the bulk operations.** `Cellar.volumes` and
+`StorageScope.volumes` answer one small object, `Volumes`, with `at`, `list`,
+`size`, `delete`, `copy` and `move`; on a `Cellar` each takes `bucket:` (and
+`copy` and `move` `toBucket:`), and on a scope those are null. `copy` and
+`move` of one key are volume operations and do not look at objects, and the
+object `copy` and `move` do not look at volumes. The bulk operations act on
+the objects and then on the volumes under the same prefix, at the `Cellar` and
+scope level: `deletePrefix`, `wipeBucket` and `wipeOnOpen` delete every volume
+whose key begins with the prefix, `moveBucket` (its `filter` sees volume keys
+too) and the prefix copies move or copy them after the objects. A volume that
+refuses (`VolumeInUseError`) does not stop the rest: the others are done, and
+one error names those that stayed. Any other failure ends the operation at
+once, with every volume it did not reach where it was; an object part that
+fails leaves the volumes untouched. A backend's own `deletePrefix` stays an
+object operation.
 
 ### The per-backend truths
 
-The one place the two backends genuinely differ. A filesystem cannot
-tell a file's kind apart, because every key IS a file; IndexedDB keeps
-database files in a registry beside the object records, because an
-IndexedDB database is not a record.
+The one place the two backends genuinely differ.
 
 | | Filesystem (native) | IndexedDB (web) |
 |---|---|---|
-| `databaseFile(key)` | creates the parent directory, answers the path | records the key in the bucket's `engines` store, answers the database name `{bucket db}__engine__{key}` |
-| creates storage | no — the engine creates the file | no — the engine creates the database |
-| `isDatabaseFile` | always false: every key is a file already | registry lookup |
-| `exists` / `head` / `list` | the ordinary object operations, because it IS a file | object first, then the registry; a registered key lists with `size` summed from the database, `contentType` null, empty metadata, and `lastModified` from the last resolve |
-| `listPage` | the file is an ordinary entry of the walk | the walk goes through the objects, then the registry, with one cursor whose first character names the source: `o` and the chunk layer's cursor while in the objects, `d` and the last registry key while in the registry (a bare `d` is the start of the registry). A page whose objects end inside it goes on into the registry for the room it has left. A registry key that is also an object is returned once, with the objects. A database file's `storedBytes` is the summed size `head` reports, so a page costs a connection for each database file it returns |
-| object read (`read`, `readStream`, `readRange`, `materialize`, `updateMetadata`) | the file's bytes, like any object | `FileNotFoundError` — there is no object body |
-| `delete` | removes the file | removes the object, then the database, then the registry record |
-| `deletePrefix` | removes every matching file, companions included | removes matching objects and every registered database file under the prefix |
-| `copy` | a byte copy | a whole-database copy: stores, key paths, auto-increment, indexes, keys and values |
-| `move` through a scope | a rename of the file: no byte is copied | a whole-database copy, then the source is deleted (IndexedDB has no rename); the destination is a database file with the same records and the source is gone, as on the filesystem |
-| companion files | an engine's own extra files (a journal, a lock file) are ordinary sibling keys, so a prefix with no trailing slash removes the file and its companions together | the engine keeps everything inside its one database |
+| where a volume lives | `<bucket>/.cellar/volumes/<key>/.v<16 hex>/`, a folder where no key can lie (a key segment starts with a letter or a digit) | a database `{bucket db}__volume__{16 hex}`, registered in the bucket's `volumes` store by key |
+| `at(key)` | under the volume lock (`.cellar/locks/10`): find a `.v…` folder under the key, else create one, flush the folders it created. More than one (only possible without file locks) answers the first by name | one transaction reads the record and puts a new one when there is none |
+| creates storage | the folder; the engine names its files in it | no — the engine creates the database |
+| `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
+| `move` in a bucket | one rename of the incarnation folder to a new incarnation under the destination key | one transaction re-keys the record: the database is not copied |
+| `move` to another bucket | the same rename; across file systems, a copy that commits and then a delete of the source | a copy that commits, then a delete of the source |
+| `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
+| `size` | the bytes of the files under the incarnation | a cursor walk over the records of the database, paid here and nowhere else |
+| what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open (`sweepTombstones`) empties `trash/` at once and `staging/` once a folder is a day old, best effort | a tombstone, which `IndexedDbBackend.sweepTombstones` asks the browser to delete again, started without waiting for each bucket a `Cellar` opens; a copy's only once it is a day old |
+| time, commit count, stored-bytes report | none: a volume change is no object change | none: the registry writes count no commit |
 
-Two rules follow from the table:
+Rules that follow from the table:
 
-- **Close the engine before deleting its file.** On web the delete waits
-  for the last connection to the database to close; IndexedDB reports
-  the wait as a `blocked` event and completes once the holder goes away.
-  On native an open handle behaves as the OS says it does.
-- **`head.size` on web is a byte count, not the engine's notion of file
-  size.** It sums every record of every object store: a record counts as
-  its `byteLength` when it is an ArrayBuffer or a view of one, as its
-  UTF-16 code units times two when it is a string, and as zero
-  otherwise. A virtual filesystem keeps a file's contents in one store
-  and its bookkeeping in another, and both are counted. Zero means the
-  engine has not created the database yet. This is the one place a
-  metadata call is not cheap: the size is read by cursoring the engine's
-  database, so `head` and `list` cost a connection per database-file key. There
-  is nowhere else to read it from — the engine writes without telling
-  cellar.
+- **Close the engine before deleting its volume.** On Windows an open file
+  makes the delete throw. On POSIX the engine's open files keep working on a
+  folder that is gone from the volume space. On web the browser deletes the
+  database when the last connection closes, and a tab that closes first leaves
+  a tombstone for the next sweep.
+- **`size` on web is a byte count, not the engine's notion of file size.** It
+  sums every record of every object store: a record counts as its
+  `byteLength` when it is an ArrayBuffer or a view of one, as its UTF-16 code
+  units times two when it is a string, and as zero otherwise. A virtual
+  filesystem keeps a file's contents in one store and its bookkeeping in
+  another, and both are counted. Zero means the engine has not created the
+  database yet.
+- **A copy of a volume an engine is writing is not consistent.** Cellar cannot
+  make it so. Close the engine, or use its own tool: SQLite's backup or
+  `VACUUM INTO`, LMDB's copy, RocksDB's checkpoint.
+- **A lock on the whole volume space of a bucket, for a commit only.** The
+  filesystem takes one lock file for the length of each step that changes
+  what a volume's place is: finding or making an incarnation, a rename and its
+  flush, the removal of a key's empty folders. Volume changes are rare, and one
+  lock makes the folders of a key, which other keys share, safe to remove. A
+  lock is never held for long work, since the operating system may kill a
+  suspended app that holds one (iOS does, in a shared container): a copy fills
+  its staging folder with no lock held, and the recursive removal of a deleted
+  volume's trash runs after the lock is let go. A move between two buckets
+  holds both buckets' locks, taken in the order of the buckets' folder names so
+  two moves in opposite directions never wait on each other, only for its
+  rename; where that fails because the two are on different file systems, the
+  volume is copied with no lock held, and then, under both locks, the source's
+  incarnation is checked to be the one that was copied, the copy is renamed
+  into place and the source is renamed to the trash. A source that changed
+  incarnation meanwhile discards the copy and throws `VolumeInUseError`, and a
+  source that is gone throws `FileNotFoundError`.
+- **What a copy is filling is not what a delete left.** The sweep at open
+  removes a delete's leftovers (`trash/` on the filesystem, a delete's
+  tombstone on web) at once, since nobody uses them. A copy that is being
+  filled belongs to another instance that may be running now: its staging
+  folder (the folder's own modified time against the clock) and its tombstone
+  (the time it was put, which a record carries beside its kind) are removed
+  only when they are over a day old, as a Windows tombstone is. A copy that
+  runs past a day can be swept, and then it fails instead of committing: on the
+  filesystem the rename into place finds the staging folder gone, and on web
+  the commit transaction finds its tombstone gone, and either is a
+  `WriteError` for the destination key with no volume put there.
 
-`exists` answers true for a database-file key while `read` throws
-`FileNotFoundError` on web. That is deliberate, and it is the one place
-the "not-found is decided by existence" rule of the object contract does
-not carry: the key exists, and it is not an object.
+Held also by `platform/native/file_system_volume_concurrency_test.dart` (a copy
+in flight against another instance's sweep, the day rule, no lock held across a
+copy or a removal, a source that vanishes) and, on web, the "a copy in flight",
+"the sweep of tombstones" and "the schema" groups of
+`platform/web/volumes_battery.dart`.
+
+Held by `platform/native/file_system_volumes_test.dart` (the fence, one
+incarnation under a race, that objects never see a volume, the operations and
+the copy net), `platform/native/file_system_volume_crash_test.dart` (a kill or
+a power cut at every step of a delete, a move and a copy over the volatile
+disk), `platform/native/file_system_volume_bulk_test.dart` (the bulk
+operations and the refusal), the "a stack over a backend with no volumes" group
+of `batteries/stack_battery.dart`, and `platform/web/volumes_battery.dart` in
+Chrome.
 
 ---
 
@@ -2108,8 +2179,9 @@ for a prefix delete, wipe or bucket move — carrying the unprefixed key
 and the resolved bucket, so a reader matching with `touches(key,
 bucket:)` re-reads for itself. A lifecycle pass announces each key it
 evicted, on the timer's tick as well as `runLifecycle()`, so a pass
-that deletes nothing wakes nobody; database files are outside it, since
-the facade never writes their bytes.
+that deletes nothing wakes nobody; the volume operations announce nothing,
+since a volume is no object and the facade never writes what an engine keeps
+there. A `deletePrefix` that carried volumes announces its prefix as before.
 
 Intentionally NOT in the facade: per-key TTL (design key names so
 eviction can target by prefix), user-visible file storage (device_io's
@@ -2213,12 +2285,12 @@ test/
                 (+ its conformance run), the OS seam, atPath, the
                 materialize matrix, the frozen-strings pin
     web/        suites only a browser can host: Blob-URL materialization,
-                database files over real IndexedDB databases
+                volumes over real IndexedDB databases
   runners/
     native_runner_test.dart   every battery on the VM
     web_runner_test.dart      the IDENTICAL batteries in real Chrome,
                               plus IndexedDB conformance, Blob, and
-                              database-file suites
+                              volume suites
     example_runner_test.dart  the example battery, on the VM
 ```
 
@@ -2265,4 +2337,4 @@ IndexedDB) run in its full-test CI matrix.
 
 ## The one-line summary
 
-> **One `StorageBackend` contract, pinned identically on the VM and in real Chrome by one conformance battery, is implemented by two backends and wrapped by two decorators under one `Cellar` facade that adds buckets, a key prefix and a lifecycle, with capabilities, database files the first, as a value beside the contract.**
+> **One `StorageBackend` contract, pinned identically on the VM and in real Chrome by one conformance battery, is implemented by two backends and wrapped by two decorators under one `Cellar` facade that adds buckets, a key prefix and a lifecycle, with capabilities, volumes the first, as a value beside the contract.**
