@@ -83,18 +83,18 @@ The maintainer handles releases.
   conformance battery — behavior is pinned in
   `test/batteries/conformance_battery.dart`, not in per-backend tests.
   Platform-bound quirks go in `test/platform/`.
-- Tests are platform-blind batteries invoked by runners — read the
+- Tests are batteries invoked by runners — read the
   test-architecture section of
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before adding any.
   `make test-guards` rejects a `*_test.dart` outside `test/runners/` and
-  `test/platform/`, a battery a runner misses, and `dart:io` in a
-  battery.
+  `test/guards/`, a battery a runner misses, and `dart:io` in a
+  platform-blind battery.
 - No 64-bit `ByteData` accessors (`setUint64` / `getUint64`) —
   dart2js has none; write two 32-bit halves (`make test-guards`
   enforces this).
 - A string cellar persists (a suffix, a directory name, an IndexedDB
   name, a metadata key) never changes with an identifier — held by
-  `test/platform/native/frozen_strings_test.dart`.
+  `test/platform/native/frozen_strings_battery.dart`.
 
 ---
 

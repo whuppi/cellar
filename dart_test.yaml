@@ -1,6 +1,6 @@
 # Default test target is the VM. Web tests run explicitly with -p chrome.
 #
-#   dart test                                            # VM batteries + native suites
+#   dart test                                            # VM batteries + native runners
 #   dart test -p chrome test/runners/web_runner_test.dart  # every battery in real Chrome
 #
 # Or use the Makefile:

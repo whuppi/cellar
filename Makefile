@@ -134,12 +134,14 @@ lint-shell:
 #                      web backend reaches IndexedDB, the lock manager
 #                      and URL through the global scope, so it loads in
 #                      a worker
-#                    - no *_test.dart outside test/runners/,
-#                      test/platform/ and test/guards/ — suites are
-#                      batteries, runners are the entry points
+#                    - no *_test.dart outside test/runners/ and
+#                      test/guards/ — suites are batteries, runners are
+#                      the entry points
 #                    - every battery imported by the native runner and
 #                      the web runner; a test/platform/web/ battery is
-#                      web-runner only; a test/example/ battery is
+#                      web-runner only; a test/platform/native/ battery
+#                      is native-file-system-runner only; a
+#                      test/example/ battery is
 #                      example-runner only; a test/stress/ battery is
 #                      native-stress-runner only
 # ═══════════════════════════════════════════════════════════════════
@@ -195,9 +197,9 @@ test-guards:
 	  echo "dart:io outside test/platform/native/ without a 'vm-only: <reason>'"; \
 	  echo "marker — a battery must compile for the browser:"; \
 	  echo "$$bad"; exit 1; fi
-	@bad=$$(find test -name "*_test.dart" ! -path "test/runners/*" ! -path "test/platform/*" ! -path "test/guards/*"); \
+	@bad=$$(find test -name "*_test.dart" ! -path "test/runners/*" ! -path "test/guards/*"); \
 	if [ -n "$$bad" ]; then \
-	  echo "Test entry outside test/runners/, test/platform/ and test/guards/ — suites are"; \
+	  echo "Test entry outside test/runners/ and test/guards/ — suites are"; \
 	  echo "batteries, runners are the only other *_test.dart entry points:"; \
 	  echo "$$bad"; exit 1; fi
 	@bad=""; \
@@ -205,11 +207,17 @@ test-guards:
 	  rel=$${f#test/}; \
 	  case "$$f" in \
 	    test/platform/web/*) \
-	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (web-only battery in native runner)\n"; ;; \
+	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (web-only battery in native runner)\n"; \
+	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart && bad="$$bad$$f (web-only battery in native file system runner)\n"; \
+	      grep -q "$$rel" test/runners/web_runner_test.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
+	    test/platform/native/*) \
+	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart || bad="$$bad$$f (missing from native file system runner)\n"; \
+	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (vm-only battery in native runner)\n"; \
+	      grep -q "$$rel" test/runners/web_runner_test.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; ;; \
 	    *) \
-	      grep -q "$$rel" test/runners/native_runner_test.dart || bad="$$bad$$f (missing from native runner)\n"; ;; \
+	      grep -q "$$rel" test/runners/native_runner_test.dart || bad="$$bad$$f (missing from native runner)\n"; \
+	      grep -q "$$rel" test/runners/web_runner_test.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
 	  esac; \
-	  grep -q "$$rel" test/runners/web_runner_test.dart || bad="$$bad$$f (missing from web runner)\n"; \
 	done; \
 	if [ -n "$$bad" ]; then \
 	  echo "battery/runner completeness violation:"; \
