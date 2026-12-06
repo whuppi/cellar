@@ -1932,8 +1932,7 @@ class FileSystemBackend
       // Still counted here: a failure of the open reaches the catch below,
       // which uncounts the handle once.
       final held = await _holdDescriptor(key, file);
-      _liveHandles--;
-      await _holdLease();
+      await _uncountHandle();
       if (held != null) {
         return MaterializedFile.file(
           path: held.path,
@@ -1950,9 +1949,20 @@ class FileSystemBackend
         release: () async {},
       );
     } catch (_) {
-      _liveHandles--;
-      await _holdLease();
+      await _uncountHandle();
       rethrow;
+    }
+  }
+
+  /// Takes one handle off the count and lets the lease follow. A failure of
+  /// the lease here is not this handle's: with other handles still counted it
+  /// is the making of their lease, which their own call asks for again.
+  Future<void> _uncountHandle() async {
+    _liveHandles--;
+    try {
+      await _holdLease();
+    } on FileSystemException {
+      // The handle that needs the lease asks for it itself.
     }
   }
 
@@ -2009,8 +2019,7 @@ class FileSystemBackend
       isSnapshot: true,
       release: () async {
         await _removeHandle(folder, path);
-        _liveHandles--;
-        await _holdLease();
+        await _uncountHandle();
       },
     );
   }
