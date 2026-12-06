@@ -263,9 +263,16 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
       // size into the metadata of the one commit. It is the header's, not
       // the size asked for: an encryptor may choose its own.
       final first = await _takeHeader(key, encrypted);
-      final header = _encryptor.parseHeader(
-        Uint8List.sublistView(first, 0, _encryptor.headerSize),
-      );
+      final int chunkSize;
+      try {
+        chunkSize = _encryptor
+            .parseHeader(Uint8List.sublistView(first, 0, _encryptor.headerSize))
+            .chunkSize;
+      } on Object catch (error, stack) {
+        // A header the encryptor itself refuses fails the write, which no
+        // object comes from; the finally below cancels the stream.
+        Error.throwWithStackTrace(WriteError(key, cause: error), stack);
+      }
       // onProgress is deliberately absent: the counting stream above
       // already reports it in plaintext space.
       await _inner.writeStream(
@@ -276,8 +283,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
           metadata: {
             ...options.metadata,
             metaEncrypted: 'true',
-            if (header.chunkSize > 0)
-              metaEncryptionChunkSize: header.chunkSize.toString(),
+            if (chunkSize > 0) metaEncryptionChunkSize: chunkSize.toString(),
           },
           ifAbsent: options.ifAbsent,
           ifMatch: options.ifMatch,
@@ -1160,9 +1166,10 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
 ///
 /// A final unit of exactly one MAC is a legal empty final chunk — the
 /// encoding of a zero-byte file, since every file carries at least one chunk.
-/// Null when [storedSize] is shorter than the header and one MAC: the object
-/// is shorter than its own framing. Truncation forgery is not this check's
-/// job; chunk MAC verification catches it. [chunkSize] must be above zero.
+/// Null when [storedSize] is shorter than the header and one MAC, or ends
+/// inside the MAC of its last unit: the object is shorter than its own
+/// framing. Truncation forgery is not this check's job; chunk MAC
+/// verification catches it. [chunkSize] must be above zero.
 ({int originalSize, int chunkCount})? _framedGeometry({
   required int storedSize,
   required int chunkSize,
@@ -1174,6 +1181,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   final unit = chunkSize + macSize;
   final chunkCount = (payload + unit - 1) ~/ unit;
   final lastUnit = payload - (chunkCount - 1) * unit;
+  if (lastUnit < macSize) return null;
   return (
     originalSize: (chunkCount - 1) * chunkSize + (lastUnit - macSize),
     chunkCount: chunkCount,

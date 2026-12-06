@@ -18,6 +18,9 @@ enum EncryptedStreamShape {
 
   /// A header emitted only after the first event of the plaintext is read.
   headerAfterFirstPlaintext,
+
+  /// A header of zero bytes, which [FakeEncryptor.parseHeader] refuses.
+  corruptHeader,
 }
 
 /// A [FileEncryptor] over [FakeEncryptor] that changes how the encrypted
@@ -36,6 +39,10 @@ class ReshapingEncryptor implements FileEncryptor {
   final bool reportsZeroChunkSize;
 
   final FakeEncryptor _fake;
+
+  /// Whether the latest stream from [encryptStream] has ended or was
+  /// cancelled.
+  bool streamClosed = false;
 
   @override
   int get headerSize => _fake.headerSize;
@@ -64,39 +71,46 @@ class ReshapingEncryptor implements FileEncryptor {
         yield* _fake.encryptStream(replay(), key, chunkSize: chunkSize);
       } finally {
         await iterator.cancel();
+        streamClosed = true;
       }
       return;
     }
     var index = 0;
     Uint8List? header;
-    await for (final event in _fake.encryptStream(
-      plaintext,
-      key,
-      chunkSize: chunkSize,
-    )) {
-      final bytes = Uint8List.fromList(event);
-      switch (shape) {
-        case EncryptedStreamShape.headerSplit when index == 0:
-          yield bytes.sublist(0, 10);
-          yield bytes.sublist(10, 20);
-          yield bytes.sublist(20);
-        case EncryptedStreamShape.headerWithData when index == 0:
-          header = bytes;
-        case EncryptedStreamShape.headerWithData when header != null:
-          yield (BytesBuilder(copy: false)
-                ..add(header)
-                ..add(bytes))
-              .takeBytes();
-          header = null;
-        case EncryptedStreamShape.endsInHeader:
-          yield bytes.sublist(0, 10);
-          return;
-        default:
-          yield bytes;
+    try {
+      await for (final event in _fake.encryptStream(
+        plaintext,
+        key,
+        chunkSize: chunkSize,
+      )) {
+        final bytes = Uint8List.fromList(event);
+        switch (shape) {
+          case EncryptedStreamShape.headerSplit when index == 0:
+            yield bytes.sublist(0, 10);
+            yield bytes.sublist(10, 20);
+            yield bytes.sublist(20);
+          case EncryptedStreamShape.headerWithData when index == 0:
+            header = bytes;
+          case EncryptedStreamShape.headerWithData when header != null:
+            yield (BytesBuilder(copy: false)
+                  ..add(header)
+                  ..add(bytes))
+                .takeBytes();
+            header = null;
+          case EncryptedStreamShape.corruptHeader when index == 0:
+            yield Uint8List(headerSize);
+          case EncryptedStreamShape.endsInHeader:
+            yield bytes.sublist(0, 10);
+            return;
+          default:
+            yield bytes;
+        }
+        index++;
       }
-      index++;
+      if (header != null) yield header;
+    } finally {
+      streamClosed = true;
     }
-    if (header != null) yield header;
   }
 
   @override

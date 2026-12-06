@@ -420,6 +420,106 @@ void runEncryptedOneCommitBattery(
         );
         expect(await made.store.exists('k'), isFalse);
       }, timeout: _testTimeout);
+
+      test(
+        'a header the encryptor refuses fails the write as a write',
+        () async {
+          final encryptor = ReshapingEncryptor(
+            shape: EncryptedStreamShape.corruptHeader,
+          );
+          await expectLater(
+            _over(counting, encryptor).writeStream('k', _pieces(plain)),
+            throwsA(
+              isA<WriteError>()
+                  .having((e) => e.key, 'key', 'k')
+                  .having((e) => e.cause, 'cause', isA<InvalidHeaderError>()),
+            ),
+          );
+          expect(
+            counting.calls,
+            isEmpty,
+            reason: 'the inner backend is not called',
+          );
+          expect(
+            encryptor.streamClosed,
+            isTrue,
+            reason: 'the stream is cancelled',
+          );
+          expect(await made.store.exists('k'), isFalse);
+        },
+        timeout: _testTimeout,
+      );
+    });
+
+    group('a stored length that ends inside its last unit', () {
+      Future<Uint8List> prefixOf(int length) async {
+        final builder = BytesBuilder(copy: false);
+        await for (final piece in FakeEncryptor(
+          streamChunkSize: 64,
+        ).encryptStream(Stream.value(_pattern(200, 6)), 'one-commit')) {
+          builder.add(piece);
+        }
+        return Uint8List.sublistView(builder.takeBytes(), 0, length);
+      }
+
+      // The header is 32 bytes, a full unit 64 + 4: the last unit holds
+      // fewer bytes than its MAC.
+      for (final extra in [1, 3]) {
+        for (final (name, metadata) in <(String, Map<String, String>)>[
+          ('the chunk size link', {'encrypted': 'true', _chunkName: '64'}),
+          ('the header link', {'encrypted': 'true'}),
+        ]) {
+          test('is corruption on $name, $extra bytes into the unit', () async {
+            final length = 32 + 68 + extra;
+            await made.store.write(
+              'cut',
+              await prefixOf(length),
+              WriteOptions(metadata: metadata),
+            );
+            await expectLater(
+              small.head('cut'),
+              throwsA(isA<CorruptedFileError>()),
+            );
+            expect((await small.list('cut')).single.size, length);
+            await expectLater(
+              small.readRange('cut', start: 0, length: 10),
+              throwsA(isA<CorruptedFileError>()),
+            );
+          }, timeout: _testTimeout);
+        }
+      }
+
+      test('every plaintext size from 0 to 3 chunks and 2 bytes is derived '
+          'exactly, on both links', () async {
+        const most = 3 * 64 + 2;
+        for (var size = 0; size <= most; size++) {
+          await small.writeStream('edge-$size', _pieces(_pattern(size, 2), 50));
+        }
+        for (var size = 0; size <= most; size++) {
+          expect(
+            (await small.head('edge-$size'))!.size,
+            size,
+            reason: 'the chunk size link, $size bytes',
+          );
+        }
+        final listed = {
+          for (final info in await small.list('edge-')) info.key: info.size,
+        };
+        expect(listed, {
+          for (var size = 0; size <= most; size++) 'edge-$size': size,
+        });
+        for (var size = 0; size <= most; size++) {
+          await made.store.updateMetadata(
+            'edge-$size',
+            metadata: const {'encrypted': 'true'},
+          );
+          expect(
+            (await small.head('edge-$size'))!.size,
+            size,
+            reason: 'the header link, $size bytes',
+          );
+        }
+      }, timeout: _testTimeout);
     });
 
     group('a failure of the caller\'s stream', () {
