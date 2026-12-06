@@ -26,13 +26,15 @@ Future<void> _engineWrites(Volume volume, String name, List<int> bytes) async {
   await file.writeAsBytes(bytes, flush: true);
 }
 
-/// Every file under [volume] with its bytes, by its path below the volume.
+/// Every file under [volume] with its bytes, by its path below the volume,
+/// with `/` between its parts on every platform.
 Map<String, List<int>> _filesOf(Volume volume) {
   final root = (volume as VolumeDirectory).path;
   return {
     for (final entity in Directory(root).listSync(recursive: true))
       if (entity is File)
-        entity.path.substring(root.length): entity.readAsBytesSync(),
+        entity.path.substring(root.length).replaceAll(r'\', '/'): entity
+            .readAsBytesSync(),
   };
 }
 
