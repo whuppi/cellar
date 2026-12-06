@@ -1,6 +1,6 @@
 /// Stored-bytes reports of the filesystem backend: the shared battery over a
-/// real folder, the volatile disk and the encryption layer, the database-file
-/// rows, and the rule that a report is made exactly when the listing changes,
+/// real folder, the volatile disk and the encryption layer, the silence of
+/// volumes, and the rule that a report is made exactly when the listing changes,
 /// at every point where an operation is made to fail.
 library;
 
@@ -133,60 +133,27 @@ void main() {
     ]);
   });
 
-  group('database files', () {
-    late List<StoredBytesReport> got;
+  test('volumes report nothing: they are no object, and the walk of the '
+      'objects never sees them', () async {
+    final source = realFolder();
+    final dest = realFolder();
+    final got = <StoredBytesReport>[];
+    addTearDown(source.capabilities.storedBytes!.listen(got.add));
+    addTearDown(dest.capabilities.storedBytes!.listen(got.add));
+    await source.write('db', _bytes(10));
+    got.clear();
 
-    FileSystemBackend watched() {
-      final backend = realFolder();
-      got = [];
-      addTearDown(backend.capabilities.storedBytes!.listen(got.add));
-      return backend;
-    }
+    final host = source.capabilities.volumes!;
+    final volume = await host.at('db') as VolumeDirectory;
+    await File('${volume.path}/main.sqlite').writeAsBytes(_bytes(40));
+    await host.copyTo('db', host, 'copy');
+    await host.copyTo('db', dest.capabilities.volumes!, 'copy');
+    await host.moveTo('copy', host, 'moved');
+    await host.delete('moved');
 
-    test('databaseFile reports unknown for its key', () async {
-      final backend = watched();
-      await backend.databaseFile('db/main.sqlite');
-      expect(got, [const StoredBytesUnknown('db/main.sqlite')]);
-    });
-
-    test('a failed databaseFile reports nothing', () async {
-      final backend = watched();
-      await backend.write('db', _bytes(10));
-      got.clear();
-      await expectLater(
-        backend.databaseFile('db/main.sqlite'),
-        throwsA(isA<KeyConflictError>()),
-      );
-      expect(got, isEmpty);
-    });
-
-    test('copyDatabaseFile reports on the destination backend only', () async {
-      final source = watched();
-      final sourceGot = got;
-      final dest = realFolder();
-      final destGot = <StoredBytesReport>[];
-      addTearDown(dest.capabilities.storedBytes!.listen(destGot.add));
-      await source.write('db/main.sqlite', _bytes(40));
-      sourceGot.clear();
-      destGot.clear();
-      await source.copyDatabaseFile('db/main.sqlite', dest, 'copy.sqlite');
-      expect(sourceGot, isEmpty);
-      expect(destGot, [
-        const StoredBytesUnknown('copy.sqlite'),
-        const StoredBytesUnknown('copy.sqlite'),
-      ]);
-      expect(await _walk(dest), {'copy.sqlite': 40});
-    });
-
-    test('copyDatabaseFile within one backend reports unknown', () async {
-      final backend = watched();
-      await backend.write('db/main.sqlite', _bytes(40));
-      got.clear();
-      await backend.copyDatabaseFile('db/main.sqlite', backend, 'b.sqlite');
-      expect(got, everyElement(const StoredBytesUnknown('b.sqlite')));
-      expect(got, isNotEmpty);
-      expect(await _walk(backend), {'db/main.sqlite': 40, 'b.sqlite': 40});
-    });
+    expect(got, isEmpty);
+    expect(await _walk(source), {'db': 10});
+    expect(await _walk(dest), isEmpty);
   });
 
   group('a report is made exactly when the listing changes', () {

@@ -81,6 +81,25 @@ abstract interface class FileSystemOs {
   /// promote step of an atomic write.
   Future<void> renameOver(String fromPath, String toPath);
 
+  /// Rename the folder at [fromPath], with everything in it, to [toPath], a
+  /// path that does not exist and whose parent does. The rename is one step:
+  /// a crash leaves the folder at the old name or at the new one. Files in it
+  /// that another handle holds open keep working on POSIX, where the handle
+  /// follows the file; on Windows the rename fails while any is open, and
+  /// [isFolderInUse] says so.
+  Future<void> renameFolder(String fromPath, String toPath);
+
+  /// Whether [error], thrown by [renameFolder], says the folder was not
+  /// renamed because a file in it is open in another handle. POSIX never
+  /// says it: a rename there does not look at open files. The numbers differ
+  /// between operating systems, so each OS class answers for its own.
+  bool isFolderInUse(FileSystemException error);
+
+  /// Whether [error], thrown by [renameFolder], says the two paths are on
+  /// different file systems, so the folder cannot be renamed and must be
+  /// copied.
+  bool isCrossDevice(FileSystemException error);
+
   /// Whether [pathA] and [pathB] name one file: two names of the same file on
   /// one volume, which a rename between them leaves as they are. Two files that
   /// hold the same bytes are two files. Both paths must exist; a missing one
@@ -290,6 +309,23 @@ class DefaultFileSystemOs implements FileSystemOs {
     // POSIX rename replaces atomically.
     await File(fromPath).rename(toPath);
   }
+
+  @override
+  Future<void> renameFolder(String fromPath, String toPath) async {
+    await Directory(fromPath).rename(toPath);
+  }
+
+  @override
+  bool isFolderInUse(FileSystemException error) => false;
+
+  /// `EXDEV`, "Cross-device link", on Linux, Android and Apple platforms
+  /// (`asm-generic/errno-base.h` and xnu `bsd/sys/errno.h`:
+  /// `#define EXDEV 18`).
+  static const int crossDevice = 18;
+
+  @override
+  bool isCrossDevice(FileSystemException error) =>
+      error.osError?.errorCode == crossDevice;
 
   @override
   Future<void> sweepTombstones(String baseDir) async {

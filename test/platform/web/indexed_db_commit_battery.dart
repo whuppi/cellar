@@ -321,6 +321,33 @@ Future<void> _putRecord(
   }
 }
 
+/// Every key of the object store [store] of the bucket database [dbName],
+/// read straight through the browser.
+Future<List<String>> _storeKeys(String dbName, String store) async {
+  final opened = Completer<web.IDBDatabase>();
+  final open = web.window.self.indexedDB.open(dbName);
+  open.onsuccess = (web.Event event) {
+    opened.complete(open.result as web.IDBDatabase);
+  }.toJS;
+  final db = await opened.future;
+  try {
+    final request = db
+        .transaction(store.toJS, 'readonly')
+        .objectStore(store)
+        .getAllKeys();
+    final done = Completer<List<String>>();
+    request.onsuccess = (web.Event event) {
+      done.complete([
+        for (final key in (request.result! as JSArray<JSAny?>).toDart)
+          (key! as JSString).toDart,
+      ]);
+    }.toJS;
+    return await done.future;
+  } finally {
+    db.close();
+  }
+}
+
 /// A stored record whose body is [body], with the fields a record has.
 JSObject _recordWithBody(JSAny body) => JSObject()
   ..setProperty('body'.toJS, body)
@@ -506,54 +533,49 @@ void runIndexedDbCommitBattery() {
         }
       });
 
-      test('registering a database file', () async {
-        _abortAtCommit(onlyStore: 'engines');
-        await expectLater(
-          backend.databaseFile('db/a.db'),
-          throwsA(isA<WriteError>()),
-        );
+      test('making a volume', () async {
+        final volumes = backend.capabilities.volumes!;
+        _abortAtCommit(onlyStore: 'volumes');
+        await expectLater(volumes.at('db/a'), throwsA(isA<WriteError>()));
         _restorePatches();
-        expect(await backend.isDatabaseFile('db/a.db'), isFalse);
+        expect(await volumes.keys(''), isEmpty);
       });
 
-      test('unregistering a database file', () async {
-        await backend.databaseFile('db/a.db');
-        _abortAtCommit(onlyStore: 'engines');
-        await expectLater(
-          backend.delete('db/a.db'),
-          throwsA(isA<WriteError>()),
-        );
+      test('deleting a volume', () async {
+        final volumes = backend.capabilities.volumes!;
+        await volumes.at('db/a');
+        _abortAtCommit(onlyStore: 'volumes');
+        await expectLater(volumes.delete('db/a'), throwsA(isA<WriteError>()));
         _restorePatches();
-        expect(await backend.isDatabaseFile('db/a.db'), isTrue);
+        expect(await volumes.keys(''), ['db/a']);
+        expect(await _storeKeys(dbName, 'volumes'), ['db/a']);
       });
     });
 
     group('a full store is typed', () {
-      test(
-        'a database-file copy into a full store is a StorageFullError',
-        () async {
-          final source =
-              await backend.databaseFile('db/a.db') as DatabaseFileIndexedDb;
-          await _seedDatabase(source.databaseName);
-          final other = IndexedDbBackend(dbName: 'cellar_commit_${counter++}');
-          addTearDown(() async {
-            _restorePatches();
-            await other.deletePrefix('');
-            await other.dispose();
-          });
-          // Registered before the patch: copying registers the destination
-          // again, and that write is not the one under test.
-          await other.databaseFile('db/copy.db');
+      test('a volume copy into a full store is a StorageFullError', () async {
+        final source =
+            await backend.capabilities.volumes!.at('db/a') as VolumeIndexedDb;
+        await _seedDatabase(source.databaseName);
+        final other = IndexedDbBackend(dbName: 'cellar_commit_${counter++}');
+        addTearDown(() async {
+          _restorePatches();
+          await other.deletePrefix('');
+          await other.dispose();
+        });
 
-          _throwOnPut('QuotaExceededError', onlyStore: 'records');
-          await expectLater(
-            backend.copyDatabaseFile('db/a.db', other, 'db/copy.db'),
-            throwsA(
-              isA<StorageFullError>().having((e) => e.key, 'key', 'db/copy.db'),
-            ),
-          );
-        },
-      );
+        _throwOnPut('QuotaExceededError', onlyStore: 'records');
+        await expectLater(
+          backend.capabilities.volumes!.copyTo(
+            'db/a',
+            other.capabilities.volumes!,
+            'db/copy',
+          ),
+          throwsA(
+            isA<StorageFullError>().having((e) => e.key, 'key', 'db/copy'),
+          ),
+        );
+      });
 
       test(
         'a QuotaExceededError thrown by put is a StorageFullError',
@@ -622,17 +644,20 @@ void runIndexedDbCommitBattery() {
         await expectLater(raw.list('p/'), throwsA(readError('p/')));
       });
 
-      test('a database file lookup is a ReadError', () async {
-        _failRequests('get', onlyStore: 'engines');
+      test('a volume lookup is a ReadError', () async {
+        _failRequests('get', onlyStore: 'volumes');
         await expectLater(
-          backend.isDatabaseFile('db/a.db'),
-          throwsA(readError('db/a.db')),
+          backend.capabilities.volumes!.size('db/a'),
+          throwsA(readError('db/a')),
         );
       });
 
-      test('a database file listing is a ReadError', () async {
-        _failRequests('openCursor', onlyStore: 'engines');
-        await expectLater(backend.list('db/'), throwsA(isA<ReadError>()));
+      test('a volume listing is a ReadError', () async {
+        _failRequests('getAllKeys', onlyStore: 'volumes');
+        await expectLater(
+          backend.capabilities.volumes!.keys('db/'),
+          throwsA(isA<ReadError>()),
+        );
       });
 
       test('a failed read of a missing key is still a ReadError, never a '
@@ -648,24 +673,18 @@ void runIndexedDbCommitBattery() {
         await expectLater(backend.head('k'), throwsA(isA<ReadError>()));
       });
 
-      test(
-        'deleting the database of a database file is a WriteError',
-        () async {
-          await backend.databaseFile('db/a.db');
-          _failRequests('deleteDatabase', className: 'IDBFactory');
-          await expectLater(
-            backend.delete('db/a.db'),
-            throwsA(
-              allOf(
-                isA<WriteError>().having((e) => e.key, 'key', 'db/a.db'),
-                isNot(isA<StorageFullError>()),
-              ),
-            ),
-          );
-          _restorePatches();
-          expect(await backend.isDatabaseFile('db/a.db'), isTrue);
-        },
-      );
+      test('a refused deleteDatabase does not fail the delete of a volume, '
+          'and its tombstone stays', () async {
+        final volumes = backend.capabilities.volumes!;
+        final volume = await volumes.at('db/a') as VolumeIndexedDb;
+        _failRequests('deleteDatabase', className: 'IDBFactory');
+        await volumes.delete('db/a');
+        _restorePatches();
+        expect(await volumes.keys(''), isEmpty);
+        expect(await _storeKeys(dbName, 'volumes'), [
+          '.tombstone/${volume.databaseName}',
+        ]);
+      });
 
       test('a prefixed scope names the caller\'s key when materialize finds '
           'nothing', () async {
@@ -828,21 +847,14 @@ void runIndexedDbCommitBattery() {
         );
       }, timeout: patience);
 
-      test('list of a damaged database-file registry record is a '
+      test('at of a damaged volume registry record is a '
           'CorruptedFileError', () async {
-        await _putRecord(dbName, 'engines', 'db/a.db', JSObject());
+        await _putRecord(dbName, 'volumes', 'db/a', JSObject());
         await expectLater(
-          _orHang(backend.list('db/'), 'list'),
+          _orHang(backend.capabilities.volumes!.at('db/a'), 'at'),
           throwsA(
-            isA<CorruptedFileError>().having((e) => e.key, 'key', 'db/a.db'),
+            isA<CorruptedFileError>().having((e) => e.key, 'key', 'db/a'),
           ),
-        );
-        // The teardown lists the registry to clean up, and would meet it.
-        await _putRecord(
-          dbName,
-          'engines',
-          'db/a.db',
-          {'databaseName': 'x', 'openedAt': 1}.jsify()!,
         );
       }, timeout: patience);
 
@@ -1103,13 +1115,13 @@ void runIndexedDbCommitBattery() {
         // inside the step that holds the write to it, and the read of the
         // number of commits.
         expect(gets, hasLength(3));
-        // The look for leftovers of the key, and one key of the registry; the
-        // look for an object under the key is a key cursor.
-        expect(keyReads, hasLength(2));
+        // The look for leftovers of the key; the look for an object under
+        // the key is a key cursor.
+        expect(keyReads, hasLength(1));
         expect(cursors, hasLength(1));
         expect(steps(), 0);
-        // Two stores for each of the three ancestors, and nothing more.
-        expect(counts, hasLength(6));
+        // One look for each of the three ancestors, and nothing more.
+        expect(counts, hasLength(3));
       });
 
       group('looking for an object under a key', () {
@@ -1257,19 +1269,16 @@ void runIndexedDbCommitBattery() {
       });
 
       test('deletePrefix on a prefix that ends inside a key leaves the shorter '
-          'key whole and merges the database-file registry', () async {
+          'key whole and no volume', () async {
         await backend.write('a', fiveChunks);
         await backend.write('a__gallery', threeChunks);
-        await backend.databaseFile('a__gdb');
-        await backend.databaseFile('a__keep');
+        await backend.capabilities.volumes!.at('a__gdb');
 
         await backend.deletePrefix('a__g');
 
         expect(await backend.read('a'), fiveChunks);
         expect(await backend.exists('a__gallery'), isFalse);
-        expect(await backend.isDatabaseFile('a__gdb'), isFalse);
-        expect(await backend.isDatabaseFile('a__keep'), isTrue);
-        expect(await backend.head('a__keep'), isNotNull);
+        expect(await backend.capabilities.volumes!.keys(''), ['a__gdb']);
       });
 
       test('a metadata change keeps the written time', () async {

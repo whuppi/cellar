@@ -14,16 +14,14 @@ import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
-import 'package:cellar/src/core/database_file.dart';
-import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/core/volume.dart';
+import 'package:cellar/src/core/volume_host.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
-import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
-import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/core/errors.dart';
@@ -45,19 +43,17 @@ import 'package:cellar/src/core/errors.dart';
 /// Default chunk size is 64 KiB — see [ChunkedBackend] for the
 /// rationale; override via the constructor to change it.
 ///
-/// ## Database files
+/// ## Volumes
 ///
-/// This backend is an [DatabaseFileHost]. A database file is not an object:
-/// it is a whole IndexedDB database cellar names for the key, which an
-/// engine with an IndexedDB-backed virtual filesystem opens and pages
-/// through. Cellar names, lists, copies and deletes that database and
-/// never reads what is inside it. The keys live in a registry object
-/// store beside the object records, so `exists`, `head`, `list`,
-/// `delete`, `deletePrefix` and `copy` see database files as members of
-/// the key space. Object reads of a database-file key throw
-/// [FileNotFoundError] — on this substrate a database file has no object
-/// body to read.
-class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
+/// This backend offers a [VolumeHost] as `capabilities.volumes`. A volume is
+/// not an object: it is a whole IndexedDB database cellar names for the key,
+/// which an engine with an IndexedDB-backed virtual filesystem opens and pages
+/// through. Cellar names, sizes, copies and deletes that database and never
+/// reads what is inside it. The keys live in a registry object store beside
+/// the object records, which no object operation reads, so no listing, count
+/// or lifecycle pass sees a volume. A delete never waits for the engine:
+/// see [sweepTombstones].
+class IndexedDbBackend extends ChunkedBackend {
   /// Create a backend over the IndexedDB database [dbName].
   ///
   /// [durability] is the durability hint every write transaction is opened
@@ -107,9 +103,8 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   @override
   String get disposeLabel => 'IndexedDbBackend';
 
-  /// This backend hosts database files itself, through its registry; the
-  /// raw store beneath it is not offered, since the chunk layer above it is
-  /// this class.
+  /// The volumes are this backend's own, through its registry; the raw store
+  /// beneath it is not offered, since the chunk layer above it is this class.
   @override
   BackendCapabilities get capabilities => _capabilities;
 
@@ -117,23 +112,19 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   // copies the chunk records and then commits in one step that keeps the
   // time the object was written.
   late final BackendCapabilities _capabilities = BackendCapabilities(
-    databaseFiles: this,
+    volumes: _IndexedDbVolumes(this),
     chunkStore: null,
-    move: _IndexedDbMover(this, super.capabilities.move!),
-    // The chunk layer's reports of objects, and this class's own of database
-    // files, which the engine writes without telling cellar.
-    storedBytes: _MergedStoredBytes([
-      super.capabilities.storedBytes!,
-      _databaseFileReports,
-    ]),
+    move: super.capabilities.move,
+    // The chunk layer's reports of objects: a volume is no object, and the
+    // engine's writes are no change of one.
+    storedBytes: super.capabilities.storedBytes,
     // The chunk layer's: the version of an object is the version of its
-    // manifest record, and a database file has none.
+    // manifest record.
     conditions: super.capabilities.conditions,
-    // The raw store's: every commit of an object is one of its transactions.
+    // The raw store's: every commit of an object is one of its transactions,
+    // and a change of a volume is none.
     otherWriters: super.capabilities.otherWriters,
   );
-
-  final StoredBytesReports _databaseFileReports = StoredBytesReports();
 
   @override
   Future<void> dispose() async {
@@ -146,220 +137,153 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
   }
 
   // ══════════════════════════════════════════════════════════════════════
-  // DATABASE FILES — a whole IndexedDB database per key
+  // VOLUMES — a whole IndexedDB database per key
   // ══════════════════════════════════════════════════════════════════════
   //
-  // These override [ChunkedBackend]'s forwarding: a database file on this
-  // substrate is not a record in the backing store, it is a database of
-  // its own with a registry entry beside the objects.
+  // A volume is a database of its own with a registry record beside the
+  // objects. The registry is a store no object operation reads, so nothing
+  // here changes what a listing, a count or a lifecycle pass sees.
 
   _RawIndexedDbBackend get _raw => backing as _RawIndexedDbBackend;
 
-  /// The database cellar owns for [key]. Deterministic, and derived from
-  /// the bucket's own database name, so the same key in two buckets
-  /// is two databases.
-  String _databaseFileDbName(String key) => '${_raw.dbName}__engine__$key';
+  /// Asks for the deletion of the database [name] and completes when the
+  /// browser has answered or says the request is blocked by an open
+  /// connection, whichever comes first. A blocked request is not given up:
+  /// the browser completes it when the connection closes, and the tombstone
+  /// of [name] is removed then. A page that closes first drops the request
+  /// and leaves the tombstone, which [sweepTombstones] retries.
+  Future<void> _discard(String name) {
+    final settled = Completer<void>();
+    void settle() {
+      if (!settled.isCompleted) settled.complete();
+    }
 
-  @override
-  Future<DatabaseFile> databaseFile(String key) async {
-    final databaseName = _databaseFileDbName(key);
-    // Registering does not create the database — the engine does that on
-    // its first open. Until then the key exists with a size of zero.
-    await _raw.registerDatabaseFile(key, databaseName);
-    _databaseFileReports.unknown(key);
-    return DatabaseFileIndexedDb(key: key, databaseName: databaseName);
+    final web.IDBOpenDBRequest request;
+    try {
+      request = _indexedDb.deleteDatabase(name);
+    } catch (_) {
+      return Future<void>.value();
+    }
+    request.onblocked = (web.Event event) {
+      settle();
+    }.toJS;
+    request.onerror = (web.Event event) {
+      settle();
+    }.toJS;
+    request.onsuccess = (web.Event event) {
+      settle();
+      unawaited(_forget(name));
+    }.toJS;
+    return settled.future;
   }
 
-  @override
-  Future<bool> isDatabaseFile(String key) async =>
-      await _raw.databaseFileRecord(key) != null;
+  /// Removes the tombstone of [name], whose database is gone. A failure
+  /// leaves it for the next sweep: the delete of a database that is gone is
+  /// a delete of nothing.
+  Future<void> _forget(String name) async {
+    try {
+      await _raw.removeTombstone(name);
+    } catch (_) {
+      // Retried by the next sweep.
+    }
+  }
 
-  @override
-  Future<void> copyDatabaseFile(
-    String sourceKey,
-    DatabaseFileHost dest,
+  /// Asks again for the deletion of every database a delete or a copy left a
+  /// tombstone for: databases that were open in another connection when the
+  /// delete asked, and half copies of a copy that did not commit. Completes
+  /// when each has been answered or is blocked, never when a blocked one is
+  /// done, so it never waits on an engine. Each database that goes takes its
+  /// tombstone with it.
+  ///
+  /// A `Cellar` starts it, without waiting, for each bucket it opens: an
+  /// open is never slower for it. A caller that uses this class directly calls
+  /// it itself.
+  Future<void> sweepTombstones() async {
+    checkNotDisposed();
+    for (final name in await _raw.tombstoneNames()) {
+      await _discard(name);
+    }
+  }
+
+  /// A name for the database of a new volume of this bucket, from the
+  /// bucket's own database name, so the same key in two buckets is two
+  /// databases, and from 16 random hex digits, so a key that is deleted and
+  /// made again is another database.
+  String _newVolumeName() => '${_raw.dbName}__volume__${_newIncarnation()}';
+
+  Future<Volume> _volumeAt(String key) async {
+    checkNotDisposed();
+    validateKeyForWrite(key);
+    // One transaction reads the record and puts a new one when there is none,
+    // so two tabs asking at once are answered one name. The engine creates
+    // the database when it first opens it: until then the volume has a size
+    // of zero.
+    final name = await _raw.volumeAt(key, _newVolumeName);
+    return VolumeIndexedDb(key: key, databaseName: name);
+  }
+
+  Future<List<String>> _volumeKeys(String prefix) async {
+    checkNotDisposed();
+    validatePrefix(prefix);
+    return _raw.volumeKeys(prefix);
+  }
+
+  Future<int> _volumeSize(String key) async {
+    checkNotDisposed();
+    validateKey(key);
+    final name = await _raw.volumeName(key);
+    if (name == null) return 0;
+    return _volumeDbSize(name, key);
+  }
+
+  Future<void> _volumeDelete(String key) async {
+    checkNotDisposed();
+    validateKey(key);
+    final name = await _raw.deleteVolume(key);
+    if (name != null) unawaited(_discard(name));
+  }
+
+  Future<void> _volumeCopyTo(
+    String key,
+    IndexedDbBackend dest,
     String destKey,
   ) async {
-    final source = await _raw.databaseFileRecord(sourceKey);
-    if (source == null) throw FileNotFoundError(sourceKey);
-
-    // Asking the destination host resolves destKey through whatever
-    // decorators wrap it and registers the key there. What comes back
-    // must be an IndexedDB database — a copy across substrates is a
-    // wiring mistake, not a conversion this can perform.
-    final target = await dest.databaseFile(destKey);
-    if (target is! DatabaseFileIndexedDb) {
-      throw ArgumentError.value(
-        dest,
-        'dest',
-        'an IndexedDB database file can only be copied to a host that '
-            'answers an IndexedDB database',
-      );
-    }
-    // A copy onto the database itself would delete it before rewriting it,
-    // and a tab that dies between the two loses the file.
-    if (target.databaseName == source.databaseName) return;
-    await _copyDatabaseFileDb(
-      source.databaseName,
-      sourceKey,
-      target.databaseName,
-      destKey,
-      _raw._durability,
-    );
-    if (dest is IndexedDbBackend) dest._databaseFileReports.unknown(destKey);
-  }
-
-  // ── The key space — database files are members of it ──
-
-  @override
-  Future<bool> exists(String key) async =>
-      await super.exists(key) || await isDatabaseFile(key);
-
-  @override
-  Future<ObjectInfo?> head(String key) async {
-    final object = await super.head(key);
-    if (object != null) return object;
-    final record = await _raw.databaseFileRecord(key);
-    if (record == null) return null;
-    return _databaseFileInfo(record);
-  }
-
-  @override
-  Future<List<ObjectInfo>> list(String prefix) async {
-    final results = await super.list(prefix);
-    final listed = {for (final info in results) info.key};
-    for (final record in await _raw.databaseFilesWithPrefix(prefix)) {
-      // A key written as an object AND registered as a database file is
-      // caller confusion; list it once, as the object it can be read as.
-      if (listed.add(record.key)) results.add(await _databaseFileInfo(record));
-    }
-    return results;
-  }
-
-  // A walk covers two sources, objects first and then the database-file
-  // registry, with one cursor: its first character says which source the
-  // walk is in. `o<cursor of the chunk layer>` is in the objects. `d<key>` is
-  // in the registry and resumes after that registry key; a bare `d` is the
-  // start of the registry. A page whose objects end inside it goes on into
-  // the registry for the room it has left; when it has none left, its cursor
-  // is the bare `d`. A registry key that is also an object is returned with
-  // the objects, as [list] returns it, and skipped here.
-  static const String _objectsTag = 'o';
-  static const String _registryTag = 'd';
-
-  @override
-  Future<ListPage> listPage(
-    String prefix, {
-    String? cursor,
-    required int limit,
-  }) async {
     checkNotDisposed();
-    validatePageLimit(limit);
-    var entries = <ObjectEntry>[];
-    var after = '';
-    if (cursor == null || cursor.startsWith(_objectsTag)) {
-      final page = await super.listPage(
-        prefix,
-        cursor: cursor?.substring(_objectsTag.length),
-        limit: limit,
-      );
-      final next = page.cursor;
-      if (next != null) {
-        return ListPage(entries: page.entries, cursor: '$_objectsTag$next');
-      }
-      if (page.entries.length >= limit) {
-        return ListPage(entries: page.entries, cursor: _registryTag);
-      }
-      entries = [...page.entries];
-    } else if (!cursor.startsWith(_registryTag)) {
-      throw ArgumentError.value(
-        cursor,
-        'cursor',
-        'not a cursor this backend made for the prefix "$prefix"',
-      );
-    } else {
-      after = cursor.substring(_registryTag.length);
-      if (after.isNotEmpty && !after.startsWith(prefix)) {
-        throw ArgumentError.value(
-          cursor,
-          'cursor',
-          'not a cursor this backend made for the prefix "$prefix"',
-        );
-      }
+    dest.checkNotDisposed();
+    validateKey(key);
+    validateKeyForWrite(destKey);
+    final source = await _raw.volumeName(key);
+    if (source == null) throw FileNotFoundError(key);
+    if (await dest._raw.volumeName(destKey) != null) {
+      throw KeyConflictError(destKey, conflictsWith: destKey);
     }
-    final room = limit - entries.length;
-    final records = await _raw.databaseFilesPage(
-      prefix,
-      after: after.isEmpty ? null : after,
-      limit: room,
-    );
-    for (final record in records) {
-      if (await super.exists(record.key)) continue;
-      entries.add(
-        ObjectEntry(
-          key: record.key,
-          storedBytes: await _databaseFileDbSize(
-            record.databaseName,
-            record.key,
-          ),
-          lastModified: record.openedAt,
-        ),
-      );
-    }
-    return ListPage(
-      entries: entries,
-      cursor: records.length < room ? null : '$_registryTag${records.last.key}',
-    );
+    // The tombstone of the copy is put first: a crash before the commit
+    // leaves it, and the sweep removes the half copy. The commit puts the
+    // destination's record and removes the tombstone in one transaction.
+    final name = dest._newVolumeName();
+    await dest._raw.putTombstone(name, destKey);
+    await _copyVolumeDb(source, key, name, destKey, dest._raw._durability);
+    await dest._raw.commitVolumeCopy(destKey, name);
   }
 
-  @override
-  Future<void> delete(String key, {String? ifMatch}) async {
-    await super.delete(key, ifMatch: ifMatch);
-    final record = await _raw.databaseFileRecord(key);
-    if (record == null) return;
-    await _deleteDatabase(record.databaseName, key);
-    await _raw.unregisterDatabaseFile(key);
-    _databaseFileReports.unknown(key);
-  }
-
-  @override
-  Future<void> deletePrefix(String prefix) async {
-    await super.deletePrefix(prefix);
-    for (final record in await _raw.databaseFilesWithPrefix(prefix)) {
-      await _deleteDatabase(record.databaseName, record.key);
-      await _raw.unregisterDatabaseFile(record.key);
-    }
-    _databaseFileReports.unknown(prefix);
-  }
-
-  @override
-  Future<void> copy(String sourceKey, String destKey) async {
-    if (await isDatabaseFile(sourceKey)) {
-      await copyDatabaseFile(sourceKey, this, destKey);
+  Future<void> _volumeMoveTo(
+    String key,
+    IndexedDbBackend dest,
+    String destKey,
+  ) async {
+    checkNotDisposed();
+    dest.checkNotDisposed();
+    validateKey(key);
+    validateKeyForWrite(destKey);
+    if (dest._raw.dbName == _raw.dbName) {
+      // One bucket database: the record is re-keyed and the database is not
+      // copied.
+      await _raw.moveVolume(key, destKey);
       return;
     }
-    await super.copy(sourceKey, destKey);
+    await _volumeCopyTo(key, dest, destKey);
+    await _volumeDelete(key);
   }
-
-  // Object reads (read, readStream, readRange, materialize,
-  // updateMetadata) need no override: each starts from the chunk
-  // manifest, a database-file key has none, and every one of them already
-  // throws FileNotFoundError when the manifest is missing. That IS the
-  // documented behavior for a database-file key — do not add overrides that
-  // restate it.
-
-  // Sizing opens the engine's database and cursors it: the engine writes
-  // without telling cellar, so there is nowhere cheaper to read from.
-  // This is why head and list cost a connection per database-file key.
-  Future<ObjectInfo> _databaseFileInfo(_DatabaseFileRecord record) async =>
-      ObjectInfo(
-        key: record.key,
-        size: await _databaseFileDbSize(record.databaseName, record.key),
-        contentType: null,
-        metadata: const {},
-        lastModified: record.openedAt,
-        encrypted: false,
-      );
 
   // ══════════════════════════════════════════════════════════════════════
   // MATERIALIZE — Blob URL from chunked records
@@ -443,42 +367,52 @@ class IndexedDbBackend extends ChunkedBackend implements DatabaseFileHost {
 // backing — no JS runtime required for unit tests.
 // ══════════════════════════════════════════════════════════════════════════
 
-/// The reports of every reporter in [_sources], as one.
-final class _MergedStoredBytes implements StoredBytesReporter {
-  _MergedStoredBytes(this._sources);
-
-  final List<StoredBytesReporter> _sources;
-
-  @override
-  void Function() listen(void Function(StoredBytesReport report) onReport) {
-    final stops = [for (final source in _sources) source.listen(onReport)];
-    return () {
-      for (final stop in stops) {
-        stop();
-      }
-    };
-  }
-}
-
-/// The mover [IndexedDbBackend] offers: the chunk layer's for an object, and a
-/// whole-database copy then deletion for a database file, which has no
-/// manifest and chunk records for the chunk layer to move.
-final class _IndexedDbMover implements ObjectMover {
-  _IndexedDbMover(this._backend, this._objects);
+/// The volumes an [IndexedDbBackend] hosts. A host of its own, not the backend
+/// itself, since the backend's `delete` is an object's.
+final class _IndexedDbVolumes implements VolumeHost {
+  _IndexedDbVolumes(this._backend);
 
   final IndexedDbBackend _backend;
-  final ObjectMover _objects;
 
   @override
-  Future<void> move(String sourceKey, String destKey) async {
-    if (await _backend.isDatabaseFile(sourceKey)) {
-      await _backend.copy(sourceKey, destKey);
-      await _backend.delete(sourceKey);
-      return;
-    }
-    return _objects.move(sourceKey, destKey);
+  Future<Volume> at(String key) => _backend._volumeAt(key);
+
+  @override
+  Future<List<String>> keys(String prefix) => _backend._volumeKeys(prefix);
+
+  @override
+  Future<int> size(String key) => _backend._volumeSize(key);
+
+  @override
+  Future<void> delete(String key) => _backend._volumeDelete(key);
+
+  @override
+  Future<void> copyTo(String key, VolumeHost dest, String destKey) async {
+    await _backend._volumeCopyTo(key, _destination(dest), destKey);
+  }
+
+  @override
+  Future<void> moveTo(String key, VolumeHost dest, String destKey) async {
+    await _backend._volumeMoveTo(key, _destination(dest), destKey);
+  }
+
+  static IndexedDbBackend _destination(VolumeHost dest) {
+    if (dest is _IndexedDbVolumes) return dest._backend;
+    throw ArgumentError.value(
+      dest,
+      'dest',
+      'an IndexedDB volume can only be copied or moved to an IndexedDB host',
+    );
   }
 }
+
+/// 16 random lowercase hex digits: the name of one incarnation of a volume.
+String _newIncarnation() => [
+  for (var i = 0; i < 8; i++)
+    _incarnationRandom.nextInt(256).toRadixString(16).padLeft(2, '0'),
+].join();
+
+final Random _incarnationRandom = Random.secure();
 
 class _RawIndexedDbBackend
     with DisposeGuard
@@ -489,28 +423,31 @@ class _RawIndexedDbBackend
   final String _dbName;
   final Durability _durability;
 
-  /// The two object stores: objects, and the registry of database files.
-  /// Both identifiers track the store names already written to every
-  /// user's browser — rename either and the stores go missing.
+  /// The two object stores: objects, and the registry of volumes. The
+  /// objects' identifier tracks the store name already written to every
+  /// user's browser — rename it and the store goes missing.
   static const _storeName = 'files';
-  static const _enginesStore = 'engines';
+  static const _volumesStore = 'volumes';
+
+  /// The key a tombstone of a database is put under, followed by the
+  /// database's name. No volume key can begin with a dot.
+  static const _tombstonePrefix = '.tombstone/';
 
   // The current schema version — the last rung of _upgrade.
   static const _dbVersion = 2;
 
-  /// The bucket's database name — the stem every database file this
-  /// bucket owns is named from.
+  /// The bucket's database name — the stem every volume this bucket owns is
+  /// named from.
   String get dbName => _dbName;
 
   web.IDBDatabase? _db;
-  bool _swept = false;
 
   @override
   String get disposeLabel => 'IndexedDbBackend';
 
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
-    databaseFiles: null,
+    volumes: null,
     chunkStore: this,
     // IndexedDB has no rename.
     move: null,
@@ -580,9 +517,7 @@ class _RawIndexedDbBackend
       );
     }).toJS;
 
-    final db = await completer.future;
-    await _sweepOrphanDatabaseFiles();
-    return db;
+    return completer.future;
   }
 
   Future<web.IDBDatabase> _getDbToRead(String key) =>
@@ -602,30 +537,7 @@ class _RawIndexedDbBackend
     int oldVersion,
   ) {
     if (oldVersion < 1) db.createObjectStore(_storeName);
-    if (oldVersion < 2) db.createObjectStore(_enginesStore);
-  }
-
-  /// Deletes database files this bucket names that no registry
-  /// record claims — the residue of a crash between registering a key
-  /// and writing its record, or of a build that predates the registry.
-  /// Runs once per instance, right after the connection opens, in the
-  /// spirit of the filesystem backend's tombstone sweep.
-  Future<void> _sweepOrphanDatabaseFiles() async {
-    if (_swept) return;
-    // Set before the first await: the registry read below re-enters
-    // _getDb, which must not start a second sweep.
-    _swept = true;
-
-    final prefix = '${_dbName}__engine__';
-    final orphans = <String, String>{};
-    for (final name in await _databaseNames('')) {
-      if (!name.startsWith(prefix)) continue;
-      final key = name.substring(prefix.length);
-      if (await databaseFileRecord(key) == null) orphans[name] = key;
-    }
-    for (final orphan in orphans.entries) {
-      await _deleteDatabase(orphan.key, orphan.value);
-    }
+    if (oldVersion < 2) db.createObjectStore(_volumesStore);
   }
 
   // Reads only. A write never reaches these: a request's `success` says
@@ -1084,7 +996,7 @@ class _RawIndexedDbBackend
           final owner = ChunkedBackend.recordOwner(record);
           return owner != null && isStateKey(owner);
         });
-    return _write([_storeName, if (checked) _enginesStore], errorKey, (tx) {
+    return _write([_storeName], errorKey, (tx) {
       void place() {
         final store = tx.store(_storeName);
         for (final entry in puts.entries) {
@@ -1109,7 +1021,6 @@ class _RawIndexedDbBackend
             absent,
             noManifestUnder,
             unlessExists,
-            false,
             place,
           );
         } else {
@@ -1171,23 +1082,17 @@ class _RawIndexedDbBackend
     }, counts: !isStateStep);
   }
 
-  /// Places, inside [tx] (which spans the objects and the registry of database
-  /// files), the requests that check the key rule for the object or database
-  /// file named by the error key [key]: none of the objects named by the
-  /// manifest records [absent] may exist, as an object or as a database
-  /// file, and no manifest record or registry key may begin with
+  /// Places, inside [tx], the requests that check the key rule for the object
+  /// named by the error key [key]: none of the objects named by the manifest
+  /// records [absent] may exist, and no manifest record may begin with
   /// [noManifestUnder]. A violation aborts the transaction with a
   /// [KeyConflictError], so nothing the transaction wrote becomes visible.
   /// The requests are placed nearest ancestor first, and their results are
   /// delivered in that order, so the first violation is the nearest.
   ///
-  /// A violation is waived when [unlessExists] exists in the store the write
-  /// is for: the manifest record of the object in the objects store, or the
-  /// key of the database file in the registry, when [inRegistry]. The waiver
-  /// is by kind: replacing an object creates no conflict, and neither does
-  /// reopening a database file, but a database file at the key does not waive
-  /// an object written there, nor an object a database file. That lookup is
-  /// placed only when a violation is found.
+  /// A violation is waived when [unlessExists], the manifest record of the
+  /// object the write is for, exists: replacing an object creates no
+  /// conflict. That lookup is placed only when a violation is found.
   ///
   /// [whenFree] places what the transaction writes. It runs after every check
   /// and every waiver lookup has answered and none failed, so the lookup of
@@ -1200,7 +1105,6 @@ class _RawIndexedDbBackend
     List<String> absent,
     String? noManifestUnder,
     String? unlessExists,
-    bool inRegistry,
     void Function() whenFree,
   ) {
     const suffix = ChunkedBackend.manifestSuffix;
@@ -1209,7 +1113,6 @@ class _RawIndexedDbBackend
         : record;
     bool found(JSAny? count) => (count! as JSNumber).toDartInt > 0;
     final files = tx.store(_storeName);
-    final engines = tx.store(_enginesStore);
 
     // Every request goes through [ask], which counts it until its answer has
     // been handled, so the last answer places the writes.
@@ -1233,8 +1136,7 @@ class _RawIndexedDbBackend
         tx.fail(KeyConflictError(key, conflictsWith: object));
         return;
       }
-      final store = inRegistry ? engines : files;
-      ask(store.count(own.toJS), (count) {
+      ask(files.count(own.toJS), (count) {
         if (!found(count)) {
           tx.fail(KeyConflictError(key, conflictsWith: object));
         }
@@ -1244,9 +1146,6 @@ class _RawIndexedDbBackend
     for (final record in absent) {
       final object = objectOf(record);
       ask(files.count(record.toJS), (count) {
-        if (found(count)) conflict(object);
-      });
-      ask(engines.count(object.toJS), (count) {
         if (found(count)) conflict(object);
       });
     }
@@ -1270,10 +1169,6 @@ class _RawIndexedDbBackend
           return;
         }
         cursor.continue_();
-      });
-      ask(engines.getAllKeys(range, 1), (keys) {
-        final first = (keys! as JSArray<JSAny?>).toDart.firstOrNull;
-        if (first != null) conflict((first as JSString).toDart);
       });
     }
     if (pending == 0) whenFree();
@@ -1328,128 +1223,157 @@ class _RawIndexedDbBackend
     );
   }
 
-  // ── Database-file registry — the keys this bucket hosts database files for ──
+  // ── Volume registry — the keys this bucket hosts volumes for ──
+  //
+  // A change of the registry is not a change of an object, so none of its
+  // transactions counts as a commit. A record maps a volume key to the name of
+  // its database; a tombstone, under a key that begins with a dot, names a
+  // database that is to be deleted.
 
-  Future<void> registerDatabaseFile(String key, String databaseName) =>
-      _write([_enginesStore, _storeName], key, (tx) {
-        _requireFreeKey(
-          tx,
-          key,
-          [
-            for (final ancestor in keyAncestors(key))
-              '$ancestor${ChunkedBackend.manifestSuffix}',
-          ],
-          '$key/',
-          key,
-          true,
-          () {
-            final record =
-                <String, Object?>{
-                      'databaseName': databaseName,
-                      // Refreshed on every resolve, and reported as the
-                      // engine file's lastModified — IndexedDB tracks no
-                      // timestamps of its own, and the engine writes without
-                      // telling cellar.
-                      'openedAt': DateTime.now().toUtc().millisecondsSinceEpoch,
-                    }.jsify()
-                    as JSObject;
-            tx.store(_enginesStore).put(record, key.toJS);
-          },
-        );
+  /// The name of the database of the volume at [key], made by [newName] and
+  /// put when the key has none: one transaction reads and puts, so two tabs
+  /// asking at once are answered one name.
+  Future<String> volumeAt(String key, String Function() newName) async {
+    String? name;
+    await _write<void>([_volumesStore], key, (tx) {
+      final store = tx.store(_volumesStore);
+      tx.read(store.get(key.toJS), (current) {
+        if (current != null) {
+          name = _parseVolumeRecord(key, current);
+          return;
+        }
+        final fresh = newName();
+        name = fresh;
+        store.put(_volumeRecord(fresh), key.toJS);
       });
+    }, counts: false);
+    return name!;
+  }
 
-  Future<void> unregisterDatabaseFile(String key) =>
-      _write([_enginesStore], key, (tx) {
-        tx.store(_enginesStore).delete(key.toJS);
-      });
+  /// The name of the database of the volume at [key], or null.
+  Future<String?> volumeName(String key) => _reading(key, () async {
+    final store = await _readStoreNamed(_volumesStore, key);
+    final result = await _readRequest(store.get(key.toJS), key);
+    return result == null ? null : _parseVolumeRecord(key, result);
+  });
 
-  Future<_DatabaseFileRecord?> databaseFileRecord(String key) =>
-      _reading(key, () async {
-        final store = await _readStoreNamed(_enginesStore, key);
-        final result = await _readRequest(store.get(key.toJS), key);
-        if (result == null) return null;
-        return _parseDatabaseFileRecord(key, result);
-      });
-
-  Future<List<_DatabaseFileRecord>> databaseFilesWithPrefix(String prefix) =>
-      _reading(prefix, () => _databaseFilesWithPrefix(prefix));
-
-  /// At most [limit] registry records whose key begins with [prefix] and
-  /// comes after [after], in key order. The keys and the values come from two
-  /// requests of one transaction over the same range and count.
-  Future<List<_DatabaseFileRecord>> databaseFilesPage(
-    String prefix, {
-    required String? after,
-    required int limit,
-  }) => _reading(prefix, () async {
-    final range = _recordRange(prefix, after);
-    final store = await _readStoreNamed(_enginesStore, prefix);
-    final keysRequest = store.getAllKeys(range, limit);
-    final valuesRequest = store.getAll(range, limit);
-    final keys = (await _readRequest(keysRequest, prefix))! as JSArray<JSAny?>;
-    final values =
-        (await _readRequest(valuesRequest, prefix))! as JSArray<JSAny?>;
-    final dartKeys = keys.toDart;
-    final dartValues = values.toDart;
+  /// The keys of the volumes that begin with [prefix], in key order.
+  Future<List<String>> volumeKeys(String prefix) => _reading(prefix, () async {
+    // A volume key begins with a letter or a digit, so a range from `0` on
+    // leaves out the tombstones, which begin with a dot.
+    final range = web.IDBKeyRange.bound(
+      (prefix.isEmpty ? '0' : prefix).toJS,
+      '$prefix\uffff'.toJS,
+    );
+    final store = await _readStoreNamed(_volumesStore, prefix);
+    final keys = await _readRequest(store.getAllKeys(range), prefix);
     return [
-      for (var i = 0; i < dartKeys.length; i++)
-        _parseDatabaseFileRecord(
-          (dartKeys[i]! as JSString).toDart,
-          dartValues[i]!,
-        ),
+      for (final key in (keys! as JSArray<JSAny?>).toDart)
+        (key! as JSString).toDart,
     ];
   });
 
-  Future<List<_DatabaseFileRecord>> _databaseFilesWithPrefix(
-    String prefix,
-  ) async {
-    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
-    final store = await _readStoreNamed(_enginesStore, prefix);
-    final cursorRequest = store.openCursor(range);
-
-    final results = <_DatabaseFileRecord>[];
-    final completer = Completer<List<_DatabaseFileRecord>>();
-    StorageError failed(Object? failure) => mapReadFailure(prefix, failure);
-    cursorRequest.onsuccess = _guarded(completer, failed, (web.Event event) {
-      final cursor = cursorRequest.result;
-      if (cursor == null) {
-        completer.complete(results);
-        return;
-      }
-      final valueCursor = cursor as web.IDBCursorWithValue;
-      final key = (valueCursor.key! as JSString).toDart;
-      final value = valueCursor.value;
-      if (value != null) results.add(_parseDatabaseFileRecord(key, value));
-      valueCursor.continue_();
-    }).toJS;
-    cursorRequest.onerror = _guarded(completer, failed, (web.Event event) {
-      completer.completeError(
-        failed(cursorRequest.error ?? 'the cursor failed'),
-      );
-    }).toJS;
-    return completer.future;
+  /// Removes the record of the volume at [key] and puts a tombstone for its
+  /// database, in one transaction, and answers the database's name, or null
+  /// when the key had no volume.
+  Future<String?> deleteVolume(String key) async {
+    String? name;
+    await _write<void>([_volumesStore], key, (tx) {
+      final store = tx.store(_volumesStore);
+      tx.read(store.get(key.toJS), (current) {
+        if (current == null) return;
+        final found = _parseVolumeRecord(key, current);
+        name = found;
+        store.delete(key.toJS);
+        store.put(_volumeRecord(found), '$_tombstonePrefix$found'.toJS);
+      });
+    }, counts: false);
+    return name;
   }
 
-  _DatabaseFileRecord _parseDatabaseFileRecord(String key, JSAny record) {
-    final entry = record as _DatabaseFileIdbRecord;
-    final databaseName = entry.databaseName;
-    final openedAt = entry.openedAt;
-    if (!databaseName.isA<JSString>() || !openedAt.isA<JSNumber>()) {
+  /// Gives the volume at [key] the key [destKey], in one transaction: the
+  /// database is not copied. A key with no volume is a [FileNotFoundError],
+  /// and a [destKey] that has one a [KeyConflictError], with nothing changed.
+  Future<void> moveVolume(String key, String destKey) =>
+      _write<void>([_volumesStore], key, (tx) {
+        final store = tx.store(_volumesStore);
+        tx.read(store.get(key.toJS), (current) {
+          if (current == null) {
+            tx.fail(FileNotFoundError(key));
+            return;
+          }
+          final name = _parseVolumeRecord(key, current);
+          tx.read(store.count(destKey.toJS), (taken) {
+            if ((taken! as JSNumber).toDartInt > 0) {
+              tx.fail(KeyConflictError(destKey, conflictsWith: destKey));
+              return;
+            }
+            store.delete(key.toJS);
+            store.put(_volumeRecord(name), destKey.toJS);
+          });
+        });
+      }, counts: false);
+
+  /// Puts the tombstone of the database [name], which a copy for [key] is
+  /// about to create.
+  Future<void> putTombstone(String name, String key) =>
+      _write<void>([_volumesStore], key, (tx) {
+        tx
+            .store(_volumesStore)
+            .put(_volumeRecord(name), '$_tombstonePrefix$name'.toJS);
+      }, counts: false);
+
+  /// Removes the tombstone of the database [name].
+  Future<void> removeTombstone(String name) =>
+      _write<void>([_volumesStore], name, (tx) {
+        tx.store(_volumesStore).delete('$_tombstonePrefix$name'.toJS);
+      }, counts: false);
+
+  /// Puts the record of the volume at [key], naming the database [name], and
+  /// removes the tombstone of [name], in one transaction: the copy is whole
+  /// from here on. A [key] that has a volume is a [KeyConflictError], with
+  /// the tombstone left for the sweep.
+  Future<void> commitVolumeCopy(String key, String name) =>
+      _write<void>([_volumesStore], key, (tx) {
+        final store = tx.store(_volumesStore);
+        tx.read(store.count(key.toJS), (taken) {
+          if ((taken! as JSNumber).toDartInt > 0) {
+            tx.fail(KeyConflictError(key, conflictsWith: key));
+            return;
+          }
+          store.put(_volumeRecord(name), key.toJS);
+          store.delete('$_tombstonePrefix$name'.toJS);
+        });
+      }, counts: false);
+
+  /// The names of the databases that have a tombstone.
+  Future<List<String>> tombstoneNames() => _reading('', () async {
+    final range = web.IDBKeyRange.bound(
+      _tombstonePrefix.toJS,
+      '$_tombstonePrefix\uffff'.toJS,
+    );
+    final store = await _readStoreNamed(_volumesStore, '');
+    final keys = await _readRequest(store.getAllKeys(range), '');
+    return [
+      for (final key in (keys! as JSArray<JSAny?>).toDart)
+        (key! as JSString).toDart.substring(_tombstonePrefix.length),
+    ];
+  });
+
+  JSObject _volumeRecord(String databaseName) =>
+      <String, Object?>{'databaseName': databaseName}.jsify() as JSObject;
+
+  String _parseVolumeRecord(String key, JSAny record) {
+    final databaseName = (record as _VolumeIdbRecord).databaseName;
+    if (!databaseName.isA<JSString>()) {
       // Here the record IS the truth — there is no body to rebuild it
       // from, so a malformed one is corruption rather than a compat case.
       throw CorruptedFileError(
         key,
-        cause: 'Database-file registry record missing databaseName or openedAt',
+        cause: 'Volume registry record missing databaseName',
       );
     }
-    return _DatabaseFileRecord(
-      key: key,
-      databaseName: (databaseName! as JSString).toDart,
-      openedAt: DateTime.fromMillisecondsSinceEpoch(
-        (openedAt! as JSNumber).toDartInt,
-        isUtc: true,
-      ),
-    );
+    return (databaseName! as JSString).toDart;
   }
 
   // ── Internal: compound record helpers ──
@@ -1739,11 +1663,9 @@ extension type _IdbRecord._(JSObject _) implements JSObject {
 }
 
 // ══════════════════════════════════════════════════════════════════════════
-// The IndexedDB database behind a database file — naming, sizing,
-// copying, deleting.
+// The IndexedDB database behind a volume — sizing and copying.
 //
-// Cellar owns the NAME of a database file and its lifecycle in the key
-// space. What lives inside is the engine's own schema, so everything
+// Cellar owns the NAME of a volume's database and its lifecycle. What lives inside is the engine's own schema, so everything
 // below is generic: stores, key paths, auto-increment, indexes, records.
 // The shapes it must survive are the ones a virtual filesystem builds —
 // stores with an in-line key path and a unique index beside out-of-line
@@ -1859,26 +1781,12 @@ void Function(E) _guarded<E>(
   }
 };
 
-/// A key this bucket hosts a database file for.
-class _DatabaseFileRecord {
-  const _DatabaseFileRecord({
-    required this.key,
-    required this.databaseName,
-    required this.openedAt,
-  });
-
-  final String key;
-  final String databaseName;
-  final DateTime openedAt;
-}
-
-/// Typed view of an engine registry record. External getters compile to
+/// Typed view of a volume registry record. External getters compile to
 /// direct property access under both dart2js and dart2wasm; dynamic
 /// member access on a JS value crashes under dart2wasm.
 @JS()
-extension type _DatabaseFileIdbRecord._(JSObject _) implements JSObject {
+extension type _VolumeIdbRecord._(JSObject _) implements JSObject {
   external JSAny? get databaseName;
-  external JSAny? get openedAt;
 }
 
 /// The shape of one object store, enough to recreate it identically.
@@ -1942,7 +1850,7 @@ web.IDBFactory get _indexedDb =>
     globalContext.getProperty<web.IDBFactory>('indexedDB'.toJS);
 
 /// Every IndexedDB database of this origin. Cellar reads it to answer
-/// "does this database file exist yet" WITHOUT opening it, since
+/// "does this volume's database exist yet" WITHOUT opening it, since
 /// opening a name that does not exist creates it.
 ///
 /// [key] is the object the question is for, named in the [ReadError] of a
@@ -1965,34 +1873,8 @@ void _closeOnVersionChange(web.IDBDatabase db, {void Function()? onClosed}) {
   }.toJS;
 }
 
-/// Deletes the database [name], the one behind the database file [key]. A
-/// failure is a write failure for [key].
-Future<void> _deleteDatabase(String name, String key) {
-  final completer = Completer<void>();
-  final web.IDBOpenDBRequest request;
-  try {
-    request = _indexedDb.deleteDatabase(name);
-  } catch (error) {
-    return Future<void>.error(mapWriteFailure(key, error));
-  }
-  // A `blocked` event means another connection still holds the database.
-  // It is not a refusal: IndexedDB completes the delete once that
-  // connection closes, and `success` fires then. Nothing to handle here —
-  // close the engine before deleting its file, or this waits for it.
-  StorageError failed(Object? failure) => mapWriteFailure(key, failure);
-  request.onsuccess = _guarded(completer, failed, (web.Event event) {
-    completer.complete();
-  }).toJS;
-  request.onerror = _guarded(completer, failed, (web.Event event) {
-    completer.completeError(
-      failed(request.error ?? 'Failed to delete IndexedDB'),
-    );
-  }).toJS;
-  return completer.future;
-}
-
 /// Opens [name] at its current version, without triggering an upgrade. A
-/// failure is a read failure for [key], the database file it belongs to.
+/// failure is a read failure for [key], the volume it belongs to.
 Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name, String key) {
   final completer = Completer<web.IDBDatabase>();
   final web.IDBOpenDBRequest request;
@@ -2015,8 +1897,8 @@ Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name, String key) {
   return completer.future;
 }
 
-/// The bytes a database file holds, summed over every record of every
-/// object store. Zero when the engine has not created the database yet.
+/// The bytes a volume holds, summed over every record of every object store
+/// of its database. Zero when the engine has not created the database yet.
 ///
 /// This is a byte count, not the engine's own notion of file size: a
 /// virtual filesystem keeps a file's contents in one store and its
@@ -2026,8 +1908,8 @@ Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name, String key) {
 /// times two when it is a string, and as zero otherwise — deterministic
 /// and documented, never a guess dressed as precision.
 ///
-/// [key] is the database file, named in the [ReadError] of a failure.
-Future<int> _databaseFileDbSize(String name, String key) async {
+/// [key] is the volume, named in the [ReadError] of a failure.
+Future<int> _volumeDbSize(String name, String key) async {
   if (!await _databaseExists(name, key)) return 0;
   final db = await _openDatabaseAtCurrentVersion(name, key);
   try {
@@ -2043,19 +1925,20 @@ Future<int> _databaseFileDbSize(String name, String key) async {
   }
 }
 
-/// Copies the whole database [source] onto [dest], replacing whatever
-/// [dest] held. Nothing happens when [source] does not exist yet: a key
-/// registered but never opened has no database, and the destination gets
-/// one when its own engine first opens it.
+/// Copies the whole database [source] into the new database [dest], which
+/// must not exist. Nothing happens when [source] does not exist yet: a key
+/// made but never opened has no database, and the destination gets one when
+/// its own engine first opens it.
 ///
-/// [sourceKey] is the database file the copy reads, named in the
-/// [ReadError] of a failed read; [destKey] is the database file it writes,
-/// named in the errors of a failed write; [durability] is the level of the
-/// destination's write transactions.
+/// [sourceKey] is the volume the copy reads, named in the [ReadError] of a
+/// failed read; [destKey] is the volume it writes, named in the errors of a
+/// failed write; [durability] is the level of the destination's write
+/// transactions. A copy of a database an engine is writing is not
+/// consistent.
 ///
 /// Memory is one object store's records at a time — a database of N bytes
 /// costs about N bytes of JS heap while its largest store is in flight.
-Future<void> _copyDatabaseFileDb(
+Future<void> _copyVolumeDb(
   String source,
   String sourceKey,
   String dest,
@@ -2085,7 +1968,6 @@ Future<void> _copyDatabaseFileDb(
     from.close();
   }
 
-  await _deleteDatabase(dest, destKey);
   final to = await _createDatabase(dest, schema, destKey);
   try {
     for (final store in schema.stores) {

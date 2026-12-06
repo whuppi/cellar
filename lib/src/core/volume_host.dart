@@ -1,0 +1,56 @@
+import 'package:cellar/src/core/volume.dart';
+
+/// A backend that can hold volumes.
+///
+/// Deliberately NOT part of [StorageBackend]: that contract is what every
+/// backend can honor, and a remote object store cannot host a space an engine
+/// holds open. Backends that can (the filesystem, IndexedDB) implement this
+/// beside the contract and offer a host as `BackendCapabilities.volumes`. The
+/// host is an object of its own, since a backend's `delete` is an object's. A
+/// caller never asks what type a backend is:
+/// it reads `backend.capabilities.volumes`, which is the host to call or null.
+/// A decorator offers its inner backend's host as it is, and a backend that
+/// is not a host offers none.
+///
+/// Volumes are outside encryption: the engine owns what it keeps, and an
+/// encrypting decorator offers the inner host untouched.
+///
+/// **The contract, on every platform:** a delete or a move of a volume an
+/// engine holds open either succeeds and cuts that engine off, or throws
+/// `VolumeInUseError` having changed nothing. It never damages a volume and it
+/// never waits on the engine.
+///
+/// [StorageBackend]: package:cellar/src/core/storage_backend.dart
+abstract interface class VolumeHost {
+  /// The volume at [key], made when there is none. Never touches what an
+  /// engine keeps in it; asking twice answers the same volume, also when two
+  /// instances ask at once.
+  Future<Volume> at(String key);
+
+  /// The keys that have a volume and begin with [prefix] (a raw string
+  /// prefix), sorted.
+  Future<List<String>> keys(String prefix);
+
+  /// The bytes the volume at [key] holds now; 0 for a key with none.
+  Future<int> size(String key);
+
+  /// Deletes the volume at [key]; a key with none is not an error. Throws
+  /// `VolumeInUseError` when the substrate cannot remove it from under an open
+  /// engine, having changed nothing.
+  Future<void> delete(String key);
+
+  /// Copies the volume at [key] to [destKey] on [dest], a host of the same
+  /// substrate. Throws `FileNotFoundError` when [key] has no volume and
+  /// `KeyConflictError` when [destKey] has one. A [dest] of another substrate
+  /// is an [ArgumentError].
+  ///
+  /// Cellar cannot make a copy of a live engine consistent: close the engine,
+  /// or use its own tool for a consistent copy.
+  Future<void> copyTo(String key, VolumeHost dest, String destKey);
+
+  /// Moves the volume at [key] to [destKey] on [dest], as [copyTo] says for
+  /// its errors. On the filesystem the destination is a new incarnation; on
+  /// IndexedDB, within one bucket, the volume keeps its database and only its
+  /// key changes.
+  Future<void> moveTo(String key, VolumeHost dest, String destKey);
+}

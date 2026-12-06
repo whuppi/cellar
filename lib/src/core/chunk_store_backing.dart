@@ -48,16 +48,14 @@ abstract interface class ChunkStoreBacking {
   /// key of the object that stands in the way (the manifest's key without
   /// the suffix), and no record changes. The error's `key`
   /// is the first record of [puts]: the layer above names the keys the caller
-  /// used. A backing that also hosts database files counts one as an object.
+  /// used.
   ///
   /// [unlessExists] is the manifest record of the object the step writes. When
   /// it exists, the two preconditions are waived: replacing an object creates
   /// no conflict, and a store written by an earlier version may hold an object
-  /// and one below it. Only an object waives it: a database file the backing
-  /// hosts at the same key is another kind of thing, and the step would create
-  /// an object where there is none. The record is looked up only when a
-  /// precondition is violated, inside the same step, so a step with no
-  /// violation makes no request for it.
+  /// and one below it. The record is looked up only when a precondition is
+  /// violated, inside the same step, so a step with no violation makes no
+  /// request for it.
   ///
   /// [unchanged] maps record keys to the version each must have when the step
   /// runs; a null value means the key must have no record. It is checked

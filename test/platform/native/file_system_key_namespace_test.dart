@@ -164,12 +164,10 @@ void main() {
   runKeyNamespaceBattery(
     'FileSystemBackend',
     () => FileSystemBackend('${tempRoot.path}/${counter++}'),
-    databaseFiles: true,
   );
   runKeyNamespaceBattery(
     'FileSystemBackend over VolatileFileSystem',
     () => FileSystemBackend('/volatile/${counter++}', os: VolatileFileSystem()),
-    databaseFiles: true,
   );
   runKeyNamespaceBattery(
     'ChunkedBackend over FileSystemBackend',

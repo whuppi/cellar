@@ -80,7 +80,6 @@ final writes = <String, Write>{
   'write': (b, key) => b.write(key, newBody),
   'writeStream': (b, key) => b.writeStream(key, threeChunks()),
   'copy': (b, key) => b.copy('src', key),
-  'copyDatabaseFile': (b, key) => b.copyDatabaseFile('src', b, key),
 };
 
 void main() {

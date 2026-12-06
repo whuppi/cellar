@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:cellar/src/core/database_file.dart';
-import 'package:cellar/src/core/database_file_host.dart';
+import 'package:cellar/src/cellar/volumes.dart';
 import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -12,6 +11,8 @@ import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
+import 'package:cellar/src/core/volume.dart';
+import 'package:cellar/src/core/volume_host.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 /// Tenant-scoping wrapper around a [StorageBackend].
@@ -327,10 +328,14 @@ class StorageScope {
     return _forCaller(() => _backend.delete(key(path), ifMatch: ifMatch));
   }
 
-  /// Delete every scoped key under [pathPrefix] (raw string prefix).
-  Future<void> deletePrefix(String pathPrefix) {
+  /// Delete every scoped object under [pathPrefix] (raw string prefix), and
+  /// then every volume under it. A volume that refuses (see
+  /// [VolumeInUseError]) does not stop the others: the rest are removed, and
+  /// one error names those that stayed.
+  Future<void> deletePrefix(String pathPrefix) async {
     validatePrefix(pathPrefix);
-    return _forCaller(() => _backend.deletePrefix(prefix(pathPrefix)));
+    await _forCaller(() => _backend.deletePrefix(prefix(pathPrefix)));
+    await deleteVolumesUnder(pathPrefix);
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -445,49 +450,125 @@ class StorageScope {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // DATABASE FILES
+  // VOLUMES
   // ══════════════════════════════════════════════════════════════════════════
 
-  /// Resolve the scoped key as a database file — see [DatabaseFileHost].
-  ///
-  /// The returned file's `key` is scope-relative again, like every other
-  /// result this scope hands back.
-  Future<DatabaseFile> databaseFile(String path) async {
+  /// The volumes of this scope: spaces an engine keeps open and rewrites in
+  /// place. A scope is one bucket, so the `bucket` and `toBucket` of its
+  /// calls must be null.
+  late final Volumes volumes = Volumes((bucket) {
+    if (bucket != null) {
+      throw ArgumentError.value(bucket, 'bucket', 'a scope is one bucket');
+    }
+    return this;
+  });
+
+  VolumeHost _volumeHost({String? path}) {
+    final host = _backend.capabilities.volumes;
+    if (host == null) {
+      throw VolumesUnsupportedError(
+        key: path,
+        backend: _backend.runtimeType.toString(),
+      );
+    }
+    return host;
+  }
+
+  /// The volume at the scoped key, made when there is none; its `key` is
+  /// scope-relative again, like every other result this scope hands back.
+  Future<Volume> volumeAt(String path) async {
     validateKeyForWrite(path);
-    final host = _host(path);
-    final file = await _forCaller(() => host.databaseFile(key(path)));
-    return _rekey(file, path);
+    final host = _volumeHost(path: path);
+    final volume = await _forCaller(() => host.at(key(path)));
+    return switch (volume) {
+      VolumeDirectory(path: final native) => VolumeDirectory(
+        key: path,
+        path: native,
+      ),
+      VolumeIndexedDb(:final databaseName) => VolumeIndexedDb(
+        key: path,
+        databaseName: databaseName,
+      ),
+    };
   }
 
-  /// Whether the backend tracks the scoped key as a database file. False
-  /// when the backend cannot host database files at all.
-  Future<bool> isDatabaseFile(String path) {
+  /// The scoped keys that have a volume and begin with [pathPrefix], sorted.
+  Future<List<String>> volumeKeys(String pathPrefix) async {
+    validatePrefix(pathPrefix);
+    final host = _volumeHost();
+    final found = await _forCaller(() => host.keys(prefix(pathPrefix)));
+    final scoped = keyPrefix == null ? '' : '$keyPrefix/';
+    return [
+      for (final candidate in found)
+        if (candidate.startsWith(scoped)) candidate.substring(scoped.length),
+    ];
+  }
+
+  /// The bytes the volume at the scoped key holds; 0 when it has none.
+  Future<int> volumeSize(String path) async {
     validateKey(path);
-    final host = _backend.capabilities.databaseFiles;
-    if (host == null) return Future.value(false);
-    return _forCaller(() => host.isDatabaseFile(key(path)));
+    final host = _volumeHost(path: path);
+    return _forCaller(() => host.size(key(path)));
   }
 
-  /// Copy the database file at the scoped [sourcePath] to [destPath] in
-  /// [dest] — the two scopes must sit on hosts of the same substrate.
-  Future<void> copyDatabaseFileToScope(
+  /// Deletes the volume at the scoped key; none is not an error.
+  Future<void> volumeDelete(String path) async {
+    validateKey(path);
+    final host = _volumeHost(path: path);
+    await _forCaller(() => host.delete(key(path)));
+  }
+
+  /// Copies the volume at [sourcePath] to [destPath] in [dest], a scope on a
+  /// host of the same substrate.
+  Future<void> copyVolumeToScope(
     String sourcePath,
     StorageScope dest,
     String destPath,
-  ) {
+  ) async {
     validateKey(sourcePath);
     validateKeyForWrite(destPath);
-    final sourceHost = _host(sourcePath);
-    final destHost = dest._host(destPath);
-    return _forCaller(
-      () => sourceHost.copyDatabaseFile(
-        key(sourcePath),
-        destHost,
-        dest.key(destPath),
-      ),
+    final sourceHost = _volumeHost(path: sourcePath);
+    final destHost = dest._volumeHost(path: destPath);
+    await _forCaller(
+      () => sourceHost.copyTo(key(sourcePath), destHost, dest.key(destPath)),
       known: {key(sourcePath): sourcePath, dest.key(destPath): destPath},
       owner: dest,
     );
+  }
+
+  /// Moves the volume at [sourcePath] to [destPath] in [dest], as
+  /// [copyVolumeToScope] says.
+  Future<void> moveVolumeToScope(
+    String sourcePath,
+    StorageScope dest,
+    String destPath,
+  ) async {
+    validateKey(sourcePath);
+    validateKeyForWrite(destPath);
+    final sourceHost = _volumeHost(path: sourcePath);
+    final destHost = dest._volumeHost(path: destPath);
+    await _forCaller(
+      () => sourceHost.moveTo(key(sourcePath), destHost, dest.key(destPath)),
+      known: {key(sourcePath): sourcePath, dest.key(destPath): destPath},
+      owner: dest,
+    );
+  }
+
+  /// Deletes every volume whose scoped key begins with [pathPrefix]. A volume
+  /// that refuses does not stop the rest: the others are removed, and then one
+  /// [VolumeInUseError] names those that stayed. A backend that hosts no
+  /// volumes has none to delete.
+  Future<void> deleteVolumesUnder(String pathPrefix) async {
+    if (_backend.capabilities.volumes == null) return;
+    final refused = <String>[];
+    for (final path in await volumeKeys(pathPrefix)) {
+      try {
+        await volumeDelete(path);
+      } on VolumeInUseError catch (error) {
+        refused.addAll(error.keys);
+      }
+    }
+    if (refused.isNotEmpty) throw VolumeInUseError(refused);
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -525,6 +606,11 @@ class StorageScope {
     Map<String, String> known,
     StorageScope owner,
   ) {
+    if (error is VolumeInUseError) {
+      return VolumeInUseError([
+        for (final key in error.keys) _callerKey(key, known, owner) ?? key,
+      ]);
+    }
     final key = error.key;
     final named = key == null ? null : _callerKey(key, known, owner);
     if (error is KeyConflictError) {
@@ -590,28 +676,6 @@ class StorageScope {
       Error.throwWithStackTrace(named, stack);
     }
   }
-
-  DatabaseFileHost _host(String path) {
-    final host = _backend.capabilities.databaseFiles;
-    if (host == null) {
-      throw DatabaseFileUnsupportedError(
-        path,
-        backend: _backend.runtimeType.toString(),
-      );
-    }
-    return host;
-  }
-
-  static DatabaseFile _rekey(DatabaseFile file, String path) => switch (file) {
-    DatabaseFilePath(path: final native) => DatabaseFilePath(
-      key: path,
-      path: native,
-    ),
-    DatabaseFileIndexedDb(:final databaseName) => DatabaseFileIndexedDb(
-      key: path,
-      databaseName: databaseName,
-    ),
-  };
 
   // ══════════════════════════════════════════════════════════════════════════
   // UTILITIES

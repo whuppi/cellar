@@ -102,9 +102,9 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
 
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
-    // The engine owns a database file's bytes and opens them in place, so
-    // cellar does not encrypt them: the inner host is offered as it is.
-    databaseFiles: _inner.capabilities.databaseFiles,
+    // The engine owns a volume's bytes and opens them in place, so cellar
+    // does not encrypt them: the inner host is offered as it is.
+    volumes: _inner.capabilities.volumes,
     // An encryption layer is not a chunk store.
     chunkStore: null,
     // The ciphertext is not bound to the storage key, so an object whose key

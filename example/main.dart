@@ -12,7 +12,7 @@
 //   watch      the changes stream
 //   encrypt    bring-your-own cipher, transparent to every call
 //   materialize  a real path for non-Dart code
-//   database   a database file an engine opens in place
+//   volume     a space an engine rewrites in place
 //   backend    a hand-built backend stack
 //   errors     typed errors
 //
@@ -42,7 +42,7 @@ Future<List<String>> runShowcase() async {
       ...await watchShowcase('${root.path}/watch'),
       ...await encryptShowcase('${root.path}/encrypt'),
       ...await materializeShowcase('${root.path}/materialize'),
-      ...await databaseShowcase('${root.path}/database'),
+      ...await volumeShowcase('${root.path}/volume'),
       ...await backendShowcase('${root.path}/backend'),
       ...await errorShowcase('${root.path}/errors'),
     ];
@@ -222,25 +222,28 @@ Future<List<String>> materializeShowcase(String path) async {
   return lines;
 }
 
-// ── database — a key an engine opens in place ──────────────────────────
+// ── volume — a space an engine rewrites in place ───────────────────────
 
-Future<List<String>> databaseShowcase(String path) async {
-  final cellar = Cellar.atPath(path, name: 'database');
+Future<List<String>> volumeShowcase(String path) async {
+  final cellar = Cellar.atPath(path, name: 'volume');
   await cellar.open();
-  final file = await cellar.databaseFile('profiles/ada/profile.db');
-  final opened = switch (file) {
-    DatabaseFilePath(:final path) => path,
-    DatabaseFileIndexedDb(:final databaseName) => databaseName,
+  final volume = await cellar.volumes.at('profiles/ada');
+  final folder = switch (volume) {
+    VolumeDirectory(:final path) => path,
+    VolumeIndexedDb(:final databaseName) => databaseName,
   };
-  // An engine owns the bytes; cellar only names the file.
-  File(opened).writeAsBytesSync([1, 2, 3, 4]);
+  // An engine owns what it keeps here; cellar only gives it a place.
+  File('$folder/profile.db')
+    ..createSync()
+    ..writeAsBytesSync([1, 2, 3, 4]);
   final lines = [
-    'database.form: ${file.runtimeType}',
-    'database.exists: ${await cellar.exists('profiles/ada/profile.db')}',
-    'database.size: ${await cellar.objectSize('profiles/ada/profile.db')}',
+    'volume.form: ${volume.runtimeType}',
+    'volume.listed: ${(await cellar.volumes.list()).join(',')}',
+    'volume.size: ${await cellar.volumes.size('profiles/ada')}',
+    'volume.objects: ${(await cellar.listKeys('')).length}',
   ];
-  await cellar.deletePrefix('profiles/ada/');
-  lines.add('database.deleted: ${!File(opened).existsSync()}');
+  await cellar.deletePrefix('profiles/ada');
+  lines.add('volume.deleted: ${!Directory(folder).existsSync()}');
   await cellar.close();
   return lines;
 }

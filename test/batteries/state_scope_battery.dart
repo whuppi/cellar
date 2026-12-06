@@ -113,7 +113,8 @@ void runStateScopeBattery(String label, StorageBackend Function() create) {
           'list': () => scope.list(name),
           'listPage': () => scope.listPage(name, limit: 5),
           'materialize': () => scope.materialize(name),
-          'databaseFile': () => scope.databaseFile(name),
+          'volume at': () => scope.volumes.at(name),
+          'volume delete': () => scope.volumes.delete(name),
         };
         for (final MapEntry(key: label, value: call) in calls.entries) {
           await expectLater(

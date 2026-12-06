@@ -310,7 +310,7 @@ await cellar.write('docs/report', bytes, metadata: {'revision': '3'});
 
 ### Keys
 
-**`x.meta.json`** — On the filesystem cellar keeps three kinds of file beside your objects: the metadata of an object `x` in `x.meta.json`, the file a write fills before it replaces the object in a name that contains `.cellar_write.`, and the file a Windows delete leaves in a name that contains `.cellar_tombstone.`. A key with a segment that ends in `.meta.json` or contains one of the two markers could be overwritten by one of those files, and a listing hides it. Now a write, copy, move, `databaseFile` or metadata change onto such a key throws `InvalidKeyError` naming the segment, on every platform. Reading, `head`, `exists`, deleting and listing do not refuse such a key, so an object that an earlier version stored under one on web stays readable and deletable. On the filesystem such an object was already unreachable by listing, because a listing hides cellar's own files. The code compiles unchanged: search for keys that end in `.meta.json`.
+**`x.meta.json`** — On the filesystem cellar keeps three kinds of file beside your objects: the metadata of an object `x` in `x.meta.json`, the file a write fills before it replaces the object in a name that contains `.cellar_write.`, and the file a Windows delete leaves in a name that contains `.cellar_tombstone.`. A key with a segment that ends in `.meta.json` or contains one of the two markers could be overwritten by one of those files, and a listing hides it. Now a write, copy, move or metadata change onto such a key (and a volume key too) throws `InvalidKeyError` naming the segment, on every platform. Reading, `head`, `exists`, deleting and listing do not refuse such a key, so an object that an earlier version stored under one on web stays readable and deletable. On the filesystem such an object was already unreachable by listing, because a listing hides cellar's own files. The code compiles unchanged: search for keys that end in `.meta.json`.
 
 Before:
 ```dart
@@ -321,7 +321,7 @@ After:
 await cellar.write('exports/data-meta.json', bytes);
 ```
 
-**`KeyConflictError`** — An object lives at its key, so a key cannot be both an object and the folder of other objects. On the filesystem, `a` is a file and `a/x` needs a folder named `a`: one of them could never be written. Web stored both. Now every platform refuses the second write with a `KeyConflictError` that carries `key` and `conflictsWith`, and nothing is written. Overwriting an object is never a conflict, and a key is free again once the object that stood in its way is deleted. A store that already holds both `a` and `a/x` on web (written by 1.0.0) keeps working for both keys: you can read, list, overwrite and delete each, and `databaseFile` of a database file that has an object above or below it still resolves. Only a new key that would join the conflict (`a/y` while `a` and `a/x` exist) is refused. The code compiles unchanged unless a `switch` over `StorageError` has no default branch: it needs a `KeyConflictError` case. Search for keys of one object that are a prefix, by `/`, of the key of another.
+**`KeyConflictError`** — An object lives at its key, so a key cannot be both an object and the folder of other objects. On the filesystem, `a` is a file and `a/x` needs a folder named `a`: one of them could never be written. Web stored both. Now every platform refuses the second write with a `KeyConflictError` that carries `key` and `conflictsWith`, and nothing is written. Overwriting an object is never a conflict, and a key is free again once the object that stood in its way is deleted. A store that already holds both `a` and `a/x` on web (written by 1.0.0) keeps working for both keys: you can read, list, overwrite and delete each. Only a new key that would join the conflict (`a/y` while `a` and `a/x` exist) is refused. The code compiles unchanged unless a `switch` over `StorageError` has no default branch: it needs a `KeyConflictError` case. Search for keys of one object that are a prefix, by `/`, of the key of another.
 
 Before:
 ```dart
@@ -338,7 +338,7 @@ A custom `StorageBackend` throws `KeyConflictError` in `write`, `writeStream` an
 
 ### Custom backends
 
-**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host database files (`databaseFiles`), offer the chunk layer atomic record steps (`chunkStore`) and move an object to another key as one step of its store, keeping the time it was written (`move`, an `ObjectMover`). Each field is the object to call, or null. A backend that offers nothing extra answers `BackendCapabilities.none()`. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: when cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`, and its `dispose()` leaves the inner backend to whoever built it.
+**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host volumes (`volumes`), offer the chunk layer atomic record steps (`chunkStore`) and move an object to another key as one step of its store, keeping the time it was written (`move`, an `ObjectMover`). Each field is the object to call, or null. A backend that offers nothing extra answers `BackendCapabilities.none()`. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: when cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`, and its `dispose()` leaves the inner backend to whoever built it.
 
 Before:
 ```dart
@@ -386,7 +386,7 @@ A wrapper that keeps its inner backend's capabilities, because it changes no byt
 ```dart
 @override
 BackendCapabilities get capabilities => BackendCapabilities(
-  databaseFiles: inner.capabilities.databaseFiles,
+  volumes: inner.capabilities.volumes,
   chunkStore: inner.capabilities.chunkStore,
   move: inner.capabilities.move,
   storedBytes: inner.capabilities.storedBytes,

@@ -268,33 +268,4 @@ void main() {
       );
     });
   });
-
-  group('copyDatabaseFile', () {
-    test('over an older file', () async {
-      await forEveryKillPoint(
-        arrange: (b) async {
-          await b.write('src', newBody);
-          await b.write('dst', oldBody);
-        },
-        act: (b) => b.copyDatabaseFile('src', b, 'dst'),
-        check: (fresh, at) async {
-          await expectOldOrNew(fresh, 'dst', at);
-          expect(await fresh.read('src'), newBody);
-          await expectNoTempListed(fresh);
-        },
-      );
-    });
-
-    test('to a new key', () async {
-      await forEveryKillPoint(
-        arrange: (b) => b.write('src', newBody),
-        act: (b) => b.copyDatabaseFile('src', b, 'dst'),
-        check: (fresh, at) async {
-          await expectAbsentOrNew(fresh, 'dst', at);
-          expect(await fresh.read('src'), newBody);
-          await expectNoTempListed(fresh);
-        },
-      );
-    });
-  });
 }

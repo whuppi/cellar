@@ -38,12 +38,7 @@ final Uint8List _bytes = Uint8List.fromList([1, 2, 3]);
 /// namespace through the `Cellar` facade over the backend [create] builds.
 ///
 /// Platform-blind, so every runner calls it with the stacks it can build.
-/// [databaseFiles] says the stack hosts database files.
-void runKeyNamespaceBattery(
-  String name,
-  StorageBackend Function() create, {
-  bool databaseFiles = false,
-}) {
+void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
   group('Key namespace over $name', () {
     late StorageBackend backend;
     late StorageBackend other;
@@ -125,8 +120,8 @@ void runKeyNamespaceBattery(
               },
             );
 
-            test('is refused by databaseFile', () async {
-              await expectLater(cellar.databaseFile(key), throwsA(refused));
+            test('is refused by volumes.at', () async {
+              await expectLater(cellar.volumes.at(key), throwsA(refused));
             });
           });
         }
@@ -150,7 +145,7 @@ void runKeyNamespaceBattery(
       );
 
       test('is refused as the destination of copyToScope and '
-          'copyDatabaseFileToScope', () async {
+          'copyVolumeToScope', () async {
         final scope = StorageScope(backend);
         final target = StorageScope(other);
         await scope.write('src', _bytes);
@@ -159,24 +154,11 @@ void runKeyNamespaceBattery(
           throwsA(isA<InvalidKeyError>()),
         );
         await expectLater(
-          () => scope.copyDatabaseFileToScope('src', target, 'x.meta.json'),
+          () => scope.copyVolumeToScope('src', target, 'x.meta.json'),
           throwsA(isA<InvalidKeyError>()),
         );
         expect(await other.list(''), isEmpty);
       });
-
-      if (databaseFiles) {
-        test('is refused when a database file is copied onto it', () async {
-          final scope = StorageScope(backend);
-          final target = StorageScope(other);
-          await scope.databaseFile('db/a.db');
-          await expectLater(
-            () =>
-                scope.copyDatabaseFileToScope('db/a.db', target, 'x.meta.json'),
-            throwsA(isA<InvalidKeyError>()),
-          );
-        });
-      }
 
       test('still reads, heads, exists and deletes when an object is stored '
           'under it', () async {
@@ -289,22 +271,6 @@ void runKeyNamespaceBattery(
             );
             expect(await c.read('a/x'), _bytes);
             expect(await c.listKeys('', bucket: 'other'), ['a']);
-          });
-
-          test('is refused for the key of a database file', () async {
-            await c.write('a', _bytes);
-            await c.write('d/x', _bytes);
-            if (databaseFiles) {
-              await expectLater(
-                c.databaseFile('a/db'),
-                throwsA(conflict('a/db', 'a')),
-              );
-              await expectLater(
-                c.databaseFile('d'),
-                throwsA(conflict('d', 'd/x')),
-              );
-            }
-            expect(await c.listKeys(''), unorderedEquals(['a', 'd/x']));
           });
 
           test('is allowed again after the object is deleted', () async {

@@ -75,6 +75,29 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     return code == diskFull || code == handleDiskFull;
   }
 
+  /// `ERROR_ACCESS_DENIED`, "Access is denied." (Win32 system error code 5,
+  /// 0x5, in `winerror.h`): what a rename of a folder answers while a file in
+  /// it is open without delete sharing, which is every handle `dart:io` opens.
+  static const int accessDenied = 5;
+
+  /// `ERROR_NOT_SAME_DEVICE`, "The system cannot move the file to a different
+  /// disk drive." (Win32 system error code 17, 0x11, in `winerror.h`).
+  static const int notSameDevice = 17;
+
+  /// A folder rename that an open file blocks answers a sharing violation or
+  /// access denied. Access denied is also what a permission failure answers,
+  /// and the two cannot be told apart from the error: both leave the folder
+  /// where it was, which is what `VolumeInUseError` promises.
+  @override
+  bool isFolderInUse(FileSystemException error) {
+    final code = error.osError?.errorCode;
+    return code == windowsSharingViolation || code == accessDenied;
+  }
+
+  @override
+  bool isCrossDevice(FileSystemException error) =>
+      error.osError?.errorCode == notSameDevice;
+
   /// `ERROR_LOCK_VIOLATION`, "The process cannot access the file because
   /// another process has locked a portion of the file." (Win32 system error
   /// code 33, 0x21, in `winerror.h`).

@@ -37,7 +37,7 @@ final class _HeldStore extends ForwardingBackend implements ChunkStoreBacking {
 
   @override
   BackendCapabilities get capabilities => BackendCapabilities(
-    databaseFiles: null,
+    volumes: null,
     chunkStore: this,
     move: null,
     storedBytes: null,
@@ -319,25 +319,22 @@ void runIndexedDbConditionsBattery() {
       expect(await raw.read('k'), _bytes(4, 3));
     });
 
-    test(
-      'a database file has no version, and a delete with ifMatch on a '
-      'key that is only a database file fails with no actual version',
-      () async {
-        final idb = IndexedDbBackend(
-          dbName: 'cellar_file_conditions_${_databases++}',
-        );
-        addTearDown(idb.dispose);
-        await idb.databaseFile('engine');
+    test('a volume is no object: a delete with ifMatch on a key that is only a '
+        'volume fails with no actual version and leaves the volume', () async {
+      final idb = IndexedDbBackend(
+        dbName: 'cellar_file_conditions_${_databases++}',
+      );
+      addTearDown(idb.dispose);
+      await idb.capabilities.volumes!.at('engine');
 
-        expect((await idb.head('engine'))!.version, isNull);
-        await expectLater(
-          idb.delete('engine', ifMatch: 'r0'),
-          throwsA(
-            isA<PreconditionFailedError>().having((e) => e.actual, 'a', isNull),
-          ),
-        );
-        expect(await idb.exists('engine'), isTrue);
-      },
-    );
+      expect(await idb.head('engine'), isNull);
+      await expectLater(
+        idb.delete('engine', ifMatch: 'r0'),
+        throwsA(
+          isA<PreconditionFailedError>().having((e) => e.actual, 'a', isNull),
+        ),
+      );
+      expect(await idb.capabilities.volumes!.keys(''), ['engine']);
+    });
   });
 }

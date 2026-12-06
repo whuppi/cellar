@@ -188,9 +188,9 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   final StorageBackend _backing;
 
   late final BackendCapabilities _capabilities = BackendCapabilities(
-    // A database file is not chunked: the engine opens it where the backing
-    // put it, so this layer offers the backing's host itself.
-    databaseFiles: _backing.capabilities.databaseFiles,
+    // A volume is not chunked: the engine opens it where the backing put it,
+    // so this layer offers the backing's host itself.
+    volumes: _backing.capabilities.volumes,
     // A chunk layer is not a chunk store.
     chunkStore: null,
     // Every chunk record's name carries the object's key, so a move copies

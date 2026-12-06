@@ -40,6 +40,10 @@ final class SimulatedCrash implements Exception {
 /// single operation, and every other operation persists on its own. A rename
 /// between two names of one file does nothing and succeeds, as the standard
 /// says, so a state that holds both names keeps both after it.
+///
+/// A rename of a folder is atomic even between two folders, as it is on a
+/// journaled file system: a crash state holds the old name or the new one,
+/// never both, and a flush of either parent makes it durable.
 class VolatileFileSystem implements FileSystemOs {
   /// An empty disk. [now] stamps modification times; the default is a
   /// counter that advances one millisecond per call.
@@ -200,6 +204,11 @@ class VolatileFileSystem implements FileSystemOs {
           if (op is _Unlink && op.link != null)
             keptOps.contains(op.link) ||
                 !op.linkFolder!.pending.contains(op.link),
+        // An atomic rename keeps both halves or neither.
+        for (final op in keptOps)
+          if (op is _Link && op.unlink != null)
+            keptOps.contains(op.unlink) ||
+                !op.unlinkFolder!.pending.contains(op.unlink),
       ].every((ok) => ok);
       if (!possible) continue;
       states.add(
@@ -337,6 +346,14 @@ class VolatileFileSystem implements FileSystemOs {
           link.apply(folder.durable);
         }
       }
+      // The link of an atomic rename makes its unlink durable with it.
+      if (op is _Link) {
+        final unlink = op.unlink;
+        final folder = op.unlinkFolder;
+        if (unlink != null && folder != null && folder.pending.remove(unlink)) {
+          unlink.apply(folder.durable);
+        }
+      }
       op.apply(node.durable);
     }
     node.pending.clear();
@@ -374,6 +391,42 @@ class VolatileFileSystem implements FileSystemOs {
       );
     }
   }
+
+  @override
+  Future<void> renameFolder(String fromPath, String toPath) async {
+    _mutate();
+    final node = _lookup(fromPath);
+    final fromParent = _parentOf(fromPath);
+    if (node is! _Folder || fromParent == null) throw _missing(fromPath);
+    final toParent = _parentOf(toPath);
+    if (toParent == null) throw _missing(toPath);
+    if (toParent.view().containsKey(_nameOf(toPath))) {
+      throw FileSystemException('File exists', toPath);
+    }
+    if (identical(fromParent, toParent)) {
+      fromParent.pending.add(_Rename(_nameOf(fromPath), _nameOf(toPath)));
+      return;
+    }
+    final link = _Link(_nameOf(toPath), node);
+    final unlink = _Unlink(_nameOf(fromPath), link: link, linkFolder: toParent);
+    link
+      ..unlink = unlink
+      ..unlinkFolder = fromParent;
+    toParent.pending.add(link);
+    fromParent.pending.add(unlink);
+  }
+
+  /// The fake numbers a refused folder rename as Windows numbers a sharing
+  /// violation: 32.
+  @override
+  bool isFolderInUse(FileSystemException error) =>
+      error.osError?.errorCode == 32;
+
+  /// The fake numbers a rename across file systems as POSIX numbers `EXDEV`:
+  /// 18.
+  @override
+  bool isCrossDevice(FileSystemException error) =>
+      error.osError?.errorCode == 18;
 
   @override
   Future<List<String>> createFolder(String path) async {
@@ -473,7 +526,12 @@ class VolatileFileSystem implements FileSystemOs {
     _mutate();
     inode.pending = Uint8List.fromList(source.visible);
     inode.modified = _now();
+    await onCopyFile?.call(fromPath, toPath);
   }
+
+  /// Called after each [copyFile] has copied its data, with its two paths: a
+  /// test changes the source here, as an engine writing during a copy does.
+  Future<void> Function(String fromPath, String toPath)? onCopyFile;
 
   @override
   Future<void> deleteFolder(String path, {required bool recursive}) async {
@@ -819,6 +877,11 @@ final class _Link extends _EntryOp {
 
   final String name;
   final _Node target;
+
+  /// For the link half of an atomic rename between folders: the unlink half
+  /// and the folder that holds it. Null otherwise.
+  _Unlink? unlink;
+  _Folder? unlinkFolder;
 
   @override
   void apply(Map<String, _Node> entries) => entries[name] = target;

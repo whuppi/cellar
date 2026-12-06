@@ -13,7 +13,7 @@ class CapabilityWrapper extends ForwardingBackend {
   @override
   BackendCapabilities get capabilities => passesOn
       ? BackendCapabilities(
-          databaseFiles: inner.capabilities.databaseFiles,
+          volumes: inner.capabilities.volumes,
           chunkStore: inner.capabilities.chunkStore,
           move: inner.capabilities.move,
           storedBytes: inner.capabilities.storedBytes,
