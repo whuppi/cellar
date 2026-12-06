@@ -64,8 +64,9 @@ class MaterializedFile {
   ///
   /// What the first call does depends on how this was made:
   /// - Local + `exclusive: false` + unencrypted: removes the hard link (the
-  ///   stored file stays); where the filesystem has no links, nothing, since
-  ///   the stored file is what was returned.
+  ///   stored file stays); where links are refused on Linux and Android, closes
+  ///   the descriptor the path names; on a filesystem with no links elsewhere,
+  ///   nothing, since the stored file is what was returned.
   /// - Local + `exclusive: true`: removes the copy.
   /// - Local + decrypted-cache: the cache entry remains; cleaned on the
   ///   next eviction sweep.

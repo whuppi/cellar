@@ -271,7 +271,7 @@ abstract interface class StorageBackend {
   ///
   /// | Backend   | encrypted? | decrypt | exclusive | Result                        |
   /// |-----------|-----------|---------|-----------|-------------------------------|
-  /// | Local     | no        | any     | false     | Hard link to the stored file (no copy); the object's own path where the filesystem has no links |
+  /// | Local     | no        | any     | false     | Hard link to the stored file (no copy); where links are refused, the path of an open descriptor on Linux and Android, the object's own path elsewhere |
   /// | Local     | no        | any     | true      | Copy in the bucket's handles folder |
   /// | Local     | yes       | true    | false     | Decrypt to cache (reusable)   |
   /// | Local     | yes       | true    | true      | Decrypt to temp (caller owns) |
@@ -285,7 +285,8 @@ abstract interface class StorageBackend {
   ///
   /// Call [MaterializedFile.release] when done.
   /// - Local, `exclusive: false`, unencrypted: the link is removed (the
-  ///   stored file stays); where the filesystem has no links, nothing.
+  ///   stored file stays); where links are refused on Linux and Android, the
+  ///   descriptor is closed; on a filesystem with no links elsewhere, nothing.
   /// - Local, `exclusive: false`, decrypted: cached; cleaned on eviction.
   /// - Local, `exclusive: true`: the copy is removed.
   /// - IndexedDB: blob URL revoked.

@@ -80,7 +80,12 @@ import 'package:cellar/src/core/write_options.dart';
 /// a held handle keeps a `Timer` alive until it is released or the backend is
 /// disposed. [dispose] does not remove the links.
 ///
-/// A filesystem that makes no hard links (FAT, exFAT, Android) gets the
+/// On Linux and Android, where links are refused (Android refuses them to
+/// apps), the handle is the path of a descriptor the backend keeps open,
+/// `/proc/<pid>/fd/<n>`: a snapshot, with no file name of the key and one
+/// descriptor per live handle, which `release` closes.
+///
+/// A filesystem that makes no links on any other system (FAT, exFAT) gets the
 /// object's own path with `isSnapshot` false, a release that does nothing, and
 /// one `onNotice`: a write of the key changes that file and a delete removes
 /// it.
@@ -1924,8 +1929,19 @@ class FileSystemBackend
       }
       if (handle != null) return handle;
       await _removeHandle(folder, path);
+      // Still counted here: a failure of the open reaches the catch below,
+      // which uncounts the handle once.
+      final held = await _holdDescriptor(key, file);
       _liveHandles--;
       await _holdLease();
+      if (held != null) {
+        return MaterializedFile.file(
+          path: held.path,
+          key: key,
+          isSnapshot: true,
+          release: held.close,
+        );
+      }
       _noticeMissingLinks();
       return MaterializedFile.file(
         path: file,
@@ -1974,6 +1990,18 @@ class FileSystemBackend
     return _handle(key, folder, path);
   });
 
+  /// Opens the object's file and keeps it open, for the handle that a refused
+  /// link falls back to; null when the system gives an open file no path.
+  Future<HeldFile?> _holdDescriptor(String key, String file) =>
+      _reading(key, () async {
+        try {
+          return await _os.holdOpen(file);
+        } on FileSystemException {
+          if (!await _os.fileExists(file)) throw FileNotFoundError(key);
+          rethrow;
+        }
+      });
+
   MaterializedFile _handle(String key, String folder, String path) {
     return MaterializedFile.file(
       path: path,
@@ -1999,15 +2027,17 @@ class FileSystemBackend
     }
   }
 
-  /// Tells [_onNotice], once, that the filesystem makes no hard links.
+  /// Tells [_onNotice], once, that the handle is the object's own path: the
+  /// filesystem makes no hard links and the system gives an open file no path.
   void _noticeMissingLinks() {
     if (_linksNoticed) return;
     _linksNoticed = true;
     try {
       _onNotice?.call(
-        'The filesystem of $_baseDir makes no hard links: the path that '
-        'materialize hands out is the stored file itself, so a write of the '
-        'key changes it and a delete of the key removes it.',
+        'The filesystem of $_baseDir makes no hard links and this system '
+        'gives an open file no path: the path that materialize hands out is '
+        'the stored file itself, so a write of the key changes it and a '
+        'delete of the key removes it.',
       );
     } catch (_) {
       // A notice is told, never a reason to fail a read.
