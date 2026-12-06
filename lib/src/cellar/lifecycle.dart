@@ -173,6 +173,12 @@ class Lifecycle {
   /// `Cellar.onEvictionError` with a null key, and the next write that grows
   /// the bucket asks again.
   ///
+  /// With several instances on one store (tabs, processes), each instance
+  /// holds its own view of the size, its last walk plus its own changes, within
+  /// the cap. The bucket can pass the cap by what the others added since this
+  /// instance's last walk, until the next pass: the timer's pass always walks
+  /// and corrects it.
+  ///
   /// When the objects that [canEvict] keeps alone exceed [maxBytes], every new
   /// object is evicted as soon as it is written, at the cost of one walk for
   /// each write; pin less than the cap.

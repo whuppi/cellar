@@ -801,6 +801,7 @@ final class _PageHook extends CapabilityWrapper {
     move: inner.capabilities.move,
     storedBytes: reporter,
     conditions: inner.capabilities.conditions,
+    otherWriters: inner.capabilities.otherWriters,
   );
 
   @override

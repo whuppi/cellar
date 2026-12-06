@@ -7,6 +7,7 @@ import 'package:cellar/src/cellar/eviction_marks.dart';
 import 'package:cellar/src/cellar/lifecycle.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/core/list_page.dart';
+import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:meta/meta.dart';
 
@@ -134,6 +135,7 @@ class LifecycleRunner {
     bucket.stopListening = scope.storedBytes?.listen(
       (report) => _onReport(bucket, report),
     );
+    bucket.writers = scope.otherWriters;
     _buckets[name] = bucket;
     _restartTimer();
   }
@@ -143,6 +145,9 @@ class LifecycleRunner {
   /// write that ran beside it; after that the backend's reports keep them, and
   /// a report that gives no amount makes them unknown until the next pass. A
   /// bucket whose backend reports nothing is never known.
+  ///
+  /// The answer is as of this instance's last look at the backend: it cannot
+  /// ask whether another instance has written since. [countBytes] asks.
   int? knownBytes(String name) => _buckets[name]?.known;
 
   /// The stored bytes of the registered bucket [name] as far as the runner
@@ -400,19 +405,24 @@ class LifecycleRunner {
   }
 
   /// The stored bytes of the registered bucket [name]: [knownBytes] when the
-  /// runner has it, with no call of the store, else what a walk that evicts
-  /// nothing counts. The walk is a pass of its own, after any pass running
-  /// now, and settles the bucket's known and estimated bytes like any walk.
-  /// Answers 0 once the runner is closing.
+  /// runner has it and no other instance has committed since it was proven
+  /// (one question to the backend), else what a walk that evicts nothing
+  /// counts. The walk is a pass of its own, after any pass running now, and
+  /// settles the bucket's known and estimated bytes like any walk. Answers 0
+  /// once the runner is closing.
   Future<int> countBytes(String name) async {
     final bucket = _buckets[name];
     if (bucket == null || _closing) return 0;
-    return _exclusive(
-      bucket,
-      () async =>
-          bucket.known ??
-          await _pass(bucket, _Rules(null, null, EvictionReason.maxBytes)),
-    );
+    return _exclusive(bucket, () async {
+      final writers = bucket.writers;
+      if (bucket.known != null &&
+          writers != null &&
+          await writers.mark() != bucket.mark) {
+        bucket.known = null;
+      }
+      return bucket.known ??
+          await _pass(bucket, _Rules(null, null, EvictionReason.maxBytes));
+    });
   }
 
   /// Run wipeOnOpen across all buckets whose lifecycle requests it.
@@ -599,6 +609,12 @@ class LifecycleRunner {
       var skipped = false;
       var seen = 0;
       var removed = false;
+      // What other instances have committed so far, and every commit of
+      // theirs that was counted is visible to the pages below.
+      final writers = bucket.writers;
+      final markBefore = writers == null ? null : await writers.mark();
+      await writers?.settle();
+      if (_closing) return current();
       // A commit whose notice came before the walk may show its change to a
       // page of the walk before it reports: its key is followed from the start.
       final walk = _Walk(maxTouched)..follow(bucket.open);
@@ -643,12 +659,22 @@ class LifecycleRunner {
           }
           cursor = page.cursor;
         } while (cursor != null);
-        // No await from the last page to here: no report can arrive between.
+        // Reports that arrive during this await still reach the walk.
+        final markAfter = writers == null ? null : await writers.mark();
+        // No await from here to the end of the block: no report can arrive
+        // between.
         estimate = walk.total;
         walked = true;
         began ??= estimate;
         if (reports) {
-          if (walk.isExact) bucket.known = estimate;
+          final alone = markBefore == markAfter;
+          if (walk.isExact && alone) {
+            bucket.known = estimate;
+            bucket.mark = markBefore;
+          } else if (!alone) {
+            // An instance that is not this one wrote beside the walk.
+            bucket.known = null;
+          }
           // A walk that saw a report without an amount may have counted what
           // is gone; any other inexact walk is off by one deleted key at most.
           final before = bucket.estimate;
@@ -986,6 +1012,13 @@ class _Bucket {
   /// Stops the listener of the scope's stored-bytes reports; null when the
   /// scope offers none.
   void Function()? stopListening;
+
+  /// What the scope's backend knows of other instances on the store, or null.
+  OtherWriters? writers;
+
+  /// The backend's mark at which [known] was proven. Another instance has
+  /// written since when the backend's mark is different now.
+  int? mark;
 
   /// The walk of the running pass, while it reads pages.
   _Walk? walk;

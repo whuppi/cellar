@@ -10,6 +10,7 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:cellar/src/cellar/bucket_state.dart';
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
+import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
@@ -312,7 +313,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
       for (final MapEntry(key: name, value: record) in bad.entries) {
         make = newStore();
         final spy = makeSpy();
-        await spy.write(StorageScope.stateKey, record);
+        await spy.write(keys.stateKey, record);
         final errors = <String?>[];
         final cellar = _cellar(spy, read, errors: errors);
         await cellar.open();
@@ -320,7 +321,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
         expect(errors, isEmpty, reason: name);
         await cellar.close();
 
-        final saved = BucketState.parse(await spy.read(StorageScope.stateKey));
+        final saved = BucketState.parse(await spy.read(keys.stateKey));
         expect(saved, isNotNull, reason: '$name was replaced');
         expect(saved!.bits, 1024, reason: name);
       }
@@ -379,14 +380,14 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
       await cellar.write('a', _bytes(5));
       await cellar.read('a');
       await cellar.close();
-      expect(await spy.exists(StorageScope.stateKey), isTrue);
+      expect(await spy.exists(keys.stateKey), isTrue);
 
       final again = await _openWith(spy, read);
       expect(await again.storedBytes(), await _listed(again));
       expect(await again.storedBytes(), 5);
       expect(await again.listKeys(''), ['a']);
       await again.deletePrefix('');
-      expect(await spy.exists(StorageScope.stateKey), isFalse);
+      expect(await spy.exists(keys.stateKey), isFalse);
     });
   });
 }

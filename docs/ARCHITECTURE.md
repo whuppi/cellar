@@ -1355,7 +1355,12 @@ records committed in one step where it has none) and `storedBytes` (a
 objects, see [Stored-bytes reports](#stored-bytes-reports)) and `conditions`
 (a bool: the backend checks `ifAbsent` and `ifMatch` inside the commit and
 keeps an `ObjectInfo.version`, see [Versions and
-conditions](#versions-and-conditions)). The
+conditions](#versions-and-conditions)) and `otherWriters` (an `OtherWriters`,
+what a backend knows of other instances that change its store, see [Other
+writers](#other-writers); the filesystem backend and the raw IndexedDB store
+offer themselves, the chunk and encryption layers their backing's or inner
+backend's object unchanged, and the in-memory backend and `ForwardingBackend`
+offer null). The
 value is fixed for the life of the backend and built once, in its constructor.
 `conditions` is true for `FileSystemBackend`, and for `EncryptedBackend` over a
 backend that has it; it is false for `ChunkedBackend`, `IndexedDbBackend` and
@@ -1554,9 +1559,10 @@ reached its place after, and nothing says which). Then the total stays what
 the reports made of it (maybe unknown) and the walk's number is only an
 estimate. Every pass reseeds the total.
 
-**What a report cannot see.** An engine's writes to a database file, another
-process or browser tab, and a rename that the operating system hides from a
-directory read running at the same moment are seen only by the next walk.
+**What a report cannot see.** An engine's writes to a database file, and a
+rename that the operating system hides from a directory read running at the
+same moment, are seen only by the next walk. The writes of another process or
+browser tab are seen through [Other writers](#other-writers).
 
 Held by `batteries/stored_bytes_battery.dart` (the reports of every stack, the
 law, the scope's mappings; with `platform/native/file_system_stored_bytes_test.dart`
@@ -1570,6 +1576,81 @@ whose calls return a few turns after their record is visible), the "the timer"
 group of the same file (the stepped timer), and
 `batteries/stored_total_model_battery.dart` (seeded random sequences compared
 with a fresh walk, over the slow stack too).
+
+### Other writers
+
+A second instance on one store (another tab, process or isolate) writes without
+telling the first, so a total kept from one instance's reports is false the
+moment the other commits. `capabilities.otherWriters` (`OtherWriters`,
+`lib/src/core/other_writers.dart`) lets a backend say so: `mark()` answers a
+number that is different from the last answer when another instance has
+committed since, `settle()` completes when every commit counted before the last
+`mark()` is visible to a listing. A commit of this instance, whether it
+succeeds or fails and however many are in flight, never moves the mark. A
+backend that cannot tell offers null, and the runner then works as it does for
+one writer.
+
+**Where the count lives.** On the filesystem it is the number of commits in the
+bucket's clock file (`.cellar/clock`), which every commit raises under the
+clock's lock; the backend subtracts the commits it made itself, so the mark is
+the commits of the others. On IndexedDB it is one record of the objects store at
+the key `''`, the empty string (no record key is empty, and it sorts before every
+other, so a range that begins after it loses nothing), raised inside the
+transaction of every commit of an object: `applyAtomically`, `changeMetadata`,
+`delete`, `deletePrefix`, `copy` and the database-file registry, never a put of
+a chunk of a fill. The range of every listing of the empty prefix begins after
+it, so it is in no listing, count or sweep, and a wipe puts it back raised. The
+other ranges of the store start at a key that is not empty: the checks of a
+write (`present`, the look for an object under a key) and every prefix of a
+key. The record of the
+lifecycle runner is no object: a commit whose only records belong to the state
+key leaves the count alone.
+
+**Why the filesystem needs `settle()`.** A filesystem commit counts before its
+change is visible, and holds its stripe lock from before it counts until after
+its change. An instance that reads the count and then passes through every
+stripe lock has waited for every commit that had counted. A commit that counts
+after the read shows as a different mark later. IndexedDB counts and shows a
+commit in one transaction, so its `settle()` completes at once.
+
+**Own commits on the web.** The instance counts its own completed commits when
+their transactions complete, and `mark()` reads the record through a
+`readwrite` transaction that writes nothing. Transactions whose scopes overlap
+run in the order they were created, and every counted commit opens the objects
+store, so every commit created before a `mark()` has completed, and been counted,
+before the `mark()` reads, and none created after it has: neither a commit in
+flight nor a failed one (never counted, since it never completes) moves the mark.
+
+**The runner.** Each bucket keeps the mark at which its known total was proven.
+A walk takes a mark, settles, reads its pages, takes a mark again, and is exact
+only if the two are equal; `countBytes` asks for the mark before it answers from
+the known total, and walks when it differs. With `enforceOnWrite` each instance
+holds its own view of the size, its last walk plus its own changes, within the
+limit: with several instances the bucket can pass its limit by what the others
+added since this instance's last walk, and the timer's pass, which always walks,
+corrects it.
+
+**Limits.** Without file locks (`onNotice` of the filesystem backend says so) the
+count is not exact. A scope with a key prefix hears of commits under other
+prefixes, a false alarm that costs a walk. An engine's writes to a database file
+are never counted. An encrypted streamed write's temp commit counts as a commit
+(it goes away when that write becomes one commit).
+
+**Owed cleanups.** When another instance reads a key, a commit cannot remove the
+old chunks of it, and the cleanup it owes is refused. The chunk layer keeps up to
+1,024 such keys, oldest first (a full set forgets its oldest, which the sweep at
+the next open finds), and when any commit or delete of any key ends it tries the
+cleanup of one of them in the background, exactly as the sweep treats a key with
+candidates. A refusal puts the key back at the end; an empty set costs a commit
+nothing.
+
+Held by `platform/native/file_system_other_writers_test.dart` and
+`platform/web/indexed_db_other_writers_battery.dart` (the count, own commits that
+fail or are in flight, the state record, the reserved record and the records
+that sort after it),
+`batteries/two_writers_battery.dart` (a known total against a fresh walk with a
+second instance, and two writers that each enforce a limit, a pass of either
+leaving the bucket within it, on the filesystem and in Chrome) and the owed-cleanup case of `batteries/chunk_coordination_battery.dart`.
 
 ---
 

@@ -84,6 +84,18 @@ const String tombstoneSuffix = '.cellar_tombstone.';
 /// key can lie in it, since a segment starts with a letter or a digit.
 const String reservedFolderName = '.cellar';
 
+/// The key of the record a bucket's runner keeps beside its objects. No caller
+/// can name it (a key segment must start with a letter or a digit), and the
+/// scope leaves it out of its listings, sizes and reports, so it is never seen
+/// as an object. Only the empty prefix reaches it: a `deletePrefix` of `''`
+/// removes it with everything else.
+const String stateKey = '.cellar-state';
+
+/// Whether the backend key [backendKey] is the bucket's record, under any
+/// prefix.
+bool isStateKey(String backendKey) =>
+    backendKey == stateKey || backendKey.endsWith('/$stateKey');
+
 /// Validate [key] as the key of an object about to be created or replaced.
 ///
 /// Everything [validateKey] checks, and one more rule: no segment may end in

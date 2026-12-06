@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:test/test.dart';
 
 import '../harness/fake_encryptor.dart';
@@ -49,7 +50,7 @@ void runStateScopeBattery(String label, StorageBackend Function() create) {
         expect(await scope.readState(), _bytes(40, 3));
         await scope.writeState(_bytes(10, 4));
         expect(await scope.readState(), _bytes(10, 4));
-        expect(await backend.exists(scope.key(StorageScope.stateKey)), isTrue);
+        expect(await backend.exists(scope.key(keys.stateKey)), isTrue);
       });
 
       test('it is in no listing, and no size counts it', () async {
@@ -92,7 +93,7 @@ void runStateScopeBattery(String label, StorageBackend Function() create) {
 
       test('no caller can read, write, copy, move, list or delete its '
           'key', () async {
-        const name = StorageScope.stateKey;
+        const name = keys.stateKey;
         final calls = <String, FutureOr<Object?> Function()>{
           'read': () => scope.read(name),
           'readStream': () => scope.readStream(name).drain<void>(),
@@ -134,7 +135,7 @@ void runStateScopeBattery(String label, StorageBackend Function() create) {
 
         await scope.deletePrefix('');
         expect(await scope.readState(), isNull);
-        expect(await backend.exists(scope.key(StorageScope.stateKey)), isFalse);
+        expect(await backend.exists(scope.key(keys.stateKey)), isFalse);
         expect(await scope.listKeys(''), isEmpty);
       });
     });
@@ -169,7 +170,7 @@ void runStateEncryptionBattery() {
     await scope.write('a', _bytes(20));
     await scope.writeState(_bytes(33, 9));
 
-    expect(await memory.read('p/${StorageScope.stateKey}'), _bytes(33, 9));
+    expect(await memory.read('p/${keys.stateKey}'), _bytes(33, 9));
     expect(await scope.readState(), _bytes(33, 9));
     expect(await memory.read('p/a'), isNot(_bytes(20)));
   });
