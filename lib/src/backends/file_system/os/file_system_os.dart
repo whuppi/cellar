@@ -21,6 +21,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
+import 'package:cellar/src/backends/file_system/os/posix_hold.dart';
 import 'package:cellar/src/backends/file_system/os/posix_link.dart';
 import 'package:cellar/src/backends/file_system/os/posix_lock.dart';
 import 'package:cellar/src/backends/file_system/os/store_lock.dart';
@@ -63,6 +64,9 @@ abstract interface class FileWriter {
   /// filesystem.
   Future<void> close();
 }
+
+/// A file the port keeps open, and the path that names it meanwhile.
+typedef HeldFile = ({String path, Future<void> Function() close});
 
 /// Every file operation of `FileSystemBackend`, by path.
 abstract interface class FileSystemOs {
@@ -190,6 +194,13 @@ abstract interface class FileSystemOs {
   /// when the filesystem or the system refuses links.
   Future<void> hardLink(String existingPath, String linkPath);
 
+  /// Opens the file at [path] for reading and keeps it open: `path` of the
+  /// answer names that file, and goes on naming it after a rename over [path]
+  /// or a delete of it, until `close` is called. Null on a system that gives
+  /// an open file no path of its own. Throws a [FileSystemException] when the
+  /// file cannot be opened.
+  Future<HeldFile?> holdOpen(String path);
+
   /// Whether [error] says the disk has no room left or the user is over
   /// their quota, by the error number of this OS (see
   /// [FileSystemException.osError]). The numbers differ between operating
@@ -304,6 +315,12 @@ class DefaultFileSystemOs implements FileSystemOs {
   @override
   Future<void> hardLink(String existingPath, String linkPath) =>
       linkPosix(existingPath, linkPath);
+
+  @override
+  Future<HeldFile?> holdOpen(String path) async =>
+      Platform.isLinux || Platform.isAndroid
+      ? holdOpenPosix(path, PosixLockNumbers.linux)
+      : null;
 
   @override
   Future<void> setModified(String path, DateTime time) =>

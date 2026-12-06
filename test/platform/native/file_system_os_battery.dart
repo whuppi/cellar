@@ -433,6 +433,91 @@ void registerFileSystemOsTests() {
       });
     });
 
+    group('holdOpen', () {
+      late Directory dir;
+      late FileSystemOs os;
+      late String name;
+
+      setUp(() async {
+        dir = await makeTempDir('os_hold_');
+        addTearDown(() => dir.delete(recursive: true));
+        os = FileSystemOs.current();
+        name = '${dir.path}${Platform.pathSeparator}name';
+        await File(name).writeAsBytes([1, 2, 3]);
+      });
+
+      group('where a file has a path of its own', () {
+        test('the path reads the file\'s bytes', () async {
+          final held = (await os.holdOpen(name))!;
+          addTearDown(held.close);
+          expect(
+            await File(held.path).readAsBytes(),
+            Uint8List.fromList([1, 2, 3]),
+          );
+        });
+
+        test('after renameOver the path reads the old bytes and the name '
+            'the new ones', () async {
+          final held = (await os.holdOpen(name))!;
+          addTearDown(held.close);
+          final next = '${dir.path}${Platform.pathSeparator}next';
+          await File(next).writeAsBytes([9, 9]);
+          await os.renameOver(next, name);
+          expect(
+            await File(held.path).readAsBytes(),
+            Uint8List.fromList([1, 2, 3]),
+          );
+          expect(await File(name).readAsBytes(), Uint8List.fromList([9, 9]));
+        });
+
+        test('after deleteFile the path reads the old bytes', () async {
+          final held = (await os.holdOpen(name))!;
+          addTearDown(held.close);
+          await os.deleteFile(name);
+          expect(
+            await File(held.path).readAsBytes(),
+            Uint8List.fromList([1, 2, 3]),
+          );
+        });
+
+        test(
+          'two reads through the path each start at the first byte',
+          () async {
+            final held = (await os.holdOpen(name))!;
+            addTearDown(held.close);
+            final first = await File(held.path).readAsBytes();
+            final second = await File(held.path).readAsBytes();
+            expect(first, Uint8List.fromList([1, 2, 3]));
+            expect(second, Uint8List.fromList([1, 2, 3]));
+          },
+        );
+
+        test('after close opening the path throws, and a second close '
+            'does nothing', () async {
+          final held = (await os.holdOpen(name))!;
+          await held.close();
+          await expectLater(
+            File(held.path).readAsBytes(),
+            throwsA(isA<FileSystemException>()),
+          );
+          await held.close();
+        });
+
+        test('a missing file throws FileSystemException', () async {
+          await expectLater(
+            os.holdOpen('${dir.path}${Platform.pathSeparator}none'),
+            throwsA(isA<FileSystemException>()),
+          );
+        });
+      }, testOn: 'linux');
+
+      group('where a file has no path of its own', () {
+        test('an existing file answers null', () async {
+          expect(await os.holdOpen(name), isNull);
+        });
+      }, testOn: 'mac-os || windows');
+    });
+
     test('current() returns the default on Linux-like fallthrough', () {
       // On the machine running this suite, current() must return SOME
       // implementation without throwing.
