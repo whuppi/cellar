@@ -322,8 +322,7 @@ void registerFileSystemHandleTests() {
             ? await Process.run('powershell', [
                 '-NoProfile',
                 '-Command',
-                "(Get-Item '${instance.path}').LastWriteTime = "
-                    "'2020-01-01T00:00:00'",
+                "(Get-Item '${instance.path}').LastWriteTime = '2020-01-01'",
               ])
             : await Process.run('touch', ['-t', '202001010000', instance.path]);
         expect(touched.exitCode, 0, reason: '${touched.stderr}');
