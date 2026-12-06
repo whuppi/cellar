@@ -479,7 +479,7 @@ empty object under the key. `writeFile` does not flush; the caller does.
 | Flush | filesystem writes and deletes | A returned write is stored to the bucket's durability level, and a returned delete stays deleted. See the limits below. |
 | Transaction complete | IndexedDB writes | A returned write, delete, copy or metadata change is stored: the call returns on the transaction's `complete`, and a transaction that aborts fails the call. The transaction's `durability` option is the bucket's level. |
 | Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is named by one step with its chunks (or written last, over a backing without one). See **The chunk layer**. |
-| Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (a rename works while every open handle shares delete access, which cellar's own streamed reads do) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and a write refuses a key with a segment that contains the tombstone marker, so a tombstone cannot collide with an object written by this version. A streamed read that is open stops neither a delete nor an overwrite on any OS, and reads the object it opened to the end. On Windows a handle without delete sharing (one `dart:io` or another program opened on the path of a shared `materialize`) refuses both: the change is tried again for a second and then fails with a `WriteError`. POSIX pays nothing — plain `File.delete()`. |
+| Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (a rename works while every open handle shares delete access, which cellar's own streamed reads do) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and a write refuses a key with a segment that contains the tombstone marker, so a tombstone cannot collide with an object written by this version. A streamed read that is open stops neither a delete nor an overwrite on any OS, and reads the object it opened to the end. On Windows a handle without delete sharing that a program opened on the key's own file refuses both: the change is tried again for a second and then fails with a `WriteError`. A shared `materialize` is a hard link, so a program that holds that path stops neither; it only keeps `release()` from removing the link, which the sweep removes later. POSIX pays nothing — plain `File.delete()`. |
 | Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
 | Backup exclusion | iOS and macOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI; on macOS it writes the attribute Time Machine reads) | `BucketConfig(osBackup: false)` excludes the bucket root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
 
@@ -1025,7 +1025,8 @@ sizes and reports. Held by `test/batteries/state_scope_battery.dart`.
 
 A fifth name belongs to cellar on the filesystem: the folder `.cellar` at the
 root of a bucket, which holds the lock files and the clock (**The commit
-lock**). No key can lie in it, for the same reason, and no walk, listing,
+lock**), the volumes, their trash and staging, and the handles of
+`materialize`. No key can lie in it, for the same reason, and no walk, listing,
 count, sweep or empty-folder removal reaches it; `deletePrefix('')` leaves it
 and its files in place. Held by
 `test/platform/native/file_system_reserved_folder_battery.dart`.
@@ -2189,12 +2190,27 @@ tests cover the `withBackends` and `atPath` origins by what they leave behind
 (no timer, `open` works again), and none covers `Cellar(name:, roots:)`.
 
 **Materialize.** `materialize(key)` returns the platform's notion of a
-usable handle — real file path on native (`path`; zero-copy when unencrypted
-and shared), Blob URL on web (`uri`) — with `decrypt`/`exclusive` axes,
-`isSnapshot` saying whether it is a copy that stays until release, and
-`release()` as the caller's end of the deal. Deleting a key never
-invalidates a live handle. The full per-backend behavior matrix lives
-on `StorageBackend.materialize`'s doc comment.
+usable handle — real file path on native (`path`; a hard link of the stored
+file when unencrypted and shared, so nothing is copied), Blob URL on web
+(`uri`) — with `decrypt`/`exclusive` axes, `isSnapshot` saying whether it is
+a copy that stays until release, and `release()` as the caller's end of the
+deal. Deleting or overwriting a key never invalidates a live handle. The full
+per-backend behavior matrix lives on `StorageBackend.materialize`'s doc
+comment.
+
+On the filesystem a handle lives at `.cellar/handles/<instance>/<n>/<name>`:
+one instance folder per backend object, one folder per handle, the key's last
+segment as the name. A shared handle is a hard link; `exclusive: true` is a
+copy there. Neither takes a lock: a link names the old file or the new one,
+each whole. While a backend object holds any handle it touches the file
+`lease` in its instance folder every ten minutes, and the sweep of another
+object removes an instance folder, with its links, once its lease is a day
+old, by the clock and the age of a write temp. Where the filesystem makes no
+links, the handle is the stored file itself, `isSnapshot` is false, and
+`onNotice` says so once. The one limit left: a process suspended for more
+than a day while another instance opens the store loses the names of its
+handles; a file it already has open or mapped is not affected. Held by
+`test/platform/native/file_system_handle_battery.dart`.
 
 **Changes.** `changes` is a broadcast stream the facade adds to after
 each mutating call returns — `KeyChanged` for one key, `PrefixChanged`

@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show FileSystemException, PathNotFoundException;
+import 'dart:io' show FileSystemException;
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -64,6 +64,26 @@ import 'package:cellar/src/core/write_options.dart';
 /// A condition (`ifAbsent`, `ifMatch`) is checked inside that commit, under
 /// the same lock, so it is exact against every isolate and process on the
 /// machine: see [ObjectInfo.version] for what a version is made of.
+///
+/// ## Handles
+///
+/// [materialize] makes a hard link of the object's file, or a copy with
+/// `exclusive: true`, at `.cellar/handles/<instance>/<n>/<name>`: one instance
+/// folder per backend object, one folder per handle, the key's last segment as
+/// the name. A write, a delete or an eviction of the key leaves the link
+/// reading the bytes it had, and `release` removes it.
+///
+/// While any handle is held, the file `lease` in the instance folder is
+/// touched every ten minutes. The sweep ([sweepTombstones]) of another backend
+/// object removes an instance folder, with its links, once its lease is a day
+/// old. A handle that is never released keeps its bytes on disk until then, and
+/// a held handle keeps a `Timer` alive until it is released or the backend is
+/// disposed. [dispose] does not remove the links.
+///
+/// A filesystem that makes no hard links (FAT, exFAT, Android) gets the
+/// object's own path with `isSnapshot` false, a release that does nothing, and
+/// one `onNotice`: a write of the key changes that file and a delete removes
+/// it.
 ///
 /// ## Per-OS behavior
 ///
@@ -1947,8 +1967,6 @@ class FileSystemBackend
     await _os.createFolder(folder);
     try {
       await _os.hardLink(file, path);
-    } on PathNotFoundException {
-      throw FileNotFoundError(key);
     } on FileSystemException {
       if (!await _os.fileExists(file)) throw FileNotFoundError(key);
       return null;

@@ -446,14 +446,14 @@ nativeLib.loadModel(handle.path!);        // native: a real filesystem path
 await handle.release();                 // frees temps / revokes the URL
 ```
 
-Decryption is transparent (pass `decrypt: false` for raw ciphertext); `exclusive: true` gets you a private copy you may modify or delete. On local unencrypted objects the handle is the original file — zero copy.
+Decryption is transparent (pass `decrypt: false` for raw ciphertext); `exclusive: true` gets you a private copy you may modify or delete. On a filesystem the handle is a hard link of the stored file, so nothing is copied. A write, a delete or an eviction of the key does not change what the handle reads, and `release()` removes the link. Do not use the path after `release()`. Where the filesystem makes no links, the handle is the stored file itself and `isSnapshot` is false.
 
 <details>
 <summary><b>🧩 live handles vs deletion</b></summary>
 
 <br>
 
-Deleting or overwriting a key never invalidates a read that is open. POSIX systems give this for free (the file persists until the last descriptor closes). Windows allows it only when every open handle shares delete access, so cellar opens its own streamed reads that way, replaces a file with a rename that keeps open handles valid, and deletes by renaming the file to a tombstone, which is swept on the next `open()`. Tombstones are invisible to `list`/`head` and can't collide with real keys. One difference remains on Windows: a handle that does not share delete access, which is what `dart:io` and most programs open, refuses the change for as long as it is open. That is a handle your code or another program opened on the path of a shared `materialize`. A delete or a write of that key waits up to a second and then throws a `WriteError`; ask for `materialize(exclusive: true)` when you hold a file open for long.
+Deleting or overwriting a key never invalidates a read that is open. POSIX systems give this for free (the file persists until the last descriptor closes). Windows allows it only when every open handle shares delete access, so cellar opens its own streamed reads that way, replaces a file with a rename that keeps open handles valid, and deletes by renaming the file to a tombstone, which is swept on the next `open()`. Tombstones are invisible to `list`/`head` and can't collide with real keys. A handle of `materialize` is a private hard link, so a program that holds it open, with or without delete sharing, stops neither a write nor a delete of the key, and keeps reading the bytes it opened. Such a program only keeps `release()` from removing the link; the sweep removes it later. A handle that is never released keeps its bytes on disk until the sweep finds its lease a day old.
 
 </details>
 

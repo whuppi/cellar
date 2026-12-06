@@ -553,6 +553,8 @@ final handle = await cellar.materialize('models/tiny');
 nativeLib.load(handle.path!);
 ```
 
+**The path of a shared `materialize` on the filesystem** — In 1.0.0 `materialize(key)` returned the stored file's own path. Now it returns a hard link of that file under `.cellar/handles/` of the bucket, with `isSnapshot` true. A write, a delete or an eviction of the key no longer changes or removes what the handle names, and on Windows a program that holds the path open no longer makes a write or a delete of the key fail. `release()` now removes the link, so do not keep the path or use it after `release()`. Code that took the path as the key's own file, to compare it with a path it computed, to write to it or to read it after a delete, must read through the handle and `release` it. A filesystem that makes no hard links (FAT, exFAT, Android) still answers the stored file's own path, with `isSnapshot` false and a release that does nothing.
+
 A backend of your own builds the value with one of two constructors, `MaterializedFile.file(path:, key:, isSnapshot:, release:)` or `MaterializedFile.url(uri:, key:, isSnapshot:, release:)`; the constructor that took `localPath` is gone.
 
 ### Behaviour that changes without a compile error
