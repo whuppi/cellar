@@ -121,10 +121,11 @@ jobs:
         with:
           make-target: platforms
 
+  # Never skipped for a docs-only PR: its subjects are docs too (the
+  # changelog's shape, the migration guide's cover of every breaking change).
   test-guards:
     name: Test guards
     needs: [inputs, changes]
-    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.inputs.outputs.runner }}
     timeout-minutes: 10
     permissions:
@@ -215,8 +216,12 @@ jobs:
             echo "FAILED: change detection did not succeed (changes=$CHANGES)"
             exit 1
           fi
+          if [[ "$GUARDS" != "success" ]]; then
+            echo "FAILED: guards=$GUARDS"
+            exit 1
+          fi
           if [[ "$CODE" != "true" ]]; then
-            echo "Doc-only PR — CI gate passes"
+            echo "Doc-only PR — the guards passed, CI gate passes"
             exit 0
           fi
           if [[ "$ANALYZE" != "success" ]] || [[ "$FLOOR" != "success" ]] || [[ "$PLATFORMS" != "success" ]] || [[ "$GUARDS" != "success" ]] || [[ "$UNIT" != "success" ]] || [[ "$WEB" != "success" ]] || [[ "$EXAMPLE" != "success" ]]; then

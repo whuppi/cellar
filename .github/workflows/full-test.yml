@@ -84,9 +84,13 @@ jobs:
       matrix:
         include:
           # ── Package tests ──
+          # A row's limit is about twice its measured run or more (whole job, on the
+          # run of 2026-12-07): Linux 4.5 min, macOS 9, Windows 17.5, Web 7.5
+          # on Linux, 16 on macOS and 9 on Windows. Windows waits on its disk
+          # for most of the VM suite.
           - { name: "pkg: Linux (ubuntu-x64)",     runner: ubuntu-24.04,        make: test-unit, timeout: 20 }
           - { name: "pkg: macOS (macos-arm64)",    runner: macos-15,            make: test-unit, timeout: 20 }
-          - { name: "pkg: Windows (win-x64)",      runner: windows-2025-vs2026, make: test-unit, timeout: 30 }
+          - { name: "pkg: Windows (win-x64)",      runner: windows-2025-vs2026, make: test-unit, timeout: 35 }
           - { name: "pkg: Web (ubuntu-x64)",       runner: ubuntu-24.04,        make: test-web, timeout: 30, chrome: true, headless-display: true }
           - { name: "pkg: Web (macos-arm64) [P]",  runner: macos-15,            make: test-web, timeout: 30, chrome: true, portability: true }
           - { name: "pkg: Web (win-x64) [P]",      runner: windows-2025-vs2026, make: test-web, timeout: 40, chrome: true, portability: true }
@@ -131,22 +135,79 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
 
+  # ── Gate ──
+  # The proof that this run tested everything: every row, no name filter, the
+  # portability rows on. A row a filter or the toggle leaves out still ends
+  # green (matrix-filter only gates its steps), so a green `test` alone does
+  # not say the matrix ran; a later run's gate trusts this job, never `test`.
+  complete:
+    name: Full matrix complete
+    needs: [inputs, test]
+    if: >-
+      needs.test.result == 'success' &&
+      needs.inputs.outputs.filter == 'all' &&
+      needs.inputs.outputs.portability == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Record the full matrix
+        shell: bash
+        run: echo "Every row of the matrix ran and passed."
+
   gate:
     name: Full Test Gate
     if: always()
     needs: [inputs, test]
     runs-on: ${{ needs.inputs.outputs.runner }}
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      actions: read        # the runs of this workflow on the PR's head commit
+      pull-requests: read  # the PR's changed files
     steps:
       - name: Evaluate
         shell: bash
         env:
           TEST_RESULT: ${{ needs.test.result }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          RESULT="$TEST_RESULT"
-          if [[ "$RESULT" != "success" && "$RESULT" != "skipped" ]]; then
-            echo "FAILED: test returned '$RESULT'"
+          if [[ "$TEST_RESULT" != "success" && "$TEST_RESULT" != "skipped" ]]; then
+            echo "FAILED: test returned '$TEST_RESULT'"
             exit 1
           fi
-          echo "All jobs passed"
+          if [[ "$TEST_RESULT" == "success" || "$EVENT" != "pull_request" ]]; then
+            echo "All jobs passed"
+            exit 0
+          fi
+          # The matrix was skipped: a push drops the ready-to-test label, and
+          # any other label runs this workflow too. A skip passes only when
+          # the PR changes nothing the matrix tests (docs), or when a run on
+          # this same commit ran the whole matrix and passed it: its `Full
+          # matrix complete` job succeeded. A filtered dispatch never has
+          # that job, though its rows end green.
+          tested=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' \
+            | grep -vE '\.md$|^docs/' || true)
+          if [ -z "$tested" ]; then
+            echo "Matrix skipped: the PR changes only docs"
+            exit 0
+          fi
+          workflow=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .workflow_id)
+          for run in $(gh api "repos/$REPO/actions/workflows/$workflow/runs?head_sha=$HEAD_SHA&status=success" \
+            --jq '.workflow_runs[].id'); do
+            [ "$run" = "$RUN_ID" ] && continue
+            complete=$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "Full matrix complete" and .conclusion == "success")] | length')
+            if [ "$complete" -gt 0 ]; then
+              echo "Matrix skipped here; run $run ran the whole matrix and passed it on $HEAD_SHA"
+              exit 0
+            fi
+          done
+          echo "FAILED: the matrix never ran on $HEAD_SHA, and the PR changes:"
+          printf '%s\n' "$tested" | head -20 | sed 's/^/  /'
+          echo "Add the ready-to-test label to run it."
+          exit 1
