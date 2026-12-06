@@ -80,6 +80,18 @@ class FaultyBackend extends ForwardingBackend {
     return (hold: hold, arrivals: () => _updateMetadataArrivals - base);
   }
 
+  Hold? _writeStreamEndHold;
+  int _writeStreamArrivals = 0;
+
+  /// Holds the next [writeStream] open after the inner backend has stored the
+  /// object and before the call returns. `arrivals` counts the [writeStream]
+  /// calls that have arrived since, the held one included.
+  ({Hold hold, int Function() arrivals}) holdNextWriteStreamEnd() {
+    final hold = _writeStreamEndHold = Hold();
+    final base = _writeStreamArrivals;
+    return (hold: hold, arrivals: () => _writeStreamArrivals - base);
+  }
+
   bool Function(String key)? _failWriteOf;
 
   /// Fails the next [write] of a record whose key [matches] with a
@@ -232,8 +244,12 @@ class FaultyBackend extends ForwardingBackend {
     WriteOptions options = const WriteOptions(),
   ]) async {
     _writes++;
+    _writeStreamArrivals++;
     if (_writes == _failWriteAt) throw WriteError(key, cause: 'injected');
+    final hold = _writeStreamEndHold;
+    _writeStreamEndHold = null;
     await inner.writeStream(key, byteStream, options);
+    if (hold != null) await hold.arrive();
   }
 
   @override

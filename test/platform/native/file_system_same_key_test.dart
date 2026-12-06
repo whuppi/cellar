@@ -101,7 +101,7 @@ void main() {
             )
           : files,
       checkResidue: () => _noWriteTempIn(_pathsInFolder(base)),
-      holdNextUpdateMetadata: encrypted ? faulty.holdNextUpdateMetadata : null,
+      holdNextWriteStreamEnd: encrypted ? faulty.holdNextWriteStreamEnd : null,
       holdNextRangeRead: encrypted ? faulty.holdNextReadRange : null,
       holdNextDeletePrefix: null,
     );
@@ -113,7 +113,7 @@ void main() {
     return (
       backend: FileSystemBackend(base, os: disk),
       checkResidue: () => _noWriteTempIn(_pathsOnDisk(disk, base)),
-      holdNextUpdateMetadata: null,
+      holdNextWriteStreamEnd: null,
       holdNextRangeRead: null,
       holdNextDeletePrefix: disk.holdNextDelete,
     );
@@ -140,7 +140,7 @@ void main() {
     'EncryptedBackend over FileSystemBackend',
     () => realFolder(encrypted: true),
     serialisesStreams: true,
-    holdsMetadataStep: true,
+    holdsStreamEnd: true,
     holdsRangeRead: true,
     encrypts: true,
   );

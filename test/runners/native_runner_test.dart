@@ -23,6 +23,7 @@ import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/eviction_order_battery.dart';
 import '../batteries/eviction_order_model_battery.dart';
 import '../batteries/key_hash_battery.dart';
@@ -125,6 +126,27 @@ void main() {
   runChunkedSwapBattery();
   runChunkCoordinationBattery();
   runEncryptedBattery();
+  runEncryptedOneCommitBattery(
+    'InMemoryBackend',
+    () => (store: InMemoryBackend(), close: () async {}),
+  );
+  runEncryptedOneCommitBattery(
+    'ChunkedBackend over InMemory',
+    () => (
+      store: ChunkedBackend(backing: InMemoryBackend(), chunkSize: 1024),
+      close: () async {},
+    ),
+  );
+  runEncryptedOneCommitBattery(
+    'ChunkedBackend over a chunk store',
+    () => (
+      store: ChunkedBackend(
+        backing: AtomicBackend(InMemoryBackend()),
+        chunkSize: 1024,
+      ),
+      close: () async {},
+    ),
+  );
   runCellarBattery();
   runChangesBattery();
   runLifecycleBattery();

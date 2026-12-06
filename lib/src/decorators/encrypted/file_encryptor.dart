@@ -46,7 +46,10 @@ abstract interface class FileEncryptor {
   /// Never buffers more than one chunk in memory. Safe for arbitrarily
   /// large files (7GB model files, FLAC audio, video).
   ///
-  /// [chunkSize] is the plaintext chunk size in bytes (default 256KB).
+  /// [chunkSize] is the plaintext chunk size in bytes (default 256KB) that
+  /// `EncryptedBackend` asks for. An implementation may choose its own: the
+  /// chunk size stored with a streamed object is the one the emitted header
+  /// carries, not this one.
   Stream<List<int>> encryptStream(
     Stream<List<int>> plaintext,
     Object key, {
@@ -102,9 +105,13 @@ abstract interface class FileEncryptor {
   /// Streaming-write contract: `chunkSize` and `nonce` MUST be final the
   /// moment the header is emitted at stream start — only `originalSize`
   /// and `chunkCount` may be provisional (0) until the stream ends.
-  /// Readers reconstruct a crashed streamed write's geometry from the
-  /// ciphertext length + these two fields; a chunk size that changed
-  /// mid-stream would make that reconstruction (and random access) wrong.
+  /// `EncryptedBackend` reads the header's `chunkSize` before the stored
+  /// object is committed and keeps it in the object's metadata, and derives
+  /// a streamed object's plaintext size from the ciphertext length and that
+  /// chunk size; a chunk size that changed mid-stream would make the size
+  /// (and random access) wrong. The header is the first `headerSize` bytes
+  /// of the encrypted stream, in any number of events: `EncryptedBackend`
+  /// takes them before it starts the inner write.
   ({
     int chunkSize,
     int originalSize,
