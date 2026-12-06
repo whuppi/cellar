@@ -286,8 +286,8 @@ void registerFileSystemBackendTests() {
           () async {
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
             final handle = await backend.materialize('a', exclusive: false);
-            expect(handle.localPath, '${tempDir.path}/a');
-            expect(File(handle.localPath).existsSync(), isTrue);
+            expect(handle.path!, '${tempDir.path}/a');
+            expect(File(handle.path!).existsSync(), isTrue);
             await handle.release();
             // Original still exists (release was a no-op).
             expect(File('${tempDir.path}/a').existsSync(), isTrue);
@@ -299,10 +299,10 @@ void registerFileSystemBackendTests() {
           () async {
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
             final handle = await backend.materialize('a', exclusive: true);
-            expect(handle.localPath, isNot('${tempDir.path}/a'));
-            expect(File(handle.localPath).existsSync(), isTrue);
+            expect(handle.path!, isNot('${tempDir.path}/a'));
+            expect(File(handle.path!).existsSync(), isTrue);
             await handle.release();
-            expect(File(handle.localPath).existsSync(), isFalse);
+            expect(File(handle.path!).existsSync(), isFalse);
           },
         );
 

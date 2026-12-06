@@ -194,7 +194,7 @@ Future<List<String>> encryptShowcase(String path) async {
   await cellar.write('plain/note', _bytes('Dear diary'), encrypt: false);
   final back = utf8.decode(await cellar.read('diary/today'));
   final raw = await cellar.materialize('diary/today', decrypt: false);
-  final stored = File(raw.localPath).lengthSync();
+  final stored = File(raw.path!).lengthSync();
   await raw.release();
   final lines = [
     'encrypt.read: $back',
@@ -214,8 +214,8 @@ Future<List<String>> materializeShowcase(String path) async {
   await cellar.write('models/tiny.bin', _bytes('weights'));
   final handle = await cellar.materialize('models/tiny.bin');
   final lines = [
-    'materialize.exists: ${File(handle.localPath).existsSync()}',
-    'materialize.contents: ${File(handle.localPath).readAsStringSync()}',
+    'materialize.exists: ${File(handle.path!).existsSync()}',
+    'materialize.contents: ${File(handle.path!).readAsStringSync()}',
   ];
   await handle.release();
   await cellar.close();

@@ -1026,10 +1026,13 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // Shared cache entry — release is a no-op; entries age out under the
     // eviction policy of the cache backend the app wired in.
     final handle = await cache.materialize(cacheKey, exclusive: false);
-    return MaterializedFile(
-      localPath: handle.localPath,
-      key: key,
-      release: handle.release,
+    // The cache's own file: a rewrite of the object reaps it, and the cache
+    // may evict it.
+    return _plaintextOf(
+      handle,
+      key,
+      isSnapshot: handle.isSnapshot,
+      handle.release,
     );
   }
 
@@ -1077,21 +1080,42 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
       decrypt: false, // we just wrote plaintext directly
       exclusive: false,
     );
-    return MaterializedFile(
-      localPath: handle.localPath,
-      key: key,
-      release: () async {
-        await handle.release();
-        // Always clean up the plaintext. These are one-shot temps never
-        // meant to outlive the caller's use; if this delete fails the
-        // sweep on the next materialize reclaims it.
-        try {
-          await store.delete(freshKey);
-        } on StorageError {
-          // Best-effort — the crash sweep is the safety net.
-        }
-      },
-    );
+    // A file of its own, under a key nothing else writes: a snapshot.
+    return _plaintextOf(handle, key, isSnapshot: true, () async {
+      await handle.release();
+      // Always clean up the plaintext. These are one-shot temps never
+      // meant to outlive the caller's use; if this delete fails the
+      // sweep on the next materialize reclaims it.
+      try {
+        await store.delete(freshKey);
+      } on StorageError {
+        // Best-effort — the crash sweep is the safety net.
+      }
+    });
+  }
+
+  /// The plaintext that [handle] names in a store of plaintext, as the
+  /// materialized form of [key].
+  MaterializedFile _plaintextOf(
+    MaterializedFile handle,
+    String key,
+    Future<void> Function() release, {
+    required bool isSnapshot,
+  }) {
+    final path = handle.path;
+    return path == null
+        ? MaterializedFile.url(
+            uri: handle.uri,
+            key: key,
+            isSnapshot: isSnapshot,
+            release: release,
+          )
+        : MaterializedFile.file(
+            path: path,
+            key: key,
+            isSnapshot: isSnapshot,
+            release: release,
+          );
   }
 
   /// Delete crash leftovers under the [decryptTempMarker] namespace.

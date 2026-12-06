@@ -1885,9 +1885,10 @@ class FileSystemBackend
 
     if (!exclusive) {
       // Shared access — return the original path. Zero copy.
-      return MaterializedFile(
-        localPath: file,
+      return MaterializedFile.file(
+        path: file,
         key: key,
+        isSnapshot: false,
         release: () async {}, // no-op — original stays
       );
     }
@@ -1901,9 +1902,10 @@ class FileSystemBackend
       return (dir, copy);
     });
 
-    return MaterializedFile(
-      localPath: tempFile,
+    return MaterializedFile.file(
+      path: tempFile,
       key: key,
+      isSnapshot: true,
       release: () async {
         // Best-effort: an undeletable temp is orphaned in systemTemp,
         // which the OS reclaims.

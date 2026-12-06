@@ -15,7 +15,7 @@
 ///
 /// // Need a path/URL to hand to non-Dart code? Materialize it.
 /// final handle = await cellar.materialize('photos/sunset');
-/// // handle.localPath: filesystem path on native, blob URL on web
+/// // handle.path: a filesystem path on native; handle.uri: a blob URL on web
 /// await handle.release();
 ///
 /// await cellar.close();

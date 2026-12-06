@@ -29,11 +29,15 @@ void runIndexedDbBlobBattery() {
       );
 
       final handle = await backend.materialize('media/clip');
-      expect(handle.localPath, startsWith('blob:'));
+      expect(handle.uri.scheme, 'blob');
+      expect(handle.path, isNull);
+      expect(handle.isSnapshot, isTrue);
 
       // Fetch the Blob URL back — proves the browser can actually serve
       // the assembled bytes, not just that a URL string exists.
-      final response = await web.window.fetch(handle.localPath.toJS).toDart;
+      final response = await web.window
+          .fetch(handle.uri.toString().toJS)
+          .toDart;
       final buffer = await response.arrayBuffer().toDart;
       expect(buffer.toDart.asUint8List(), equals(data));
 
@@ -50,7 +54,7 @@ void runIndexedDbBlobBattery() {
 
       // A revoked object URL fails to fetch.
       await expectLater(
-        web.window.fetch(handle.localPath.toJS).toDart,
+        web.window.fetch(handle.uri.toString().toJS).toDart,
         throwsA(anything),
       );
     });

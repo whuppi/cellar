@@ -1,52 +1,73 @@
-/// A handle to a stored object made available for non-Dart consumers.
+/// A stored object made available to code that is not Dart.
 ///
-/// Returned by `StorageBackend.materialize`. The [localPath] is whatever
-/// the platform's notion of "a usable handle" is:
+/// Returned by `StorageBackend.materialize`. What it holds depends on the
+/// platform:
 ///
-/// - **Native** (iOS, Android, macOS, Linux, Windows): a filesystem path.
-///   Pass it to FFI, platform channels, native plugins that take a `File`
-///   or path, OS file pickers, mmap, etc.
-/// - **Web**: a Blob URL (`blob:https://app.example.com/uuid`). Pass it to
-///   any browser API that takes a URL — `<audio src>`, `<img src>`,
-///   `<video src>`, anchor downloads, `fetch()`, Web Workers.
+/// - **Native** (iOS, Android, macOS, Linux, Windows): a file. [path] is its
+///   filesystem path, for FFI, platform channels, native plugins that take a
+///   path, and mmap; [uri] is the same file as a `file:` URI.
+/// - **Web**: a Blob URL (`blob:https://app.example.com/uuid`) in [uri], for
+///   any browser API that takes a URL: `<audio src>`, `<img src>`,
+///   `<video src>`, anchor downloads, `fetch()`, Web Workers. [path] is null.
 ///
-/// The path / URL is local to this device and this session. It MUST NOT
-/// be persisted, synced across devices, or cached beyond the scope of
-/// the current operation. The exact substrate may be the original
-/// stored file (when `exclusive: false` on a local backend), a freshly
-/// remote store's cache entry, a private temp copy (`exclusive: true`),
-/// or a Blob URL.
+/// The file or URL is local to this device and this session. Do not persist
+/// it, sync it across devices, or keep it after [release].
 ///
 /// ## Lifecycle
 ///
-/// Valid until [release] is called. The caller MUST call [release] when
-/// done. The exact effect depends on the backend and how this handle
-/// was created — see `StorageBackend.materialize`'s behavior matrix.
+/// Valid until [release] is called. Call [release] when done; what it does
+/// depends on the backend and on how the file was made, see
+/// `StorageBackend.materialize`.
 class MaterializedFile {
-  /// Bundle a [localPath] handle with its [release] cleanup.
-  MaterializedFile({
-    required this.localPath,
+  /// The file at [path] on this device, with its [release].
+  MaterializedFile.file({
+    required String this.path,
     required this.key,
+    required this.isSnapshot,
     required Future<void> Function() release,
-  }) : _release = release;
+  }) : uri = Uri.file(path),
+       _release = release;
 
-  /// The platform-local handle. A filesystem path on native, a Blob URL
-  /// on web. Valid until [release] is called.
-  final String localPath;
+  /// What [uri] names, which is no file of this device (a Blob URL), with
+  /// its [release].
+  MaterializedFile.url({
+    required this.uri,
+    required this.key,
+    required this.isSnapshot,
+    required Future<void> Function() release,
+  }) : path = null,
+       _release = release;
 
-  /// The storage key this handle was materialized from.
+  /// Where the bytes are: a `file:` URI on native, a `blob:` URL on web.
+  /// What a player or a fetch takes. Valid until [release] is called.
+  final Uri uri;
+
+  /// The filesystem path of the file on native, exactly as the backend made
+  /// it; null on web, which has no paths.
+  final String? path;
+
+  /// Whether this is a copy of the object as it was when it was made, which
+  /// a later write or delete of [key] does not change and that stays until
+  /// [release]. When false it is a file the store still owns (the stored
+  /// object's own, or a cache entry): a write of the key can change what it
+  /// holds, and a delete or an eviction can remove it.
+  final bool isSnapshot;
+
+  /// The storage key this was materialized from.
   final String key;
 
   final Future<void> Function() _release;
+  Future<void>? _released;
 
-  /// Release this handle.
+  /// Lets go of the file or URL. A second call does nothing more and
+  /// completes with the first.
   ///
-  /// What this does depends on how the handle was made:
-  /// - Local + `exclusive: false` + unencrypted: no-op (the original
-  ///   file is what was returned).
+  /// What the first call does depends on how this was made:
+  /// - Local + `exclusive: false` + unencrypted: nothing (the stored file is
+  ///   what was returned).
   /// - Local + `exclusive: true`: deletes the temp copy.
-  /// - Local + decrypted-cache: cache entry remains; cleaned on the
+  /// - Local + decrypted-cache: the cache entry remains; cleaned on the
   ///   next eviction sweep.
   /// - Web (IndexedDB): revokes the Blob URL.
-  Future<void> release() => _release();
+  Future<void> release() => _released ??= _release();
 }
