@@ -12,6 +12,8 @@ import 'dart:typed_data';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
@@ -58,6 +60,23 @@ Future<Process> _holdWithoutDeleteSharing(
     r'$f.Close()',
   ].join('; '),
 ]);
+
+/// The real disk of the machine, on which every hard link is refused as a
+/// filesystem that has none refuses it.
+mixin _RefusesLinks on FileSystemOs {
+  @override
+  Future<void> hardLink(String existingPath, String linkPath) => Future.error(
+    FileSystemException('links refused', linkPath, const OSError('EPERM', 1)),
+  );
+}
+
+final class _NoLinksPosixOs extends DefaultFileSystemOs with _RefusesLinks {}
+
+final class _NoLinksWindowsOs extends WindowsFileSystemOs with _RefusesLinks {}
+
+/// The port of this system, refusing links.
+FileSystemOs _noLinksOs() =>
+    Platform.isWindows ? _NoLinksWindowsOs() : _NoLinksPosixOs();
 
 void registerFileSystemHandleTests() {
   group('a filesystem handle', () {
@@ -431,5 +450,117 @@ void registerFileSystemHandleTests() {
       testOn: 'windows',
       timeout: t(30),
     );
+  });
+
+  group('a filesystem handle where no hard link is made', () {
+    late Directory dir;
+    late FileSystemBackend backend;
+    late List<String> notices;
+
+    setUp(() async {
+      dir = await makeTempDir('handle_nolinks_');
+      addTearDown(() => dir.delete(recursive: true));
+      notices = [];
+      backend = FileSystemBackend(
+        dir.path,
+        os: _noLinksOs(),
+        onNotice: notices.add,
+      );
+      addTearDown(backend.dispose);
+    });
+
+    group('and a descriptor has a path of its own', () {
+      test('is the path of a descriptor, a snapshot of the object, and '
+          'tells nothing', () async {
+        await backend.write('doc/a.bin', bytes('first version'));
+        final handle = await backend.materialize('doc/a.bin');
+        addTearDown(handle.release);
+
+        expect(handle.path, startsWith('/proc/'));
+        expect(handle.isSnapshot, isTrue);
+        expect(await File(handle.path!).readAsBytes(), bytes('first version'));
+        expect(notices, isEmpty);
+      });
+
+      test('keeps the first version when the key is overwritten', () async {
+        await backend.write('doc/a.bin', bytes('first version'));
+        final handle = await backend.materialize('doc/a.bin');
+        addTearDown(handle.release);
+        await backend.write('doc/a.bin', bytes('second'));
+
+        expect(await File(handle.path!).readAsBytes(), bytes('first version'));
+        expect(await backend.read('doc/a.bin'), bytes('second'));
+      });
+
+      test('keeps the first version when the key is deleted', () async {
+        await backend.write('doc/a.bin', bytes('first version'));
+        final handle = await backend.materialize('doc/a.bin');
+        addTearDown(handle.release);
+        await backend.delete('doc/a.bin');
+
+        expect(await File(handle.path!).readAsBytes(), bytes('first version'));
+      });
+
+      test('cannot be opened after release, and a second release does '
+          'nothing', () async {
+        await backend.write('doc/a.bin', bytes('object'));
+        final handle = await backend.materialize('doc/a.bin');
+        await handle.release();
+
+        await expectLater(
+          File(handle.path!).readAsBytes(),
+          throwsA(isA<FileSystemException>()),
+        );
+        await handle.release();
+      });
+
+      test('two handles of one key have different paths and release '
+          'independently', () async {
+        await backend.write('doc/a.bin', bytes('object'));
+        final first = await backend.materialize('doc/a.bin');
+        final second = await backend.materialize('doc/a.bin');
+        addTearDown(second.release);
+
+        expect(first.path, isNot(second.path));
+        await first.release();
+        expect(await File(second.path!).readAsBytes(), bytes('object'));
+      });
+
+      test('a missing key throws FileNotFoundError', () async {
+        await expectLater(
+          backend.materialize('doc/none.bin'),
+          throwsA(isA<FileNotFoundError>()),
+        );
+      });
+
+      test('leaves no folder under the handles folder', () async {
+        await backend.write('doc/a.bin', bytes('object'));
+        final handle = await backend.materialize('doc/a.bin');
+        addTearDown(handle.release);
+
+        final handles = Directory('${dir.path}/.cellar/handles');
+        expect(
+          handles.existsSync()
+              ? handles.listSync()
+              : const <FileSystemEntity>[],
+          isEmpty,
+        );
+      });
+    }, testOn: 'linux');
+
+    group('and a descriptor has no path of its own', () {
+      test('is the object itself, told once for two calls', () async {
+        await backend.write('doc/a.bin', bytes('object'));
+        final first = await backend.materialize('doc/a.bin');
+        final second = await backend.materialize('doc/a.bin');
+
+        expect(first.path, '${dir.path}/doc/a.bin');
+        expect(second.path, '${dir.path}/doc/a.bin');
+        expect(first.isSnapshot, isFalse);
+        expect(notices, hasLength(1));
+        await first.release();
+        await second.release();
+      });
+    }, testOn: 'mac-os || windows');
   });
 }

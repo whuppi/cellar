@@ -543,6 +543,9 @@ class VolatileFileSystem implements FileSystemOs {
   bool refuseHardLinks = false;
 
   @override
+  Future<HeldFile?> holdOpen(String path) async => null;
+
+  @override
   Future<void> hardLink(String existingPath, String linkPath) async {
     _mutate();
     if (refuseHardLinks) {

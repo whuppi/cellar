@@ -2205,11 +2205,18 @@ copy there. Neither takes a lock: a link names the old file or the new one,
 each whole. While a backend object holds any handle it touches the file
 `lease` in its instance folder every ten minutes, and the sweep of another
 object removes an instance folder, with its links, once its lease is a day
-old, by the clock and the age of a write temp. Where the filesystem makes no
-links, the handle is the stored file itself, `isSnapshot` is false, and
-`onNotice` says so once. The one limit left: a process suspended for more
-than a day while another instance opens the store loses the names of its
-handles; a file it already has open or mapped is not affected. Held by
+old, by the clock and the age of a write temp. Where links are refused on
+Linux and Android (Android refuses them to apps), the handle is the path of
+a descriptor the backend keeps open, `/proc/<pid>/fd/<n>`: a snapshot, with
+no folder, lease or sweep, and the kernel closes the descriptor when the
+process dies. Where the filesystem makes no links on any other system, the
+handle is the stored file itself, `isSnapshot` is false, and `onNotice` says
+so once. The limits: a process suspended for more than a day while another
+instance opens the store loses the names of its handles (a file it already
+has open or mapped is not affected); a descriptor path means nothing to a
+process of another user and carries no extension. The descriptor case is
+proven on Linux and by the reading of Android's policy, and not yet run on
+a device. Held by
 `test/platform/native/file_system_handle_battery.dart`.
 
 **Changes.** `changes` is a broadcast stream the facade adds to after

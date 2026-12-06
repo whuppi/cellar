@@ -446,7 +446,7 @@ nativeLib.loadModel(handle.path!);        // native: a real filesystem path
 await handle.release();                 // frees temps / revokes the URL
 ```
 
-Decryption is transparent (pass `decrypt: false` for raw ciphertext); `exclusive: true` gets you a private copy you may modify or delete. On a filesystem the handle is a hard link of the stored file, so nothing is copied. A write, a delete or an eviction of the key does not change what the handle reads, and `release()` removes the link. Do not use the path after `release()`. Where the filesystem makes no links, the handle is the stored file itself and `isSnapshot` is false.
+Decryption is transparent (pass `decrypt: false` for raw ciphertext); `exclusive: true` gets you a private copy you may modify or delete. On a filesystem the handle is a hard link of the stored file, so nothing is copied. A write, a delete or an eviction of the key does not change what the handle reads, and `release()` removes the link. Do not use the path after `release()`. On Linux and Android, where links are refused, the handle is the path of a file descriptor that cellar keeps open (`/proc/<pid>/fd/<n>`), and it is a snapshot too; `release()` closes it. Where the filesystem makes no links on any other system, the handle is the stored file itself and `isSnapshot` is false.
 
 <details>
 <summary><b>🧩 live handles vs deletion</b></summary>
