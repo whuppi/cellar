@@ -15,6 +15,7 @@ import 'package:web/web.dart' as web;
 
 import '../../batteries/chunked_swap_battery.dart';
 import '../../harness/hold.dart';
+import '../../harness/timeouts.dart';
 
 var _databases = 0;
 
@@ -289,7 +290,7 @@ void runIndexedDbConditionsBattery() {
       for (final version in seen) {
         expect(version, matches(RegExp(r'^r[0-9a-f]{24}$')));
       }
-    }, timeout: const Timeout(Duration(minutes: 2)));
+    }, timeout: t(10));
 
     test('an unconditional raw write reads nothing, and a conditional one '
         'checks inside its transaction', () async {

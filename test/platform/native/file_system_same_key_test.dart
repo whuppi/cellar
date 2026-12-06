@@ -19,6 +19,7 @@ import '../../harness/holding_disk.dart';
 import '../../harness/same_key_stacks.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
+import '../../harness/timeouts.dart';
 
 const _bound = Duration(seconds: 10);
 
@@ -179,7 +180,7 @@ void main() {
       expect(info.contentType, 'type/$writer');
       expect(info.metadata, {'writer': writer});
     },
-    timeout: const Timeout(Duration(seconds: 30)),
+    timeout: t(10),
   );
 
   test('a prefix delete asked for between the sidecar and the rename of a '
@@ -204,7 +205,7 @@ void main() {
 
     expect(await backend.exists('k'), isFalse);
     expect(await disk.fileExists('/store/k.meta.json'), isFalse);
-  }, timeout: const Timeout(Duration(seconds: 30)));
+  }, timeout: t(10));
 
   test('a write of the source asked for while a move waits to rename commits '
       'after the move', () async {
@@ -233,7 +234,7 @@ void main() {
     expect((await backend.head('b'))!.contentType, 'type/a');
     expect(await backend.read('a'), _bytes(70, 2));
     expect((await backend.head('a'))!.contentType, 'type/b');
-  }, timeout: const Timeout(Duration(seconds: 30)));
+  }, timeout: t(10));
 
   test('a prefix delete on a disk that refuses to delete an open file leaves '
       'the temp of a write that is filling to its writer, which lands '
@@ -257,5 +258,5 @@ void main() {
     expect((await backend.list('photos/')).map((o) => o.key).toList(), [
       'photos/one',
     ]);
-  }, timeout: const Timeout(Duration(seconds: 30)));
+  }, timeout: t(10));
 }

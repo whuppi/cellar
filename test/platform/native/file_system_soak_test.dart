@@ -14,9 +14,9 @@ import 'package:test/test.dart';
 
 import '../../harness/soak.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
 
 const _rounds = 500;
-const _timeout = Timeout(Duration(minutes: 5));
 
 Future<List<String>> _processArguments(List<String> arguments) async {
   final config = await Isolate.packageConfig;
@@ -96,7 +96,7 @@ void main() {
       ], FileSystemBackend(path));
       await _expectNoTemp(path);
     },
-    timeout: _timeout,
+    timeout: t(30),
   );
 
   test(
@@ -109,7 +109,7 @@ void main() {
       ], FileSystemBackend(path));
       await _expectNoTemp(path);
     },
-    timeout: _timeout,
+    timeout: t(40),
   );
 
   const counterRounds = 2000;
@@ -137,7 +137,7 @@ void main() {
     expect(failed.fold(0, (a, b) => a + b), greaterThan(0));
     stdout.writeln('counter, two processes: failed conditions $failed');
     await _expectNoTemp(path);
-  }, timeout: _timeout);
+  }, timeout: t(90));
 
   test('two isolates adding one to a counter with ifMatch lose no increment, '
       'and some conditions fail', () async {
@@ -157,7 +157,7 @@ void main() {
     expect(failed.fold(0, (a, b) => a + b), greaterThan(0));
     stdout.writeln('counter, two isolates: failed conditions $failed');
     await _expectNoTemp(path);
-  }, timeout: _timeout);
+  }, timeout: t(90));
 
   test('without the condition two processes lose increments', () async {
     final path = root.path;
@@ -175,7 +175,7 @@ void main() {
     final value = await counterValue(path);
     stdout.writeln('counter, no condition: $value of ${2 * counterRounds}');
     expect(value, lessThan(2 * counterRounds));
-  }, timeout: _timeout);
+  }, timeout: t(90));
 
   test('ten thousand commits of two processes on one bucket carry ten thousand '
       'different times, rising within each process', () async {
@@ -198,5 +198,5 @@ void main() {
     }
     expect(all, hasLength(10000));
     expect((await FileSystemBackend(path).readClock()).commits, 10000);
-  }, timeout: _timeout);
+  }, timeout: t(200));
 }

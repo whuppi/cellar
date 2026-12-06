@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:test/test.dart';
 
+import '../harness/timeouts.dart';
+
 /// The [StorageBackend] contract, as an executable specification.
 ///
 /// Every backend cellar ships — Local, IndexedDb, Chunked, Encrypted, plus
@@ -547,7 +549,7 @@ void runStorageBackendConformance(
           before,
           reason: 'the listing is as without volumes',
         );
-      });
+      }, timeout: t(6));
     });
 
     // ── copy ────────────────────────────────────────────────────────────

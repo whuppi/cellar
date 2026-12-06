@@ -14,6 +14,7 @@ import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
 import 'stored_bytes_battery.dart';
+import '../harness/timeouts.dart';
 
 const _bound = Duration(seconds: 10);
 
@@ -123,7 +124,7 @@ void runStoredTotalModelMode(
         stack.reseed?.call(seed);
         addTearDown(stack.close);
         await _run(stack, seed, steps, maxTouched, counts, enforceOnWrite);
-      }, timeout: const Timeout(Duration(minutes: 3)));
+      }, timeout: t(50));
     }
   });
 }
