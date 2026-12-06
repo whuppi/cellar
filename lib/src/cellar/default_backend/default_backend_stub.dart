@@ -16,6 +16,15 @@ Future<StorageBackend> initBackendForBucket({
   throw UnsupportedError('Platform not supported');
 }
 
+/// Stub — should never be reached, as [initBackendForBucket].
+Future<StorageBackend?> initPlaintextBackend({
+  required String root,
+  required String bucket,
+  void Function(String message)? onNotice,
+}) {
+  throw UnsupportedError('Platform not supported');
+}
+
 /// Fallback stub — throws on platforms with neither `dart:io` nor
 /// `dart:js_interop`.
 Future<StorageBackend> initDefaultBackend({
