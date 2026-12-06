@@ -453,7 +453,7 @@ Decryption is transparent (pass `decrypt: false` for raw ciphertext); `exclusive
 
 <br>
 
-Deleting a key never invalidates a live handle. POSIX systems give this for free (the file persists until the last descriptor closes). Windows doesn't allow deleting open files at all — so cellar renames the file to a tombstone (rename works with handles open), the delete reports success immediately, and the tombstone is swept on the next `open()`. Tombstones are invisible to `list`/`head` and can't collide with real keys. From your code's view, `delete()` behaves identically on every OS.
+Deleting or overwriting a key never invalidates a read that is open. POSIX systems give this for free (the file persists until the last descriptor closes). Windows allows it only when every open handle shares delete access, so cellar opens its own streamed reads that way, replaces a file with a rename that keeps open handles valid, and deletes by renaming the file to a tombstone, which is swept on the next `open()`. Tombstones are invisible to `list`/`head` and can't collide with real keys. One difference remains on Windows: a handle that does not share delete access, which is what `dart:io` and most programs open, refuses the change for as long as it is open. That is a handle your code or another program opened on the path of a shared `materialize`. A delete or a write of that key waits up to a second and then throws a `WriteError`; ask for `materialize(exclusive: true)` when you hold a file open for long.
 
 </details>
 
