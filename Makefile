@@ -119,9 +119,9 @@ lint-shell:
 #                    - no same-named test files in different
 #                      directories — merge at the location mirroring
 #                      lib/
-#                    - dart:io only in test/platform/native/, the
-#                      runners, test/guards/, or a file marked
-#                      'vm-only: <reason>'
+#                    - dart:io only in test/platform/native/,
+#                      test/stress/, the runners, test/guards/, or a
+#                      file marked 'vm-only: <reason>'
 #                    - the five metadata names a layer keeps in a record
 #                      written as a string only in
 #                      lib/src/core/reserved_metadata.dart
@@ -140,7 +140,8 @@ lint-shell:
 #                    - every battery imported by the native runner and
 #                      the web runner; a test/platform/web/ battery is
 #                      web-runner only; a test/example/ battery is
-#                      example-runner only
+#                      example-runner only; a test/stress/ battery is
+#                      native-stress-runner only
 # ═══════════════════════════════════════════════════════════════════
 
 test-guards:
@@ -188,7 +189,7 @@ test-guards:
 	  echo "$$dupes"; exit 1; fi
 	@bad=$$(grep -rlE "import 'dart:io'" test/ --include="*.dart" \
 	  | grep -v "^test/runners/" | grep -v "^test/platform/native/" \
-	  | grep -v "^test/guards/" \
+	  | grep -v "^test/guards/" | grep -v "^test/stress/" \
 	  | while read -r f; do grep -qi "vm-only:" "$$f" || echo "$$f"; done); \
 	if [ -n "$$bad" ]; then \
 	  echo "dart:io outside test/platform/native/ without a 'vm-only: <reason>'"; \
@@ -200,7 +201,7 @@ test-guards:
 	  echo "batteries, runners are the only other *_test.dart entry points:"; \
 	  echo "$$bad"; exit 1; fi
 	@bad=""; \
-	for f in $$(find test -name "*_battery.dart" ! -path "test/example/*"); do \
+	for f in $$(find test -name "*_battery.dart" ! -path "test/example/*" ! -path "test/stress/*"); do \
 	  rel=$${f#test/}; \
 	  case "$$f" in \
 	    test/platform/web/*) \
@@ -221,6 +222,16 @@ test-guards:
 	done; \
 	if [ -n "$$bad" ]; then \
 	  echo "example battery/runner violation:"; \
+	  printf "$$bad"; exit 1; fi
+	@bad=""; \
+	for f in $$(find test/stress -name "*_battery.dart"); do \
+	  rel=$${f#test/}; \
+	  grep -q "$$rel" test/runners/native_stress_runner_test.dart || bad="$$bad$$f (missing from native stress runner)\n"; \
+	  grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (stress battery in native runner)\n"; \
+	  grep -q "$$rel" test/runners/web_runner_test.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
+	done; \
+	if [ -n "$$bad" ]; then \
+	  echo "stress battery/runner violation:"; \
 	  printf "$$bad"; exit 1; fi
 	@bad=$$(grep -rlE "['\"](generation|chunkCount|totalSize|encrypted|originalSize)['\"]" lib/ --include="*.dart" \
 	  | grep -v "^lib/src/core/reserved_metadata.dart$$" || true); \
