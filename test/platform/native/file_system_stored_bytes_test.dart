@@ -13,8 +13,8 @@ import 'package:test/test.dart';
 
 import '../../batteries/stored_bytes_battery.dart';
 import '../../batteries/stored_total_model_battery.dart';
-import '../../harness/fake_encryptor.dart';
 import '../../harness/kill_points.dart';
+import '../../harness/real_folder_model.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -59,12 +59,6 @@ final class _FailsAfterRename extends VolatileFileSystem {
   }
 }
 
-EncryptedBackend _encrypted(StorageBackend inner) => EncryptedBackend(
-  inner: inner,
-  encryptor: FakeEncryptor(streamChunkSize: 64),
-  keyResolver: const FixedKeyResolver('stored-bytes'),
-);
-
 void main() {
   late Directory tempRoot;
   var counter = 0;
@@ -89,28 +83,20 @@ void main() {
     return plainStack(volatileDisk());
   });
   runStoredBytesBattery('EncryptedBackend over a real folder', () {
-    return plainStack(_encrypted(realFolder()), materializes: true);
+    return plainStack(storedBytesEncrypted(realFolder()), materializes: true);
   });
   runStoredBytesBattery('EncryptedBackend over the volatile disk', () {
-    return plainStack(_encrypted(volatileDisk()));
+    return plainStack(storedBytesEncrypted(volatileDisk()));
   });
   runStoredBytesBattery('a StorageScope over a real folder', () {
     return scopedStack(realFolder());
   });
 
-  runStoredTotalModelBattery(
-    'FileSystemBackend on a real folder',
-    () => plainStack(realFolder()),
-    seeds: 20,
-  );
+  // The model over a real folder, plain and encrypted, runs from the
+  // `file_system_stored_total_model_*` files, one mode each.
   runStoredTotalModelBattery(
     'FileSystemBackend on the volatile disk',
     () => plainStack(volatileDisk()),
-    seeds: 20,
-  );
-  runStoredTotalModelBattery(
-    'EncryptedBackend over a real folder',
-    () => plainStack(_encrypted(realFolder())),
     seeds: 20,
   );
 

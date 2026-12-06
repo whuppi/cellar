@@ -83,27 +83,49 @@ void runStoredTotalModelBattery(
 }) {
   for (final enforce in [false, true]) {
     for (final maxTouched in [4, 1024]) {
-      final mode = enforce ? ', enforceOnWrite' : '';
-      group('stored total model: $label, maxTouched $maxTouched$mode', () {
-        final counts = _Counts();
-        tearDownAll(() {
-          print(
-            'stored total model: $label, maxTouched $maxTouched$mode: known '
-            'at ${counts.known} and estimated at ${counts.estimated} of '
-            '${counts.checks} checks, $seeds seeds of $steps steps',
-          );
-        });
-        for (var seed = 1; seed <= seeds; seed++) {
-          test('seed $seed', () async {
-            final stack = await create();
-            stack.reseed?.call(seed);
-            addTearDown(stack.close);
-            await _run(stack, seed, steps, maxTouched, counts, enforce);
-          }, timeout: const Timeout(Duration(minutes: 3)));
-        }
-      });
+      runStoredTotalModelMode(
+        label,
+        create,
+        seeds: seeds,
+        steps: steps,
+        maxTouched: maxTouched,
+        enforceOnWrite: enforce,
+      );
     }
   }
+}
+
+/// One mode of [runStoredTotalModelBattery]: [seeds] seeded sequences with
+/// this [maxTouched], without or with [enforceOnWrite]. A stack whose every
+/// step waits on a real disk runs each mode from a test file of its own, so
+/// the modes run side by side.
+void runStoredTotalModelMode(
+  String label,
+  FutureOr<StoredBytesStack> Function() create, {
+  required int seeds,
+  required int maxTouched,
+  required bool enforceOnWrite,
+  int steps = 200,
+}) {
+  final mode = enforceOnWrite ? ', enforceOnWrite' : '';
+  group('stored total model: $label, maxTouched $maxTouched$mode', () {
+    final counts = _Counts();
+    tearDownAll(() {
+      print(
+        'stored total model: $label, maxTouched $maxTouched$mode: known '
+        'at ${counts.known} and estimated at ${counts.estimated} of '
+        '${counts.checks} checks, $seeds seeds of $steps steps',
+      );
+    });
+    for (var seed = 1; seed <= seeds; seed++) {
+      test('seed $seed', () async {
+        final stack = await create();
+        stack.reseed?.call(seed);
+        addTearDown(stack.close);
+        await _run(stack, seed, steps, maxTouched, counts, enforceOnWrite);
+      }, timeout: const Timeout(Duration(minutes: 3)));
+    }
+  });
 }
 
 /// The limit of the model's bucket.
