@@ -227,6 +227,42 @@ void main() {
       skip: !Platform.isWindows ? 'a Windows handle' : false,
     );
 
+    test(
+      'Windows: a streamed read in flight stops neither an overwrite nor a '
+      'delete of its key, and reads the object it opened to the end',
+      () async {
+        final dir = await makeTempDir('os_seam_win_');
+        addTearDown(() => dir.delete(recursive: true));
+        final backend = FileSystemBackend(dir.path);
+        final old = Uint8List(300000)..fillRange(0, 300000, 7);
+        await backend.write('k', old);
+
+        Future<List<int>> restOf(StreamIterator<List<int>> stream) async {
+          final bytes = [...stream.current];
+          while (await stream.moveNext()) {
+            bytes.addAll(stream.current);
+          }
+          return bytes;
+        }
+
+        final first = StreamIterator(backend.readStream('k'));
+        expect(await first.moveNext(), isTrue);
+        final watch = Stopwatch()..start();
+        await backend.write('k', Uint8List.fromList([1, 2, 3]));
+        expect(watch.elapsed, lessThan(const Duration(milliseconds: 900)));
+        expect(await backend.read('k'), Uint8List.fromList([1, 2, 3]));
+        expect(await restOf(first), old);
+
+        await backend.write('k', old);
+        final second = StreamIterator(backend.readStream('k'));
+        expect(await second.moveNext(), isTrue);
+        await backend.delete('k');
+        expect(await backend.exists('k'), isFalse);
+        expect(await restOf(second), old);
+      },
+      skip: !Platform.isWindows ? 'a Windows handle' : false,
+    );
+
     test('a file replaced over and over is never absent to a reader that opens '
         'it all along', () async {
       final dir = await makeTempDir('os_seam_replace_');

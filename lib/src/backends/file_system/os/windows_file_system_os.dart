@@ -152,12 +152,18 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
 
   // A read opens the file, and another process that commits the same key
   // has it without sharing for an instant: the open is tried again. A
-  // streamed read opens on its first listen inside `dart:io` and is not
-  // tried again.
+  // streamed read holds its file for as long as its listener takes, so it
+  // opens with delete sharing ([_readSharingDelete]) and stops no write.
+  // A copy needs no such handle: a write of the source goes through while
+  // the SDK's copy runs, and the copy holds the file it opened (measured on
+  // Windows 11).
 
   @override
   Future<Uint8List> readFile(String path) =>
       retryWhileShared(() => super.readFile(path));
+
+  @override
+  Stream<List<int>> openRead(String path) => _readSharingDelete(path);
 
   @override
   Future<Uint8List> readFileRange(
@@ -282,6 +288,54 @@ final class _WindowsLock implements StoreLock {
   }
 }
 
+// ── A streamed read that shares delete access ──
+
+/// The bytes of the file at [path], read through a handle that shares delete
+/// access, so a rename over the file or a delete of it goes through while
+/// the stream is open; the stream goes on reading the file it opened.
+///
+/// A handle `dart:io` opens shares no delete access. When this open is
+/// refused the read goes to `dart:io`, which reports why in its own types.
+/// Each chunk is read on the calling isolate's thread, and the event loop
+/// runs between two chunks.
+Stream<List<int>> _readSharingDelete(String path) async* {
+  final name = path.toNativeUtf16();
+  final handle = _createFile(
+    name,
+    _genericRead,
+    _shareRead | _shareWrite | _shareDelete,
+    nullptr,
+    _openExisting,
+    _attributeNormal | _sequentialScan,
+    0,
+  );
+  calloc.free(name);
+  if (handle == _invalidHandle) {
+    yield* File(path).openRead();
+    return;
+  }
+  final buffer = calloc<Uint8>(_readChunk);
+  final count = calloc<Uint32>();
+  try {
+    while (true) {
+      if (_readFile(handle, buffer, _readChunk, count, nullptr) == 0) {
+        throw FileSystemException('read failed', path);
+      }
+      if (count.value == 0) return;
+      yield Uint8List.fromList(buffer.asTypedList(count.value));
+      await Future<void>.delayed(Duration.zero);
+    }
+  } finally {
+    calloc
+      ..free(buffer)
+      ..free(count);
+    _closeHandle(handle);
+  }
+}
+
+/// The bytes one `ReadFile` call asks for, the size `dart:io` reads by.
+const int _readChunk = 65536;
+
 // ── A rename with POSIX semantics ──
 
 /// Renames [fromPath] over [toPath] with `FILE_RENAME_FLAG_POSIX_SEMANTICS`,
@@ -344,11 +398,13 @@ bool _replaceWithPosixSemantics(String fromPath, String toPath) {
 const int _deleteAccess = 0x00010000;
 const int _synchronize = 0x00100000;
 const int _genericWrite = 0x40000000;
+const int _genericRead = 0x80000000;
 const int _shareRead = 0x1;
 const int _shareWrite = 0x2;
 const int _shareDelete = 0x4;
 const int _openExisting = 3;
 const int _attributeNormal = 0x80;
+const int _sequentialScan = 0x08000000;
 const int _invalidHandle = -1;
 
 /// `FileRenameInfoEx` in `FILE_INFO_BY_HANDLE_CLASS`.
@@ -380,6 +436,19 @@ final int Function(int, int, Pointer<Void>, int) _setFileInformationByHandle =
       Int32 Function(IntPtr, Int32, Pointer<Void>, Uint32),
       int Function(int, int, Pointer<Void>, int)
     >('SetFileInformationByHandle');
+
+final int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)
+_readFile = _kernel32
+    .lookupFunction<
+      Int32 Function(
+        IntPtr,
+        Pointer<Uint8>,
+        Uint32,
+        Pointer<Uint32>,
+        Pointer<Void>,
+      ),
+      int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)
+    >('ReadFile');
 
 final int Function(int) _flushFileBuffers = _kernel32
     .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
