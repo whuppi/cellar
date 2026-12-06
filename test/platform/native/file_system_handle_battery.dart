@@ -13,6 +13,7 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
@@ -62,12 +63,20 @@ Future<Process> _holdWithoutDeleteSharing(
 
 /// The real disk of the machine, on which every hard link is refused as a
 /// filesystem that has none refuses it.
-final class _NoLinksOs extends DefaultFileSystemOs {
+mixin _RefusesLinks on FileSystemOs {
   @override
   Future<void> hardLink(String existingPath, String linkPath) => Future.error(
     FileSystemException('links refused', linkPath, const OSError('EPERM', 1)),
   );
 }
+
+final class _NoLinksPosixOs extends DefaultFileSystemOs with _RefusesLinks {}
+
+final class _NoLinksWindowsOs extends WindowsFileSystemOs with _RefusesLinks {}
+
+/// The port of this system, refusing links.
+FileSystemOs _noLinksOs() =>
+    Platform.isWindows ? _NoLinksWindowsOs() : _NoLinksPosixOs();
 
 void registerFileSystemHandleTests() {
   group('a filesystem handle', () {
@@ -454,7 +463,7 @@ void registerFileSystemHandleTests() {
       notices = [];
       backend = FileSystemBackend(
         dir.path,
-        os: _NoLinksOs(),
+        os: _noLinksOs(),
         onNotice: notices.add,
       );
       addTearDown(backend.dispose);
