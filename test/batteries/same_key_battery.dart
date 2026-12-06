@@ -19,11 +19,11 @@ typedef SameKeyStack = ({
   /// records no manifest names, a write temp, a per-key entry).
   Future<void> Function() checkResidue,
 
-  /// Holds the next `updateMetadata` that reaches the stack's inner backend
-  /// until the hold is released. Only a stack whose streamed write ends with
-  /// an `updateMetadata` offers it. `arrivals` counts the `updateMetadata`
-  /// calls made since, the held one included.
-  ({Hold hold, int Function() arrivals}) Function()? holdNextUpdateMetadata,
+  /// Holds the next `writeStream` that reaches the stack's inner backend open
+  /// after the inner backend has stored the object, until the hold is
+  /// released. `arrivals` counts the `writeStream` calls made since, the held
+  /// one included.
+  ({Hold hold, int Function() arrivals}) Function()? holdNextWriteStreamEnd,
 
   /// Holds the next `readRange` that reaches the stack's inner backend.
   Hold Function()? holdNextRangeRead,
@@ -130,9 +130,9 @@ Future<void> _expectObject(
 /// write of the key waits for the first one's stream to finish: the scenarios
 /// then never await the second writer before the first has finished, and the
 /// writer started later wins. [reportsProgress] is false for a backend whose
-/// `writeStream` does not call `onProgress`. [holdsMetadataStep],
+/// `writeStream` does not call `onProgress`. [holdsStreamEnd],
 /// [holdsRangeRead] and [holdsPrefixDelete] are true for a stack that offers
-/// `SameKeyStack.holdNextUpdateMetadata`, `holdNextRangeRead` and
+/// `SameKeyStack.holdNextWriteStreamEnd`, `holdNextRangeRead` and
 /// `holdNextDeletePrefix`; [encrypts] is true for a stack whose objects are
 /// encrypted by default, where a range read is also tried on a plaintext one.
 void runSameKeyBattery(
@@ -140,7 +140,7 @@ void runSameKeyBattery(
   FutureOr<SameKeyStack> Function() create, {
   required bool serialisesStreams,
   bool reportsProgress = true,
-  bool holdsMetadataStep = false,
+  bool holdsStreamEnd = false,
   bool holdsRangeRead = false,
   bool holdsPrefixDelete = false,
   bool encrypts = false,
@@ -453,19 +453,19 @@ void runSameKeyBattery(
       }, timeout: _testTimeout);
     });
 
-    if (holdsMetadataStep) {
+    if (holdsStreamEnd) {
       test('two streamed writes of different lengths leave a size that is the '
           'length of what a read returns', () async {
-        final held = stack.holdNextUpdateMetadata!();
+        final held = stack.holdNextWriteStreamEnd!();
         final a = streamed(older, 'a');
         await a.feedFirstHalf();
         final aEnded = a.finishLater();
         await held.hold.reached.timeout(_bound);
-        // A has stored its bytes and waits to record its size.
+        // A has stored its object and has not returned.
         final b = streamed(newer, 'b');
         final bEnded = b.finishLater();
-        // A stack that does not hold the key lets B record its size now, and
-        // the wait ends as soon as it has; a stack that holds it never does,
+        // A stack that does not hold the key lets B write now, and the wait
+        // ends as soon as it has arrived; a stack that holds it never does,
         // and the wait runs out.
         for (var i = 0; i < 80 && held.arrivals() < 2; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -477,9 +477,9 @@ void runSameKeyBattery(
         await expectWriter(newer, 'b');
       }, timeout: _testTimeout);
 
-      test('a buffered write asked for between the two steps of a streamed '
-          'write commits after them, whole', () async {
-        final held = stack.holdNextUpdateMetadata!();
+      test('a buffered write asked for while a streamed write has stored its '
+          'object and not returned commits after it, whole', () async {
+        final held = stack.holdNextWriteStreamEnd!();
         final a = streamed(older, 'a');
         await a.feedFirstHalf();
         final aEnded = a.finishLater();
@@ -501,9 +501,9 @@ void runSameKeyBattery(
         await expectWriter(newer, 'b');
       }, timeout: _testTimeout);
 
-      test('a prefix delete between the two steps of a streamed write leaves '
-          'a write that completes and a key that does not exist', () async {
-        final held = stack.holdNextUpdateMetadata!();
+      test('a prefix delete after a streamed write stored its object leaves a '
+          'write that completes and a key that does not exist', () async {
+        final held = stack.holdNextWriteStreamEnd!();
         final a = streamed(older, 'a');
         await a.feedFirstHalf();
         final aEnded = a.finishLater();

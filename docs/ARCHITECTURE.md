@@ -193,9 +193,18 @@ Each names the test, or says that none exists.
    implements `FileEncryptor` + `EncryptionKeyResolver`, and the
    `EncryptedBackend` decorator applies them with streaming chunks and
    per-chunk MACs. Encrypted files are self-describing (magic header);
-   identifying a file never consults external state. Held by
-   `test/batteries/encrypted_battery.dart`, which runs against a fake
-   encryptor from `test/harness/`.
+   identifying a file never consults external state. An encrypted streamed
+   write is one commit of the inner backend: its plaintext size is not known
+   until the stream ends, but follows from the stored length and the chunk
+   size, which the encryptor's header carries before the first byte is
+   stored, so that chunk size goes into the commit's metadata
+   (`cellar.encryptionChunkSize`) and `head` and `list` derive the size with
+   no byte read. An encryptor may choose its own chunk size: the stored one
+   is the header's. An object an older version stored (a size in
+   `originalSize`, or no size at all) is read as before. Held by
+   `test/batteries/encrypted_battery.dart` and
+   `test/batteries/encrypted_one_commit_battery.dart`, which run against a
+   fake encryptor from `test/harness/`.
 9. **Operations on one key at the same time are safe on one machine for the
    filesystem, across every window and worker of the origin for IndexedDB in
    a secure context, and inside one process for everything else.** On the
@@ -236,9 +245,10 @@ Each names the test, or says that none exists.
    once before it creates its folder and temp). A buffered filesystem write
    holds its key for its short fill, since its bytes are in memory. The encryption layer
    serialises every change of one key, but `deletePrefix` through it takes
-   no queue, since it would wait for a stream: a streamed write whose second
-   step finds the object deleted completes, the write having happened
-   before the delete. Encrypted reads see one object too: `readStream` and
+   no queue, since it would wait for a stream: a streamed write that a
+   prefix delete crosses ends as the inner backend's own streamed write
+    does (over the chunk layer, with `WriteError`).
+   Encrypted reads see one object too: `readStream` and
    `read` consume one read of the inner object and cut it into chunks
    themselves, and `readRange`, which needs several inner calls, is checked
    against the inner head before and after and starts over (at most four
@@ -925,8 +935,8 @@ over either) returns null versions and throws
 changes anything. It never performs the call without the condition. The
 encryption layer and `ForwardingBackend` pass conditions and versions through
 untouched and answer their inner backend's `conditions`; a streamed encrypted
-write is two commits of the inner backend, the condition goes on the first, and
-the version read afterwards is the one after the second.
+write is one commit of the inner backend, so the condition is on it and the
+version read afterwards is the one the write made.
 
 **`patchMetadata`** is a read and a conditional write where the backend has
 conditions: it reads the object, builds the merged metadata and writes it with
@@ -1633,8 +1643,7 @@ corrects it.
 **Limits.** Without file locks (`onNotice` of the filesystem backend says so) the
 count is not exact. A scope with a key prefix hears of commits under other
 prefixes, a false alarm that costs a walk. An engine's writes to a database file
-are never counted. An encrypted streamed write's temp commit counts as a commit
-(it goes away when that write becomes one commit).
+are never counted.
 
 **Owed cleanups.** When another instance reads a key, a commit cannot remove the
 old chunks of it, and the cleanup it owes is refused. The chunk layer keeps up to

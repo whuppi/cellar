@@ -17,7 +17,11 @@ void _metadataValidation() {
   group('reserved metadata names', () {
     test('the stored names are the frozen strings', () {
       expect(chunkedMetadataNames, {'generation', 'chunkCount', 'totalSize'});
-      expect(encryptedMetadataNames, {'encrypted', 'originalSize'});
+      expect(encryptedMetadataNames, {
+        'encrypted',
+        'originalSize',
+        'cellar.encryptionChunkSize',
+      });
     });
 
     test('the union is exactly the two layers\' sets', () {

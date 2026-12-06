@@ -19,7 +19,7 @@ const int sameKeyEncryptionChunkSize = 64;
 SameKeyStack memorySameKeyStack() => (
   backend: InMemoryBackend(),
   checkResidue: _nothing,
-  holdNextUpdateMetadata: null,
+  holdNextWriteStreamEnd: null,
   holdNextRangeRead: null,
   holdNextDeletePrefix: null,
 );
@@ -35,7 +35,7 @@ SameKeyStack chunkedSameKeyStack({required bool atomic}) {
     checkResidue: chunkResidueCheck(chunked, () async {
       return [for (final info in await memory.list('')) info.key];
     }),
-    holdNextUpdateMetadata: null,
+    holdNextWriteStreamEnd: null,
     holdNextRangeRead: null,
     holdNextDeletePrefix: backing.holdNextDeletePrefix,
   );
@@ -52,7 +52,7 @@ SameKeyStack encryptedSameKeyStack(SameKeyStack inner) {
       keyResolver: const FixedKeyResolver('same-key'),
     ),
     checkResidue: inner.checkResidue,
-    holdNextUpdateMetadata: faulty.holdNextUpdateMetadata,
+    holdNextWriteStreamEnd: faulty.holdNextWriteStreamEnd,
     holdNextRangeRead: faulty.holdNextReadRange,
     holdNextDeletePrefix: inner.holdNextDeletePrefix,
   );
@@ -97,7 +97,7 @@ void runPureSameKeyBatteries() {
       'EncryptedBackend over $name',
       () => encryptedSameKeyStack(inner()),
       serialisesStreams: true,
-      holdsMetadataStep: true,
+      holdsStreamEnd: true,
       holdsRangeRead: true,
       holdsPrefixDelete: holdsPrefixDelete,
       encrypts: true,

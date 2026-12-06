@@ -42,12 +42,13 @@ import 'package:cellar/src/core/write_options.dart';
 /// ## Operations on one key at the same time
 ///
 /// Every change of one key runs inside a queue for the key: `write`,
-/// `writeStream` (the encrypted one is two calls of the inner backend, its
-/// bytes and then its size), `updateMetadata`, `delete`, `copy` and `move`.
-/// A streamed write therefore holds its key until its stream ends, and every
-/// other change of the key waits for it. `deletePrefix` takes no queue, since
-/// it would wait for a stream: a streamed write whose second step finds the
-/// object gone completes, the write having happened before the delete.
+/// `writeStream` (the encrypted one is one call of the inner backend),
+/// `updateMetadata`, `delete`, `copy` and `move`. A streamed write therefore
+/// holds its key until its stream ends, and every other change of the key
+/// waits for it. `deletePrefix` takes no queue, since it would wait for a
+/// stream: a streamed write that a prefix delete crosses ends as the inner
+/// backend's own streamed write does (over the chunk layer, with a
+/// [WriteError]).
 ///
 /// A read sees one object. `read` and `readStream` consume one read of the
 /// inner object, cut it into chunks and decide from its first bytes whether
@@ -59,29 +60,28 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// `ifAbsent`, `ifMatch` and the versions of `ObjectInfo` are the inner
 /// backend's, and this layer offers conditions when it does. An encrypted
-/// streamed write is two commits of the inner backend: the condition goes on
-/// the first, and the version a caller reads afterwards is the one after the
-/// second.
+/// streamed write is one commit of the inner backend: the condition is on it,
+/// and the version a caller reads afterwards is the one the write made.
 //
 // DESIGN NOTES.
 //
-// 1. writeStream patches metadata AFTER the stream completes. During
-//    streaming encrypt, the original (plaintext) size isn't known
-//    until every chunk has been processed. The file header gets a
-//    provisional originalSize=0; once the stream finishes,
-//    updateMetadata writes the real size into the sidecar. head and
-//    readRange take the size from the header, else the sidecar, else
-//    the ciphertext length; readStream and read need none of them,
-//    since the end of the stream says which chunk is the last. Not a
-//    hack — it's how streaming encryption works when total size isn't
-//    known upfront.
+// 1. The plaintext size of a streamed object is not known until the stream
+//    ends, but it follows exactly from the stored length once the chunk size
+//    is known, and the chunk size is final when the encryptor emits its
+//    header. writeStream therefore takes the header off the encrypted stream
+//    before the inner write starts and stores the chunk size it carries
+//    (metaEncryptionChunkSize) in the one commit. The file header gets a
+//    provisional originalSize=0. head and list take the size from
+//    originalSize (a buffered write), else from the chunk size and the stored
+//    length, else (head only) from the header; readStream and read need
+//    none of them, since the end of the stream says which chunk is the last.
 //
 // 2. Reads auto-detect encryption via magic header bytes, not via
 //    metadata. So a file encrypted on one backend is readable on any
 //    other backend that returns the same bytes — no external state
-//    needed to decide "is this encrypted." The sidecar is
-//    supplementary (carries originalSize for streamed writes); it is
-//    not authoritative for the encrypted/plaintext decision.
+//    needed to decide "is this encrypted." The metadata is
+//    supplementary (carries the size facts); it is not authoritative for
+//    the encrypted/plaintext decision.
 //
 // 3. copy() re-encrypts when source and destination resolve to
 //    different encryption keys (cross-tenant copies, key rotation).
@@ -185,7 +185,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
     // Every change of a key waits for the one that holds it, so a write
-    // never lands between the two steps of a streamed write.
+    // never lands while a streamed write of the key fills.
     if (!shouldEncrypt) {
       return _queue.run(key, () => _inner.write(key, bytes, options));
     }
@@ -216,9 +216,8 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     _refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
-    // The key is held until the caller's stream ends: a streamed write of an
-    // encrypted object is two steps of the inner backend (its bytes, then its
-    // size), and a plain one must not land between them.
+    // The key is held until the caller's stream ends, so no other change of
+    // the key lands while the stream fills.
     if (!shouldEncrypt) {
       return _queue.run(
         key,
@@ -240,52 +239,95 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     final encKey = await _resolveKey(key, options);
 
     // True streaming encrypt — per-chunk MACs, never buffers whole file.
-    // Track original plaintext size by counting input bytes BEFORE encryption.
     // Progress is reported here, in plaintext space — the inner backend
     // only sees ciphertext counts (header + MAC overhead), which would
     // skew a progress bar sized to the source.
-    var totalPlainSize = 0;
+    var plainBytes = 0;
     final countingStream = byteStream.map((chunk) {
-      totalPlainSize += chunk.length;
-      options.onProgress?.call(totalPlainSize, null);
+      plainBytes += chunk.length;
+      options.onProgress?.call(plainBytes, null);
       return chunk;
     });
 
-    final encryptedStream = _encryptor.encryptStream(countingStream, encKey);
-
-    // Write encrypted stream to the inner backend.
-    // Initial metadata has metaEncrypted flag but not originalSize
-    // (we don't know it yet — the stream hasn't been fully consumed).
-    // onProgress is deliberately absent: the counting stream above
-    // already reports it in plaintext space.
-    final encOptions = WriteOptions(
-      contentType: options.contentType,
-      metadata: {...options.metadata, metaEncrypted: 'true'},
-      ifAbsent: options.ifAbsent,
-      ifMatch: options.ifMatch,
+    final encrypted = StreamIterator<List<int>>(
+      _encryptor.encryptStream(
+        countingStream,
+        encKey,
+        chunkSize: FileEncryptor.defaultChunkSize,
+      ),
     );
-
-    await _inner.writeStream(key, encryptedStream, encOptions);
-
-    // Stream is fully consumed now — totalPlainSize is final.
-    // Patch the sidecar metadata with the correct originalSize.
-    // updateMetadata only touches the .meta.json sidecar (native)
-    // or the metadata fields of the IndexedDB record (web).
-    // It does NOT re-read or re-write the file bytes.
     try {
-      await _inner.updateMetadata(
+      // The plaintext size is not known until the stream ends, but it
+      // follows from the stored length and the chunk size, which is final
+      // when the header is emitted. Taking the header first puts that chunk
+      // size into the metadata of the one commit. It is the header's, not
+      // the size asked for: an encryptor may choose its own.
+      final first = await _takeHeader(key, encrypted);
+      final int chunkSize;
+      try {
+        chunkSize = _encryptor
+            .parseHeader(Uint8List.sublistView(first, 0, _encryptor.headerSize))
+            .chunkSize;
+      } on Object catch (error, stack) {
+        // A header the encryptor itself refuses fails the write, which no
+        // object comes from; the finally below cancels the stream.
+        Error.throwWithStackTrace(WriteError(key, cause: error), stack);
+      }
+      // onProgress is deliberately absent: the counting stream above
+      // already reports it in plaintext space.
+      await _inner.writeStream(
         key,
-        contentType: options.contentType,
-        metadata: {
-          ...options.metadata,
-          metaEncrypted: 'true',
-          metaOriginalSize: totalPlainSize.toString(),
-        },
+        _replayed(first, encrypted),
+        WriteOptions(
+          contentType: options.contentType,
+          metadata: {
+            ...options.metadata,
+            metaEncrypted: 'true',
+            if (chunkSize > 0) metaEncryptionChunkSize: chunkSize.toString(),
+          },
+          ifAbsent: options.ifAbsent,
+          ifMatch: options.ifMatch,
+        ),
       );
-    } on FileNotFoundError {
-      // A prefix delete removed the object between the two steps (it takes
-      // no queue, since it would wait for a stream). The write happened, and
-      // then the delete did.
+    } finally {
+      // However the inner write ended, the encrypted stream, and through it
+      // the caller's, is not left open.
+      await encrypted.cancel();
+    }
+  }
+
+  /// The bytes of [encrypted] up to and including its header, which may come
+  /// in any number of events and together with data.
+  Future<Uint8List> _takeHeader(
+    String key,
+    StreamIterator<List<int>> encrypted,
+  ) async {
+    var taken = Uint8List(0);
+    while (taken.length < _encryptor.headerSize) {
+      if (!await encrypted.moveNext()) {
+        throw WriteError(
+          key,
+          cause: "the encryptor's stream ended before its header",
+        );
+      }
+      taken = _joined(taken, encrypted.current);
+    }
+    return taken;
+  }
+
+  /// [first], then the rest of [rest]; [rest] is cancelled when the listener
+  /// stops.
+  Stream<List<int>> _replayed(
+    Uint8List first,
+    StreamIterator<List<int>> rest,
+  ) async* {
+    try {
+      yield first;
+      while (await rest.moveNext()) {
+        yield rest.current;
+      }
+    } finally {
+      await rest.cancel();
     }
   }
 
@@ -547,15 +589,15 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     if (info == null) return null;
 
     // For encrypted files, report the PLAINTEXT size — ObjectInfo.size is
-    // a logical-size guarantee. Sidecar first (no byte reads); otherwise
-    // resolve from the header / ciphertext framing. A header that can't
-    // even parse means the object can't be decrypted at all — surface
-    // that as corruption instead of quietly reporting ciphertext size.
+    // a logical-size guarantee. The metadata first (no byte reads): the
+    // size a buffered write stored, else the size that follows from the
+    // chunk size a streamed write stored; otherwise resolve from the header
+    // / ciphertext framing. A header that can't even parse means the object
+    // can't be decrypted at all — surface that as corruption instead of
+    // quietly reporting ciphertext size.
     if (info.metadata[metaEncrypted] == 'true') {
-      final sidecarSize = int.tryParse(info.metadata[metaOriginalSize] ?? '');
-      if (sidecarSize != null) {
-        return _asSeen(info, size: sidecarSize);
-      }
+      final named = _namedSize(info, strict: true);
+      if (named != null) return _asSeen(info, size: named);
       final g = await _resolveGeometry(key, info);
       return _asSeen(info, size: g.originalSize);
     }
@@ -563,9 +605,36 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     return info;
   }
 
+  /// The plaintext size the metadata of the encrypted object [info] names,
+  /// with no byte read: [metaOriginalSize] (a buffered write, and a streamed
+  /// one an older version stored), else the size that follows from
+  /// [metaEncryptionChunkSize] and the stored length. Null when it names
+  /// neither. A chunk size over a stored length shorter than its own framing
+  /// throws [CorruptedFileError] when [strict], and names nothing otherwise.
+  int? _namedSize(ObjectInfo info, {required bool strict}) {
+    final original = int.tryParse(info.metadata[metaOriginalSize] ?? '');
+    if (original != null) return original;
+    final chunkSize = int.tryParse(
+      info.metadata[metaEncryptionChunkSize] ?? '',
+    );
+    if (chunkSize == null || chunkSize <= 0) return null;
+    final geometry = _framedGeometry(
+      storedSize: info.size,
+      chunkSize: chunkSize,
+      headerSize: _encryptor.headerSize,
+      macSize: _encryptor.chunkMacSize,
+    );
+    if (geometry != null) return geometry.originalSize;
+    if (!strict) return null;
+    throw CorruptedFileError(
+      info.key,
+      cause: 'ciphertext shorter than its own framing',
+    );
+  }
+
   /// [info] as a caller sees it: an encrypted object's metadata holds only
-  /// what the caller wrote, since [metaEncrypted] and [metaOriginalSize]
-  /// are this layer's own, and [ObjectInfo.encrypted] says what they said.
+  /// what the caller wrote, since [encryptedMetadataNames] are this layer's
+  /// own, and [ObjectInfo.encrypted] says what they said.
   /// [size] replaces the stored (ciphertext) size.
   ObjectInfo _asSeen(ObjectInfo info, {required int size}) => info.copyWith(
     size: size,
@@ -612,12 +681,15 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
 
   // ── List ──
 
-  /// Lists with PLAINTEXT sizes where the sidecar carries them.
+  /// Lists with PLAINTEXT sizes where the metadata carries them: the size a
+  /// buffered write stored, or the one that follows from the chunk size a
+  /// streamed write stored.
   ///
   /// Unlike [head], list() never probes file headers — one byte-read per
   /// entry would make directory listings O(total content). The rare
-  /// crash-window entry whose sidecar size is missing reports its
-  /// ciphertext size here; call [head] on it for the derived exact size.
+  /// crash-window entry that names neither, and an entry whose stored length
+  /// is shorter than its own framing, report their ciphertext size here;
+  /// call [head] on it for the derived exact size, or the corruption.
   @override
   Future<List<ObjectInfo>> list(String prefix) async {
     checkNotDisposed();
@@ -627,13 +699,13 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
         // One-shot plaintext temps are internal bookkeeping, not user
         // objects — a crash can leave one behind until the next sweep.
         .where((info) => !info.key.contains(decryptTempMarker))
-        // Correct sizes for encrypted files using sidecar metadata.
+        // Correct sizes for encrypted files using their metadata.
         .map((info) {
           if (info.metadata[metaEncrypted] == 'true') {
-            final originalSize = int.tryParse(
-              info.metadata[metaOriginalSize] ?? '',
+            return _asSeen(
+              info,
+              size: _namedSize(info, strict: false) ?? info.size,
             );
-            return _asSeen(info, size: originalSize ?? info.size);
           }
           return info;
         })
@@ -773,11 +845,11 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   }) async {
     checkNotDisposed();
     _refuseOwnNames(key, metadata);
-    // Preserve the internal encryption flags. metadata is REPLACED, not merged,
-    // so passing only user metadata would strip metaEncrypted/metaOriginalSize —
-    // leaving readStream, readRange, and head unable to tell the object is
-    // encrypted, handing back ciphertext as plaintext. The head and the update
-    // are one step of the key's queue.
+    // Preserve the internal encryption names. metadata is REPLACED, not
+    // merged, so passing only user metadata would strip
+    // [encryptedMetadataNames] — leaving readStream, readRange, and head
+    // unable to tell the object is encrypted, handing back ciphertext as
+    // plaintext. The head and the update are one step of the key's queue.
     return _queue.run(key, () async {
       final info = await _inner.head(key);
       if (info == null || info.metadata[metaEncrypted] != 'true') {
@@ -788,14 +860,13 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
           ifMatch: ifMatch,
         );
       }
-      final originalSize = info.metadata[metaOriginalSize];
       return _inner.updateMetadata(
         key,
         contentType: contentType,
         metadata: {
           ...metadata,
-          metaEncrypted: 'true',
-          metaOriginalSize: ?originalSize,
+          for (final name in encryptedMetadataNames)
+            if (info.metadata[name] case final value?) name: value,
         },
         ifMatch: ifMatch,
       );
@@ -810,15 +881,15 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   ///
   /// Truth chain:
   /// 1. The file header's `originalSize`, when > 0 (buffered writes).
-  /// 2. The sidecar's `originalSize` (streamed writes, after the
-  ///    metadata patch that ends writeStream).
-  /// 3. Derived from the ciphertext length alone — the crash window
-  ///    where a streamed write finished its bytes but the sidecar patch
-  ///    never ran. The framing is header + N×(chunk + MAC) with a short
-  ///    final unit, so the length determines the geometry exactly.
-  ///    (This is why FileEncryptor.parseHeader's chunkSize and nonce
-  ///    must be final at stream start — only the size may be
-  ///    provisional.)
+  /// 2. The metadata's `originalSize` (a streamed write of an older
+  ///    version, after the metadata patch that ended it).
+  /// 3. Derived from the ciphertext length and the header's chunk size,
+  ///    which every streamed object of this version, and an older one whose
+  ///    metadata patch never ran, is read by. The framing is
+  ///    header + N×(chunk + MAC) with a short final unit, so the length
+  ///    determines the geometry exactly. (This is why
+  ///    FileEncryptor.parseHeader's chunkSize and nonce must be final at
+  ///    stream start — only the size may be provisional.)
   Future<
     ({
       int originalSize,
@@ -843,27 +914,23 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
         ? (originalSize + header.chunkSize - 1) ~/ header.chunkSize
         : header.chunkCount;
 
-    if (originalSize == 0 && header.chunkSize > 0) {
-      final payload = info.size - header.headerSize;
-      final unit = header.chunkSize + _encryptor.chunkMacSize;
-      if (payload > 0) {
-        chunkCount = (payload + unit - 1) ~/ unit;
-        final lastUnit = payload - (chunkCount - 1) * unit;
-        // A final unit of exactly one MAC is a legal empty final chunk —
-        // the encoding of a zero-byte file (every file carries at least
-        // one chunk). Anything SHORTER than a bare MAC means the
-        // ciphertext is shorter than its own framing. Truncation forgery
-        // is not this check's job; chunk MAC verification catches it.
-        if (lastUnit < _encryptor.chunkMacSize) {
-          throw CorruptedFileError(
-            key,
-            cause: 'ciphertext shorter than its own framing',
-          );
-        }
-        originalSize =
-            (chunkCount - 1) * header.chunkSize +
-            (lastUnit - _encryptor.chunkMacSize);
+    if (originalSize == 0 &&
+        header.chunkSize > 0 &&
+        info.size - header.headerSize > 0) {
+      final derived = _framedGeometry(
+        storedSize: info.size,
+        chunkSize: header.chunkSize,
+        headerSize: header.headerSize,
+        macSize: _encryptor.chunkMacSize,
+      );
+      if (derived == null) {
+        throw CorruptedFileError(
+          key,
+          cause: 'ciphertext shorter than its own framing',
+        );
       }
+      originalSize = derived.originalSize;
+      chunkCount = derived.chunkCount;
     }
 
     return (
@@ -1092,6 +1159,33 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     markDisposed();
     _cacheFills.clear();
   }
+}
+
+/// The plaintext size and chunk count of an object stored as `header + N ×
+/// (chunk + MAC)` with a short final unit, from its [storedSize] alone.
+///
+/// A final unit of exactly one MAC is a legal empty final chunk — the
+/// encoding of a zero-byte file, since every file carries at least one chunk.
+/// Null when [storedSize] is shorter than the header and one MAC, or ends
+/// inside the MAC of its last unit: the object is shorter than its own
+/// framing. Truncation forgery is not this check's job; chunk MAC
+/// verification catches it. [chunkSize] must be above zero.
+({int originalSize, int chunkCount})? _framedGeometry({
+  required int storedSize,
+  required int chunkSize,
+  required int headerSize,
+  required int macSize,
+}) {
+  final payload = storedSize - headerSize;
+  if (payload < macSize) return null;
+  final unit = chunkSize + macSize;
+  final chunkCount = (payload + unit - 1) ~/ unit;
+  final lastUnit = payload - (chunkCount - 1) * unit;
+  if (lastUnit < macSize) return null;
+  return (
+    originalSize: (chunkCount - 1) * chunkSize + (lastUnit - macSize),
+    chunkCount: chunkCount,
+  );
 }
 
 /// A range read that returned fewer bytes than the object it was made on
