@@ -66,7 +66,7 @@ void main() {
       expect(calls.made, ['full']);
     });
 
-    test('says the volume could not make the write durable to strict', () {
+    test('says the disk could not make the write durable to strict', () {
       expect(
         flushFailureMessage(PosixSync.fullFsync),
         allOf(contains('F_FULLFSYNC'), contains('strict level')),

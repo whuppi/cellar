@@ -594,7 +594,7 @@ try {
 | `PreconditionFailedError` | A write with `ifAbsent` or `ifMatch`, or a delete or metadata change with `ifMatch`, found the object in another state; carries `key`, `expected` and `actual` (the version now, null for no object), and nothing was changed |
 | `ConditionsUnsupportedError` | A conditional call on a backend that cannot check a condition (`capabilities.conditions` is false); nothing was changed |
 | `WriteError` | The write itself failed (permission denied, a failed flush, a device error, the browser aborted the transaction); on the filesystem, any `FileSystemException` of a write, delete, copy or metadata change |
-| `StorageFullError` | A `WriteError` for a full store: on the filesystem, the volume has no room or the user is over their quota; on web, the origin's storage quota is used up. The write did not happen; free space or tell the user |
+| `StorageFullError` | A `WriteError` for a full store: on the filesystem, the disk has no room or the user is over their quota; on web, the origin's storage quota is used up. The write did not happen; free space or tell the user |
 | `ReadError` | The store could not be read (permission denied, a device error, a closed browser connection). A key that is not there is never this: it is `FileNotFoundError` |
 
 </details>
@@ -642,7 +642,7 @@ Scope edges, each with a reasoned WONT_DO row in the [capability roadmap](docs/C
 - **Atomic changes of several keys** — a conditional write changes one object; change a set by writing the new objects under new keys and switching one pointer object with `ifMatch` ([Change only if unchanged](#change-only-if-unchanged)).
 - **Sync and remote backends** — implement `StorageBackend` over your remote of choice and run the same conformance battery the built-ins pass.
 - **Compression** — `gzip.encode` before write (and before encrypting — ciphertext doesn't compress).
-- **Locking across a network filesystem or two browser tabs** — cellar locks commits on a local native folder, across isolates and processes; a volume with no file locks and two tabs on one store stay yours to serialize.
+- **Locking across a network filesystem or two browser tabs** — cellar locks commits on a local native folder, across isolates and processes; a filesystem with no file locks and two tabs on one store stay yours to serialize.
 
 ---
 

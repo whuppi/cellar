@@ -98,7 +98,7 @@ Each names the test, or says that none exists.
    reaches a caller of either backend: on the filesystem two private
    wrappers of `FileSystemBackend` (`_writing` and `_reading`) are the only
    place a `FileSystemException` becomes a `StorageError`, and every public
-   method runs in one; the error number for "the volume is full" is the
+   method runs in one; the error number for "the disk is full" is the
    operating system's own, answered by `FileSystemOs.isStoreFull`. What
    stays a plain throw is a caller's mistake: the dispose guard's
    `StateError`, an `ArgumentError`, and the error of a stream the caller
@@ -123,7 +123,7 @@ Each names the test, or says that none exists.
    the caller's key already. Held by the "errors name the caller's key" group of
    `scope_battery.dart`; `EncryptedBackend` passes keys through
    and rekeys only the plaintext copy of `materialize`. A materialized
-   copy that fails on the filesystem is a write of the key: a full volume
+   copy that fails on the filesystem is a write of the key: a full disk
    is a `StorageFullError`. Held by `core_battery.dart`, the "missing key"
    and "copy" groups of `conformance_battery.dart`,
    `test/platform/native/file_system_errors_test.dart` (every mutation of
@@ -257,7 +257,7 @@ Each names the test, or says that none exists.
    `test/batteries/same_key_battery.dart`, run over every stack, and, for
    the instances of one machine, `test/platform/native/file_system_two_instances_test.dart`,
    `file_system_lock_test.dart` and `file_system_soak_test.dart`. The
-   limits: a filesystem volume with no file locks (a network share), two
+   limits: a filesystem with no file locks (a network share), two
    processes on one chunk-layer store, and a browser page with no Web Locks are
    not covered; `patchMetadata` on native is still a read followed by a write,
    so two patches of one key at once can lose one of them; and a stream
@@ -495,17 +495,17 @@ empty object under the key. `writeFile` does not flush; the caller does.
   (`fsync + issue barrier to drive`). The promise that a rename cannot reach
   the drive before the data it names rests on that line and on the
   behavior of the drive, which no test here can observe.
-- On a volume that has no barrier command (FAT, a network share),
+- On a filesystem that has no barrier command (FAT, a network share),
   `relaxed` on Apple platforms is a plain `fsync` there: the call after a
   failed `F_BARRIERFSYNC` is made on any failure, whatever the error
   number. A plain `fsync` orders nothing in the drive's cache.
-- `strict` fails rather than promise what the volume cannot do: a failed
-  `F_FULLFSYNC` fails the flush, and the message says the volume could not
+- `strict` fails rather than promise what the disk cannot do: a failed
+  `F_FULLFSYNC` fails the flush, and the message says the disk could not
   make the write durable to the `strict` level and names the path.
 - The error number in a flush failure's message is read after the call
   returns and is best effort.
 - A failed flush fails the write with a `WriteError` (a `StorageFullError`
-  when the error number says the volume is full) whose `cause` is the
+  when the error number says the disk is full) whose `cause` is the
   `FileSystemException`, like every other native file failure.
 - The power-cut tests run on a fake disk (`VolatileFileSystem`) that
   builds every disk state the unflushed work allows. It proves the order
@@ -663,12 +663,12 @@ holds it open would silently stop excluding anyone. A descriptor whose isolate
 was killed in the middle of a commit stays open, and its lock with it, until
 the process ends.
 
-**Where locks are not supported** (a network volume answers `ENOLCK`,
+**Where locks are not supported** (a network filesystem answers `ENOLCK`,
 `EOPNOTSUPP` or `ENOSYS`), `lockFile` answers a handle that holds nothing,
 `FileSystemOs.lockSupported` turns false, and the backend works as a single
 instance does: the queue and the clock still run in the process. The first
 commit tells the `onNotice` callback of the constructor once. No write fails
-because a lock is missing; instances on such a volume are not coordinated with
+because a lock is missing; instances on such a filesystem are not coordinated with
 each other. `Cellar` passes no callback. The chunk layer and the browser are
 still one process.
 

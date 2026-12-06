@@ -134,7 +134,7 @@ class FaultyBackend extends ForwardingBackend {
   }
 
   /// Fails the next [materialize] of an object that exists with a
-  /// [WriteError], as a copy of the object that a full volume stops does.
+  /// [WriteError], as a copy of the object that a full disk stops does.
   void failMaterialize() {
     _failMaterialize = true;
   }

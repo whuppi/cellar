@@ -55,7 +55,7 @@ final class PosixLockNumbers {
   /// The error number of a lock that is held by another.
   final int wouldBlock;
 
-  /// The error numbers that say the volume has no file locks.
+  /// The error numbers that say the filesystem has no file locks.
   final Set<int> unsupported;
 
   /// `O_CLOEXEC`: the descriptor is closed in a process this one starts, so a
@@ -63,9 +63,9 @@ final class PosixLockNumbers {
   final int closeOnExec;
 }
 
-/// Thrown by [tryFlock] when the volume of the file has no file locks.
+/// Thrown by [tryFlock] when the filesystem of the file has no file locks.
 final class LockUnsupported implements Exception {
-  /// The volume has no file locks.
+  /// The filesystem has no file locks.
   const LockUnsupported();
 }
 
@@ -96,7 +96,7 @@ const int _interruptedTries = 16;
 
 /// Takes an exclusive lock on the file at [path] without waiting. Answers null
 /// when another holds it. Throws [LockOpenFailed] when the file cannot be
-/// opened, [LockUnsupported] when the volume has no file locks, and a
+/// opened, [LockUnsupported] when the filesystem has no file locks, and a
 /// [FileSystemException] for any other failure.
 StoreLock? tryFlock(String path, PosixLockNumbers numbers) {
   final native = path.toNativeUtf8();

@@ -190,7 +190,7 @@ class Cellar {
   final EvictionErrorCallback? onEvictionError;
 
   /// Hears, once for each bucket, that the store cannot coordinate with other
-  /// instances on it: the volume has no file locks (native), or the page has
+  /// instances on it: the filesystem has no file locks (native), or the page has
   /// no Web Locks (web). Two instances on such a store can then remove what
   /// the other is reading or filling, and a total the lifecycle runner keeps
   /// is not exact. A callback that throws never fails an open or a write.
