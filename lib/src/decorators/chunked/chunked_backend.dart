@@ -1086,15 +1086,23 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
 
   /// Removes the records of [key] the manifest does not name, now that no
   /// read of this instance is running, if no reader of any instance holds the
-  /// key: a refusal is final, and the next commit or delete of the key, or the
-  /// sweep, removes the records. Runs inside the queue for [key].
+  /// key. A refusal because a reader of this instance arrived while the
+  /// question was open is owed to that reader, which runs the cleanup when it
+  /// leaves; any other refusal is another instance's reader, and the next
+  /// commit or delete of any key, or the sweep, removes the records. Runs
+  /// inside the queue for [key].
   Future<void> _cleanUp(String key) async {
     final state = _states[key];
     if (_closing || state == null || state.readers > 0) return;
     state.cleanupOwed = false;
     await _coordination.alone(key, (alone) async {
       if (!alone) {
-        _owedByOthers(key);
+        final here = _states[key];
+        if (here != null && here.readers > 0) {
+          here.cleanupOwed = true;
+        } else {
+          _owedByOthers(key);
+        }
         return;
       }
       _owedElsewhere.remove(key);
