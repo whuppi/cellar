@@ -114,6 +114,41 @@ final class _CountingCoordination implements ChunkCoordination {
   }
 }
 
+/// The in-memory coordination that can hold the next question of whether a key
+/// is alone before it is looked at, as a browser does while it finishes
+/// releasing the locks of this instance.
+final class _GatedCoordination implements ChunkCoordination {
+  final MemoryChunkCoordination _inner = MemoryChunkCoordination();
+  Hold? _next;
+
+  /// Holds the next question; `reached` completes when it waits.
+  Hold holdNextAlone() => _next = Hold();
+
+  @override
+  bool get acrossInstances => _inner.acrossInstances;
+
+  @override
+  Future<void Function()> holdRead(String key) => _inner.holdRead(key);
+
+  @override
+  Future<void Function()?> holdFill(String key, int generation) =>
+      _inner.holdFill(key, generation);
+
+  @override
+  Future<bool> isFilling(String key, int generation) =>
+      _inner.isFilling(key, generation);
+
+  @override
+  Future<T> alone<T>(String key, Future<T> Function(bool alone) body) async {
+    final hold = _next;
+    if (hold != null) {
+      _next = null;
+      await hold.arrive();
+    }
+    return _inner.alone(key, body);
+  }
+}
+
 /// A streamed write the test feeds one piece at a time.
 final class _Streamed {
   _Streamed(ChunkedBackend layer, String key) {
@@ -526,6 +561,44 @@ void runChunkCoordinationBattery() {
         reason: 'one read for each key, and a second for the one with garbage',
       );
     });
+
+    test(
+      'a cleanup that readers left owed is not lost when a new reader of '
+      'the key arrives while the cleanup asks whether the key is alone',
+      () async {
+        final memory = InMemoryBackend();
+        final gated = _GatedCoordination();
+        final layer = ChunkedBackend(
+          backing: AtomicBackend(memory),
+          chunkSize: 64,
+          coordination: gated,
+        );
+        addTearDown(layer.dispose);
+        await layer.write('k', _bytes(200, 1));
+        final first = StreamIterator(layer.readStream('k'));
+        expect(await first.moveNext().timeout(_bound), isTrue);
+        await layer.write('k', _bytes(130, 2)).timeout(_bound);
+
+        final question = gated.holdNextAlone();
+        await first.cancel().timeout(_bound);
+        await question.reached.timeout(_bound);
+        final second = StreamIterator(layer.readStream('k'));
+        expect(await second.moveNext().timeout(_bound), isTrue);
+        question.release();
+        await layer.settled().timeout(_bound);
+        await second.cancel().timeout(_bound);
+        await layer.settled().timeout(_bound);
+
+        final generation = (await layer.manifestFor('k'))!.generation;
+        expect(
+          {for (final info in await memory.list('')) info.key},
+          {
+            'k${ChunkedBackend.manifestSuffix}',
+            for (var i = 0; i < 3; i++) layer.chunkKeyFor('k', generation, i),
+          },
+        );
+      },
+    );
 
     test('a commit on a store with nothing owed asks the coordination for one '
         'hold of its key and nothing else', () async {
