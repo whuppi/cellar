@@ -20,6 +20,10 @@ const String metaEncrypted = 'encrypted';
 /// The encryption layer's plaintext size.
 const String metaOriginalSize = 'originalSize';
 
+/// The encryption layer's plaintext chunk size of a streamed object: the
+/// size its header carries, from which the plaintext size follows exactly.
+const String metaEncryptionChunkSize = 'cellar.encryptionChunkSize';
+
 /// The names `ChunkedBackend` keeps in a manifest.
 const Set<String> chunkedMetadataNames = {
   metaGeneration,
@@ -28,7 +32,11 @@ const Set<String> chunkedMetadataNames = {
 };
 
 /// The names `EncryptedBackend` keeps in an object's metadata.
-const Set<String> encryptedMetadataNames = {metaEncrypted, metaOriginalSize};
+const Set<String> encryptedMetadataNames = {
+  metaEncrypted,
+  metaOriginalSize,
+  metaEncryptionChunkSize,
+};
 
 /// Every name a layer keeps. The application cannot use any of them.
 const Set<String> reservedMetadataNames = {
