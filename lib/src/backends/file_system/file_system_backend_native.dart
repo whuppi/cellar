@@ -74,9 +74,8 @@ import 'package:cellar/src/core/write_options.dart';
 /// ## iCloud / Time Machine backup exclusion
 ///
 /// Passing `osBackup: false` excludes `_baseDir` from the platform
-/// backup: `kCFURLIsExcludedFromBackupKey` via CFURL on iOS (in-
-/// sandbox — process spawning is forbidden there), `tmutil addexclusion`
-/// on macOS (the supported Time Machine mechanism). On Android / Linux /
+/// backup: `kCFURLIsExcludedFromBackupKey` via CFURL on iOS and macOS,
+/// which on macOS writes the attribute Time Machine reads. On Android / Linux /
 /// Windows the flag is a no-op. Applied lazily on the first write —
 /// there's no async setup step in the constructor.
 class FileSystemBackend
