@@ -68,8 +68,8 @@ class MaterializedFile {
   ///   the descriptor the path names; on a filesystem with no links elsewhere,
   ///   nothing, since the stored file is what was returned.
   /// - Local + `exclusive: true`: removes the copy.
-  /// - Local + decrypted-cache: the cache entry remains; cleaned on the
-  ///   next eviction sweep.
+  /// - Local + `exclusive: false` + decrypted: the decrypted copy is removed
+  ///   when the last handle of the object is released.
   /// - Web (IndexedDB): revokes the Blob URL.
   Future<void> release() => _released ??= _release();
 }

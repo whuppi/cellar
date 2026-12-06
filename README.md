@@ -427,6 +427,8 @@ await cellar.write('cache/thumb', data, encrypt: false);
 
 Encrypted objects are **self-describing** — a magic header carries the nonce, chunk size, and original size, so identifying and decrypting a file never consults external state. Chunks carry individual MACs, which is what makes three things possible: true streaming decrypt (no read-everything-then-verify), `readRange` that decrypts only the overlapping chunks, and tamper detection that names the exact chunk (`ChunkVerificationError.chunkIndex`).
 
+`cellar.materialize` is the one call that puts plaintext on disk, for as long as its handle lives; see [Materialize](#materialize) for where.
+
 A missing key at read time is `EncryptionKeyMissingError` — never silently-returned ciphertext. And `copy` re-encrypts when source and destination resolve to different keys, so a cross-tenant copy can't produce bytes the destination can't read.
 
 The [example app](https://github.com/whuppi/cellar_flutter/tree/dev/example) contains a complete working `FileEncryptor` — implementing the seam takes exactly what you see there.
@@ -447,6 +449,8 @@ await handle.release();                 // frees temps / revokes the URL
 ```
 
 Decryption is transparent (pass `decrypt: false` for raw ciphertext); `exclusive: true` gets you a private copy you may modify or delete. On a filesystem the handle is a hard link of the stored file, so nothing is copied. A write, a delete or an eviction of the key does not change what the handle reads, and `release()` removes the link. Do not use the path after `release()`. On Linux and Android, where links are refused, the handle is the path of a file descriptor that cellar keeps open (`/proc/<pid>/fd/<n>`), and it is a snapshot too; `release()` closes it. Where the filesystem makes no links on any other system, the handle is the stored file itself and `isSnapshot` is false.
+
+An encrypted object is different, since native code needs its plaintext: `materialize` writes the decrypted file to disk and keeps it for as long as a handle of the object lives. It goes into `.cellar-plaintext/<bucket>/` under the cache folder of your `roots` (under your path with `Cellar.atPath`), outside the bucket's own folder and out of the system's backup where the system allows it. The last `release()` removes it, and every `open()` removes what a crash left. The next `materialize` of the object decrypts it again.
 
 <details>
 <summary><b>🧩 live handles vs deletion</b></summary>
