@@ -15,6 +15,7 @@ import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
 
 // The seam's payoff: any OS's code paths run on any machine by
 // injection. (POSIX can't simulate Windows' sharing violations, so
@@ -189,7 +190,7 @@ void main() {
           reason: 'nothing was moved aside',
         );
       },
-      timeout: const Timeout(Duration(minutes: 1)),
+      timeout: t(20),
       skip: !Platform.isWindows ? 'a Windows handle' : false,
     );
 
@@ -247,9 +248,9 @@ void main() {
 
         final first = StreamIterator(backend.readStream('k'));
         expect(await first.moveNext(), isTrue);
-        final watch = Stopwatch()..start();
+        // A handle without delete sharing fails this write with a
+        // `WriteError`, after a second of trying.
         await backend.write('k', Uint8List.fromList([1, 2, 3]));
-        expect(watch.elapsed, lessThan(const Duration(milliseconds: 900)));
         expect(await backend.read('k'), Uint8List.fromList([1, 2, 3]));
         expect(await restOf(first), old);
 
@@ -301,7 +302,7 @@ void main() {
 
       expect(absent, isEmpty);
       expect(reads, greaterThan(0));
-    }, timeout: const Timeout(Duration(minutes: 2)));
+    }, timeout: t(15));
 
     test(
       'iOS exclusion round-trips through the CFURL resource layer',

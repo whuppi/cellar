@@ -127,7 +127,7 @@ void runEvictionOrderModelBattery({required int seeds, int steps = 150}) {
       for (var seed = 1; seed <= seeds; seed++) {
         test('seed $seed', () async {
           evictions += await _run(create(), seed, steps);
-        }, timeout: const Timeout(Duration(minutes: 3)));
+        });
       }
     });
   }

@@ -148,6 +148,16 @@ test-guards:
 	  echo "browser-only import outside test/platform/web/ or the web"; \
 	  echo "runner — everything else must compile without a browser:"; \
 	  echo "$$bad"; exit 1; fi
+	@bad=$$(grep -rn "Timeout(Duration\|Timeout(const Duration" test/ --include="*.dart" \
+	  | grep -v "^test/harness/timeouts.dart" || true); \
+	if [ -n "$$bad" ]; then \
+	  echo "a fixed Timeout(Duration) in a test — CI's --timeout=30x does not"; \
+	  echo "reach it; use t(N) from test/harness/timeouts.dart:"; \
+	  echo "$$bad"; exit 1; fi
+	@grep -q "^timeout: 0.1666x$$" dart_test.yaml \
+	  && grep -q "^const int defaultSeconds = 5;$$" test/harness/timeouts.dart \
+	  || { echo "the default test bound is one number: 'timeout: 0.1666x' in"; \
+	       echo "dart_test.yaml and 'defaultSeconds = 5' in test/harness/timeouts.dart"; exit 1; }
 	@bad=$$(grep -rln "dart:ffi" test/ --include="*.dart" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "dart:ffi in a test — FFI stays behind the FileSystemOs seam:"; \

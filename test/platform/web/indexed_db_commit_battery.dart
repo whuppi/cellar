@@ -23,6 +23,7 @@ import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../../harness/planted_objects.dart';
+import '../../harness/timeouts.dart';
 
 JSObject _jsError(String name, [String message = 'm']) {
   final error = globalContext
@@ -819,7 +820,7 @@ void runIndexedDbCommitBattery() {
     // A callback of a request that throws must settle the call that waits on
     // it, with a typed error, never leave it pending.
     group('a callback that throws settles its call', () {
-      const patience = Timeout(Duration(seconds: 20));
+      final patience = t(10);
 
       test('list over a record whose body is not bytes is a '
           'CorruptedFileError', () async {

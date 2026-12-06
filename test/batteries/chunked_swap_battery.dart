@@ -10,6 +10,7 @@ import '../harness/atomic_backend.dart';
 import '../harness/faulty_backend.dart';
 import '../harness/hold.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/timeouts.dart';
 
 /// Two chunk layers on one store, and the hooks the battery needs on the first
 /// of them.
@@ -334,7 +335,7 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
 
           expect(String.fromCharCodes(await a.read('n')), '1000');
           expect((await a.head('n'))!.metadata, {'n': '1000'});
-        }, timeout: const Timeout(Duration(minutes: 3)));
+        }, timeout: t(20));
 
         test('two layers that each add one to a counter they read as bytes '
             '500 times make 1,000', () async {
@@ -371,7 +372,11 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
 
           expect(String.fromCharCodes(await a.read('n')), '1000');
           await expectRecordsAfterSweep(await recordsOf('n', 1));
-        }, timeout: const Timeout(Duration(minutes: 3)));
+          // Over IndexedDB this test has taken from 6 to 93 seconds on one
+          // machine with the same 2,000 attempts: a step that overlaps an
+          // open read sometimes takes tens of milliseconds. The bound covers
+          // the slowest run seen.
+        }, timeout: t(300));
 
         test('patchMetadata of different names from two layers at once keeps '
             'both', () async {
@@ -404,7 +409,7 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
             }, reason: 'round $round');
           }
           expect(await a.read('k'), _bytes(100, 199));
-        }, timeout: const Timeout(Duration(minutes: 2)));
+        }, timeout: t(20));
 
         if (stack0(create).holdNextMetadata != null) {
           test('a metadata change held before its write reads again when the '

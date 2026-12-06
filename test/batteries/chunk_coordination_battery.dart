@@ -12,6 +12,7 @@ import '../harness/faulty_backend.dart';
 import '../harness/hold.dart';
 import '../harness/in_memory_backend.dart';
 import 'chunked_swap_battery.dart';
+import '../harness/timeouts.dart';
 
 /// Two chunk layers on one store that know of each other's readers and
 /// writers, as two tabs do.
@@ -524,7 +525,7 @@ void runChunkCoordinationBattery() {
               expect(await b.read('o$i'), _bytes(80, i), reason: 'object $i');
             }
           },
-          timeout: const Timeout(Duration(minutes: 2)),
+          timeout: t(10),
         );
       });
     }

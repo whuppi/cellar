@@ -2456,8 +2456,8 @@ void _candidateSet() {
       }
     });
 
-    test('200,000 entries newest first, to a capacity of 8192, take under '
-        'a second', () {
+    test('200,000 entries newest first: a capacity of 8192 costs at most a few '
+        'times a capacity of 64', () {
       final entries = [
         for (var i = 199999; i >= 0; i--)
           ObjectEntry(
@@ -2466,23 +2466,43 @@ void _candidateSet() {
             lastModified: DateTime.utc(2020).add(Duration(seconds: i)),
           ),
       ];
-      final clock = Stopwatch()..start();
 
-      final set = EvictionCandidates(8192);
-      for (final entry in entries) {
-        if (set.wouldTake(entry)) set.add(entry);
+      // The fastest of five runs: noise only adds time to fixed work.
+      int fastest(int capacity) {
+        int? best;
+        for (var sample = 0; sample < 5; sample++) {
+          final clock = Stopwatch()..start();
+          final set = EvictionCandidates(capacity);
+          for (final entry in entries) {
+            if (set.wouldTake(entry)) set.add(entry);
+          }
+          set.finish();
+          var taken = 0;
+          while (set.isNotEmpty) {
+            set.takeOldest();
+            taken++;
+          }
+          clock.stop();
+          expect(taken, capacity);
+          expect(set.largestHeld, capacity);
+          final took = clock.elapsedMicroseconds;
+          if (best == null || took < best) best = took;
+        }
+        return best!;
       }
-      set.finish();
-      var taken = 0;
-      while (set.isNotEmpty) {
-        set.takeOldest();
-        taken++;
-      }
-      clock.stop();
 
-      expect(taken, 8192);
-      expect(set.largestHeld, 8192);
-      expect(clock.elapsed, lessThan(const Duration(seconds: 1)));
+      // The two are compared on the same machine, so no time of day is
+      // promised. Work that grows with the logarithm of the capacity makes
+      // the larger one cost about twice the smaller (measured: 1.8 times);
+      // work that grows with the capacity itself would make it cost over a
+      // hundred times.
+      final small = fastest(64);
+      final large = fastest(8192);
+      expect(
+        large,
+        lessThan(small * 16),
+        reason: 'capacity 64 took $small us and capacity 8192 took $large us',
+      );
     });
   });
 }

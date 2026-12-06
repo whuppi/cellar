@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
 
 import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
 
 /// Platform-specific behavior:
 ///   - Windows tombstone delete-while-open workaround
@@ -99,7 +100,9 @@ void main() {
       final b = FileSystemBackend('${tempDir.path}/no_backup', osBackup: false);
       await b.write('a', Uint8List.fromList([1, 2, 3]));
       expect(await b.read('a'), Uint8List.fromList([1, 2, 3]));
-    });
+      // On macOS the first write runs `tmutil addexclusion`, measured at
+      // eleven seconds.
+    }, timeout: t(35));
 
     test(
       'osBackup: false on macOS sets the Time Machine sticky exclusion',
@@ -129,6 +132,7 @@ void main() {
               'on first write (stderr: ${result.stderr})',
         );
       },
+      timeout: t(35),
     );
 
     test('osBackup default true sets NO exclusion on macOS', () async {
