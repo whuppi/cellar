@@ -621,9 +621,47 @@ void runChunkCoordinationBattery() {
       expect(counting.alones, 3, reason: 'one hold for each commit');
       expect(
         counting.fillQuestions,
-        2,
-        reason: 'one for the old generation each of two commits removes',
+        0,
+        reason: 'the chunks a commit replaces are named by the manifest',
       );
+    });
+
+    test('a commit asks about no generation before its step, however much '
+        'garbage the key holds', () async {
+      final atomic = AtomicBackend(InMemoryBackend());
+      final counting = _CountingCoordination();
+      ChunkedBackend layerOf() => ChunkedBackend(
+        backing: atomic,
+        chunkSize: 64,
+        coordination: counting,
+      );
+      final a = layerOf();
+      final b = layerOf();
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+      await a.write('k', _bytes(200, 1));
+      // A reader of a third instance: every commit meanwhile leaves the
+      // generation it replaces.
+      final leave = await counting.holdRead('k');
+      for (var salt = 2; salt < 12; salt++) {
+        await a.write('k', _bytes(200, salt));
+      }
+      await a.settled();
+      leave();
+      final version = (await a.head('k'))!.version;
+      counting.reset();
+
+      final held = atomic.holdNextApply();
+      final write = a
+          .write('k', _bytes(130, 20), WriteOptions(ifMatch: version))
+          .then<Object?>((_) => null, onError: (Object error) => error);
+      await held.reached.timeout(_bound);
+      expect(counting.fillQuestions, 0);
+
+      await b.write('k', _bytes(70, 30)).timeout(_bound);
+      held.release();
+      expect(await write.timeout(_bound), isA<PreconditionFailedError>());
+      expect(await a.read('k'), _bytes(70, 30));
     });
 
     test('the sweep stops between pages when the layer is disposed, and '

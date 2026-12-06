@@ -1157,12 +1157,10 @@ void runIndexedDbCommitBattery() {
               ),
             );
 
-            // The only key list of the objects store is the chunk layer's own
-            // look for leftovers of the key; the rest is a cursor.
-            expect(
-              keyReads.where((call) => call.store == 'files'),
-              hasLength(1),
-            );
+            // No key list of the objects store: the chunk layer looks for
+            // leftovers of the key only after a step that landed. The rest
+            // is a cursor.
+            expect(keyReads.where((call) => call.store == 'files'), isEmpty);
             expect(
               cursors.where((call) => call.store == 'files'),
               hasLength(1),

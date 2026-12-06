@@ -372,11 +372,7 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
 
           expect(String.fromCharCodes(await a.read('n')), '1000');
           await expectRecordsAfterSweep(await recordsOf('n', 1));
-          // Over IndexedDB this test has taken from 6 to 93 seconds on one
-          // machine with the same 2,000 attempts: a step that overlaps an
-          // open read sometimes takes tens of milliseconds. The bound covers
-          // the slowest run seen.
-        }, timeout: t(300));
+        }, timeout: t(9));
 
         test('patchMetadata of different names from two layers at once keeps '
             'both', () async {
@@ -478,6 +474,27 @@ void runChunkedSwapStacks(Map<String, SwapStack Function()> stacks) {
 
             expect(await b.read('k'), _bytes(150, 3));
             await expectRecordsAfterSweep(await recordsOf('k', 3));
+          });
+
+          test('an owed cleanup removes the garbage it found although the '
+              'other layer overwrites while it works', () async {
+            await a.write('k', _bytes(200, 1));
+            final reading = StreamIterator(a.readStream('k'));
+            await reading.moveNext();
+            for (var salt = 2; salt < 7; salt++) {
+              await a.write('k', _bytes(130, salt));
+            }
+            final replaced = await recordsOf('k', 3);
+            stack.afterNextManifestRead!(() => b.write('k', _bytes(150, 9)));
+
+            await reading.cancel();
+            await a.settled();
+
+            expect(await b.read('k'), _bytes(150, 9));
+            // The cleanup read the manifest just before the other layer
+            // replaced it: the chunks that manifest named stay, and are the
+            // other layer's to remove.
+            expect(await records(), {...replaced, ...await recordsOf('k', 3)});
           });
         }
       });
