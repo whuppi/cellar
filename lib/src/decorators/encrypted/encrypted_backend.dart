@@ -1023,11 +1023,11 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
             unawaited(_cacheFills.remove(cacheKey));
           }));
     }
-    // Shared cache entry — release is a no-op; entries age out under the
-    // eviction policy of the cache backend the app wired in.
+    // Shared cache entry: it ages out under the eviction policy of the cache
+    // backend the app wired in.
     final handle = await cache.materialize(cacheKey, exclusive: false);
-    // The cache's own file: a rewrite of the object reaps it, and the cache
-    // may evict it.
+    // What the cache hands out for its entry, a snapshot or its own file: the
+    // entry itself is reaped by a rewrite of the object and may be evicted.
     return _plaintextOf(
       handle,
       key,

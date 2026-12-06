@@ -318,17 +318,20 @@ void registerFileSystemHandleTests() {
       test('removes an old instance folder that has no lease', () async {
         final link = plant('0000000000000003', lease: false);
         final instance = link.parent.parent;
-        final touched = await Process.run('touch', [
-          '-t',
-          '202001010000',
-          instance.path,
-        ]);
-        expect(touched.exitCode, 0);
+        final touched = Platform.isWindows
+            ? await Process.run('powershell', [
+                '-NoProfile',
+                '-Command',
+                "(Get-Item '${instance.path}').LastWriteTime = "
+                    "'2020-01-01T00:00:00'",
+              ])
+            : await Process.run('touch', ['-t', '202001010000', instance.path]);
+        expect(touched.exitCode, 0, reason: '${touched.stderr}');
 
         await backend.sweepTombstones();
 
         expect(instance.existsSync(), isFalse);
-      }, skip: Platform.isWindows ? 'sets a folder time with touch' : false);
+      });
 
       test('leaves an instance folder that has no lease and is new', () async {
         final link = plant('0000000000000004', lease: false);

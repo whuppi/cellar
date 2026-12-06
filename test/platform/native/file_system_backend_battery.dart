@@ -282,7 +282,7 @@ void registerFileSystemBackendTests() {
 
       group('materialize', () {
         test(
-          'exclusive: false returns the original path (zero copy)',
+          'exclusive: false returns a hard link of the file (no copy)',
           () async {
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
             final handle = await backend.materialize('a', exclusive: false);

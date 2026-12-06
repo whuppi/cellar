@@ -4,7 +4,7 @@
 // Covers every row of the (backend × encrypted × decrypt × exclusive)
 // matrix that's runnable off-device:
 //
-// - Local, unencrypted, exclusive=false → original path (zero copy)
+// - Local, unencrypted, exclusive=false → a hard link of the file (no copy)
 // - Local, unencrypted, exclusive=true  → copy to temp (caller owns)
 // - Encrypted + decrypt=true, exclusive=false → decrypt to cache; reused
 // - Encrypted + decrypt=true, exclusive=true  → decrypt fresh; release cleans
@@ -170,7 +170,7 @@ void registerMaterializeBehaviorTests() {
       });
 
       test(
-        'exclusive=false returns the original file path (zero copy)',
+        'exclusive=false returns a hard link of the file (no copy)',
         () async {
           final handle = await adapter.materialize('hello', exclusive: false);
           expect(handle.path!, startsWith('${baseDir.path}/.cellar/handles/'));
