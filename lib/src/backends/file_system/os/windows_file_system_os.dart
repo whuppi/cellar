@@ -231,6 +231,34 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     }
   }
 
+  /// `ERROR_FILE_NOT_FOUND` (Win32 system error code 2, 0x2, in
+  /// `winerror.h`).
+  static const int fileNotFound = 2;
+
+  /// `ERROR_PATH_NOT_FOUND` (Win32 system error code 3, 0x3, in
+  /// `winerror.h`).
+  static const int pathNotFound = 3;
+
+  @override
+  Future<void> hardLink(String existingPath, String linkPath) async {
+    final existing = existingPath.toNativeUtf16();
+    final link = linkPath.toNativeUtf16();
+    try {
+      if (_createHardLink(link, existing, nullptr) != 0) return;
+      // Read right after the call, before anything else can overwrite it.
+      final code = _getLastError();
+      final error = OSError('CreateHardLinkW failed', code);
+      if (code == fileNotFound || code == pathNotFound) {
+        throw PathNotFoundException(existingPath, error, 'link failed');
+      }
+      throw FileSystemException('link failed', linkPath, error);
+    } finally {
+      calloc
+        ..free(existing)
+        ..free(link);
+    }
+  }
+
   @override
   Future<void> flush({
     required List<String> files,
@@ -449,6 +477,16 @@ _readFile = _kernel32
       ),
       int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)
     >('ReadFile');
+
+final int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>)
+_createHardLink = _kernel32
+    .lookupFunction<
+      Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>),
+      int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>)
+    >('CreateHardLinkW');
+
+final int Function() _getLastError = _kernel32
+    .lookupFunction<Uint32 Function(), int Function()>('GetLastError');
 
 final int Function(int) _flushFileBuffers = _kernel32
     .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
