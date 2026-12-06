@@ -1,0 +1,93 @@
+/// Runs every battery that needs a real folder, the operating system or the
+/// VM's own isolates: the filesystem backend, its port, its crashes and its
+/// volumes. The platform-blind batteries run in native_runner_test.dart and
+/// in real Chrome; these never compile for a browser.
+library;
+
+import '../platform/native/cellar_at_path_battery.dart';
+import '../platform/native/crc32_battery.dart';
+import '../platform/native/file_system_backend_battery.dart';
+import '../platform/native/file_system_clock_battery.dart';
+import '../platform/native/file_system_conditions_battery.dart';
+import '../platform/native/file_system_conformance_battery.dart';
+import '../platform/native/file_system_delete_prefix_battery.dart';
+import '../platform/native/file_system_encrypted_one_commit_battery.dart';
+import '../platform/native/file_system_enforce_on_write_battery.dart';
+import '../platform/native/file_system_errors_battery.dart';
+import '../platform/native/file_system_flush_battery.dart';
+import '../platform/native/file_system_flush_calls_battery.dart';
+import '../platform/native/file_system_foreign_files_battery.dart';
+import '../platform/native/file_system_key_namespace_battery.dart';
+import '../platform/native/file_system_kill_battery.dart';
+import '../platform/native/file_system_leftover_battery.dart';
+import '../platform/native/file_system_lifecycle_battery.dart';
+import '../platform/native/file_system_list_page_battery.dart';
+import '../platform/native/file_system_lock_battery.dart';
+import '../platform/native/file_system_move_battery.dart';
+import '../platform/native/file_system_move_crash_battery.dart';
+import '../platform/native/file_system_os_battery.dart';
+import '../platform/native/file_system_other_writers_battery.dart';
+import '../platform/native/file_system_partial_state_battery.dart';
+import '../platform/native/file_system_power_cut_battery.dart';
+import '../platform/native/file_system_quirks_battery.dart';
+import '../platform/native/file_system_reserved_folder_battery.dart';
+import '../platform/native/file_system_same_key_battery.dart';
+import '../platform/native/file_system_sidecar_battery.dart';
+import '../platform/native/file_system_state_battery.dart';
+import '../platform/native/file_system_stored_bytes_battery.dart';
+import '../platform/native/file_system_two_instances_battery.dart';
+import '../platform/native/file_system_volume_bulk_battery.dart';
+import '../platform/native/file_system_volume_concurrency_battery.dart';
+import '../platform/native/file_system_volume_crash_battery.dart';
+import '../platform/native/file_system_volumes_battery.dart';
+import '../platform/native/file_system_write_temp_battery.dart';
+import '../platform/native/frozen_strings_battery.dart';
+import '../platform/native/materialize_behavior_battery.dart';
+import '../platform/native/posix_flush_battery.dart';
+import '../platform/native/sidecar_battery.dart';
+import '../platform/native/volatile_file_system_battery.dart';
+
+void main() {
+  registerCellarAtPathTests();
+  registerCrc32Tests();
+  registerFileSystemBackendTests();
+  registerFileSystemClockTests();
+  registerFileSystemConditionsTests();
+  registerFileSystemConformanceTests();
+  registerFileSystemDeletePrefixTests();
+  registerFileSystemEncryptedOneCommitTests();
+  registerFileSystemEnforceOnWriteTests();
+  registerFileSystemErrorsTests();
+  registerFileSystemFlushTests();
+  registerFileSystemFlushCallsTests();
+  registerFileSystemForeignFilesTests();
+  registerFileSystemKeyNamespaceTests();
+  registerFileSystemKillTests();
+  registerFileSystemLeftoverTests();
+  registerFileSystemLifecycleTests();
+  registerFileSystemListPageTests();
+  registerFileSystemLockTests();
+  registerFileSystemMoveTests();
+  registerFileSystemMoveCrashTests();
+  registerFileSystemOsTests();
+  registerFileSystemOtherWritersTests();
+  registerFileSystemPartialStateTests();
+  registerFileSystemPowerCutTests();
+  registerFileSystemQuirksTests();
+  registerFileSystemReservedFolderTests();
+  registerFileSystemSameKeyTests();
+  registerFileSystemSidecarTests();
+  registerFileSystemStateTests();
+  registerFileSystemStoredBytesTests();
+  registerFileSystemTwoInstancesTests();
+  registerFileSystemVolumeBulkTests();
+  registerFileSystemVolumeConcurrencyTests();
+  registerFileSystemVolumeCrashTests();
+  registerFileSystemVolumesTests();
+  registerFileSystemWriteTempTests();
+  registerFrozenStringsTests();
+  registerMaterializeBehaviorTests();
+  registerPosixFlushTests();
+  registerSidecarTests();
+  registerVolatileFileSystemTests();
+}

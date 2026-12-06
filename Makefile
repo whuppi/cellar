@@ -108,6 +108,10 @@ lint-shell:
 #                    - dart:io in lib/src/backends/file_system/ only under
 #                      os/ (the backend may import FileSystemException
 #                      alone, to catch what the port throws)
+#                    - every test is bounded by a factor, never a fixed
+#                      duration, and the default bound is one number in
+#                      two files (test/guards/test_bounds_test.dart, run
+#                      first)
 #                    - no empty directories in lib/ or test/ —
 #                      incomplete or superseded work
 #                    - no 64-bit ByteData accessors anywhere — dart2js
@@ -115,8 +119,9 @@ lint-shell:
 #                    - no same-named test files in different
 #                      directories — merge at the location mirroring
 #                      lib/
-#                    - dart:io only in test/platform/native/, the
-#                      runners, or a file marked 'vm-only: <reason>'
+#                    - dart:io only in test/platform/native/,
+#                      test/stress/, the runners, test/guards/, or a
+#                      file marked 'vm-only: <reason>'
 #                    - the five metadata names a layer keeps in a record
 #                      written as a string only in
 #                      lib/src/core/reserved_metadata.dart
@@ -130,15 +135,19 @@ lint-shell:
 #                      and URL through the global scope, so it loads in
 #                      a worker
 #                    - no *_test.dart outside test/runners/ and
-#                      test/platform/ — suites are batteries, runners
-#                      are the entry points
+#                      test/guards/ — suites are batteries, runners are
+#                      the entry points
 #                    - every battery imported by the native runner and
 #                      the web runner; a test/platform/web/ battery is
-#                      web-runner only; a test/example/ battery is
-#                      example-runner only
+#                      web-runner only; a test/platform/native/ battery
+#                      is native-file-system-runner only; a
+#                      test/example/ battery is
+#                      example-runner only; a test/stress/ battery is
+#                      native-stress-runner only
 # ═══════════════════════════════════════════════════════════════════
 
 test-guards:
+	@$(DART) test $(TIMEOUT) test/guards -p vm --concurrency=1
 	@./tool/check_changelog_shape.sh
 	@./tool/check_migration.sh
 	@bad=$$(grep -rln "package:web/\|dart:js_interop" test/ --include="*.dart" \
@@ -148,16 +157,6 @@ test-guards:
 	  echo "browser-only import outside test/platform/web/ or the web"; \
 	  echo "runner — everything else must compile without a browser:"; \
 	  echo "$$bad"; exit 1; fi
-	@bad=$$(grep -rn "Timeout(Duration\|Timeout(const Duration" test/ --include="*.dart" \
-	  | grep -v "^test/harness/timeouts.dart" || true); \
-	if [ -n "$$bad" ]; then \
-	  echo "a fixed Timeout(Duration) in a test — CI's --timeout=30x does not"; \
-	  echo "reach it; use t(N) from test/harness/timeouts.dart:"; \
-	  echo "$$bad"; exit 1; fi
-	@grep -q "^timeout: 0.1666x$$" dart_test.yaml \
-	  && grep -q "^const int defaultSeconds = 5;$$" test/harness/timeouts.dart \
-	  || { echo "the default test bound is one number: 'timeout: 0.1666x' in"; \
-	       echo "dart_test.yaml and 'defaultSeconds = 5' in test/harness/timeouts.dart"; exit 1; }
 	@bad=$$(grep -rln "dart:ffi" test/ --include="*.dart" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "dart:ffi in a test — FFI stays behind the FileSystemOs seam:"; \
@@ -192,26 +191,33 @@ test-guards:
 	  echo "$$dupes"; exit 1; fi
 	@bad=$$(grep -rlE "import 'dart:io'" test/ --include="*.dart" \
 	  | grep -v "^test/runners/" | grep -v "^test/platform/native/" \
+	  | grep -v "^test/guards/" | grep -v "^test/stress/" \
 	  | while read -r f; do grep -qi "vm-only:" "$$f" || echo "$$f"; done); \
 	if [ -n "$$bad" ]; then \
 	  echo "dart:io outside test/platform/native/ without a 'vm-only: <reason>'"; \
 	  echo "marker — a battery must compile for the browser:"; \
 	  echo "$$bad"; exit 1; fi
-	@bad=$$(find test -name "*_test.dart" ! -path "test/runners/*" ! -path "test/platform/*"); \
+	@bad=$$(find test -name "*_test.dart" ! -path "test/runners/*" ! -path "test/guards/*"); \
 	if [ -n "$$bad" ]; then \
-	  echo "Test entry outside test/runners/ and test/platform/ — suites are"; \
+	  echo "Test entry outside test/runners/ and test/guards/ — suites are"; \
 	  echo "batteries, runners are the only other *_test.dart entry points:"; \
 	  echo "$$bad"; exit 1; fi
 	@bad=""; \
-	for f in $$(find test -name "*_battery.dart" ! -path "test/example/*"); do \
+	for f in $$(find test -name "*_battery.dart" ! -path "test/example/*" ! -path "test/stress/*"); do \
 	  rel=$${f#test/}; \
 	  case "$$f" in \
 	    test/platform/web/*) \
-	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (web-only battery in native runner)\n"; ;; \
+	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (web-only battery in native runner)\n"; \
+	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart && bad="$$bad$$f (web-only battery in native file system runner)\n"; \
+	      grep -q "$$rel" test/runners/web_runner_test.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
+	    test/platform/native/*) \
+	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart || bad="$$bad$$f (missing from native file system runner)\n"; \
+	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (vm-only battery in native runner)\n"; \
+	      grep -q "$$rel" test/runners/web_runner_test.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; ;; \
 	    *) \
-	      grep -q "$$rel" test/runners/native_runner_test.dart || bad="$$bad$$f (missing from native runner)\n"; ;; \
+	      grep -q "$$rel" test/runners/native_runner_test.dart || bad="$$bad$$f (missing from native runner)\n"; \
+	      grep -q "$$rel" test/runners/web_runner_test.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
 	  esac; \
-	  grep -q "$$rel" test/runners/web_runner_test.dart || bad="$$bad$$f (missing from web runner)\n"; \
 	done; \
 	if [ -n "$$bad" ]; then \
 	  echo "battery/runner completeness violation:"; \
@@ -224,6 +230,16 @@ test-guards:
 	done; \
 	if [ -n "$$bad" ]; then \
 	  echo "example battery/runner violation:"; \
+	  printf "$$bad"; exit 1; fi
+	@bad=""; \
+	for f in $$(find test/stress -name "*_battery.dart"); do \
+	  rel=$${f#test/}; \
+	  grep -q "$$rel" test/runners/native_stress_runner_test.dart || bad="$$bad$$f (missing from native stress runner)\n"; \
+	  grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (stress battery in native runner)\n"; \
+	  grep -q "$$rel" test/runners/web_runner_test.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
+	done; \
+	if [ -n "$$bad" ]; then \
+	  echo "stress battery/runner violation:"; \
 	  printf "$$bad"; exit 1; fi
 	@bad=$$(grep -rlE "['\"](generation|chunkCount|totalSize|encrypted|originalSize)['\"]" lib/ --include="*.dart" \
 	  | grep -v "^lib/src/core/reserved_metadata.dart$$" || true); \
@@ -261,10 +277,14 @@ test-guards:
 
 test: test-unit test-web
 
+# The folders are derived, never listed: a new test/ folder runs here the
+# day it lands. guards/ runs first, through test-guards.
+UNIT_TEST_DIRS := $(filter-out test/guards/,$(sort $(wildcard test/*/)))
+
 test-unit:
 	@echo "=== Unit: VM (batteries + conformance + native suites) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	$(DART) test $(TIMEOUT) -p vm --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
+	$(DART) test $(TIMEOUT) $(UNIT_TEST_DIRS) -p vm --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
 
 # The example is the integration surface for a pure-Dart package: its
 # output is pinned line by line by the example battery (every claim the

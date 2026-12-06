@@ -43,7 +43,7 @@ Each names the test, or says that none exists.
    is. Held by `runStorageBackendConformance` in
    `test/batteries/conformance_battery.dart`, and, for each stack the
    package builds, by the capability tests of `test/batteries/stack_battery.dart`,
-   `test/platform/native/file_system_volumes_test.dart` and
+   `test/platform/native/file_system_volumes_battery.dart` and
    `test/platform/web/volumes_battery.dart`.
 2. **Keys are a grammar, not paths.** `/`-separated segments matching
    `[a-zA-Z0-9][a-zA-Z0-9._-]*`; no traversal, no leading/trailing or
@@ -126,7 +126,7 @@ Each names the test, or says that none exists.
    copy that fails on the filesystem is a write of the key: a full disk
    is a `StorageFullError`. Held by `core_battery.dart`, the "missing key"
    and "copy" groups of `conformance_battery.dart`,
-   `test/platform/native/file_system_errors_test.dart` (every mutation of
+   `test/platform/native/file_system_errors_battery.dart` (every mutation of
    every write path fails once, and every read path), the "an error names
    the key the caller used" groups of `chunked_commit_battery.dart` and
    `encrypted_battery.dart`, and the "a full store is typed", "a failure
@@ -170,18 +170,18 @@ Each names the test, or says that none exists.
    there now, or, when a crash interrupted a replace, those written with
    the bytes before it. Never a mix of the two, never torn, never those of
    a body that is gone. Held by
-   `test/platform/native/file_system_sidecar_test.dart`, which runs every
+   `test/platform/native/file_system_sidecar_battery.dart`, which runs every
    write path over every prior state of the key at every crash point.
    Every string cellar persists (directory, database and store names,
    metadata keys, sidecar filenames) is frozen, so a rename cannot orphan
    stored data. Held by the "failed writeStream" group of
    `conformance_battery.dart`,
-   `test/platform/native/file_system_kill_test.dart`,
-   `test/platform/native/file_system_power_cut_test.dart`,
-   `test/platform/native/file_system_flush_calls_test.dart`,
-   `test/platform/native/file_system_partial_state_test.dart`,
-   `test/platform/native/file_system_sidecar_test.dart` and
-   `test/platform/native/frozen_strings_test.dart`.
+   `test/platform/native/file_system_kill_battery.dart`,
+   `test/platform/native/file_system_power_cut_battery.dart`,
+   `test/platform/native/file_system_flush_calls_battery.dart`,
+   `test/platform/native/file_system_partial_state_battery.dart`,
+   `test/platform/native/file_system_sidecar_battery.dart` and
+   `test/platform/native/frozen_strings_battery.dart`.
 7. **Creator disposes.** A backend disposes only what it constructed.
    Decorators never dispose the backend they wrap; `Cellar.close()`
    disposes the backends it built and leaves `withBackends`-provided
@@ -255,8 +255,8 @@ Each names the test, or says that none exists.
    attempts, then `ReadError`) when the object changed under it. Held by
    `test/batteries/key_queue_battery.dart` (the per-key queue) and
    `test/batteries/same_key_battery.dart`, run over every stack, and, for
-   the instances of one machine, `test/platform/native/file_system_two_instances_test.dart`,
-   `file_system_lock_test.dart` and `file_system_soak_test.dart`. The
+   the instances of one machine, `test/platform/native/file_system_two_instances_battery.dart`,
+   `file_system_lock_battery.dart` and `stress/file_system_soak_battery.dart`. The
    limits: a filesystem with no file locks (a network share), two
    processes on one chunk-layer store, and a browser page with no Web Locks are
    not covered; `patchMetadata` on native is still a read followed by a write,
@@ -269,7 +269,7 @@ Each names the test, or says that none exists.
     documented. The one exception is `Cellar.atPath` — native-only by
     definition (the dev brought a filesystem path), throwing
     `UnsupportedError` at `open()` on web so misuse fails loud. Held by
-    `test/platform/native/cellar_at_path_test.dart` for the native side;
+    `test/platform/native/cellar_at_path_battery.dart` for the native side;
     no test holds the web throw.
 11. **A caller's metadata cannot touch cellar's.** A layer keeps its own
     facts in the metadata map of the layer below, so what one layer is
@@ -321,7 +321,7 @@ never used for another.
 | roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied support and cache directories of a native cellar. |
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle.dart`): the eviction rules of one bucket. |
 | materialize | Turning a key into a handle a platform tool can use: a file path on native, a Blob URL on web (`MaterializedFile`, `lib/src/core/materialized_file.dart`). |
-| battery | A platform-blind test suite in `test/batteries/` that no runner file names as its own entry point. |
+| battery | A test suite, a library with no `main` that exposes one function, that no file names as its own entry point: platform-blind ones in `test/batteries/`, the rest under `test/platform/` and `test/stress/`. |
 | runner | A `*_test.dart` entry under `test/runners/` that executes batteries in one world. |
 | conformance | The exam every backend passes: `runStorageBackendConformance` in `test/batteries/conformance_battery.dart`. |
 
@@ -604,12 +604,12 @@ holds one of three states, each with the object's own content type and metadata
 under every name it has: the source whole with the destination as it was; the
 destination whole; or both names for the one body, which a rename between two
 folders can leave. A second `move` of the same pair then completes, or finds
-the source gone. Held by `platform/native/file_system_move_crash_test.dart`,
+the source gone. Held by `platform/native/file_system_move_crash_battery.dart`,
 which crashes a move at every one of its mutating calls and builds every disk
 state of `VolatileFileSystem`, in one folder and between two, over a free
 destination and over objects with other metadata, with the same size and
 modification time, and with no metadata, and which fails each mutating call in
-turn; and by `platform/native/file_system_move_test.dart` for the cost and on a
+turn; and by `platform/native/file_system_move_battery.dart` for the cost and on a
 real folder.
 
 ### The commit lock
@@ -675,10 +675,10 @@ because a lock is missing; instances on such a filesystem are not coordinated wi
 each other. `Cellar` passes no callback. The chunk layer and the browser are
 still one process.
 
-Held by `test/platform/native/file_system_two_instances_test.dart` (two
+Held by `test/platform/native/file_system_two_instances_battery.dart` (two
 backends on one fake disk, one held in the middle of its commit),
-`file_system_lock_test.dart` (the port, across isolates and a killed process)
-and `file_system_soak_test.dart` (two isolates, then two processes, on a real
+`file_system_lock_battery.dart` (the port, across isolates and a killed process)
+and `stress/file_system_soak_battery.dart` (two isolates, then two processes, on a real
 folder).
 
 ### The bucket's clock
@@ -714,8 +714,8 @@ saw, and the lifecycle runner no longer deletes it as unchanged.
 `FileSystemBackend.readClock()` answers the last time and the count; another
 instance has written since a count was read when the count is different now.
 
-Held by `test/platform/native/file_system_clock_test.dart` and, for two
-processes, `file_system_soak_test.dart`.
+Held by `test/platform/native/file_system_clock_battery.dart` and, for two
+processes, `stress/file_system_soak_battery.dart`.
 
 **The cost,** measured on 2026-12-05 on one Mac (load average 4): the latency
 of each of 5,000 writes of 1 KiB objects to a real temp folder, one at a time
@@ -967,11 +967,11 @@ a plain write before. A run made while the load doubled gave medians of 21 µs,
 
 Held by `batteries/conditions_battery.dart` (every stack: the cases on one that
 checks conditions, the refusal on one that does not),
-`platform/native/file_system_conditions_test.dart` (two instances with one held
+`platform/native/file_system_conditions_battery.dart` (two instances with one held
 in its commit, a failed condition against the clock and the reports, a thousand
 rounds with a frozen clock, a model of versions over 2,000 steps, `patchMetadata`),
-the conditional groups of `file_system_kill_test.dart` and the counter tests of
-`file_system_soak_test.dart` (two processes and two isolates adding one to one
+the conditional groups of `file_system_kill_battery.dart` and the counter tests of
+`stress/file_system_soak_battery.dart` (two processes and two isolates adding one to one
 object 2,000 times each).
 
 ### The key rule
@@ -1011,7 +1011,7 @@ root of a bucket, which holds the lock files and the clock (**The commit
 lock**). No key can lie in it, for the same reason, and no walk, listing,
 count, sweep or empty-folder removal reaches it; `deletePrefix('')` leaves it
 and its files in place. Held by
-`test/platform/native/file_system_reserved_folder_test.dart`.
+`test/platform/native/file_system_reserved_folder_battery.dart`.
 
 **An object or a folder of objects, never both.** A store that keeps an object
 as a file at its key's path cannot hold `a` and `a/x`: one needs a file named
@@ -1064,8 +1064,8 @@ backend and stack to it:
   temp once they are a day old, and never touches a metadata file whose object
   is there. A write that
   fails this way removes its temp and the metadata file it had just added. Held
-  by `platform/native/file_system_leftover_test.dart` and
-  `platform/native/file_system_foreign_files_test.dart`.
+  by `platform/native/file_system_leftover_battery.dart` and
+  `platform/native/file_system_foreign_files_battery.dart`.
 - `ChunkedBackend` over a chunk store checks inside the commit.
   `ChunkStoreBacking.applyAtomically` takes `writtenAt` (a put's stored time,
   for a move) and `absent` (the manifest records of
@@ -1153,7 +1153,7 @@ tombstones, as `list` always has.
   stays far below the descriptor limit of every platform) instead of one
   after another.
 
-Held by `platform/native/file_system_list_page_test.dart`, which counts the
+Held by `platform/native/file_system_list_page_battery.dart`, which counts the
 calls the backend makes through the `FileSystemOs` port.
 
 ### The IndexedDB write transaction
@@ -1586,7 +1586,7 @@ same moment, are seen only by the next walk. The writes of another process or
 browser tab are seen through [Other writers](#other-writers).
 
 Held by `batteries/stored_bytes_battery.dart` (the reports of every stack, the
-law, the scope's mappings; with `platform/native/file_system_stored_bytes_test.dart`
+law, the scope's mappings; with `platform/native/file_system_stored_bytes_battery.dart`
 for the silence of volumes, every notice closed and a report made exactly when
 the listing changes at every point where a filesystem operation fails, and
 `platform/web/volumes_battery.dart` in Chrome),
@@ -1664,7 +1664,7 @@ cleanup of one of them in the background, exactly as the sweep treats a key with
 candidates. A refusal puts the key back at the end; an empty set costs a commit
 nothing.
 
-Held by `platform/native/file_system_other_writers_test.dart` and
+Held by `platform/native/file_system_other_writers_battery.dart` and
 `platform/web/indexed_db_other_writers_battery.dart` (the count, own commits that
 fail or are in flight, the state record, the reserved record and the records
 that sort after it),
@@ -1806,17 +1806,17 @@ Rules that follow from the table:
   the commit transaction finds its tombstone gone, and either is a
   `WriteError` for the destination key with no volume put there.
 
-Held also by `platform/native/file_system_volume_concurrency_test.dart` (a copy
+Held also by `platform/native/file_system_volume_concurrency_battery.dart` (a copy
 in flight against another instance's sweep, the day rule, no lock held across a
 copy or a removal, a source that vanishes) and, on web, the "a copy in flight",
 "the sweep of tombstones" and "the schema" groups of
 `platform/web/volumes_battery.dart`.
 
-Held by `platform/native/file_system_volumes_test.dart` (the fence, one
+Held by `platform/native/file_system_volumes_battery.dart` (the fence, one
 incarnation under a race, that objects never see a volume, the operations and
-the copy net), `platform/native/file_system_volume_crash_test.dart` (a kill or
+the copy net), `platform/native/file_system_volume_crash_battery.dart` (a kill or
 a power cut at every step of a delete, a move and a copy over the volatile
-disk), `platform/native/file_system_volume_bulk_test.dart` (the bulk
+disk), `platform/native/file_system_volume_bulk_battery.dart` (the bulk
 operations and the refusal), the "a stack over a backend with no volumes" group
 of `batteries/stack_battery.dart`, and `platform/web/volumes_battery.dart` in
 Chrome.
@@ -1995,7 +1995,7 @@ for an `evictTo` outside 0 to `maxBytes`, and `UnsupportedError` naming the
 bucket when its backend reports no stored bytes, before any pass or wipe runs.
 Held by the "enforceOnWrite" and "the candidates a pass needs" groups of the
 lifecycle battery, the "Cellar: enforceOnWrite over every stack" and
-"Cellar.storedBytes" groups, `platform/native/file_system_enforce_on_write_test.dart`,
+"Cellar.storedBytes" groups, `platform/native/file_system_enforce_on_write_battery.dart`,
 and the `enforceOnWrite` runs of `batteries/stored_total_model_battery.dart`.
 
 *What a write costs.* Measured on 2026-12-05 on one loaded Mac (load average
@@ -2135,7 +2135,7 @@ a plain statement of the rule with exact marks, over the in-memory backend and
 a chunked stack), `batteries/state_scope_battery.dart` (the hidden record, over
 every stack), `batteries/state_record_battery.dart` (round trip, restart with
 `enforceOnWrite`, stale and damaged records, the save timer, close), and
-`platform/native/file_system_state_test.dart` for a real folder.
+`platform/native/file_system_state_battery.dart` for a real folder.
 
 *One pass at a time.* A bucket runs one pass at a time. A pass asked for
 while one runs marks that one more is wanted, however many ask, and each of
@@ -2264,7 +2264,7 @@ The invariants every test keeps:
 4. **A new backend starts with one call.** Its first test is one
    `runStorageBackendConformance` invocation in each runner.
 5. **A persisted string is pinned.** A rename that reaches a stored name
-   fails `test/platform/native/frozen_strings_test.dart`, which compares
+   fails `test/platform/native/frozen_strings_battery.dart`, which compares
    the public constants, the keys and filenames a real write produces,
    and the source text of the browser-only literals.
 6. **A test must be able to fail.** Every assertion answers: if the
@@ -2283,18 +2283,27 @@ test/
                 and builds every disk state a crash may leave
   example/      the example battery: pins every line example/main.dart
                 prints
+  guards/       tests of the suite itself: the bound every test carries
   platform/
-    native/     suites only a real disk can host: FileSystemBackend
+    native/     batteries only a real disk can host: FileSystemBackend
                 (+ its conformance run), the OS seam, atPath, the
                 materialize matrix, the frozen-strings pin
     web/        suites only a browser can host: Blob-URL materialization,
                 volumes over real IndexedDB databases
+  stress/       batteries tagged `stress`: two processes or isolates on one
+                real folder for thousands of commits
   runners/
-    native_runner_test.dart   every battery on the VM
-    web_runner_test.dart      the IDENTICAL batteries in real Chrome,
-                              plus IndexedDB conformance, Blob, and
-                              volume suites
-    example_runner_test.dart  the example battery, on the VM
+    native_runner_test.dart         every platform-blind battery on the VM
+    native_file_system_runner_test.dart
+                                    every battery of platform/native/
+    native_model_<mode>_runner_test.dart
+                                    the stored-total model over a real
+                                    folder, one runner per mode
+    native_stress_runner_test.dart  the stress batteries
+    web_runner_test.dart            the IDENTICAL batteries in real Chrome,
+                                    plus IndexedDB conformance, Blob, and
+                                    volume suites
+    example_runner_test.dart        the example battery, on the VM
 ```
 
 `make test-guards` enforces the shape mechanically, one guard per
@@ -2312,17 +2321,20 @@ bullet (the `test-guards` target in the `Makefile` holds each one):
 - No empty directory in `lib/` or `test/`.
 - No 64-bit ByteData accessor in `lib/` or `test/` (dart2js has none).
 - No two test files share a name.
-- `dart:io` appears only under `test/platform/native/`, in the runners,
-  or in a file marked `vm-only:`.
-- No `*_test.dart` outside `test/runners/` and `test/platform/`.
+- `dart:io` appears only under `test/platform/native/` and
+  `test/stress/`, in the runners and `test/guards/`, or in a file marked
+  `vm-only:`.
+- No `*_test.dart` outside `test/runners/` and `test/guards/`.
 - Every battery is imported by both runners; a `test/platform/web/`
-  battery by the web runner alone, a `test/example/` battery by the
-  example runner alone.
+  battery by the web runner alone, a `test/platform/native/` battery by
+  the native file system runner alone, a `test/stress/` battery by the
+  native stress runner alone, a `test/example/` battery by the example
+  runner alone.
 
 The failures an editor meets: a new battery missing from a runner →
 `test-guards` fails. A `dart:io` import outside `test/platform/native/`
 without `vm-only:` → fails. A 64-bit ByteData accessor → fails. A
-`*_test.dart` file outside the runner and platform folders → fails. A
+`*_test.dart` file outside the runner and guards folders → fails. A
 breaking changelog entry without its migration section → fails.
 
 This repo's `example/main.dart` is a runnable pure-Dart tour of every
