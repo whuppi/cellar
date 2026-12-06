@@ -348,31 +348,29 @@ void runChunkedAtomicBattery() {
         expect(await chunked.read('k'), older);
       });
 
-      test(
-        'removes the chunks of other generations in the same step',
-        () async {
-          await chunked.write('k__gallery', seq(200, 1));
-          await chunked.write('k', older);
-          await memory.write('k__g3__c0', seq(chunkSize, 4));
-          await memory.write('k__g0__c9', seq(chunkSize, 5));
-          final generation = await generationOf('k');
-          final gallery = await generationOf('k__gallery');
-          forget();
+      test('removes the object in one step and the chunks of other generations '
+          'in the next', () async {
+        await chunked.write('k__gallery', seq(200, 1));
+        await chunked.write('k', older);
+        await memory.write('k__g3__c0', seq(chunkSize, 4));
+        await memory.write('k__g0__c9', seq(chunkSize, 5));
+        final generation = await generationOf('k');
+        final gallery = await generationOf('k__gallery');
+        forget();
 
-          await chunked.delete('k');
+        await chunked.delete('k');
 
-          expect(backing.applied, hasLength(1));
-          expect(
-            backing.applied.single.deletes,
-            unorderedEquals({
-              ...recordsOf('k', generation, 6),
-              'k__g3__c0',
-              'k__g0__c9',
-            }),
-          );
-          expect(await recordKeys(), recordsOf('k__gallery', gallery, 4));
-        },
-      );
+        expect(backing.applied, hasLength(2));
+        expect(
+          backing.applied.first.deletes,
+          unorderedEquals(recordsOf('k', generation, 6)),
+        );
+        expect(
+          backing.applied.last.deletes,
+          unorderedEquals({'k__g3__c0', 'k__g0__c9'}),
+        );
+        expect(await recordKeys(), recordsOf('k__gallery', gallery, 4));
+      });
     });
 
     group('deletePrefix', () {

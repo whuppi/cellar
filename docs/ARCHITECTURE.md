@@ -799,7 +799,7 @@ manifest record; a volume is no object, so `head` of its key answers null and
 The chunk layer holds every change to the manifest it was decided from, in
 three moves inside the key's queue: read the manifest `M` with its version,
 decide from `M` (the caller's condition, the size before for the stored-bytes
-report, the generation, the garbage), apply only if the manifest is still `M`.
+report, the generation), apply only if the manifest is still `M`.
 Over a chunk store the step carries `unchanged: {manifest record: M's version}`
 (or no record), checked inside the step before anything of it is visible and
 before the key rule, so a commit that lost its race reports that and never a
@@ -817,16 +817,33 @@ connection and tab of the origin, so a step that checks `M` and then applies
 cannot be passed by another step. A streamed write or `copy` checks the
 caller's condition once before the fill (a `head`, which decides nothing),
 fills once, and loops around the commit step only: a second round re-reads the
-manifest and works out the garbage again, and never fills again. A move names
+manifest, and never fills again. A move names
 both manifests in `unchanged`, the source as read at the start; when the source
 changed, the copy is discarded and the move starts again from the read of the
 source (at most 8 times), and when only the destination changed the commit
-round repeats. The cleanup readers owe applies its removals with `unchanged`
-too, and a failed check does nothing: the garbage waits for the next commit of
-the key. A metadata change over a chunk store is one `changeMetadata` with
+round repeats. A metadata change over a chunk store is one `changeMetadata` with
 `ifMatch` and needs no loop; over a backing with conditions and no chunk store
 it is the loop, so a write of another instance between the read and the
 write is never overwritten.
+
+Between the read and the apply a round asks nothing of the other instances and
+lists nothing. The step removes, with the manifest it replaces, the chunk
+records that manifest names: they are known from `M`, they are no writer's, and
+the step holds only for `M`. A round that worked out all the garbage first
+would take longer the more garbage the key held, and would lose to the other
+instances more often the more there was to remove. Every other piece of garbage
+is looked for once the step has landed, by the commit while it still holds the
+key alone, by the cleanup readers owe, and by the sweep, in one order: list the
+key's chunk records, ask which of their generations a writer is filling, read
+the manifest, remove what no writer fills and the manifest does not name. That
+removal carries no condition on the manifest and cannot lose to another
+instance. It needs none: a chunk record was put by a writer holding its
+generation or by a step that put its manifest with it, so a generation that has
+records and no writer either died or was committed, and one that was committed
+is the manifest's or was replaced; no write takes a generation twice, so what
+the manifest does not name after the writers were asked about is no object's
+again. A failure of that removal over a chunk store is not the caller's, whose
+change is made: the cleanup is owed.
 
 **The cost on the web,** measured on 2026-12-06 in headless Chrome on one Mac
 with the machine busy (load average 5 to 7), the version before and this one
@@ -910,7 +927,7 @@ chunk records on the page the manifest names all costs that one read. For a
 key with records the manifest does not name it asks for the key alone without
 waiting, asks which of those generations are being filled, reads the manifest
 again, and removes the records the manifest does not name and no writer fills,
-in one step held to the manifest. The writers are asked before the second read
+in one step. The writers are asked before the second read
 of the manifest, so a write that has released its generation has already
 committed it. `dispose` waits for
 the page in flight and the walk stops there. `initBackendForBucket` and
@@ -1266,11 +1283,13 @@ of the key, in any tab, holds it.
   batch of puts and exact deletes applied all or nothing, and a metadata
   change that keeps the written time. The raw IndexedDB backend offers them
   (`getAllKeys`, and one `_write` transaction each). A buffered `write`
-  puts every chunk, the manifest and the removal of the garbage in one
-  transaction. `writeStream` and `copy` put each chunk as it fills (a
+  puts every chunk, the manifest and the removal of the chunks it replaces in
+  one transaction. `writeStream` and `copy` put each chunk as it fills (a
   transaction cannot stay open across a stream) and commit with one
-  transaction: the manifest and the removal of the garbage.
-  `delete` and `updateMetadata` are one transaction each, and the metadata
+  transaction: the manifest and the removal of the chunks it replaces.
+  `delete` removes the manifest and its chunks in one transaction. Garbage of
+  the key beyond those chunks, when there is any, goes in a transaction after
+  it. `updateMetadata` is one transaction, and the metadata
   change takes the generation, chunk count and size it finds in that
   transaction, so a write that committed meanwhile keeps its pointer.
   `list` reads keys, then each manifest record once, and no chunk.

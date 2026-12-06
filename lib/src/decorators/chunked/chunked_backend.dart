@@ -97,13 +97,19 @@ import 'package:cellar/src/core/errors.dart';
 /// The version of an object is the version of its manifest record, so the
 /// layer answers `conditions` when its backing does. Every change of an
 /// object reads the manifest, decides from it (the caller's condition, the
-/// size before, the generation, the garbage) and applies the change only if
+/// size before, the generation) and applies the change only if
 /// the manifest is still the one that was read: as `unchanged` on the step
 /// of a chunk store, or as the condition of the manifest's own write, delete
 /// or metadata change over a backing with conditions and no chunk store.
 /// When another instance on the same store changed the object in between,
 /// the change reads and decides again, at most 32 times, then throws a
 /// [WriteError].
+///
+/// The step removes the chunks of the manifest it replaces, which that
+/// manifest names. Any other garbage of the key is looked for after the step
+/// has landed, and removed without a condition on the manifest: a generation
+/// that has chunk records, no writer and no manifest once the writers were
+/// asked about is no object's again.
 ///
 /// ## Operations on one key at the same time
 ///
@@ -386,7 +392,8 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       );
 
   /// Over a chunk store a buffered write is one commit of [key]: every chunk,
-  /// the manifest and the removal of the garbage are one step. Over any other
+  /// the manifest and the removal of the chunks it replaces are one step, and
+  /// what else the key holds as garbage goes after it. Over any other
   /// backing it has the shape of a streamed write: the chunks are put once,
   /// under a generation held as filling and outside the key's queue and
   /// hold, and only the commit rounds run on the key.
@@ -445,14 +452,15 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
             store,
             key,
             puts: puts,
-            deletes: await _garbageOf(
-              round,
-              key,
-              current: (generation: generation, chunkCount: chunkCount),
-            ),
+            deletes: _replacedBy(round, key, replaced),
             unchanged: _unchangedOf(key, replaced),
           );
           round.after = bytes.length;
+          await _removeGarbageAfter(
+            round,
+            key,
+            current: (generation: generation, chunkCount: chunkCount),
+          );
         },
       ),
     );
@@ -480,11 +488,17 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// The rounds run inside [ChunkCoordination.alone] for [key] (and for
   /// [source], the key a move removes, taken first), so no reader of either
   /// key starts while the step decides and applies, and the round says
-  /// whether it got the hold: only then does it remove chunk records the
-  /// manifest does not name ([_Round.alone], [_Round.sourceAlone]). A
-  /// change that removes none ([removesGarbage] false) takes no hold. The
-  /// hold covers the step, never a fill: a streamed write fills before it
-  /// asks for its commit.
+  /// whether it got the hold: only then does it remove chunk records
+  /// ([_Round.alone], [_Round.sourceAlone]). A change that removes none
+  /// ([removesGarbage] false) takes no hold. The hold covers the step, never
+  /// a fill: a streamed write fills before it asks for its commit.
+  ///
+  /// Between the read of the manifest and the step a round asks nothing of
+  /// the other instances and lists nothing: the step removes only the chunks
+  /// of the manifest it replaces, which that manifest names. A round that
+  /// took longer the more garbage a key held would lose to the other
+  /// instances more often the more there was to remove. The rest of the
+  /// garbage is looked for once the step has landed ([_garbageOf]).
   ///
   /// Called inside the queue for [key].
   Future<void> _swap(
@@ -682,9 +696,9 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   ///
   /// A write that moves ([removeSource] set) is called by a [_move] that holds
   /// both keys from before the fill to after the commit, so it never asks the
-  /// queue for them again. [sourceVersion] is the version of the source's
-  /// manifest as the move read it: the commit applies only if the source still
-  /// has it. [afterFill] runs when the fill has ended, before the commit: the
+  /// queue for them again. [sourceManifest] is the source's manifest as the
+  /// move read it: the commit applies only if the source still has its
+  /// version. [afterFill] runs when the fill has ended, before the commit: the
   /// move lets go of its read of the source there, since a commit that removes
   /// the source's records cannot hold off its own reader.
   ///
@@ -708,7 +722,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     String? ifMatch,
     DateTime? writtenAt,
     String? removeSource,
-    String? sourceVersion,
+    ChunkedManifest? sourceManifest,
     void Function()? afterFill,
   }) async {
     if (ifAbsent || ifMatch != null) {
@@ -755,7 +769,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         ifMatch: ifMatch,
         writtenAt: writtenAt,
         removeSource: removeSource,
-        sourceVersion: sourceVersion,
+        sourceManifest: sourceManifest,
       );
     } finally {
       release();
@@ -802,7 +816,8 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// Puts the manifest of [generation], the last step of a streamed write,
   /// and removes every record of [key] that neither it nor another filling
   /// write names. Holds [key]; a move ([removeSource] set) holds both keys
-  /// already.
+  /// already, and gives the manifest of its source as it read it
+  /// ([sourceManifest]).
   ///
   /// A write whose chunks a prefix delete removed fails with [WriteError]
   /// and removes what is left of them: the delete came after the first chunk,
@@ -820,7 +835,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     String? ifMatch,
     DateTime? writtenAt,
     String? removeSource,
-    String? sourceVersion,
+    ChunkedManifest? sourceManifest,
   }) {
     Future<void> commit() async {
       final current = (generation: generation, chunkCount: chunkCount);
@@ -842,9 +857,6 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
               sourceSize: totalSize,
             );
             if (store != null) {
-              final sourceRecords = removeSource == null
-                  ? const <String>[]
-                  : await _sourceRecordsOf(round, removeSource);
               await _applyCreating(
                 store,
                 key,
@@ -858,8 +870,16 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
                   ),
                 },
                 deletes: [
-                  ...sourceRecords,
-                  ...await _garbageOf(round, key, current: current),
+                  if (removeSource != null) ...[
+                    _manifestKey(removeSource),
+                    ..._replacedBy(
+                      round,
+                      removeSource,
+                      sourceManifest,
+                      source: true,
+                    ),
+                  ],
+                  ..._replacedBy(round, key, replaced),
                 ],
                 // Every chunk this write put must still be there: a prefix
                 // delete that removed one makes the object unreadable.
@@ -870,7 +890,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
                 // The source first: when both changed, the move starts again.
                 unchanged: {
                   if (removeSource != null)
-                    _manifestKey(removeSource): sourceVersion,
+                    _manifestKey(removeSource): sourceManifest?.version,
                   ..._unchangedOf(key, replaced),
                 },
               );
@@ -878,6 +898,10 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
               round.after = totalSize;
               // The same step deleted the source's manifest.
               round.sourceGone = true;
+              if (removeSource != null) {
+                await _removeGarbageAfter(round, removeSource, source: true);
+              }
+              await _removeGarbageAfter(round, key, current: current);
               return;
             }
             // Without a chunk store no step can name the chunks: they are
@@ -929,14 +953,6 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     key,
     cause: 'the key was deleted by prefix while it was being written',
   );
-
-  /// The records a move deletes with its commit at [sourceKey]: the manifest,
-  /// and the chunks too when the round holds the source alone; otherwise the
-  /// source's cleanup is owed and removes them later.
-  Future<List<String>> _sourceRecordsOf(_Round round, String sourceKey) async {
-    final chunks = await _garbageOf(round, sourceKey, source: true);
-    return [_manifestKey(sourceKey), ...chunks];
-  }
 
   // ══════════════════════════════════════════════════════════════════════
   // READ
@@ -1106,34 +1122,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         return;
       }
       _owedElsewhere.remove(key);
-      final manifest = await _readManifest(key);
-      final garbage = await _garbageAmong(
-        key,
-        current: manifest == null
-            ? null
-            : (
-                generation: manifest.generation,
-                chunkCount: manifest.chunkCount,
-              ),
-      );
-      if (garbage.isEmpty) return;
-      final store = _store;
-      if (store != null) {
-        try {
-          await store.applyAtomically(
-            puts: const {},
-            deletes: garbage,
-            unchanged: _unchangedOf(key, manifest),
-          );
-        } on PreconditionFailedError catch (error) {
-          // The object changed since the manifest was read: the garbage
-          // worked out from it may name the new generation. The next commit
-          // of the key removes what is left.
-          if (error.key != _manifestKey(key)) rethrow;
-        }
-        return;
-      }
-      await _removeRecords(garbage);
+      await _removeRecords(await _garbageAmong(key));
     });
   }
 
@@ -1182,10 +1171,10 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     await _naming([key], () => _delete(key, ifMatch));
   }
 
-  /// The manifest goes first, then every chunk record of the key that no
-  /// writer is filling: a deleted key leaves nothing behind. While a read of
-  /// the key is in progress the chunks stay, and the cleanup that follows the
-  /// last reader removes them.
+  /// The manifest goes with the chunks it names, then every other chunk
+  /// record of the key that no writer is filling: a deleted key leaves
+  /// nothing behind. While a read of the key is in progress the chunks stay,
+  /// and the cleanup that follows the last reader removes them.
   Future<void> _delete(String key, String? ifMatch) => _queue.run(
     key,
     () => _swap(
@@ -1193,40 +1182,67 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       ifMatch: ifMatch,
       apply: (round) async {
         final manifest = round.manifest;
-        final chunkRecords = await _garbageOf(round, key);
-        if (manifest == null && chunkRecords.isEmpty) return;
         final store = _store;
         // Chunk records no manifest names are not objects: only a manifest is
         // noticed.
-        if (manifest != null) round.notice(before: manifest.totalSize);
-        if (store != null) {
-          await store.applyAtomically(
-            puts: const {},
-            deletes: [if (manifest != null) _manifestKey(key), ...chunkRecords],
-            unchanged: _unchangedOf(key, manifest),
-          );
-          round.after = 0;
-          return;
-        }
-        // With the manifest gone the key reads as absent, and a failure after
-        // it leaves garbage, never a manifest without its chunks.
         if (manifest != null) {
-          await _backing.delete(
-            _manifestKey(key),
-            ifMatch: _conditional ? manifest.version : null,
-          );
+          round.notice(before: manifest.totalSize);
+          if (store != null) {
+            await store.applyAtomically(
+              puts: const {},
+              deletes: [
+                _manifestKey(key),
+                ..._replacedBy(round, key, manifest),
+              ],
+              unchanged: _unchangedOf(key, manifest),
+            );
+          } else {
+            // With the manifest gone the key reads as absent, and a failure
+            // after it leaves garbage, never a manifest without its chunks.
+            await _backing.delete(
+              _manifestKey(key),
+              ifMatch: _conditional ? manifest.version : null,
+            );
+          }
           round.after = 0;
         }
-        await _removeRecords(chunkRecords);
+        if (store != null) {
+          await _removeGarbageAfter(round, key);
+        } else {
+          await _removeRecords(await _garbageOf(round, key));
+        }
       },
     ),
   );
 
-  /// The chunk records of [key] that a round removes: those the manifest
-  /// being committed ([current], or none) does not name and no writer is
-  /// filling. Exact record keys only. Empty, and the cleanup owed, when the
-  /// round did not get the key alone ([source] says which key of a move the
-  /// call is for): nothing is removed now, and the cleanup does it later.
+  /// The chunk records [manifest] names, which the step that replaces or
+  /// deletes that manifest removes with it: no question and no listing, since
+  /// a manifest's chunks are no writer's any more, and the step holds only
+  /// for that manifest. Empty when [manifest] is null, and when the round
+  /// did not get the key alone ([source] says which key of a move the call is
+  /// for): a reader may be on those chunks, and the cleanup [_garbageOf] owes
+  /// removes them later.
+  List<String> _replacedBy(
+    _Round round,
+    String key,
+    ChunkedManifest? manifest, {
+    bool source = false,
+  }) {
+    if (manifest == null || !(source ? round.sourceAlone : round.alone)) {
+      return const [];
+    }
+    return [
+      for (var index = 0; index < manifest.chunkCount; index++)
+        chunkKeyFor(key, manifest.generation, index),
+    ];
+  }
+
+  /// The chunk records of [key] that a round removes once its step has
+  /// landed: those the manifest ([current], the one the round committed, or
+  /// none) does not name and no writer is filling. Exact record keys only.
+  /// Empty, and the cleanup owed, when the round did not get the key alone
+  /// ([source] says which key of a move the call is for): nothing is removed
+  /// now, and the cleanup does it later.
   Future<List<String>> _garbageOf(
     _Round round,
     String key, {
@@ -1237,27 +1253,46 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       _oweCleanUp(key);
       return const [];
     }
-    return _garbageAmong(
-      key,
-      current: current,
-      recheck: _store == null && current != null,
-    );
+    return _garbageAmong(key, current: current);
   }
 
-  /// The chunk records of [key] that [current] does not name and no writer
-  /// is filling, from [records] or, when null, from the backing.
+  /// Removes what [_garbageOf] answers, over a chunk store, after a step that
+  /// landed. The change is made by then, so a failure here is not the
+  /// caller's: the cleanup is owed, and the sweep removes what it leaves.
+  Future<void> _removeGarbageAfter(
+    _Round round,
+    String key, {
+    ({int generation, int chunkCount})? current,
+    bool source = false,
+  }) async {
+    try {
+      await _removeRecords(
+        await _garbageOf(round, key, current: current, source: source),
+      );
+    } on StorageError {
+      _oweCleanUp(key);
+    }
+  }
+
+  /// The chunk records of [key] that may be removed now, by a caller that
+  /// holds the key alone: those among [records] or, when null, among the
+  /// backing's, that [current] does not name, that no writer is filling, and
+  /// that the manifest does not name when it is read after the writers were
+  /// asked about.
   ///
-  /// Writers are asked about after the records are listed, so a write that
-  /// has records on the page was holding its generation when they were
-  /// listed. [recheck] reads the manifest once more after that, for a change
-  /// no step holds to the manifest: a write that committed between the listing
-  /// and the question has released its generation, and its chunks are named by
-  /// the manifest now.
+  /// The order is what makes the answer hold without a condition on the
+  /// manifest. A record was put by a writer holding its generation, or by a
+  /// step that put its manifest with it. So a generation that has records and
+  /// no writer is one whose write died or was discarded, or one that was
+  /// committed; and one that was committed is the manifest's, or was replaced
+  /// and is no manifest's again, since no write takes a generation twice
+  /// (the one chance in 10^15 of [_newGeneration]). The manifest read last
+  /// tells the two apart, and nothing that happens after it can make a record
+  /// named here the object's.
   Future<List<String>> _garbageAmong(
     String key, {
     ({int generation, int chunkCount})? current,
     Iterable<String>? records,
-    bool recheck = false,
   }) async {
     final listed = chunkRecordsOf(
       key,
@@ -1274,6 +1309,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       for (final record in listed)
         if (!named(record, current)) record,
     ];
+    if (candidates.isEmpty) return const [];
     final filling = <int>{};
     for (final generation in {
       for (final record in candidates) record.generation,
@@ -1283,8 +1319,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         filling.add(generation);
       }
     }
-    ChunkedManifest? now;
-    if (recheck && candidates.isNotEmpty) now = await _readManifest(key);
+    final now = await _readManifest(key);
     final latest = now == null
         ? null
         : (generation: now.generation, chunkCount: now.chunkCount);
@@ -1295,8 +1330,15 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     ];
   }
 
-  /// Removes [recordKeys] one at a time, by exact key.
+  /// Removes [recordKeys] by exact key: in one step over a chunk store, one
+  /// at a time over any other backing.
   Future<void> _removeRecords(List<String> recordKeys) async {
+    if (recordKeys.isEmpty) return;
+    final store = _store;
+    if (store != null) {
+      await store.applyAtomically(puts: const {}, deletes: recordKeys);
+      return;
+    }
     for (final recordKey in recordKeys) {
       await _backing.delete(recordKey);
     }
@@ -1620,7 +1662,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
               metadata: manifest.metadata,
               writtenAt: manifest.lastModified,
               removeSource: sourceKey,
-              sourceVersion: manifest.version,
+              sourceManifest: manifest,
               afterFill: leave,
               fill: (generation, put) async {
                 for (var i = 0; i < manifest.chunkCount; i++) {
@@ -1826,48 +1868,11 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
 
   /// Removes, from the chunk [records] of [key] that a first, unheld read of
   /// the manifest did not name, those the manifest still does not name and no
-  /// writer fills. The writers are asked about first and the manifest read
-  /// again after, so a write that has released its generation has committed it
-  /// before the manifest is read; over a chunk store the step also holds to
-  /// that manifest.
+  /// writer fills ([_garbageAmong]), if the key is held alone.
   Future<void> _sweepKey(String key, List<String> records) =>
       _coordination.alone(key, (alone) async {
         if (!alone) return;
-        final listed = chunkRecordsOf(key, records);
-        final filling = <int>{};
-        for (final generation in {
-          for (final record in listed) record.generation,
-        }) {
-          if (await _coordination.isFilling(key, generation)) {
-            filling.add(generation);
-          }
-        }
-        final manifest = await _readManifest(key);
-        final garbage = [
-          for (final record in listed)
-            if (!filling.contains(record.generation) &&
-                !(manifest != null &&
-                    record.generation == manifest.generation &&
-                    record.index < manifest.chunkCount))
-              record.recordKey,
-        ];
-        if (garbage.isEmpty) return;
-        final store = _store;
-        if (store == null) {
-          await _removeRecords(garbage);
-          return;
-        }
-        try {
-          await store.applyAtomically(
-            puts: const {},
-            deletes: garbage,
-            unchanged: _unchangedOf(key, manifest),
-          );
-        } on PreconditionFailedError catch (error) {
-          // The object changed since the manifest was read: the next sweep
-          // or commit of the key removes what is left.
-          if (error.key != _manifestKey(key)) rethrow;
-        }
+        await _removeRecords(await _garbageAmong(key, records: records));
       });
 
   // ══════════════════════════════════════════════════════════════════════
