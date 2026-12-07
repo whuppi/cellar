@@ -40,7 +40,7 @@ Ten sections, one per capability area:
 | **scope** | `keyPrefix` | Keys come back scope-relative while the object rests under `user/ada/` |
 | **watch** | `Cellar.changes` | `KeyChanged` for a write, `PrefixChanged` for a prefix delete |
 | **encrypt** | `CellarEncryption`, `ObjectEncryptor`, `EncryptionKeyResolver` | A toy cipher behind both seams: reads decrypt, bytes at rest are ciphertext, `encrypt: false` stays plain |
-| **materialize** | `materialize`, `MaterializedFile.dispose` | A real file path for code that cannot take Dart bytes |
+| **materialize** | `materialize`, `MaterializedObject.dispose` | A real file path for code that cannot take Dart bytes |
 | **volume** | `Cellar.volumes`, `VolumeDirectory` | A space an engine rewrites in place; cellar makes, lists, sizes and deletes it, and no object listing sees it |
 | **backend** | `Cellar.withBackends`, `ChunkedBackend`, `FileSystemBackend` | A hand-built stack under a key prefix |
 | **errors** | `ObjectNotFoundError`, `InvalidKeyError` | Typed errors from reads and key validation |

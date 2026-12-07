@@ -38,7 +38,7 @@ void runIndexedDbBlobBattery() {
 
       final handle = await backend.materialize('media/clip');
       expect(handle.uri.scheme, 'blob');
-      expect(handle.path, isNull);
+      expect(handle, isA<MaterializedUri>());
       expect(handle.isSnapshot, isTrue);
 
       // Fetch the Blob URL back — proves the browser can actually serve
@@ -51,6 +51,26 @@ void runIndexedDbBlobBattery() {
 
       await handle.dispose();
     });
+
+    test(
+      'the uri text is the blob URL of this page, character for character',
+      () async {
+        final backend = IndexedDbBackend(databaseName: 'cellar_blob_uri_text');
+        addTearDown(backend.dispose);
+        final data = Uint8List.fromList(
+          List<int>.generate(1000, (i) => i & 0xFF),
+        );
+        await backend.write('media/clip', data);
+
+        final handle = await backend.materialize('media/clip');
+        addTearDown(handle.dispose);
+        final text = handle.uri.toString();
+        expect(text, startsWith('blob:'));
+        expect(text, contains(web.window.location.origin));
+        expect(await _bytesOf(handle), data);
+      },
+      timeout: t(30),
+    );
 
     test(
       'a 600 MiB object is materialized and its last bytes read through the URL',
@@ -114,7 +134,7 @@ void runIndexedDbBlobBattery() {
       final handle = await backend.materialize('media/clip');
       addTearDown(handle.dispose);
       expect(handle.uri.scheme, 'blob');
-      expect(handle.path, isNull);
+      expect(handle, isA<MaterializedUri>());
       expect(handle.isSnapshot, isTrue);
       final response = await _fetch(handle);
       expect(response.headers.get('content-type'), 'audio/mpeg');
@@ -241,8 +261,8 @@ void runIndexedDbBlobBattery() {
         await backend.write('k', data);
 
         web_backend.IndexedDbBackend.handlesInBlobs = true;
-        final MaterializedFile first;
-        final MaterializedFile second;
+        final MaterializedObject first;
+        final MaterializedObject second;
         try {
           first = await backend.materialize('k');
           second = await backend.materialize('k');
@@ -347,10 +367,10 @@ void runIndexedDbBlobBattery() {
   });
 }
 
-Future<web.Response> _fetch(MaterializedFile handle) =>
+Future<web.Response> _fetch(MaterializedObject handle) =>
     web.window.fetch(handle.uri.toString().toJS).toDart;
 
-Future<Uint8List> _bytesOf(MaterializedFile handle) async {
+Future<Uint8List> _bytesOf(MaterializedObject handle) async {
   final response = await _fetch(handle);
   return (await response.arrayBuffer().toDart).toDart.asUint8List();
 }

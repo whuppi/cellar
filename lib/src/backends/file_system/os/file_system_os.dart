@@ -59,6 +59,10 @@ final class FolderEntry {
   final bool isFile;
 }
 
+/// [path] with every `/` replaced by `\`, the separator a Windows path
+/// uses. A `/` is never part of a Windows file name, so nothing is lost.
+String windowsSeparators(String path) => path.replaceAll('/', r'\');
+
 /// A file opened for writing; bytes are buffered until [close] completes.
 abstract interface class FileWriter {
   /// Append [bytes].
@@ -81,6 +85,10 @@ abstract interface class FileSystemOs {
     if (Platform.isIOS) return IosFileSystemOs();
     return DefaultFileSystemOs();
   }
+
+  /// The path as this system writes it. Cellar joins with `/` inside; every
+  /// path that leaves cellar goes through here.
+  String systemPath(String path);
 
   /// Delete the file at [path] with POSIX-equivalent semantics: succeeds
   /// even while another handle holds the file open. No-op when absent.
@@ -253,6 +261,9 @@ class DefaultFileSystemOs implements FileSystemOs {
   /// `EDQUOT`, "Quota exceeded", on Linux and Android
   /// (`asm-generic/errno.h`: `#define EDQUOT 122`).
   static const int linuxOverQuota = 122;
+
+  @override
+  String systemPath(String path) => path;
 
   @override
   bool isStoreFull(FileSystemException error) {

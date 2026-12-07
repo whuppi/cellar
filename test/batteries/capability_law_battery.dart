@@ -167,5 +167,20 @@ void runCapabilityLaw(
       );
       expect(await seen(), before);
     }, timeout: t(10));
+
+    test('a handle is a file or a URI, with an absolute uri', () async {
+      if (!offers.contains('materializer')) return;
+      final handle = await scope.materialize('held');
+      addTearDown(handle.dispose);
+      switch (handle) {
+        case MaterializedFile(:final path):
+          expect(handle.uri.scheme, 'file');
+          expect(handle.uri, Uri.file(path));
+        case MaterializedUri():
+          expect(handle.uri.scheme, isNot('file'));
+      }
+      expect(handle.uri.isAbsolute, isTrue);
+      expect(Uri.parse(handle.uri.toString()), handle.uri);
+    }, timeout: t(10));
   });
 }

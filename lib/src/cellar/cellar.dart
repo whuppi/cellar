@@ -8,7 +8,7 @@ import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -958,9 +958,9 @@ class Cellar {
   ///
   /// See `ObjectMaterializer.materialize` for the full per-backend behavior
   /// matrix and the meaning of [decrypt] / [exclusive]. Always call
-  /// [MaterializedFile.dispose] when done. A bucket whose backend hands out
+  /// [MaterializedObject.dispose] when done. A bucket whose backend hands out
   /// no handle throws [CapabilityMissingError].
-  Future<MaterializedFile> materialize(
+  Future<MaterializedObject> materialize(
     String key, {
     String? bucket,
     bool decrypt = true,

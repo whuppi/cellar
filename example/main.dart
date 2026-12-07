@@ -194,7 +194,7 @@ Future<List<String>> encryptShowcase(String path) async {
   await cellar.write('plain/note', _bytes('Dear diary'), encrypt: false);
   final back = utf8.decode(await cellar.read('diary/today'));
   final raw = await cellar.materialize('diary/today', decrypt: false);
-  final stored = File(raw.path!).lengthSync();
+  final stored = File(_fileOf(raw)).lengthSync();
   await raw.dispose();
   final lines = [
     'encrypt.read: $back',
@@ -208,14 +208,22 @@ Future<List<String>> encryptShowcase(String path) async {
 
 // ── materialize — a real path for FFI and plugins ──────────────────────
 
+/// The filesystem path of a native handle. A browser hands out a
+/// [MaterializedUri], which has no path.
+String _fileOf(MaterializedObject handle) => switch (handle) {
+  MaterializedFile(:final path) => path,
+  MaterializedUri(:final uri) => throw StateError('no file for $uri'),
+};
+
 Future<List<String>> materializeShowcase(String path) async {
   final cellar = Cellar.atPath(path, name: 'materialize');
   await cellar.open();
   await cellar.write('models/tiny.bin', _bytes('weights'));
   final handle = await cellar.materialize('models/tiny.bin');
+  final file = _fileOf(handle);
   final lines = [
-    'materialize.exists: ${File(handle.path!).existsSync()}',
-    'materialize.contents: ${File(handle.path!).readAsStringSync()}',
+    'materialize.exists: ${File(file).existsSync()}',
+    'materialize.contents: ${File(file).readAsStringSync()}',
   ];
   await handle.dispose();
   await cellar.dispose();

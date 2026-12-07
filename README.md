@@ -467,8 +467,12 @@ Some consumers need a real path or URL, not Dart bytes: native libraries via FFI
 ```dart
 final handle = await cellar.materialize('models/llama-7b.gguf');
 
-nativeLib.loadModel(handle.path!);        // native: a real filesystem path
-// audioElement.src = '${handle.uri}';    // web: a Blob URL
+switch (handle) {
+  case MaterializedFile(:final path):     // native: a real filesystem path
+    nativeLib.loadModel(path);
+  case MaterializedUri(:final uri):       // web: a Blob URL
+    audioElement.src = '$uri';
+}
 
 await handle.dispose();                 // frees temps / revokes the URL
 ```

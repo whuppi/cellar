@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:cellar/cellar.dart';
 
 import '../../harness/fake_encryptor.dart';
+import '../../harness/file_of.dart';
+import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
 
 final Uint8List _secret = Uint8List.fromList(
@@ -109,11 +111,11 @@ void registerCellarAtPathTests() {
         await cellar.open();
         await cellar.write('k', _secret);
 
-        final handle = await cellar.materialize('k');
-        expect(await File(handle.path!).readAsBytes(), _secret);
+        final handle = fileOf(await cellar.materialize('k'));
+        expect(await File(handle.path).readAsBytes(), _secret);
         expect(
-          handle.path!,
-          startsWith('${tempDir.path}/.cellar-plaintext/default/'),
+          handle.path,
+          startsWith(systemPath('${tempDir.path}/.cellar-plaintext/default/')),
         );
         expect(
           await _filesHoldingSecret(Directory('${tempDir.path}/default')),
@@ -185,11 +187,13 @@ void registerCellarAtPathTests() {
           await cellar.open();
           await cellar.write('k', _secret);
 
-          final handle = await cellar.materialize('k');
-          expect(await File(handle.path!).readAsBytes(), _secret);
+          final handle = fileOf(await cellar.materialize('k'));
+          expect(await File(handle.path).readAsBytes(), _secret);
           expect(
-            handle.path!,
-            startsWith('${cache.path}/app/.cellar-plaintext/default/'),
+            handle.path,
+            startsWith(
+              systemPath('${cache.path}/app/.cellar-plaintext/default/'),
+            ),
           );
           expect(await _filesHoldingSecret(support), isEmpty);
           await handle.dispose();

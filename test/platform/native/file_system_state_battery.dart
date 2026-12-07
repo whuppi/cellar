@@ -12,6 +12,7 @@ import 'package:test/test.dart';
 
 import '../../batteries/state_record_battery.dart';
 import '../../batteries/state_scope_battery.dart';
+import '../../harness/file_of.dart';
 import '../../harness/temp_dir.dart';
 
 String _key(int i) => 'k${i.toString().padLeft(3, '0')}';
@@ -61,8 +62,8 @@ void registerFileSystemStateTests() {
       for (var i = 0; i < 20; i++) {
         await cellar.write(_key(i), Uint8List(10));
       }
-      final handle = await cellar.materialize(_key(0));
-      expect(File(handle.path!).existsSync(), isTrue);
+      final handle = fileOf(await cellar.materialize(_key(0)));
+      expect(File(handle.path).existsSync(), isTrue);
       await handle.dispose();
 
       await cellar.runLifecycle(bucket: 'cache');

@@ -328,7 +328,7 @@ never used for another.
 | roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied support and cache directories of a native cellar: the app's answer to "where" ([How and where](#how-and-where)). |
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle.dart`): the eviction rules of one bucket. |
 | inCacheRoot | `Lifecycle.inCacheRoot`: the bucket's folder is under `StorageRoots.cache` when true and under `StorageRoots.support` when false, on every native platform. The platform decides what it does with its cache folder. |
-| materialize | Turning a key into a handle a platform tool can use: a file on native (`path`, and `uri` as a `file:` URI), a Blob URL of a file of the origin private file system on web (`uri`) (`MaterializedFile`, `lib/src/core/materialized_file.dart`). A capability, `ObjectMaterializer` (`lib/src/core/object_materializer.dart`) offered as `capabilities.materializer`, never a method of `StorageBackend`. |
+| materialize | Turning a key into a handle a platform tool can use: a `MaterializedFile` on native (`path`, never null, and `uri` as a `file:` URI), a `MaterializedUri` on web (`uri`, a Blob URL of a file of the origin private file system), both under the sealed `MaterializedObject` (`lib/src/core/materialized_object.dart`). A capability, `ObjectMaterializer` (`lib/src/core/object_materializer.dart`) offered as `capabilities.materializer`, never a method of `StorageBackend`. |
 | battery | A test suite, a library with no `main` that exposes one function, that no file names as its own entry point: platform-blind ones in `test/batteries/`, the rest under `test/platform/` and `test/stress/`. The conformance and conditions batteries there are adapters: the checks are in `lib/src/testing/`. |
 | runner | A `*_test.dart` entry under `test/runners/` that executes batteries in one world. |
 | conformance | The exam every backend passes: `StorageBackendConformance` (and `ConditionsConformance` for conditional changes), the checks in `lib/src/testing/`, exported by `package:cellar/testing.dart`. The adapters `runStorageBackendConformance` and `runConditionsBattery` in `test/batteries/` run them as one test per check. |
@@ -373,7 +373,7 @@ lib/
     core/                     ← the contract every backend implements
       backend_capabilities.dart · chunk_store.dart
       dispose_guard.dart · volume.dart · volume_host.dart
-      errors.dart · key_validation.dart · materialized_file.dart
+      errors.dart · key_validation.dart · materialized_object.dart
       object_info.dart · object_materializer.dart · storage_backend.dart
       write_options.dart
     decorators/               ← wrap any backend
@@ -468,6 +468,12 @@ is the POSIX behavior; Windows/macOS/iOS subclasses override ONLY their
 quirk. `FileSystemBackend` itself is OS-blind and takes `os:` for
 cross-OS testing. A new OS quirk is a new override, never an inline
 branch.
+
+Inside, cellar joins paths with `/`, which every system it runs on opens. A
+path that leaves cellar goes through `FileSystemOs.systemPath`, which writes
+it as the system does (backslashes on Windows, `windowsSeparators`; the path
+as it is everywhere else): the `path` of a `MaterializedFile` and of a
+`VolumeDirectory`.
 
 **`flush`** makes the data of some files, then the entries of some
 folders, reach the disk, to a `Durability` level. Per OS: Linux and
@@ -2410,9 +2416,10 @@ tests cover the `withBackends` and `atPath` origins by what they leave behind
 (no timer, `open` works again), and none covers `Cellar(name:, roots:)`.
 
 **Materialize.** `materialize(key)` returns the platform's notion of a
-usable handle — real file path on native (`path`; a hard link of the stored
-file when unencrypted and shared, so nothing is copied), Blob URL of a file of
-the origin private file system on web (`uri`) — with `decrypt`/`exclusive`
+usable handle, a sealed `MaterializedObject` of two types: a `MaterializedFile`
+on native (`path`; a hard link of the stored file when unencrypted and shared,
+so nothing is copied), a `MaterializedUri` on web (`uri`, a Blob URL of a file
+of the origin private file system) — with `decrypt`/`exclusive`
 axes, `isSnapshot` saying whether it is a copy that stays until dispose, and
 `dispose()` as the caller's end of the deal. Deleting or overwriting a key never invalidates a live handle. The full
 per-backend behavior matrix lives on `ObjectMaterializer.materialize`'s doc
