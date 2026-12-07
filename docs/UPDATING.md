@@ -151,7 +151,7 @@ per-backend truths** for how the two backends differ. A backend earns the
 capability only when it can hand an engine something to open; a remote
 object store cannot, and stays a plain backend.
 
-1. Write a class that `implements VolumeHost` (`at`, `keys`, `size`,
+1. Write a class that `implements VolumeHost` (`create`, `keys`, `size`,
    `delete`, `copyTo`, `moveTo`) and offer an instance of it as `volumes:`
    in the value the backend answers from `capabilities`. It is an object of
    its own, never the backend: the backend's `delete` is an object's. A
@@ -159,12 +159,12 @@ object store cannot, and stays a plain backend.
    Answer the `Volume` form the backend speaks, or add a form to the sealed
    type when the backend is genuinely a third kind (a folder and an
    IndexedDB database are the two that ship).
-2. `at` makes the volume when there is none and answers the same volume
+2. `create` makes the volume when there is none and answers the same volume
    when asked again, also when two instances ask at once: decide it in one
    step of the store (a lock, a transaction), never by looking and then
    making. Give each volume that is made a random incarnation id as part
    of what the engine is given, so a delete can remove the incarnation and
-   a later `at` can never hand an old engine the new volume. It touches no
+   a later `create` can never hand an old engine the new volume. It touches no
    bytes.
 3. The volume space is outside the object space: no override of `exists`,
    `head`, `list`, `listPage`, `delete`, `deletePrefix` or `copy` sees
@@ -172,7 +172,7 @@ object store cannot, and stays a plain backend.
 4. `delete`, `copyTo` and `moveTo` keep the contract: a delete or move
    either succeeds and cuts an open engine off, or throws
    `VolumeInUseError` having changed nothing. They never wait for the
-   engine. `copyTo` and `moveTo` throw `FileNotFoundError` for a source
+   engine. `copyTo` and `moveTo` throw `ObjectNotFoundError` for a source
    with no volume and `KeyConflictError` for a destination that has one;
    they reach the destination through `dest` and throw `ArgumentError`
    when it belongs to another kind.

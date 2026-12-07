@@ -8,7 +8,7 @@ Report privately via [GitHub Security Advisories](https://github.com/whuppi/cell
 
 ## What's in scope
 
-- **The encryption seam misbehaving** — cellar ships no cryptography, but it routes bytes through the caller's `FileEncryptor`. If the pipeline ever writes plaintext where the configuration said encrypt, returns ciphertext as if it were plaintext instead of throwing `EncryptionKeyMissingError`, or skips chunk-MAC verification on a read path, that's a security report.
+- **The encryption seam misbehaving** — cellar ships no cryptography, but it routes bytes through the caller's `ObjectEncryptor`. If the pipeline ever writes plaintext where the configuration said encrypt, returns ciphertext as if it were plaintext instead of throwing `EncryptionKeyMissingError`, or skips chunk-MAC verification on a read path, that's a security report.
 
 - **Tenant scoping leaks** — `keyPrefix` is a tenant boundary. Any operation that lets one scoped cellar read, list, or overwrite another scope's objects (other than the documented `wipeBucket` cross-tenant wipe) is a security issue.
 
@@ -18,7 +18,7 @@ Report privately via [GitHub Security Advisories](https://github.com/whuppi/cell
 
 - **Crashes or hangs from corrupted stored data** — these are bugs, not vulnerabilities. Report them as [regular issues](https://github.com/whuppi/cellar/issues).
 
-- **The strength of your crypto** — cellar is bring-your-own-encryption; the cipher, key management, and key storage are the caller's. A weak `FileEncryptor` implementation is not a cellar vulnerability.
+- **The strength of your crypto** — cellar is bring-your-own-encryption; the cipher, key management, and key storage are the caller's. A weak `ObjectEncryptor` implementation is not a cellar vulnerability.
 
 - **OS-level access to the storage directories** — cellar stores app-private data where the caller points it. An attacker with filesystem access to those directories is outside the model; at-rest protection is what the encryption seam is for.
 

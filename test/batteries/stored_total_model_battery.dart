@@ -266,13 +266,15 @@ Future<void> _run(
         await scope.move(a, b).timeout(_bound);
         return 'move $a $b';
       } else if (pick < 97) {
-        await scope.updateMetadata(a, metadata: {'m': '$size'}).timeout(_bound);
-        return 'updateMetadata $a';
+        await scope
+            .replaceMetadata(a, metadata: {'m': '$size'})
+            .timeout(_bound);
+        return 'replaceMetadata $a';
       }
       final folder = _folders[random.nextInt(_folders.length)];
       await scope.deletePrefix('$folder/').timeout(_bound);
       return 'deletePrefix $folder/';
-    } on FileNotFoundError {
+    } on ObjectNotFoundError {
       return 'refused: missing $a';
     } on KeyConflictError {
       return 'refused: key rule $a $b';
@@ -334,6 +336,6 @@ Future<void> _run(
     }
   } finally {
     hook.afterPage.clear();
-    await runner.close();
+    await runner.dispose();
   }
 }

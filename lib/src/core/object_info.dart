@@ -36,7 +36,7 @@ class ObjectInfo {
     required this.encrypted,
     this.contentType,
     this.metadata = const {},
-    this.version,
+    this.etag,
   });
 
   /// The storage key (e.g. `"user/u1/photos/sunset"`).
@@ -94,21 +94,21 @@ class ObjectInfo {
 
   /// An opaque tag of the object's current state, for `ifMatch`.
   ///
-  /// Two reads give equal versions exactly when the object's bytes and
+  /// Two reads give equal etags exactly when the object's bytes and
   /// metadata are the same commit: any write, metadata change or content type
   /// change gives a new one, an overwrite with the same bytes included. Never
-  /// parse or order it. Null from a backend that keeps no versions (its
+  /// parse or order it. Null from a backend that keeps no etags (its
   /// `capabilities.conditions` is false).
   ///
-  /// One case repeats a version, and it is correct: an object that has no
-  /// metadata, given metadata and then cleared of it, has the version it had
+  /// One case repeats an etag, and it is correct: an object that has no
+  /// metadata, given metadata and then cleared of it, has the etag it had
   /// at first, and it is the same object as at first (same bytes, no
-  /// metadata). Equal versions mean an equal object.
+  /// metadata). Equal etags mean an equal object.
   ///
-  /// A change made while the object is being read can give a version older
+  /// A change made while the object is being read can give an etag older
   /// than the content read with it, never a newer one: a write that uses it
   /// as `ifMatch` then fails and the caller reads again.
-  final String? version;
+  final String? etag;
 
   /// Create a copy with some fields replaced.
   ObjectInfo copyWith({
@@ -118,7 +118,7 @@ class ObjectInfo {
     Map<String, String>? metadata,
     DateTime? lastModified,
     bool? encrypted,
-    String? version,
+    String? etag,
   }) => ObjectInfo(
     key: key ?? this.key,
     size: size ?? this.size,
@@ -126,11 +126,11 @@ class ObjectInfo {
     metadata: metadata ?? this.metadata,
     lastModified: lastModified ?? this.lastModified,
     encrypted: encrypted ?? this.encrypted,
-    version: version ?? this.version,
+    etag: etag ?? this.etag,
   );
 
   /// Identity equality: key + size + contentType + encrypted only.
-  /// [metadata], [lastModified] and [version] are deliberately excluded — a
+  /// [metadata], [lastModified] and [etag] are deliberately excluded — a
   /// metadata edit or a timestamp refresh describes the SAME object, and
   /// set/dedup logic relies on that. Compare those fields explicitly when they
   /// matter.
@@ -151,5 +151,5 @@ class ObjectInfo {
   String toString() =>
       'ObjectInfo($key, ${size}B${contentType != null ? ', $contentType' : ''}'
       '${encrypted ? ', encrypted' : ''}'
-      '${version != null ? ', version: $version' : ''})';
+      '${etag != null ? ', etag: $etag' : ''})';
 }

@@ -130,14 +130,14 @@ void registerFileSystemKillTests() {
     });
 
     group('a conditional change', () {
-      Future<String> versionOf(FileSystemBackend b) async =>
-          (await b.head('k'))!.version!;
+      Future<String> etagOf(FileSystemBackend b) async =>
+          (await b.head('k'))!.etag!;
 
-      test('write over the version it names', () async {
+      test('write over the etag it names', () async {
         await forEveryKillPoint(
           arrange: (b) => b.write('k', oldBody),
           act: (b) async =>
-              b.write('k', newBody, WriteOptions(ifMatch: await versionOf(b))),
+              b.write('k', newBody, WriteOptions(ifMatch: await etagOf(b))),
           check: (fresh, at) async {
             await expectOldOrNew(fresh, 'k', at);
             await expectNoTempListed(fresh);
@@ -156,13 +156,13 @@ void registerFileSystemKillTests() {
         );
       });
 
-      test('streamed write over the version it names', () async {
+      test('streamed write over the etag it names', () async {
         await forEveryKillPoint(
           arrange: (b) => b.write('k', oldBody),
           act: (b) async => b.writeStream(
             'k',
             threeChunks(),
-            WriteOptions(ifMatch: await versionOf(b)),
+            WriteOptions(ifMatch: await etagOf(b)),
           ),
           check: (fresh, at) async {
             await expectOldOrNew(fresh, 'k', at);
@@ -171,11 +171,11 @@ void registerFileSystemKillTests() {
         );
       });
 
-      test('delete of the version it names', () async {
+      test('delete of the etag it names', () async {
         await forEveryKillPoint(
           arrange: (b) =>
               b.write('k', oldBody, const WriteOptions(contentType: 'c/t')),
-          act: (b) async => b.delete('k', ifMatch: await versionOf(b)),
+          act: (b) async => b.delete('k', ifMatch: await etagOf(b)),
           check: (fresh, at) async {
             final info = await fresh.head('k');
             if (info != null) {
@@ -186,18 +186,18 @@ void registerFileSystemKillTests() {
         );
       });
 
-      test('metadata change of the version it names', () async {
+      test('metadata change of the etag it names', () async {
         await forEveryKillPoint(
           arrange: (b) => b.write(
             'k',
             oldBody,
             const WriteOptions(contentType: 'old/type', metadata: {'m': 'old'}),
           ),
-          act: (b) async => b.updateMetadata(
+          act: (b) async => b.replaceMetadata(
             'k',
             contentType: 'new/type',
             metadata: {'m': 'new'},
-            ifMatch: await versionOf(b),
+            ifMatch: await etagOf(b),
           ),
           check: (fresh, at) async {
             final info = (await fresh.head('k'))!;

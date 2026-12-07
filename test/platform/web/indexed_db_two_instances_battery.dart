@@ -22,9 +22,9 @@ const Duration _bound = Duration(seconds: 20);
 
 TwoInstanceStack _twoTabsStack([String? database]) {
   final name = database ?? 'cellar_two_tabs_${_databases++}';
-  final a = IndexedDbBackend(dbName: name, chunkSize: 64);
-  final b = IndexedDbBackend(dbName: name, chunkSize: 64);
-  final raw = a.backing;
+  final a = IndexedDbBackend(databaseName: name, chunkSize: 64);
+  final b = IndexedDbBackend(databaseName: name, chunkSize: 64);
+  final raw = a.inner;
   return (
     a: a,
     b: b,
@@ -75,8 +75,8 @@ void runIndexedDbTwoInstancesBattery() {
   group('a writer in a worker', () {
     test('holds its generation while it lives, and a commit and a sweep leave '
         'its chunks; after it ends they remove them', () async {
-      final dbName = 'cellar_worker_${_databases++}';
-      final stack = _twoTabsStack(dbName);
+      final databaseName = 'cellar_worker_${_databases++}';
+      final stack = _twoTabsStack(databaseName);
       addTearDown(stack.close);
       const generation = 999999999999999;
       final planted = [
@@ -87,7 +87,7 @@ void runIndexedDbTwoInstancesBattery() {
         await stack.plant(record);
       }
       final worker = await _workerHolding(
-        fillLockName(dbName, 'k', generation),
+        fillLockName(databaseName, 'k', generation),
       );
       addTearDown(() => worker.terminate());
 
@@ -114,14 +114,14 @@ void runIndexedDbTwoInstancesBattery() {
     /// A database that holds one chunk record no object names.
     Future<String> databaseWithGarbage(String prefix) async {
       final name = '${prefix}_${_databases++}';
-      final planter = IndexedDbBackend(dbName: name, chunkSize: 64);
-      await planter.backing.write(orphan, Uint8List(8));
+      final planter = IndexedDbBackend(databaseName: name, chunkSize: 64);
+      await planter.inner.write(orphan, Uint8List(8));
       await planter.dispose();
       return name;
     }
 
     Future<Set<String>> recordsOf(StorageBackend backend) async =>
-        (await (backend as IndexedDbBackend).backing.capabilities.chunkStore!
+        (await (backend as IndexedDbBackend).inner.capabilities.chunkStore!
                 .listKeys(''))
             .toSet();
 
@@ -141,7 +141,7 @@ void runIndexedDbTwoInstancesBattery() {
       final notices = <String>[];
 
       final backend = IndexedDbBackend(
-        dbName: 'cellar_no_locks_${_databases++}',
+        databaseName: 'cellar_no_locks_${_databases++}',
         chunkSize: 64,
         onNotice: notices.add,
       );
@@ -166,7 +166,7 @@ void runIndexedDbTwoInstancesBattery() {
       await cellar.open();
       await cellar.write('k', Uint8List(10));
       await cellar.write('k', Uint8List(20));
-      await cellar.close();
+      await cellar.dispose();
       expect(notices, hasLength(1));
       expect(notices.single, contains('Web Locks'));
 
@@ -177,7 +177,7 @@ void runIndexedDbTwoInstancesBattery() {
       await throwing.open();
       await throwing.write('k', Uint8List(10));
       expect(await throwing.read('k'), Uint8List(10));
-      await throwing.close();
+      await throwing.dispose();
     });
 
     test(

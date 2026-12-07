@@ -72,7 +72,7 @@ make test-web       # every battery again in real Chrome (dart test -p chrome)
   torn object: FileSystemBackend stages to a temp + renames; ChunkedBackend
   writes generation-tagged chunks and swaps the manifest last.
 - **Creator disposes.** Decorators never dispose the backend they wrap;
-  `Cellar.close()` disposes only what it built.
+  `Cellar.dispose()` disposes only what it built.
 - **Web tests use `dart test -p chrome test/runners/web_runner_test.dart`**,
   never `flutter test --platform chrome` (CanvasKit hang — see
   dart_test.yaml). No 64-bit ByteData accessors anywhere — dart2js has

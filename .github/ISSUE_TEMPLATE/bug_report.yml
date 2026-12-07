@@ -45,7 +45,7 @@ body:
         - Buckets and lifecycle
         - Key-prefix scoping (keyPrefix)
         - Changes stream (Cellar.changes)
-        - Encryption (FileEncryptor)
+        - Encryption (ObjectEncryptor)
         - Materialize
         - Database files
         - Bring your own backend (StorageBackend)

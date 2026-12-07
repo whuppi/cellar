@@ -6,7 +6,7 @@ import 'dart:io' show Directory, File, FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart'
-    show FileNotFoundError, KeyConflictError, StorageScope, WriteOptions;
+    show ObjectNotFoundError, KeyConflictError, StorageScope, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:test/test.dart';
@@ -164,10 +164,10 @@ void registerFileSystemMoveTests() {
       expect(files(), ['dir/z', 'src', 'src.meta.json', 'x']);
     });
 
-    test('a missing source throws FileNotFoundError and writes nothing', () {
+    test('a missing source throws ObjectNotFoundError and writes nothing', () {
       return expectLater(
         backend.move('nope', 'dst'),
-        throwsA(isA<FileNotFoundError>()),
+        throwsA(isA<ObjectNotFoundError>()),
       ).then((_) => expect(files(), isEmpty));
     });
   });
@@ -236,7 +236,7 @@ void registerFileSystemMoveTests() {
       // second read of a file is the bucket's clock, and the second look at a
       // folder is the bucket's, before its lock files are taken. The source's
       // metadata file is looked at by its facts, which give its time to the
-      // version, not by whether it exists.
+      // etag, not by whether it exists.
       expect(disk.calls, {
         'statFile': 3,
         'fileExists': 3,

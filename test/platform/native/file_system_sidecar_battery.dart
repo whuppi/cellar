@@ -221,14 +221,14 @@ final acts = <Act>[
     source: Stored(newBody, null, const {}),
   ),
   Act(
-    'updateMetadata',
-    (b, key) => b.updateMetadata(key, contentType: newType, metadata: newMeta),
+    'replaceMetadata',
+    (b, key) => b.replaceMetadata(key, contentType: newType, metadata: newMeta),
     (old) => Stored(old!.body, newType, newMeta),
     needsObject: true,
   ),
   Act(
-    'updateMetadata to none',
-    (b, key) => b.updateMetadata(key),
+    'replaceMetadata to none',
+    (b, key) => b.replaceMetadata(key),
     (old) => Stored(old!.body, null, const {}),
     needsObject: true,
   ),
@@ -245,7 +245,7 @@ void registerFileSystemSidecarTests() {
         final next = act.next(prior.old);
         // An update to no metadata over an object that has none changes
         // nothing, and so does nothing to crash.
-        if (act.name == 'updateMetadata to none' &&
+        if (act.name == 'replaceMetadata to none' &&
             prior.old!.contentType == null &&
             !prior.legacySidecar) {
           continue;
@@ -309,18 +309,18 @@ void registerFileSystemSidecarTests() {
   }
 
   group('single cases', () {
-    test('updateMetadata of a missing key throws FileNotFoundError and '
+    test('replaceMetadata of a missing key throws ObjectNotFoundError and '
         'writes nothing', () async {
       final disk = VolatileFileSystem();
       final backend = FileSystemBackend('/store', os: disk);
       await backend.write('other', oldBody);
       await expectLater(
-        backend.updateMetadata(
+        backend.replaceMetadata(
           'missing',
           contentType: newType,
           metadata: newMeta,
         ),
-        throwsA(isA<FileNotFoundError>()),
+        throwsA(isA<ObjectNotFoundError>()),
       );
       expect(await backend.head('missing'), isNull);
       final names = [

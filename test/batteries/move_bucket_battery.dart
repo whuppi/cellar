@@ -53,7 +53,7 @@ void runMoveBucketBattery(String label, StorageBackend Function() create) {
               expect(info.contentType, 'c/t', reason: key);
             }
           } finally {
-            await cellar.close();
+            await cellar.dispose();
           }
         },
         timeout: t(40),

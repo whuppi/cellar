@@ -19,7 +19,7 @@ typedef OneCommitStore = ({
 const _bound = Duration(seconds: 10);
 final Timeout _testTimeout = t(25);
 const _chunkName = 'cellar.encryptionChunkSize';
-const _defaultChunk = FileEncryptor.defaultChunkSize;
+const _defaultChunk = ObjectEncryptor.defaultChunkSize;
 
 Uint8List _pattern(int length, int salt) =>
     Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
@@ -35,7 +35,7 @@ Stream<List<int>> _pieces(Uint8List bytes, [int piece = 70000]) =>
         ),
     ]);
 
-EncryptedBackend _over(StorageBackend inner, FileEncryptor encryptor) =>
+EncryptedBackend _over(StorageBackend inner, ObjectEncryptor encryptor) =>
     EncryptedBackend(
       inner: inner,
       encryptor: encryptor,
@@ -66,7 +66,7 @@ void runEncryptedOneCommitBattery(
       await made.close();
     });
 
-    test('is one inner writeStream, and the version a reader sees is the one '
+    test('is one inner writeStream, and the etag a reader sees is the one '
         'it made', () async {
       await enc.writeStream(
         'k',
@@ -75,7 +75,7 @@ void runEncryptedOneCommitBattery(
       );
       expect(counting.calls, ['writeStream']);
       final stored = (await made.store.head('k'))!;
-      expect(counting.afterWriteStream!.version, stored.version);
+      expect(counting.afterWriteStream!.etag, stored.etag);
       expect(counting.afterWriteStream!.metadata, stored.metadata);
       expect(stored.metadata[_chunkName], '$_defaultChunk');
       expect(stored.metadata, isNot(contains('originalSize')));
@@ -155,7 +155,7 @@ void runEncryptedOneCommitBattery(
     }, timeout: _testTimeout);
 
     for (final (name, encryptor, chunk, sizes)
-        in <(String, FileEncryptor, int, List<int>)>[
+        in <(String, ObjectEncryptor, int, List<int>)>[
           (
             'the default chunk size',
             FakeEncryptor(),
@@ -283,9 +283,9 @@ void runEncryptedOneCommitBattery(
         expect(await small.read(key), plain);
       }
 
-      test('updateMetadata keeps the chunk size', () async {
+      test('replaceMetadata keeps the chunk size', () async {
         await seed();
-        await small.updateMetadata(
+        await small.replaceMetadata(
           'k',
           contentType: 't/b',
           metadata: const {'n': '2'},
@@ -317,7 +317,7 @@ void runEncryptedOneCommitBattery(
       );
 
       test('move keeps the chunk size', () async {
-        final mover = small.capabilities.move;
+        final mover = small.capabilities.mover;
         if (mover == null) return;
         await seed();
         await mover.move('k', 'd');
@@ -343,7 +343,7 @@ void runEncryptedOneCommitBattery(
         );
         await enc.write('k', _pattern(10, 1));
         await expectLater(
-          enc.updateMetadata('k', metadata: own),
+          enc.replaceMetadata('k', metadata: own),
           throwsA(isA<ArgumentError>()),
         );
         expect(() => validateMetadata(own), throwsA(isA<ArgumentError>()));
@@ -355,7 +355,7 @@ void runEncryptedOneCommitBattery(
 
     group('a stored size shorter than its own framing', () {
       for (final length in [0, 2, 32, 34]) {
-        test('is a CorruptedFileError for head ($length bytes)', () async {
+        test('is a CorruptedObjectError for head ($length bytes)', () async {
           await made.store.write(
             'bad',
             Uint8List(length),
@@ -365,7 +365,7 @@ void runEncryptedOneCommitBattery(
           );
           await expectLater(
             small.head('bad'),
-            throwsA(isA<CorruptedFileError>()),
+            throwsA(isA<CorruptedObjectError>()),
           );
           final listed = (await small.list('bad')).single;
           expect(listed.size, length, reason: 'a listing never throws');
@@ -479,12 +479,12 @@ void runEncryptedOneCommitBattery(
             );
             await expectLater(
               small.head('cut'),
-              throwsA(isA<CorruptedFileError>()),
+              throwsA(isA<CorruptedObjectError>()),
             );
             expect((await small.list('cut')).single.size, length);
             await expectLater(
               small.readRange('cut', start: 0, length: 10),
-              throwsA(isA<CorruptedFileError>()),
+              throwsA(isA<CorruptedObjectError>()),
             );
           }, timeout: _testTimeout);
         }
@@ -510,7 +510,7 @@ void runEncryptedOneCommitBattery(
           for (var size = 0; size <= most; size++) 'edge-$size': size,
         });
         for (var size = 0; size <= most; size++) {
-          await made.store.updateMetadata(
+          await made.store.replaceMetadata(
             'edge-$size',
             metadata: const {'encrypted': 'true'},
           );
@@ -526,7 +526,7 @@ void runEncryptedOneCommitBattery(
     group('a failure of the caller\'s stream', () {
       final failure = StateError('the caller\'s stream broke');
 
-      for (final (name, encryptor) in <(String, FileEncryptor)>[
+      for (final (name, encryptor) in <(String, ObjectEncryptor)>[
         ('after the header', FakeEncryptor(streamChunkSize: 64)),
         (
           'before the header',

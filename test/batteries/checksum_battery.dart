@@ -39,7 +39,7 @@ ObjectVerifier _verifier(StorageBackend backend) {
 /// A move as the scope does it: the backend's own when it offers one, else a
 /// copy and a delete.
 Future<void> _move(StorageBackend backend, String from, String to) async {
-  final mover = backend.capabilities.move;
+  final mover = backend.capabilities.mover;
   if (mover != null) return mover.move(from, to);
   await backend.copy(from, to);
   await backend.delete(from);
@@ -72,8 +72,8 @@ void runChecksumBattery(
     // Under the encryption layer a changed byte may be found by the chunk's
     // own MAC before the checksum sees it.
     final Matcher damaged = encrypts
-        ? anyOf(isA<CorruptedFileError>(), isA<ChunkVerificationError>())
-        : isA<CorruptedFileError>();
+        ? anyOf(isA<CorruptedObjectError>(), isA<ChunkVerificationError>())
+        : isA<CorruptedObjectError>();
     // The encryption layer's own marker is metadata, so an object over a
     // store whose metadata carries a checksum always holds one.
     final plainOutcome = encrypts && checksIfMetadata
@@ -147,17 +147,17 @@ void runChecksumBattery(
         timeout: _testTimeout,
       );
 
-      test('updateMetadata, to something and to nothing, keeps the object '
+      test('replaceMetadata, to something and to nothing, keeps the object '
           'verified', () async {
         final backend = open();
         await backend.write('a', data);
-        await backend.updateMetadata(
+        await backend.replaceMetadata(
           'a',
           contentType: 'text/plain',
           metadata: {'k': 'v'},
         );
         expect(await verify(backend, 'a'), VerifyOutcome.verified);
-        await backend.updateMetadata('a');
+        await backend.replaceMetadata('a');
         expect(await verify(backend, 'a'), VerifyOutcome.verified);
       }, timeout: _testTimeout);
 
@@ -171,19 +171,19 @@ void runChecksumBattery(
         expect((await backend.head('a'))!.metadata, {'k': 'v'});
         final page = await backend.listPage('', limit: 10);
         expect([for (final e in page.entries) e.key], ['a']);
-        await backend.updateMetadata('a', metadata: {'k2': 'v2'});
+        await backend.replaceMetadata('a', metadata: {'k2': 'v2'});
         expect((await backend.head('a'))!.metadata, {'k2': 'v2'});
       }, timeout: _testTimeout);
 
-      test('verify of a missing key is a FileNotFoundError', () async {
+      test('verify of a missing key is a ObjectNotFoundError', () async {
         final backend = open();
         await expectLater(
           verify(backend, 'nope'),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
       }, timeout: _testTimeout);
 
-      test('a changed byte is a CorruptedFileError, and head, listPage and '
+      test('a changed byte is a CorruptedObjectError, and head, listPage and '
           'readRange behave as before', () async {
         final backend = open();
         await backend.write(
@@ -198,7 +198,7 @@ void runChecksumBattery(
         await expectLater(
           verify(backend, 'a'),
           throwsA(
-            isA<CorruptedFileError>().having(
+            isA<CorruptedObjectError>().having(
               (e) => e.cause.toString(),
               'cause',
               allOf(contains('stored'), contains('kept')),
@@ -241,7 +241,7 @@ void runChecksumBattery(
         if (plainOutcome == VerifyOutcome.verified) {
           await expectLater(
             verify(backend, 'a'),
-            throwsA(isA<CorruptedFileError>()),
+            throwsA(isA<CorruptedObjectError>()),
           );
         } else {
           expect(
@@ -272,7 +272,7 @@ void runChecksumBattery(
           await stack.corrupt('a');
           await expectLater(
             verify(backend, 'a'),
-            throwsA(isA<CorruptedFileError>()),
+            throwsA(isA<CorruptedObjectError>()),
           );
         },
         timeout: _testTimeout,
@@ -296,7 +296,10 @@ void runChecksumBattery(
         final off = open(checksum: false);
         expect(await verify(off, 'a'), VerifyOutcome.verified);
         await stack.corrupt('a');
-        await expectLater(verify(off, 'a'), throwsA(isA<CorruptedFileError>()));
+        await expectLater(
+          verify(off, 'a'),
+          throwsA(isA<CorruptedObjectError>()),
+        );
       }, timeout: _testTimeout);
     });
 
@@ -364,7 +367,7 @@ void runChecksumBattery(
       group('while the key is overwritten', () {
         final other = _pattern(257, 9);
 
-        test('verify raises no CorruptedFileError', () async {
+        test('verify raises no CorruptedObjectError', () async {
           final backend = open();
           await backend.write('k', data);
           final hold = stack.holdNextBodyRead!();

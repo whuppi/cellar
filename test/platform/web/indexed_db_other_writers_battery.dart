@@ -39,8 +39,8 @@ Future<int> _walk(StorageScope scope) async {
 /// Two `IndexedDbBackend`s on one database, as two tabs are.
 ({IndexedDbBackend a, IndexedDbBackend b}) _twoTabs([String? database]) {
   final name = database ?? 'cellar_other_writers_${_databases++}';
-  final a = IndexedDbBackend(dbName: name, chunkSize: 64);
-  final b = IndexedDbBackend(dbName: name, chunkSize: 64);
+  final a = IndexedDbBackend(databaseName: name, chunkSize: 64);
+  final b = IndexedDbBackend(databaseName: name, chunkSize: 64);
   addTearDown(() async {
     await a.dispose();
     await b.dispose();
@@ -58,7 +58,7 @@ void runIndexedDbOtherWritersBattery() {
         'instance', () async {
       final (:a, :b) = _twoTabs();
       final runner = LifecycleRunner();
-      addTearDown(runner.close);
+      addTearDown(runner.dispose);
       final scopeA = StorageScope(a);
       runner.register(
         'm',
@@ -84,7 +84,7 @@ void runIndexedDbOtherWritersBattery() {
     test('a walk beside this instance\'s own overwrites ends known', () async {
       final (:a, b: _) = _twoTabs();
       final runner = LifecycleRunner();
-      addTearDown(runner.close);
+      addTearDown(runner.dispose);
       final scope = StorageScope(a);
       runner.register(
         'm',
@@ -107,7 +107,7 @@ void runIndexedDbOtherWritersBattery() {
       () async {
         final (:a, :b) = _twoTabs();
         final writers = _writers(a);
-        final raw = a.backing.capabilities.chunkStore!;
+        final raw = a.inner.capabilities.chunkStore!;
         await a.write('seed', _bytes(10));
         final before = await writers.mark();
         final random = Random(7);
@@ -167,7 +167,7 @@ void runIndexedDbOtherWritersBattery() {
       // before every object's, as the count's key must not hide.
       await StorageScope(a).writeState(_bytes(40));
       const stateManifest = '.cellar-state__manifest';
-      final raw = a.backing;
+      final raw = a.inner;
       final store = raw.capabilities.chunkStore!;
 
       Future<void> pagesOf(
@@ -242,11 +242,11 @@ void runIndexedDbOtherWritersBattery() {
     test('a store written before the count existed opens and counts from '
         'zero', () async {
       final name = 'cellar_other_writers_old_${_databases++}';
-      final planter = IndexedDbBackend(dbName: name, chunkSize: 64);
-      await plantChunkedObject(planter.backing, 'old', _bytes(30));
+      final planter = IndexedDbBackend(databaseName: name, chunkSize: 64);
+      await plantChunkedObject(planter.inner, 'old', _bytes(30));
       await planter.dispose();
 
-      final backend = IndexedDbBackend(dbName: name, chunkSize: 64);
+      final backend = IndexedDbBackend(databaseName: name, chunkSize: 64);
       addTearDown(backend.dispose);
       expect(await _writers(backend).mark(), 0);
       expect([for (final info in await backend.list('')) info.key], ['old']);

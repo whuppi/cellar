@@ -15,7 +15,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
   BackendCapabilities get capabilities => BackendCapabilities(
     volumes: null,
     chunkStore: null,
-    move: null,
+    mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
     otherWriters: null,
@@ -31,7 +31,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
   int? _failReadAt;
   int _lists = 0;
   int? _failListAt;
-  bool _failUpdateMetadata = false;
+  bool _failReplaceMetadata = false;
   bool _failMaterialize = false;
 
   /// The key of every [write] that reached this backend, in order.
@@ -58,7 +58,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
   Hold? _readHold;
   Hold? _readRangeHold;
   Hold? _deletePrefixHold;
-  Hold? _updateMetadataHold;
+  Hold? _replaceMetadataHold;
 
   /// Holds the next [read] of a record whose key [matches] open, before it
   /// reads anything: `reached` completes when the call has arrived, and the
@@ -82,15 +82,15 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
   /// Holds the next [deletePrefix] open before it removes anything.
   Hold holdNextDeletePrefix() => _deletePrefixHold = Hold();
 
-  int _updateMetadataArrivals = 0;
+  int _replaceMetadataArrivals = 0;
 
-  /// Holds the next [updateMetadata] open, as [holdNextRead] does a read.
-  /// `arrivals` counts the [updateMetadata] calls that have arrived since,
+  /// Holds the next [replaceMetadata] open, as [holdNextRead] does a read.
+  /// `arrivals` counts the [replaceMetadata] calls that have arrived since,
   /// the held one included.
-  ({Hold hold, int Function() arrivals}) holdNextUpdateMetadata() {
-    final hold = _updateMetadataHold = Hold();
-    final base = _updateMetadataArrivals;
-    return (hold: hold, arrivals: () => _updateMetadataArrivals - base);
+  ({Hold hold, int Function() arrivals}) holdNextReplaceMetadata() {
+    final hold = _replaceMetadataHold = Hold();
+    final base = _replaceMetadataArrivals;
+    return (hold: hold, arrivals: () => _replaceMetadataArrivals - base);
   }
 
   Hold? _writeStreamEndHold;
@@ -140,10 +140,10 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     _failListAt = n;
   }
 
-  /// Fails the next [updateMetadata] with a [WriteError] that changes
+  /// Fails the next [replaceMetadata] with a [WriteError] that changes
   /// nothing.
-  void failUpdateMetadata() {
-    _failUpdateMetadata = true;
+  void failReplaceMetadata() {
+    _failReplaceMetadata = true;
   }
 
   /// Fails the next [materialize] of an object that exists with a
@@ -159,7 +159,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     _failDeleteAt = null;
     _failReadAt = null;
     _failListAt = null;
-    _failUpdateMetadata = false;
+    _failReplaceMetadata = false;
   }
 
   /// Whether the armed failure has fired.
@@ -195,23 +195,23 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
   }
 
   @override
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
   }) async {
-    _updateMetadataArrivals++;
-    if (_failUpdateMetadata) {
-      _failUpdateMetadata = false;
+    _replaceMetadataArrivals++;
+    if (_failReplaceMetadata) {
+      _failReplaceMetadata = false;
       throw WriteError(key, cause: 'injected');
     }
-    final hold = _updateMetadataHold;
+    final hold = _replaceMetadataHold;
     if (hold != null) {
-      _updateMetadataHold = null;
+      _replaceMetadataHold = null;
       await hold.arrive();
     }
-    await inner.updateMetadata(
+    await inner.replaceMetadata(
       key,
       contentType: contentType,
       metadata: metadata,
@@ -291,14 +291,14 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
   }
 
   /// A handle on the key itself: this backend has no files. A missing key is
-  /// a [FileNotFoundError], and an armed [failMaterialize] a [WriteError].
+  /// a [ObjectNotFoundError], and an armed [failMaterialize] a [WriteError].
   @override
   Future<MaterializedFile> materialize(
     String key, {
     bool decrypt = true,
     bool exclusive = false,
   }) async {
-    if (!await inner.exists(key)) throw FileNotFoundError(key);
+    if (!await inner.exists(key)) throw ObjectNotFoundError(key);
     if (_failMaterialize) {
       _failMaterialize = false;
       throw WriteError(key, cause: 'injected');
@@ -307,7 +307,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
       path: key,
       key: key,
       isSnapshot: false,
-      release: () async {},
+      dispose: () async {},
     );
   }
 

@@ -116,12 +116,12 @@ void _emissions() {
       await rec.stop();
     });
 
-    test('updateMetadata announces the key', () async {
+    test('replaceMetadata announces the key', () async {
       final cellar = await _build();
       await cellar.write('k', Uint8List.fromList([1]));
       final rec = _Recorder(cellar.changes);
 
-      await cellar.updateMetadata('k', metadata: {'tag': 'x'});
+      await cellar.replaceMetadata('k', metadata: {'tag': 'x'});
 
       expect(await rec.drain(), ['default k']);
       await rec.stop();
@@ -177,12 +177,7 @@ void _emissions() {
       final rec = _Recorder(cellar.changes);
 
       await cellar.move('k', 'k');
-      await cellar.moveAcrossBuckets(
-        fromBucket: 'default',
-        fromKey: 'k',
-        toBucket: 'default',
-        toKey: 'k',
-      );
+      await cellar.move('k', 'k', bucket: 'default', toBucket: 'default');
 
       expect(await rec.drain(), isEmpty);
       await rec.stop();
@@ -201,7 +196,7 @@ void _emissions() {
     });
 
     test(
-      'copyAcrossBuckets announces the target key in the target bucket',
+      'copy with toBucket announces the target key in the target bucket',
       () async {
         final cellar = await _build(
           backends: {'main': InMemoryBackend(), 'cache': InMemoryBackend()},
@@ -210,12 +205,7 @@ void _emissions() {
         await cellar.write('src', Uint8List.fromList([1]));
         final rec = _Recorder(cellar.changes);
 
-        await cellar.copyAcrossBuckets(
-          fromBucket: 'main',
-          fromKey: 'src',
-          toBucket: 'cache',
-          toKey: 'dst',
-        );
+        await cellar.copy('src', 'dst', bucket: 'main', toBucket: 'cache');
 
         expect(await rec.drain(), ['cache dst']);
         await rec.stop();
@@ -245,7 +235,7 @@ void _emissions() {
       },
     );
 
-    test('moveAcrossBuckets announces the source, then the target', () async {
+    test('move with toBucket announces the source, then the target', () async {
       final cellar = await _build(
         backends: {'main': InMemoryBackend(), 'cache': InMemoryBackend()},
         defaultBucket: 'main',
@@ -253,12 +243,7 @@ void _emissions() {
       await cellar.write('src', Uint8List.fromList([1]));
       final rec = _Recorder(cellar.changes);
 
-      await cellar.moveAcrossBuckets(
-        fromBucket: 'main',
-        fromKey: 'src',
-        toBucket: 'cache',
-        toKey: 'dst',
-      );
+      await cellar.move('src', 'dst', bucket: 'main', toBucket: 'cache');
 
       expect(await rec.drain(), ['main src', 'cache dst']);
       await rec.stop();
@@ -361,8 +346,7 @@ void _emissions() {
       await cellar.exists('k');
       await cellar.list('');
       await cellar.listKeys('');
-      await cellar.totalSize('');
-      await cellar.objectSize('k');
+      await cellar.storedBytes(prefix: '');
 
       expect(await rec.drain(), isEmpty);
       await rec.stop();
@@ -420,7 +404,7 @@ void _closing() {
       final sub = cellar.changes.listen(events.add, onDone: () => done = true);
 
       await cellar.write('k', Uint8List.fromList([1]));
-      await cellar.close();
+      await cellar.dispose();
       await pumpEventQueue();
 
       expect(done, isTrue);

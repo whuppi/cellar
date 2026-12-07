@@ -13,7 +13,7 @@ import 'suite.dart';
 ///
 /// Every backend cellar ships — Local, IndexedDb, Chunked, Encrypted, plus
 /// any custom [StorageBackend] — must pass this suite identically. That
-/// uniformity is the entire point of the interface: `on FileNotFoundError`,
+/// uniformity is the entire point of the interface: `on ObjectNotFoundError`,
 /// prefix listing, metadata round-trips, and range reads must mean the same
 /// thing on every substrate. Divergence is a bug in the backend, not a reason
 /// to loosen the contract.
@@ -160,19 +160,19 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
 
   // ── Typed errors on a missing key ───────────────────────────────────
   s.group('missing key', () {
-    s.check('read throws FileNotFoundError', () {
-      expect(backend.read('nope'), throwsA(isA<FileNotFoundError>()));
+    s.check('read throws ObjectNotFoundError', () {
+      expect(backend.read('nope'), throwsA(isA<ObjectNotFoundError>()));
     });
-    s.check('readStream throws FileNotFoundError', () {
+    s.check('readStream throws ObjectNotFoundError', () {
       expect(
         drain(backend.readStream('nope')),
-        throwsA(isA<FileNotFoundError>()),
+        throwsA(isA<ObjectNotFoundError>()),
       );
     });
-    s.check('readRange throws FileNotFoundError', () {
+    s.check('readRange throws ObjectNotFoundError', () {
       expect(
         backend.readRange('nope', start: 0, length: 1),
-        throwsA(isA<FileNotFoundError>()),
+        throwsA(isA<ObjectNotFoundError>()),
       );
     });
     s.check('head returns null', () async {
@@ -227,8 +227,8 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
     });
   });
 
-  // ── updateMetadata — replace semantics ──────────────────────────────
-  s.group('updateMetadata', () {
+  // ── replaceMetadata — replace semantics ──────────────────────────────
+  s.group('replaceMetadata', () {
     s.check(
       'replaces contentType + metadata and leaves bytes intact',
       () async {
@@ -237,7 +237,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
           bytes('body'),
           const WriteOptions(contentType: 'a/a', metadata: {'old': '1'}),
         );
-        await backend.updateMetadata(
+        await backend.replaceMetadata(
           'u',
           contentType: 'b/b',
           metadata: {'new': '2'},
@@ -248,12 +248,12 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         expect(
           info.metadata.containsKey('old'),
           isFalse,
-          reason: 'updateMetadata replaces, it does not merge',
+          reason: 'replaceMetadata replaces, it does not merge',
         );
         expect(
           await backend.read('u'),
           equals(bytes('body')),
-          reason: 'updateMetadata must not touch the object bytes',
+          reason: 'replaceMetadata must not touch the object bytes',
         );
         // The bytes must stay reachable through EVERY read path after a
         // metadata update — on encrypted backends this catches an internal
@@ -280,7 +280,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         // the wait is real time, long enough to move every one of them.
         await Future<void>.delayed(const Duration(milliseconds: 50));
 
-        await backend.updateMetadata('u', metadata: {'a': '1'});
+        await backend.replaceMetadata('u', metadata: {'a': '1'});
 
         expect((await backend.head('u'))!.lastModified, before);
         final listed = (await backend.list(
@@ -291,11 +291,11 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
     );
 
     s.check(
-      'a missing key throws FileNotFoundError and creates nothing',
+      'a missing key throws ObjectNotFoundError and creates nothing',
       () async {
         await expectLater(
-          backend.updateMetadata('missing', contentType: 'a/a'),
-          throwsA(isA<FileNotFoundError>()),
+          backend.replaceMetadata('missing', contentType: 'a/a'),
+          throwsA(isA<ObjectNotFoundError>()),
         );
         expect(await backend.head('missing'), isNull);
         expect(await backend.list(''), isEmpty);
@@ -566,8 +566,8 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       await fill();
       const key = 'db/engine.sqlite';
       final before = (await backend.list('')).map((info) => info.key);
-      await host.at(key);
-      await host.at(before.first);
+      await host.create(key);
+      await host.create(before.first);
       for (final limit in [1, 4, 100]) {
         final keys = (await walk('', limit)).map((entry) => entry.key);
         expect(keys.toSet(), before.toSet(), reason: 'limit $limit');
@@ -598,11 +598,13 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
     });
 
     s.check(
-      'a missing source throws FileNotFoundError with the source key',
+      'a missing source throws ObjectNotFoundError with the source key',
       () {
         expect(
           backend.copy('nope', 'dst'),
-          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+          throwsA(
+            isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'nope'),
+          ),
         );
       },
     );
@@ -611,7 +613,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       await backend.write('dst', bytes('before'));
       await expectLater(
         backend.copy('nope', 'dst'),
-        throwsA(isA<FileNotFoundError>()),
+        throwsA(isA<ObjectNotFoundError>()),
       );
       expect(await backend.read('dst'), equals(bytes('before')));
       expect(await backend.exists('nope'), isFalse);
@@ -620,7 +622,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
     s.check('a missing source creates no destination', () async {
       await expectLater(
         backend.copy('nope', 'dst'),
-        throwsA(isA<FileNotFoundError>()),
+        throwsA(isA<ObjectNotFoundError>()),
       );
       expect(await backend.exists('dst'), isFalse);
     });
@@ -676,27 +678,27 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       expect(info.metadata['m'], '1');
     });
 
-    s.check('a missing source throws FileNotFoundError', () {
+    s.check('a missing source throws ObjectNotFoundError', () {
       expect(
         scope.move('nope', 'to'),
-        throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+        throwsA(isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'nope')),
       );
     });
 
-    s.check('a missing key onto itself throws FileNotFoundError', () {
+    s.check('a missing key onto itself throws ObjectNotFoundError', () {
       expect(
         scope.move('nope', 'nope'),
-        throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+        throwsA(isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'nope')),
       );
     });
   });
 
-  // ── the move capability — the promise of ObjectMover ────────────────
-  s.group('the move capability', () {
+  // ── the mover capability — the promise of ObjectMover ────────────────
+  s.group('the mover capability', () {
     /// The mover of this backend, or null when it offers none: a backend
     /// that offers none is moved by `StorageScope` with a copy and a delete,
     /// which the group above holds.
-    ObjectMover? mover() => backend.capabilities.move;
+    ObjectMover? mover() => backend.capabilities.mover;
 
     Future<void> run(Future<void> Function(ObjectMover mover) body) async {
       final offered = mover();
@@ -747,7 +749,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         );
         await expectLater(
           backend.read('from'),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
       });
     });
@@ -790,7 +792,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       });
     });
 
-    s.check('a missing source throws FileNotFoundError naming it, and the '
+    s.check('a missing source throws ObjectNotFoundError naming it, and the '
         'destination stays as it was', () async {
       await run((mover) async {
         await backend.write(
@@ -800,7 +802,9 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         );
         await expectLater(
           mover.move('nope', 'to'),
-          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+          throwsA(
+            isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'nope'),
+          ),
         );
         expect(await backend.read('to'), equals(bytes('before')));
         final info = (await backend.head('to'))!;
@@ -908,7 +912,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         equals(full.sublist(0, 10)),
       );
     });
-    s.check('reads a mid-file slice crossing a chunk boundary', () async {
+    s.check('reads a mid-object slice crossing a chunk boundary', () async {
       expect(
         await backend.readRange('r', start: 60 * 1024, length: 128 * 1024),
         equals(full.sublist(60 * 1024, 60 * 1024 + 128 * 1024)),
@@ -931,15 +935,18 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
   // ── materialize (only where the backend can hand out a handle) ───────
   s.tagged(materializeTag, () {
     s.group('materialize', () {
-      s.check('a missing key throws FileNotFoundError', () async {
+      s.check('a missing key throws ObjectNotFoundError', () async {
         final handles = backend.capabilities.materializer;
         if (handles == null) {
           s.notApplicable('this backend hands out no handle');
         }
         await backend.write('present', bytes('x'));
         final handle = await handles.materialize('present');
-        await handle.release();
-        expect(handles.materialize('nope'), throwsA(isA<FileNotFoundError>()));
+        await handle.dispose();
+        expect(
+          handles.materialize('nope'),
+          throwsA(isA<ObjectNotFoundError>()),
+        );
       });
     });
   });
@@ -1112,7 +1119,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       expect(() => backend.list(''), throwsStateError);
       expect(() => backend.listPage('', limit: 1), throwsStateError);
       expect(() => backend.copy('d', 'e'), throwsStateError);
-      expect(() => backend.updateMetadata('d'), throwsStateError);
+      expect(() => backend.replaceMetadata('d'), throwsStateError);
       final handles = backend.capabilities.materializer;
       if (handles != null) {
         expect(() => handles.materialize('d'), throwsStateError);

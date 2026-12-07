@@ -93,13 +93,13 @@ Future<String> _operate(Random random, StorageScope scope, int salt) async {
       await scope.move(a, b).timeout(_bound);
       return 'move $a $b';
     } else if (pick < 94) {
-      await scope.updateMetadata(a, metadata: {'m': '$size'}).timeout(_bound);
-      return 'updateMetadata $a';
+      await scope.replaceMetadata(a, metadata: {'m': '$size'}).timeout(_bound);
+      return 'replaceMetadata $a';
     }
     final folder = _folders[random.nextInt(_folders.length)];
     await scope.deletePrefix('$folder/').timeout(_bound);
     return 'deletePrefix $folder/';
-  } on FileNotFoundError {
+  } on ObjectNotFoundError {
     return 'refused: missing $a';
   } on KeyConflictError {
     return 'refused: key rule $a $b';
@@ -251,7 +251,7 @@ Future<void> _runModel(
     if (fromKnownHere == 0) failWith('countBytes never answered from known');
   } finally {
     hooked.afterPage.clear();
-    await runner.close();
+    await runner.dispose();
   }
 }
 
@@ -333,7 +333,7 @@ Future<void> _runEnforce(TwoWriterStore store, int seed) async {
       await (first ? runnerB : runnerA).idle.timeout(_bound);
     }
   } finally {
-    await runnerA.close();
-    await runnerB.close();
+    await runnerA.dispose();
+    await runnerB.dispose();
   }
 }

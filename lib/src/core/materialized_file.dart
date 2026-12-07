@@ -10,38 +10,38 @@
 ///   any browser API that takes a URL: `<audio src>`, `<img src>`,
 ///   `<video src>`, anchor downloads, `fetch()`, Web Workers. [path] is null.
 ///   The URL is a file of the origin private file system, which a browser
-///   reads at any size, and which uses the origin's storage until [release].
+///   reads at any size, and which uses the origin's storage until [dispose].
 ///
 /// The file or URL is local to this device and this session. Do not persist
-/// it, sync it across devices, or keep it after [release].
+/// it, sync it across devices, or keep it after [dispose].
 ///
 /// ## Lifecycle
 ///
-/// Valid until [release] is called. Call [release] when done; what it does
+/// Valid until [dispose] is called. Call [dispose] when done; what it does
 /// depends on the backend and on how the file was made, see
 /// `StorageBackend.materialize`.
 class MaterializedFile {
-  /// The file at [path] on this device, with its [release].
+  /// The file at [path] on this device, with its [dispose].
   MaterializedFile.file({
     required String this.path,
     required this.key,
     required this.isSnapshot,
-    required Future<void> Function() release,
+    required Future<void> Function() dispose,
   }) : uri = Uri.file(path),
-       _release = release;
+       _dispose = dispose;
 
   /// What [uri] names, which is no file of this device (a Blob URL), with
-  /// its [release].
+  /// its [dispose].
   MaterializedFile.url({
     required this.uri,
     required this.key,
     required this.isSnapshot,
-    required Future<void> Function() release,
+    required Future<void> Function() dispose,
   }) : path = null,
-       _release = release;
+       _dispose = dispose;
 
   /// Where the bytes are: a `file:` URI on native, a `blob:` URL on web.
-  /// What a player or a fetch takes. Valid until [release] is called.
+  /// What a player or a fetch takes. Valid until [dispose] is called.
   final Uri uri;
 
   /// The filesystem path of the file on native, exactly as the backend made
@@ -50,7 +50,7 @@ class MaterializedFile {
 
   /// Whether this is a copy of the object as it was when it was made, which
   /// a later write or delete of [key] does not change and that stays until
-  /// [release]. When false it is a file the store still owns (the stored
+  /// [dispose]. When false it is a file the store still owns (the stored
   /// object's own, or a cache entry): a write of the key can change what it
   /// holds, and a delete or an eviction can remove it.
   final bool isSnapshot;
@@ -58,8 +58,8 @@ class MaterializedFile {
   /// The storage key this was materialized from.
   final String key;
 
-  final Future<void> Function() _release;
-  Future<void>? _released;
+  final Future<void> Function() _dispose;
+  Future<void>? _disposed;
 
   /// Lets go of the file or URL. A second call does nothing more and
   /// completes with the first.
@@ -71,8 +71,8 @@ class MaterializedFile {
   ///   nothing, since the stored file is what was returned.
   /// - Local + `exclusive: true`: removes the copy.
   /// - Local + `exclusive: false` + decrypted: the decrypted copy is removed
-  ///   when the last handle of the object is released.
+  ///   when the last handle of the object is disposed.
   /// - Web (IndexedDB): revokes the Blob URL and removes the file of the
   ///   origin private file system that it names.
-  Future<void> release() => _released ??= _release();
+  Future<void> dispose() => _disposed ??= _dispose();
 }

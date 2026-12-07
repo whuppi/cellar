@@ -22,7 +22,7 @@ import '../../harness/timeouts.dart';
 void runIndexedDbBlobBattery() {
   group('IndexedDbBackend materialize (Blob URL)', () {
     test('multi-chunk object round-trips through fetch()', () async {
-      final backend = IndexedDbBackend(dbName: 'cellar_blob_roundtrip');
+      final backend = IndexedDbBackend(databaseName: 'cellar_blob_roundtrip');
       addTearDown(backend.dispose);
 
       // 200 KiB at the 64 KiB default chunk size — four chunk records
@@ -49,13 +49,13 @@ void runIndexedDbBlobBattery() {
       final buffer = await response.arrayBuffer().toDart;
       expect(buffer.toDart.asUint8List(), equals(data));
 
-      await handle.release();
+      await handle.dispose();
     });
 
     test(
       'a 600 MiB object is materialized and its last bytes read through the URL',
       () async {
-        final backend = IndexedDbBackend(dbName: 'cellar_blob_large');
+        final backend = IndexedDbBackend(databaseName: 'cellar_blob_large');
         addTearDown(backend.dispose);
 
         const pieceSize = 4 * 1024 * 1024;
@@ -91,7 +91,7 @@ void runIndexedDbBlobBattery() {
           final buffer = await response.arrayBuffer().toDart;
           expect(buffer.toDart.asUint8List(), equals(tail));
         } finally {
-          await handle.release();
+          await handle.dispose();
           await backend.delete('media/large');
         }
       },
@@ -100,7 +100,7 @@ void runIndexedDbBlobBattery() {
     );
 
     test('the handle is a blob URL of a file, with the content type', () async {
-      final backend = IndexedDbBackend(dbName: 'cellar_blob_file');
+      final backend = IndexedDbBackend(databaseName: 'cellar_blob_file');
       addTearDown(backend.dispose);
       final data = Uint8List.fromList(
         List<int>.generate(1000, (i) => i & 0xFF),
@@ -112,7 +112,7 @@ void runIndexedDbBlobBattery() {
       );
 
       final handle = await backend.materialize('media/clip');
-      addTearDown(handle.release);
+      addTearDown(handle.dispose);
       expect(handle.uri.scheme, 'blob');
       expect(handle.path, isNull);
       expect(handle.isSnapshot, isTrue);
@@ -122,28 +122,28 @@ void runIndexedDbBlobBattery() {
     });
 
     test('a handle is one file until it is released, once', () async {
-      const dbName = 'cellar_blob_lifecycle';
-      final backend = IndexedDbBackend(dbName: dbName);
+      const databaseName = 'cellar_blob_lifecycle';
+      final backend = IndexedDbBackend(databaseName: databaseName);
       addTearDown(backend.dispose);
       await backend.write('k', Uint8List.fromList([1, 2, 3]));
 
       final handle = await backend.materialize('k');
-      expect(await _handleFiles(dbName), hasLength(1));
-      await handle.release();
-      expect(await _handleFiles(dbName), isEmpty);
-      await handle.release();
-      expect(await _handleFiles(dbName), isEmpty);
+      expect(await _handleFiles(databaseName), hasLength(1));
+      await handle.dispose();
+      expect(await _handleFiles(databaseName), isEmpty);
+      await handle.dispose();
+      expect(await _handleFiles(databaseName), isEmpty);
     });
 
     test('an overwrite or a delete leaves a held handle as it was', () async {
-      final backend = IndexedDbBackend(dbName: 'cellar_blob_snapshot');
+      final backend = IndexedDbBackend(databaseName: 'cellar_blob_snapshot');
       addTearDown(backend.dispose);
       final first = Uint8List.fromList(
         List<int>.generate(70000, (i) => i & 0xFF),
       );
       await backend.write('k', first);
       final handle = await backend.materialize('k');
-      addTearDown(handle.release);
+      addTearDown(handle.dispose);
 
       await backend.write('k', Uint8List.fromList([9, 9, 9]));
       expect(await _bytesOf(handle), first);
@@ -152,52 +152,52 @@ void runIndexedDbBlobBattery() {
     });
 
     test('two handles of one key are two files and release alone', () async {
-      const dbName = 'cellar_blob_two';
-      final backend = IndexedDbBackend(dbName: dbName);
+      const databaseName = 'cellar_blob_two';
+      final backend = IndexedDbBackend(databaseName: databaseName);
       addTearDown(backend.dispose);
       final data = Uint8List.fromList([4, 5, 6]);
       await backend.write('k', data);
 
       final one = await backend.materialize('k');
       final two = await backend.materialize('k');
-      addTearDown(two.release);
-      expect(await _handleFiles(dbName), hasLength(2));
-      await one.release();
-      expect(await _handleFiles(dbName), hasLength(1));
+      addTearDown(two.dispose);
+      expect(await _handleFiles(databaseName), hasLength(2));
+      await one.dispose();
+      expect(await _handleFiles(databaseName), hasLength(1));
       expect(await _bytesOf(two), data);
     });
 
     test('a missing key is not found and leaves no file', () async {
-      const dbName = 'cellar_blob_missing';
-      final backend = IndexedDbBackend(dbName: dbName);
+      const databaseName = 'cellar_blob_missing';
+      final backend = IndexedDbBackend(databaseName: databaseName);
       addTearDown(backend.dispose);
 
       await expectLater(
         backend.materialize('nothing'),
-        throwsA(isA<FileNotFoundError>()),
+        throwsA(isA<ObjectNotFoundError>()),
       );
-      expect(await _handleFiles(dbName), isEmpty);
+      expect(await _handleFiles(databaseName), isEmpty);
     });
 
     test(
       'the sweep removes the folder of a gone instance and no live one',
       () async {
-        const dbName = 'cellar_blob_sweep';
-        final backend = IndexedDbBackend(dbName: dbName);
+        const databaseName = 'cellar_blob_sweep';
+        final backend = IndexedDbBackend(databaseName: databaseName);
         addTearDown(backend.dispose);
         await backend.write('k', Uint8List.fromList([1]));
         final own = await backend.materialize('k');
-        addTearDown(own.release);
+        addTearDown(own.dispose);
 
         const gone = 'aaaaaaaaaaaaaaaa';
         const alive = 'bbbbbbbbbbbbbbbb';
-        await _plantInstance(dbName, gone);
-        await _plantInstance(dbName, alive);
+        await _plantInstance(databaseName, gone);
+        await _plantInstance(databaseName, alive);
         final held = Completer<void>();
         final letGo = Completer<void>();
         final released = web.window.navigator.locks
             .request(
-              handleLockName(dbName, alive),
+              handleLockName(databaseName, alive),
               ((JSAny? lock) {
                 held.complete();
                 return letGo.future.then<JSAny?>((_) => null).toJS;
@@ -207,7 +207,7 @@ void runIndexedDbBlobBattery() {
         await held.future;
 
         await backend.sweepTombstones();
-        final remaining = await _handleFiles(dbName);
+        final remaining = await _handleFiles(databaseName);
         expect(remaining.where((f) => f.startsWith('$gone/')), isEmpty);
         expect(remaining.where((f) => f.startsWith('$alive/')), hasLength(1));
         expect(remaining, hasLength(2));
@@ -216,19 +216,24 @@ void runIndexedDbBlobBattery() {
         await released;
         await backend.sweepTombstones();
         expect(
-          (await _handleFiles(dbName)).where((f) => f.startsWith('$alive/')),
+          (await _handleFiles(
+            databaseName,
+          )).where((f) => f.startsWith('$alive/')),
           isEmpty,
         );
-        expect(await _handleFiles(dbName), hasLength(1));
+        expect(await _handleFiles(databaseName), hasLength(1));
       },
     );
 
     test(
       'without files a handle is a Blob, and the notice is told once',
       () async {
-        const dbName = 'cellar_blob_fallback';
+        const databaseName = 'cellar_blob_fallback';
         final notices = <String>[];
-        final backend = IndexedDbBackend(dbName: dbName, onNotice: notices.add);
+        final backend = IndexedDbBackend(
+          databaseName: databaseName,
+          onNotice: notices.add,
+        );
         addTearDown(backend.dispose);
         final data = Uint8List.fromList(
           List<int>.generate(100000, (i) => i & 0xFF),
@@ -247,20 +252,20 @@ void runIndexedDbBlobBattery() {
         expect(first.uri.scheme, 'blob');
         expect(first.isSnapshot, isTrue);
         expect(await _bytesOf(first), data);
-        expect(await _handleFiles(dbName), isEmpty);
+        expect(await _handleFiles(databaseName), isEmpty);
         expect(notices, hasLength(1));
 
-        await first.release();
+        await first.dispose();
         await expectLater(_fetch(first), throwsA(anything));
         expect(await _bytesOf(second), data);
-        await second.release();
+        await second.dispose();
       },
     );
 
     test('an encrypted object leaves no plaintext record while its handle is '
         'held', () async {
-      const dbName = 'cellar_blob_encrypted';
-      final inner = IndexedDbBackend(dbName: dbName);
+      const databaseName = 'cellar_blob_encrypted';
+      final inner = IndexedDbBackend(databaseName: databaseName);
       addTearDown(inner.dispose);
       final backend = EncryptedBackend(
         inner: inner,
@@ -278,8 +283,8 @@ void runIndexedDbBlobBattery() {
         decrypt: true,
         exclusive: true,
       );
-      addTearDown(handle.release);
-      final keys = await _recordKeys(dbName);
+      addTearDown(handle.dispose);
+      final keys = await _recordKeys(databaseName);
       expect(
         keys.where((k) => k.contains(EncryptedBackend.decryptTempMarker)),
         isEmpty,
@@ -288,12 +293,12 @@ void runIndexedDbBlobBattery() {
     });
 
     test('release revokes the Blob URL', () async {
-      final backend = IndexedDbBackend(dbName: 'cellar_blob_revoke');
+      final backend = IndexedDbBackend(databaseName: 'cellar_blob_revoke');
       addTearDown(backend.dispose);
       await backend.write('k', Uint8List.fromList([1, 2, 3]));
 
       final handle = await backend.materialize('k');
-      await handle.release();
+      await handle.dispose();
 
       // A revoked object URL fails to fetch.
       await expectLater(
@@ -305,8 +310,8 @@ void runIndexedDbBlobBattery() {
     test(
       'a chunk the manifest names and the store lost is corruption',
       () async {
-        const dbName = 'cellar_blob_lost_chunk';
-        final backend = IndexedDbBackend(dbName: dbName);
+        const databaseName = 'cellar_blob_lost_chunk';
+        final backend = IndexedDbBackend(databaseName: databaseName);
         addTearDown(backend.dispose);
         await backend.write(
           'media/clip',
@@ -315,18 +320,26 @@ void runIndexedDbBlobBattery() {
         final generation = (await backend.manifestFor(
           'media/clip',
         ))!.generation;
-        await _deleteRecord(dbName, 'media/clip__g${generation}__c1');
+        await _deleteRecord(databaseName, 'media/clip__g${generation}__c1');
 
         await expectLater(
           backend.read('media/clip'),
           throwsA(
-            isA<CorruptedFileError>().having((e) => e.key, 'key', 'media/clip'),
+            isA<CorruptedObjectError>().having(
+              (e) => e.key,
+              'key',
+              'media/clip',
+            ),
           ),
         );
         await expectLater(
           backend.materialize('media/clip'),
           throwsA(
-            isA<CorruptedFileError>().having((e) => e.key, 'key', 'media/clip'),
+            isA<CorruptedObjectError>().having(
+              (e) => e.key,
+              'key',
+              'media/clip',
+            ),
           ),
         );
       },
@@ -356,23 +369,23 @@ Future<List<String>> _namesOf(web.FileSystemDirectoryHandle dir) async {
   return names;
 }
 
-/// The folder `cellar-handles/d-<dbName>` of the origin private file system,
+/// The folder `cellar-handles/d-<databaseName>` of the origin private file system,
 /// or null when there is none.
-Future<web.FileSystemDirectoryHandle?> _handlesOf(String dbName) async {
+Future<web.FileSystemDirectoryHandle?> _handlesOf(String databaseName) async {
   try {
     final root = await web.window.navigator.storage.getDirectory().toDart;
     final handles = await root.getDirectoryHandle('cellar-handles').toDart;
     return await handles
-        .getDirectoryHandle('d-${Uri.encodeComponent(dbName)}')
+        .getDirectoryHandle('d-${Uri.encodeComponent(databaseName)}')
         .toDart;
   } catch (_) {
     return null;
   }
 }
 
-/// Every file under `cellar-handles/d-<dbName>/`, as `<instance>/<name>`.
-Future<List<String>> _handleFiles(String dbName) async {
-  final database = await _handlesOf(dbName);
+/// Every file under `cellar-handles/d-<databaseName>/`, as `<instance>/<name>`.
+Future<List<String>> _handleFiles(String databaseName) async {
+  final database = await _handlesOf(databaseName);
   if (database == null) return [];
   final files = <String>[];
   for (final instance in await _namesOf(database)) {
@@ -385,12 +398,12 @@ Future<List<String>> _handleFiles(String dbName) async {
 }
 
 /// Puts a folder of the instance [instance] with one file under
-/// `cellar-handles/d-<dbName>/`, as a backend object that died leaves it.
-Future<void> _plantInstance(String dbName, String instance) async {
+/// `cellar-handles/d-<databaseName>/`, as a backend object that died leaves it.
+Future<void> _plantInstance(String databaseName, String instance) async {
   var dir = await web.window.navigator.storage.getDirectory().toDart;
   for (final name in [
     'cellar-handles',
-    'd-${Uri.encodeComponent(dbName)}',
+    'd-${Uri.encodeComponent(databaseName)}',
     instance,
   ]) {
     dir = await dir
@@ -408,10 +421,10 @@ Future<void> _plantInstance(String dbName, String instance) async {
   await writable.close().toDart;
 }
 
-/// Every record key of the object store of the bucket database [dbName].
-Future<List<String>> _recordKeys(String dbName) async {
+/// Every record key of the object store of the bucket database [databaseName].
+Future<List<String>> _recordKeys(String databaseName) async {
   final opened = Completer<web.IDBDatabase>();
-  final open = web.window.self.indexedDB.open(dbName);
+  final open = web.window.self.indexedDB.open(databaseName);
   open.onsuccess = (web.Event event) {
     opened.complete(open.result as web.IDBDatabase);
   }.toJS;
@@ -434,11 +447,11 @@ Future<List<String>> _recordKeys(String dbName) async {
   }
 }
 
-/// Deletes the record [key] from the bucket database [dbName], straight
+/// Deletes the record [key] from the bucket database [databaseName], straight
 /// through the browser, and waits for the transaction to commit.
-Future<void> _deleteRecord(String dbName, String key) async {
+Future<void> _deleteRecord(String databaseName, String key) async {
   final opened = Completer<web.IDBDatabase>();
-  final open = web.window.self.indexedDB.open(dbName);
+  final open = web.window.self.indexedDB.open(databaseName);
   open.onsuccess = (web.Event event) {
     opened.complete(open.result as web.IDBDatabase);
   }.toJS;

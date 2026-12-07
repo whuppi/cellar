@@ -30,7 +30,7 @@ Future<Directory> _makeTempDir(String prefix) =>
 /// to prove the encrypted path decrypts vs. not. Does NOT implement real
 /// cryptography; tests are about the materialize plumbing, not crypto
 /// correctness (that's covered by the real EncryptedBackend tests).
-class _FakeFileEncryptor implements FileEncryptor {
+class _FakeObjectEncryptor implements ObjectEncryptor {
   static final _magic = Uint8List.fromList('ENC{'.codeUnits);
   static final _close = Uint8List.fromList('}'.codeUnits);
 
@@ -137,7 +137,7 @@ class _CountingBackend extends ForwardingBackend {
   BackendCapabilities get capabilities => BackendCapabilities(
     volumes: null,
     chunkStore: null,
-    move: null,
+    mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
     otherWriters: null,
@@ -167,7 +167,7 @@ class _VanishingOnce extends ForwardingBackend implements ObjectMaterializer {
   BackendCapabilities get capabilities => BackendCapabilities(
     volumes: null,
     chunkStore: null,
-    move: null,
+    mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
     otherWriters: null,
@@ -230,7 +230,7 @@ void registerMaterializeBehaviorTests() {
             await File(handle.path!).readAsBytes(),
             Uint8List.fromList('world'.codeUnits),
           );
-          await handle.release();
+          await handle.dispose();
           // Release removes the link; the original must still exist.
           expect(await File(handle.path!).exists(), isFalse);
           expect(await File('${baseDir.path}/hello').exists(), isTrue);
@@ -248,16 +248,16 @@ void registerMaterializeBehaviorTests() {
         final bytes = await File(handle.path!).readAsBytes();
         expect(bytes, Uint8List.fromList('world'.codeUnits));
 
-        await handle.release();
+        await handle.dispose();
         expect(await File(handle.path!).exists(), isFalse);
       });
 
       test('a second release does nothing more', () async {
         final handle = await adapter.materialize('hello', exclusive: true);
-        final first = handle.release();
-        expect(handle.release(), same(first));
+        final first = handle.dispose();
+        expect(handle.dispose(), same(first));
         await first;
-        await handle.release();
+        await handle.dispose();
         expect(await File(handle.path!).exists(), isFalse);
       });
     });
@@ -281,13 +281,13 @@ void registerMaterializeBehaviorTests() {
 
         encryptedWithCache = EncryptedBackend(
           inner: innerAdapter,
-          encryptor: _FakeFileEncryptor(),
+          encryptor: _FakeObjectEncryptor(),
           keyResolver: _FixedKeyResolver(),
           decryptCache: cacheAdapter,
         );
         encryptedNoCache = EncryptedBackend(
           inner: innerAdapter,
-          encryptor: _FakeFileEncryptor(),
+          encryptor: _FakeObjectEncryptor(),
           keyResolver: _FixedKeyResolver(),
         );
 
@@ -323,7 +323,7 @@ void registerMaterializeBehaviorTests() {
           // location.
           expect(h1.path!.startsWith(cacheDir.path), isTrue);
           expect(h1.isSnapshot, isTrue);
-          await h1.release();
+          await h1.dispose();
           // Release removes the handle's link and, as the last handle, the
           // cached plaintext entry: no plaintext stays at rest.
           expect(await File(h1.path!).exists(), isFalse);
@@ -341,7 +341,7 @@ void registerMaterializeBehaviorTests() {
             )).where((o) => o.key.startsWith('secret.dec.')),
             hasLength(1),
           );
-          await h2.release();
+          await h2.dispose();
           expect(await cacheAdapter.list(''), isEmpty);
         },
       );
@@ -358,7 +358,7 @@ void registerMaterializeBehaviorTests() {
           Uint8List.fromList('plaintext'.codeUnits),
         );
         expect(h.isSnapshot, isTrue);
-        await h.release();
+        await h.dispose();
         expect(await File(h.path!).exists(), isFalse);
       });
 
@@ -372,7 +372,7 @@ void registerMaterializeBehaviorTests() {
           final raw = await File(h.path!).readAsBytes();
           // Must START with the magic sentinel; decryption has NOT happened.
           expect(raw.sublist(0, 4), Uint8List.fromList('ENC{'.codeUnits));
-          await h.release();
+          await h.dispose();
         },
       );
 
@@ -396,7 +396,7 @@ void registerMaterializeBehaviorTests() {
             await File(h.path!).readAsBytes(),
             Uint8List.fromList('plaintext'.codeUnits),
           );
-          await h.release();
+          await h.dispose();
           expect(await File(h.path!).exists(), isFalse);
           expect(
             (await innerAdapter.list(
@@ -415,7 +415,7 @@ void registerMaterializeBehaviorTests() {
             await File(h.path!).readAsBytes(),
             Uint8List.fromList('plaintext'.codeUnits),
           );
-          await h.release();
+          await h.dispose();
           // No cache, so the fresh plaintext sibling gets cleaned on release.
           expect(await File(h.path!).exists(), isFalse);
         },
@@ -434,7 +434,7 @@ void registerMaterializeBehaviorTests() {
 
       EncryptedBackend build({StorageBackend? cache}) => EncryptedBackend(
         inner: innerAdapter,
-        encryptor: _FakeFileEncryptor(),
+        encryptor: _FakeObjectEncryptor(),
         keyResolver: _FixedKeyResolver(),
         decryptCache: cache,
       );
@@ -471,8 +471,8 @@ void registerMaterializeBehaviorTests() {
         final cacheKeys = (await cacheAdapter.list('')).map((o) => o.key);
         expect(cacheKeys.where((k) => k.startsWith('a_sb.dec.')), hasLength(1));
         expect(cacheKeys.where((k) => k.startsWith('a__b.dec.')), hasLength(1));
-        await hSlash.release();
-        await hUnder.release();
+        await hSlash.dispose();
+        await hUnder.dispose();
       });
 
       test('rewriting an object reaps its superseded cache entries', () async {
@@ -494,8 +494,8 @@ void registerMaterializeBehaviorTests() {
           hasLength(1),
           reason: 'the v1 entry must be reaped, not orphaned forever',
         );
-        await h1.release();
-        await h2.release();
+        await h1.dispose();
+        await h2.dispose();
         expect(await cacheAdapter.list(''), isEmpty);
       });
 
@@ -512,7 +512,7 @@ void registerMaterializeBehaviorTests() {
         ]);
         for (final h in handles) {
           expect(await File(h.path!).readAsBytes(), content);
-          await h.release();
+          await h.dispose();
         }
         expect(
           counting.writeStreamCalls,
@@ -534,7 +534,7 @@ void registerMaterializeBehaviorTests() {
           isEmpty,
           reason: 'plaintext temps belong in the designated cache store',
         );
-        await h.release();
+        await h.dispose();
         expect(await File(h.path!).exists(), isFalse);
       });
 
@@ -545,7 +545,7 @@ void registerMaterializeBehaviorTests() {
           await enc.write('k', Uint8List.fromList('data'.codeUnits));
           final h = await enc.materialize('k');
           expect(await cacheAdapter.list(''), hasLength(1));
-          await h.release();
+          await h.dispose();
           expect(await cacheAdapter.list(''), isEmpty);
         },
       );
@@ -557,10 +557,10 @@ void registerMaterializeBehaviorTests() {
         await enc.write('k', content);
         final h1 = await enc.materialize('k');
         final h2 = await enc.materialize('k');
-        await h1.release();
+        await h1.dispose();
         expect(await cacheAdapter.list(''), hasLength(1));
         expect(await File(h2.path!).readAsBytes(), content);
-        await h2.release();
+        await h2.dispose();
         expect(await cacheAdapter.list(''), isEmpty);
       });
 
@@ -568,10 +568,10 @@ void registerMaterializeBehaviorTests() {
         final enc = build(cache: cacheAdapter);
         final content = Uint8List.fromList('data'.codeUnits);
         await enc.write('k', content);
-        await (await enc.materialize('k')).release();
+        await (await enc.materialize('k')).dispose();
         final h = await enc.materialize('k');
         expect(await File(h.path!).readAsBytes(), content);
-        await h.release();
+        await h.dispose();
         expect(await cacheAdapter.list(''), isEmpty);
       });
 
@@ -588,8 +588,8 @@ void registerMaterializeBehaviorTests() {
 
         final again = await first.materialize('k');
         expect(await File(again.path!).readAsBytes(), content);
-        await again.release();
-        await held.release();
+        await again.dispose();
+        await held.dispose();
         expect(await cacheAdapter.list(''), isEmpty);
       });
 
@@ -604,7 +604,7 @@ void registerMaterializeBehaviorTests() {
 
         expect(vanishing.armed, isFalse);
         expect(await File(handle.path!).readAsBytes(), content);
-        await handle.release();
+        await handle.dispose();
         expect(await cacheAdapter.list(''), isEmpty);
       });
 
@@ -628,7 +628,7 @@ void registerMaterializeBehaviorTests() {
           )).where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
           isEmpty,
         );
-        await h.release();
+        await h.dispose();
       });
 
       test('cacheless temps are not listed while held', () async {
@@ -650,7 +650,7 @@ void registerMaterializeBehaviorTests() {
           )).where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
           isEmpty,
         );
-        await h.release();
+        await h.dispose();
       });
 
       test('crash leftovers are swept on the next materialize', () async {
@@ -664,7 +664,7 @@ void registerMaterializeBehaviorTests() {
 
         final fresh = build(); // new instance = new process
         final h = await fresh.materialize('k', exclusive: true);
-        await h.release();
+        await h.dispose();
 
         expect(
           (await innerAdapter.list(

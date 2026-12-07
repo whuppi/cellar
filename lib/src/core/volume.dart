@@ -15,7 +15,7 @@
 ///
 /// Each time a volume comes into being it gets a new incarnation: a new path
 /// or a new database name. A delete removes the incarnation, and a later
-/// `at` makes a new one, so an engine that was still open on the old one can
+/// `create` makes a new one, so an engine that was still open on the old one can
 /// never touch the new one.
 ///
 /// The concrete form is the substrate's:
@@ -32,7 +32,7 @@ sealed class Volume {
   const Volume({required this.key});
 
   /// The key this volume lives under, scope-relative: the string the caller
-  /// passed to `Volumes.at`.
+  /// passed to `Volumes.create`.
   final String key;
 }
 
@@ -43,7 +43,7 @@ final class VolumeDirectory extends Volume {
 
   /// The absolute path of the folder an engine opens its files in. It is valid
   /// until the volume is deleted or moved; never persist it, since the
-  /// bucket's root can move between installs and the key cannot. Ask `at`
+  /// bucket's root can move between installs and the key cannot. Ask `create`
   /// again for the path of the volume now.
   final String path;
 
@@ -64,7 +64,7 @@ final class VolumeIndexedDb extends Volume {
   const VolumeIndexedDb({required super.key, required this.databaseName});
 
   /// The IndexedDB database an engine's virtual filesystem opens by this
-  /// name. Valid until the volume is deleted or moved; ask `at` again for the
+  /// name. Valid until the volume is deleted or moved; ask `create` again for the
   /// name of the volume now.
   final String databaseName;
 

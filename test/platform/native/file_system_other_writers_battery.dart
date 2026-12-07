@@ -68,7 +68,7 @@ void registerFileSystemOtherWritersTests() {
     });
 
     tearDown(() async {
-      await runner.close();
+      await runner.dispose();
       await a.dispose();
       await b.dispose();
     });

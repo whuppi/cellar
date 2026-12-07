@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 
-/// Trivial [FileEncryptor] for tests. NOT secure; just structured enough
+/// Trivial [ObjectEncryptor] for tests. NOT secure; just structured enough
 /// to exercise EncryptedBackend's contract.
 ///
 /// "Encryption" is XOR with a key-derived byte. Header carries:
@@ -12,7 +12,7 @@ import 'package:cellar/cellar.dart';
 ///   - 4 bytes chunk size (little-endian)
 ///   - 16 bytes nonce (random)
 /// Per-chunk MAC: a 4-byte CRC-style sum of (nonce + chunkIndex + bytes).
-class FakeEncryptor implements FileEncryptor {
+class FakeEncryptor implements ObjectEncryptor {
   FakeEncryptor({this.streamChunkSize = 262144});
   static const _magic = [0x46, 0x41, 0x4B, 0x45]; // "FAKE"
 

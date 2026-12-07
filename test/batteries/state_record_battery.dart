@@ -141,7 +141,7 @@ Cellar _cellar(_Spy spy, Lifecycle lifecycle, {List<String?>? errors}) {
         ? null
         : (bucket, key, error) => errors.add(key),
   );
-  addTearDown(cellar.close);
+  addTearDown(cellar.dispose);
   return cellar;
 }
 
@@ -178,7 +178,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
         await first.write(_key(i), _bytes(10));
       }
       await first.read(_key(0));
-      await first.close();
+      await first.dispose();
 
       final second = await _openWith(makeSpy(), read);
       await second.runLifecycle(bucket: 'cache');
@@ -197,7 +197,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
       await first.read(_key(0));
       // The record is removed with everything else by a bucket wipe, and the
       // objects are written again.
-      await first.close();
+      await first.dispose();
       final wipe = makeSpy();
       await wipe.deletePrefix('');
       final second = await _openWith(wipe, read);
@@ -217,7 +217,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
         await first.write(_key(i), _bytes(10));
       }
       expect(await first.storedBytes(), 50);
-      await first.close();
+      await first.dispose();
 
       final spy = makeSpy();
       final second = await _openWith(spy, enforcing);
@@ -241,7 +241,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
         await first.write(_key(i), _bytes(10));
       }
       expect(await first.storedBytes(), 50);
-      await first.close();
+      await first.dispose();
 
       final spy = makeSpy();
       final second = await _openWith(spy, enforcing);
@@ -261,7 +261,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
         await first.write(_key(i), _bytes(10));
       }
       await first.read(_key(0));
-      await first.close();
+      await first.dispose();
 
       // Objects written without a save: a process that died.
       final raw = makeSpy();
@@ -319,7 +319,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
         await cellar.open();
         await cellar.write('a', _bytes(5));
         expect(errors, isEmpty, reason: name);
-        await cellar.close();
+        await cellar.dispose();
 
         final saved = BucketState.parse(await spy.read(keys.stateKey));
         expect(saved, isNotNull, reason: '$name was replaced');
@@ -335,7 +335,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
       await cellar.read('a');
       final before = spy.stateWrites;
 
-      await cellar.close();
+      await cellar.dispose();
       spy.closed = true;
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
@@ -358,7 +358,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
       );
       await cellar.write('a', _bytes(5));
       await cellar.read('a');
-      await cellar.close();
+      await cellar.dispose();
       expect(wiping.stateCalls, isEmpty);
 
       final plain = makeSpy();
@@ -369,7 +369,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
       await other.write('a', _bytes(5));
       await other.read('a');
       await other.runLifecycle(bucket: 'cache');
-      await other.close();
+      await other.dispose();
       expect(plain.stateCalls, isEmpty);
     });
 
@@ -379,7 +379,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
       final cellar = await _openWith(spy, read);
       await cellar.write('a', _bytes(5));
       await cellar.read('a');
-      await cellar.close();
+      await cellar.dispose();
       expect(await spy.exists(keys.stateKey), isTrue);
 
       final again = await _openWith(spy, read);
@@ -428,7 +428,7 @@ void runStateTimerBattery() {
           runInterval: Duration(days: 30),
         ),
       );
-      addTearDown(runner.close);
+      addTearDown(runner.dispose);
       return (spy, runner, errors);
     }
 

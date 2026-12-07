@@ -65,15 +65,15 @@ Future<void> _deletePrefix(StoredBytesStack s, String prefix) =>
 Future<void> _copy(StoredBytesStack s, String from, String to) =>
     s.scope?.copy(from, to) ?? s.backend.copy(from, to);
 
-Future<void> _updateMetadata(StoredBytesStack s, String key) =>
-    s.scope?.updateMetadata(key, metadata: const {'k': 'v'}) ??
-    s.backend.updateMetadata(key, metadata: const {'k': 'v'});
+Future<void> _replaceMetadata(StoredBytesStack s, String key) =>
+    s.scope?.replaceMetadata(key, metadata: const {'k': 'v'}) ??
+    s.backend.replaceMetadata(key, metadata: const {'k': 'v'});
 
 /// A move through the stack's mover; null when the stack has none.
 Future<void> Function(String, String)? _mover(StoredBytesStack s) {
   final scope = s.scope;
   if (scope != null) return scope.move;
-  return s.backend.capabilities.move?.move;
+  return s.backend.capabilities.mover?.move;
 }
 
 /// What a fresh walk of the stack lists: key to stored bytes, objects of
@@ -315,7 +315,12 @@ void runStoredBytesBattery(
         'copy over a longer key',
         () => _copy(s, 'dir/b', 'dir/e'),
       );
-      await _step(s, rec, 'updateMetadata', () => _updateMetadata(s, 'dir/b'));
+      await _step(
+        s,
+        rec,
+        'replaceMetadata',
+        () => _replaceMetadata(s, 'dir/b'),
+      );
     }, timeout: _testTimeout);
 
     test('a move reports its source and its destination', () async {
@@ -489,7 +494,7 @@ void runStoredBytesBattery(
           await (s.scope?.materialize('doc') ??
               s.backend.capabilities.materializer!.materialize('doc'));
       expect(rec.reports.length, seen);
-      await handle.release();
+      await handle.dispose();
       expect(rec.reports.length, seen);
       expect(rec.chainErrors, isEmpty);
       expect(rec.sizes, await _walk(s));
@@ -590,7 +595,7 @@ List<(String, StoredBytesStack Function())> pureStoredBytesStacks() => [
 /// The backends that need no platform, each as a stack with no scope.
 List<(String, StoredBytesStack Function())> pureStoredBytesBackends() {
   ChunkedBackend chunked(StorageBackend backing, {bool checksum = false}) =>
-      ChunkedBackend(backing: backing, chunkSize: 64, checksum: checksum);
+      ChunkedBackend(inner: backing, chunkSize: 64, checksum: checksum);
   EncryptedBackend encrypted(StorageBackend inner) => EncryptedBackend(
     inner: inner,
     encryptor: FakeEncryptor(streamChunkSize: 64),

@@ -63,7 +63,7 @@ ConditionsStack _onDisk(StorageBackend Function(FileSystemBackend) wrap) {
   return (
     stack: stack,
     files: null,
-    close: () async {
+    dispose: () async {
       await stack.dispose();
       await folder.delete(recursive: true);
     },
@@ -76,19 +76,19 @@ void main() {
   runStorageBackendConformance(
     'ChunkedBackend over InMemory',
     create: () =>
-        ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
+        ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64 * 1024),
   );
   runStorageBackendConformance(
     'ChunkedBackend over a wrapper that hides a chunk store',
     create: () => ChunkedBackend(
-      backing: CapabilityWrapper(AtomicBackend(InMemoryBackend())),
+      inner: CapabilityWrapper(AtomicBackend(InMemoryBackend())),
       chunkSize: 64 * 1024,
     ),
   );
   runStorageBackendConformance(
     'ChunkedBackend over a chunk store',
     create: () => ChunkedBackend(
-      backing: AtomicBackend(InMemoryBackend()),
+      inner: AtomicBackend(InMemoryBackend()),
       chunkSize: 64 * 1024,
     ),
   );
@@ -105,17 +105,17 @@ void main() {
   runCapabilityLaw(
     'InMemoryBackend',
     InMemoryBackend.new,
-    offers: {'move', 'storedBytes', 'conditions'},
+    offers: {'mover', 'storedBytes', 'conditions'},
   );
   runCapabilityLaw(
     'ChunkedBackend over InMemory',
-    () => ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
+    () => ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64 * 1024),
     offers: {'storedBytes', 'conditions', 'verifier'},
   );
   runCapabilityLaw(
     'ChunkedBackend over a wrapper that hides a chunk store',
     () => ChunkedBackend(
-      backing: CapabilityWrapper(AtomicBackend(InMemoryBackend())),
+      inner: CapabilityWrapper(AtomicBackend(InMemoryBackend())),
       chunkSize: 64 * 1024,
     ),
     offers: {'storedBytes', 'conditions', 'verifier'},
@@ -123,10 +123,10 @@ void main() {
   runCapabilityLaw(
     'ChunkedBackend over a chunk store',
     () => ChunkedBackend(
-      backing: AtomicBackend(InMemoryBackend()),
+      inner: AtomicBackend(InMemoryBackend()),
       chunkSize: 64 * 1024,
     ),
-    offers: {'move', 'storedBytes', 'conditions', 'verifier'},
+    offers: {'mover', 'storedBytes', 'conditions', 'verifier'},
   );
   runCapabilityLaw(
     'EncryptedBackend over InMemory',
@@ -135,7 +135,7 @@ void main() {
       encryptor: FakeEncryptor(),
       keyResolver: const FixedKeyResolver('conformance-key'),
     ),
-    offers: {'move', 'storedBytes', 'conditions'},
+    offers: {'mover', 'storedBytes', 'conditions'},
   );
 
   // ── The feature batteries ──
@@ -180,7 +180,7 @@ void main() {
   runEncryptedOneCommitBattery(
     'ChunkedBackend over InMemory',
     () => (
-      store: ChunkedBackend(backing: InMemoryBackend(), chunkSize: 1024),
+      store: ChunkedBackend(inner: InMemoryBackend(), chunkSize: 1024),
       close: () async {},
     ),
   );
@@ -188,7 +188,7 @@ void main() {
     'ChunkedBackend over a chunk store',
     () => (
       store: ChunkedBackend(
-        backing: AtomicBackend(InMemoryBackend()),
+        inner: AtomicBackend(InMemoryBackend()),
         chunkSize: 1024,
       ),
       close: () async {},
@@ -208,14 +208,14 @@ void main() {
   });
   runStateRecordBattery('ChunkedBackend over InMemory', () {
     final memory = InMemoryBackend();
-    return () => ChunkedBackend(backing: memory, chunkSize: 64);
+    return () => ChunkedBackend(inner: memory, chunkSize: 64);
   });
   runStackBattery();
   runKeyNamespaceBattery('InMemoryBackend', InMemoryBackend.new);
   runMoveTimeBattery('ChunkedBackend over a chunk store', () {
     final memory = InMemoryBackend();
     return (
-      stack: ChunkedBackend(backing: AtomicBackend(memory)),
+      stack: ChunkedBackend(inner: AtomicBackend(memory)),
       restamp: (String key, DateTime when) async =>
           memory.setLastModified('$key${ChunkedBackend.manifestSuffix}', when),
       records: () async => [for (final info in await memory.list('')) info.key],
@@ -223,38 +223,39 @@ void main() {
   });
   runConditionsBattery(
     'InMemoryBackend',
-    () => (stack: InMemoryBackend(), files: null, close: null),
+    () => (stack: InMemoryBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'InMemoryBackend without conditions',
-    () => (stack: InMemoryBackend(conditions: false), files: null, close: null),
+    () =>
+        (stack: InMemoryBackend(conditions: false), files: null, dispose: null),
     conditions: false,
   );
   runConditionsBattery(
     'ChunkedBackend over InMemory',
     () => (
-      stack: ChunkedBackend(backing: InMemoryBackend()),
+      stack: ChunkedBackend(inner: InMemoryBackend()),
       files: null,
-      close: null,
+      dispose: null,
     ),
     conditions: true,
   );
   runConditionsBattery(
     'ChunkedBackend over InMemory without conditions',
     () => (
-      stack: ChunkedBackend(backing: InMemoryBackend(conditions: false)),
+      stack: ChunkedBackend(inner: InMemoryBackend(conditions: false)),
       files: null,
-      close: null,
+      dispose: null,
     ),
     conditions: false,
   );
   runConditionsBattery(
     'ChunkedBackend over a chunk store',
     () => (
-      stack: ChunkedBackend(backing: AtomicBackend(InMemoryBackend())),
+      stack: ChunkedBackend(inner: AtomicBackend(InMemoryBackend())),
       files: null,
-      close: null,
+      dispose: null,
     ),
     conditions: true,
   );
@@ -267,7 +268,7 @@ void main() {
         keyResolver: const FixedKeyResolver('conditions-key'),
       ),
       files: null,
-      close: null,
+      dispose: null,
     ),
     conditions: true,
   );
@@ -280,7 +281,7 @@ void main() {
         keyResolver: const FixedKeyResolver('conditions-key'),
       ),
       files: null,
-      close: null,
+      dispose: null,
     ),
     conditions: false,
   );
@@ -288,25 +289,25 @@ void main() {
     'EncryptedBackend over ChunkedBackend over a chunk store',
     () => (
       stack: EncryptedBackend(
-        inner: ChunkedBackend(backing: AtomicBackend(InMemoryBackend())),
+        inner: ChunkedBackend(inner: AtomicBackend(InMemoryBackend())),
         encryptor: FakeEncryptor(),
         keyResolver: const FixedKeyResolver('conditions-key'),
       ),
       files: null,
-      close: null,
+      dispose: null,
     ),
     conditions: true,
   );
   runConditionsBattery(
     'ChunkedBackend over FileSystemBackend',
-    () => _onDisk((backend) => ChunkedBackend(backing: backend)),
+    () => _onDisk((backend) => ChunkedBackend(inner: backend)),
     conditions: true,
   );
   runConditionsBattery(
     'EncryptedBackend over ChunkedBackend over FileSystemBackend',
     () => _onDisk(
       (backend) => EncryptedBackend(
-        inner: ChunkedBackend(backing: backend),
+        inner: ChunkedBackend(inner: backend),
         encryptor: FakeEncryptor(),
         keyResolver: const FixedKeyResolver('conditions-key'),
       ),
@@ -316,7 +317,7 @@ void main() {
   runMoveBucketBattery('InMemoryBackend', InMemoryBackend.new);
   runMoveBucketBattery(
     'ChunkedBackend over InMemoryBackend',
-    () => ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
+    () => ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64 * 1024),
   );
   runLegacyPairBattery('InMemoryBackend (runner)', () {
     final memory = InMemoryBackend();

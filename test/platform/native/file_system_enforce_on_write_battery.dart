@@ -67,7 +67,7 @@ void registerFileSystemEnforceOnWriteTests() {
         onEvictionError: (bucket, key, error) => errors.add(key),
       );
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       final announced = <String>[];
       final sub = cellar.changes.listen((change) {
         if (change is KeyChanged) announced.add(change.key);

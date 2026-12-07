@@ -6,24 +6,24 @@ import 'package:web/web.dart' as web;
 
 import 'package:cellar/src/decorators/chunked/chunk_coordination.dart';
 
-/// The Web Lock name of the readers of [key] in the database [dbName].
+/// The Web Lock name of the readers of [key] in the database [databaseName].
 ///
-/// Names are built here and nowhere else; [dbName] and [key] are encoded, so
+/// Names are built here and nowhere else; [databaseName] and [key] are encoded, so
 /// the spaces that split a name split it one way only.
-String readLockName(String dbName, String key) =>
-    'cellar r ${Uri.encodeComponent(dbName)} ${Uri.encodeComponent(key)}';
+String readLockName(String databaseName, String key) =>
+    'cellar r ${Uri.encodeComponent(databaseName)} ${Uri.encodeComponent(key)}';
 
 /// The Web Lock name of the writer filling [generation] of [key] in the
-/// database [dbName].
-String fillLockName(String dbName, String key, int generation) =>
-    'cellar f ${Uri.encodeComponent(dbName)} '
+/// database [databaseName].
+String fillLockName(String databaseName, String key, int generation) =>
+    'cellar f ${Uri.encodeComponent(databaseName)} '
     '${Uri.encodeComponent(key)} $generation';
 
 /// The Web Lock name of the live handles of the backend object [instance] of
-/// the database [dbName]: held by that object while it has a handle, so a
+/// the database [databaseName]: held by that object while it has a handle, so a
 /// sweep that is granted it knows the instance is gone.
-String handleLockName(String dbName, String instance) =>
-    'cellar h ${Uri.encodeComponent(dbName)} $instance';
+String handleLockName(String databaseName, String instance) =>
+    'cellar h ${Uri.encodeComponent(databaseName)} $instance';
 
 /// Takes the exclusive lock [name] of [locks] and keeps it until the returned
 /// function is called, or answers null when [ifAvailable] and the lock is
@@ -85,10 +85,10 @@ web.LockManager? globalLockManager() {
 /// it. A lock is held until the promise its callback returned settles, and
 /// the browser releases it when the document unloads or the worker ends.
 final class WebLocksCoordination implements ChunkCoordination {
-  /// Coordinates the database named [_dbName] through [_locks].
-  WebLocksCoordination(this._dbName, this._locks);
+  /// Coordinates the database named [_databaseName] through [_locks].
+  WebLocksCoordination(this._databaseName, this._locks);
 
-  final String _dbName;
+  final String _databaseName;
   final web.LockManager _locks;
 
   @override
@@ -96,11 +96,11 @@ final class WebLocksCoordination implements ChunkCoordination {
 
   @override
   Future<void Function()> holdRead(String key) async =>
-      (await _hold(readLockName(_dbName, key), shared: true))!;
+      (await _hold(readLockName(_databaseName, key), shared: true))!;
 
   @override
   Future<void Function()?> holdFill(String key, int generation) => _hold(
-    fillLockName(_dbName, key, generation),
+    fillLockName(_databaseName, key, generation),
     shared: false,
     ifAvailable: true,
   );
@@ -142,7 +142,7 @@ final class WebLocksCoordination implements ChunkCoordination {
 
   @override
   Future<bool> isFilling(String key, int generation) async {
-    final name = fillLockName(_dbName, key, generation);
+    final name = fillLockName(_databaseName, key, generation);
     await _afterOwnReleases(name);
     final held = Completer<bool>();
     final callback = ((JSAny? lock) {
@@ -159,7 +159,7 @@ final class WebLocksCoordination implements ChunkCoordination {
 
   @override
   Future<T> alone<T>(String key, Future<T> Function(bool alone) body) async {
-    final name = readLockName(_dbName, key);
+    final name = readLockName(_databaseName, key);
     await _afterOwnReleases(name);
     final result = Completer<T>();
     late final Future<void> settled;

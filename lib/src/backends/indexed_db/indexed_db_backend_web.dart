@@ -9,7 +9,7 @@ import 'package:web/web.dart' as web;
 
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
 import 'package:cellar/src/decorators/chunked/chunk_coordination.dart';
-import 'package:cellar/src/core/chunk_store_backing.dart';
+import 'package:cellar/src/core/chunk_store.dart';
 import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
@@ -55,13 +55,13 @@ import 'package:cellar/src/core/errors.dart';
 /// or lifecycle pass sees a volume. A delete never waits for the engine:
 /// see [sweepTombstones].
 class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
-  /// Create a backend over the IndexedDB database [dbName].
+  /// Create a backend over the IndexedDB database [databaseName].
   ///
   /// [durability] is the durability hint every write transaction is opened
   /// with: `relaxed` lets the browser acknowledge a commit before it is on
   /// the disk, `strict` waits for the disk. See [Durability].
   ///
-  /// Every window and worker of the origin that opens the same [dbName] is
+  /// Every window and worker of the origin that opens the same [databaseName] is
   /// coordinated through Web Locks, so two tabs on one store never remove
   /// the chunks of a write that is filling or a read that is running. A page
   /// that is not a secure context has no Web Locks: [onNotice] hears, once,
@@ -74,7 +74,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   /// [sweep] for each bucket it opens; a caller that uses this class directly
   /// calls it itself.
   IndexedDbBackend({
-    required String dbName,
+    required String databaseName,
     Durability durability = Durability.relaxed,
     super.chunkSize = ChunkedBackend.defaultChunkSize,
     super.checksum,
@@ -82,25 +82,28 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
     void Function(String message)? onNotice,
   }) : _onNotice = onNotice,
        super(
-         backing: _RawIndexedDbBackend(dbName: dbName, durability: durability),
-         coordination: _coordinationOf(dbName, onNotice),
+         inner: _RawIndexedDbBackend(
+           databaseName: databaseName,
+           durability: durability,
+         ),
+         coordination: _coordinationOf(databaseName, onNotice),
        );
 
   final void Function(String message)? _onNotice;
 
-  /// The coordination of the database [dbName]: Web Locks when the global
+  /// The coordination of the database [databaseName]: Web Locks when the global
   /// scope has them, else this instance alone, which [onNotice] is told.
   static ChunkCoordination _coordinationOf(
-    String dbName,
+    String databaseName,
     void Function(String message)? onNotice,
   ) {
     final locks = globalLockManager();
-    if (locks != null) return WebLocksCoordination(dbName, locks);
+    if (locks != null) return WebLocksCoordination(databaseName, locks);
     try {
       onNotice?.call(
         'Web Locks are not available here (a page that is not a secure '
         'context, or an old browser): other tabs and workers on the '
-        'database "$dbName" are not coordinated with this one.',
+        'database "$databaseName" are not coordinated with this one.',
       );
     } catch (_) {
       // A notice is told, never a reason to fail the constructor.
@@ -122,11 +125,11 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   late final BackendCapabilities _capabilities = BackendCapabilities(
     volumes: _IndexedDbVolumes(this),
     chunkStore: null,
-    move: super.capabilities.move,
+    mover: super.capabilities.mover,
     // The chunk layer's reports of objects: a volume is no object, and the
     // engine's writes are no change of one.
     storedBytes: super.capabilities.storedBytes,
-    // The chunk layer's: the version of an object is the version of its
+    // The chunk layer's: the etag of an object is the etag of its
     // manifest record.
     conditions: super.capabilities.conditions,
     // The raw store's: every commit of an object is one of its transactions,
@@ -143,7 +146,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
     // that closes the IDBDatabase connection, unblocking deleteDatabase and
     // version upgrades from other tabs.
     await super.dispose();
-    await backing.dispose();
+    await inner.dispose();
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -154,7 +157,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   // objects. The registry is a store no object operation reads, so nothing
   // here changes what a listing, a count or a lifecycle pass sees.
 
-  _RawIndexedDbBackend get _raw => backing as _RawIndexedDbBackend;
+  _RawIndexedDbBackend get _raw => inner as _RawIndexedDbBackend;
 
   /// Asks for the deletion of the database [name] and completes when the
   /// browser has answered or says the request is blocked by an open
@@ -234,16 +237,17 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   /// bucket's own database name, so the same key in two buckets is two
   /// databases, and from 16 random hex digits, so a key that is deleted and
   /// made again is another database.
-  String _newVolumeName() => '${_raw.dbName}__volume__${_newIncarnation()}';
+  String _newVolumeName() =>
+      '${_raw.databaseName}__volume__${_newIncarnation()}';
 
-  Future<Volume> _volumeAt(String key) async {
+  Future<Volume> _volumeCreate(String key) async {
     checkNotDisposed();
     validateKeyForWrite(key);
     // One transaction reads the record and puts a new one when there is none,
     // so two tabs asking at once are answered one name. The engine creates
     // the database when it first opens it: until then the volume has a size
     // of zero.
-    final name = await _raw.volumeAt(key, _newVolumeName);
+    final name = await _raw.volumeCreate(key, _newVolumeName);
     return VolumeIndexedDb(key: key, databaseName: name);
   }
 
@@ -278,7 +282,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
     validateKey(key);
     validateKeyForWrite(destKey);
     final source = await _raw.volumeName(key);
-    if (source == null) throw FileNotFoundError(key);
+    if (source == null) throw ObjectNotFoundError(key);
     if (await dest._raw.volumeName(destKey) != null) {
       throw KeyConflictError(destKey, conflictsWith: destKey);
     }
@@ -301,7 +305,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
     dest.checkNotDisposed();
     validateKey(key);
     validateKeyForWrite(destKey);
-    if (dest._raw.dbName == _raw.dbName) {
+    if (dest._raw.databaseName == _raw.databaseName) {
       // One bucket database: the record is re-keyed and the database is not
       // copied.
       await _raw.moveVolume(key, destKey);
@@ -332,7 +336,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   /// handle it holds the Web Lock `cellar h <database> <instance>`;
   /// [sweepTombstones] removes the folder of an instance whose lock nobody
   /// holds, so a tab that died leaves nothing for long. The file is the
-  /// handle's own: [MaterializedFile.release] revokes the URL and removes it,
+  /// handle's own: [MaterializedFile.dispose] revokes the URL and removes it,
   /// and nothing else does while the handle lives, so an overwrite or a
   /// delete of the key leaves the handle's bytes as they were. The copy uses
   /// the origin's storage until it is released.
@@ -397,7 +401,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
       uri: Uri.parse(url),
       key: key,
       isSnapshot: true,
-      release: () async {
+      dispose: () async {
         web.URL.revokeObjectURL(url);
       },
     );
@@ -452,7 +456,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
       uri: Uri.parse(url),
       key: key,
       isSnapshot: true,
-      release: () async {
+      dispose: () async {
         web.URL.revokeObjectURL(url);
         await _removeHandleFile(folder, name);
         await _giveBackHandleSlot();
@@ -521,7 +525,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
           if (_liveHandles == 0) {
             taken = await holdLock(
               locks!,
-              handleLockName(_raw.dbName, _handleInstance),
+              handleLockName(_raw.databaseName, _handleInstance),
             );
           }
           var folder = await _storageManager()!.getDirectory().toDart;
@@ -565,7 +569,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
     try {
       _onNotice?.call(
         'The origin private file system or Web Locks are not available '
-        'here: a materialized object of the database "${_raw.dbName}" is a '
+        'here: a materialized object of the database "${_raw.databaseName}" is a '
         'Blob in memory, which may not be readable above a few hundred '
         'megabytes.',
       );
@@ -601,7 +605,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
         try {
           final letGo = await holdLock(
             locks,
-            handleLockName(_raw.dbName, instance),
+            handleLockName(_raw.databaseName, instance),
             ifAvailable: true,
           );
           if (letGo == null) continue;
@@ -629,7 +633,8 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
 
   /// The folder of this database's handles. The prefix keeps the name a
   /// folder can have whatever the database is called: `.` and `..` are none.
-  String get _handleDatabaseFolder => 'd-${Uri.encodeComponent(_raw.dbName)}';
+  String get _handleDatabaseFolder =>
+      'd-${Uri.encodeComponent(_raw.databaseName)}';
 
   /// The storage manager of the global scope, or null when it has no
   /// `getDirectory`.
@@ -684,7 +689,7 @@ final class _IndexedDbVolumes implements VolumeHost {
   final IndexedDbBackend _backend;
 
   @override
-  Future<Volume> at(String key) => _backend._volumeAt(key);
+  Future<Volume> create(String key) => _backend._volumeCreate(key);
 
   @override
   Future<List<String>> keys(String prefix) => _backend._volumeKeys(prefix);
@@ -731,11 +736,13 @@ final Random _incarnationRandom = Random.secure();
 
 class _RawIndexedDbBackend
     with DisposeGuard
-    implements StorageBackend, ChunkStoreBacking, OtherWriters {
-  _RawIndexedDbBackend({required String dbName, required Durability durability})
-    : _dbName = dbName,
-      _durability = durability;
-  final String _dbName;
+    implements StorageBackend, ChunkStore, OtherWriters {
+  _RawIndexedDbBackend({
+    required String databaseName,
+    required Durability durability,
+  }) : _databaseName = databaseName,
+       _durability = durability;
+  final String _databaseName;
   final Durability _durability;
 
   /// The two object stores: objects, and the registry of volumes. The
@@ -757,7 +764,7 @@ class _RawIndexedDbBackend
 
   /// The bucket's database name — the stem every volume this bucket owns is
   /// named from.
-  String get dbName => _dbName;
+  String get databaseName => _databaseName;
 
   web.IDBDatabase? _db;
 
@@ -769,9 +776,9 @@ class _RawIndexedDbBackend
     volumes: null,
     chunkStore: this,
     // IndexedDB has no rename.
-    move: null,
+    mover: null,
     storedBytes: null,
-    // Every record has a version, and a condition is checked inside the
+    // Every record has an etag, and a condition is checked inside the
     // transaction of the change.
     conditions: true,
     otherWriters: this,
@@ -800,7 +807,7 @@ class _RawIndexedDbBackend
     final completer = Completer<web.IDBDatabase>();
     final web.IDBOpenDBRequest request;
     try {
-      request = _indexedDb.open(_dbName, _dbVersion);
+      request = _indexedDb.open(_databaseName, _dbVersion);
     } catch (error) {
       throw failed(error);
     }
@@ -834,7 +841,7 @@ class _RawIndexedDbBackend
 
     request.onerror = _guarded(completer, failed, (web.Event event) {
       completer.completeError(
-        failed(request.error ?? 'Failed to open IndexedDB "$_dbName"'),
+        failed(request.error ?? 'Failed to open IndexedDB "$_databaseName"'),
       );
     }).toJS;
 
@@ -1082,7 +1089,7 @@ class _RawIndexedDbBackend
   Future<Uint8List> read(String key) => _reading(key, () async {
     final store = await _readStore(key);
     final result = await _readRequest(store.get(key.toJS), key);
-    if (result == null) throw FileNotFoundError(key);
+    if (result == null) throw ObjectNotFoundError(key);
     return _extractBody(key, result);
   });
 
@@ -1188,10 +1195,10 @@ class _RawIndexedDbBackend
         final store = tx.store(_storeName);
         tx.read(store.get(sourceKey.toJS), (source) {
           if (source == null) {
-            tx.fail(FileNotFoundError(sourceKey));
+            tx.fail(ObjectNotFoundError(sourceKey));
             return;
           }
-          // A new record: it gets a version of its own.
+          // A new record: it gets an etag of its own.
           final info = _parseObjectInfo(sourceKey, source);
           store.put(
             _buildRecord(
@@ -1208,7 +1215,7 @@ class _RawIndexedDbBackend
   // ── Metadata update ──
 
   @override
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
@@ -1378,7 +1385,7 @@ class _RawIndexedDbBackend
           };
           for (final name in sorted) {
             if (!have.contains(name)) {
-              tx.fail(FileNotFoundError(name));
+              tx.fail(ObjectNotFoundError(name));
               return;
             }
           }
@@ -1390,14 +1397,14 @@ class _RawIndexedDbBackend
         checkPresent();
         return;
       }
-      // The versions come first: a step that lost a race reports that, and
+      // The etags come first: a step that lost a race reports that, and
       // never a conflict decided from a view that is stale. The answers come
       // in the order the requests were placed, so the first record named
       // that differs is the one reported.
       var pending = unchanged.length;
       for (final MapEntry(:key, value: expected) in unchanged.entries) {
         tx.read(files.get(key.toJS), (current) {
-          final actual = current == null ? null : _recordVersion(key, current);
+          final actual = current == null ? null : _recordEtag(key, current);
           if (actual != expected) {
             tx.fail(
               PreconditionFailedError(key, expected: expected, actual: actual),
@@ -1519,7 +1526,7 @@ class _RawIndexedDbBackend
         _checkCondition(key, current, ifAbsent: false, ifMatch: ifMatch);
       }
       if (current == null) {
-        tx.fail(FileNotFoundError(key));
+        tx.fail(ObjectNotFoundError(key));
         return;
       }
       final info = _parseObjectInfo(key, current);
@@ -1546,7 +1553,7 @@ class _RawIndexedDbBackend
   /// The name of the database of the volume at [key], made by [newName] and
   /// put when the key has none: one transaction reads and puts, so two tabs
   /// asking at once are answered one name.
-  Future<String> volumeAt(String key, String Function() newName) async {
+  Future<String> volumeCreate(String key, String Function() newName) async {
     String? name;
     await _write<void>([_volumesStore], key, (tx) {
       final store = tx.store(_volumesStore);
@@ -1608,14 +1615,14 @@ class _RawIndexedDbBackend
   }
 
   /// Gives the volume at [key] the key [destKey], in one transaction: the
-  /// database is not copied. A key with no volume is a [FileNotFoundError],
+  /// database is not copied. A key with no volume is a [ObjectNotFoundError],
   /// and a [destKey] that has one a [KeyConflictError], with nothing changed.
   Future<void> moveVolume(String key, String destKey) =>
       _write<void>([_volumesStore], key, (tx) {
         final store = tx.store(_volumesStore);
         tx.read(store.get(key.toJS), (current) {
           if (current == null) {
-            tx.fail(FileNotFoundError(key));
+            tx.fail(ObjectNotFoundError(key));
             return;
           }
           final name = _parseVolumeRecord(key, current);
@@ -1750,7 +1757,7 @@ class _RawIndexedDbBackend
     if (!databaseName.isA<JSString>()) {
       // Here the record IS the truth — there is no body to rebuild it
       // from, so a malformed one is corruption rather than a compat case.
-      throw CorruptedFileError(
+      throw CorruptedObjectError(
         key,
         cause: 'Volume registry record missing databaseName',
       );
@@ -1773,10 +1780,10 @@ class _RawIndexedDbBackend
 
   static final Random _random = Random.secure();
 
-  /// A version no record has had: `r` and 96 random bits as 24 lowercase hex
+  /// An etag no record has had: `r` and 96 random bits as 24 lowercase hex
   /// digits. Two instances on one database draw theirs apart, so they never
   /// need to agree on a counter.
-  static String _newVersion() {
+  static String _newEtag() {
     final digits = StringBuffer('r');
     for (var i = 0; i < 12; i++) {
       digits.write(_random.nextInt(256).toRadixString(16).padLeft(2, '0'));
@@ -1784,9 +1791,9 @@ class _RawIndexedDbBackend
     return digits.toString();
   }
 
-  /// The version of [record]: its `rev`, or for a record written without one
-  /// (by a release before versions) `t` and its written time in milliseconds.
-  static String _recordVersion(String key, JSAny record) {
+  /// The etag of [record]: its `rev`, or for a record written without one
+  /// (by a release before etags) `t` and its written time in milliseconds.
+  static String _recordEtag(String key, JSAny record) {
     final rec = record as _IdbRecord;
     final rev = rec.rev;
     if (rev.isA<JSString>()) return (rev! as JSString).toDart;
@@ -1794,7 +1801,7 @@ class _RawIndexedDbBackend
     if (writtenAt.isA<JSNumber>()) {
       return 't${(writtenAt! as JSNumber).toDartInt}';
     }
-    throw CorruptedFileError(
+    throw CorruptedObjectError(
       key,
       cause: 'IndexedDB record missing writtenAt — wipe and rewrite.',
     );
@@ -1802,14 +1809,14 @@ class _RawIndexedDbBackend
 
   /// Throws [PreconditionFailedError] unless [current], the record at [key]
   /// (null when there is none), meets the condition: no record for
-  /// [ifAbsent], the version [ifMatch] for that.
+  /// [ifAbsent], the etag [ifMatch] for that.
   static void _checkCondition(
     String key,
     JSAny? current, {
     required bool ifAbsent,
     required String? ifMatch,
   }) {
-    final actual = current == null ? null : _recordVersion(key, current);
+    final actual = current == null ? null : _recordEtag(key, current);
     if (ifAbsent ? actual == null : actual == ifMatch) return;
     throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
   }
@@ -1822,8 +1829,8 @@ class _RawIndexedDbBackend
   }) {
     return <String, Object?>{
           'body': _ownBuffer(bytes).toJS,
-          // New on every put and every metadata change: it is the version.
-          'rev': _newVersion().toJS,
+          // New on every put and every metadata change: it is the etag.
+          'rev': _newEtag().toJS,
           'contentType': contentType?.toJS,
           'metadata': metadata.map((k, v) => MapEntry(k, v.toJS)).jsify(),
           // Cellar-maintained write timestamp. IndexedDB has no native
@@ -1851,7 +1858,7 @@ class _RawIndexedDbBackend
     if (body.isA<JSArrayBuffer>()) {
       return (body! as JSArrayBuffer).toDart.asUint8List();
     }
-    throw CorruptedFileError(key, cause: 'Unexpected record body format');
+    throw CorruptedObjectError(key, cause: 'Unexpected record body format');
   }
 
   ObjectInfo _parseObjectInfo(String key, JSAny record) {
@@ -1886,7 +1893,7 @@ class _RawIndexedDbBackend
       // ObjectInfo.lastModified is non-null by contract. A record without
       // writtenAt was written by code that didn't maintain the field —
       // treat it as corruption, not a legacy compat case.
-      throw CorruptedFileError(
+      throw CorruptedObjectError(
         key,
         cause: 'IndexedDB record missing writtenAt — wipe and rewrite.',
       );
@@ -1899,7 +1906,7 @@ class _RawIndexedDbBackend
       metadata: metadata,
       lastModified: lastModified,
       encrypted: false,
-      version: _recordVersion(key, record),
+      etag: _recordEtag(key, record),
     );
   }
 }

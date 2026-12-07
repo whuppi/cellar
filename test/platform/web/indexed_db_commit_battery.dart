@@ -295,16 +295,16 @@ void _failRequests(
 }
 
 /// Puts [value] under [key] in the object store [store] of the bucket
-/// database [dbName], straight through the browser, and waits for the
+/// database [databaseName], straight through the browser, and waits for the
 /// transaction to commit.
 Future<void> _putRecord(
-  String dbName,
+  String databaseName,
   String store,
   String key,
   JSAny value,
 ) async {
   final opened = Completer<web.IDBDatabase>();
-  final open = web.window.self.indexedDB.open(dbName);
+  final open = web.window.self.indexedDB.open(databaseName);
   open.onsuccess = (web.Event event) {
     opened.complete(open.result as web.IDBDatabase);
   }.toJS;
@@ -322,11 +322,11 @@ Future<void> _putRecord(
   }
 }
 
-/// Every key of the object store [store] of the bucket database [dbName],
+/// Every key of the object store [store] of the bucket database [databaseName],
 /// read straight through the browser.
-Future<List<String>> _storeKeys(String dbName, String store) async {
+Future<List<String>> _storeKeys(String databaseName, String store) async {
   final opened = Completer<web.IDBDatabase>();
-  final open = web.window.self.indexedDB.open(dbName);
+  final open = web.window.self.indexedDB.open(databaseName);
   open.onsuccess = (web.Event event) {
     opened.complete(open.result as web.IDBDatabase);
   }.toJS;
@@ -416,11 +416,11 @@ List<_Opened> _recordTransactions() {
 }
 
 /// The `byteLength` of the buffer behind the body of the record [key] in the
-/// bucket database [dbName], read straight from the store through the
+/// bucket database [databaseName], read straight from the store through the
 /// browser: what the browser keeps, not what the backend reports.
-Future<int> _recordBufferLength(String dbName, String key) async {
+Future<int> _recordBufferLength(String databaseName, String key) async {
   final opened = Completer<web.IDBDatabase>();
-  final open = web.window.self.indexedDB.open(dbName);
+  final open = web.window.self.indexedDB.open(databaseName);
   open.onsuccess = (web.Event event) {
     opened.complete(open.result as web.IDBDatabase);
   }.toJS;
@@ -451,12 +451,12 @@ void runIndexedDbCommitBattery() {
     var counter = 0;
     late IndexedDbBackend backend;
     late StorageBackend raw;
-    late String dbName;
+    late String databaseName;
 
     setUp(() async {
-      dbName = 'cellar_commit_${counter++}';
-      backend = IndexedDbBackend(dbName: dbName);
-      raw = backend.backing;
+      databaseName = 'cellar_commit_${counter++}';
+      backend = IndexedDbBackend(databaseName: databaseName);
+      raw = backend.inner;
       // Opening runs the one-time sweep, which opens transactions of its
       // own; do it before any patch is on.
       await raw.exists('warm-up');
@@ -490,7 +490,7 @@ void runIndexedDbCommitBattery() {
         expect(await raw.read('k'), _bytes(8));
       });
 
-      test('updateMetadata', () async {
+      test('replaceMetadata', () async {
         await raw.write(
           'k',
           _bytes(8),
@@ -498,7 +498,7 @@ void runIndexedDbCommitBattery() {
         );
         _abortAtCommit();
         await expectLater(
-          raw.updateMetadata('k', metadata: {'a': '2'}),
+          raw.replaceMetadata('k', metadata: {'a': '2'}),
           throwsA(isA<WriteError>()),
         );
         _restorePatches();
@@ -537,28 +537,31 @@ void runIndexedDbCommitBattery() {
       test('making a volume', () async {
         final volumes = backend.capabilities.volumes!;
         _abortAtCommit(onlyStore: 'volumes');
-        await expectLater(volumes.at('db/a'), throwsA(isA<WriteError>()));
+        await expectLater(volumes.create('db/a'), throwsA(isA<WriteError>()));
         _restorePatches();
         expect(await volumes.keys(''), isEmpty);
       });
 
       test('deleting a volume', () async {
         final volumes = backend.capabilities.volumes!;
-        await volumes.at('db/a');
+        await volumes.create('db/a');
         _abortAtCommit(onlyStore: 'volumes');
         await expectLater(volumes.delete('db/a'), throwsA(isA<WriteError>()));
         _restorePatches();
         expect(await volumes.keys(''), ['db/a']);
-        expect(await _storeKeys(dbName, 'volumes'), ['db/a']);
+        expect(await _storeKeys(databaseName, 'volumes'), ['db/a']);
       });
     });
 
     group('a full store is typed', () {
       test('a volume copy into a full store is a StorageFullError', () async {
         final source =
-            await backend.capabilities.volumes!.at('db/a') as VolumeIndexedDb;
+            await backend.capabilities.volumes!.create('db/a')
+                as VolumeIndexedDb;
         await _seedDatabase(source.databaseName);
-        final other = IndexedDbBackend(dbName: 'cellar_commit_${counter++}');
+        final other = IndexedDbBackend(
+          databaseName: 'cellar_commit_${counter++}',
+        );
         addTearDown(() async {
           _restorePatches();
           await other.deletePrefix('');
@@ -662,7 +665,7 @@ void runIndexedDbCommitBattery() {
       });
 
       test('a failed read of a missing key is still a ReadError, never a '
-          'FileNotFoundError', () async {
+          'ObjectNotFoundError', () async {
         _failRequests('get', onlyStore: 'files');
         await expectLater(raw.read('missing'), throwsA(isA<ReadError>()));
       });
@@ -677,12 +680,12 @@ void runIndexedDbCommitBattery() {
       test('a refused deleteDatabase does not fail the delete of a volume, '
           'and its tombstone stays', () async {
         final volumes = backend.capabilities.volumes!;
-        final volume = await volumes.at('db/a') as VolumeIndexedDb;
+        final volume = await volumes.create('db/a') as VolumeIndexedDb;
         _failRequests('deleteDatabase', className: 'IDBFactory');
         await volumes.delete('db/a');
         _restorePatches();
         expect(await volumes.keys(''), isEmpty);
-        expect(await _storeKeys(dbName, 'volumes'), [
+        expect(await _storeKeys(databaseName, 'volumes'), [
           '.tombstone/${volume.databaseName}',
         ]);
       });
@@ -693,7 +696,7 @@ void runIndexedDbCommitBattery() {
         await expectLater(
           scope.materialize('missing'),
           throwsA(
-            isA<FileNotFoundError>().having((e) => e.key, 'key', 'missing'),
+            isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'missing'),
           ),
         );
       });
@@ -823,38 +826,55 @@ void runIndexedDbCommitBattery() {
       final patience = t(10);
 
       test('list over a record whose body is not bytes is a '
-          'CorruptedFileError', () async {
+          'CorruptedObjectError', () async {
         await raw.write('good', _bytes(4));
-        await _putRecord(dbName, 'files', 'bad', _recordWithBody(42.toJS));
+        await _putRecord(
+          databaseName,
+          'files',
+          'bad',
+          _recordWithBody(42.toJS),
+        );
         await expectLater(
           _orHang(raw.list(''), 'list'),
-          throwsA(isA<CorruptedFileError>().having((e) => e.key, 'key', 'bad')),
+          throwsA(
+            isA<CorruptedObjectError>().having((e) => e.key, 'key', 'bad'),
+          ),
         );
       }, timeout: patience);
 
-      test('read of that record is a CorruptedFileError', () async {
-        await _putRecord(dbName, 'files', 'bad', _recordWithBody(42.toJS));
+      test('read of that record is a CorruptedObjectError', () async {
+        await _putRecord(
+          databaseName,
+          'files',
+          'bad',
+          _recordWithBody(42.toJS),
+        );
         await expectLater(
           _orHang(raw.read('bad'), 'read'),
-          throwsA(isA<CorruptedFileError>()),
+          throwsA(isA<CorruptedObjectError>()),
         );
       }, timeout: patience);
 
-      test('head of that record is a CorruptedFileError', () async {
-        await _putRecord(dbName, 'files', 'bad', _recordWithBody(42.toJS));
+      test('head of that record is a CorruptedObjectError', () async {
+        await _putRecord(
+          databaseName,
+          'files',
+          'bad',
+          _recordWithBody(42.toJS),
+        );
         await expectLater(
           _orHang(raw.head('bad'), 'head'),
-          throwsA(isA<CorruptedFileError>()),
+          throwsA(isA<CorruptedObjectError>()),
         );
       }, timeout: patience);
 
       test('at of a damaged volume registry record is a '
-          'CorruptedFileError', () async {
-        await _putRecord(dbName, 'volumes', 'db/a', JSObject());
+          'CorruptedObjectError', () async {
+        await _putRecord(databaseName, 'volumes', 'db/a', JSObject());
         await expectLater(
-          _orHang(backend.capabilities.volumes!.at('db/a'), 'at'),
+          _orHang(backend.capabilities.volumes!.create('db/a'), 'create'),
           throwsA(
-            isA<CorruptedFileError>().having((e) => e.key, 'key', 'db/a'),
+            isA<CorruptedObjectError>().having((e) => e.key, 'key', 'db/a'),
           ),
         );
       }, timeout: patience);
@@ -888,7 +908,9 @@ void runIndexedDbCommitBattery() {
       test(
         'a JS error thrown while a database is created settles the open',
         () async {
-          final fresh = IndexedDbBackend(dbName: 'cellar_commit_${counter++}');
+          final fresh = IndexedDbBackend(
+            databaseName: 'cellar_commit_${counter++}',
+          );
           addTearDown(() async {
             _restorePatches();
             await fresh.deletePrefix('');
@@ -906,7 +928,7 @@ void runIndexedDbCommitBattery() {
             ),
           );
           await expectLater(
-            _orHang(fresh.backing.exists('k'), 'open'),
+            _orHang(fresh.inner.exists('k'), 'open'),
             throwsA(isA<ReadError>()),
           );
         },
@@ -923,11 +945,11 @@ void runIndexedDbCommitBattery() {
       });
 
       test(
-        'updateMetadata opens one read-write transaction and no other',
+        'replaceMetadata opens one read-write transaction and no other',
         () async {
           await raw.write('k', _bytes(8));
           final opened = _recordTransactions();
-          await raw.updateMetadata('k', metadata: {'a': '1'});
+          await raw.replaceMetadata('k', metadata: {'a': '1'});
           expect(opened.map((t) => t.mode), ['readwrite']);
         },
       );
@@ -967,7 +989,7 @@ void runIndexedDbCommitBattery() {
         // 100 objects of four chunk records and one manifest each: the keys
         // of a page are records, so a page of 10 holds two objects.
         final many = IndexedDbBackend(
-          dbName: 'cellar_commit_page_${counter++}',
+          databaseName: 'cellar_commit_page_${counter++}',
           chunkSize: 100,
         );
         try {
@@ -1031,7 +1053,7 @@ void runIndexedDbCommitBattery() {
           final puts = _recordStoreCalls('put', keyIndex: 1);
           final deletes = _recordStoreCalls('delete');
 
-          await backend.capabilities.move!.move('a', 'b');
+          await backend.capabilities.mover!.move('a', 'b');
 
           final dest = (await backend.manifestFor('b'))!.generation;
           expect(
@@ -1070,7 +1092,7 @@ void runIndexedDbCommitBattery() {
           _abortAtCommit(commitKeySuffix: 'b__manifest');
 
           await expectLater(
-            backend.capabilities.move!.move('a', 'b'),
+            backend.capabilities.mover!.move('a', 'b'),
             throwsA(isA<WriteError>()),
           );
           _restorePatches();
@@ -1192,7 +1214,7 @@ void runIndexedDbCommitBattery() {
         await backend.write('k', threeChunks);
         final opened = _recordTransactions();
 
-        await backend.updateMetadata('k', metadata: {'a': '1'});
+        await backend.replaceMetadata('k', metadata: {'a': '1'});
 
         expect(opened.where((t) => t.mode == 'readwrite'), hasLength(1));
       });
@@ -1215,8 +1237,8 @@ void runIndexedDbCommitBattery() {
 
         setUp(() async {
           smallName = 'cellar_commit_${counter++}';
-          small = IndexedDbBackend(dbName: smallName, chunkSize: 100);
-          await small.backing.exists('warm-up');
+          small = IndexedDbBackend(databaseName: smallName, chunkSize: 100);
+          await small.inner.exists('warm-up');
         });
 
         tearDown(() async {
@@ -1256,13 +1278,10 @@ void runIndexedDbCommitBattery() {
           () async {
             final big = _bytes(500);
 
-            await small.backing.write(
-              'v',
-              Uint8List.sublistView(big, 100, 150),
-            );
+            await small.inner.write('v', Uint8List.sublistView(big, 100, 150));
 
             expect(await _recordBufferLength(smallName, 'v'), 50);
-            expect(await small.backing.read('v'), big.sublist(100, 150));
+            expect(await small.inner.read('v'), big.sublist(100, 150));
           },
         );
       });
@@ -1271,7 +1290,7 @@ void runIndexedDbCommitBattery() {
           'key whole and no volume', () async {
         await backend.write('a', fiveChunks);
         await backend.write('a__gallery', threeChunks);
-        await backend.capabilities.volumes!.at('a__gdb');
+        await backend.capabilities.volumes!.create('a__gdb');
 
         await backend.deletePrefix('a__g');
 
@@ -1285,7 +1304,7 @@ void runIndexedDbCommitBattery() {
         final before = (await backend.head('k'))!.lastModified;
         await Future<void>.delayed(const Duration(milliseconds: 50));
 
-        await backend.updateMetadata('k', metadata: {'a': '1'});
+        await backend.replaceMetadata('k', metadata: {'a': '1'});
 
         expect((await backend.head('k'))!.lastModified, before);
       });
@@ -1335,7 +1354,7 @@ void runIndexedDbCommitBattery() {
           '${level.name} opens write transactions as ${level.name}',
           () async {
             final leveled = IndexedDbBackend(
-              dbName: 'cellar_commit_${counter++}',
+              databaseName: 'cellar_commit_${counter++}',
               durability: level,
             );
             addTearDown(() async {
@@ -1343,11 +1362,11 @@ void runIndexedDbCommitBattery() {
               await leveled.deletePrefix('');
               await leveled.dispose();
             });
-            await leveled.backing.exists('warm-up');
+            await leveled.inner.exists('warm-up');
 
             final opened = _recordTransactions();
-            await leveled.backing.write('k', _bytes(8));
-            await leveled.backing.delete('k');
+            await leveled.inner.write('k', _bytes(8));
+            await leveled.inner.delete('k');
 
             expect(opened.map((t) => (t.mode, t.durability)), [
               ('readwrite', level.name),

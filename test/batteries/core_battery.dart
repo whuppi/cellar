@@ -76,15 +76,15 @@ void _metadataValidation() {
 
 void _errors() {
   group('StorageError hierarchy', () {
-    test('FileNotFoundError carries the key', () {
-      const e = FileNotFoundError('photos/missing');
+    test('ObjectNotFoundError carries the key', () {
+      const e = ObjectNotFoundError('photos/missing');
       expect(e.key, 'photos/missing');
       expect(e.toString(), contains('photos/missing'));
       expect(e, isA<StorageError>());
     });
 
-    test('CorruptedFileError carries key + cause', () {
-      final e = CorruptedFileError('a/b', cause: 'bad header');
+    test('CorruptedObjectError carries key + cause', () {
+      final e = CorruptedObjectError('a/b', cause: 'bad header');
       expect(e.key, 'a/b');
       expect(e.cause, 'bad header');
       expect(e.toString(), contains('bad header'));
@@ -133,7 +133,7 @@ void _errors() {
       const e = ReadError('photos/x', cause: 'device error');
       expect(e, isA<StorageError>());
       expect(e, isNot(isA<WriteError>()));
-      expect(e, isNot(isA<FileNotFoundError>()));
+      expect(e, isNot(isA<ObjectNotFoundError>()));
       expect(e.key, 'photos/x');
       expect(e.cause, 'device error');
       expect(e.toString(), 'ReadError(photos/x, cause: device error)');
@@ -148,9 +148,9 @@ void _errors() {
 
     test('every concrete subclass extends StorageError (sealed)', () {
       const errs = <StorageError>[
-        FileNotFoundError('a'),
+        ObjectNotFoundError('a'),
         EncryptionKeyMissingError('a'),
-        CorruptedFileError('a'),
+        CorruptedObjectError('a'),
         CorruptedMetadataError('a'),
         ChunkVerificationError('a', 0),
         InvalidHeaderError('a'),
@@ -168,13 +168,13 @@ void _errors() {
     test('pattern-matchable in catch chain', () {
       Object? caught;
       try {
-        throw const FileNotFoundError('x');
-      } on FileNotFoundError catch (e) {
+        throw const ObjectNotFoundError('x');
+      } on ObjectNotFoundError catch (e) {
         caught = e;
       } on StorageError catch (_) {
-        fail('FileNotFoundError should match before StorageError');
+        fail('ObjectNotFoundError should match before StorageError');
       }
-      expect(caught, isA<FileNotFoundError>());
+      expect(caught, isA<ObjectNotFoundError>());
     });
   });
 }

@@ -63,7 +63,7 @@ typedef EvictionErrorCallback =
 ///
 /// A bucket runs one pass at a time. A pass asked for meanwhile marks that
 /// one more is wanted; however many ask, one extra pass follows.
-/// [close] stops every running pass before it returns, and nothing reaches
+/// [dispose] stops every running pass before it returns, and nothing reaches
 /// a bucket after that.
 class LifecycleRunner {
   /// [now] injects the clock for age-eviction tests; production uses the
@@ -124,7 +124,7 @@ class LifecycleRunner {
   Timer? _timer;
   Duration? _interval;
   Duration _left = Duration.zero;
-  bool _closing = false;
+  bool _disposing = false;
 
   /// Register a bucket. Called by `Cellar` on every bucket; one with no
   /// [lifecycle] has no rules and no timer, and the runner only counts it.
@@ -206,18 +206,18 @@ class LifecycleRunner {
   /// stores nothing and calls no store.
   void noteRead(String name, String key) {
     final bucket = _buckets[name];
-    if (bucket == null || _closing) return;
+    if (bucket == null || _disposing) return;
     if (bucket.marks?.mark(key) ?? false) _changed(bucket);
   }
 
   /// The bucket's record has something new to save: asks for the save timer
   /// when none is armed or running, and when the bucket keeps a record. A
-  /// runner that is closing keeps the change for its last save and arms
+  /// runner that is disposing keeps the change for its last save and arms
   /// nothing.
   void _changed(_Bucket bucket) {
     if (!bucket.keepsState) return;
     bucket.dirty = true;
-    if (_closing || bucket.stateTimer != null || bucket.saving) return;
+    if (_disposing || bucket.stateTimer != null || bucket.saving) return;
     bucket.stateLeft = stateInterval;
     _armState(bucket);
   }
@@ -226,7 +226,7 @@ class LifecycleRunner {
     final delay = bucket.stateLeft < timerStep ? bucket.stateLeft : timerStep;
     bucket.stateTimer = Timer(delay, () {
       bucket.stateTimer = null;
-      if (_closing) return;
+      if (_disposing) return;
       bucket.stateLeft -= delay;
       if (bucket.stateLeft > Duration.zero) {
         _armState(bucket);
@@ -306,7 +306,7 @@ class LifecycleRunner {
   /// limit costs nothing.
   void _enforce(_Bucket bucket) {
     final lifecycle = bucket.lifecycle;
-    if (lifecycle == null || !lifecycle.enforceOnWrite || _closing) return;
+    if (lifecycle == null || !lifecycle.enforceOnWrite || _disposing) return;
     final estimate = bucket.estimate;
     if (estimate == null || estimate > lifecycle.maxBytes!) _ask(bucket);
   }
@@ -337,9 +337,9 @@ class LifecycleRunner {
 
   /// Stop the timers, wait for every running pass to stop, save the record of
   /// each bucket that changed since its last save, and clear state. Called by
-  /// `Cellar.close`; once it returns, no call reaches a bucket.
-  Future<void> close() async {
-    _closing = true;
+  /// `Cellar.dispose`; once it returns, no call reaches a bucket.
+  Future<void> dispose() async {
+    _disposing = true;
     _timer?.cancel();
     _timer = null;
     for (final bucket in _buckets.values) {
@@ -373,7 +373,7 @@ class LifecycleRunner {
   /// Rethrows what fails the pass.
   Future<void> evaluate(String name) {
     final bucket = _buckets[name];
-    if (bucket == null || _closing) return Future<void>.value();
+    if (bucket == null || _disposing) return Future<void>.value();
     if (bucket.active != null) {
       bucket.extraFromCaller = true;
       return (bucket.extra ??= Completer<void>()).future;
@@ -397,7 +397,7 @@ class LifecycleRunner {
   /// Answers the stored bytes it holds afterwards. Waits for a running pass.
   Future<int> shrinkTo(String name, int bytes) async {
     final bucket = _buckets[name];
-    if (bucket == null || _closing) return 0;
+    if (bucket == null || _disposing) return 0;
     return _exclusive(
       bucket,
       () => _pass(bucket, _Rules(bytes, null, EvictionReason.shrinkTo)),
@@ -409,10 +409,10 @@ class LifecycleRunner {
   /// (one question to the backend), else what a walk that evicts nothing
   /// counts. The walk is a pass of its own, after any pass running now, and
   /// settles the bucket's known and estimated bytes like any walk. Answers 0
-  /// once the runner is closing.
+  /// once the runner is disposing.
   Future<int> countBytes(String name) async {
     final bucket = _buckets[name];
-    if (bucket == null || _closing) return 0;
+    if (bucket == null || _disposing) return 0;
     return _exclusive(bucket, () async {
       final writers = bucket.writers;
       if (bucket.known != null &&
@@ -459,7 +459,7 @@ class LifecycleRunner {
   void _arm() {
     final delay = _left < timerStep ? _left : timerStep;
     _timer = Timer(delay, () {
-      if (_closing) return;
+      if (_disposing) return;
       _left -= delay;
       if (_left <= Duration.zero) {
         _left = _interval!;
@@ -524,7 +524,7 @@ class LifecycleRunner {
     final writesOnly = !bucket.extraFromCaller;
     bucket.extra = null;
     bucket.extraFromCaller = false;
-    if (_closing) {
+    if (_disposing) {
       extra.complete();
       return;
     }
@@ -593,7 +593,7 @@ class LifecycleRunner {
         bucket.known ?? (reports ? bucket.estimate : null) ?? estimate;
 
     while (true) {
-      if (_closing) return current();
+      if (_disposing) return current();
       // What the pass must still free to reach its target, when the size is
       // known before the walk: never less than one byte, so a stale estimate
       // still leaves the oldest object to evict and the next walk corrects it.
@@ -614,7 +614,7 @@ class LifecycleRunner {
       final writers = bucket.writers;
       final markBefore = writers == null ? null : await writers.mark();
       await writers?.settle();
-      if (_closing) return current();
+      if (_disposing) return current();
       // A commit whose notice came before the walk may show its change to a
       // page of the walk before it reports: its key is followed from the start.
       final walk = _Walk(maxTouched)..follow(bucket.open);
@@ -622,7 +622,7 @@ class LifecycleRunner {
       try {
         String? cursor;
         do {
-          if (_closing) return current();
+          if (_disposing) return current();
           final page = await bucket.scope.listPage(
             '',
             cursor: cursor,
@@ -634,7 +634,7 @@ class LifecycleRunner {
             if (failed.contains(entry.key)) continue;
             final aged = cutoff != null && entry.lastModified.isBefore(cutoff);
             if (aged) {
-              if (_closing) return current();
+              if (_disposing) return current();
               if (!await _mayEvict(bucket, entry)) continue;
               if (await _evict(
                 bucket,
@@ -696,7 +696,7 @@ class LifecycleRunner {
       if (current() > limit) evicting = true;
       if (!evicting) return current();
       while (current() > target && candidates!.isNotEmpty) {
-        if (_closing) return current();
+        if (_disposing) return current();
         final victim = candidates.takeOldest();
         if (await _evict(bucket, victim, rules.byteReason, failed)) {
           estimate -= victim.storedBytes;
@@ -782,11 +782,11 @@ class LifecycleRunner {
     // they settle the entry the walk already counted.
     walk?.holdOwn(entry);
     try {
-      if (_closing) return false;
+      if (_disposing) return false;
       final current = await bucket.scope.head(entry.key);
       if (current == null) return true;
       if (current.lastModified != entry.lastModified) return false;
-      if (_closing) return false;
+      if (_disposing) return false;
       await bucket.scope.delete(entry.key);
     } catch (e) {
       failed.add(entry.key);

@@ -7,14 +7,14 @@ import 'faulty_backend.dart';
 import 'hold.dart';
 import 'in_memory_backend.dart';
 
-/// A [FaultyBackend] that offers the chunked layer's [ChunkStoreBacking], and
+/// A [FaultyBackend] that offers the chunked layer's [ChunkStore], and
 /// records which calls the layer made to it.
 ///
 /// A step ([applyAtomically], [changeMetadata]) runs alone: no other step of
 /// this backend, from any layer sharing it, runs between its checks and its
 /// changes. It answers conditions as the store under it does, and that store
-/// must give a chunk store versions.
-class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
+/// must give a chunk store etags.
+class AtomicBackend extends FaultyBackend implements ChunkStore {
   AtomicBackend(InMemoryBackend super.inner);
 
   InMemoryBackend get _memory => inner as InMemoryBackend;
@@ -23,7 +23,7 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
   late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: null,
     chunkStore: this,
-    move: null,
+    mover: null,
     storedBytes: null,
     conditions: _memory.conditions,
     otherWriters: null,
@@ -197,13 +197,13 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
       );
     }
     for (final MapEntry(:key, value: expected) in unchanged.entries) {
-      final actual = (await inner.head(key))?.version;
+      final actual = (await inner.head(key))?.etag;
       if (actual != expected) {
         throw PreconditionFailedError(key, expected: expected, actual: actual);
       }
     }
     for (final record in present) {
-      if (!await inner.exists(record)) throw FileNotFoundError(record);
+      if (!await inner.exists(record)) throw ObjectNotFoundError(record);
     }
     const suffix = ChunkedBackend.manifestSuffix;
     final errorKey = puts.keys.firstOrNull ?? '';
@@ -266,18 +266,18 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
       final current = await inner.head(key);
       if (current == null) {
         throw ifMatch == null
-            ? FileNotFoundError(key)
+            ? ObjectNotFoundError(key)
             : PreconditionFailedError(key, expected: ifMatch);
       }
-      if (ifMatch != null && current.version != ifMatch) {
+      if (ifMatch != null && current.etag != ifMatch) {
         throw PreconditionFailedError(
           key,
           expected: ifMatch,
-          actual: current.version,
+          actual: current.etag,
         );
       }
       final changed = change(current.contentType, current.metadata);
-      await inner.updateMetadata(
+      await inner.replaceMetadata(
         key,
         contentType: changed.contentType,
         metadata: changed.metadata,

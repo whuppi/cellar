@@ -218,10 +218,10 @@ void runEncryptedBattery() {
     });
 
     group('errors', () {
-      test('readRange throws FileNotFoundError for missing key', () async {
+      test('readRange throws ObjectNotFoundError for missing key', () async {
         expect(
           () => enc.readRange('missing', start: 0, length: 10),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
       });
 
@@ -327,7 +327,7 @@ void runEncryptedBattery() {
         await small.writeStream('s', Stream<List<int>>.value(plain));
         // Simulate the crash: keep only the flag — the exact state after
         // writeStream's byte write, before its metadata patch.
-        await inner.updateMetadata('s', metadata: {'encrypted': 'true'});
+        await inner.replaceMetadata('s', metadata: {'encrypted': 'true'});
       });
 
       test('readStream yields the full plaintext', () async {
@@ -488,20 +488,20 @@ void runEncryptedBattery() {
       }
 
       test('is offered only when the inner backend offers one', () {
-        expect(enc.capabilities.move, isNotNull);
-        final chunked = ChunkedBackend(backing: InMemoryBackend());
+        expect(enc.capabilities.mover, isNotNull);
+        final chunked = ChunkedBackend(inner: InMemoryBackend());
         final over = EncryptedBackend(
           inner: chunked,
           encryptor: FakeEncryptor(),
           keyResolver: const FixedKeyResolver('k'),
         );
-        expect(over.capabilities.move, isNull);
+        expect(over.capabilities.mover, isNull);
       });
 
       test('an object that is not encrypted is renamed in the inner '
           'backend', () async {
         final backend = await seeded(const MapKeyResolver({}), encrypt: false);
-        await backend.capabilities.move!.move('src', 'dst');
+        await backend.capabilities.mover!.move('src', 'dst');
         expect(counting.calls, ['move']);
         expect(await backend.read('dst'), plain);
         final info = (await backend.head('dst'))!;
@@ -516,7 +516,7 @@ void runEncryptedBattery() {
         () async {
           final backend = await seeded(const MapKeyResolver({}));
           final cipher = await counting.read('src');
-          await backend.capabilities.move!.move('src', 'dst');
+          await backend.capabilities.mover!.move('src', 'dst');
           expect(counting.calls, ['move']);
           expect(await counting.read('dst'), cipher);
           expect(await counting.exists('src'), isFalse);
@@ -536,7 +536,7 @@ void runEncryptedBattery() {
           const MapKeyResolver({'src': 'test-key', 'dst': 'test-key'}),
         );
         final cipher = await counting.read('src');
-        await backend.capabilities.move!.move('src', 'dst');
+        await backend.capabilities.mover!.move('src', 'dst');
         expect(counting.calls, ['move']);
         expect(await counting.read('dst'), cipher);
         expect(await backend.read('dst'), plain);
@@ -554,7 +554,7 @@ void runEncryptedBattery() {
           const MapKeyResolver({'src': 'test-key', 'dst': 'other-key'}),
         );
         final cipher = await counting.read('src');
-        await backend.capabilities.move!.move('src', 'dst');
+        await backend.capabilities.mover!.move('src', 'dst');
         expect(counting.calls, isNot(contains('move')));
         expect(counting.calls, contains('delete'));
         expect(await counting.read('dst'), isNot(equals(cipher)));
@@ -570,7 +570,7 @@ void runEncryptedBattery() {
           'moved', () async {
         final backend = await seeded(const MapKeyResolver({'src': 'test-key'}));
         await expectLater(
-          backend.capabilities.move!.move('src', 'dst'),
+          backend.capabilities.mover!.move('src', 'dst'),
           throwsA(
             isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'dst'),
           ),
@@ -586,7 +586,7 @@ void runEncryptedBattery() {
           const MapKeyResolver({'dst': 'other-key'}),
         );
         await expectLater(
-          backend.capabilities.move!.move('src', 'dst'),
+          backend.capabilities.mover!.move('src', 'dst'),
           throwsA(
             isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'src'),
           ),
@@ -596,11 +596,13 @@ void runEncryptedBattery() {
         expect(await counting.exists('src'), isTrue);
       });
 
-      test('a missing source throws FileNotFoundError naming it', () async {
+      test('a missing source throws ObjectNotFoundError naming it', () async {
         final backend = await seeded(const FixedKeyResolver('test-key'));
         await expectLater(
-          backend.capabilities.move!.move('nope', 'dst'),
-          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+          backend.capabilities.mover!.move('nope', 'dst'),
+          throwsA(
+            isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'nope'),
+          ),
         );
         expect(await counting.exists('dst'), isFalse);
       });
@@ -618,7 +620,7 @@ void runEncryptedBattery() {
           Hold held, {
           required WriteOptions options,
         }) async {
-          final move = backend.capabilities.move!.move('src', 'dst');
+          final move = backend.capabilities.mover!.move('src', 'dst');
           await held.reached.timeout(const Duration(seconds: 10));
           var written = false;
           final write = backend
@@ -750,7 +752,7 @@ void runEncryptedBattery() {
           // An object stored encrypted whose metadata lost its flag still
           // decrypts: the magic header says what it is.
           await small.write('e', plain);
-          await counting.updateMetadata('e', metadata: const {});
+          await counting.replaceMetadata('e', metadata: const {});
           final decrypted = BytesBuilder();
           await for (final piece in small.readStream('e')) {
             decrypted.add(piece);
@@ -765,17 +767,17 @@ void runEncryptedBattery() {
         final metadata = (await counting.head('k'))!.metadata;
         raw[raw.length - 80] ^= 0xFF;
         counting.plant('k', raw);
-        await counting.updateMetadata('k', metadata: metadata);
+        await counting.replaceMetadata('k', metadata: metadata);
         await expectLater(
           small.readStream('k').drain<void>(),
           throwsA(isA<ChunkVerificationError>()),
         );
       });
 
-      test('a missing key is a FileNotFoundError', () async {
+      test('a missing key is a ObjectNotFoundError', () async {
         await expectLater(
           small.readStream('nope').drain<void>(),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
       });
     });

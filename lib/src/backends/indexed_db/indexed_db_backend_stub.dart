@@ -24,15 +24,15 @@ import 'package:cellar/src/core/write_options.dart';
 class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   /// Throws [UnsupportedError]: IndexedDB requires a browser.
   IndexedDbBackend({
-    required String dbName,
+    required String databaseName,
     Durability durability = Durability.relaxed,
     super.chunkSize = ChunkedBackend.defaultChunkSize,
     super.checksum,
     super.verifyReads,
     void Function(String message)? onNotice,
-  }) : super(backing: const _UnreachableBacking()) {
+  }) : super(inner: const _UnreachableBacking()) {
     throw UnsupportedError(
-      'IndexedDbBackend("$dbName", durability: ${durability.name}, '
+      'IndexedDbBackend("$databaseName", durability: ${durability.name}, '
       'onNotice: ${onNotice == null ? 'none' : 'set'}) requires dart:js_interop and is web-only. '
       'On native, construct a Cellar with the default constructor — it '
       'selects the correct backend automatically — or use FileSystemBackend '
@@ -57,7 +57,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
 }
 
 /// A StorageBackend that throws on every call. Exists solely to
-/// satisfy the `ChunkedBackend(backing: ...)` requirement in
+/// satisfy the `ChunkedBackend(inner: ...)` requirement in
 /// the stub's super-call; the stub's own constructor throws before any
 /// method on this could be reached.
 class _UnreachableBacking implements StorageBackend {
@@ -108,7 +108,7 @@ class _UnreachableBacking implements StorageBackend {
   @override
   Future<void> copy(String sourceKey, String destKey) => _unreachable();
   @override
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},

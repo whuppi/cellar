@@ -114,7 +114,7 @@ void registerFileSystemTwoInstancesTests() {
           'waits to rename commits after it, whole', () async {
         await a.write('k', _bytes(40, 1), _by('a'));
         final held = disk.holdNextRename(_sidecarRename);
-        final change = a.updateMetadata(
+        final change = a.replaceMetadata(
           'k',
           contentType: 'type/c',
           metadata: const {'writer': 'c'},
@@ -140,7 +140,7 @@ void registerFileSystemTwoInstancesTests() {
         await held.reached.timeout(_bound);
         var changed = false;
         final change = b
-            .updateMetadata(
+            .replaceMetadata(
               'k',
               contentType: 'type/c',
               metadata: const {'writer': 'c'},
@@ -245,7 +245,7 @@ void registerFileSystemTwoInstancesTests() {
         );
         await backend.write('k', _bytes(10, 1), _by('a'));
         await backend.write('k', _bytes(20, 2), _by('b'));
-        await backend.updateMetadata(
+        await backend.replaceMetadata(
           'k',
           contentType: 'type/c',
           metadata: const {'writer': 'c'},

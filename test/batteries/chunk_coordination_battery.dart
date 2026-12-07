@@ -538,7 +538,7 @@ void runChunkCoordinationBattery() {
       final atomic = AtomicBackend(memory);
       final counting = _CountingCoordination();
       final layer = ChunkedBackend(
-        backing: atomic,
+        inner: atomic,
         chunkSize: 64,
         coordination: counting,
       );
@@ -570,7 +570,7 @@ void runChunkCoordinationBattery() {
         final memory = InMemoryBackend();
         final gated = _GatedCoordination();
         final layer = ChunkedBackend(
-          backing: AtomicBackend(memory),
+          inner: AtomicBackend(memory),
           chunkSize: 64,
           coordination: gated,
         );
@@ -605,7 +605,7 @@ void runChunkCoordinationBattery() {
         'hold of its key and nothing else', () async {
       final counting = _CountingCoordination();
       final layer = ChunkedBackend(
-        backing: AtomicBackend(InMemoryBackend()),
+        inner: AtomicBackend(InMemoryBackend()),
         chunkSize: 64,
         coordination: counting,
       );
@@ -630,11 +630,8 @@ void runChunkCoordinationBattery() {
         'garbage the key holds', () async {
       final atomic = AtomicBackend(InMemoryBackend());
       final counting = _CountingCoordination();
-      ChunkedBackend layerOf() => ChunkedBackend(
-        backing: atomic,
-        chunkSize: 64,
-        coordination: counting,
-      );
+      ChunkedBackend layerOf() =>
+          ChunkedBackend(inner: atomic, chunkSize: 64, coordination: counting);
       final a = layerOf();
       final b = layerOf();
       addTearDown(a.dispose);
@@ -648,12 +645,12 @@ void runChunkCoordinationBattery() {
       }
       await a.settled();
       leave();
-      final version = (await a.head('k'))!.version;
+      final etag = (await a.head('k'))!.etag;
       counting.reset();
 
       final held = atomic.holdNextApply();
       final write = a
-          .write('k', _bytes(130, 20), WriteOptions(ifMatch: version))
+          .write('k', _bytes(130, 20), WriteOptions(ifMatch: etag))
           .then<Object?>((_) => null, onError: (Object error) => error);
       await held.reached.timeout(_bound);
       expect(counting.fillQuestions, 0);
@@ -700,8 +697,8 @@ void runChunkCoordinationBattery() {
       final memory = InMemoryBackend();
       faulty = FaultyBackend(memory);
       final shared = MemoryChunkCoordination();
-      a = ChunkedBackend(backing: faulty, chunkSize: 64, coordination: shared);
-      b = ChunkedBackend(backing: memory, chunkSize: 64, coordination: shared);
+      a = ChunkedBackend(inner: faulty, chunkSize: 64, coordination: shared);
+      b = ChunkedBackend(inner: memory, chunkSize: 64, coordination: shared);
     });
 
     tearDown(() async {

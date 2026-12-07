@@ -57,13 +57,13 @@ void registerFileSystemStateTests() {
         defaultBucket: 'cache',
       );
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       for (var i = 0; i < 20; i++) {
         await cellar.write(_key(i), Uint8List(10));
       }
       final handle = await cellar.materialize(_key(0));
       expect(File(handle.path!).existsSync(), isTrue);
-      await handle.release();
+      await handle.dispose();
 
       await cellar.runLifecycle(bucket: 'cache');
 
@@ -94,11 +94,11 @@ void registerFileSystemStateTests() {
         await first.write(_key(i), Uint8List(10));
       }
       await first.read(_key(0));
-      await first.close();
+      await first.dispose();
 
       final second = open(read, path);
       await second.open();
-      addTearDown(second.close);
+      addTearDown(second.dispose);
       await second.runLifecycle(bucket: 'cache');
 
       expect((await second.listKeys('')).toList()..sort(), [
@@ -106,7 +106,7 @@ void registerFileSystemStateTests() {
         for (var i = 11; i < 20; i++) _key(i),
       ]);
       expect(await second.storedBytes(), 100);
-      expect(await second.totalSize(''), 100);
+      expect(await second.storedBytes(prefix: ''), 100);
     });
   });
 }

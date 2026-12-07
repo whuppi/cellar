@@ -62,10 +62,10 @@ void registerFileSystemBackendTests() {
           );
         });
 
-        test('read on a missing key throws FileNotFoundError', () async {
+        test('read on a missing key throws ObjectNotFoundError', () async {
           expect(
             () => backend.read('missing'),
-            throwsA(isA<FileNotFoundError>()),
+            throwsA(isA<ObjectNotFoundError>()),
           );
         });
       });
@@ -216,7 +216,7 @@ void registerFileSystemBackendTests() {
         });
       });
 
-      group('updateMetadata', () {
+      group('replaceMetadata', () {
         test('rewrites sidecar without touching the body', () async {
           final data = Uint8List.fromList([1, 2, 3]);
           await backend.write(
@@ -224,7 +224,7 @@ void registerFileSystemBackendTests() {
             data,
             const WriteOptions(contentType: 'text/plain'),
           );
-          await backend.updateMetadata(
+          await backend.replaceMetadata(
             'file',
             contentType: 'application/json',
             metadata: {'version': '2'},
@@ -296,7 +296,7 @@ void registerFileSystemBackendTests() {
               File(handle.path!).readAsBytesSync(),
               Uint8List.fromList([1, 2, 3]),
             );
-            await handle.release();
+            await handle.dispose();
             // Release removed the link; the original still exists.
             expect(File(handle.path!).existsSync(), isFalse);
             expect(File('${tempDir.path}/a').existsSync(), isTrue);
@@ -310,15 +310,15 @@ void registerFileSystemBackendTests() {
             final handle = await backend.materialize('a', exclusive: true);
             expect(handle.path!, isNot('${tempDir.path}/a'));
             expect(File(handle.path!).existsSync(), isTrue);
-            await handle.release();
+            await handle.dispose();
             expect(File(handle.path!).existsSync(), isFalse);
           },
         );
 
-        test('throws FileNotFoundError on a missing key', () async {
+        test('throws ObjectNotFoundError on a missing key', () async {
           expect(
             () => backend.materialize('missing'),
-            throwsA(isA<FileNotFoundError>()),
+            throwsA(isA<ObjectNotFoundError>()),
           );
         });
       });

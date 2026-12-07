@@ -11,24 +11,24 @@ import 'package:cellar/src/core/list_page.dart';
 /// in-memory has no filesystem, so use a real FileSystemBackend in tests
 /// that exercise materialize.
 ///
-/// With [conditions] (the default) every record has a version that changes on
+/// With [conditions] (the default) every record has an etag that changes on
 /// every put and every metadata change, and the conditions of a call are
 /// checked as the filesystem checks them. Without it the store keeps no
-/// versions and refuses a conditional call, as a backing without conditions
+/// etags and refuses a conditional call, as a backing without conditions
 /// does.
 class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   /// A store that answers [conditions] in its capabilities.
   InMemoryBackend({this.conditions = true});
 
-  /// Whether this store gives records versions and checks conditions.
+  /// Whether this store gives records etags and checks conditions.
   final bool conditions;
 
   final Map<String, Uint8List> _data = {};
   final Map<String, Map<String, String>> _metadata = {};
   final Map<String, String?> _contentType = {};
   final Map<String, DateTime> _lastModified = {};
-  final Map<String, String> _versions = {};
-  int _versionCounter = 0;
+  final Map<String, String> _etags = {};
+  int _etagCounter = 0;
 
   @override
   String get disposeLabel => 'InMemoryBackend';
@@ -37,7 +37,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: null,
     chunkStore: null,
-    move: this,
+    mover: this,
     storedBytes: _reports,
     conditions: conditions,
     otherWriters: null,
@@ -45,21 +45,21 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     materializer: null,
   );
 
-  /// A version no record has had before.
+  /// An etag no record has had before.
   void _stamp(String key) {
-    if (conditions) _versions[key] = 'v${++_versionCounter}';
+    if (conditions) _etags[key] = 'v${++_etagCounter}';
   }
 
   /// Throws [PreconditionFailedError] unless the record at [key] meets the
-  /// condition: no record for [ifAbsent], the version [ifMatch] for that.
+  /// condition: no record for [ifAbsent], the etag [ifMatch] for that.
   void _check(String key, {required bool ifAbsent, required String? ifMatch}) {
     if (!ifAbsent && ifMatch == null) return;
-    final actual = _versions[key];
+    final actual = _etags[key];
     if (ifAbsent ? actual == null : actual == ifMatch) return;
     throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
   }
 
-  final StoredBytesReports _reports = StoredBytesReports();
+  final StoredBytesEmitter _reports = StoredBytesEmitter();
 
   /// Test hook: total bytes currently stored.
   int get totalBytes => _data.values.fold(0, (a, b) => a + b.length);
@@ -150,7 +150,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
     final data = _data[key];
-    if (data == null) throw FileNotFoundError(key);
+    if (data == null) throw ObjectNotFoundError(key);
     return Uint8List.fromList(data);
   }
 
@@ -185,7 +185,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
       metadata: _metadata[key] ?? const {},
       lastModified: _lastModified[key]!,
       encrypted: false,
-      version: _versions[key],
+      etag: _etags[key],
     );
   }
 
@@ -215,7 +215,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _metadata.remove(key);
     _contentType.remove(key);
     _lastModified.remove(key);
-    _versions.remove(key);
+    _etags.remove(key);
     return before;
   }
 
@@ -279,7 +279,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   @override
   Future<void> move(String sourceKey, String destKey) async {
     checkNotDisposed();
-    if (!_data.containsKey(sourceKey)) throw FileNotFoundError(sourceKey);
+    if (!_data.containsKey(sourceKey)) throw ObjectNotFoundError(sourceKey);
     requireFreeKey(destKey);
     final before = _data[destKey]?.length ?? 0;
     _reports.changing(sourceKey, before: _data[sourceKey]!.length);
@@ -289,7 +289,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _contentType[destKey] = _contentType.remove(sourceKey);
     _metadata[destKey] = _metadata.remove(sourceKey) ?? {};
     _lastModified[destKey] = _lastModified.remove(sourceKey)!;
-    _versions.remove(sourceKey);
+    _etags.remove(sourceKey);
     _stamp(destKey);
     _reports.changed(sourceKey, before: moved.length, after: 0);
     _reports.changed(destKey, before: before, after: moved.length);
@@ -299,7 +299,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
     final src = _data[sourceKey];
-    if (src == null) throw FileNotFoundError(sourceKey);
+    if (src == null) throw ObjectNotFoundError(sourceKey);
     requireFreeKey(destKey);
     final before = _data[destKey]?.length ?? 0;
     _reports.changing(destKey, before: before);
@@ -312,7 +312,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   }
 
   @override
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
@@ -325,7 +325,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
       refuseMatchCondition(key, ifMatch, runtimeType.toString());
     }
     if (!_data.containsKey(key)) {
-      throw FileNotFoundError(key);
+      throw ObjectNotFoundError(key);
     }
     _contentType[key] = contentType;
     _metadata[key] = Map.of(metadata);
@@ -339,6 +339,6 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _metadata.clear();
     _contentType.clear();
     _lastModified.clear();
-    _versions.clear();
+    _etags.clear();
   }
 }

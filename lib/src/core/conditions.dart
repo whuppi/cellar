@@ -2,12 +2,12 @@ import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 /// Throws [ArgumentError] when both conditions are given: a write is either to
-/// a key that holds nothing or to an object of one version.
+/// a key that holds nothing or to an object of one etag.
 void checkConditionPair({required bool ifAbsent, required String? ifMatch}) {
   if (ifAbsent && ifMatch != null) {
     throw ArgumentError(
       'ifAbsent and ifMatch cannot be given together: a write is conditional '
-      'on an absent key or on one version, not both',
+      'on an absent key or on one etag, not both',
     );
   }
 }

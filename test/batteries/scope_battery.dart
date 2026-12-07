@@ -53,12 +53,12 @@ void runScopeBattery() {
 
       test('key() / prefix() helpers expose the prefixed form', () {
         final scoped = StorageScope(backend, keyPrefix: 'user/u1');
-        expect(scoped.key('photos/sunset'), 'user/u1/photos/sunset');
-        expect(scoped.prefix('photos/'), 'user/u1/photos/');
+        expect(scoped.backendKey('photos/sunset'), 'user/u1/photos/sunset');
+        expect(scoped.backendPrefix('photos/'), 'user/u1/photos/');
 
         final bare = StorageScope(backend);
-        expect(bare.key('photos/sunset'), 'photos/sunset');
-        expect(bare.prefix('photos/'), 'photos/');
+        expect(bare.backendKey('photos/sunset'), 'photos/sunset');
+        expect(bare.backendPrefix('photos/'), 'photos/');
       });
     });
 
@@ -202,17 +202,17 @@ void runScopeBattery() {
         expect(info.metadata['k'], 'v');
       });
 
-      test('move of a missing key onto itself throws FileNotFoundError', () {
+      test('move of a missing key onto itself throws ObjectNotFoundError', () {
         expect(
           scope.move('missing', 'missing'),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
       });
 
-      test('move of a missing key throws FileNotFoundError', () {
+      test('move of a missing key throws ObjectNotFoundError', () {
         expect(
           scope.move('missing', 'other'),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
       });
     });
@@ -223,7 +223,7 @@ void runScopeBattery() {
     final moveStacks = <String, StorageBackend Function()>{
       'InMemoryBackend': InMemoryBackend.new,
       'ChunkedBackend over InMemoryBackend': () =>
-          ChunkedBackend(backing: InMemoryBackend(), chunkSize: 4),
+          ChunkedBackend(inner: InMemoryBackend(), chunkSize: 4),
     };
     for (final MapEntry(key: label, value: create) in moveStacks.entries) {
       group('move over $label', () {
@@ -278,7 +278,7 @@ void runScopeBattery() {
 
         test('keeps the time the object was written, where the stack '
             'renames', () async {
-          if (stack.capabilities.move == null) {
+          if (stack.capabilities.mover == null) {
             markTestSkipped('this stack offers no mover: a copy is stamped');
             return;
           }
@@ -301,7 +301,10 @@ void runScopeBattery() {
             page.entries.map((e) => e.key),
             unorderedEquals(['b', 'other']),
           );
-          await expectLater(scope.read('a'), throwsA(isA<FileNotFoundError>()));
+          await expectLater(
+            scope.read('a'),
+            throwsA(isA<ObjectNotFoundError>()),
+          );
         });
 
         test('a refused destination leaves the source whole', () async {
@@ -396,10 +399,10 @@ void runScopeBattery() {
         });
       });
 
-      test('a missing object throws FileNotFoundError', () async {
+      test('a missing object throws ObjectNotFoundError', () async {
         await expectLater(
           scope.patchMetadata('missing', set: {'k': 'v'}),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
         expect(await scope.exists('missing'), isFalse);
       });
@@ -427,22 +430,36 @@ void runScopeBattery() {
         scope = StorageScope(backend, keyPrefix: 'test');
       });
 
-      test('totalSize sums file sizes under a prefix', () async {
+      test('storedBytes with a prefix sums the sizes under it', () async {
         await scope.write('a', Uint8List(10));
         await scope.write('b', Uint8List(20));
         await scope.write('other/c', Uint8List(30));
-        expect(await scope.totalSize(''), 60);
-        expect(await scope.totalSize('other/'), 30);
+        expect(await scope.storedBytesUnder(''), 60);
+        expect(await scope.storedBytesUnder('other/'), 30);
       });
 
-      test('objectSize returns the size of one file', () async {
+      test('head(...)?.size returns the size of one file', () async {
         await scope.write('x', Uint8List(42));
-        expect(await scope.objectSize('x'), 42);
+        expect((await scope.head('x'))?.size, 42);
       });
 
-      test('objectSize returns 0 for missing', () async {
-        expect(await scope.objectSize('missing'), 0);
+      test('head(...)?.size is null for a missing key', () async {
+        expect((await scope.head('missing'))?.size, isNull);
       });
+
+      test(
+        'storedBytes with a prefix walks listPage pages and never calls list',
+        () async {
+          final noList = _NoWholeList(backend);
+          final paged = StorageScope(noList, keyPrefix: 'test');
+          for (var i = 0; i < 600; i++) {
+            await paged.write('k${i.toString().padLeft(3, '0')}', Uint8List(2));
+          }
+          expect(await paged.storedBytesUnder(''), 1200);
+          expect(await paged.storedBytesUnder('k00'), 20);
+          expect(noList.pages, greaterThan(2));
+        },
+      );
     });
 
     group('key validation', () {
@@ -536,52 +553,52 @@ void _errorKeys() {
       test('read, readStream and readRange', () async {
         await expectLater(
           scope.read('missing'),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
         await expectLater(
           scope.readStream('missing').toList(),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
         await expectLater(
           scope.readRange('missing', start: 0, length: 1),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
       });
 
       test('materialize', () async {
         await expectLater(
           scope.materialize('missing'),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
         await expectLater(
           scope.materialize('missing', exclusive: true),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
       });
 
       test('copy, move and move onto itself', () async {
         await expectLater(
           scope.copy('missing', 'dst'),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
         await expectLater(
           scope.move('missing', 'dst'),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
         await expectLater(
           scope.move('missing', 'missing'),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
       });
 
-      test('updateMetadata and patchMetadata', () async {
+      test('replaceMetadata and patchMetadata', () async {
         await expectLater(
-          scope.updateMetadata('missing', metadata: {'a': 'b'}),
-          throwsA(named<FileNotFoundError>('missing')),
+          scope.replaceMetadata('missing', metadata: {'a': 'b'}),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
         await expectLater(
           scope.patchMetadata('missing', set: {'a': 'b'}),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
       });
 
@@ -591,7 +608,7 @@ void _errorKeys() {
           final scope = StorageScope(faulty, keyPrefix: 'user');
           await expectLater(
             scope.read('user/x'),
-            throwsA(named<FileNotFoundError>('user/x')),
+            throwsA(named<ObjectNotFoundError>('user/x')),
           );
         },
       );
@@ -623,20 +640,23 @@ void _errorKeys() {
     });
 
     group('a failure of the store', () {
-      test('list, listPage, listKeys and totalSize name the prefix', () async {
-        for (final call in <Future<Object?> Function()>[
-          () => scope.list('p/'),
-          () => scope.listPage('p/', limit: 5),
-          () => scope.listKeys('p/'),
-          () => scope.totalSize('p/'),
-        ]) {
-          faulty.failListAt(1);
-          await expectLater(
-            call(),
-            throwsA(named<ReadError>('p/', cause: 'injected')),
-          );
-        }
-      });
+      test(
+        'list, listPage, listKeys and storedBytesUnder name the prefix',
+        () async {
+          for (final call in <Future<Object?> Function()>[
+            () => scope.list('p/'),
+            () => scope.listPage('p/', limit: 5),
+            () => scope.listKeys('p/'),
+            () => scope.storedBytesUnder('p/'),
+          ]) {
+            faulty.failListAt(1);
+            await expectLater(
+              call(),
+              throwsA(named<ReadError>('p/', cause: 'injected')),
+            );
+          }
+        },
+      );
 
       test('a read, a write, a streamed write and a delete', () async {
         await scope.write('present', one);
@@ -689,7 +709,7 @@ void _errorKeys() {
       test('names a source key by the source scope', () async {
         await expectLater(
           scope.copyToScope('missing', other, 'dst'),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
       });
 
@@ -757,11 +777,11 @@ void _errorKeys() {
       test('a missing key and a failed listing', () async {
         await expectLater(
           cellar.read('missing'),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
         await expectLater(
           cellar.move('missing', 'dst'),
-          throwsA(named<FileNotFoundError>('missing')),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
         faulty.failListAt(1);
         await expectLater(
@@ -773,22 +793,12 @@ void _errorKeys() {
       test('a copy across buckets that fails', () async {
         await cellar.write('present', one);
         await expectLater(
-          cellar.copyAcrossBuckets(
-            fromBucket: 'main',
-            fromKey: 'missing',
-            toBucket: 'other',
-            toKey: 'dst',
-          ),
-          throwsA(named<FileNotFoundError>('missing')),
+          cellar.copy('missing', 'dst', bucket: 'main', toBucket: 'other'),
+          throwsA(named<ObjectNotFoundError>('missing')),
         );
         await cellar.write('a', one, bucket: 'other');
         await expectLater(
-          cellar.copyAcrossBuckets(
-            fromBucket: 'main',
-            fromKey: 'present',
-            toBucket: 'other',
-            toKey: 'a/x',
-          ),
+          cellar.copy('present', 'a/x', bucket: 'main', toBucket: 'other'),
           throwsA(
             isA<KeyConflictError>()
                 .having((e) => e.key, 'key', 'a/x')
@@ -798,4 +808,27 @@ void _errorKeys() {
       });
     });
   });
+}
+
+/// A store whose whole-prefix `list` fails, and that counts the pages it hands
+/// out, so a caller that walks `listPage` is told from one that lists.
+class _NoWholeList extends ForwardingBackend {
+  _NoWholeList(super.inner);
+
+  /// How many `listPage` calls arrived.
+  int pages = 0;
+
+  @override
+  Future<List<ObjectInfo>> list(String prefix) =>
+      throw StateError('list must not be called');
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) {
+    pages++;
+    return super.listPage(prefix, cursor: cursor, limit: limit);
+  }
 }

@@ -95,11 +95,11 @@ void registerFileSystemReservedFolderTests() {
       await backend.deletePrefix('a/');
       await expectLater(
         backend.move('a', 'b'),
-        throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'a')),
+        throwsA(isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'a')),
       );
       await expectLater(
-        backend.updateMetadata('a', contentType: 'type/x'),
-        throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'a')),
+        backend.replaceMetadata('a', contentType: 'type/x'),
+        throwsA(isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'a')),
       );
       expect(await disk.folderExists('/store'), isFalse);
       expect(await disk.folderExists('/store/.cellar'), isFalse);
@@ -118,7 +118,7 @@ void registerFileSystemReservedFolderTests() {
           reason: key,
         );
       }
-      await cellar.close();
+      await cellar.dispose();
     });
   });
 

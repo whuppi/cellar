@@ -372,7 +372,7 @@ void registerFileSystemChecksumTests() {
     test('keeps the sidecar when the metadata is updated to nothing', () async {
       final on = FileSystemBackend('/store', os: disk, checksum: true);
       await on.write('k', Uint8List(3), const WriteOptions(contentType: 'a/b'));
-      await on.updateMetadata('k');
+      await on.replaceMetadata('k');
       expect(await disk.fileExists('/store/k.meta.json'), isTrue);
     });
 

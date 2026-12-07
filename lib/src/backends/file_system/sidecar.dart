@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:cellar/src/core/crc32.dart';
 
-/// The version of an object whose body was last modified at [bodyModified] and
+/// The etag of an object whose body was last modified at [bodyModified] and
 /// whose metadata file was last modified at [sidecarModified], both in
 /// microseconds since the epoch; [sidecarModified] is null for an object that
 /// has no metadata file.
@@ -11,7 +11,7 @@ import 'package:cellar/src/core/crc32.dart';
 /// with a time that no other commit of the bucket has, so two commits never
 /// give one pair of times. The text is the body's time and the metadata
 /// file's, each in base 36, joined by `-`, with `0` for no metadata file.
-String objectVersion(int bodyModified, int? sidecarModified) =>
+String objectEtag(int bodyModified, int? sidecarModified) =>
     '${bodyModified.toRadixString(36)}-'
     '${(sidecarModified ?? 0).toRadixString(36)}';
 

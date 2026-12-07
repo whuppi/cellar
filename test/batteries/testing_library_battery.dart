@@ -1364,8 +1364,11 @@ class _CorruptingBackend extends InMemoryBackend {
   }
 }
 
-ConditionsStack _stack({required bool conditions}) =>
-    (stack: InMemoryBackend(conditions: conditions), files: null, close: null);
+ConditionsStack _stack({required bool conditions}) => (
+  stack: InMemoryBackend(conditions: conditions),
+  files: null,
+  dispose: null,
+);
 
 void _reports() {
   group('the reports', () {
@@ -1380,7 +1383,7 @@ void _reports() {
       expect(report.failures, isEmpty);
       expect(
         report.checks.where((check) => !check.applied).map((c) => c.name),
-        ['materialize a missing key throws FileNotFoundError'],
+        ['materialize a missing key throws ObjectNotFoundError'],
       );
       expect(report.toString(), startsWith('StorageBackend conformance: '));
       expect(report.toString(), contains('N/A   materialize'));
@@ -1540,7 +1543,7 @@ void _reports() {
     test('a suite over a bare chunk layer passes, with the materialize check '
         'not applicable', () async {
       final suite = StorageBackendConformance(
-        create: () => ChunkedBackend(backing: InMemoryBackend()),
+        create: () => ChunkedBackend(inner: InMemoryBackend()),
       );
 
       final report = await suite.run();
@@ -1548,7 +1551,7 @@ void _reports() {
       expect(report.passed, isTrue, reason: report.toString());
       expect(
         report.checks.where((check) => !check.applied).map((c) => c.name),
-        contains('materialize a missing key throws FileNotFoundError'),
+        contains('materialize a missing key throws ObjectNotFoundError'),
       );
       expect(report.toString(), contains('N/A   materialize'));
     }, timeout: t(30));

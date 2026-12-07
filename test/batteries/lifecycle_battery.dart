@@ -151,7 +151,7 @@ Future<Cellar> _open(
   addTearDown(() async {
     final waiting = probe.hold;
     if (waiting != null && !waiting.isCompleted) waiting.complete();
-    await cellar.close();
+    await cellar.dispose();
   });
   return cellar;
 }
@@ -283,7 +283,7 @@ void _interruption() {
       final pass = cellar.runLifecycle().then((_) => passDone = true);
       await probe.listingBegun.future;
       var closeDone = false;
-      final closing = cellar.close().then((_) => closeDone = true);
+      final closing = cellar.dispose().then((_) => closeDone = true);
       await pumpEventQueue();
       expect(closeDone, isFalse);
 
@@ -300,7 +300,7 @@ void _interruption() {
 
       final pass = cellar.runLifecycle();
       await probe.listingBegun.future;
-      final closing = cellar.close();
+      final closing = cellar.dispose();
       probe.hold!.complete();
       await closing;
       probe.closed = true;
@@ -352,7 +352,7 @@ class _Rig {
       onEvicted: (bucket, entry, reason) => announced.add(entry.key),
     );
     runner.register('cache', StorageScope(probe), lifecycle);
-    addTearDown(runner.close);
+    addTearDown(runner.dispose);
   }
 
   final _Probe probe;
@@ -531,7 +531,7 @@ void _steering() {
         onEvictionError: (bucket, key, error) => errors.add((bucket, key)),
       );
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       await _fill(cellar, probe, 3, 10);
       final changed = <String>[];
       final sub = cellar.changes.listen((change) {
@@ -569,7 +569,7 @@ void _steering() {
           },
         );
         await cellar.open();
-        addTearDown(cellar.close);
+        addTearDown(cellar.dispose);
         await _fill(cellar, probe, 3, 10, prefix: 'user/u1/');
         final changed = <String>[];
         final sub = cellar.changes.listen((change) {
@@ -661,7 +661,7 @@ void _shrinking() {
         },
       );
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
 
       await expectLater(cellar.shrinkTo(-1), throwsArgumentError);
       await expectLater(
@@ -719,11 +719,9 @@ void _stacks() {
   final stacks = <String, StorageBackend Function()>{
     'InMemoryBackend': InMemoryBackend.new,
     'ChunkedBackend over InMemoryBackend': () =>
-        ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
-    'ChunkedBackend over a chunk store': () => ChunkedBackend(
-      backing: AtomicBackend(InMemoryBackend()),
-      chunkSize: 64,
-    ),
+        ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
+    'ChunkedBackend over a chunk store': () =>
+        ChunkedBackend(inner: AtomicBackend(InMemoryBackend()), chunkSize: 64),
   };
   group('Lifecycle pass: over every stack', () {
     for (final stack in stacks.entries) {
@@ -736,7 +734,7 @@ void _stacks() {
           onEvictionError: (bucket, key, error) => errors.add(key),
         );
         await cellar.open();
-        addTearDown(cellar.close);
+        addTearDown(cellar.dispose);
         for (var i = 0; i < 5; i++) {
           await cellar.write('a/b/$i', _bytes(100));
         }
@@ -761,7 +759,7 @@ void _stacks() {
         onEvictionError: (bucket, key, error) => errors.add(key),
       );
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       for (var i = 0; i < 5; i++) {
         await cellar.write('a/b/$i', _bytes(100));
       }
@@ -798,7 +796,7 @@ final class _PageHook extends CapabilityWrapper {
   BackendCapabilities get capabilities => BackendCapabilities(
     volumes: null,
     chunkStore: null,
-    move: inner.capabilities.move,
+    mover: inner.capabilities.mover,
     storedBytes: reporter,
     conditions: inner.capabilities.conditions,
     otherWriters: inner.capabilities.otherWriters,
@@ -854,7 +852,7 @@ final class _KnownRig {
   }) : memory = InMemoryBackend() {
     if (slow) {
       backing = SlowBackend(memory);
-      hook = _PageHook(ChunkedBackend(backing: backing!, chunkSize: 64));
+      hook = _PageHook(ChunkedBackend(inner: backing!, chunkSize: 64));
     } else {
       hook = _PageHook(memory);
     }
@@ -866,7 +864,7 @@ final class _KnownRig {
       lifecycle ??
           const Lifecycle(maxBytes: 1 << 30, runInterval: Duration(days: 30)),
     );
-    addTearDown(runner.close);
+    addTearDown(runner.dispose);
   }
 
   final InMemoryBackend memory;
@@ -920,7 +918,7 @@ void _knownTotal() {
       await rig.scope.copy('k002', 'copy');
       await rig.scope.move('k003', 'moved');
       await rig.scope.move('k004', 'k005');
-      await rig.scope.updateMetadata('k006', metadata: const {'a': 'b'});
+      await rig.scope.replaceMetadata('k006', metadata: const {'a': 'b'});
       final counted = rig.hook.listPageCalls - listed;
       expect(rig.known, await rig.walk());
       expect(counted, 0, reason: 'no listing was asked for the total');
@@ -934,7 +932,7 @@ void _knownTotal() {
     test('over a stack that reports nothing it is never known', () async {
       final memory = InMemoryBackend();
       final runner = LifecycleRunner(pageSize: 2);
-      addTearDown(runner.close);
+      addTearDown(runner.dispose);
       runner.register(
         'b',
         StorageScope(CapabilityWrapper(memory)),
@@ -1133,7 +1131,7 @@ void _knownTotal() {
       expect(rig.hook.reporter.attached, 1);
       final pass = rig.runner.evaluate('b');
       await reached.future.timeout(const Duration(seconds: 10));
-      final closing = rig.runner.close();
+      final closing = rig.runner.dispose();
       release.complete();
       await closing.timeout(const Duration(seconds: 10));
       await pass.timeout(const Duration(seconds: 10));
@@ -1160,7 +1158,7 @@ void _timer() {
           if (!evicted.isCompleted) evicted.complete();
         },
       );
-      addTearDown(runner.close);
+      addTearDown(runner.dispose);
 
       runner.register(
         'cache',
@@ -1181,7 +1179,7 @@ void _timer() {
       final runner = LifecycleRunner(
         onEvicted: (bucket, entry, reason) => evictions++,
       );
-      addTearDown(runner.close);
+      addTearDown(runner.dispose);
 
       runner.register(
         'cache',
@@ -1206,7 +1204,7 @@ void _timer() {
           if (!evicted.isCompleted) evicted.complete();
         },
       );
-      addTearDown(runner.close);
+      addTearDown(runner.dispose);
       final clock = Stopwatch()..start();
 
       runner.register(
@@ -1493,7 +1491,7 @@ final class _EnforceRig {
     addTearDown(() async {
       final waiting = store.hold;
       if (waiting != null && !waiting.isCompleted) waiting.complete();
-      await runner.close();
+      await runner.dispose();
     });
   }
 
@@ -1614,7 +1612,7 @@ void _enforcing() {
 
       await rig.scope.delete(_key(0));
       await rig.write(1, 5);
-      await rig.scope.updateMetadata(_key(2), metadata: const {'a': 'b'});
+      await rig.scope.replaceMetadata(_key(2), metadata: const {'a': 'b'});
       await rig.idle();
       expect(rig.stored, 105);
       expect(rig.store.walks, walks);
@@ -1835,7 +1833,7 @@ void _enforcing() {
       await rig.store.held!.future.timeout(_wait);
 
       var closeDone = false;
-      final closing = rig.runner.close().then((_) => closeDone = true);
+      final closing = rig.runner.dispose().then((_) => closeDone = true);
       await pumpEventQueue();
       expect(closeDone, isFalse);
 
@@ -2004,7 +2002,7 @@ final class _Loose implements Lifecycle {
   @override
   final int? evictTo;
   @override
-  EvictionOrder get order => EvictionOrder.oldestWritten;
+  EvictionOrder get order => EvictionOrder.oldestFirst;
   @override
   Duration? get maxAge => null;
   @override
@@ -2012,7 +2010,7 @@ final class _Loose implements Lifecycle {
   @override
   Duration get runInterval => const Duration(days: 30);
   @override
-  bool get osManaged => false;
+  bool get inCacheRoot => false;
   @override
   FutureOr<bool> Function(ObjectEntry entry)? get canEvict => null;
   @override
@@ -2040,11 +2038,9 @@ void _enforcingCellar() {
   final stacks = <String, StorageBackend Function()>{
     'InMemoryBackend': InMemoryBackend.new,
     'ChunkedBackend over InMemoryBackend': () =>
-        ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
-    'ChunkedBackend over a chunk store': () => ChunkedBackend(
-      backing: AtomicBackend(InMemoryBackend()),
-      chunkSize: 64,
-    ),
+        ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
+    'ChunkedBackend over a chunk store': () =>
+        ChunkedBackend(inner: AtomicBackend(InMemoryBackend()), chunkSize: 64),
   };
 
   group('Cellar: enforceOnWrite over every stack', () {
@@ -2070,7 +2066,7 @@ void _enforcingCellar() {
           onEvictionError: (bucket, key, error) => errors.add(key),
         );
         await cellar.open();
-        addTearDown(cellar.close);
+        addTearDown(cellar.dispose);
         final announced = <String>[];
         final sub = cellar.changes.listen((change) {
           if (change is KeyChanged) announced.add(change.key);
@@ -2196,7 +2192,7 @@ void _enforcingCellar() {
       addTearDown(() async {
         final waiting = store.hold;
         if (waiting != null && !waiting.isCompleted) waiting.complete();
-        await cellar.close();
+        await cellar.dispose();
       });
       return (cellar, store);
     }
@@ -2263,7 +2259,7 @@ void _enforcingCellar() {
         cellar.storedBytes(bucket: 'nope'),
         throwsArgumentError,
       );
-      await cellar.close();
+      await cellar.dispose();
       await expectLater(cellar.storedBytes(), throwsStateError);
     });
 
@@ -2339,7 +2335,7 @@ void _oversized() {
         },
       );
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       for (var i = 0; i < 5; i++) {
         await cellar.write(_key(i), _bytes(10));
         await cellar.storedBytes();

@@ -10,7 +10,7 @@ import 'package:cellar/cellar_lowlevel.dart'
     show
         ChunkedBackend,
         EncryptedBackend,
-        FileNotFoundError,
+        ObjectNotFoundError,
         KeyConflictError,
         StorageScope,
         WriteError,
@@ -109,7 +109,7 @@ void registerFileSystemKeyNamespaceTests() {
           await expectLater(
             scope.materialize('missing'),
             throwsA(
-              isA<FileNotFoundError>().having((e) => e.key, 'key', 'missing'),
+              isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'missing'),
             ),
           );
 
@@ -178,7 +178,7 @@ void registerFileSystemKeyNamespaceTests() {
     runKeyNamespaceBattery(
       'ChunkedBackend over FileSystemBackend',
       () => ChunkedBackend(
-        backing: FileSystemBackend(
+        inner: FileSystemBackend(
           '/volatile/${counter++}',
           os: VolatileFileSystem(),
         ),

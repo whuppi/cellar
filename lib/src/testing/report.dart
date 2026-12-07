@@ -11,9 +11,9 @@ final class ConformanceFailure implements Exception {
 }
 
 /// What one check found.
-final class ConformanceCheck {
+final class CheckResult {
   /// Creates a result.
-  const ConformanceCheck({
+  const CheckResult({
     required this.name,
     required this.passed,
     this.applied = true,
@@ -55,13 +55,13 @@ final class ConformanceReport {
   final String suite;
 
   /// Every check, in the order it ran.
-  final List<ConformanceCheck> checks;
+  final List<CheckResult> checks;
 
   /// Whether every check passed or did not apply.
   bool get passed => checks.every((check) => check.passed);
 
   /// The checks that did not pass.
-  List<ConformanceCheck> get failures =>
+  List<CheckResult> get failures =>
       checks.where((check) => !check.passed).toList();
 
   /// How many checks ran.

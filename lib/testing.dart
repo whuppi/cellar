@@ -6,7 +6,7 @@
 ///   missing keys, metadata, listing, copy and move, ranges, key conflicts and
 ///   disposal mean the same thing on every backend.
 /// - `ConditionsConformance`: conditional changes (`ifAbsent`, `ifMatch`) and
-///   the versions they rest on, over a stack that checks them or one that
+///   the etags they rest on, over a stack that checks them or one that
 ///   refuses them.
 ///
 /// A suite asserts nothing. It builds a fresh backend for each check, runs the
@@ -43,6 +43,6 @@ export 'src/testing/conditions_conformance.dart'
     show ConditionsConformance, ConditionsStack;
 export 'src/testing/contract_check.dart' show CheckOutcome, ContractCheck;
 export 'src/testing/report.dart'
-    show ConformanceCheck, ConformanceFailure, ConformanceReport;
+    show CheckResult, ConformanceFailure, ConformanceReport;
 export 'src/testing/storage_backend_conformance.dart'
     show StorageBackendConformance;

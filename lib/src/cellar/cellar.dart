@@ -36,8 +36,8 @@ import 'package:cellar/src/cellar/volumes.dart';
 ///    starts the lifecycle timer.
 /// 3. **Use** — `cellar.write()`, `cellar.read()`, etc. All async.
 ///    Operations on an unopened cellar throw [StateError].
-/// 4. **Close** — `await cellar.close()`. Stops the lifecycle timer
-///    and releases resources. After close, the cellar is unusable.
+/// 4. **Dispose** — `await cellar.dispose()`. Stops the lifecycle timer
+///    and releases resources. After dispose, the cellar is unusable.
 ///
 /// ## Three constructors — one lifecycle
 ///
@@ -93,7 +93,7 @@ class Cellar {
   ///
   /// Filesystem on native (`getApplicationSupportDirectory()` by default,
   /// `getApplicationCacheDirectory()` for buckets with
-  /// `lifecycle.osManaged: true`). IndexedDB on web (one database per
+  /// `lifecycle.inCacheRoot: true`). IndexedDB on web (one database per
   /// bucket, named `${name}__${bucket}`).
   Cellar({
     required this.name,
@@ -235,15 +235,15 @@ class Cellar {
   /// Lifecycle runner. Null if no bucket has rules, or before open.
   LifecycleRunner? _lifecycleRunner;
 
-  /// Broadcast sink for [changes]. Closed by [close].
+  /// Broadcast sink for [changes]. Closed by [dispose].
   final StreamController<CellarChange> _changes =
       StreamController<CellarChange>.broadcast();
 
   bool _opened = false;
-  bool _closed = false;
+  bool _disposed = false;
 
-  /// The close in flight or done, shared by every [close] call.
-  Future<void>? _closing;
+  /// The dispose in flight or done, shared by every [dispose] call.
+  Future<void>? _disposing;
 
   /// In-flight [open] call, shared by concurrent callers so backends and
   /// the lifecycle timer are only ever built once. Reset on failure so a
@@ -251,26 +251,26 @@ class Cellar {
   Future<void>? _opening;
 
   // ══════════════════════════════════════════════════════════════════════
-  // OPEN / CLOSE
+  // OPEN / DISPOSE
   // ══════════════════════════════════════════════════════════════════════
 
-  /// True once [open] has completed and before [close] has run.
-  bool get isOpen => _opened && !_closed;
+  /// True once [open] has completed and before [dispose] has run.
+  bool get isOpen => _opened && !_disposed;
 
   /// Set up backends, apply OS hints, run `wipeOnOpen` lifecycle rules,
   /// load the saved record of each bucket that keeps one (see
   /// `Lifecycle.order`), and start the lifecycle timer.
   ///
   /// Idempotent — calling `open()` on an already-open cellar is a no-op.
-  /// Calling `open()` after [close] throws [StateError].
+  /// Calling `open()` after [dispose] throws [StateError].
   ///
   /// An open that fails throws its error and leaves nothing behind: the
   /// backends this cellar built are disposed (those of [Cellar.withBackends]
   /// stay the caller's) and the lifecycle timer is stopped, so `open()` can be
   /// called again and builds afresh.
   Future<void> open() async {
-    if (_closed) {
-      throw StateError('Cellar has been closed and cannot be reopened.');
+    if (_disposed) {
+      throw StateError('Cellar has been disposed and cannot be opened again.');
     }
     if (_opened) return;
 
@@ -305,11 +305,11 @@ class Cellar {
       for (final entry in _buckets.entries) {
         final bucketName = entry.key;
         final cfg = entry.value;
-        final osManaged = cfg.lifecycle?.osManaged ?? false;
+        final inCacheRoot = cfg.lifecycle?.inCacheRoot ?? false;
 
         final raw = await _buildRawBackend(
           bucket: bucketName,
-          osManaged: osManaged,
+          inCacheRoot: inCacheRoot,
           osBackup: cfg.osBackup,
           durability: cfg.durability,
           checksum: cfg.checksum,
@@ -377,7 +377,7 @@ class Cellar {
     Iterable<StorageBackend> built,
   ) async {
     try {
-      await runner.close();
+      await runner.dispose();
     } catch (_) {
       // Dropped, as the doc says: the open's own error is reported.
     }
@@ -392,22 +392,22 @@ class Cellar {
   }
 
   /// Stop the lifecycle runner, dispose the backends this cellar built,
-  /// and release internal references. After close, the cellar cannot be
-  /// reopened — construct a new one.
+  /// and release internal references. After dispose, the cellar cannot be
+  /// opened again — construct a new one.
   ///
-  /// A lifecycle pass that is running stops first: close completes after it
+  /// A lifecycle pass that is running stops first: dispose completes after it
   /// has, then it saves the record of each bucket whose marks or size changed
-  /// since the last save, and no call reaches a backend once close has
+  /// since the last save, and no call reaches a backend once dispose has
   /// returned. Calling
-  /// close again while it runs waits for the same close.
+  /// dispose again while it runs waits for the same dispose.
   ///
   /// Ownership rule: backends passed to [Cellar.withBackends] belong to
   /// the caller and are NOT disposed here — dispose them yourself when
   /// you're done with them.
-  Future<void> close() => _closing ??= _closeOnce();
+  Future<void> dispose() => _disposing ??= _disposeOnce();
 
-  Future<void> _closeOnce() async {
-    await _lifecycleRunner?.close();
+  Future<void> _disposeOnce() async {
+    await _lifecycleRunner?.dispose();
     if (_origin != _Origin.withBackends) {
       for (final backend in _rawBackends?.values ?? const <StorageBackend>[]) {
         await backend.dispose();
@@ -419,7 +419,7 @@ class Cellar {
     _scopes = null;
     _rawBackends = null;
     _plaintextBackends = const [];
-    _closed = true;
+    _disposed = true;
     await _changes.close();
   }
 
@@ -447,7 +447,7 @@ class Cellar {
   /// What an engine keeps in a volume belongs to the engine that holds it
   /// open, and a volume is no object, so nothing this cellar does to one
   /// is announced here. A prefix delete that carried volumes announces its
-  /// prefix. The stream ends at [close].
+  /// prefix. The stream ends at [dispose].
   Stream<CellarChange> get changes => _changes.stream;
 
   // ══════════════════════════════════════════════════════════════════════
@@ -461,7 +461,7 @@ class Cellar {
   /// buffered write has no intermediate states to report.
   ///
   /// [ifAbsent] writes only when [key] holds no object ("create once").
-  /// [ifMatch] writes only when the object has that `ObjectInfo.version`
+  /// [ifMatch] writes only when the object has that `ObjectInfo.etag`
   /// ("write if nobody changed it since I looked"). A condition that does
   /// not hold throws `PreconditionFailedError`, changes nothing and
   /// announces nothing on [changes]. Both together is an [ArgumentError], and
@@ -532,7 +532,7 @@ class Cellar {
   // READ
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Read the full body at [key]. Throws `FileNotFoundError` if absent.
+  /// Read the full body at [key]. Throws `ObjectNotFoundError` if absent.
   Future<Uint8List> read(String key, {String? bucket}) =>
       _scopeForRead(bucket, key).read(key);
 
@@ -571,7 +571,7 @@ class Cellar {
   /// means the object has no checksum, so nothing was checked: it was written
   /// before the bucket's [BucketConfig.checksum] was set, or the bucket keeps
   /// none and the object has no metadata file that holds one. A mismatch
-  /// throws [CorruptedFileError], a missing key [FileNotFoundError], and a
+  /// throws [CorruptedObjectError], a missing key [ObjectNotFoundError], and a
   /// bucket whose stack keeps no checksums [CapabilityMissingError].
   ///
   /// The checksum is a CRC-32 of the bytes as the bucket stores them, so for
@@ -596,16 +596,16 @@ class Cellar {
   /// Update metadata for [key] without touching its bytes.
   ///
   /// With [ifMatch] the change is made only when the object has that
-  /// `ObjectInfo.version`; a missing object or another version throws
+  /// `ObjectInfo.etag`; a missing object or another etag throws
   /// `PreconditionFailedError` and announces nothing.
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
     String? bucket,
     String? ifMatch,
   }) async {
-    await _scopeFor(bucket).updateMetadata(
+    await _scopeFor(bucket).replaceMetadata(
       key,
       contentType: contentType,
       metadata: metadata,
@@ -617,7 +617,7 @@ class Cellar {
   /// Change the metadata of [key]: the metadata with the names in [remove]
   /// taken out and the entries of [set] put in. The content type and the
   /// bytes are untouched. A key in both [set] and [remove] ends up set.
-  /// Throws `FileNotFoundError` when there is no object, and [ArgumentError]
+  /// Throws `ObjectNotFoundError` when there is no object, and [ArgumentError]
   /// when [set] uses a name cellar keeps (see `validateMetadata`).
   ///
   /// One step against a crash: the object has the old metadata or the new.
@@ -625,7 +625,7 @@ class Cellar {
   /// against another writer of the same key: two patches at once both land,
   /// and a change that lands between the read and the write makes the patch
   /// read again, at most 16 times, then throw a `WriteError`. With [ifMatch]
-  /// it is one attempt on that version: a missing object or another version
+  /// it is one attempt on that etag: a missing object or another etag
   /// throws `PreconditionFailedError`. On a backend without conditions it is
   /// a read and a write, and a change made between them is lost.
   Future<void> patchMetadata(
@@ -648,7 +648,7 @@ class Cellar {
   /// Delete [key]. No-op if absent.
   ///
   /// With [ifMatch] the object is deleted only when it has that
-  /// `ObjectInfo.version`; a missing object or another version throws
+  /// `ObjectInfo.etag`; a missing object or another etag throws
   /// `PreconditionFailedError` and announces nothing.
   Future<void> delete(String key, {String? bucket, String? ifMatch}) async {
     await _scopeFor(bucket).delete(key, ifMatch: ifMatch);
@@ -705,41 +705,68 @@ class Cellar {
   // COPY / MOVE
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Copy within a single bucket (honors keyPrefix).
-  Future<void> copy(String fromKey, String toKey, {String? bucket}) async {
-    await _scopeFor(bucket).copy(fromKey, toKey);
-    _announce(KeyChanged(bucket ?? _defaultBucket, toKey));
-  }
-
-  /// Move within a single bucket. Where the bucket's backend can rename an
-  /// object (the filesystem can), the move costs no copy of the object's
-  /// bytes; elsewhere it copies the object and then deletes the source.
+  /// Copy an object (honors keyPrefix), within [bucket] or, when [toBucket]
+  /// is another bucket, into it.
   ///
-  /// A move onto the same key leaves the object as it is and announces
-  /// nothing on [changes]; a missing object still throws
-  /// `FileNotFoundError`.
-  Future<void> move(String fromKey, String toKey, {String? bucket}) async {
-    await _scopeFor(bucket).move(fromKey, toKey);
-    if (fromKey == toKey) return;
-    final resolved = bucket ?? _defaultBucket;
-    _announce(KeyChanged(resolved, fromKey));
-    _announce(KeyChanged(resolved, toKey));
+  /// A null [toBucket], or the bucket the object is in, copies within one
+  /// bucket. Another bucket is another backend, so the object's bytes are read
+  /// and written again.
+  Future<void> copy(
+    String fromKey,
+    String toKey, {
+    String? bucket,
+    String? toBucket,
+  }) async {
+    final from = bucket ?? _defaultBucket;
+    final to = toBucket ?? from;
+    if (to == from) {
+      await _scopeFor(from).copy(fromKey, toKey);
+    } else {
+      await _copyAcrossBuckets(
+        fromBucket: from,
+        fromKey: fromKey,
+        toBucket: to,
+        toKey: toKey,
+      );
+    }
+    _announce(KeyChanged(to, toKey));
   }
 
-  /// Copy an object from one bucket to another (both honor keyPrefix).
-  Future<void> copyAcrossBuckets({
-    required String fromBucket,
-    required String fromKey,
-    required String toBucket,
-    required String toKey,
+  /// Move an object, within [bucket] or, when [toBucket] is another bucket,
+  /// into it.
+  ///
+  /// Within one bucket, where the bucket's backend can rename an object (the
+  /// filesystem can), the move costs no copy of the object's bytes; elsewhere
+  /// it copies the object and then deletes the source. Into another bucket,
+  /// two buckets are two backends, so the object's bytes are copied and the
+  /// source is deleted afterwards, whatever the backends are; a crash between
+  /// the two leaves the object in both buckets.
+  ///
+  /// A move onto the same key in the same bucket leaves the object as it is
+  /// and announces nothing on [changes]; a missing object still throws
+  /// `ObjectNotFoundError`.
+  Future<void> move(
+    String fromKey,
+    String toKey, {
+    String? bucket,
+    String? toBucket,
   }) async {
-    await _copyAcrossBuckets(
-      fromBucket: fromBucket,
-      fromKey: fromKey,
-      toBucket: toBucket,
-      toKey: toKey,
-    );
-    _announce(KeyChanged(toBucket, toKey));
+    final from = bucket ?? _defaultBucket;
+    final to = toBucket ?? from;
+    if (to == from) {
+      await _scopeFor(from).move(fromKey, toKey);
+      if (fromKey == toKey) return;
+    } else {
+      await _copyAcrossBuckets(
+        fromBucket: from,
+        fromKey: fromKey,
+        toBucket: to,
+        toKey: toKey,
+      );
+      await _scopeFor(from).delete(fromKey);
+    }
+    _announce(KeyChanged(from, fromKey));
+    _announce(KeyChanged(to, toKey));
   }
 
   /// The copy itself, without announcing it. Bulk callers announce one
@@ -808,36 +835,6 @@ class Cellar {
     }
     _announce(PrefixChanged(toBucket, toPrefix));
     if (refused.isNotEmpty) throw VolumeInUseError(refused);
-  }
-
-  /// Move from one bucket to another (copy + delete source).
-  ///
-  /// Two buckets are two backends, so the object's bytes are copied and the
-  /// source is deleted afterwards, whatever the backends are; a crash between
-  /// the two leaves the object in both buckets. A [move] within one bucket is
-  /// a rename where the backend can rename.
-  ///
-  /// The same key in the same bucket is not a move: the object stays as it
-  /// is, and a missing object still throws `FileNotFoundError`.
-  Future<void> moveAcrossBuckets({
-    required String fromBucket,
-    required String fromKey,
-    required String toBucket,
-    required String toKey,
-  }) async {
-    if (fromBucket == toBucket && fromKey == toKey) {
-      await _scopeFor(fromBucket).move(fromKey, toKey);
-      return;
-    }
-    await _copyAcrossBuckets(
-      fromBucket: fromBucket,
-      fromKey: fromKey,
-      toBucket: toBucket,
-      toKey: toKey,
-    );
-    await _scopeFor(fromBucket).delete(fromKey);
-    _announce(KeyChanged(fromBucket, fromKey));
-    _announce(KeyChanged(toBucket, toKey));
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -961,7 +958,7 @@ class Cellar {
   ///
   /// See `ObjectMaterializer.materialize` for the full per-backend behavior
   /// matrix and the meaning of [decrypt] / [exclusive]. Always call
-  /// [MaterializedFile.release] when done. A bucket whose backend hands out
+  /// [MaterializedFile.dispose] when done. A bucket whose backend hands out
   /// no handle throws [CapabilityMissingError].
   Future<MaterializedFile> materialize(
     String key, {
@@ -972,19 +969,6 @@ class Cellar {
     bucket,
     key,
   ).materialize(key, decrypt: decrypt, exclusive: exclusive);
-
-  // ══════════════════════════════════════════════════════════════════════
-  // UTILITIES
-  // ══════════════════════════════════════════════════════════════════════
-
-  /// Sum of byte sizes for every object in this bucket whose key
-  /// starts with [prefix].
-  Future<int> totalSize(String prefix, {String? bucket}) =>
-      _scopeFor(bucket).totalSize(prefix);
-
-  /// Byte size of one object. Returns 0 if the key is absent.
-  Future<int> objectSize(String key, {String? bucket}) =>
-      _scopeFor(bucket).objectSize(key);
 
   // ══════════════════════════════════════════════════════════════════════
   // LIFECYCLE
@@ -1056,9 +1040,17 @@ class Cellar {
   /// now. A bucket whose backend reports nothing is counted again on every
   /// call. The bucket can have no [Lifecycle].
   ///
-  /// Throws [ArgumentError] when [bucket] is unknown.
-  Future<int> storedBytes({String? bucket}) async {
+  /// With a [prefix] (a raw string prefix, the empty one included), it is the
+  /// stored bytes of the objects whose key starts with it, as the caller wrote
+  /// the keys. The prefix is validated as [list] does, then walked a page at
+  /// a time with [listPage]: nothing holds every object at once, nothing is
+  /// evicted and no running total is kept, so every call asks the store. The
+  /// sum of the plain sizes of those objects is the sum over `list(prefix)`.
+  ///
+  /// Throws [ArgumentError] when [bucket] is unknown or [prefix] is invalid.
+  Future<int> storedBytes({String? bucket, String? prefix}) async {
     _assertOpen();
+    if (prefix != null) return _scopeFor(bucket).storedBytesUnder(prefix);
     final name = bucket ?? _defaultBucket;
     _lifecycleOf(name);
     return _lifecycleRunner!.countBytes(name);
@@ -1113,7 +1105,7 @@ class Cellar {
   // INTERNALS
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Put a change on [changes] unless the cellar is already closed.
+  /// Put a change on [changes] unless the cellar is already disposed.
   void _announce(CellarChange change) {
     if (_changes.isClosed) return;
     _changes.add(change);
@@ -1161,8 +1153,8 @@ class Cellar {
         'Cellar not opened. Call `await cellar.open()` before using it.',
       );
     }
-    if (_closed) {
-      throw StateError('Cellar is closed.');
+    if (_disposed) {
+      throw StateError('Cellar is disposed.');
     }
   }
 
@@ -1170,7 +1162,7 @@ class Cellar {
   /// on origin: platform-default, custom path, or caller-supplied.
   Future<StorageBackend> _buildRawBackend({
     required String bucket,
-    required bool osManaged,
+    required bool inCacheRoot,
     required bool osBackup,
     required Durability durability,
     required bool checksum,
@@ -1183,7 +1175,7 @@ class Cellar {
           // requires a name.
           name: name!,
           bucket: bucket,
-          osManaged: osManaged,
+          inCacheRoot: inCacheRoot,
           osBackup: osBackup,
           durability: durability,
           checksum: checksum,

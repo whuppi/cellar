@@ -1,5 +1,20 @@
 import 'package:cellar/src/core/errors.dart';
 
+/// [error] naming [key], with the same capability, backend and reason.
+///
+/// A [CapabilityMissingError] is not a [StorageError], so [rekeyed] does not
+/// take it; a layer that turns a record's key back into the caller's key
+/// calls this for it beside [rekeyed].
+CapabilityMissingError rekeyedCapability(
+  CapabilityMissingError error,
+  String key,
+) => CapabilityMissingError(
+  key: key,
+  capability: error.capability,
+  backend: error.backend,
+  needed: error.needed,
+);
+
 /// [error] as the same kind of error, naming [key].
 ///
 /// A decorator uses it when a [StorageError] from the store below names a
@@ -8,9 +23,12 @@ import 'package:cellar/src/core/errors.dart';
 /// and one that has none gets [error] itself as its cause, so the original
 /// key stays readable there.
 StorageError rekeyed(StorageError error, String key) => switch (error) {
-  FileNotFoundError() => FileNotFoundError(key),
+  ObjectNotFoundError() => ObjectNotFoundError(key),
   EncryptionKeyMissingError() => EncryptionKeyMissingError(key),
-  CorruptedFileError() => CorruptedFileError(key, cause: error.cause ?? error),
+  CorruptedObjectError() => CorruptedObjectError(
+    key,
+    cause: error.cause ?? error,
+  ),
   CorruptedMetadataError() => CorruptedMetadataError(
     key,
     cause: error.cause ?? error,
@@ -29,12 +47,6 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
     key,
     expected: error.expected,
     actual: error.actual,
-  ),
-  CapabilityMissingError() => CapabilityMissingError(
-    key: key,
-    capability: error.capability,
-    backend: error.backend,
-    needed: error.needed,
   ),
   VolumeInUseError() => VolumeInUseError([
     key,
