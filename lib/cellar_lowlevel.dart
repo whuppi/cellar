@@ -53,6 +53,7 @@ export 'src/core/chunk_store_backing.dart' show ChunkStoreBacking;
 export 'src/core/volume.dart' show Volume, VolumeDirectory, VolumeIndexedDb;
 export 'src/core/volume_host.dart' show VolumeHost;
 export 'src/cellar/volumes.dart' show Volumes;
+export 'src/core/object_materializer.dart' show ObjectMaterializer;
 export 'src/core/object_mover.dart' show ObjectMover;
 export 'src/core/other_writers.dart' show OtherWriters;
 export 'src/core/object_verifier.dart' show ObjectVerifier, VerifyOutcome;

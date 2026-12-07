@@ -341,11 +341,13 @@ class Cellar {
 
         if ((cfg.lifecycle?.enforceOnWrite ?? false) &&
             scope.storedBytes == null) {
-          throw UnsupportedError(
-            'Bucket "$bucketName" has Lifecycle.enforceOnWrite, but its '
-            'backend does not report its stored bytes '
-            '(BackendCapabilities.storedBytes), so there is nothing to '
-            'enforce the limit on as writes happen.',
+          throw CapabilityMissingError(
+            capability: 'storedBytes',
+            backend: backend.runtimeType.toString(),
+            needed:
+                'Lifecycle.enforceOnWrite of bucket "$bucketName" needs the '
+                'stored bytes of its objects, so there is something to '
+                'enforce the limit on as writes happen',
           );
         }
         runner.register(bucketName, scope, cfg.lifecycle);
@@ -464,7 +466,7 @@ class Cellar {
   /// not hold throws `PreconditionFailedError`, changes nothing and
   /// announces nothing on [changes]. Both together is an [ArgumentError], and
   /// a bucket whose backend has no `capabilities.conditions` throws
-  /// `ConditionsUnsupportedError`.
+  /// `CapabilityMissingError`.
   Future<void> write(
     String key,
     Uint8List bytes, {
@@ -570,7 +572,7 @@ class Cellar {
   /// before the bucket's [BucketConfig.checksum] was set, or the bucket keeps
   /// none and the object has no metadata file that holds one. A mismatch
   /// throws [CorruptedFileError], a missing key [FileNotFoundError], and a
-  /// bucket whose stack keeps no checksums [UnsupportedError].
+  /// bucket whose stack keeps no checksums [CapabilityMissingError].
   ///
   /// The checksum is a CRC-32 of the bytes as the bucket stores them, so for
   /// an encrypted object it is of the ciphertext, which the encryption
@@ -579,9 +581,13 @@ class Cellar {
   Future<VerifyOutcome> verify(String key, {String? bucket}) async {
     final scope = _scopeFor(bucket);
     if (scope.verifier == null) {
-      throw UnsupportedError(
-        'Bucket "${bucket ?? _defaultBucket}" keeps no checksum, so nothing '
-        'can be verified: its backend offers no BackendCapabilities.verifier.',
+      throw CapabilityMissingError(
+        key: key,
+        capability: 'verifier',
+        backend: scope.backend.runtimeType.toString(),
+        needed:
+            'bucket "${bucket ?? _defaultBucket}" keeps no checksum, so '
+            'nothing can be verified',
       );
     }
     return scope.verify(key);
@@ -940,7 +946,7 @@ class Cellar {
   /// engine in the form its substrate has: a folder on native, an IndexedDB
   /// database on web. See [Volumes] for the contract.
   ///
-  /// Throws [VolumesUnsupportedError] from every call on a bucket whose
+  /// Throws [CapabilityMissingError] from every call on a bucket whose
   /// backend has no substrate an engine can open in place (an in-memory
   /// backend, a remote store).
   late final Volumes volumes = Volumes(_scopeFor);
@@ -953,9 +959,10 @@ class Cellar {
   /// on native, a Blob URL on web. Pass it to FFI, native plugins, or
   /// browser APIs — anything outside Dart streams.
   ///
-  /// See [StorageBackend.materialize] for the full per-backend behavior
+  /// See `ObjectMaterializer.materialize` for the full per-backend behavior
   /// matrix and the meaning of [decrypt] / [exclusive]. Always call
-  /// [MaterializedFile.release] when done.
+  /// [MaterializedFile.release] when done. A bucket whose backend hands out
+  /// no handle throws [CapabilityMissingError].
   Future<MaterializedFile> materialize(
     String key, {
     String? bucket,

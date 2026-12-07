@@ -1,4 +1,5 @@
 import 'package:cellar/src/core/chunk_store_backing.dart';
+import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
@@ -27,6 +28,7 @@ final class BackendCapabilities {
     required this.conditions,
     required this.otherWriters,
     required this.verifier,
+    required this.materializer,
   });
 
   /// A backend that offers nothing beyond the contract.
@@ -41,7 +43,8 @@ final class BackendCapabilities {
       storedBytes = null,
       conditions = false,
       otherWriters = null,
-      verifier = null;
+      verifier = null,
+      materializer = null;
 
   /// The host of volumes, or null when this backend cannot hold a space an
   /// engine opens in place.
@@ -65,7 +68,7 @@ final class BackendCapabilities {
   /// Whether this backend checks `ifAbsent` and `ifMatch` as part of the
   /// change itself, so that no other change of the key lands between the
   /// check and the change, and gives every object an `ObjectInfo.version`.
-  /// A backend that answers false throws `ConditionsUnsupportedError` for a
+  /// A backend that answers false throws `CapabilityMissingError` for a
   /// call that carries a condition, before it changes anything, and returns
   /// null versions. A wrapper answers true only when it passes every
   /// condition to a backend that does.
@@ -81,4 +84,10 @@ final class BackendCapabilities {
   /// it, or null when this backend keeps none. A wrapper offers its inner
   /// backend's verifier only when the bytes it stores are the inner ones.
   final ObjectVerifier? verifier;
+
+  /// What hands out a stored object as a platform-local handle (a file path
+  /// on native, a Blob URL on web), or null when this backend has no file or
+  /// URL to point at. A wrapper offers its inner backend's materializer only
+  /// when it can still hand out a handle of the object it stores.
+  final ObjectMaterializer? materializer;
 }

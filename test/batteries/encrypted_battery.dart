@@ -24,6 +24,23 @@ void runEncryptedBattery() {
       );
     });
 
+    test('a direct materialize over a backend that hands out no handle is a '
+        'CapabilityMissingError for the materializer', () async {
+      await enc.write('a', Uint8List.fromList([1, 2, 3]));
+
+      expect(enc.capabilities.materializer, isNull);
+      await expectLater(
+        enc.materialize('a'),
+        throwsA(
+          isA<CapabilityMissingError>()
+              .having((e) => e.capability, 'capability', 'materializer')
+              .having((e) => e.key, 'key', 'a')
+              .having((e) => e.backend, 'backend', 'InMemoryBackend'),
+        ),
+      );
+      expect(await enc.read('a'), [1, 2, 3]);
+    });
+
     group('an error names the key the caller used', () {
       late FaultyBackend faulty;
       late EncryptedBackend over;

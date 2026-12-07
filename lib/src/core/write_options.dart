@@ -85,7 +85,7 @@ class WriteOptions {
   /// `PreconditionFailedError` and changes nothing: "create once".
   ///
   /// Needs a backend with `capabilities.conditions`; any other throws
-  /// `ConditionsUnsupportedError`. Not together with [ifMatch].
+  /// `CapabilityMissingError`. Not together with [ifMatch].
   final bool ifAbsent;
 
   /// Write only when the object at the key has this `ObjectInfo.version`.
@@ -94,7 +94,7 @@ class WriteOptions {
   /// it since I looked".
   ///
   /// Needs a backend with `capabilities.conditions`; any other throws
-  /// `ConditionsUnsupportedError`. Not together with [ifAbsent].
+  /// `CapabilityMissingError`. Not together with [ifAbsent].
   final String? ifMatch;
 
   /// Whether to encrypt this object.

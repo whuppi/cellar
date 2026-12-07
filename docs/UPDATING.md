@@ -139,7 +139,8 @@ Same as a backend but under `lib/src/decorators/<name>/`: implement
 dispose what you didn't create. Build its `capabilities` from the inner
 backend's with the full `BackendCapabilities` constructor, offering only
 what the decorator can still deliver. Conformance-run it over `InMemoryBackend` in both runners (the
-chunked/encrypted invocations are the template). If it composes with
+chunked/encrypted invocations are the template), and add a `runCapabilityLaw`
+call beside each with the exact set it offers. If it composes with
 others, add a stack to `stack_battery.dart`. The gate is `make check`.
 
 ## S3b — Make a backend a volume host
@@ -208,7 +209,10 @@ A capability is something only some backends can do, offered as a field of
    (an encryption layer that changes the bytes does not), and null
    otherwise. Update the table in **Capabilities** and the capability
    tests in `stack_battery.dart` and the platform suites, which pin the
-   value of every stack the package builds.
+   value of every stack the package builds. Add the field's name to
+   `capability_law_battery.dart`, with its real use and its refusal, and to
+   the `offers` of each stack that declares it: what a scope does without it
+   is `CapabilityMissingError`, never a throw from inside a backend.
 4. A caller reads `backend.capabilities.<field>`. A type test or cast to
    the interface in `lib/` fails `make test-guards`: add the interface to
    that guard in the `Makefile`.

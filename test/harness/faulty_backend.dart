@@ -7,8 +7,21 @@ import 'hold.dart';
 
 /// A [ForwardingBackend] that fails on purpose and lets a test act at a
 /// chosen moment, to prove what a layer above leaves behind.
-class FaultyBackend extends ForwardingBackend {
+class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
   FaultyBackend(super.inner);
+
+  /// What a [ForwardingBackend] offers, and the handles this class makes.
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    chunkStore: null,
+    move: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    otherWriters: null,
+    verifier: null,
+    materializer: this,
+  );
 
   int _writes = 0;
   int _deletes = 0;

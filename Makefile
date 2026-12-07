@@ -134,6 +134,9 @@ lint-shell:
 #                      web backend reaches IndexedDB, the lock manager
 #                      and URL through the global scope, so it loads in
 #                      a worker
+#                    - no `throw UnsupportedError` or `throw UnimplementedError`
+#                      in lib/ outside a *_stub.dart — what a backend may
+#                      lack is a BackendCapabilities field, never a throw
 #                    - no *_test.dart outside test/runners/ and
 #                      test/guards/ — suites are batteries, runners are
 #                      the entry points
@@ -193,6 +196,12 @@ test-guards:
 	if [ -n "$$bad" ]; then \
 	  echo "the window object in lib/ — IndexedDB, the lock manager and URL"; \
 	  echo "come from the global scope, so the backend loads in a worker:"; \
+	  echo "$$bad"; exit 1; fi
+	@bad=$$(grep -rnE "throw[[:space:]]+(const[[:space:]]+)?(UnimplementedError|UnsupportedError)" lib/ --include="*.dart" \
+	  | grep -v "_stub\.dart:" || true); \
+	if [ -n "$$bad" ]; then \
+	  echo "a method of StorageBackend works on every backend; what a backend may"; \
+	  echo "lack is a BackendCapabilities field, never a throw inside an operation:"; \
 	  echo "$$bad"; exit 1; fi
 	@dupes=$$(find test -name "*_test.dart" -exec basename {} \; | sort | uniq -d); \
 	if [ -n "$$dupes" ]; then \

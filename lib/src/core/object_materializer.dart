@@ -1,0 +1,63 @@
+import 'package:cellar/src/core/materialized_file.dart';
+
+/// Hands out a stored object as a platform-local handle, offered as
+/// `BackendCapabilities.materializer`.
+///
+/// Not every backend can: a handle needs a file or a Blob URL to point at,
+/// and an in-memory backend or a remote store has neither. A backend that
+/// cannot offers `materializer: null`, and `Cellar.materialize` over it
+/// throws `CapabilityMissingError`.
+abstract interface class ObjectMaterializer {
+  /// Make a stored object available as a platform-local accessible resource.
+  ///
+  /// Returns a [MaterializedFile]: on native a file, with its filesystem
+  /// `path` (usable for FFI, platform channels, native plugins
+  /// taking a `File`/path, OS file dialogs, mmap); on web a Blob URL in `uri`
+  /// (usable in `<audio>`/`<img>`/`<video>` `src`, `fetch()`, anchor
+  /// downloads, Web Workers). Either is LOCAL to this device — it
+  /// MUST NOT be persisted, synced, or shared across devices.
+  ///
+  /// ## Parameters
+  ///
+  /// [decrypt] — if `true` and the underlying file is encrypted, the
+  /// materialized file contains plaintext. If `false`, the raw stored bytes
+  /// (possibly ciphertext) are returned. For unencrypted files the flag has
+  /// no effect. Default: `true` (callers usually want readable content).
+  ///
+  /// [exclusive] — if `true`, the caller gets a private copy they may
+  /// modify or delete. If `false`, the caller gets shared access; on the
+  /// filesystem this is a hard link to the stored file (no copy), which a
+  /// write or a delete of the key does not change. Default: `false`.
+  ///
+  /// ## Behavior matrix
+  ///
+  /// | Backend   | encrypted? | decrypt | exclusive | Result                        |
+  /// |-----------|-----------|---------|-----------|-------------------------------|
+  /// | Local     | no        | any     | false     | Hard link to the stored file (no copy); where links are refused, the path of an open descriptor on Linux and Android, the object's own path elsewhere |
+  /// | Local     | no        | any     | true      | Copy in the bucket's handles folder |
+  /// | Local     | yes       | true    | false     | Decrypt to the plaintext store (shared; removed at the last release) |
+  /// | Local     | yes       | true    | true      | Decrypt to temp (caller owns; removed at release) |
+  /// | Local     | yes       | false   | false     | Original encrypted path       |
+  /// | Local     | yes       | false   | true      | Copy encrypted to temp        |
+  /// | IndexedDB | no        | any     | any       | Blob URL of a file of the origin private file system (a Blob in memory where the page cannot make files) |
+  /// | IndexedDB | yes       | true    | any       | Decrypt + the same Blob URL   |
+  /// | IndexedDB | yes       | false   | any       | Raw, the same Blob URL        |
+  ///
+  /// ## Lifecycle
+  ///
+  /// Call [MaterializedFile.release] when done.
+  /// - Local, `exclusive: false`, unencrypted: the link is removed (the
+  ///   stored file stays); where links are refused on Linux and Android, the
+  ///   descriptor is closed; on a filesystem with no links elsewhere, nothing.
+  /// - Local, `exclusive: false`, decrypted: the decrypted copy is shared by
+  ///   the handles of the object and removed when the last of them is
+  ///   released.
+  /// - Local, `exclusive: true`: the copy is removed.
+  /// - IndexedDB: the blob URL is revoked and the file is removed. The file
+  ///   uses the origin's storage until then, so release every handle.
+  Future<MaterializedFile> materialize(
+    String key, {
+    bool decrypt = true,
+    bool exclusive = false,
+  });
+}

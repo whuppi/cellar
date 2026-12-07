@@ -17,10 +17,11 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 /// Native stub for the web-only IndexedDB backend — constructor throws.
-class IndexedDbBackend extends ChunkedBackend {
+class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   /// Throws [UnsupportedError]: IndexedDB requires a browser.
   IndexedDbBackend({
     required String dbName,
@@ -112,12 +113,6 @@ class _UnreachableBacking implements StorageBackend {
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
-  }) => _unreachable();
-  @override
-  Future<MaterializedFile> materialize(
-    String key, {
-    bool decrypt = true,
-    bool exclusive = false,
   }) => _unreachable();
   @override
   BackendCapabilities get capabilities => const BackendCapabilities.none();

@@ -486,7 +486,8 @@ void runStoredBytesBattery(
       await _write(s, 'doc', _bytes(150));
       final seen = rec.reports.length;
       final handle =
-          await (s.scope?.materialize('doc') ?? s.backend.materialize('doc'));
+          await (s.scope?.materialize('doc') ??
+              s.backend.capabilities.materializer!.materialize('doc'));
       expect(rec.reports.length, seen);
       await handle.release();
       expect(rec.reports.length, seen);

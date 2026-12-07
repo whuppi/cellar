@@ -183,7 +183,7 @@ class Lifecycle {
   /// object is evicted as soon as it is written, at the cost of one walk for
   /// each write; pin less than the cap.
   ///
-  /// `Cellar.open` throws [UnsupportedError] when the bucket's backend does
+  /// `Cellar.open` throws `CapabilityMissingError` when the bucket's backend does
   /// not report its stored bytes (a backend of your own that offers no
   /// `BackendCapabilities.storedBytes`): there is nothing to enforce on.
   final bool enforceOnWrite;

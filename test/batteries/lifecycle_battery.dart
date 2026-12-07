@@ -803,6 +803,7 @@ final class _PageHook extends CapabilityWrapper {
     conditions: inner.capabilities.conditions,
     otherWriters: inner.capabilities.otherWriters,
     verifier: null,
+    materializer: inner.capabilities.materializer,
   );
 
   @override
@@ -2110,7 +2111,8 @@ void _enforcingCellar() {
       return cellar.open().then<Object?>((_) => null, onError: (Object e) => e);
     }
 
-    test('a backend that reports nothing: UnsupportedError naming the bucket, '
+    test('a backend that reports nothing: CapabilityMissingError for '
+        'storedBytes naming the bucket, '
         'before any wipe', () async {
       final scratch = InMemoryBackend();
       await scratch.write('x', _bytes(5));
@@ -2127,11 +2129,9 @@ void _enforcingCellar() {
         await expectLater(
           cellar.open(),
           throwsA(
-            isA<UnsupportedError>().having(
-              (e) => e.toString(),
-              'message',
-              contains('"cache"'),
-            ),
+            isA<CapabilityMissingError>()
+                .having((e) => e.capability, 'capability', 'storedBytes')
+                .having((e) => e.needed, 'needed', contains('"cache"')),
           ),
         );
       }

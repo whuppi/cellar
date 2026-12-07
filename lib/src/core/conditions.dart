@@ -17,18 +17,28 @@ void checkConditionsExclusive(WriteOptions options) =>
     checkConditionPair(ifAbsent: options.ifAbsent, ifMatch: options.ifMatch);
 
 /// What a backend with no conditions does with a write: nothing when
-/// [options] carries none, else [ConditionsUnsupportedError], before anything
-/// is changed. [ArgumentError] when it carries both.
-void refuseWriteConditions(String key, WriteOptions options) {
+/// [options] carries none, else [CapabilityMissingError] for `conditions`
+/// naming [backend], before anything is changed. [ArgumentError] when it
+/// carries both.
+void refuseWriteConditions(String key, WriteOptions options, String backend) {
   checkConditionsExclusive(options);
   if (options.ifAbsent || options.ifMatch != null) {
-    throw ConditionsUnsupportedError(key);
+    throw conditionsMissing(key, backend);
   }
 }
 
 /// What a backend with no conditions does with a delete or a metadata change
-/// that carries [ifMatch]: [ConditionsUnsupportedError], before anything is
-/// changed.
-void refuseMatchCondition(String key, String? ifMatch) {
-  if (ifMatch != null) throw ConditionsUnsupportedError(key);
+/// that carries [ifMatch]: [CapabilityMissingError] for `conditions` naming
+/// [backend], before anything is changed.
+void refuseMatchCondition(String key, String? ifMatch, String backend) {
+  if (ifMatch != null) throw conditionsMissing(key, backend);
 }
+
+/// The error for a conditional call on [backend], which has no conditions.
+CapabilityMissingError conditionsMissing(String key, String backend) =>
+    CapabilityMissingError(
+      key: key,
+      capability: 'conditions',
+      backend: backend,
+      needed: 'a call with ifAbsent or ifMatch needs conditions',
+    );

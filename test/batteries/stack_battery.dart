@@ -250,7 +250,6 @@ void _forwardingDisposal() {
         'list': () => wrapper.list(''),
         'copy': () => wrapper.copy('k', 'c'),
         'updateMetadata': () => wrapper.updateMetadata('k'),
-        'materialize': () => wrapper.materialize('k'),
       };
       for (final entry in calls.entries) {
         await expectLater(
@@ -312,7 +311,13 @@ void _volumeClaims() {
           for (final MapEntry(key: name, value: call) in calls.entries) {
             await expectLater(
               call(),
-              throwsA(isA<VolumesUnsupportedError>()),
+              throwsA(
+                isA<CapabilityMissingError>().having(
+                  (e) => e.capability,
+                  'capability',
+                  'volumes',
+                ),
+              ),
               reason: name,
             );
           }

@@ -932,15 +932,14 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
   s.tagged(materializeTag, () {
     s.group('materialize', () {
       s.check('a missing key throws FileNotFoundError', () async {
-        await backend.write('present', bytes('x'));
-        final MaterializedFile handle;
-        try {
-          handle = await backend.materialize('present');
-        } on UnsupportedError {
+        final handles = backend.capabilities.materializer;
+        if (handles == null) {
           s.notApplicable('this backend hands out no handle');
         }
+        await backend.write('present', bytes('x'));
+        final handle = await handles.materialize('present');
         await handle.release();
-        expect(backend.materialize('nope'), throwsA(isA<FileNotFoundError>()));
+        expect(handles.materialize('nope'), throwsA(isA<FileNotFoundError>()));
       });
     });
   });
@@ -1114,7 +1113,10 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       expect(() => backend.listPage('', limit: 1), throwsStateError);
       expect(() => backend.copy('d', 'e'), throwsStateError);
       expect(() => backend.updateMetadata('d'), throwsStateError);
-      expect(() => backend.materialize('d'), throwsStateError);
+      final handles = backend.capabilities.materializer;
+      if (handles != null) {
+        expect(() => handles.materialize('d'), throwsStateError);
+      }
     });
   });
 }

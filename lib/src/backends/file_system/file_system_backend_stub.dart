@@ -9,6 +9,7 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'dart:typed_data';
 
@@ -20,7 +21,9 @@ import 'dart:typed_data';
 /// default branch. The one deliberate gap: the native constructor's
 /// `os:` seam parameter (its types are dart:io-typed and cannot compile
 /// here); white-box tests of the native impl import it directly.
-class FileSystemBackend with DisposeGuard implements StorageBackend {
+class FileSystemBackend
+    with DisposeGuard
+    implements StorageBackend, ObjectMaterializer {
   /// Throws [UnsupportedError]: the filesystem requires `dart:io`.
   FileSystemBackend(
     String baseDir, {

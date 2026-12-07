@@ -13,6 +13,7 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
@@ -86,9 +87,15 @@ import 'package:cellar/src/core/write_options.dart';
 // 3. copy() re-encrypts when source and destination resolve to
 //    different encryption keys (cross-tenant copies, key rotation).
 //    Same-key copies fall through to a raw byte copy.
-class EncryptedBackend with DisposeGuard implements StorageBackend {
+class EncryptedBackend
+    with DisposeGuard
+    implements StorageBackend, ObjectMaterializer {
   /// Wrap [inner] with transparent encryption via [encryptor], resolving
   /// per-object keys through [keyResolver] (or explicit per-write keys).
+  ///
+  /// Throws [ArgumentError] for a [decryptCache] whose
+  /// `capabilities.materializer` is null: a decrypted handle is a handle of
+  /// the cache's entry, so the cache must be able to hand one out.
   EncryptedBackend({
     required StorageBackend inner,
     required FileEncryptor encryptor,
@@ -98,7 +105,22 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   }) : _inner = inner,
        _encryptor = encryptor,
        _keyResolver = keyResolver,
-       _decryptCache = decryptCache;
+       _decryptCache = decryptCache,
+       _decryptMaterializer = _materializerOfCache(decryptCache);
+
+  static ObjectMaterializer? _materializerOfCache(StorageBackend? cache) {
+    if (cache == null) return null;
+    final materializer = cache.capabilities.materializer;
+    if (materializer == null) {
+      throw ArgumentError.value(
+        cache,
+        'decryptCache',
+        'must offer capabilities.materializer: a decrypted handle is a handle '
+            'of the cache entry',
+      );
+    }
+    return materializer;
+  }
 
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
@@ -127,6 +149,10 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // The ciphertext is what the inner backend stores and checksums, so its
     // verifier checks the right bytes as it is.
     verifier: _inner.capabilities.verifier,
+    // A handle of an unencrypted or raw object is the inner backend's, and a
+    // decrypted one is a handle of a plaintext entry: both need the inner
+    // backend (or the decrypt cache) to hand out handles.
+    materializer: _inner.capabilities.materializer == null ? null : this,
   );
 
   /// Reserved marker for one-shot plaintext temps written by [materialize].
@@ -180,6 +206,10 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   /// `FileSystemBackend` rooted at a cache directory on native, or a
   /// dedicated `IndexedDbBackend` database on web.
   final StorageBackend? _decryptCache;
+
+  /// What hands out handles of the entries of [_decryptCache], present
+  /// exactly when the cache is.
+  final ObjectMaterializer? _decryptMaterializer;
 
   /// Default encryption policy when [WriteOptions.encrypt] is null.
   final bool encryptByDefault;
@@ -969,6 +999,17 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     bool exclusive = false,
   }) async {
     checkNotDisposed();
+    final innerMaterializer = _inner.capabilities.materializer;
+    if (innerMaterializer == null) {
+      throw CapabilityMissingError(
+        key: key,
+        capability: 'materializer',
+        backend: _inner.runtimeType.toString(),
+        needed:
+            'a handle of an encrypted object needs the inner backend to '
+            'hand one out',
+      );
+    }
     final info = await _inner.head(key);
     if (info == null) throw FileNotFoundError(key);
 
@@ -979,7 +1020,11 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // ciphertext bytes" request; callers handle their own decryption or
     // simply need the raw blob for re-upload.
     if (!isEncrypted || !decrypt) {
-      return _inner.materialize(key, decrypt: decrypt, exclusive: exclusive);
+      return innerMaterializer.materialize(
+        key,
+        decrypt: decrypt,
+        exclusive: exclusive,
+      );
     }
 
     // Encrypted + decrypt=true. Plaintext doesn't live on disk — we must
@@ -997,12 +1042,13 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     //    from list(), crash leftovers swept on the next materialize).
     //    Every call re-decrypts. Correct, just not reused.
     final cache = _decryptCache;
+    final cacheMaterializer = _decryptMaterializer;
     try {
       await _sweepDecryptTemps();
-      if (cache != null && !exclusive) {
-        return await _materializeViaCache(cache, key, info);
+      if (cache != null && cacheMaterializer != null && !exclusive) {
+        return await _materializeViaCache(cache, cacheMaterializer, key, info);
       }
-      return await _materializeFresh(key);
+      return await _materializeFresh(key, innerMaterializer);
     } on StorageError catch (error, stack) {
       // The plaintext copy lives under a key of this layer's own (a cache
       // key, a temp under the reserved marker); the caller asked for [key].
@@ -1017,6 +1063,7 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   /// the last release, so no plaintext stays at rest.
   Future<MaterializedFile> _materializeViaCache(
     StorageBackend cache,
+    ObjectMaterializer cacheMaterializer,
     String key,
     ObjectInfo info,
   ) async {
@@ -1046,7 +1093,10 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
                 }));
           }
           try {
-            return await cache.materialize(cacheKey, exclusive: false);
+            return await cacheMaterializer.materialize(
+              cacheKey,
+              exclusive: false,
+            );
           } on FileNotFoundError {
             // Another instance removed the entry between the check and the
             // call: fill it again.
@@ -1121,7 +1171,10 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   /// app's designated plaintext area); only when there is no cache does
   /// it fall back to the inner store, under the reserved
   /// [decryptTempMarker] namespace.
-  Future<MaterializedFile> _materializeFresh(String key) async {
+  Future<MaterializedFile> _materializeFresh(
+    String key,
+    ObjectMaterializer innerMaterializer,
+  ) async {
     final store = _decryptCache ?? _inner;
     final freshKey = _freshDecryptKey(key, flat: _decryptCache != null);
     await store.writeStream(
@@ -1133,11 +1186,12 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     // the entry is exclusive by construction — asking the store for an
     // exclusive materialize would just write the plaintext to disk a
     // second time.
-    final handle = await store.materialize(
-      freshKey,
-      decrypt: false, // we just wrote plaintext directly
-      exclusive: false,
-    );
+    final handle = await (_decryptMaterializer ?? innerMaterializer)
+        .materialize(
+          freshKey,
+          decrypt: false, // we just wrote plaintext directly
+          exclusive: false,
+        );
     // A file of its own, under a key nothing else writes: a snapshot.
     //
     // A snapshot keeps its bytes when the entry goes, so the entry goes now
