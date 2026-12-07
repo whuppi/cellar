@@ -28,7 +28,7 @@ Report privately via [GitHub Security Advisories](https://github.com/whuppi/cell
 
 - **CI runs Chrome with `--no-sandbox`** — standard for CI runners (no SUID sandbox available); only the repo's own test suites are ever loaded, and the runner is ephemeral.
 
-- **Same-key concurrent writes are the caller's to serialize** — cellar takes no locks by design; a data race on one key corrupts that object only, and the atomic-write rule keeps crash-safety intact.
+- **A store that cannot coordinate its instances is used as one instance** — writes to one key at the same time are safe within a process, across isolates and processes on one folder, and across tabs in a secure context. A network filesystem with no file locks, and a page served over plain http (no Web Locks), have no such coordination: cellar says so once through `onNotice`, and two instances writing there at the same time are the caller's to prevent.
 
 ## Response
 

@@ -6,7 +6,7 @@ body:
     id: what
     attributes:
       label: What happened?
-      placeholder: Describe the bug. Include the error you got (a `StorageError` subtype, a `StateError`), the key involved, or a stack trace if you have one.
+      placeholder: Describe the bug. Include the error you got (a `StorageError` subtype, a `CapabilityMissingError`, a `StateError`), the key involved, or a stack trace if you have one.
     validations:
       required: true
 
@@ -42,13 +42,15 @@ body:
       options:
         - Store (write, read, head, list, copy)
         - Stream (writeStream, readStream, readRange)
-        - Buckets and lifecycle
+        - Metadata, etags and conditional changes (ifAbsent, ifMatch)
+        - Buckets, lifecycle and size limits
         - Key-prefix scoping (keyPrefix)
         - Changes stream (Cellar.changes)
         - Encryption (ObjectEncryptor)
+        - Checksums (checksum, verify)
         - Materialize
-        - Database files
-        - Bring your own backend (StorageBackend)
+        - Volumes (Cellar.volumes)
+        - Bring your own backend (StorageBackend, package:cellar/testing.dart)
         - Other
     validations:
       required: true
@@ -57,7 +59,7 @@ body:
     id: version
     attributes:
       label: package + version (cellar / cellar_flutter)
-      placeholder: e.g. cellar 1.0.0
+      placeholder: e.g. cellar 2.0.0
     validations:
       required: true
 
