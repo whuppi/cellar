@@ -20,6 +20,14 @@ void runChunkedBattery() {
     Uint8List seq(int n) =>
         Uint8List.fromList(List.generate(n, (i) => i % 256));
 
+    test('materialize is an UnsupportedError: the layer hands out no '
+        'handle', () async {
+      await chunked.write('k', seq(1));
+
+      expect(() => chunked.materialize('k'), throwsUnsupportedError);
+      expect(() => chunked.materialize('nope'), throwsUnsupportedError);
+    });
+
     group('overwrite reclaims orphan chunks', () {
       test('write shrink deletes the tail chunks', () async {
         await chunked.write('k', seq(200)); // 4 chunks + manifest = 5 records

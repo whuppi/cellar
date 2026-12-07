@@ -558,7 +558,18 @@ final cellar = Cellar.withBackends(
 await cellar.open();
 ```
 
-A brand-new substrate (GCS, DynamoDB, an in-memory test double) is one class implementing `StorageBackend` — the whole facade (buckets, scoping, lifecycle, encryption) runs on top of it unchanged. The [example app](https://github.com/whuppi/cellar_flutter/tree/dev/example)'s Custom tab ships a complete in-memory backend; the conformance battery in `test/batteries/` is the contract a new backend must pass.
+A brand-new substrate (GCS, DynamoDB, an in-memory test double) is one class implementing `StorageBackend` — the whole facade (buckets, scoping, lifecycle, encryption) runs on top of it unchanged. The [example app](https://github.com/whuppi/cellar_flutter/tree/dev/example)'s Custom tab ships a complete in-memory backend; `package:cellar/testing.dart` has the checks a new backend must pass:
+
+```dart
+import 'package:cellar/testing.dart';
+
+Future<void> main() async {
+  final report = await StorageBackendConformance(create: MyBackend.new).run();
+  if (!report.passed) throw StateError(report.toString());
+}
+```
+
+The report lists every check as `PASS`, `FAIL` or `N/A`. `StorageBackendConformance(create: MyBackend.new).checks` gives the checks as a list, to run as one test each in the framework you use. Neither way needs a test framework in `dependencies`.
 
 What a backend can do beyond that contract is a value, `capabilities`. A backend that offers nothing extra answers `BackendCapabilities.none()`:
 
@@ -670,7 +681,7 @@ Scope edges, each with a reasoned WONT_DO row in the [capability roadmap](docs/C
 - **Per-key TTL** — give expiring data its own bucket (`maxAge`), or evict by key prefix.
 - **User-visible files** (Files app, Downloads, pickers, share sheets) — [`device_io`](https://pub.dev/packages/device_io); cellar stores the bytes those flows produce.
 - **Atomic changes of several keys** — a conditional write changes one object; change a set by writing the new objects under new keys and switching one pointer object with `ifMatch` ([Change only if unchanged](#change-only-if-unchanged)).
-- **Sync and remote backends** — implement `StorageBackend` over your remote of choice and run the same conformance battery the built-ins pass.
+- **Sync and remote backends** — implement `StorageBackend` over your remote of choice and run the same checks the built-ins pass (`package:cellar/testing.dart`).
 - **Compression** — `gzip.encode` before write (and before encrypting — ciphertext doesn't compress).
 - **Locking across a network filesystem or two browser tabs** — cellar locks commits on a local native folder, across isolates and processes; a filesystem with no file locks and two tabs on one store stay yours to serialize.
 
