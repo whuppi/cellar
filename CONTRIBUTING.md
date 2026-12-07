@@ -81,7 +81,8 @@ The maintainer handles releases.
   validation" and "open" groups in `test/batteries/cellar_battery.dart`.
 - Backends implement `StorageBackend` completely and pass the
   conformance battery — behavior is pinned in
-  `test/batteries/conformance_battery.dart`, not in per-backend tests.
+  `lib/src/testing/storage_backend_conformance.dart`, not in per-backend
+  tests.
   Platform-bound quirks go in `test/platform/`.
 - Tests are batteries invoked by runners — read the
   test-architecture section of

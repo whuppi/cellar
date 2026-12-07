@@ -41,8 +41,9 @@ Each names the test, or says that none exists.
    (`BackendCapabilities`, see [Capabilities](#capabilities)) holds the
    object to call for each one, or null when the backend cannot. Volumes
    (below) are the shipped example. Nobody asks what type a backend
-   is. Held by `runStorageBackendConformance` in
-   `test/batteries/conformance_battery.dart`, and, for each stack the
+   is. Held by `StorageBackendConformance` in
+   `lib/src/testing/storage_backend_conformance.dart`, which
+   `runStorageBackendConformance` runs in every runner, and, for each stack the
    package builds, by the capability tests of `test/batteries/stack_battery.dart`,
    `test/platform/native/file_system_volumes_battery.dart` and
    `test/platform/web/volumes_battery.dart`.
@@ -62,11 +63,11 @@ Each names the test, or says that none exists.
    `test/batteries/key_namespace_battery.dart` (the first rule and the
    conflict through the facade, over every stack, the filesystem and the
    browser), and by the "a key is never both an object and a folder of
-   objects" group of `conformance_battery.dart`, which every backend runs.
+   objects" group of `storage_backend_conformance.dart`, which every backend runs.
 3. **Prefixes are raw string prefixes, S3-style.** `list('photos')`
    matches `photos/a` AND `photos_old/b`; end with `/` to scope to a
    pseudo-directory. Same rule on every backend. Held by the "raw
-   string-prefix contract" group of `conformance_battery.dart`.
+   string-prefix contract" group of `storage_backend_conformance.dart`.
 4. **Stream-first, constant memory.** `writeStream`/`readStream` are
    the primary paths; buffered `write`/`read` are small-file sugar.
    `readRange` touches only the overlapping chunks (encrypted and
@@ -85,7 +86,7 @@ Each names the test, or says that none exists.
    opaque and means something only to the backend that made it, for the
    same prefix; any other is an `ArgumentError`, as is a limit below 1.
    Held by the `readRange` group and the `listPage` group of
-   `conformance_battery.dart`, run on every backend and stack of both
+   `storage_backend_conformance.dart`, run on every backend and stack of both
    runners.
 5. **Typed errors end to end.** The sealed `StorageError` family
    (`lib/src/core/errors.dart`) is the only failure vocabulary.
@@ -126,7 +127,7 @@ Each names the test, or says that none exists.
    and rekeys only the plaintext copy of `materialize`. A materialized
    copy that fails on the filesystem is a write of the key: a full disk
    is a `StorageFullError`. Held by `core_battery.dart`, the "missing key"
-   and "copy" groups of `conformance_battery.dart`,
+   and "copy" groups of `storage_backend_conformance.dart`,
    `test/platform/native/file_system_errors_battery.dart` (every mutation of
    every write path fails once, and every read path), the "an error names
    the key the caller used" groups of `chunked_commit_battery.dart` and
@@ -160,7 +161,7 @@ Each names the test, or says that none exists.
     the browser" group of `test/platform/web/indexed_db_commit_battery.dart`.
     A metadata change keeps the object's `lastModified` on every backend,
     held by the "does not move lastModified" case of
-    `conformance_battery.dart`.
+    `storage_backend_conformance.dart`.
    Process kills are tested at every mutation, and power cuts over every
    disk state the fake disk allows after each mutation (limits in
    **Durability mechanics**). A flush that fails fails the write and is
@@ -176,7 +177,7 @@ Each names the test, or says that none exists.
    Every string cellar persists (directory, database and store names,
    metadata keys, sidecar filenames) is frozen, so a rename cannot orphan
    stored data. Held by the "failed writeStream" group of
-   `conformance_battery.dart`,
+   `storage_backend_conformance.dart`,
    `test/platform/native/file_system_kill_battery.dart`,
    `test/platform/native/file_system_power_cut_battery.dart`,
    `test/platform/native/file_system_flush_calls_battery.dart`,
@@ -188,7 +189,7 @@ Each names the test, or says that none exists.
    disposes the backends it built and leaves `withBackends`-provided
    ones to the caller. After `dispose`, every operation throws
    `StateError` (`DisposeGuard`, `lib/src/core/dispose_guard.dart`). Held
-   by the "dispose" group of `conformance_battery.dart` and
+   by the "dispose" group of `storage_backend_conformance.dart` and
    `cellar_battery.dart`.
 8. **No cryptography shipped.** Encryption is a seam: the app
    implements `FileEncryptor` + `EncryptionKeyResolver`, and the
@@ -322,21 +323,22 @@ never used for another.
 | roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied support and cache directories of a native cellar: the app's answer to "where" ([How and where](#how-and-where)). |
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle.dart`): the eviction rules of one bucket. |
 | materialize | Turning a key into a handle a platform tool can use: a file on native (`path`, and `uri` as a `file:` URI), a Blob URL of a file of the origin private file system on web (`uri`) (`MaterializedFile`, `lib/src/core/materialized_file.dart`). |
-| battery | A test suite, a library with no `main` that exposes one function, that no file names as its own entry point: platform-blind ones in `test/batteries/`, the rest under `test/platform/` and `test/stress/`. |
+| battery | A test suite, a library with no `main` that exposes one function, that no file names as its own entry point: platform-blind ones in `test/batteries/`, the rest under `test/platform/` and `test/stress/`. The conformance and conditions batteries there are adapters: the checks are in `lib/src/testing/`. |
 | runner | A `*_test.dart` entry under `test/runners/` that executes batteries in one world. |
-| conformance | The exam every backend passes: `runStorageBackendConformance` in `test/batteries/conformance_battery.dart`. |
+| conformance | The exam every backend passes: `StorageBackendConformance` (and `ConditionsConformance` for conditional changes), the checks in `lib/src/testing/`, exported by `package:cellar/testing.dart`. The adapters `runStorageBackendConformance` and `runConditionsBattery` in `test/batteries/` run them as one test per check. |
 
 ---
 
 ## The file tree
 
 Alpha-sorted as the IDE shows it (folders first); the order is the
-reading order. Two entrypoints in `lib/`, no kitchen-sink barrel:
+reading order. Three entrypoints in `lib/`, no kitchen-sink barrel:
 
 ```
 lib/
   cellar.dart                ← the Cellar facade (most apps import this)
   cellar_lowlevel.dart       ← backend assembly kit (compose your own stack)
+  testing.dart               ← the checks for a backend of your own (no test framework)
   src/
     backends/                ← the real backends, nothing else
       file_system/
@@ -371,6 +373,11 @@ lib/
       chunked/                ← chunk-and-manifest (fixed-size records)
       encrypted/              ← transparent encryption + the two BYO interfaces
       forwarding/             ← ForwardingBackend, the base for your own decorator
+    testing/                  ← the checks a backend of your own must pass
+      storage_backend_conformance.dart ← the StorageBackend contract, as checks
+      conditions_conformance.dart      ← ifAbsent, ifMatch and versions, as checks
+      contract_check.dart · report.dart ← ContractCheck, ConformanceReport
+      suite.dart · expect.dart  ← the kit: collector, expect and the matchers
 test/                         ← batteries, runners, platform suites (see Test architecture)
 example/
   main.dart                   ← the runnable tour; its output is pinned by test-example
@@ -1045,7 +1052,7 @@ and a 95th percentile of 2,369 µs, against 894 µs and 1,380 µs for a `head` a
 a plain write before. A run made while the load doubled gave medians of 21 µs,
 2,470 µs and 1,247 µs and is no measure of either version.
 
-Held by `batteries/conditions_battery.dart` (every stack: the cases on one that
+Held by `lib/src/testing/conditions_conformance.dart` (every stack: the cases on one that
 checks conditions, the refusal on one that does not),
 `platform/native/file_system_conditions_battery.dart` (two instances with one held
 in its commit, a failed condition against the clock and the reports, a thousand
@@ -1533,7 +1540,7 @@ ciphertext does not depend on the storage key; exactly one resolved key throws
 `EncryptionKeyMissingError` and moves nothing; two different keys re-encrypt
 into the destination and then delete the source; that move writes new bytes,
 so it is the one move that takes a new time. Held by the "the move
-capability" group of `batteries/conformance_battery.dart` (every backend that
+capability" group of `lib/src/testing/storage_backend_conformance.dart` (every backend that
 offers one), the "move over …" groups of `batteries/scope_battery.dart` (one
 result whether the stack renames or copies), the "move key-resolution matrix"
 group of `batteries/encrypted_battery.dart`, the "The mover" group of
@@ -2517,7 +2524,8 @@ The invariants every test keeps:
    the facade, the change stream, the decorator stacks) and a claim lives
    in one battery.
 4. **A new backend starts with one call.** Its first test is one
-   `runStorageBackendConformance` invocation in each runner.
+   `runStorageBackendConformance` invocation in each runner, which runs the
+   checks of `lib/src/testing/` (see **The testing library**).
 5. **A persisted string is pinned.** A rename that reaches a stored name
    fails `test/platform/native/frozen_strings_battery.dart`, which compares
    the public constants, the keys and filenames a real write produces,
@@ -2528,9 +2536,11 @@ The invariants every test keeps:
 
 ```
 test/
-  batteries/    the specs: conformance (the StorageBackend contract,
-                parameterized over any backend), core vocabulary, scope,
-                chunked, encrypted, cellar facade, decorator stacks
+  batteries/    the specs: conformance and conditions (adapters that run
+                the checks of lib/src/testing/ over any backend, one test
+                per check), the testing library's own agreement with
+                package:test, core vocabulary, scope, chunked, encrypted,
+                cellar facade, decorator stacks
   harness/      in-memory backend, faulty and atomic backends, a capability
                 wrapper, fake encryptor,
                 temp dirs, and the volatile filesystem: an in-memory
@@ -2602,6 +2612,42 @@ lives in the [cellar_flutter repo](https://github.com/whuppi/cellar_flutter),
 which depends on the published `cellar` release, never on a checkout of
 this repo. Real-OS legs for THIS repo (Windows tombstones, real Chrome
 IndexedDB) run in its full-test CI matrix.
+
+---
+
+## The testing library
+
+`package:cellar/testing.dart` ships the checks a backend of the
+application's own must pass: `StorageBackendConformance` and
+`ConditionsConformance`, each a list of `ContractCheck` (a name, an optional
+bound, a `run()`) and a `run()` that reports. A suite asserts nothing; the
+caller decides what to require, by the report or by one test per check.
+
+- **The collector** (`lib/src/testing/suite.dart`). A suite function takes a
+  `Suite` and declares groups, set-ups, tear-downs and checks on it, in the
+  vocabulary a test file uses, so a check's body is a test's body. Each
+  `run()` of a check runs the set-ups from the outside in, the body, the
+  cleanups the body added, last first, and the tear-downs from the inside
+  out, whatever the body did; the body's failure wins over a tear-down's. A
+  group whose set-up never started is not torn down. A check that is about
+  something the backend does not offer ends with `notApplicable`.
+- **The kit** (`lib/src/testing/expect.dart`). `expect`, `expectLater`,
+  `fail` and the matchers the checks use, each with the meaning of the
+  matcher of the same name in `package:matcher`; a mismatch throws
+  `ConformanceFailure`. `test/batteries/testing_library_battery.dart` holds
+  the kit to `package:test` with a table of pairs.
+- **The asynchronous rule.** In `package:test`, `expect(future, throwsA(...))`
+  does not wait, and the test is kept alive until the matcher settles. A
+  check has no framework to keep it alive, so `Suite.expect` registers each
+  asynchronous matcher's future with the running check, and the check awaits
+  every one after its body returns. The conformance bodies call
+  `Suite.expect` as their `expect`.
+- **No framework is a dependency.** A package that imports `package:test`
+  from `lib/` makes every consumer carry it, and a test framework does not
+  load in a production build. `make test-guards` refuses `package:test`,
+  `package:matcher` and `package:test_api` under `lib/`, and `dart:io`,
+  `dart:js_interop` and `package:web` in the testing library, which is the
+  same on every platform.
 
 ---
 

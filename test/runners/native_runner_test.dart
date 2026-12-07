@@ -42,6 +42,7 @@ import '../batteries/state_record_battery.dart';
 import '../batteries/state_scope_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
+import '../batteries/testing_library_battery.dart';
 import '../batteries/two_writers_battery.dart';
 import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
@@ -100,6 +101,7 @@ void main() {
   );
 
   // ── The feature batteries ──
+  runTestingLibraryBattery();
   runCoreBattery();
   runKeyHashBattery();
   runKeyQueueBattery();

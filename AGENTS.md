@@ -50,10 +50,13 @@ make test-web       # every battery again in real Chrome (dart test -p chrome)
 
 ## Tool-specific notes
 
-- **The conformance battery is the contract.** Every `StorageBackend` —
-  shipped or custom — must pass `test/batteries/conformance_battery.dart`
+- **The conformance checks are the contract.** Every `StorageBackend` —
+  shipped or custom — must pass `StorageBackendConformance`
+  (`package:cellar/testing.dart`; the checks are in `lib/src/testing/`)
   identically, on the VM and in Chrome. A new backend's first test is one
-  `runStorageBackendConformance` invocation in each runner.
+  `runStorageBackendConformance` invocation in each runner, the adapter in
+  `test/batteries/conformance_battery.dart`. A check is added in
+  `lib/src/testing/`, never in the adapter.
 - **Prefixes are RAW string prefixes, S3-style.** `list('photos')` matches
   `photos2`; end with `/` to scope to a pseudo-directory. ChunkedBackend's
   physical suffix keys depend on raw matching — do not "fix" this to

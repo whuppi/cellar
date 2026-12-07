@@ -170,6 +170,16 @@ test-guards:
 	  echo "dart:io outside lib/src/backends/file_system/os/ — every file"; \
 	  echo "operation goes through the FileSystemOs port:"; \
 	  echo "$$bad"; exit 1; fi
+	@bad=$$(grep -rlE "package:(test|matcher|test_api)/" lib/ --include="*.dart" || true); \
+	if [ -n "$$bad" ]; then \
+	  echo "a test framework imported under lib/ — package:cellar/testing.dart"; \
+	  echo "brings its own kit, so no framework is a dependency:"; \
+	  echo "$$bad"; exit 1; fi
+	@bad=$$(grep -rlE "dart:io|dart:js_interop|package:web/" lib/testing.dart lib/src/testing --include="*.dart" || true); \
+	if [ -n "$$bad" ]; then \
+	  echo "a platform library in the testing library — it is the same on"; \
+	  echo "every platform:"; \
+	  echo "$$bad"; exit 1; fi
 	@empty=$$(find lib test -type d -empty); \
 	if [ -n "$$empty" ]; then \
 	  echo "empty directories — incomplete or superseded work, delete them:"; \

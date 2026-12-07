@@ -140,7 +140,7 @@ import 'package:cellar/src/core/errors.dart';
 ///
 /// ## materialize
 ///
-/// Not implemented at this layer because how to materialize an
+/// Throws [UnsupportedError] at this layer because how to materialize an
 /// arbitrarily-large object as a platform-local handle is
 /// platform-specific (filesystem path on native, Blob URL on web).
 /// Subclasses or wrapping decorators provide it.
@@ -1960,10 +1960,10 @@ class ChunkedBackend
     bool exclusive = false,
   }) {
     checkNotDisposed();
-    throw UnimplementedError(
-      'ChunkedBackend does not implement materialize directly. '
-      'Subclass it with a platform-specific materialize (Blob URL on '
-      'web, file path on native) or wrap it in a decorator.',
+    throw UnsupportedError(
+      'ChunkedBackend over this backing hands out no handle. A subclass '
+      'with a platform handle (a Blob URL on web, a file path on native) '
+      'overrides materialize.',
     );
   }
 
