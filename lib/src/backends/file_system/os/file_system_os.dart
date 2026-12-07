@@ -8,6 +8,10 @@
 /// [FileSystemOs.current] is the single runtime platform branch in the
 /// entire package.
 ///
+/// The port answers how a file is stored on an operating system, never
+/// where an app keeps its data: every path arrives from the caller, and no
+/// method here finds a folder (`docs/ARCHITECTURE.md`, "How and where").
+///
 /// Errors are the ones `dart:io` throws, chiefly [FileSystemException];
 /// an implementation that is not backed by `dart:io` throws the same type
 /// for the same condition.

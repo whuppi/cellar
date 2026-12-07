@@ -27,7 +27,7 @@ An object store for Dart & Flutter: buckets, keys and prefixes, over the native 
 
 Pure Dart: no Flutter SDK, no plugins. The same package runs in a phone app, a desktop tool, a CLI, and a server. Writes are atomic, errors are typed values, streams never buffer a whole object, and nothing in your code ever branches on platform.
 
-> **Building a Flutter app?** You want [`cellar_flutter`](https://github.com/whuppi/cellar_flutter) — one `openCellar()` call resolves the storage roots on every platform (Android's are only knowable that way) and re-exports this entire API.
+> **Building a Flutter app?** You want [`cellar_flutter`](https://github.com/whuppi/cellar_flutter) — one `openCellar()` call resolves the storage roots on every platform (on Android only the app itself can ask for them) and re-exports this entire API.
 
 > like it? a [⭐ star](https://github.com/whuppi/cellar) or [👍 like](https://pub.dev/packages/cellar) is the entire marketing budget. [Bugs & features →](https://github.com/whuppi/cellar/issues)
 
@@ -70,7 +70,7 @@ dependencies:
 
 No platform setup, no permissions, no per-platform Dart.
 
-One rule up front: **the core never guesses where your data lives.** You pass a `roots:` pair (or a single `atPath` directory) on native; web needs nothing (IndexedDB). Flutter apps skip even that — [`cellar_flutter`](https://github.com/whuppi/cellar_flutter)'s `openCellar()` resolves the locations on every platform.
+One rule up front: **the core never guesses where your data lives.** You pass a `roots:` pair (or a single `atPath` directory) on native; web needs nothing (IndexedDB). Flutter apps skip even that — [`cellar_flutter`](https://github.com/whuppi/cellar_flutter)'s `openCellar()` resolves the locations on every platform. The split is deliberate: cellar knows *how* to store on each system, your app says *where*, and `cellar_flutter` is only the Flutter way of saying where ([How and where](https://github.com/whuppi/cellar/blob/dev/docs/ARCHITECTURE.md#how-and-where)).
 
 ---
 

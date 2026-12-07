@@ -40,6 +40,27 @@ Future<List<String>> _filesHoldingSecret(Directory root) async {
 }
 
 void registerCellarAtPathTests() {
+  group('where a native cellar stores is the caller\'s to say', () {
+    test('a cellar given no roots refuses to open and names the three ways '
+        'to say where', () async {
+      final cellar = Cellar(name: 'no_roots');
+      await expectLater(
+        cellar.open(),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('cellar_flutter'),
+              contains('StorageRoots('),
+              contains('Cellar.atPath'),
+            ),
+          ),
+        ),
+      );
+    });
+  });
+
   group('Cellar.atPath on a real folder', () {
     late Directory tempDir;
 
