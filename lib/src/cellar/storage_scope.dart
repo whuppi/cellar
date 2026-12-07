@@ -9,6 +9,7 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/volume.dart';
@@ -94,6 +95,28 @@ class StorageScope {
   /// when it cannot tell. With a [keyPrefix] it speaks of the whole store: a
   /// commit under another prefix is a false alarm, which costs a walk.
   OtherWriters? get otherWriters => _backend.capabilities.otherWriters;
+
+  /// What checks one object's stored bytes against its checksum, or null when
+  /// the backend keeps none.
+  ObjectVerifier? get verifier => _backend.capabilities.verifier;
+
+  /// Reads the stored bytes of the scoped key once and compares them with the
+  /// checksum kept with the object. Throws [UnsupportedError] when the
+  /// backend keeps no checksums. On the filesystem a file another program
+  /// rewrote has another modification time than the checksum was kept for,
+  /// and answers [VerifyOutcome.noChecksum]: only damage that leaves the size
+  /// and time as they were is found.
+  Future<VerifyOutcome> verify(String path) {
+    validateKey(path);
+    final verifier = this.verifier;
+    if (verifier == null) {
+      throw UnsupportedError(
+        '${_backend.runtimeType} keeps no checksum, so nothing can be '
+        'verified',
+      );
+    }
+    return _forCaller(() => verifier.verify(key(path)));
+  }
 
   /// The bytes of the bucket's record, or null when there is none.
   Future<Uint8List?> readState() async {

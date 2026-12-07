@@ -588,8 +588,8 @@ List<(String, StoredBytesStack Function())> pureStoredBytesStacks() => [
 
 /// The backends that need no platform, each as a stack with no scope.
 List<(String, StoredBytesStack Function())> pureStoredBytesBackends() {
-  ChunkedBackend chunked(StorageBackend backing) =>
-      ChunkedBackend(backing: backing, chunkSize: 64);
+  ChunkedBackend chunked(StorageBackend backing, {bool checksum = false}) =>
+      ChunkedBackend(backing: backing, chunkSize: 64, checksum: checksum);
   EncryptedBackend encrypted(StorageBackend inner) => EncryptedBackend(
     inner: inner,
     encryptor: FakeEncryptor(streamChunkSize: 64),
@@ -614,6 +614,29 @@ List<(String, StoredBytesStack Function())> pureStoredBytesBackends() {
       () {
         final atomic = AtomicBackend(InMemoryBackend());
         return plainStack(chunked(atomic), failNextWrite: atomic.failNextApply);
+      },
+    ),
+    // The checksum in the manifest is no object's bytes: no report moves.
+    (
+      'ChunkedBackend over InMemory with a checksum',
+      () {
+        final faulty = FaultyBackend(InMemoryBackend());
+        return plainStack(
+          chunked(faulty, checksum: true),
+          failNextWrite: () => faulty.failNextWriteOf(
+            (key) => key.endsWith(ChunkedBackend.manifestSuffix),
+          ),
+        );
+      },
+    ),
+    (
+      'ChunkedBackend over a chunk store with a checksum',
+      () {
+        final atomic = AtomicBackend(InMemoryBackend());
+        return plainStack(
+          chunked(atomic, checksum: true),
+          failNextWrite: atomic.failNextApply,
+        );
       },
     ),
     (

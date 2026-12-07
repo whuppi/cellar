@@ -18,6 +18,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 /// `osBackup` is also a no-op on web — there's no iCloud/Time Machine
 /// equivalent for IndexedDB.
 /// `durability` is the durability hint of every write transaction.
+/// `checksum` and `verifyReads` are as in `BucketConfig`.
 /// `onNotice` hears, once, that the page has no Web Locks, so other tabs on
 /// the bucket's database are not coordinated with this one.
 Future<StorageBackend> initBackendForBucket({
@@ -26,6 +27,8 @@ Future<StorageBackend> initBackendForBucket({
   required bool osManaged,
   bool osBackup = true,
   Durability durability = Durability.relaxed,
+  bool checksum = false,
+  bool verifyReads = false,
   StorageRoots? roots,
   void Function(String message)? onNotice,
 }) async {
@@ -33,6 +36,8 @@ Future<StorageBackend> initBackendForBucket({
     IndexedDbBackend(
       dbName: '${name}__$bucket',
       durability: durability,
+      checksum: checksum,
+      verifyReads: verifyReads,
       onNotice: onNotice,
     ),
   );

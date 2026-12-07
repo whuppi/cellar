@@ -19,6 +19,7 @@ class CapabilityWrapper extends ForwardingBackend {
           storedBytes: inner.capabilities.storedBytes,
           conditions: inner.capabilities.conditions,
           otherWriters: inner.capabilities.otherWriters,
+          verifier: inner.capabilities.verifier,
         )
       : super.capabilities;
 }

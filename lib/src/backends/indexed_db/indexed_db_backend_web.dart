@@ -76,6 +76,8 @@ class IndexedDbBackend extends ChunkedBackend {
     required String dbName,
     Durability durability = Durability.relaxed,
     super.chunkSize = ChunkedBackend.defaultChunkSize,
+    super.checksum,
+    super.verifyReads,
     void Function(String message)? onNotice,
   }) : _onNotice = onNotice,
        super(
@@ -129,6 +131,7 @@ class IndexedDbBackend extends ChunkedBackend {
     // The raw store's: every commit of an object is one of its transactions,
     // and a change of a volume is none.
     otherWriters: super.capabilities.otherWriters,
+    verifier: super.capabilities.verifier,
   );
 
   @override
@@ -770,6 +773,7 @@ class _RawIndexedDbBackend
     // transaction of the change.
     conditions: true,
     otherWriters: this,
+    verifier: null,
   );
 
   @override

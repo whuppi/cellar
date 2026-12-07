@@ -15,22 +15,26 @@ import 'volatile_file_system.dart';
 /// [act]; each kill then runs them again on a new disk. [check] also runs
 /// once over the disk after [act] completed, with `killedAt` 0.
 Future<void> forEveryKillPoint({
+  bool checksum = false,
   required Future<void> Function(FileSystemBackend backend) arrange,
   required Future<void> Function(FileSystemBackend backend) act,
   required Future<void> Function(FileSystemBackend fresh, int killedAt) check,
 }) async {
   final probe = VolatileFileSystem();
-  final probed = FileSystemBackend(_root, os: probe);
+  final probed = FileSystemBackend(_root, os: probe, checksum: checksum);
   await arrange(probed);
   final before = probe.mutations;
   await act(probed);
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'act performed no mutation');
-  await check(FileSystemBackend(_root, os: probe.afterKill()), 0);
+  await check(
+    FileSystemBackend(_root, os: probe.afterKill(), checksum: checksum),
+    0,
+  );
 
   for (var kill = 1; kill <= points; kill++) {
     final disk = VolatileFileSystem();
-    final backend = FileSystemBackend(_root, os: disk);
+    final backend = FileSystemBackend(_root, os: disk, checksum: checksum);
     await arrange(backend);
     disk.failAt(kill);
     await expectLater(
@@ -38,7 +42,10 @@ Future<void> forEveryKillPoint({
       throwsA(isA<SimulatedCrash>()),
       reason: 'act survived a kill at mutation $kill of $points',
     );
-    await check(FileSystemBackend(_root, os: disk.afterKill()), kill);
+    await check(
+      FileSystemBackend(_root, os: disk.afterKill(), checksum: checksum),
+      kill,
+    );
   }
 }
 
@@ -50,6 +57,7 @@ Future<void> forEveryKillPoint({
 /// [mayComplete], a point where [act] swallows the failure and finishes is
 /// accepted, as the fallbacks of a recursive delete do.
 Future<void> forEveryThrowPoint({
+  bool checksum = false,
   required FileSystemException error,
   required Future<void> Function(FileSystemBackend backend) arrange,
   required Future<void> Function(FileSystemBackend backend) act,
@@ -63,7 +71,7 @@ Future<void> forEveryThrowPoint({
   check,
 }) async {
   final probe = VolatileFileSystem();
-  final probed = FileSystemBackend(_root, os: probe);
+  final probed = FileSystemBackend(_root, os: probe, checksum: checksum);
   await arrange(probed);
   final before = probe.mutations;
   await act(probed);
@@ -72,7 +80,7 @@ Future<void> forEveryThrowPoint({
 
   for (var point = 1; point <= points; point++) {
     final disk = VolatileFileSystem();
-    final backend = FileSystemBackend(_root, os: disk);
+    final backend = FileSystemBackend(_root, os: disk, checksum: checksum);
     await arrange(backend);
     disk.throwAt(point, error);
     Object? failure;
@@ -91,7 +99,11 @@ Future<void> forEveryThrowPoint({
       expect(failure, thrown, reason: 'failure at mutation $point of $points');
     }
     final left = disk.afterKill();
-    await check(FileSystemBackend(_root, os: left), left, point);
+    await check(
+      FileSystemBackend(_root, os: left, checksum: checksum),
+      left,
+      point,
+    );
   }
 }
 
@@ -109,6 +121,7 @@ Future<void> forEveryThrowPoint({
 /// clock, for a test that needs two files to carry the same modification
 /// time.
 Future<void> forEveryCrashState({
+  bool checksum = false,
   required Future<void> Function(FileSystemBackend backend) arrange,
   Future<void> Function(VolatileFileSystem disk)? arrangeOnDisk,
   DateTime Function()? now,
@@ -116,7 +129,7 @@ Future<void> forEveryCrashState({
   required Future<void> Function(FileSystemBackend fresh, bool returned) check,
 }) async {
   final probe = VolatileFileSystem(now: now);
-  final probed = FileSystemBackend(_root, os: probe);
+  final probed = FileSystemBackend(_root, os: probe, checksum: checksum);
   await arrange(probed);
   await arrangeOnDisk?.call(probe);
   probe.settle();
@@ -125,12 +138,12 @@ Future<void> forEveryCrashState({
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'act performed no mutation');
   for (final state in probe.crashStates()) {
-    await check(FileSystemBackend(_root, os: state), true);
+    await check(FileSystemBackend(_root, os: state, checksum: checksum), true);
   }
 
   for (var kill = 1; kill <= points; kill++) {
     final disk = VolatileFileSystem(now: now);
-    final backend = FileSystemBackend(_root, os: disk);
+    final backend = FileSystemBackend(_root, os: disk, checksum: checksum);
     await arrange(backend);
     await arrangeOnDisk?.call(disk);
     disk.settle();
@@ -141,7 +154,10 @@ Future<void> forEveryCrashState({
       reason: 'act survived a kill at mutation $kill of $points',
     );
     for (final state in disk.crashStates()) {
-      await check(FileSystemBackend(_root, os: state), false);
+      await check(
+        FileSystemBackend(_root, os: state, checksum: checksum),
+        false,
+      );
     }
   }
 }

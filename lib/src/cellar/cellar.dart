@@ -10,6 +10,7 @@ import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
@@ -311,6 +312,8 @@ class Cellar {
           osManaged: osManaged,
           osBackup: cfg.osBackup,
           durability: cfg.durability,
+          checksum: cfg.checksum,
+          verifyReads: cfg.verifyReads,
         );
         rawBackends[bucketName] = raw;
 
@@ -555,6 +558,34 @@ class Cellar {
   /// True if [key] exists in this bucket.
   Future<bool> exists(String key, {String? bucket}) =>
       _scopeFor(bucket).exists(key);
+
+  /// Reads the stored bytes of [key] once and compares them with the checksum
+  /// kept with the object, to notice damage the disk did to them. On the
+  /// filesystem only damage that leaves the body's size and modification time
+  /// as they were is noticed: a file another program rewrote has another
+  /// time, is that program's object, and answers [VerifyOutcome.noChecksum].
+  ///
+  /// [VerifyOutcome.verified] means the bytes match. [VerifyOutcome.noChecksum]
+  /// means the object has no checksum, so nothing was checked: it was written
+  /// before the bucket's [BucketConfig.checksum] was set, or the bucket keeps
+  /// none and the object has no metadata file that holds one. A mismatch
+  /// throws [CorruptedFileError], a missing key [FileNotFoundError], and a
+  /// bucket whose stack keeps no checksums [UnsupportedError].
+  ///
+  /// The checksum is a CRC-32 of the bytes as the bucket stores them, so for
+  /// an encrypted object it is of the ciphertext, which the encryption
+  /// layer's own MACs check on every read as well. It notices damage; it is
+  /// not a digest of the content and says nothing of who wrote the bytes.
+  Future<VerifyOutcome> verify(String key, {String? bucket}) async {
+    final scope = _scopeFor(bucket);
+    if (scope.verifier == null) {
+      throw UnsupportedError(
+        'Bucket "${bucket ?? _defaultBucket}" keeps no checksum, so nothing '
+        'can be verified: its backend offers no BackendCapabilities.verifier.',
+      );
+    }
+    return scope.verify(key);
+  }
 
   /// Update metadata for [key] without touching its bytes.
   ///
@@ -1135,6 +1166,8 @@ class Cellar {
     required bool osManaged,
     required bool osBackup,
     required Durability durability,
+    required bool checksum,
+    required bool verifyReads,
   }) async {
     switch (_origin) {
       case _Origin.platform:
@@ -1146,6 +1179,8 @@ class Cellar {
           osManaged: osManaged,
           osBackup: osBackup,
           durability: durability,
+          checksum: checksum,
+          verifyReads: verifyReads,
           roots: _roots,
           onNotice: onNotice,
         );
@@ -1154,6 +1189,8 @@ class Cellar {
           '$_atPath/$bucket',
           osBackup: osBackup,
           durability: durability,
+          checksum: checksum,
+          verifyReads: verifyReads,
           onNotice: onNotice,
         );
         await local.sweepTombstones();

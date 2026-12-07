@@ -43,10 +43,13 @@ import '../batteries/two_writers_battery.dart';
 import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
+import '../batteries/checksum_battery.dart';
+import '../batteries/checksum_cellar_battery.dart';
 import '../batteries/same_key_battery.dart';
 import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/planted_objects.dart';
+import '../harness/checksum_stacks.dart';
 import '../harness/same_key_stacks.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
@@ -55,6 +58,7 @@ import '../platform/web/indexed_db_other_writers_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
 import '../platform/web/volumes_battery.dart';
 
+import 'package:cellar/cellar.dart' show Cellar;
 import 'package:cellar/cellar_lowlevel.dart';
 
 void main() {
@@ -93,6 +97,10 @@ void main() {
   runKeyHashBattery();
   runKeyQueueBattery();
   runPureSameKeyBatteries();
+  runChecksumCellarBattery();
+  for (final stack in pureChecksumStacks) {
+    runChecksumBattery(stack.label, stack.create, encrypts: stack.encrypts);
+  }
   runPureStoredBytesBatteries();
   runPureStoredTotalModelBatteries(seeds: 5, slowSeeds: 1);
   runSameKeyChunkBattery('over InMemory', atomic: false);
@@ -175,6 +183,57 @@ void main() {
     );
   }
 
+  // A chunk record is damaged through the raw store under the chunk layer. The
+  // raw store lies below the layer's own reads, so no read of a body can be
+  // held there.
+  ChecksumStack idbChecksumStack({bool encrypted = false}) {
+    final name = 'cellar_checksum_${dbCounter++}';
+    IndexedDbBackend open({
+      required bool checksum,
+      required bool verifyReads,
+    }) => IndexedDbBackend(
+      dbName: name,
+      chunkSize: checksumChunkSize,
+      checksum: checksum,
+      verifyReads: verifyReads,
+    );
+    final records = open(checksum: false, verifyReads: false);
+    return (
+      open: ({required checksum, required verifyReads}) {
+        final idb = open(checksum: checksum, verifyReads: verifyReads);
+        return encrypted ? encryptedForChecksum(idb) : idb;
+      },
+      corrupt: (key) => flipChunkRecord(records.backing, key),
+      holdNextBodyRead: null,
+    );
+  }
+
+  runChecksumBattery(
+    'IndexedDbBackend',
+    idbChecksumStack,
+    holdsBodyReads: false,
+  );
+  runChecksumBattery(
+    'EncryptedBackend over IndexedDbBackend',
+    () => idbChecksumStack(encrypted: true),
+    encrypts: true,
+    holdsBodyReads: false,
+  );
+  runChecksumCellarEndToEnd('IndexedDB', (buckets) async {
+    final name = 'cellar_checksum_e2e_${dbCounter++}';
+    final cellar = Cellar(name: name, buckets: buckets);
+    return (
+      cellar: cellar,
+      corrupt: (String bucket, String key) async {
+        final raw = IndexedDbBackend(dbName: '${name}__$bucket');
+        try {
+          await flipChunkRecord(raw.backing, key);
+        } finally {
+          await raw.dispose();
+        }
+      },
+    );
+  });
   runStoredBytesBattery('IndexedDbBackend', () {
     final idb = IndexedDbBackend(
       dbName: 'cellar_stored_bytes_${dbCounter++}',

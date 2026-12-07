@@ -802,6 +802,7 @@ final class _PageHook extends CapabilityWrapper {
     storedBytes: reporter,
     conditions: inner.capabilities.conditions,
     otherWriters: inner.capabilities.otherWriters,
+    verifier: null,
   );
 
   @override

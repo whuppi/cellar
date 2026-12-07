@@ -22,6 +22,7 @@ import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_mover.dart';
+import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/volume.dart';
@@ -107,7 +108,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// there's no async setup step in the constructor.
 class FileSystemBackend
     with DisposeGuard
-    implements StorageBackend, ObjectMover, OtherWriters {
+    implements StorageBackend, ObjectMover, OtherWriters, ObjectVerifier {
   /// Create a backend rooted at `baseDir`.
   ///
   /// [osBackup] (default `true`) controls whether the directory
@@ -117,6 +118,13 @@ class FileSystemBackend
   /// platforms without the concept.
   /// [durability] is what a power cut may take back from a write; see
   /// [Durability].
+  /// [checksum] stores the CRC-32 of every body with the object: every commit
+  /// writes a sidecar, also for an object with no content type and no
+  /// metadata, which costs one more small file, with its temp and rename, per
+  /// such object. Without it only an object that has a sidecar anyway holds a
+  /// checksum.
+  /// [verifyReads] checks a whole [read] and [readStream] against the
+  /// checksum kept with the object, when it has one.
   /// [os] overrides the per-OS behavior seam — tests inject a specific
   /// OS to exercise its paths on any machine.
   /// [tempName] supplies the 16 lower-case hex characters that name each write
@@ -130,6 +138,8 @@ class FileSystemBackend
     this._baseDir, {
     bool osBackup = true,
     this.durability = Durability.relaxed,
+    this.checksum = false,
+    this.verifyReads = false,
     FileSystemOs? os,
     String Function()? tempName,
     Duration lockWait = storeLockWait,
@@ -180,6 +190,7 @@ class FileSystemBackend
     storedBytes: _reports,
     conditions: true,
     otherWriters: this,
+    verifier: this,
   );
 
   /// What this backend says about the stored bytes of its objects. Each report
@@ -188,6 +199,12 @@ class FileSystemBackend
 
   /// What a power cut may take back from this backend's writes.
   final Durability durability;
+
+  /// Whether every object is stored with the CRC-32 of its body.
+  final bool checksum;
+
+  /// Whether a whole read is checked against the checksum of the object.
+  final bool verifyReads;
 
   final String _baseDir;
   final bool _osBackup;
@@ -665,13 +682,15 @@ class FileSystemBackend
   ///    nothing) is removed, and the folders are flushed, the source's
   ///    included; a different file at the source name is another writer's and
   ///    stays;
-  /// 5. when the new object has no metadata, the sidecar of [path] is
-  ///    deleted, and the sidecar of a moved body's source is deleted unless a
-  ///    different file holds that name. Neither needs a flush: with or
-  ///    without the delete, the reader answers the same.
+  /// 5. when the new object has no metadata and the bucket keeps no
+  ///    checksum, the sidecar of [path] is deleted, and the sidecar of a moved
+  ///    body's source is deleted unless a different file holds that name.
+  ///    Neither needs a flush: with or without the delete, the reader answers
+  ///    the same.
   ///
-  /// A sidecar is written only when the new object has metadata or when one
-  /// exists, which is what a read of the old object needs.
+  /// A sidecar is written only when the new object has metadata, when one
+  /// exists, which is what a read of the old object needs, or when the bucket
+  /// keeps a [checksum], which the sidecar holds.
   ///
   /// A failure before the body rename removes the temps this call made, which
   /// never include a moved body's source, and leaves [path] as it was: its
@@ -733,7 +752,12 @@ class FileSystemBackend
     // may commit while this one fills.
     try {
       temps.add(bodyPath);
-      crc = await body.fill(bodyPath);
+      // The checksum is only kept in a sidecar, so a body that will have none
+      // is not walked for it. A sidecar already at the key is no reason: a
+      // new object with no metadata removes it, and the one case that needs a
+      // CRC to tell two bodies apart is computed by the commit.
+      final wantCrc = checksum || contentType != null || metadata.isNotEmpty;
+      crc = await body.fill(bodyPath, wantCrc: wantCrc);
       await _os.flush(files: [bodyPath], folders: const [], level: durability);
     } catch (_) {
       await _removeTemps(temps);
@@ -879,10 +903,13 @@ class FileSystemBackend
 
       final hasMetadata = contentType != null || metadata.isNotEmpty;
       final hadSidecar = await _os.fileExists(sidecarPath);
-      removeSidecar = !hasMetadata && hadSidecar;
+      // A bucket with a checksum keeps a sidecar for every object, since the
+      // sidecar is where the checksum lives.
+      final writesSidecar = hasMetadata || hadSidecar || checksum;
+      removeSidecar = !hasMetadata && hadSidecar && !checksum;
       // What the rename replaces, read inside the queue so it is what the
       // previous commit left.
-      final oldFacts = reportChanges || hasMetadata || hadSidecar
+      final oldFacts = reportChanges || writesSidecar
           ? await _os.statFile(path)
           : null;
       if (reportChanges) {
@@ -895,7 +922,7 @@ class FileSystemBackend
         sourceKey = _keyOfPath(bodyPath);
         _reports.changing(sourceKey, before: sourceSize);
       }
-      if (hasMetadata || hadSidecar) {
+      if (writesSidecar) {
         final old = oldFacts == null
             ? SidecarEntry.none
             : await _entryAt(path, oldFacts);
@@ -1104,6 +1131,12 @@ class FileSystemBackend
         : null;
   }
 
+  /// Whether two stats are of one body: every commit gives its body a
+  /// modification time no other commit of the bucket has.
+  bool _sameBody(FileFacts a, FileFacts b) =>
+      a.size == b.size &&
+      a.modified.microsecondsSinceEpoch == b.modified.microsecondsSinceEpoch;
+
   // ── Write ──
 
   @override
@@ -1141,14 +1174,14 @@ class FileSystemBackend
         // upload would otherwise be served as complete.
         await _replaceObject(
           file,
-          _FilledBody((temp) async {
+          _FilledBody((temp, {required wantCrc}) async {
             final sink = await _os.openWrite(temp);
-            final crc = Crc32();
+            final crc = wantCrc ? Crc32() : null;
             var bytesWritten = 0;
             try {
               await for (final chunk in source) {
                 sink.add(chunk);
-                crc.add(chunk);
+                crc?.add(chunk);
                 bytesWritten += chunk.length;
                 options.onProgress?.call(bytesWritten, null);
               }
@@ -1162,7 +1195,7 @@ class FileSystemBackend
               }
               rethrow;
             }
-            return crc.value;
+            return crc?.value;
           }),
           contentType: options.contentType,
           metadata: options.metadata,
@@ -1193,9 +1226,9 @@ class FileSystemBackend
       await _ensureBackupAttribute();
       await _replaceObject(
         file,
-        _FilledBody((temp) async {
+        _FilledBody((temp, {required wantCrc}) async {
           await _os.writeFile(temp, bytes);
-          return Crc32.of(bytes);
+          return wantCrc ? Crc32.of(bytes) : null;
         }),
         contentType: options.contentType,
         metadata: options.metadata,
@@ -1215,22 +1248,112 @@ class FileSystemBackend
     if (!await _reading(key, () => _os.fileExists(file))) {
       throw FileNotFoundError(key);
     }
-    yield* _readingStream(key, _os.openRead(file));
+    final kept = verifyReads ? await _reading(key, () => _keptCrc(file)) : null;
+    if (kept == null) {
+      yield* _readingStream(key, _os.openRead(file));
+      return;
+    }
+    // The bytes go to the caller as they are read; the check comes when the
+    // stream ends, and the end is then the error.
+    final crc = Crc32();
+    await for (final chunk in _readingStream(key, _os.openRead(file))) {
+      crc.add(chunk);
+      yield chunk;
+    }
+    await _checkRead(key, file, kept, crc.value);
   }
 
   @override
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
-    return _reading(key, () async {
+    final path = _file(key);
+    final kept = verifyReads ? await _reading(key, () => _keptCrc(path)) : null;
+    final bytes = await _reading(key, () async {
       try {
-        return await _os.readFile(_file(key));
+        return await _os.readFile(path);
       } on FileSystemException {
         // Subtype varies by substrate (PathNotFoundException on the real
         // filesystem, base FileSystemException on dart:io-compatible
         // stand-ins) — decide not-found by existence, then rethrow.
-        if (!await _os.fileExists(_file(key))) throw FileNotFoundError(key);
+        if (!await _os.fileExists(path)) throw FileNotFoundError(key);
         rethrow;
       }
+    });
+    if (kept != null) await _checkRead(key, path, kept, Crc32.of(bytes));
+    return bytes;
+  }
+
+  /// The body at [path] as it is now and the checksum kept with it; null when
+  /// there is no body or no checksum for it. Taken before a read, so the read
+  /// can tell a body that was replaced meanwhile from a damaged one.
+  Future<({FileFacts facts, int crc})?> _keptCrc(String path) async {
+    final facts = await _os.statFile(path);
+    if (facts == null) return null;
+    final crc = _crcIfSame(await _entryAt(path, facts), facts);
+    return crc == null ? null : (facts: facts, crc: crc);
+  }
+
+  /// Throws [CorruptedFileError] when the bytes of a whole read, whose CRC-32
+  /// is [actual], are not the body that [kept] names. A body that is gone or
+  /// has another identity now was replaced while it was read: the reader got
+  /// a whole body, so the read stands.
+  Future<void> _checkRead(
+    String key,
+    String path,
+    ({FileFacts facts, int crc}) kept,
+    int actual,
+  ) async {
+    if (actual == kept.crc) return;
+    final now = await _reading(key, () => _os.statFile(path));
+    if (now == null || !_sameBody(now, kept.facts)) return;
+    throw CorruptedFileError(key, cause: _mismatch(actual, kept.crc));
+  }
+
+  static String _mismatch(int actual, int kept) =>
+      'the stored bytes have CRC-32 ${Crc32.text(actual)}, but the checksum '
+      'kept with the object is ${Crc32.text(kept)}';
+
+  /// How many times [verify] starts over when the object is replaced while it
+  /// is read.
+  static const int _verifyAttempts = 4;
+
+  @override
+  Future<VerifyOutcome> verify(String key) async {
+    checkNotDisposed();
+    final path = _file(key);
+    return _reading(key, () async {
+      for (var attempt = 0; attempt < _verifyAttempts; attempt++) {
+        final facts = await _os.statFile(path);
+        if (facts == null) throw FileNotFoundError(key);
+        final kept = _crcIfSame(await _entryAt(path, facts), facts);
+        if (kept == null) {
+          // A body replaced since the stat has an entry this stat does not
+          // match, which must not read as a missing checksum.
+          final now = await _os.statFile(path);
+          if (now == null) throw FileNotFoundError(key);
+          if (_sameBody(now, facts)) return VerifyOutcome.noChecksum;
+          continue;
+        }
+        final int actual;
+        try {
+          actual = await _crcOf(path);
+        } on FileSystemException {
+          if (!await _os.fileExists(path)) throw FileNotFoundError(key);
+          rethrow;
+        }
+        if (actual == kept) return VerifyOutcome.verified;
+        final now = await _os.statFile(path);
+        if (now == null) throw FileNotFoundError(key);
+        if (_sameBody(now, facts)) {
+          throw CorruptedFileError(key, cause: _mismatch(actual, kept));
+        }
+      }
+      throw ReadError(
+        key,
+        cause: StateError(
+          'the object was replaced during each of $_verifyAttempts checks',
+        ),
+      );
     });
   }
 
@@ -1597,17 +1720,28 @@ class FileSystemBackend
     checkNotDisposed();
     final dest = _file(destKey);
     final source = _file(sourceKey);
-    final entry = await _reading(sourceKey, () async {
+    final (sourceFacts, entry) = await _reading(sourceKey, () async {
       final sourceFacts = await _os.statFile(source);
       if (sourceFacts == null) throw FileNotFoundError(sourceKey);
-      return _entryAt(source, sourceFacts);
+      return (sourceFacts, await _entryAt(source, sourceFacts));
     });
+    final sourceCrc = _crcIfSame(entry, sourceFacts);
     await _writing(destKey, () async {
       await _replaceObject(
         dest,
-        _FilledBody((temp) async {
+        _FilledBody((temp, {required wantCrc}) async {
           await _copyBody(source, sourceKey, temp);
-          return null;
+          // The operating system copied the bytes: only a bucket that keeps a
+          // checksum takes one.
+          if (!checksum) return null;
+          if (sourceCrc != null) {
+            // The checksum is the source body's only while the source is still
+            // that body; a source replaced since the entry was read may have
+            // been copied whole after it.
+            final now = await _os.statFile(source);
+            if (now != null && _sameBody(now, sourceFacts)) return sourceCrc;
+          }
+          return _crcOf(temp);
         }),
         contentType: entry.contentType,
         metadata: entry.metadata,
@@ -1762,7 +1896,8 @@ class FileSystemBackend
 
   /// Commits a sidecar for the body at [path], which has [facts], giving it
   /// [contentType] and [metadata]; the sidecar names no previous object. A
-  /// call with neither removes the sidecar and flushes the folder.
+  /// call with neither removes the sidecar and flushes the folder, unless the
+  /// bucket keeps a [checksum], which the sidecar holds.
   Future<void> _replaceMetadata(
     String path,
     FileFacts facts, {
@@ -1770,7 +1905,7 @@ class FileSystemBackend
     required Map<String, String> metadata,
   }) async {
     final sidecarPath = _sidecarOf(path);
-    if (contentType == null && metadata.isEmpty) {
+    if (contentType == null && metadata.isEmpty && !checksum) {
       if (!await _os.fileExists(sidecarPath)) return;
       await _tick(counts: !keys.isStateKey(_keyOfPath(path)));
       await _os.deleteFile(sidecarPath);
@@ -2694,11 +2829,12 @@ class FileSystemBackend
 
 /// Bytes [FileSystemBackend._replaceObject] writes into a temp beside the key.
 /// [fill] returns the CRC-32 of the bytes it wrote, or null when the operating
-/// system copied them.
+/// system copied them or `wantCrc` is false: no sidecar will hold a checksum,
+/// so the bytes are not walked for one.
 final class _FilledBody {
   _FilledBody(this.fill);
 
-  final Future<int?> Function(String tempPath) fill;
+  final Future<int?> Function(String tempPath, {required bool wantCrc}) fill;
 }
 
 /// An error of the stream a caller handed to [FileSystemBackend.writeStream],

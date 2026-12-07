@@ -16,7 +16,12 @@ void runCoreBattery() {
 void _metadataValidation() {
   group('reserved metadata names', () {
     test('the stored names are the frozen strings', () {
-      expect(chunkedMetadataNames, {'generation', 'chunkCount', 'totalSize'});
+      expect(chunkedMetadataNames, {
+        'generation',
+        'chunkCount',
+        'totalSize',
+        'cellar.crc32',
+      });
       expect(encryptedMetadataNames, {
         'encrypted',
         'originalSize',

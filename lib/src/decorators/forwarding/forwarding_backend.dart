@@ -55,6 +55,7 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
     storedBytes: null,
     conditions: inner.capabilities.conditions,
     otherWriters: null,
+    verifier: null,
   );
 
   @override

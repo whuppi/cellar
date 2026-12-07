@@ -339,6 +339,31 @@ await cellar.write(
 // Objects of the old set that nobody follows any more are deleted afterwards.
 ```
 
+### Notice damage
+
+A disk can hand back other bytes than it was given: a bad sector, a write the filesystem tore. A bucket that keeps a checksum lets cellar tell:
+
+```dart
+final cellar = Cellar(
+  name: 'my_app',
+  roots: myRoots,
+  buckets: {
+    'default': const BucketConfig(checksum: true, verifyReads: true),
+  },
+);
+
+// Reads the stored bytes once and compares them with the checksum.
+final outcome = await cellar.verify('docs/a.pdf');
+// VerifyOutcome.verified, or VerifyOutcome.noChecksum for an object that has
+// none. A mismatch throws CorruptedFileError.
+```
+
+`checksum` stores the CRC-32 of every object's stored bytes. On the filesystem that is one more small file for each object that has no content type and no metadata, with its own temp file and rename; on IndexedDB it is one more entry in the object's manifest. Every byte written is also walked once. `verifyReads` checks every whole `read` and `readStream` against the checksum: a read throws `CorruptedFileError`, and a stream ends with it after it has delivered its bytes. `readRange` and `materialize` are not checked, because nothing passes through cellar when a caller reads a handle. A bucket that turns `checksum` on later has older objects with no checksum until they are written again, and one that turns it off keeps what is stored.
+
+On the filesystem the checksum belongs to the body that the object's metadata file names by size and modification time. A file that another program rewrote has another modification time, so no checksum names it: it is that program's object, and `verify` answers `noChecksum` for it. Only damage that leaves the size and modification time as they were (a bad sector, a torn write the filesystem did not catch) is reported as `CorruptedFileError` there. Over IndexedDB and any chunked store, any changed chunk record is caught.
+
+A CRC-32 finds damage. It does not say who wrote the bytes, and it does not say whether two objects are equal, so it is no defence against a person who changes them. Cellar offers no content digest on purpose: a digest of the plaintext kept beside an encrypted object would say what the object is. In an encrypted bucket the checksum is of the ciphertext, which the encryption layer's own MACs check on every read as well.
+
 ### Lifecycle
 
 Self-cleaning buckets. Rules run identically on every backend; a background timer per cellar evaluates them, and `runLifecycle()` runs a pass on demand:
@@ -556,6 +581,7 @@ class AuditedBackend extends ForwardingBackend {
     storedBytes: inner.capabilities.storedBytes,
     conditions: inner.capabilities.conditions,
     otherWriters: inner.capabilities.otherWriters,
+    verifier: inner.capabilities.verifier,
   );
 }
 ```

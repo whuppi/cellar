@@ -26,6 +26,8 @@ class FileSystemBackend with DisposeGuard implements StorageBackend {
     String baseDir, {
     bool osBackup = true,
     this.durability = Durability.relaxed,
+    this.checksum = false,
+    this.verifyReads = false,
     void Function(String message)? onNotice,
   }) {
     throw UnsupportedError(
@@ -37,6 +39,12 @@ class FileSystemBackend with DisposeGuard implements StorageBackend {
 
   /// Mirrors the io variant's field — see it for semantics.
   final Durability durability;
+
+  /// Mirrors the io variant's field — see it for semantics.
+  final bool checksum;
+
+  /// Mirrors the io variant's field — see it for semantics.
+  final bool verifyReads;
 
   /// Mirrors the io variant's constant — see it for semantics.
   static const String tombstoneSuffix = keys.tombstoneSuffix;
