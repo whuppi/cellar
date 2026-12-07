@@ -22,6 +22,7 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/core/errors.dart';
@@ -53,7 +54,7 @@ import 'package:cellar/src/core/errors.dart';
 /// the object records, which no object operation reads, so no listing, count
 /// or lifecycle pass sees a volume. A delete never waits for the engine:
 /// see [sweepTombstones].
-class IndexedDbBackend extends ChunkedBackend {
+class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   /// Create a backend over the IndexedDB database [dbName].
   ///
   /// [durability] is the durability hint every write transaction is opened
@@ -132,6 +133,7 @@ class IndexedDbBackend extends ChunkedBackend {
     // and a change of a volume is none.
     otherWriters: super.capabilities.otherWriters,
     verifier: super.capabilities.verifier,
+    materializer: this,
   );
 
   @override
@@ -774,6 +776,7 @@ class _RawIndexedDbBackend
     conditions: true,
     otherWriters: this,
     verifier: null,
+    materializer: null,
   );
 
   @override
@@ -1532,22 +1535,6 @@ class _RawIndexedDbBackend
       );
     });
   });
-
-  // ── Materialize — never called on this layer ──
-
-  @override
-  Future<MaterializedFile> materialize(
-    String key, {
-    bool decrypt = true,
-    bool exclusive = false,
-  }) {
-    // The chunking layer above provides the real materialize. This raw
-    // backend is internal and shouldn't be reached directly.
-    throw UnsupportedError(
-      '_RawIndexedDbBackend.materialize must not be called — go through '
-      'IndexedDbBackend, which produces a Blob URL from chunks.',
-    );
-  }
 
   // ── Volume registry — the keys this bucket hosts volumes for ──
   //

@@ -20,12 +20,21 @@ void runChunkedBattery() {
     Uint8List seq(int n) =>
         Uint8List.fromList(List.generate(n, (i) => i % 256));
 
-    test('materialize is an UnsupportedError: the layer hands out no '
-        'handle', () async {
+    test('the layer offers no materializer: it hands out no handle', () async {
       await chunked.write('k', seq(1));
 
-      expect(() => chunked.materialize('k'), throwsUnsupportedError);
-      expect(() => chunked.materialize('nope'), throwsUnsupportedError);
+      expect(chunked.capabilities.materializer, isNull);
+      expect(StorageScope(chunked).materializer, isNull);
+      await expectLater(
+        () => StorageScope(chunked).materialize('k'),
+        throwsA(
+          isA<CapabilityMissingError>().having(
+            (e) => e.capability,
+            'capability',
+            'materializer',
+          ),
+        ),
+      );
     });
 
     group('overwrite reclaims orphan chunks', () {

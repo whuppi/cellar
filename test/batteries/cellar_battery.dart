@@ -627,6 +627,53 @@ void _facade() {
       });
     });
 
+    group('a backend that offers neither handles nor a verifier', () {
+      Future<Cellar> bare() async {
+        final cellar = await _build(
+          backends: {'main': InMemoryBackend()},
+          defaultBucket: 'main',
+        );
+        addTearDown(cellar.close);
+        await cellar.write('k', Uint8List.fromList([1, 2, 3]));
+        return cellar;
+      }
+
+      TypeMatcher<CapabilityMissingError> missing(String capability) =>
+          isA<CapabilityMissingError>()
+              .having((e) => e.capability, 'capability', capability)
+              .having((e) => e.backend, 'backend', 'InMemoryBackend');
+
+      test('materialize throws CapabilityMissingError and changes '
+          'nothing', () async {
+        final cellar = await bare();
+
+        await expectLater(
+          () => cellar.materialize('k'),
+          throwsA(missing('materializer')),
+        );
+
+        expect(await cellar.read('k'), [1, 2, 3]);
+      });
+
+      test(
+        'verify throws CapabilityMissingError and changes nothing',
+        () async {
+          final cellar = await bare();
+
+          await expectLater(
+            () => cellar.verify('k'),
+            throwsA(
+              missing(
+                'verifier',
+              ).having((e) => e.needed, 'needed', contains('"main"')),
+            ),
+          );
+
+          expect(await cellar.read('k'), [1, 2, 3]);
+        },
+      );
+    });
+
     group('construction validation', () {
       test('withBackends rejects empty backend map', () {
         expect(

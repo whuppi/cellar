@@ -30,10 +30,11 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
     expected: error.expected,
     actual: error.actual,
   ),
-  ConditionsUnsupportedError() => ConditionsUnsupportedError(key),
-  VolumesUnsupportedError() => VolumesUnsupportedError(
+  CapabilityMissingError() => CapabilityMissingError(
     key: key,
+    capability: error.capability,
     backend: error.backend,
+    needed: error.needed,
   ),
   VolumeInUseError() => VolumeInUseError([
     key,

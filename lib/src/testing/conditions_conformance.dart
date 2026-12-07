@@ -516,6 +516,13 @@ void _supported(Suite s, ConditionsStack Function() built) {
   });
 }
 
+/// What a backend with no conditions throws for a conditional call.
+final Matcher _conditionsMissing = isA<CapabilityMissingError>().having(
+  (e) => e.capability,
+  'capability',
+  'conditions',
+);
+
 void _refused(Suite s, ConditionsStack Function() built) {
   final expect = s.expect;
   StorageBackend stack() => built().stack;
@@ -565,11 +572,7 @@ void _refused(Suite s, ConditionsStack Function() built) {
     };
 
     for (final MapEntry(:key, :value) in calls.entries) {
-      await expectLater(
-        value(),
-        throwsA(isA<ConditionsUnsupportedError>()),
-        reason: key,
-      );
+      await expectLater(value(), throwsA(_conditionsMissing), reason: key);
     }
 
     expect(await _seen(stack(), 'held'), before);
@@ -588,7 +591,7 @@ void _refused(Suite s, ConditionsStack Function() built) {
             onError: (Object e) => e as StorageError,
           );
 
-      expect(error, isA<ConditionsUnsupportedError>());
+      expect(error, _conditionsMissing);
       expect(error!.key, 'a');
     },
   );
@@ -607,7 +610,7 @@ void _refused(Suite s, ConditionsStack Function() built) {
 
     await expectLater(
       cellar.write('a', _bytes('one'), ifAbsent: true),
-      throwsA(isA<ConditionsUnsupportedError>()),
+      throwsA(_conditionsMissing),
     );
     await _pumpEventQueue();
 

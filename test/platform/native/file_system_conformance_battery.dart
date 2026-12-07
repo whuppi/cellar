@@ -13,6 +13,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
 import 'package:cellar/src/core/durability.dart';
 import 'package:test/test.dart';
 
+import '../../batteries/capability_law_battery.dart';
 import '../../batteries/conformance_battery.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/temp_dir.dart';
@@ -84,6 +85,57 @@ void registerFileSystemConformanceTests() {
         encryptor: FakeEncryptor(),
         keyResolver: const FixedKeyResolver('conformance-key'),
       ),
+    );
+
+    // What each filesystem stack declares, and what a scope does without it.
+    runCapabilityLaw(
+      'FileSystemBackend',
+      () => FileSystemBackend('${tempRoot.path}/${counter++}'),
+      offers: {
+        'volumes',
+        'move',
+        'storedBytes',
+        'conditions',
+        'verifier',
+        'materializer',
+      },
+    );
+    late FileSystemBackend chunkedFiles;
+    runCapabilityLaw(
+      'ChunkedBackend over FileSystemBackend',
+      () {
+        chunkedFiles = FileSystemBackend(
+          '/volatile/${counter++}',
+          os: VolatileFileSystem(),
+        );
+        return ChunkedBackend(backing: chunkedFiles);
+      },
+      closeInner: () => chunkedFiles.dispose(),
+      offers: {'volumes', 'storedBytes', 'conditions', 'verifier'},
+    );
+    late FileSystemBackend encryptedFiles;
+    runCapabilityLaw(
+      'EncryptedBackend over FileSystemBackend',
+      () {
+        encryptedFiles = FileSystemBackend(
+          '/volatile/${counter++}',
+          os: VolatileFileSystem(),
+        );
+        return EncryptedBackend(
+          inner: encryptedFiles,
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('conformance-key'),
+        );
+      },
+      closeInner: () => encryptedFiles.dispose(),
+      offers: {
+        'volumes',
+        'move',
+        'storedBytes',
+        'conditions',
+        'verifier',
+        'materializer',
+      },
     );
   });
 }

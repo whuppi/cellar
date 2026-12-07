@@ -339,7 +339,7 @@ A custom `StorageBackend` throws `KeyConflictError` in `write`, `writeStream` an
 
 ### Custom backends
 
-**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host volumes (`volumes`), offer the chunk layer atomic record steps (`chunkStore`), move an object to another key as one step of its store, keeping the time it was written (`move`, an `ObjectMover`), report the stored bytes of its objects (`storedBytes`), check conditions (`conditions`, a bool), count the commits of other instances (`otherWriters`) and check one object's stored bytes against a checksum kept with it (`verifier`, an `ObjectVerifier`). Each field but `conditions` is the object to call, or null. A backend that offers nothing extra answers `BackendCapabilities.none()`: `volumes: null`, `chunkStore: null`, `move: null`, `storedBytes: null`, `conditions: false`, `otherWriters: null` and `verifier: null`. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: pass `null` for `volumes` and `chunkStore` unless your wrapper offers them itself, and `move`, `storedBytes`, `conditions`, `otherWriters` and `verifier` as the paragraphs below say, `inner.capabilities.<field>` only where they allow it. When cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`, and its `dispose()` leaves the inner backend to whoever built it.
+**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host volumes (`volumes`), offer the chunk layer atomic record steps (`chunkStore`), move an object to another key as one step of its store, keeping the time it was written (`move`, an `ObjectMover`), report the stored bytes of its objects (`storedBytes`), check conditions (`conditions`, a bool), count the commits of other instances (`otherWriters`) check one object's stored bytes against a checksum kept with it (`verifier`, an `ObjectVerifier`) and hand out a platform-local handle of an object (`materializer`, an `ObjectMaterializer`). Each field but `conditions` is the object to call, or null. A method of `StorageBackend` works on every backend; what a backend may lack is one of these fields, and a call that needs a missing one throws `CapabilityMissingError`. A backend that offers nothing extra answers `BackendCapabilities.none()`: `volumes: null`, `chunkStore: null`, `move: null`, `storedBytes: null`, `conditions: false`, `otherWriters: null`, `verifier: null` and `materializer: null`. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: pass `null` for `volumes` and `chunkStore` unless your wrapper offers them itself, and `move`, `storedBytes`, `conditions`, `otherWriters`, `verifier` and `materializer` as the paragraphs below say, `inner.capabilities.<field>` only where they allow it. When cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`, and its `dispose()` leaves the inner backend to whoever built it.
 
 Before:
 ```dart
@@ -394,6 +394,7 @@ BackendCapabilities get capabilities => BackendCapabilities(
   conditions: inner.capabilities.conditions,
   otherWriters: inner.capabilities.otherWriters,
   verifier: inner.capabilities.verifier,
+  materializer: inner.capabilities.materializer,
 );
 ```
 **`verifier`** is an `ObjectVerifier` (`Future<VerifyOutcome> verify(String key)`) that reads the stored bytes of an object once and compares them with a checksum kept with it, or null when your backend keeps none. Pass `verifier: null` unless you keep a checksum of the bytes you store. Pass `inner.capabilities.verifier` only when your wrapper stores the inner backend's bytes as they are, since the checksum is of what the inner backend holds: a wrapper that changes the stored bytes (compression, say) passes `null`. `verify` answers `VerifyOutcome.noChecksum` for an object that has none, `VerifyOutcome.verified` when the bytes match, and throws `FileNotFoundError` for a missing key and `CorruptedFileError` for a mismatch.
@@ -404,7 +405,63 @@ BackendCapabilities get capabilities => BackendCapabilities(
 
 **`move`** is an `ObjectMover`, or null. Pass `move: null` and `StorageScope.move` keeps copying the object and then deleting the source, which is what it did before. Pass `inner.capabilities.move` only when moving through your wrapper gives the same result as moving through the inner backend: the inner mover is called with the keys as they are, and your wrapper never sees the call. A wrapper that stores an object under a name derived from its key (as a chunk layer does) passes `move: null`. A backend that can rename an object implements `ObjectMover` (`Future<void> move(String sourceKey, String destKey)`, whose documentation states the promise: the destination holds the object with its content type, metadata and last-modified time and the source none, a crash leaves the source or both and never neither, a missing source is a `FileNotFoundError`, and the key rule applies to the destination) and offers itself as `move: this`; `StorageBackendConformance` from `package:cellar/testing.dart` then checks it.
 
-**Conditions** — `delete` and `updateMetadata` of `StorageBackend` take a new optional named parameter, `ifMatch`, and `WriteOptions` carries `ifAbsent` and `ifMatch` for a write. The `conditions` field of `BackendCapabilities` is true when the backend checks a condition as part of the change itself, so that no other change of the key lands between the check and the change, and gives every `ObjectInfo` a `version`; false otherwise. A backend that has no conditions answers `conditions: false`, returns null versions, and must throw `ConditionsUnsupportedError` (with the key) when a call carries `ifAbsent` or `ifMatch`, before it changes anything. It must never do the call without the condition. A backend that has them throws `PreconditionFailedError` (the `key`, the version `expected`, the version `actual` or null for no object) when the condition does not hold, also for `delete` and `updateMetadata` of a key that holds no object, and changes nothing. A wrapper passes the three through to its inner backend and answers the inner backend's `conditions`.
+**`materialize`** is no method of `StorageBackend` any more: a backend that cannot hand out a handle (an in-memory store, a remote store) had to throw from it, which nothing could check. It is `ObjectMaterializer.materialize`, offered as `capabilities.materializer`, an `ObjectMaterializer` or null. A backend of your own that hands out handles implements `ObjectMaterializer`, keeps its method and offers itself; a backend that threw from `materialize` deletes the method and passes `materializer: null`. A wrapper passes `inner.capabilities.materializer` only when its objects keep the inner backend's keys and bytes, since the handle is of what the inner backend stores; an extension of `ForwardingBackend` no longer forwards `materialize`, so it passes the inner one through in its `capabilities`. `Cellar.materialize` and `StorageScope.materialize` keep their signatures and throw `CapabilityMissingError` for `materializer` over a stack that offers none. A decrypt cache you give an `EncryptedBackend` must offer a materializer, or the constructor throws `ArgumentError`.
+
+Before:
+```dart
+class MyFileBackend implements StorageBackend {
+  @override
+  Future<MaterializedFile> materialize(
+    String key, {
+    bool decrypt = true,
+    bool exclusive = false,
+  }) async => /* a file of the object */;
+
+  @override
+  BackendCapabilities get capabilities => const BackendCapabilities.none();
+}
+
+class MyRemoteBackend implements StorageBackend {
+  @override
+  Future<MaterializedFile> materialize(
+    String key, {
+    bool decrypt = true,
+    bool exclusive = false,
+  }) => throw UnsupportedError('a remote store has no file');
+}
+```
+After:
+```dart
+class MyFileBackend implements StorageBackend, ObjectMaterializer {
+  @override
+  Future<MaterializedFile> materialize(
+    String key, {
+    bool decrypt = true,
+    bool exclusive = false,
+  }) async => /* a file of the object */;
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    chunkStore: null,
+    move: null,
+    storedBytes: null,
+    conditions: false,
+    otherWriters: null,
+    verifier: null,
+    materializer: this,
+  );
+}
+
+class MyRemoteBackend implements StorageBackend {
+  // No materialize: the capability is absent, and a call that needs it
+  // throws CapabilityMissingError.
+  @override
+  BackendCapabilities get capabilities => const BackendCapabilities.none();
+}
+```
+
+**Conditions** — `delete` and `updateMetadata` of `StorageBackend` take a new optional named parameter, `ifMatch`, and `WriteOptions` carries `ifAbsent` and `ifMatch` for a write. The `conditions` field of `BackendCapabilities` is true when the backend checks a condition as part of the change itself, so that no other change of the key lands between the check and the change, and gives every `ObjectInfo` a `version`; false otherwise. A backend that has no conditions answers `conditions: false`, returns null versions, and must throw `CapabilityMissingError` (with `capability: 'conditions'` and the key) when a call carries `ifAbsent` or `ifMatch`, before it changes anything. It must never do the call without the condition. A backend that has them throws `PreconditionFailedError` (the `key`, the version `expected`, the version `actual` or null for no object) when the condition does not hold, also for `delete` and `updateMetadata` of a key that holds no object, and changes nothing. A wrapper passes the three through to its inner backend and answers the inner backend's `conditions`.
 
 **A chunk store of your own** (`ChunkStoreBacking`, offered as `capabilities.chunkStore`) gives every record a version and answers `conditions: true`: `ChunkedBackend` throws an `ArgumentError` for a backing that offers a chunk store and answers `conditions: false`. Two members carry the check that lets the chunk layer hold every change to the manifest it decided from. `applyAtomically` takes `Map<String, String?> unchanged`: each record key named must have exactly that version when the step runs, and a null value means the key must have no record. Check it inside the step, before the key rule and before anything of the step is visible, and fail the whole step with `PreconditionFailedError(recordKey, expected: <the version given>, actual: <the version now, or null>)` when one differs; no record changes. `changeMetadata` takes `{String? ifMatch}`: the record must have that version, checked inside the step; another version, or no record, is `PreconditionFailedError` (`actual: null` when there is no record), and with no `ifMatch` a missing record stays `FileNotFoundError`. A put and a metadata change give the record a version no record has had; a delete of a key with no record is still not an error.
 
@@ -451,7 +508,13 @@ After, for a backend that has no conditions:
 ```dart
 @override
 Future<void> delete(String key, {String? ifMatch}) async {
-  if (ifMatch != null) throw ConditionsUnsupportedError(key);
+  if (ifMatch != null) {
+    throw CapabilityMissingError(
+      key: key,
+      capability: 'conditions',
+      backend: runtimeType.toString(),
+    );
+  }
   // ... delete as before
 }
 
@@ -462,11 +525,17 @@ Future<void> updateMetadata(
   Map<String, String> metadata = const {},
   String? ifMatch,
 }) async {
-  if (ifMatch != null) throw ConditionsUnsupportedError(key);
+  if (ifMatch != null) {
+    throw CapabilityMissingError(
+      key: key,
+      capability: 'conditions',
+      backend: runtimeType.toString(),
+    );
+  }
   // ... change as before
 }
 ```
-and in `write` and `writeStream`: `if (options.ifAbsent || options.ifMatch != null) throw ConditionsUnsupportedError(key);`. A wrapper forwards `ifMatch: ifMatch` in both calls.
+and in `write` and `writeStream`, the same throw when `options.ifAbsent || options.ifMatch != null`. A wrapper forwards `ifMatch: ifMatch` in both calls.
 
 **`StorageBackend.listPage`** — The interface has a second new abstract member, `listPage(prefix, {cursor, limit})`: at most `limit` objects whose key begins with `prefix`, as a `ListPage` of `ObjectEntry` values (key, stored bytes, last-modified time), and a cursor that continues the walk, null when it is complete. A page promises no order and reads no metadata; an object that exists for the whole walk is returned once. A `limit` below 1, or a cursor you did not make for that prefix, is an `ArgumentError`. A decorator that extends `ForwardingBackend` already forwards it; one that hides or renames keys overrides it beside `list`.
 
@@ -514,7 +583,7 @@ await cellar.runLifecycle();
 await cellar.runLifecycle(bucket: 'image_cache');
 ```
 
-**Keeping a limit as you write** — If you listed a bucket after every write to keep it under a size, set `enforceOnWrite` on its `Lifecycle` instead. A write that takes the bucket over `maxBytes` starts a pass at once and does not wait for it; a write under the limit makes no listing. A pass evicts down to `evictTo`, which is nine tenths of `maxBytes` unless you set it, so one walk makes room for many writes. Set `evictTo` equal to `maxBytes` to evict only down to the limit. `Cellar.open` throws `ArgumentError` for `enforceOnWrite` or `evictTo` without `maxBytes`, and `UnsupportedError` when the bucket's backend reports no stored bytes (a backend of your own without `capabilities.storedBytes`).
+**Keeping a limit as you write** — If you listed a bucket after every write to keep it under a size, set `enforceOnWrite` on its `Lifecycle` instead. A write that takes the bucket over `maxBytes` starts a pass at once and does not wait for it; a write under the limit makes no listing. A pass evicts down to `evictTo`, which is nine tenths of `maxBytes` unless you set it, so one walk makes room for many writes. Set `evictTo` equal to `maxBytes` to evict only down to the limit. `Cellar.open` throws `ArgumentError` for `enforceOnWrite` or `evictTo` without `maxBytes`, and `CapabilityMissingError` for `storedBytes` when the bucket's backend reports none (a backend of your own without `capabilities.storedBytes`).
 
 Before:
 ```dart

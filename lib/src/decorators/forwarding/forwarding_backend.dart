@@ -3,7 +3,6 @@ import 'dart:typed_data';
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/write_options.dart';
@@ -32,6 +31,11 @@ import 'package:cellar/src/core/write_options.dart';
 /// or renames keys, or rewrites the stored bytes) overrides [capabilities]
 /// with `conditions: false` or handles the conditions itself.
 ///
+/// Handles are one of those capabilities: `materialize` is no method of
+/// [StorageBackend], so a decorator whose objects keep the keys and bytes of
+/// [inner] passes `materializer: inner.capabilities.materializer` through,
+/// and every other decorator leaves it null.
+///
 /// ## Disposal
 ///
 /// [dispose] never touches [inner]: the code that built the inner backend
@@ -56,6 +60,7 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
     conditions: inner.capabilities.conditions,
     otherWriters: null,
     verifier: null,
+    materializer: null,
   );
 
   @override
@@ -160,16 +165,6 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
       metadata: metadata,
       ifMatch: ifMatch,
     );
-  }
-
-  @override
-  Future<MaterializedFile> materialize(
-    String key, {
-    bool decrypt = true,
-    bool exclusive = false,
-  }) async {
-    checkNotDisposed();
-    return inner.materialize(key, decrypt: decrypt, exclusive: exclusive);
   }
 
   @override

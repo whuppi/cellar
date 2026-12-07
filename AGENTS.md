@@ -55,8 +55,15 @@ make test-web       # every battery again in real Chrome (dart test -p chrome)
   (`package:cellar/testing.dart`; the checks are in `lib/src/testing/`)
   identically, on the VM and in Chrome. A new backend's first test is one
   `runStorageBackendConformance` invocation in each runner, the adapter in
-  `test/batteries/conformance_battery.dart`. A check is added in
-  `lib/src/testing/`, never in the adapter.
+  `test/batteries/conformance_battery.dart`, with one `runCapabilityLaw`
+  call beside it that lists by hand what the backend offers. A check is
+  added in `lib/src/testing/`, never in the adapter.
+- **What a backend may lack is a capability, never a throw.** A method of
+  `StorageBackend` works on every backend. An optional ability is a field
+  of `BackendCapabilities`, present or null, and the layer the application
+  calls turns a call that needs an absent one into `CapabilityMissingError`.
+  No `throw UnsupportedError` or `throw UnimplementedError` under `lib/`
+  outside a `*_stub.dart` file; `make test-guards` refuses it.
 - **Prefixes are RAW string prefixes, S3-style.** `list('photos')` matches
   `photos2`; end with `/` to scope to a pseudo-directory. ChunkedBackend's
   physical suffix keys depend on raw matching — do not "fix" this to

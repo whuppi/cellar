@@ -21,6 +21,7 @@ import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
@@ -108,7 +109,12 @@ import 'package:cellar/src/core/write_options.dart';
 /// there's no async setup step in the constructor.
 class FileSystemBackend
     with DisposeGuard
-    implements StorageBackend, ObjectMover, OtherWriters, ObjectVerifier {
+    implements
+        StorageBackend,
+        ObjectMaterializer,
+        ObjectMover,
+        OtherWriters,
+        ObjectVerifier {
   /// Create a backend rooted at `baseDir`.
   ///
   /// [osBackup] (default `true`) controls whether the directory
@@ -191,6 +197,7 @@ class FileSystemBackend
     conditions: true,
     otherWriters: this,
     verifier: this,
+    materializer: this,
   );
 
   /// What this backend says about the stored bytes of its objects. Each report

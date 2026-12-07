@@ -16,7 +16,6 @@ import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_mover.dart';
@@ -140,10 +139,10 @@ import 'package:cellar/src/core/errors.dart';
 ///
 /// ## materialize
 ///
-/// Throws [UnsupportedError] at this layer because how to materialize an
-/// arbitrarily-large object as a platform-local handle is
-/// platform-specific (filesystem path on native, Blob URL on web).
-/// Subclasses or wrapping decorators provide it.
+/// This layer offers no `capabilities.materializer`, because how to
+/// materialize an arbitrarily-large object as a platform-local handle is
+/// platform-specific (filesystem path on native, Blob URL on web). A subclass
+/// that has one implements `ObjectMaterializer` and offers itself.
 class ChunkedBackend
     with DisposeGuard
     implements StorageBackend, ObjectVerifier {
@@ -229,6 +228,9 @@ class ChunkedBackend
     otherWriters: _backing.capabilities.otherWriters,
     // The checksum is in the manifest, whatever the backing is.
     verifier: this,
+    // How to hand out an arbitrarily large object as a platform-local handle
+    // is platform-specific: a subclass with one (IndexedDbBackend) offers it.
+    materializer: null,
   );
 
   /// What this layer says about the stored bytes of its objects. Each report
@@ -287,16 +289,16 @@ class ChunkedBackend
   }
 
   /// The backing backend — exposed for subclasses that need to add
-  /// platform-specific operations (e.g. [materialize]) on top.
+  /// platform-specific operations (e.g. `ObjectMaterializer.materialize`) on top.
   StorageBackend get backing => _backing;
 
   /// The manifest for [key], or null when the object doesn't exist.
-  /// For subclasses whose [materialize] reads chunk records directly.
+  /// For subclasses whose `materialize` reads chunk records directly.
   Future<ChunkedManifest?> manifestFor(String key) =>
       _naming([key], () => _readManifest(key));
 
   /// The backing-record key of chunk [index] in [generation] of [key].
-  /// For subclasses whose [materialize] reads chunk records directly —
+  /// For subclasses whose `materialize` reads chunk records directly —
   /// pair with [manifestFor] to get the current generation.
   String chunkKeyFor(String key, int generation, int index) =>
       '$key$generationPrefix$generation$chunkPrefix$index';
@@ -343,7 +345,7 @@ class ChunkedBackend
   /// manifest names and the backing lacks is a [CorruptedFileError], and any
   /// other failure names [key].
   ///
-  /// For a subclass whose [materialize] reads chunk records itself.
+  /// For a subclass whose `materialize` reads chunk records itself.
   @protected
   Future<Uint8List> readChunk(String key, int generation, int index) =>
       _naming([key], () => _readChunk(key, generation, index));
@@ -395,7 +397,7 @@ class ChunkedBackend
     if (_conditional) {
       checkConditionsExclusive(options);
     } else {
-      refuseWriteConditions(key, options);
+      refuseWriteConditions(key, options, runtimeType.toString());
     }
   }
 
@@ -1097,7 +1099,7 @@ class ChunkedBackend
   /// Reads [key] as one reader: [body] gets the manifest the read starts on,
   /// and the records of its generation stay until [body] has finished, even
   /// when the key is overwritten or deleted meanwhile. A key with no
-  /// manifest is a [FileNotFoundError]. For a subclass whose [materialize]
+  /// manifest is a [FileNotFoundError]. For a subclass whose `materialize`
   /// reads chunk records itself.
   @protected
   Future<T> readingObject<T>(
@@ -1237,7 +1239,9 @@ class ChunkedBackend
   @override
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
-    if (!_conditional) refuseMatchCondition(key, ifMatch);
+    if (!_conditional) {
+      refuseMatchCondition(key, ifMatch, runtimeType.toString());
+    }
     await _naming([key], () => _delete(key, ifMatch));
   }
 
@@ -1775,7 +1779,9 @@ class ChunkedBackend
     String? ifMatch,
   }) async {
     checkNotDisposed();
-    if (!_conditional) refuseMatchCondition(key, ifMatch);
+    if (!_conditional) {
+      refuseMatchCondition(key, ifMatch, runtimeType.toString());
+    }
     _refuseOwnNames(key, metadata);
     await _naming([
       key,
@@ -1948,24 +1954,6 @@ class ChunkedBackend
         if (!alone) return;
         await _removeRecords(await _garbageAmong(key, records: records));
       });
-
-  // ══════════════════════════════════════════════════════════════════════
-  // MATERIALIZE — platform-specific, must be provided by subclass
-  // ══════════════════════════════════════════════════════════════════════
-
-  @override
-  Future<MaterializedFile> materialize(
-    String key, {
-    bool decrypt = true,
-    bool exclusive = false,
-  }) {
-    checkNotDisposed();
-    throw UnsupportedError(
-      'ChunkedBackend over this backing hands out no handle. A subclass '
-      'with a platform handle (a Blob URL on web, a file path on native) '
-      'overrides materialize.',
-    );
-  }
 
   // ══════════════════════════════════════════════════════════════════════
   // INTERNAL — chunk + manifest record I/O via the backing adapter

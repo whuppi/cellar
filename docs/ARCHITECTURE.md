@@ -34,13 +34,16 @@ Each names the test, or says that none exists.
 1. **One interface, every backend.** `StorageBackend`
    (`lib/src/core/storage_backend.dart`) is the whole surface a store
    implements: buffered, stream and range reads and writes, metadata,
-   listing, copy, delete, `materialize` and `dispose`. Every method is
+   listing, copy, delete and `dispose`. Every method is
    implementable by every backend — filesystem, IndexedDB, both
    decorators, and anything you implement. A thing that can't honor that
    is a capability, a value beside the contract: `StorageBackend.capabilities`
    (`BackendCapabilities`, see [Capabilities](#capabilities)) holds the
    object to call for each one, or null when the backend cannot. Volumes
-   (below) are the shipped example. Nobody asks what type a backend
+   and handles (`materialize`) are the shipped examples. Absence is declared,
+   never thrown from inside an operation, and the layer the application
+   talks to turns a call that needs a missing capability into one error,
+   `CapabilityMissingError`. Nobody asks what type a backend
    is. Held by `StorageBackendConformance` in
    `lib/src/testing/storage_backend_conformance.dart`, which
    `runStorageBackendConformance` runs in every runner, and, for each stack the
@@ -316,13 +319,13 @@ never used for another.
 | disk | The hardware under a filesystem: where a flush makes data arrive, the cache it keeps, the room it has. Never "drive", except in a vendor's own words. |
 | volume | A space inside a bucket that an engine opens in place and rewrites, never an object. Sealed type `Volume` (`lib/src/core/volume.dart`); capability `VolumeHost`; the doors are `Cellar.volumes` and `StorageScope.volumes` (`lib/src/cellar/volumes.dart`). |
 | incarnation | The identity a volume gets when it is made: a random id in the folder name on native and in the database name on web. A delete removes it, and a later `at` makes a new one. |
-| capability | Something a backend can do beyond the contract, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`volumes`, `chunkStore`, `move`, `storedBytes`). Read from `StorageBackend.capabilities`, never found by a type test. |
+| capability | Something a backend may lack, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`volumes`, `chunkStore`, `move`, `storedBytes`, `verifier`, `materializer`; `conditions` is a bool). Read from `StorageBackend.capabilities`, never found by a type test. A call that needs a missing one throws `CapabilityMissingError`. |
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
 | durability level | `Durability` (`lib/src/core/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned. |
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
 | roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied support and cache directories of a native cellar: the app's answer to "where" ([How and where](#how-and-where)). |
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle.dart`): the eviction rules of one bucket. |
-| materialize | Turning a key into a handle a platform tool can use: a file on native (`path`, and `uri` as a `file:` URI), a Blob URL of a file of the origin private file system on web (`uri`) (`MaterializedFile`, `lib/src/core/materialized_file.dart`). |
+| materialize | Turning a key into a handle a platform tool can use: a file on native (`path`, and `uri` as a `file:` URI), a Blob URL of a file of the origin private file system on web (`uri`) (`MaterializedFile`, `lib/src/core/materialized_file.dart`). A capability, `ObjectMaterializer` (`lib/src/core/object_materializer.dart`) offered as `capabilities.materializer`, never a method of `StorageBackend`. |
 | battery | A test suite, a library with no `main` that exposes one function, that no file names as its own entry point: platform-blind ones in `test/batteries/`, the rest under `test/platform/` and `test/stress/`. The conformance and conditions batteries there are adapters: the checks are in `lib/src/testing/`. |
 | runner | A `*_test.dart` entry under `test/runners/` that executes batteries in one world. |
 | conformance | The exam every backend passes: `StorageBackendConformance` (and `ConditionsConformance` for conditional changes), the checks in `lib/src/testing/`, exported by `package:cellar/testing.dart`. The adapters `runStorageBackendConformance` and `runConditionsBattery` in `test/batteries/` run them as one test per check. |
@@ -368,7 +371,8 @@ lib/
       backend_capabilities.dart · chunk_store_backing.dart
       dispose_guard.dart · volume.dart · volume_host.dart
       errors.dart · key_validation.dart · materialized_file.dart
-      object_info.dart · storage_backend.dart · write_options.dart
+      object_info.dart · object_materializer.dart · storage_backend.dart
+      write_options.dart
     decorators/               ← wrap any backend
       chunked/                ← chunk-and-manifest (fixed-size records)
       encrypted/              ← transparent encryption + the two BYO interfaces
@@ -1022,8 +1026,8 @@ locks until the browser drops it.
 **A backend without conditions** (`capabilities.conditions` false: a backend of
 your own, the in-memory test backing built without them, and a chunk layer
 over either) returns null versions and throws
-`ConditionsUnsupportedError` for a call that carries a condition, before it
-changes anything. It never performs the call without the condition. The
+`CapabilityMissingError` for `conditions` for a call that carries a condition,
+before it changes anything. It never performs the call without the condition. The
 encryption layer and `ForwardingBackend` pass conditions and versions through
 untouched and answer their inner backend's `conditions`; a streamed encrypted
 write is one commit of the inner backend, so the condition is on it and the
@@ -1480,25 +1484,53 @@ offer null) and `verifier` (an `ObjectVerifier`, which checks one object's
 stored bytes against the checksum kept with it, see
 [Checksums](#checksums); the filesystem backend and the chunk layer offer
 themselves, the encryption layer its inner backend's, and the in-memory
-backend and `ForwardingBackend` null). The
+backend and `ForwardingBackend` null) and `materializer` (an
+`ObjectMaterializer`, which hands out a platform-local handle of an object, see
+[Materialize](#the-facade); the filesystem backend and `IndexedDbBackend`
+offer themselves, the encryption layer itself when its inner backend offers
+one, and the bare chunk layer, the in-memory backend and `ForwardingBackend`
+null). The
 value is fixed for the life of the backend and built once, in its constructor.
-`conditions` is true for `FileSystemBackend`, and for `EncryptedBackend` over a
-backend that has it; it is false for `ChunkedBackend`, `IndexedDbBackend` and
-the in-memory test backing, and `BackendCapabilities.none()` has false.
+
+**The law.** A method of `StorageBackend` works on every backend. Anything a
+backend may lack is a capability, a field of `BackendCapabilities`, present or
+absent. Absence is declared, never thrown from inside an operation, and the
+layer the application talks to (`StorageScope`, `Cellar`) turns a call that
+needs a missing capability into one error, `CapabilityMissingError`
+(`lib/src/core/errors.dart`), whose `capability` names the field (`conditions`,
+`volumes`, `storedBytes`, `verifier` or `materializer`), `backend` names the
+stack and `needed` says what asked for it. The one place a backend itself
+refuses is a parameter that asks for a capability it declared absent: a write,
+a delete or a metadata change that carries `ifAbsent` or `ifMatch` on a
+backend whose `conditions` is false throws the same error, before it changes
+anything, through `refuseWriteConditions` and `refuseMatchCondition`
+(`lib/src/core/conditions.dart`). Two walls hold it: `make test-guards`
+refuses a `throw UnsupportedError` or `throw UnimplementedError` in `lib/`
+outside a `*_stub.dart`, and `test/batteries/capability_law_battery.dart`
+states, by hand for every stack the runners build, the exact set of
+capabilities the stack declares (`offers`), serves one small real use of each
+it declares through a `StorageScope`, and checks that each one it does not
+declare is refused with `CapabilityMissingError` and changes nothing; a
+capability that silently appears or disappears fails there.
+
+`conditions` is true for `FileSystemBackend`, `IndexedDbBackend` (the raw store
+gives every record a version) and the in-memory test backing, which can be built
+without it; `ChunkedBackend` and `EncryptedBackend` answer their backing's and
+inner backend's, and `BackendCapabilities.none()` has false.
 `ForwardingBackend` answers its inner backend's `conditions` and null for the
 rest of the table below.
 
-| Backend | `volumes` | `chunkStore` | `move` | `storedBytes` |
-|---|---|---|---|---|
-| `FileSystemBackend` (native) | a host of its own | null | itself: a rename | its own reports |
-| `FileSystemBackend` (web stub) | null | null | null | null |
-| the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename | null: its records are not objects |
-| `IndexedDbBackend` | a host of its own | null | the chunk layer's (below) | the chunk layer's: a volume is no object, so it reports nothing |
-| `ChunkedBackend(backing)` | the backing's | null | its own when the backing offers a chunk store (below), else null | its own, never the backing's |
-| `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) | the inner backend's, without the hidden decrypt temps; null when the inner offers none |
-| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | null, likewise |
-| `InMemoryBackend` (test helper) | null | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference |
-| `AtomicBackend` (test helper) | null | itself | null | null |
+| Backend | `volumes` | `chunkStore` | `move` | `storedBytes` | `conditions` | `verifier` | `materializer` |
+|---|---|---|---|---|---|---|---|
+| `FileSystemBackend` (native) | a host of its own | null | itself: a rename | its own reports | true | itself | itself |
+| `FileSystemBackend` (web stub) | null | null | null | null | false | null | null |
+| the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename | null: its records are not objects | true | null | null |
+| `IndexedDbBackend` | a host of its own | null | the chunk layer's (below) | the chunk layer's: a volume is no object, so it reports nothing | the chunk layer's | the chunk layer's | itself |
+| `ChunkedBackend(backing)` | the backing's | null | its own when the backing offers a chunk store (below), else null | its own, never the backing's | the backing's | itself | null |
+| `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) | the inner backend's, without the hidden decrypt temps; null when the inner offers none | the inner backend's | the inner backend's | itself when the inner backend offers one, else null |
+| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | null, likewise | the inner backend's | null, likewise | null, likewise |
+| `InMemoryBackend` (test helper) | null | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference | true, or false when built without | null | null |
+| `AtomicBackend` (test helper) | null | itself | null | null | its memory's | null | itself |
 
 **A move keeps the time the object was written, on every stack `Cellar.open`
 builds.** On the filesystem that time is the file's modification time, which
@@ -1834,7 +1866,7 @@ queue, since it would hold a key for the length of a large file. The chunk layer
 runs inside `readingObject`, so the generation it reads stays whole while it
 compares; a manifest with no CRC is `noChecksum`, and a missing chunk stays the
 error it is. `Cellar.verify` and `StorageScope.verify` call it, and throw
-`UnsupportedError` over a stack with no verifier.
+`CapabilityMissingError` for `verifier` over a stack with no verifier.
 
 **`verifyReads`.** `read` compares before it returns and `readStream` when the
 stream ends, ending with `CorruptedFileError` in place of a normal end: the bytes
@@ -1895,7 +1927,7 @@ contract is what every backend can honor. A caller finds the host by reading
 backend, since the backend's `delete` is an object's. `ChunkedBackend` and
 `EncryptedBackend` are not hosts: each offers the host of what it wraps, the
 same object, or null when that has none. `StorageScope` throws
-`VolumesUnsupportedError` on a null.
+`CapabilityMissingError` for `volumes` on a null.
 
 **The contract, on every platform.** A delete or move of a volume an engine
 holds open either succeeds and cuts that engine off, or throws
@@ -2183,8 +2215,9 @@ walk for every write after that, while the gap lets one walk buy room for a
 tenth of the limit (with an `evictTo` equal to `maxBytes`, a walk for every
 write over the limit, which the lifecycle battery counts). `Cellar.open`
 throws `ArgumentError` for `enforceOnWrite` or `evictTo` without `maxBytes` and
-for an `evictTo` outside 0 to `maxBytes`, and `UnsupportedError` naming the
-bucket when its backend reports no stored bytes, before any pass or wipe runs.
+for an `evictTo` outside 0 to `maxBytes`, and `CapabilityMissingError` for
+`storedBytes`, naming the bucket in `needed`, when its backend reports no
+stored bytes, before any pass or wipe runs.
 Held by the "enforceOnWrite" and "the candidates a pass needs" groups of the
 lifecycle battery, the "Cellar: enforceOnWrite over every stack" and
 "Cellar.storedBytes" groups, `platform/native/file_system_enforce_on_write_battery.dart`,
@@ -2367,8 +2400,10 @@ file when unencrypted and shared, so nothing is copied), Blob URL of a file of
 the origin private file system on web (`uri`) — with `decrypt`/`exclusive`
 axes, `isSnapshot` saying whether it is a copy that stays until release, and
 `release()` as the caller's end of the deal. Deleting or overwriting a key never invalidates a live handle. The full
-per-backend behavior matrix lives on `StorageBackend.materialize`'s doc
-comment.
+per-backend behavior matrix lives on `ObjectMaterializer.materialize`'s doc
+comment. A stack whose `capabilities.materializer` is null (the in-memory
+backend, a bare chunk layer) hands out no handle: `StorageScope.materialize`
+and `Cellar.materialize` throw `CapabilityMissingError` for `materializer`.
 
 On the filesystem a handle lives at `.cellar/handles/<instance>/<n>/<name>`:
 one instance folder per backend object, one folder per handle, the key's last
@@ -2525,7 +2560,9 @@ The invariants every test keeps:
    in one battery.
 4. **A new backend starts with one call.** Its first test is one
    `runStorageBackendConformance` invocation in each runner, which runs the
-   checks of `lib/src/testing/` (see **The testing library**).
+   checks of `lib/src/testing/` (see **The testing library**), and one
+   `runCapabilityLaw` invocation beside it, which pins what the stack offers
+   (see **Capabilities**).
 5. **A persisted string is pinned.** A rename that reaches a stored name
    fails `test/platform/native/frozen_strings_battery.dart`, which compares
    the public constants, the keys and filenames a real write produces,

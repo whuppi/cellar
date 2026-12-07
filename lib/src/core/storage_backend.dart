@@ -2,7 +2,6 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/write_options.dart';
 
@@ -32,8 +31,10 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// When non-Dart code needs to consume stored bytes (FFI, OS file
 /// pickers, browser APIs taking a URL, native plugins taking a `File`),
-/// use [materialize]. It returns a platform-local handle — file path
-/// on native, Blob URL on web — and works on every backend.
+/// use `ObjectMaterializer.materialize`, which a backend offers as
+/// `capabilities.materializer`. It returns a platform-local handle — file
+/// path on native, Blob URL on web — and is absent on a backend with no file
+/// or URL to point at.
 ///
 /// ## Concurrency
 ///
@@ -46,7 +47,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// across the tabs and workers of an origin in a secure context. A backend
 /// you write yourself promises what its own documentation says.
 ///
-/// ## Method surface (14 methods)
+/// ## Method surface (13 methods)
 ///
 /// ```
 /// write / writeStream    — store bytes at a key
@@ -57,7 +58,6 @@ import 'package:cellar/src/core/write_options.dart';
 /// list / listPage        — enumerate keys under prefix, whole / a page
 /// copy                   — duplicate from one key to another
 /// updateMetadata         — change content-type / metadata in place
-/// materialize            — platform-local handle for non-Dart code
 /// ```
 ///
 /// Implementations shipped with cellar:
@@ -71,9 +71,9 @@ import 'package:cellar/src/core/write_options.dart';
 // 1. No filesystem paths on regular CRUD. No resolveAbsolutePath(),
 //    no getFilePath(). Paths leak the local backend's implementation
 //    detail. IndexedDB has no paths; remote stores have none. When non-Dart
-//    code needs to consume stored bytes, use [materialize] — it
-//    returns a platform-local handle abstracted across every backend
-//    (blob URL on web, original path on local files).
+//    code needs to consume stored bytes, use the `materializer` capability —
+//    it returns a platform-local handle (blob URL on web, original path on
+//    local files) on a backend that has one.
 //
 // 2. No disk-space queries. `availableDiskSpace()` was always a lie —
 //    IndexedDB can't report it, and native answers vary by OS quota.
@@ -89,7 +89,7 @@ import 'package:cellar/src/core/write_options.dart';
 //    a specific key format. Now the caller says encrypt: true/false/null
 //    explicitly. The backend never inspects the key string.
 //
-// 5. 14 methods, not more. Every method must be implementable by local
+// 5. 13 methods, not more. Every method must be implementable by local
 //    filesystem, IndexedDB, a remote store. If a method only works on one
 //    backend, it doesn't belong here.
 abstract interface class StorageBackend {
@@ -106,7 +106,7 @@ abstract interface class StorageBackend {
   /// condition that does not hold throws `PreconditionFailedError` and
   /// changes nothing; the check is part of the commit, so no other change of
   /// the key lands between it and the write. A backend whose
-  /// `capabilities.conditions` is false throws `ConditionsUnsupportedError`
+  /// `capabilities.conditions` is false throws `CapabilityMissingError`
   /// for a write that carries one. Both together is an [ArgumentError].
   ///
   /// Throws `KeyConflictError`, and writes nothing, when [key] is below an
@@ -163,7 +163,7 @@ abstract interface class StorageBackend {
   /// is that one; a key that holds no object, or another version, throws
   /// `PreconditionFailedError` and changes nothing. Without it, a missing key
   /// is a silent success. A backend whose `capabilities.conditions` is false
-  /// throws `ConditionsUnsupportedError` when [ifMatch] is given.
+  /// throws `CapabilityMissingError` when [ifMatch] is given.
   Future<void> delete(String key, {String? ifMatch});
 
   /// Delete every object whose key starts with [prefix] (batch delete).
@@ -236,67 +236,12 @@ abstract interface class StorageBackend {
   /// `ObjectInfo.version` is that one; a key that holds no object, or another
   /// version, throws `PreconditionFailedError` (never `FileNotFoundError`)
   /// and changes nothing. A backend whose `capabilities.conditions` is false
-  /// throws `ConditionsUnsupportedError` when [ifMatch] is given.
+  /// throws `CapabilityMissingError` when [ifMatch] is given.
   Future<void> updateMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
-  });
-
-  // ── Materialize ──
-
-  /// Make a stored object available as a platform-local accessible resource.
-  ///
-  /// Returns a [MaterializedFile]: on native a file, with its filesystem
-  /// `path` (usable for FFI, platform channels, native plugins
-  /// taking a `File`/path, OS file dialogs, mmap); on web a Blob URL in `uri`
-  /// (usable in `<audio>`/`<img>`/`<video>` `src`, `fetch()`, anchor
-  /// downloads, Web Workers). Either is LOCAL to this device — it
-  /// MUST NOT be persisted, synced, or shared across devices.
-  ///
-  /// ## Parameters
-  ///
-  /// [decrypt] — if `true` and the underlying file is encrypted, the
-  /// materialized file contains plaintext. If `false`, the raw stored bytes
-  /// (possibly ciphertext) are returned. For unencrypted files the flag has
-  /// no effect. Default: `true` (callers usually want readable content).
-  ///
-  /// [exclusive] — if `true`, the caller gets a private copy they may
-  /// modify or delete. If `false`, the caller gets shared access; on the
-  /// filesystem this is a hard link to the stored file (no copy), which a
-  /// write or a delete of the key does not change. Default: `false`.
-  ///
-  /// ## Behavior matrix
-  ///
-  /// | Backend   | encrypted? | decrypt | exclusive | Result                        |
-  /// |-----------|-----------|---------|-----------|-------------------------------|
-  /// | Local     | no        | any     | false     | Hard link to the stored file (no copy); where links are refused, the path of an open descriptor on Linux and Android, the object's own path elsewhere |
-  /// | Local     | no        | any     | true      | Copy in the bucket's handles folder |
-  /// | Local     | yes       | true    | false     | Decrypt to the plaintext store (shared; removed at the last release) |
-  /// | Local     | yes       | true    | true      | Decrypt to temp (caller owns; removed at release) |
-  /// | Local     | yes       | false   | false     | Original encrypted path       |
-  /// | Local     | yes       | false   | true      | Copy encrypted to temp        |
-  /// | IndexedDB | no        | any     | any       | Blob URL of a file of the origin private file system (a Blob in memory where the page cannot make files) |
-  /// | IndexedDB | yes       | true    | any       | Decrypt + the same Blob URL   |
-  /// | IndexedDB | yes       | false   | any       | Raw, the same Blob URL        |
-  ///
-  /// ## Lifecycle
-  ///
-  /// Call [MaterializedFile.release] when done.
-  /// - Local, `exclusive: false`, unencrypted: the link is removed (the
-  ///   stored file stays); where links are refused on Linux and Android, the
-  ///   descriptor is closed; on a filesystem with no links elsewhere, nothing.
-  /// - Local, `exclusive: false`, decrypted: the decrypted copy is shared by
-  ///   the handles of the object and removed when the last of them is
-  ///   released.
-  /// - Local, `exclusive: true`: the copy is removed.
-  /// - IndexedDB: the blob URL is revoked and the file is removed. The file
-  ///   uses the origin's storage until then, so release every handle.
-  Future<MaterializedFile> materialize(
-    String key, {
-    bool decrypt = true,
-    bool exclusive = false,
   });
 
   // ── Capabilities ──

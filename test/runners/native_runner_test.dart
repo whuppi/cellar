@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 
+import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
 import '../batteries/chunk_records_battery.dart';
@@ -98,6 +99,43 @@ void main() {
       encryptor: FakeEncryptor(),
       keyResolver: const FixedKeyResolver('conformance-key'),
     ),
+  );
+
+  // ── What each stack declares, and what a scope does without it ──
+  runCapabilityLaw(
+    'InMemoryBackend',
+    InMemoryBackend.new,
+    offers: {'move', 'storedBytes', 'conditions'},
+  );
+  runCapabilityLaw(
+    'ChunkedBackend over InMemory',
+    () => ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
+    offers: {'storedBytes', 'conditions', 'verifier'},
+  );
+  runCapabilityLaw(
+    'ChunkedBackend over a wrapper that hides a chunk store',
+    () => ChunkedBackend(
+      backing: CapabilityWrapper(AtomicBackend(InMemoryBackend())),
+      chunkSize: 64 * 1024,
+    ),
+    offers: {'storedBytes', 'conditions', 'verifier'},
+  );
+  runCapabilityLaw(
+    'ChunkedBackend over a chunk store',
+    () => ChunkedBackend(
+      backing: AtomicBackend(InMemoryBackend()),
+      chunkSize: 64 * 1024,
+    ),
+    offers: {'move', 'storedBytes', 'conditions', 'verifier'},
+  );
+  runCapabilityLaw(
+    'EncryptedBackend over InMemory',
+    () => EncryptedBackend(
+      inner: InMemoryBackend(),
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('conformance-key'),
+    ),
+    offers: {'move', 'storedBytes', 'conditions'},
   );
 
   // ── The feature batteries ──

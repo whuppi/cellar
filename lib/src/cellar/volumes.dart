@@ -27,7 +27,7 @@ import 'package:cellar/src/core/volume.dart';
 ///
 /// Every call on a `Cellar`'s volumes takes the bucket to use; on a scope's it
 /// is always null, since a scope is one bucket. Backends that host no
-/// volumes throw `VolumesUnsupportedError`.
+/// volumes throw `CapabilityMissingError`.
 final class Volumes {
   /// Volumes of the buckets [scopeFor] answers; for the scope of one bucket it
   /// answers that scope for a null bucket and refuses any other.

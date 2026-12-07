@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
+import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
 import '../batteries/chunk_records_battery.dart';
@@ -93,6 +94,43 @@ void main() {
     ),
   );
 
+  // ── What each stack declares, and what a scope does without it ──
+  runCapabilityLaw(
+    'InMemoryBackend',
+    InMemoryBackend.new,
+    offers: {'move', 'storedBytes', 'conditions'},
+  );
+  runCapabilityLaw(
+    'ChunkedBackend over InMemory',
+    () => ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
+    offers: {'storedBytes', 'conditions', 'verifier'},
+  );
+  runCapabilityLaw(
+    'ChunkedBackend over a wrapper that hides a chunk store',
+    () => ChunkedBackend(
+      backing: CapabilityWrapper(AtomicBackend(InMemoryBackend())),
+      chunkSize: 64 * 1024,
+    ),
+    offers: {'storedBytes', 'conditions', 'verifier'},
+  );
+  runCapabilityLaw(
+    'ChunkedBackend over a chunk store',
+    () => ChunkedBackend(
+      backing: AtomicBackend(InMemoryBackend()),
+      chunkSize: 64 * 1024,
+    ),
+    offers: {'move', 'storedBytes', 'conditions', 'verifier'},
+  );
+  runCapabilityLaw(
+    'EncryptedBackend over InMemory',
+    () => EncryptedBackend(
+      inner: InMemoryBackend(),
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('conformance-key'),
+    ),
+    offers: {'move', 'storedBytes', 'conditions'},
+  );
+
   // ── The same feature batteries ──
   runCoreBattery();
   runKeyHashBattery();
@@ -159,6 +197,39 @@ void main() {
     'IndexedDbBackend',
     create: () => IndexedDbBackend(dbName: 'cellar_conformance_${dbCounter++}'),
     supportsMaterialize: true,
+  );
+  runCapabilityLaw(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(dbName: 'cellar_capability_law_${dbCounter++}'),
+    offers: {
+      'volumes',
+      'move',
+      'storedBytes',
+      'conditions',
+      'verifier',
+      'materializer',
+    },
+  );
+  late IndexedDbBackend lawIdb;
+  runCapabilityLaw(
+    'EncryptedBackend over IndexedDbBackend',
+    () {
+      lawIdb = IndexedDbBackend(dbName: 'cellar_capability_law_${dbCounter++}');
+      return EncryptedBackend(
+        inner: lawIdb,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('conformance-key'),
+      );
+    },
+    closeInner: () => lawIdb.dispose(),
+    offers: {
+      'volumes',
+      'move',
+      'storedBytes',
+      'conditions',
+      'verifier',
+      'materializer',
+    },
   );
   SameKeyStack idbSameKeyStack({bool encrypted = false}) {
     final idb = IndexedDbBackend(

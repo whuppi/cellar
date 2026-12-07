@@ -7,7 +7,7 @@ import 'package:cellar/src/core/list_page.dart';
 
 /// In-memory [StorageBackend] for tests. No disk, no IndexedDB.
 ///
-/// Implements the full StorageBackend contract. `materialize` throws —
+/// Implements the full StorageBackend contract. It offers no `materializer` —
 /// in-memory has no filesystem, so use a real FileSystemBackend in tests
 /// that exercise materialize.
 ///
@@ -42,6 +42,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     conditions: conditions,
     otherWriters: null,
     verifier: null,
+    materializer: null,
   );
 
   /// A version no record has had before.
@@ -113,7 +114,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
       checkConditionsExclusive(options);
       _check(key, ifAbsent: options.ifAbsent, ifMatch: options.ifMatch);
     } else {
-      refuseWriteConditions(key, options);
+      refuseWriteConditions(key, options, runtimeType.toString());
     }
     requireFreeKey(key);
     final before = _data[key]?.length ?? 0;
@@ -136,7 +137,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     if (conditions) {
       checkConditionsExclusive(options);
     } else {
-      refuseWriteConditions(key, options);
+      refuseWriteConditions(key, options, runtimeType.toString());
     }
     final builder = BytesBuilder();
     await for (final chunk in byteStream) {
@@ -200,7 +201,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     if (conditions) {
       _check(key, ifAbsent: false, ifMatch: ifMatch);
     } else {
-      refuseMatchCondition(key, ifMatch);
+      refuseMatchCondition(key, ifMatch, runtimeType.toString());
     }
     final held = _data[key];
     if (held == null) return;
@@ -321,7 +322,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     if (conditions) {
       _check(key, ifAbsent: false, ifMatch: ifMatch);
     } else {
-      refuseMatchCondition(key, ifMatch);
+      refuseMatchCondition(key, ifMatch, runtimeType.toString());
     }
     if (!_data.containsKey(key)) {
       throw FileNotFoundError(key);
@@ -329,19 +330,6 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _contentType[key] = contentType;
     _metadata[key] = Map.of(metadata);
     _stamp(key);
-  }
-
-  @override
-  Future<MaterializedFile> materialize(
-    String key, {
-    bool decrypt = true,
-    bool exclusive = false,
-  }) {
-    checkNotDisposed();
-    throw UnsupportedError(
-      'InMemoryBackend.materialize: in-memory has no filesystem. Use '
-      'FileSystemBackend or wrap this in a backend that provides a real handle.',
-    );
   }
 
   @override

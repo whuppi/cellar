@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:cellar/src/cellar/volumes.dart';
+import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -9,6 +10,7 @@ import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
@@ -100,9 +102,13 @@ class StorageScope {
   /// the backend keeps none.
   ObjectVerifier? get verifier => _backend.capabilities.verifier;
 
+  /// What hands out a stored object as a platform-local handle, or null when
+  /// the backend has no file or URL to point at.
+  ObjectMaterializer? get materializer => _backend.capabilities.materializer;
+
   /// Reads the stored bytes of the scoped key once and compares them with the
-  /// checksum kept with the object. Throws [UnsupportedError] when the
-  /// backend keeps no checksums. On the filesystem a file another program
+  /// checksum kept with the object. Throws [CapabilityMissingError] for
+  /// `verifier` when the backend keeps no checksums. On the filesystem a file another program
   /// rewrote has another modification time than the checksum was kept for,
   /// and answers [VerifyOutcome.noChecksum]: only damage that leaves the size
   /// and time as they were is found.
@@ -110,9 +116,11 @@ class StorageScope {
     validateKey(path);
     final verifier = this.verifier;
     if (verifier == null) {
-      throw UnsupportedError(
-        '${_backend.runtimeType} keeps no checksum, so nothing can be '
-        'verified',
+      throw CapabilityMissingError(
+        key: path,
+        capability: 'verifier',
+        backend: _backend.runtimeType.toString(),
+        needed: 'it keeps no checksum, so nothing can be verified',
       );
     }
     return _forCaller(() => verifier.verify(key(path)));
@@ -284,7 +292,7 @@ class StorageScope {
   ///
   /// On a backend without conditions it is a read and a write, and a change
   /// made between them is lost; [ifMatch] there throws
-  /// `ConditionsUnsupportedError`.
+  /// `CapabilityMissingError`.
   Future<void> patchMetadata(
     String path, {
     Map<String, String> set = const {},
@@ -294,7 +302,9 @@ class StorageScope {
     validateKeyForWrite(path);
     validateMetadata(set);
     final conditions = _backend.capabilities.conditions;
-    if (ifMatch != null && !conditions) throw ConditionsUnsupportedError(path);
+    if (ifMatch != null && !conditions) {
+      throw conditionsMissing(path, _backend.runtimeType.toString());
+    }
     Future<void> change(ObjectInfo info, {required String? matching}) =>
         updateMetadata(
           path,
@@ -489,9 +499,11 @@ class StorageScope {
   VolumeHost _volumeHost({String? path}) {
     final host = _backend.capabilities.volumes;
     if (host == null) {
-      throw VolumesUnsupportedError(
+      throw CapabilityMissingError(
         key: path,
+        capability: 'volumes',
         backend: _backend.runtimeType.toString(),
+        needed: 'a volume needs a substrate an engine can open in place',
       );
     }
     return host;
@@ -726,16 +738,26 @@ class StorageScope {
 
   /// Materialize a stored object as a platform-local handle.
   ///
-  /// See [StorageBackend.materialize] for the full behavior matrix
-  /// across backends.
+  /// See [ObjectMaterializer.materialize] for the full behavior matrix
+  /// across backends. Throws [CapabilityMissingError] for `materializer`
+  /// when the backend hands out no handle.
   Future<MaterializedFile> materialize(
     String path, {
     bool decrypt = true,
     bool exclusive = false,
   }) {
     validateKey(path);
+    final materializer = this.materializer;
+    if (materializer == null) {
+      throw CapabilityMissingError(
+        key: path,
+        capability: 'materializer',
+        backend: _backend.runtimeType.toString(),
+        needed: 'a handle needs a file or a URL to point at',
+      );
+    }
     return _forCaller(
-      () => _backend.materialize(
+      () => materializer.materialize(
         key(path),
         decrypt: decrypt,
         exclusive: exclusive,

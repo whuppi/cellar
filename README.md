@@ -321,7 +321,7 @@ while (true) {
 
 `ifAbsent: true` writes only to a key that holds no object, which makes a write "create once". `delete` and `updateMetadata` take `ifMatch` too, and `patchMetadata` retries by itself, so two patches of one object at once both land. A condition that does not hold throws `PreconditionFailedError` with the `expected` and `actual` versions and changes nothing.
 
-The check is part of the commit, so it is exact against every isolate and process that uses the folder, and against every tab of the browser that uses the database. It is there on the native filesystem, on IndexedDB, on the chunk layer over a backend that has it, and on an encryption layer over any of them. On a backend of your own that offers none, `version` is null and a conditional call throws `ConditionsUnsupportedError` before it changes anything; read `backend.capabilities.conditions` to know.
+The check is part of the commit, so it is exact against every isolate and process that uses the folder, and against every tab of the browser that uses the database. It is there on the native filesystem, on IndexedDB, on the chunk layer over a backend that has it, and on an encryption layer over any of them. On a backend of your own that offers none, `version` is null and a conditional call throws `CapabilityMissingError` before it changes anything; read `backend.capabilities.conditions` to know.
 
 **Changing several objects as one step.** Write the new objects under new keys, then switch one small object that names them, with an `ifMatch` write. Readers read the small object first and follow it, so they see the old set or the new one, never a mix:
 
@@ -538,7 +538,7 @@ Native-only by design — it throws `UnsupportedError` at `open()` on web, so cr
 
 ### Bring your own backend
 
-`package:cellar/cellar_lowlevel.dart` exposes the raw pieces for hand-rolled stacks — every backend and decorator implements the same 14-method `StorageBackend` interface:
+`package:cellar/cellar_lowlevel.dart` exposes the raw pieces for hand-rolled stacks — every backend and decorator implements the same 13-method `StorageBackend` interface:
 
 ```dart
 import 'package:cellar/cellar.dart';
@@ -571,7 +571,7 @@ Future<void> main() async {
 
 The report lists every check as `PASS`, `FAIL` or `N/A`. `StorageBackendConformance(create: MyBackend.new).checks` gives the checks as a list, to run as one test each in the framework you use. Neither way needs a test framework in `dependencies`.
 
-What a backend can do beyond that contract is a value, `capabilities`. A backend that offers nothing extra answers `BackendCapabilities.none()`:
+What a backend can do beyond that contract is a value, `capabilities`: volumes, a native move, stored-bytes reports, conditions, a verifier and handles (`materializer`, an `ObjectMaterializer`, for the `materialize` call). A method of `StorageBackend` works on every backend; what a backend may lack is a field of that value, present or absent, and a call that needs a missing one throws `CapabilityMissingError`, naming the capability. A backend that offers nothing extra answers `BackendCapabilities.none()`:
 
 ```dart
 @override
@@ -593,11 +593,12 @@ class AuditedBackend extends ForwardingBackend {
     conditions: inner.capabilities.conditions,
     otherWriters: inner.capabilities.otherWriters,
     verifier: inner.capabilities.verifier,
+    materializer: inner.capabilities.materializer,
   );
 }
 ```
 
-Over a stack that offers no host, every call of `cellar.volumes` throws `VolumesUnsupportedError`, and the bulk operations work on the objects alone.
+Over a stack that offers no host, every call of `cellar.volumes` throws `CapabilityMissingError`, and the bulk operations work on the objects alone. A backend that hands out handles implements `ObjectMaterializer` beside `StorageBackend` and offers itself as `materializer: this`; one that cannot has no `materialize` method and passes `materializer: null`.
 
 ---
 
@@ -633,7 +634,7 @@ try {
 | `InvalidKeyError` | Key violates the grammar, or a write's key has a segment that names one of cellar's own filesystem files (`.meta.json`, `.cellar_write.`, `.cellar_tombstone.`) |
 | `KeyConflictError` | A write would make a key both an object and a folder of objects (`a` and `a/x`); carries `key` and `conflictsWith`, and nothing was written |
 | `PreconditionFailedError` | A write with `ifAbsent` or `ifMatch`, or a delete or metadata change with `ifMatch`, found the object in another state; carries `key`, `expected` and `actual` (the version now, null for no object), and nothing was changed |
-| `ConditionsUnsupportedError` | A conditional call on a backend that cannot check a condition (`capabilities.conditions` is false); nothing was changed |
+| `CapabilityMissingError` | The call needs an ability the backend does not offer (`capabilities.conditions`, `volumes`, `storedBytes`, `verifier` or `materializer`); carries `capability`, `backend` and `needed`, and nothing was changed |
 | `WriteError` | The write itself failed (permission denied, a failed flush, a device error, the browser aborted the transaction); on the filesystem, any `FileSystemException` of a write, delete, copy or metadata change |
 | `StorageFullError` | A `WriteError` for a full store: on the filesystem, the disk has no room or the user is over their quota; on web, the origin's storage quota is used up. The write did not happen; free space or tell the user |
 | `ReadError` | The store could not be read (permission denied, a device error, a closed browser connection). A key that is not there is never this: it is `FileNotFoundError` |

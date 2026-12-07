@@ -219,40 +219,43 @@ class PreconditionFailedError extends StorageError {
       'PreconditionFailedError($key, expected: $expected, actual: $actual)';
 }
 
-/// A conditional change was asked of a backend that cannot check one.
+/// The stack was asked for something its backend does not offer.
 ///
-/// A backend whose `capabilities.conditions` is false throws it, before it
-/// changes anything, for a call that carries `ifAbsent` or `ifMatch`. It never
-/// performs the call without the condition: a caller that asked for "only if
-/// unchanged" is never given "whatever the state".
-class ConditionsUnsupportedError extends StorageError {
-  /// [key] is the object the conditional call named.
-  const ConditionsUnsupportedError(String key)
-    : super('This backend cannot check conditions', key: key);
+/// Every optional ability of a backend is a field of `BackendCapabilities`,
+/// present or absent, and absence is declared, never thrown from inside an
+/// operation. The layer the application talks to turns a call that needs an
+/// absent ability into this error, before it changes anything. A backend
+/// itself throws it for one thing only: a write, a delete or a metadata change
+/// that carries `ifAbsent` or `ifMatch` when its `capabilities.conditions` is
+/// false. It never performs such a call without the condition: a caller that
+/// asked for "only if unchanged" is never given "whatever the state".
+class CapabilityMissingError extends StorageError {
+  /// [capability] is the name of the `BackendCapabilities` field that is
+  /// absent (`conditions`, `volumes`, `storedBytes`, `verifier` or
+  /// `materializer`); [backend] names the stack that lacks it, for the
+  /// message a developer reads; [needed] says in a sentence what asked for it.
+  /// [key] is the object or volume the call named, or null for a call that
+  /// names none.
+  const CapabilityMissingError({
+    super.key,
+    required this.capability,
+    required this.backend,
+    this.needed,
+  }) : super('This backend does not offer the capability');
 
-  @override
-  String toString() => 'ConditionsUnsupportedError($key)';
-}
+  /// The name of the `BackendCapabilities` field the backend lacks.
+  final String capability;
 
-/// The backend stack cannot hold a volume.
-///
-/// Thrown by the volume doors of a scope or a `Cellar` when the bucket's
-/// `capabilities.volumes` is null: the backend is not a host (an in-memory
-/// backend, a remote store), or a decorator wraps one that is not. Volumes
-/// need a substrate an engine can open in place; not every backend has one,
-/// and that is the design, not a gap.
-class VolumesUnsupportedError extends StorageError {
-  /// [key] is the volume asked for, or null for a call that names none;
-  /// [backend] names the stack that refused, for the message a developer
-  /// reads.
-  const VolumesUnsupportedError({super.key, required this.backend})
-    : super('Volumes are not supported by this backend');
-
-  /// A label for the refusing backend (its class name).
+  /// A label for the backend that lacks it (its class name).
   final String backend;
 
+  /// What needed the capability, or null when the call itself is the answer.
+  final String? needed;
+
   @override
-  String toString() => 'VolumesUnsupportedError($key): $backend';
+  String toString() =>
+      'CapabilityMissingError($key): $backend has no $capability'
+      '${needed == null ? '' : ' ($needed)'}';
 }
 
 /// A volume cannot be removed from under the engine that holds it open.

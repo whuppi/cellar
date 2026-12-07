@@ -69,8 +69,8 @@ void runChecksumCellarBattery() {
       expect(await cellar.verify('a'), VerifyOutcome.noChecksum);
     }, timeout: t(10));
 
-    test('a stack with no verifier is an UnsupportedError that names the '
-        'bucket', () async {
+    test('a stack with no verifier is a CapabilityMissingError for the '
+        'verifier that names the bucket', () async {
       final cellar = Cellar.withBackends({
         'main': InMemoryBackend(),
       }, defaultBucket: 'main');
@@ -80,11 +80,9 @@ void runChecksumCellarBattery() {
       await expectLater(
         cellar.verify('a'),
         throwsA(
-          isA<UnsupportedError>().having(
-            (e) => e.message,
-            'message',
-            contains('"main"'),
-          ),
+          isA<CapabilityMissingError>()
+              .having((e) => e.capability, 'capability', 'verifier')
+              .having((e) => e.needed, 'needed', contains('"main"')),
         ),
       );
     }, timeout: t(10));

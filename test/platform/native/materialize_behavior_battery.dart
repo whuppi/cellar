@@ -134,6 +134,18 @@ class _CountingBackend extends ForwardingBackend {
   int writeStreamCalls = 0;
 
   @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    chunkStore: null,
+    move: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    otherWriters: null,
+    verifier: null,
+    materializer: inner.capabilities.materializer,
+  );
+
+  @override
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, [
@@ -146,10 +158,22 @@ class _CountingBackend extends ForwardingBackend {
 
 /// Removes the object once, just before its first materialize, as another
 /// instance that wipes the store between the check and the call does.
-class _VanishingOnce extends ForwardingBackend {
+class _VanishingOnce extends ForwardingBackend implements ObjectMaterializer {
   _VanishingOnce(super.inner);
 
   bool armed = true;
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    chunkStore: null,
+    move: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    otherWriters: null,
+    verifier: null,
+    materializer: this,
+  );
 
   @override
   Future<MaterializedFile> materialize(
@@ -161,7 +185,11 @@ class _VanishingOnce extends ForwardingBackend {
       armed = false;
       await inner.delete(key);
     }
-    return super.materialize(key, decrypt: decrypt, exclusive: exclusive);
+    return inner.capabilities.materializer!.materialize(
+      key,
+      decrypt: decrypt,
+      exclusive: exclusive,
+    );
   }
 }
 

@@ -12,7 +12,7 @@ import 'package:cellar/cellar_lowlevel.dart'
     show
         BackendCapabilities,
         ChunkedBackend,
-        ConditionsUnsupportedError,
+        CapabilityMissingError,
         EncryptedBackend,
         FileNotFoundError,
         ForwardingBackend,
@@ -186,7 +186,13 @@ void _patch() {
       expect((await backend.head('k'))!.metadata, {'a': '1'});
       await expectLater(
         scope.patchMetadata('k', set: {'a': '2'}, ifMatch: 'x-y'),
-        throwsA(isA<ConditionsUnsupportedError>()),
+        throwsA(
+          isA<CapabilityMissingError>().having(
+            (e) => e.capability,
+            'capability',
+            'conditions',
+          ),
+        ),
       );
       expect((await backend.head('k'))!.metadata, {'a': '1'});
     });
