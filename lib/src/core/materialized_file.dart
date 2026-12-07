@@ -9,6 +9,8 @@
 /// - **Web**: a Blob URL (`blob:https://app.example.com/uuid`) in [uri], for
 ///   any browser API that takes a URL: `<audio src>`, `<img src>`,
 ///   `<video src>`, anchor downloads, `fetch()`, Web Workers. [path] is null.
+///   The URL is a file of the origin private file system, which a browser
+///   reads at any size, and which uses the origin's storage until [release].
 ///
 /// The file or URL is local to this device and this session. Do not persist
 /// it, sync it across devices, or keep it after [release].
@@ -70,6 +72,7 @@ class MaterializedFile {
   /// - Local + `exclusive: true`: removes the copy.
   /// - Local + `exclusive: false` + decrypted: the decrypted copy is removed
   ///   when the last handle of the object is released.
-  /// - Web (IndexedDB): revokes the Blob URL.
+  /// - Web (IndexedDB): revokes the Blob URL and removes the file of the
+  ///   origin private file system that it names.
   Future<void> release() => _released ??= _release();
 }

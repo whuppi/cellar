@@ -259,6 +259,7 @@ Every directory name, IndexedDB database and store name, metadata key and sideca
 - Fixed a lifecycle pass deleting an object that was rewritten after the pass listed it — each victim is looked at again first, and one that changed is kept
 - Fixed an `open` that failed part way (a later bucket's backend, a wipe on open) leaving the earlier backends open and the lifecycle timer running — it now disposes what the cellar built, never the backends you gave `Cellar.withBackends`, and `open` can be called again
 - Fixed two lifecycle passes running on one bucket at once, and `close` returning while a pass still ran — a bucket runs one pass at a time, and `close` stops a running pass before it disposes any backend
+- Fixed a materialized object on web failing to read above a few hundred megabytes, since it was held in memory whole — it is now a file of the origin private file system that uses the origin's storage until `release()` removes it, so release every handle
 
 ## 1.0.0-dev.0
 

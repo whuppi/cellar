@@ -64,7 +64,9 @@ class IndexedDbBackend extends ChunkedBackend {
   /// coordinated through Web Locks, so two tabs on one store never remove
   /// the chunks of a write that is filling or a read that is running. A page
   /// that is not a secure context has no Web Locks: [onNotice] hears, once,
-  /// that two tabs on the store are not coordinated.
+  /// that two tabs on the store are not coordinated. A page that cannot keep
+  /// a materialized object as a file of the origin private file system makes
+  /// it a Blob in memory instead: [onNotice] hears that, once, too.
   ///
   /// Chunk records that a tab left when it died mid-write are removed by the
   /// next commit or delete of their key, or by [sweep]. A `Cellar` starts a
@@ -75,10 +77,13 @@ class IndexedDbBackend extends ChunkedBackend {
     Durability durability = Durability.relaxed,
     super.chunkSize = ChunkedBackend.defaultChunkSize,
     void Function(String message)? onNotice,
-  }) : super(
+  }) : _onNotice = onNotice,
+       super(
          backing: _RawIndexedDbBackend(dbName: dbName, durability: durability),
          coordination: _coordinationOf(dbName, onNotice),
        );
+
+  final void Function(String message)? _onNotice;
 
   /// The coordination of the database [dbName]: Web Locks when the global
   /// scope has them, else this instance alone, which [onNotice] is told.
@@ -195,6 +200,11 @@ class IndexedDbBackend extends ChunkedBackend {
   /// done, so it never waits on an engine. Each database that goes takes its
   /// tombstone with it.
   ///
+  /// It also removes the files of materialized objects that a closed tab or
+  /// worker left in the origin private file system: an instance folder of
+  /// this database whose handle lock nobody holds. A folder whose lock is
+  /// held belongs to a live backend object and stays.
+  ///
   /// A `Cellar` starts it, without waiting, for each bucket it opens: an
   /// open is never slower for it. A caller that uses this class directly calls
   /// it itself.
@@ -208,6 +218,7 @@ class IndexedDbBackend extends ChunkedBackend {
       if (tombstone.copy && !tombstone.putAt.isBefore(cutoff)) continue;
       await _discard(tombstone.name);
     }
+    await _sweepHandles();
   }
 
   /// How old the tombstone of a copy must be before the sweep takes it for
@@ -307,13 +318,32 @@ class IndexedDbBackend extends ChunkedBackend {
   /// anchor downloads). NOT usable with native FFI — which doesn't run
   /// on web anyway.
   ///
-  /// ## Memory
+  /// ## The file
   ///
-  /// Reads each chunk record once (O(chunk size) in JS heap per
-  /// iteration) and hands it off to the `Blob` constructor as one of N
-  /// parts. The browser keeps blob parts in IndexedDB-backed memory
-  /// rather than concatenating them in the JS heap. End-to-end memory
-  /// is O(chunk size), regardless of total file size.
+  /// The object's chunks are read one at a time and written to a file of the
+  /// origin private file system, `cellar-handles/d-<database>/<instance>/<n>`,
+  /// and the URL is that file's. A file the browser holds on disk reads back
+  /// at any size, and the heap holds one chunk. While a backend object has a
+  /// handle it holds the Web Lock `cellar h <database> <instance>`;
+  /// [sweepTombstones] removes the folder of an instance whose lock nobody
+  /// holds, so a tab that died leaves nothing for long. The file is the
+  /// handle's own: [MaterializedFile.release] revokes the URL and removes it,
+  /// and nothing else does while the handle lives, so an overwrite or a
+  /// delete of the key leaves the handle's bytes as they were. The copy uses
+  /// the origin's storage until it is released.
+  ///
+  /// A write the browser refuses for lack of room is a [StorageFullError]; any
+  /// other failure of the file is a [ReadError].
+  ///
+  /// ## Without the file
+  ///
+  /// A page with no `navigator.storage.getDirectory`, no `createWritable` on
+  /// a file handle (Chrome before 86, Firefox before 111, Safari before 26),
+  /// no Web Locks, or one that refuses them (a `SecurityError`, a
+  /// `NotSupportedError` or a `TypeError` on first use) gets a `Blob` built
+  /// from one `Blob` per chunk, and `onNotice` hears of it once. The decision
+  /// is made once per object. Such a Blob may not be readable above a few
+  /// hundred megabytes: a read of it fails.
   ///
   /// ## Decrypt + exclusive
   ///
@@ -322,9 +352,8 @@ class IndexedDbBackend extends ChunkedBackend {
   /// this code is reached on encrypted bytes, the blob URL exposes the
   /// ciphertext.
   ///
-  /// [exclusive] is also a no-op: every call creates a fresh blob URL
-  /// pointing at independent buffers, so callers always get an
-  /// independent handle. [MaterializedFile.release] revokes the URL.
+  /// [exclusive] is also a no-op: every call makes a handle of its own, so
+  /// callers always get an independent handle.
   @override
   Future<MaterializedFile> materialize(
     String key, {
@@ -332,40 +361,304 @@ class IndexedDbBackend extends ChunkedBackend {
     bool exclusive = false,
   }) async {
     // A reader of the object, so an overwrite meanwhile leaves the chunks
-    // this call is reading in place until the blob is built.
-    return readingObject(key, (manifest) async {
-      // Read each chunk via the backing's raw record API, building a
-      // JSAny[] for the Blob constructor. Per the Blob spec, parts are
-      // referenced — not concatenated — until the blob's bytes are
-      // actually requested. End-to-end memory stays O(chunkSize). A failure
-      // names the object, not the chunk record.
-      final parts = <JSAny>[];
-      for (var i = 0; i < manifest.chunkCount; i++) {
-        final bytes = await readChunk(key, manifest.generation, i);
-        parts.add(bytes.toJS);
-      }
+    // this call is reading in place until the handle is built. The browser
+    // refusing to make the file, the blob or its URL is a failed read.
+    return readingObject(
+      key,
+      (manifest) => _reading(key, () async {
+        final folder = await _takeHandleSlot();
+        if (folder == null) return _blobHandle(key, manifest);
+        return _fileHandle(key, manifest, folder);
+      }),
+    );
+  }
 
-      // The browser refusing to build the blob or its URL is a failed read.
-      final url = await _reading(key, () async {
-        final blob = manifest.contentType != null
-            ? web.Blob(
-                parts.toJS,
-                web.BlobPropertyBag(type: manifest.contentType!),
-              )
-            : web.Blob(parts.toJS);
-        return web.URL.createObjectURL(blob);
+  /// A Blob built a part at a time: one `Blob` per chunk as it is read, then
+  /// one of those.
+  Future<MaterializedFile> _blobHandle(
+    String key,
+    ChunkedManifest manifest,
+  ) async {
+    final parts = <JSAny>[];
+    for (var i = 0; i < manifest.chunkCount; i++) {
+      final bytes = await readChunk(key, manifest.generation, i);
+      parts.add(web.Blob([bytes.toJS].toJS));
+    }
+    final blob = manifest.contentType != null
+        ? web.Blob(parts.toJS, web.BlobPropertyBag(type: manifest.contentType!))
+        : web.Blob(parts.toJS);
+    final url = web.URL.createObjectURL(blob);
+    return MaterializedFile.url(
+      uri: Uri.parse(url),
+      key: key,
+      isSnapshot: true,
+      release: () async {
+        web.URL.revokeObjectURL(url);
+      },
+    );
+  }
+
+  /// A file of [folder], written a chunk at a time, and its URL. The slot
+  /// [_takeHandleSlot] gave is given back when the handle is released, or
+  /// here when the file cannot be made.
+  Future<MaterializedFile> _fileHandle(
+    String key,
+    ChunkedManifest manifest,
+    web.FileSystemDirectoryHandle folder,
+  ) async {
+    final name = '${_nextHandle++}';
+    final String url;
+    try {
+      final file = await folder
+          .getFileHandle(name, web.FileSystemGetFileOptions(create: true))
+          .toDart;
+      final writable = await file.createWritable().toDart;
+      try {
+        for (var i = 0; i < manifest.chunkCount; i++) {
+          final bytes = await readChunk(key, manifest.generation, i);
+          await writable.write(bytes.toJS).toDart;
+        }
+        await writable.close().toDart;
+      } catch (_) {
+        try {
+          await writable.abort().toDart;
+        } catch (_) {
+          // The write failed already; the file is removed below.
+        }
+        rethrow;
+      }
+      final stored = await file.getFile().toDart;
+      final contentType = manifest.contentType;
+      url = web.URL.createObjectURL(
+        contentType == null
+            ? stored
+            : stored.slice(0, stored.size, contentType),
+      );
+    } catch (error, stack) {
+      await _removeHandleFile(folder, name);
+      await _giveBackHandleSlot();
+      if (error is! StorageError &&
+          _jsErrorName(error) == 'QuotaExceededError') {
+        Error.throwWithStackTrace(mapWriteFailure(key, error), stack);
+      }
+      rethrow;
+    }
+    return MaterializedFile.url(
+      uri: Uri.parse(url),
+      key: key,
+      isSnapshot: true,
+      release: () async {
+        web.URL.revokeObjectURL(url);
+        await _removeHandleFile(folder, name);
+        await _giveBackHandleSlot();
+      },
+    );
+  }
+
+  /// Removes the file [name] of [folder]. A failure is swallowed: the sweep
+  /// takes what is left.
+  Future<void> _removeHandleFile(
+    web.FileSystemDirectoryHandle folder,
+    String name,
+  ) async {
+    try {
+      await folder.removeEntry(name).toDart;
+    } catch (_) {
+      // The sweep of a later backend object takes it.
+    }
+  }
+
+  /// 16 lowercase hex digits drawn once, naming this object's folder and lock.
+  late final String _handleInstance = _newIncarnation();
+
+  int _nextHandle = 0;
+
+  /// The handles this object has made and not yet released.
+  int _liveHandles = 0;
+
+  /// Lets go of the handle lock; set while [_liveHandles] is above zero.
+  void Function()? _letGoHandleLock;
+
+  /// Whether handles are files: null until the first one decides it.
+  bool? _handlesAreFiles;
+
+  /// Forces the fallback of a page that cannot make files, for a test that
+  /// sets it before the first handle of an object and restores it after.
+  @visibleForTesting
+  static bool handlesInBlobs = false;
+
+  /// Handle bookkeeping runs one at a time, so the lock is taken before the
+  /// first file is made and let go after the last one is released.
+  Future<void> _handleTurn = Future<void>.value();
+
+  Future<T> _inHandleTurn<T>(Future<T> Function() body) {
+    final run = _handleTurn.then((_) => body());
+    _handleTurn = run.then<void>((_) {}, onError: (_) {});
+    return run;
+  }
+
+  /// Counts one more live handle and answers the folder its file goes in, or
+  /// null when handles are Blobs. The first live handle takes the lock.
+  Future<web.FileSystemDirectoryHandle?> _takeHandleSlot() =>
+      _inHandleTurn(() async {
+        if (_handlesAreFiles == false) return null;
+        final locks = globalLockManager();
+        if (_handlesAreFiles == null &&
+            (handlesInBlobs ||
+                locks == null ||
+                _storageManager() == null ||
+                !_canCreateWritable())) {
+          _useBlobHandles();
+          return null;
+        }
+        void Function()? taken;
+        try {
+          if (_liveHandles == 0) {
+            taken = await holdLock(
+              locks!,
+              handleLockName(_raw.dbName, _handleInstance),
+            );
+          }
+          var folder = await _storageManager()!.getDirectory().toDart;
+          for (final name in [
+            _handlesFolder,
+            _handleDatabaseFolder,
+            _handleInstance,
+          ]) {
+            folder = await folder
+                .getDirectoryHandle(
+                  name,
+                  web.FileSystemGetDirectoryOptions(create: true),
+                )
+                .toDart;
+          }
+          if (taken != null) _letGoHandleLock = taken;
+          _liveHandles++;
+          _handlesAreFiles = true;
+          return folder;
+        } catch (error) {
+          taken?.call();
+          if (_handlesAreFiles == null && _pageRefusesFiles(error)) {
+            _useBlobHandles();
+            return null;
+          }
+          rethrow;
+        }
       });
 
-      return MaterializedFile.url(
-        uri: Uri.parse(url),
-        key: key,
-        isSnapshot: true,
-        release: () async {
-          web.URL.revokeObjectURL(url);
-        },
+  Future<void> _giveBackHandleSlot() => _inHandleTurn(() async {
+    _liveHandles--;
+    if (_liveHandles == 0) {
+      final letGo = _letGoHandleLock;
+      _letGoHandleLock = null;
+      letGo?.call();
+    }
+  });
+
+  void _useBlobHandles() {
+    _handlesAreFiles = false;
+    try {
+      _onNotice?.call(
+        'The origin private file system or Web Locks are not available '
+        'here: a materialized object of the database "${_raw.dbName}" is a '
+        'Blob in memory, which may not be readable above a few hundred '
+        'megabytes.',
       );
-    });
+    } catch (_) {
+      // A notice is told, never a reason to fail a materialize.
+    }
   }
+
+  /// Removes the folder of every instance of this database whose backend
+  /// object is gone: one whose handle lock this call is granted. A failure is
+  /// swallowed per folder, and for the walk as a whole.
+  Future<void> _sweepHandles() async {
+    final locks = globalLockManager();
+    final storage = _storageManager();
+    if (locks == null || storage == null) return;
+    try {
+      final root = await storage.getDirectory().toDart;
+      final handles = await root.getDirectoryHandle(_handlesFolder).toDart;
+      final database = await handles
+          .getDirectoryHandle(_handleDatabaseFolder)
+          .toDart;
+      final instances = <String>[];
+      final names = database.callMethod<JSObject>('keys'.toJS);
+      while (true) {
+        final step = await names
+            .callMethod<JSPromise<JSObject>>('next'.toJS)
+            .toDart;
+        if (step.getProperty<JSBoolean>('done'.toJS).toDart) break;
+        instances.add(step.getProperty<JSString>('value'.toJS).toDart);
+      }
+      for (final instance in instances) {
+        if (instance == _handleInstance) continue;
+        try {
+          final letGo = await holdLock(
+            locks,
+            handleLockName(_raw.dbName, instance),
+            ifAvailable: true,
+          );
+          if (letGo == null) continue;
+          try {
+            await database
+                .removeEntry(
+                  instance,
+                  web.FileSystemRemoveOptions(recursive: true),
+                )
+                .toDart;
+          } finally {
+            letGo();
+          }
+        } catch (_) {
+          // The next sweep takes it.
+        }
+      }
+    } catch (_) {
+      // No folder of handles yet, or the browser refused the walk.
+    }
+  }
+
+  /// The folder of the origin private file system that holds every handle.
+  static const String _handlesFolder = 'cellar-handles';
+
+  /// The folder of this database's handles. The prefix keeps the name a
+  /// folder can have whatever the database is called: `.` and `..` are none.
+  String get _handleDatabaseFolder => 'd-${Uri.encodeComponent(_raw.dbName)}';
+
+  /// The storage manager of the global scope, or null when it has no
+  /// `getDirectory`.
+  static web.StorageManager? _storageManager() {
+    final navigator = globalContext.getProperty<JSAny?>('navigator'.toJS);
+    if (navigator.isUndefinedOrNull) return null;
+    final storage = (navigator! as JSObject).getProperty<JSAny?>(
+      'storage'.toJS,
+    );
+    if (storage.isUndefinedOrNull) return null;
+    return (storage! as JSObject).has('getDirectory')
+        ? storage as web.StorageManager
+        : null;
+  }
+
+  /// Whether a file handle of this page can be written with `createWritable`.
+  static bool _canCreateWritable() {
+    final handle = globalContext.getProperty<JSAny?>(
+      'FileSystemFileHandle'.toJS,
+    );
+    if (handle.isUndefinedOrNull) return false;
+    final prototype = (handle! as JSObject).getProperty<JSAny?>(
+      'prototype'.toJS,
+    );
+    return !prototype.isUndefinedOrNull &&
+        (prototype! as JSObject).has('createWritable');
+  }
+
+  /// Whether [error] says the page does not allow files or locks at all.
+  static bool _pageRefusesFiles(Object error) => const {
+    'SecurityError',
+    'NotSupportedError',
+    'TypeError',
+  }.contains(_jsErrorName(error));
 }
 
 // ══════════════════════════════════════════════════════════════════════════

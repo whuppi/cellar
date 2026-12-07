@@ -349,6 +349,37 @@ void registerMaterializeBehaviorTests() {
       );
 
       test(
+        'the one-shot plaintext entry is gone while its handle is held',
+        () async {
+          final h = await encryptedNoCache.materialize(
+            'secret',
+            decrypt: true,
+            exclusive: true,
+          );
+          // The store that received the entry lists nothing of the marker,
+          // and the handle, a snapshot, still reads the plaintext.
+          expect(
+            (await innerAdapter.list(
+              '',
+            )).where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
+            isEmpty,
+          );
+          expect(
+            await File(h.path!).readAsBytes(),
+            Uint8List.fromList('plaintext'.codeUnits),
+          );
+          await h.release();
+          expect(await File(h.path!).exists(), isFalse);
+          expect(
+            (await innerAdapter.list(
+              '',
+            )).where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
+            isEmpty,
+          );
+        },
+      );
+
+      test(
         'no cache wired: decrypt=true works, fresh plaintext each call',
         () async {
           final h = await encryptedNoCache.materialize('secret', decrypt: true);
@@ -572,19 +603,19 @@ void registerMaterializeBehaviorTests() {
         await h.release();
       });
 
-      test('cacheless temps are hidden from list() while held', () async {
+      test('cacheless temps are not listed while held', () async {
         final enc = build();
         await enc.write('k', Uint8List.fromList('data'.codeUnits));
         final h = await enc.materialize('k', exclusive: true);
 
-        // The temp physically exists in the inner store…
+        // The handle is a snapshot, so the temp left the inner store at once…
         expect(
           (await innerAdapter.list(
             '',
           )).where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
-          hasLength(1),
+          isEmpty,
         );
-        // …but the decorator never shows it as a user object.
+        // …and the decorator never shows one as a user object.
         expect(
           (await enc.list(
             '',

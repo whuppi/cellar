@@ -19,6 +19,51 @@ String fillLockName(String dbName, String key, int generation) =>
     'cellar f ${Uri.encodeComponent(dbName)} '
     '${Uri.encodeComponent(key)} $generation';
 
+/// The Web Lock name of the live handles of the backend object [instance] of
+/// the database [dbName]: held by that object while it has a handle, so a
+/// sweep that is granted it knows the instance is gone.
+String handleLockName(String dbName, String instance) =>
+    'cellar h ${Uri.encodeComponent(dbName)} $instance';
+
+/// Takes the exclusive lock [name] of [locks] and keeps it until the returned
+/// function is called, or answers null when [ifAvailable] and the lock is
+/// held. The lock is held by a promise only the release function settles; the
+/// browser also releases it when the document unloads or the worker ends.
+Future<void Function()?> holdLock(
+  web.LockManager locks,
+  String name, {
+  bool ifAvailable = false,
+}) {
+  final granted = Completer<void Function()?>();
+  final release = Completer<void>();
+  final callback = ((JSAny? lock) {
+    if (lock.isUndefinedOrNull) {
+      granted.complete(null);
+      return null;
+    }
+    granted.complete(() {
+      if (!release.isCompleted) release.complete();
+    });
+    return release.future.then<JSAny?>((_) => null).toJS;
+  }).toJS;
+  unawaited(
+    locks
+        .request(
+          name,
+          web.LockOptions(mode: 'exclusive', ifAvailable: ifAvailable),
+          callback,
+        )
+        .toDart
+        .then<void>(
+          (_) {},
+          onError: (Object error, StackTrace stack) {
+            if (!granted.isCompleted) granted.completeError(error, stack);
+          },
+        ),
+  );
+  return granted.future;
+}
+
 /// The lock manager of the global scope (a window or a worker), or null when
 /// it has none: a page that is not a secure context, or an old browser.
 web.LockManager? globalLockManager() {
