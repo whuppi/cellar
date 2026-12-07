@@ -10,7 +10,7 @@ import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_materializer.dart';
@@ -993,7 +993,7 @@ class EncryptedBackend
   }
 
   @override
-  Future<MaterializedFile> materialize(
+  Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,
     bool exclusive = false,
@@ -1061,14 +1061,14 @@ class EncryptedBackend
   /// from the cache. While a handle of the same {key, mtime, size} is held,
   /// further calls reuse the entry — no re-decrypt. The entry is removed at
   /// the last dispose, so no plaintext stays at rest.
-  Future<MaterializedFile> _materializeViaCache(
+  Future<MaterializedObject> _materializeViaCache(
     StorageBackend cache,
     ObjectMaterializer cacheMaterializer,
     String key,
     ObjectInfo info,
   ) async {
     final cacheKey = _decryptCacheKey(key, info);
-    final MaterializedFile handle;
+    final MaterializedObject handle;
     try {
       handle = await _queue.run(cacheKey, () async {
         _cacheHolds[cacheKey] = (_cacheHolds[cacheKey] ?? 0) + 1;
@@ -1137,7 +1137,7 @@ class EncryptedBackend
   /// Removes every plaintext entry of the decrypt cache: what a process that
   /// died left there. Does nothing without a cache. A handle that another
   /// live instance holds is not disturbed where the cache hands out snapshots
-  /// (`MaterializedFile.isSnapshot`); that instance decrypts again at its
+  /// (`MaterializedObject.isSnapshot`); that instance decrypts again at its
   /// next `materialize`.
   Future<void> sweepDecryptCache() async {
     checkNotDisposed();
@@ -1171,7 +1171,7 @@ class EncryptedBackend
   /// app's designated plaintext area); only when there is no cache does
   /// it fall back to the inner store, under the reserved
   /// [decryptTempMarker] namespace.
-  Future<MaterializedFile> _materializeFresh(
+  Future<MaterializedObject> _materializeFresh(
     String key,
     ObjectMaterializer innerMaterializer,
   ) async {
@@ -1222,26 +1222,26 @@ class EncryptedBackend
 
   /// The plaintext that [handle] names in a store of plaintext, as the
   /// materialized form of [key].
-  MaterializedFile _plaintextOf(
-    MaterializedFile handle,
+  MaterializedObject _plaintextOf(
+    MaterializedObject handle,
     String key,
     Future<void> Function() release, {
     required bool isSnapshot,
   }) {
-    final path = handle.path;
-    return path == null
-        ? MaterializedFile.url(
-            uri: handle.uri,
-            key: key,
-            isSnapshot: isSnapshot,
-            dispose: release,
-          )
-        : MaterializedFile.file(
-            path: path,
-            key: key,
-            isSnapshot: isSnapshot,
-            dispose: release,
-          );
+    return switch (handle) {
+      MaterializedFile(:final path) => MaterializedFile(
+        path: path,
+        key: key,
+        isSnapshot: isSnapshot,
+        dispose: release,
+      ),
+      MaterializedUri(:final uri) => MaterializedUri(
+        uri: uri,
+        key: key,
+        isSnapshot: isSnapshot,
+        dispose: release,
+      ),
+    };
   }
 
   /// Delete crash leftovers under the [decryptTempMarker] namespace, in the

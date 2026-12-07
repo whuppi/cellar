@@ -16,6 +16,8 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
+import '../../harness/file_of.dart';
+import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
@@ -86,7 +88,7 @@ void registerFileSystemHandleTests() {
     Directory handles() => Directory('${dir.path}/.cellar/handles');
 
     Directory instanceOf(FileSystemBackend of, MaterializedFile handle) =>
-        File(handle.path!).parent.parent;
+        File(handle.path).parent.parent;
 
     setUp(() async {
       dir = await makeTempDir('handle_');
@@ -101,11 +103,14 @@ void registerFileSystemHandleTests() {
       final handle = await backend.materialize('doc/a.bin');
       addTearDown(handle.dispose);
 
-      expect(handle.path, startsWith('${dir.path}/.cellar/handles/'));
-      expect(handle.path, isNot('${dir.path}/doc/a.bin'));
-      expect(handle.path, endsWith('/a.bin'));
+      expect(
+        handle.path,
+        startsWith(systemPath('${dir.path}/.cellar/handles/')),
+      );
+      expect(handle.path, isNot(systemPath('${dir.path}/doc/a.bin')));
+      expect(handle.path, endsWith(systemPath('/a.bin')));
       expect(handle.isSnapshot, isTrue);
-      expect(await File(handle.path!).readAsBytes(), bytes('first version'));
+      expect(await File(handle.path).readAsBytes(), bytes('first version'));
     });
 
     test('keeps the first version when the key is overwritten', () async {
@@ -114,7 +119,7 @@ void registerFileSystemHandleTests() {
       addTearDown(handle.dispose);
       await backend.write('doc/a.bin', bytes('second'));
 
-      expect(await File(handle.path!).readAsBytes(), bytes('first version'));
+      expect(await File(handle.path).readAsBytes(), bytes('first version'));
       expect(await backend.read('doc/a.bin'), bytes('second'));
     });
 
@@ -124,7 +129,7 @@ void registerFileSystemHandleTests() {
       addTearDown(handle.dispose);
       await backend.delete('doc/a.bin');
 
-      expect(await File(handle.path!).readAsBytes(), bytes('first version'));
+      expect(await File(handle.path).readAsBytes(), bytes('first version'));
       expect(await backend.head('doc/a.bin'), isNull);
     });
 
@@ -144,32 +149,32 @@ void registerFileSystemHandleTests() {
       await cellar.write('old', bytes('0123456789'));
       File('${dir.path}/cache/old').setLastModifiedSync(DateTime.utc(2020));
       await cellar.write('new', bytes('abcdefghij'));
-      final handle = await cellar.materialize('old');
+      final handle = fileOf(await cellar.materialize('old'));
       addTearDown(handle.dispose);
 
       await cellar.runLifecycle();
 
       expect(await cellar.listKeys(''), ['new']);
-      expect(await File(handle.path!).readAsBytes(), bytes('0123456789'));
+      expect(await File(handle.path).readAsBytes(), bytes('0123456789'));
     });
 
     test('release removes the link and its folder, the last release the '
         'instance folder, and a later materialize works', () async {
       await backend.write('k', bytes('one'));
       final handle = await backend.materialize('k');
-      final folder = File(handle.path!).parent;
+      final folder = File(handle.path).parent;
       final instance = folder.parent;
       expect(_names(instance), unorderedEquals(['lease', '0']));
 
       await handle.dispose();
 
-      expect(File(handle.path!).existsSync(), isFalse);
+      expect(File(handle.path).existsSync(), isFalse);
       expect(folder.existsSync(), isFalse);
       expect(instance.existsSync(), isFalse);
       expect(await backend.read('k'), bytes('one'));
 
       final again = await backend.materialize('k');
-      expect(await File(again.path!).readAsBytes(), bytes('one'));
+      expect(await File(again.path).readAsBytes(), bytes('one'));
       await again.dispose();
       expect(_names(handles()), isEmpty);
     });
@@ -182,8 +187,8 @@ void registerFileSystemHandleTests() {
 
       await first.dispose();
 
-      expect(File(first.path!).existsSync(), isFalse);
-      expect(await File(second.path!).readAsBytes(), bytes('one'));
+      expect(File(first.path).existsSync(), isFalse);
+      expect(await File(second.path).readAsBytes(), bytes('one'));
       expect(instanceOf(backend, second).existsSync(), isTrue);
       await second.dispose();
       expect(instanceOf(backend, second).existsSync(), isFalse);
@@ -246,15 +251,15 @@ void registerFileSystemHandleTests() {
       await backend.write('k', bytes('object'));
       final copy = await backend.materialize('k', exclusive: true);
 
-      expect(copy.path, startsWith('${dir.path}/.cellar/handles/'));
+      expect(copy.path, startsWith(systemPath('${dir.path}/.cellar/handles/')));
       expect(copy.isSnapshot, isTrue);
-      expect(await File(copy.path!).readAsBytes(), bytes('object'));
-      await File(copy.path!).writeAsBytes(bytes('changed'));
+      expect(await File(copy.path).readAsBytes(), bytes('object'));
+      await File(copy.path).writeAsBytes(bytes('changed'));
       expect(await backend.read('k'), bytes('object'));
 
       await copy.dispose();
 
-      expect(File(copy.path!).existsSync(), isFalse);
+      expect(File(copy.path).existsSync(), isFalse);
       expect(handles().listSync(), isEmpty);
       expect(await backend.read('k'), bytes('object'));
     });
@@ -328,7 +333,7 @@ void registerFileSystemHandleTests() {
         expect(stale.parent.parent.existsSync(), isFalse);
         expect(fresh.existsSync(), isTrue);
         expect(
-          await File(own.path!).readAsBytes(),
+          await File(own.path).readAsBytes(),
           bytes('object'),
           reason: 'an object never sweeps its own instance',
         );
@@ -392,7 +397,7 @@ void registerFileSystemHandleTests() {
       await backend.dispose();
       await Future<void>.delayed(const Duration(milliseconds: 200));
 
-      expect(await File(handle.path!).readAsBytes(), bytes('object'));
+      expect(await File(handle.path).readAsBytes(), bytes('object'));
       expect(lease.lastModifiedSync().isAfter(hourAgo), isFalse);
       await handle.dispose();
       expect(instanceOf(backend, handle).existsSync(), isFalse);
@@ -414,7 +419,7 @@ void registerFileSystemHandleTests() {
 
       await mine.dispose();
 
-      expect(await File(theirs.path!).readAsBytes(), bytes('object'));
+      expect(await File(theirs.path).readAsBytes(), bytes('object'));
       await theirs.dispose();
       expect(_names(handles()), isEmpty);
     });
@@ -427,7 +432,7 @@ void registerFileSystemHandleTests() {
         final handle = await backend.materialize('k');
         final release = '${dir.path}\\release';
         final holder = await _holdWithoutDeleteSharing(
-          handle.path!,
+          handle.path,
           release: release,
         );
         addTearDown(holder.kill);
@@ -478,7 +483,7 @@ void registerFileSystemHandleTests() {
 
         expect(handle.path, startsWith('/proc/'));
         expect(handle.isSnapshot, isTrue);
-        expect(await File(handle.path!).readAsBytes(), bytes('first version'));
+        expect(await File(handle.path).readAsBytes(), bytes('first version'));
         expect(notices, isEmpty);
       });
 
@@ -488,7 +493,7 @@ void registerFileSystemHandleTests() {
         addTearDown(handle.dispose);
         await backend.write('doc/a.bin', bytes('second'));
 
-        expect(await File(handle.path!).readAsBytes(), bytes('first version'));
+        expect(await File(handle.path).readAsBytes(), bytes('first version'));
         expect(await backend.read('doc/a.bin'), bytes('second'));
       });
 
@@ -498,7 +503,7 @@ void registerFileSystemHandleTests() {
         addTearDown(handle.dispose);
         await backend.delete('doc/a.bin');
 
-        expect(await File(handle.path!).readAsBytes(), bytes('first version'));
+        expect(await File(handle.path).readAsBytes(), bytes('first version'));
       });
 
       test('cannot be opened after release, and a second release does '
@@ -508,7 +513,7 @@ void registerFileSystemHandleTests() {
         await handle.dispose();
 
         await expectLater(
-          File(handle.path!).readAsBytes(),
+          File(handle.path).readAsBytes(),
           throwsA(isA<FileSystemException>()),
         );
         await handle.dispose();
@@ -523,7 +528,7 @@ void registerFileSystemHandleTests() {
 
         expect(first.path, isNot(second.path));
         await first.dispose();
-        expect(await File(second.path!).readAsBytes(), bytes('object'));
+        expect(await File(second.path).readAsBytes(), bytes('object'));
       });
 
       test('a missing key throws ObjectNotFoundError', () async {
@@ -554,8 +559,8 @@ void registerFileSystemHandleTests() {
         final first = await backend.materialize('doc/a.bin');
         final second = await backend.materialize('doc/a.bin');
 
-        expect(first.path, '${dir.path}/doc/a.bin');
-        expect(second.path, '${dir.path}/doc/a.bin');
+        expect(first.path, systemPath('${dir.path}/doc/a.bin'));
+        expect(second.path, systemPath('${dir.path}/doc/a.bin'));
         expect(first.isSnapshot, isFalse);
         expect(notices, hasLength(1));
         await first.dispose();

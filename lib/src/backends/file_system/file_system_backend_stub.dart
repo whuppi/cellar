@@ -7,7 +7,7 @@ import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
-import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/write_options.dart';

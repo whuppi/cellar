@@ -15,7 +15,7 @@ import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
-import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/write_options.dart';
@@ -41,7 +41,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   }
 
   @override
-  Future<MaterializedFile> materialize(
+  Future<MaterializedUri> materialize(
     String key, {
     bool decrypt = true,
     bool exclusive = false,

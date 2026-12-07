@@ -303,7 +303,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
       _failMaterialize = false;
       throw WriteError(key, cause: 'injected');
     }
-    return MaterializedFile.file(
+    return MaterializedFile(
       path: key,
       key: key,
       isSnapshot: false,

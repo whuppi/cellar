@@ -20,7 +20,7 @@ import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/object_verifier.dart';
@@ -2073,16 +2073,16 @@ class FileSystemBackend
       final held = await _holdDescriptor(key, file);
       await _uncountHandle();
       if (held != null) {
-        return MaterializedFile.file(
-          path: held.path,
+        return MaterializedFile(
+          path: _os.systemPath(held.path),
           key: key,
           isSnapshot: true,
           dispose: held.close,
         );
       }
       _noticeMissingLinks();
-      return MaterializedFile.file(
-        path: file,
+      return MaterializedFile(
+        path: _os.systemPath(file),
         key: key,
         isSnapshot: false,
         dispose: () async {},
@@ -2152,8 +2152,8 @@ class FileSystemBackend
       });
 
   MaterializedFile _handle(String key, String folder, String path) {
-    return MaterializedFile.file(
-      path: path,
+    return MaterializedFile(
+      path: _os.systemPath(path),
       key: key,
       isSnapshot: true,
       dispose: () async {
@@ -2368,7 +2368,7 @@ class FileSystemBackend
         return fresh;
       });
     });
-    return VolumeDirectory(key: key, path: path);
+    return VolumeDirectory(key: key, path: _os.systemPath(path));
   }
 
   Future<List<String>> _volumeKeys(String prefix) async {

@@ -41,7 +41,8 @@ final class VolumeDirectory extends Volume {
   /// Creates the native form.
   const VolumeDirectory({required super.key, required this.path});
 
-  /// The absolute path of the folder an engine opens its files in. It is valid
+  /// The absolute path of the folder an engine opens its files in, in the
+  /// system's own form (backslashes on Windows). It is valid
   /// until the volume is deleted or moved; never persist it, since the
   /// bucket's root can move between installs and the key cannot. Ask `create`
   /// again for the path of the volume now.

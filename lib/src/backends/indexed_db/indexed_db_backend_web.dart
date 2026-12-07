@@ -20,7 +20,7 @@ import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
-import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/other_writers.dart';
@@ -321,7 +321,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
 
   /// Materialize on IndexedDB — returns a **Blob URL**.
   ///
-  /// Web has no filesystem, so [MaterializedFile.uri] is an object
+  /// Web has no filesystem, so [MaterializedUri.uri] is an object
   /// URL (e.g. `blob:https://app.example.com/uuid`). Usable with most
   /// browser APIs (`<audio src=...>`, `<img src=...>`, `fetch(url)`,
   /// anchor downloads). NOT usable with native FFI — which doesn't run
@@ -336,7 +336,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   /// handle it holds the Web Lock `cellar h <database> <instance>`;
   /// [sweepTombstones] removes the folder of an instance whose lock nobody
   /// holds, so a tab that died leaves nothing for long. The file is the
-  /// handle's own: [MaterializedFile.dispose] revokes the URL and removes it,
+  /// handle's own: [MaterializedObject.dispose] revokes the URL and removes it,
   /// and nothing else does while the handle lives, so an overwrite or a
   /// delete of the key leaves the handle's bytes as they were. The copy uses
   /// the origin's storage until it is released.
@@ -364,7 +364,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   /// [exclusive] is also a no-op: every call makes a handle of its own, so
   /// callers always get an independent handle.
   @override
-  Future<MaterializedFile> materialize(
+  Future<MaterializedUri> materialize(
     String key, {
     bool decrypt = true,
     bool exclusive = false,
@@ -384,7 +384,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
 
   /// A Blob built a part at a time: one `Blob` per chunk as it is read, then
   /// one of those.
-  Future<MaterializedFile> _blobHandle(
+  Future<MaterializedUri> _blobHandle(
     String key,
     ChunkedManifest manifest,
   ) async {
@@ -397,7 +397,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
         ? web.Blob(parts.toJS, web.BlobPropertyBag(type: manifest.contentType!))
         : web.Blob(parts.toJS);
     final url = web.URL.createObjectURL(blob);
-    return MaterializedFile.url(
+    return MaterializedUri(
       uri: Uri.parse(url),
       key: key,
       isSnapshot: true,
@@ -410,7 +410,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
   /// A file of [folder], written a chunk at a time, and its URL. The slot
   /// [_takeHandleSlot] gave is given back when the handle is released, or
   /// here when the file cannot be made.
-  Future<MaterializedFile> _fileHandle(
+  Future<MaterializedUri> _fileHandle(
     String key,
     ChunkedManifest manifest,
     web.FileSystemDirectoryHandle folder,
@@ -452,7 +452,7 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
       }
       rethrow;
     }
-    return MaterializedFile.url(
+    return MaterializedUri(
       uri: Uri.parse(url),
       key: key,
       isSnapshot: true,

@@ -1,4 +1,4 @@
-import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/materialized_object.dart';
 
 /// Hands out a stored object as a platform-local handle, offered as
 /// `BackendCapabilities.materializer`.
@@ -10,9 +10,10 @@ import 'package:cellar/src/core/materialized_file.dart';
 abstract interface class ObjectMaterializer {
   /// Make a stored object available as a platform-local accessible resource.
   ///
-  /// Returns a [MaterializedFile]: on native a file, with its filesystem
-  /// `path` (usable for FFI, platform channels, native plugins
-  /// taking a `File`/path, OS file dialogs, mmap); on web a Blob URL in `uri`
+  /// Returns a [MaterializedObject]: on native a [MaterializedFile], with its
+  /// filesystem `path` (usable for FFI, platform channels, native plugins
+  /// taking a `File`/path, OS file dialogs, mmap); on web a
+  /// [MaterializedUri], a Blob URL in `uri`
   /// (usable in `<audio>`/`<img>`/`<video>` `src`, `fetch()`, anchor
   /// downloads, Web Workers). Either is LOCAL to this device — it
   /// MUST NOT be persisted, synced, or shared across devices.
@@ -45,7 +46,7 @@ abstract interface class ObjectMaterializer {
   ///
   /// ## Lifecycle
   ///
-  /// Call [MaterializedFile.dispose] when done.
+  /// Call [MaterializedObject.dispose] when done.
   /// - Local, `exclusive: false`, unencrypted: the link is removed (the
   ///   stored file stays); where links are refused on Linux and Android, the
   ///   descriptor is closed; on a filesystem with no links elsewhere, nothing.
@@ -55,7 +56,7 @@ abstract interface class ObjectMaterializer {
   /// - Local, `exclusive: true`: the copy is removed.
   /// - IndexedDB: the blob URL is revoked and the file is removed. The file
   ///   uses the origin's storage until then, so dispose every handle.
-  Future<MaterializedFile> materialize(
+  Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,
     bool exclusive = false,

@@ -84,6 +84,9 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   static const int handleDiskFull = 39;
 
   @override
+  String systemPath(String path) => windowsSeparators(path);
+
+  @override
   bool isStoreFull(FileSystemException error) {
     final code = error.osError?.errorCode;
     return code == diskFull || code == handleDiskFull;

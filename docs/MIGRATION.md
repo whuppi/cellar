@@ -83,7 +83,7 @@ Each section covers one release that broke something, newest first; a release th
 6. [Keys](#keys): a write refuses a key that names one of cellar's own files, and a key that would be both an object and a folder of objects.
 7. [Custom backends](#custom-backends): `StorageBackend` has a new member, `capabilities`, and `delete` and `replaceMetadata` take `ifMatch`.
 8. [Lifecycle](#lifecycle): `runLifecycleNow` is `runLifecycle`.
-9. [Materialized files](#materialized-files): `MaterializedFile.localPath` is `path` on native and `uri` on web.
+9. [Materialized files](#materialized-files): `MaterializedFile.localPath` is `path` of a `MaterializedFile` on native and `uri` on every platform.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed in 2.0.0](#renamed-in-200).
 
@@ -607,7 +607,7 @@ await cellar.read(key);
 
 ### Materialized files
 
-**`MaterializedFile.localPath`** — One string held a filesystem path on native and a Blob URL on web. Now `path` is the filesystem path, null on web, and `uri` is where the bytes are on every platform: a `file:` URI on native, a `blob:` URL on web. Give `path` to native code that opens a file, and `uri` to anything that takes a URL. The new `isSnapshot` says whether you hold a copy that stays as it is until `dispose`, or a file the store still owns, which a write of the key can change and a delete can remove. A second `dispose()` does nothing more.
+**`MaterializedFile.localPath`** — One string held a filesystem path on native and a Blob URL on web. Now `materialize` returns a `MaterializedObject`, which is exactly one of two types: a `MaterializedFile` on native, whose `path` is the filesystem path and is never null, and a `MaterializedUri` on web. Both have `uri`, where the bytes are on every platform: a `file:` URI on native, a `blob:` URL on web. Give `path` to native code that opens a file, never a path built from `uri`, whose text is percent-encoded, and give `uri` to anything that takes a URL. The new `isSnapshot` says whether you hold a copy that stays as it is until `dispose`, or a file the store still owns, which a write of the key can change and a delete can remove. A second `dispose()` does nothing more.
 
 Before:
 ```dart
@@ -617,12 +617,19 @@ nativeLib.load(handle.localPath);
 After:
 ```dart
 final handle = await cellar.materialize('models/tiny');
-nativeLib.load(handle.path!);
+switch (handle) {
+  case MaterializedFile(:final path):
+    nativeLib.load(path);
+  case MaterializedUri():
+    throw StateError('no file on this platform');
+}
 ```
 
 **The path of a shared `materialize` on the filesystem** — In 1.0.0 `materialize(key)` returned the stored file's own path. Now it returns a hard link of that file under `.cellar/handles/` of the bucket, with `isSnapshot` true. A write, a delete or an eviction of the key no longer changes or removes what the handle names, and on Windows a program that holds the path open no longer makes a write or a delete of the key fail. `dispose()` now removes the link, so do not keep the path or use it after `dispose()`. Code that took the path as the key's own file, to compare it with a path it computed, to write to it or to read it after a delete, must read through the handle and `dispose` it. A handle's path may be under `/proc` and have no file name, so read `isSnapshot`, not the shape of the path. A filesystem that makes no hard links (FAT, exFAT) still answers the stored file's own path, with `isSnapshot` false and a dispose that does nothing; on Android and Linux it answers the path of an open descriptor instead.
 
-A backend of your own builds the value with one of two constructors, `MaterializedFile.file(path:, key:, isSnapshot:, dispose:)` or `MaterializedFile.url(uri:, key:, isSnapshot:, dispose:)`; the constructor that took `localPath` is gone.
+On Windows the `path` of a `MaterializedFile` and of a `VolumeDirectory` now uses backslashes throughout, where it held `/` after the root: code that compared such a path with a string built with `/`, or split it at `/`, must compare with `Uri.file` or split with the system's separator.
+
+A backend of your own builds the value with the constructor of one of the two types, `MaterializedFile(path:, key:, isSnapshot:, dispose:)` for a file of this device or `MaterializedUri(uri:, key:, isSnapshot:, dispose:)` for something only a URI names; the constructor that took `localPath` is gone. `ObjectMaterializer.materialize` returns a `MaterializedObject`, and a backend may declare the narrower type it makes.
 
 ### Behaviour that changes without a compile error
 
@@ -659,7 +666,7 @@ A handle of `materialize` on web is now a Blob URL of a file in the browser's or
 | `ChunkedManifest.totalSize` | `size` | It is the size of the object, as `ObjectInfo.size` is; the stored metadata name `totalSize` is unchanged. |
 | `StorageScope.key` · `StorageScope.prefix` | `backendKey` · `backendPrefix` | The name says what comes back: the key as the backend stores it, with the scope's `keyPrefix` in front. |
 | `Cellar.runLifecycleNow` | `runLifecycle` | One verb for running a pass. |
-| `MaterializedFile.localPath` | `path` (native) · `uri` (every platform) | A Blob URL is no path. |
+| `MaterializedFile.localPath` | `MaterializedFile.path` after a `switch` · `uri` (every platform) | A Blob URL is no path. |
 | `FileNotFoundError` | `ObjectNotFoundError` | One word for the stored thing: object. |
 | `CorruptedFileError` | `CorruptedObjectError` | One word for the stored thing: object. |
 | `FileEncryptor` | `ObjectEncryptor` | One word for the stored thing: object. |

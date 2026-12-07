@@ -9,7 +9,7 @@ import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_materializer.dart';
@@ -795,7 +795,7 @@ class StorageScope {
   /// See [ObjectMaterializer.materialize] for the full behavior matrix
   /// across backends. Throws [CapabilityMissingError] for `materializer`
   /// when the backend hands out no handle.
-  Future<MaterializedFile> materialize(
+  Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,
     bool exclusive = false,

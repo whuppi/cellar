@@ -48,6 +48,7 @@ import '../platform/native/materialize_behavior_battery.dart';
 import '../platform/native/posix_flush_battery.dart';
 import '../platform/native/sidecar_battery.dart';
 import '../platform/native/volatile_file_system_battery.dart';
+import '../platform/native/windows_separators_battery.dart';
 
 void main() {
   registerCellarAtPathTests();
@@ -94,4 +95,5 @@ void main() {
   registerPosixFlushTests();
   registerSidecarTests();
   registerVolatileFileSystemTests();
+  registerWindowsSeparatorsTests();
 }

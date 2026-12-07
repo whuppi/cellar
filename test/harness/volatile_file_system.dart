@@ -832,6 +832,9 @@ class VolatileFileSystem implements FileSystemOs {
   }
 
   @override
+  String systemPath(String path) => path;
+
+  @override
   DateTime now() => _now();
 
   @override

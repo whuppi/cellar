@@ -11,7 +11,9 @@ import 'package:cellar/cellar_lowlevel.dart' show VolumeHost;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:test/test.dart';
 
+import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
 const _bound = Duration(seconds: 20);
@@ -51,6 +53,20 @@ void registerFileSystemVolumesTests() {
 
     VolumeHost hostOf(FileSystemBackend backend) =>
         backend.capabilities.volumes!;
+
+    test(
+      'the path of a volume is the folder, in the way the system writes it',
+      () async {
+        final backend = FileSystemBackend('${tempDir.path}/main');
+        addTearDown(backend.dispose);
+        final volume = await hostOf(backend).create('db/a') as VolumeDirectory;
+
+        expect(Uri.file(volume.path).toFilePath(), volume.path);
+        expect(Directory(volume.path).existsSync(), isTrue);
+        if (Platform.isWindows) expect(volume.path, isNot(contains('/')));
+      },
+      timeout: t(10),
+    );
 
     group('the fence', () {
       test('a delete cuts off an engine that holds a file open, and the next '
@@ -469,7 +485,7 @@ void registerFileSystemVolumesTests() {
           expect(volume.key, 'db/main');
           expect(
             (volume as VolumeDirectory).path,
-            contains('/.cellar/volumes/user/u1/db/main/.v'),
+            contains(systemPath('/.cellar/volumes/user/u1/db/main/.v')),
           );
           expect(await scoped.volumes.list(), ['db/main']);
           expect(await scoped.volumes.list(prefix: 'db/'), ['db/main']);
