@@ -58,7 +58,14 @@ jobs:
       runner: ${{ steps.resolve.outputs.runner }}
       portability: ${{ steps.resolve.outputs.portability }}
       filter: ${{ steps.resolve.outputs.filter }}
+      mac: ${{ steps.mac.outputs.runs-on }}
     steps:
+      # Where this run's macOS rows go: the organization's own Mac while it
+      # says it is free, a GitHub-hosted runner otherwise.
+      - id: mac
+        uses: whuppi/ci/actions/pick-mac@843387d54cd12fc6506057cf65744eed771ddce9
+        with:
+          seen: ${{ vars.MAC_RUNNER_SEEN }}
       - id: resolve
         shell: bash
         env:
@@ -104,7 +111,7 @@ jobs:
           - { name: "verify: Compile exe (win-x64)",     runner: windows-2025-vs2026, make: verify-example, timeout: 20 }
 
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ startsWith(matrix.runner, 'macos') && fromJSON(needs.inputs.outputs.mac) || matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read  # checkout + caches; no API writes
