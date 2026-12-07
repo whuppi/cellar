@@ -12,7 +12,8 @@ cellar is an app-private object store: bytes by key, one API on iOS,
 Android, macOS, Windows, Linux, web — and servers. Pure Dart: no
 Flutter SDK, no plugins (Flutter apps front it with
 `package:cellar_flutter`, which resolves storage roots via
-path_provider and re-exports this API). It is not a database (no
+path_provider and re-exports this API; [How and where](#how-and-where)
+says which code belongs to which package). It is not a database (no
 queries beyond prefix listing), not a file picker, not a sharing tool —
 for "give a file to the user," use device_io.
 
@@ -318,7 +319,7 @@ never used for another.
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
 | durability level | `Durability` (`lib/src/core/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned. |
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
-| roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied support and cache directories of a native cellar. |
+| roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied support and cache directories of a native cellar: the app's answer to "where" ([How and where](#how-and-where)). |
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle.dart`): the eviction rules of one bucket. |
 | materialize | Turning a key into a handle a platform tool can use: a file on native (`path`, and `uri` as a `file:` URI), a Blob URL of a file of the origin private file system on web (`uri`) (`MaterializedFile`, `lib/src/core/materialized_file.dart`). |
 | battery | A test suite, a library with no `main` that exposes one function, that no file names as its own entry point: platform-blind ones in `test/batteries/`, the rest under `test/platform/` and `test/stress/`. |
@@ -468,6 +469,61 @@ and nothing long-lived is created. A write calls `flush` twice, once for
 the temp before the rename and once for the folders after it; without the
 first, a rename can reach the disk before its data and leave a short or
 empty object under the key. `writeFile` does not flush; the caller does.
+
+---
+
+## How and where
+
+Two questions, two owners. Every piece of code that touches storage answers
+one of them, and that decides the package it belongs to.
+
+| Question | Who answers | Where the code lives |
+|---|---|---|
+| **How** are bytes stored on this system: locks, hard links, renames, flushes, backup exclusion, the layout under a root | cellar | `lib/src/`, with every difference between operating systems behind `FileSystemOs` |
+| **Where** does this app keep its data: its support folder and its cache folder | the app | the caller's code, handed to cellar as `StorageRoots` or as the path of `Cellar.atPath` |
+| What does Flutter say the app's folders are | `cellar_flutter` | `openCellar` in the [cellar_flutter repo](https://github.com/whuppi/cellar_flutter), and nothing else lives there |
+
+**Why "how" is cellar's.** An operating system gives a lock, a link or a
+flush to every program in the same way. The answer does not depend on which
+app asks, so cellar can hold it once, for an app, a command-line tool and a
+server alike.
+
+**Why "where" is the app's.** The folder is a fact about the program, not
+about the operating system. A server stores where its operator configured. A
+command-line tool stores where its user said. A phone app stores in the
+folders the system made for that app, and on Android those come from the
+app's `Context` object, which the Java side of the app holds and plain Dart
+has no supported way to reach. A core that worked the folder out by itself
+would be right for one kind of program and wrong for the others, so cellar
+takes the folder as input and never works it out: no `HOME`, `XDG_*` or
+`APPDATA`, no environment read, no plugin.
+
+**What cellar decides under a root.** Everything below the folder it was
+given is "how": `<root>/<name>/<bucket>/`, the `.cellar/` folder of a
+bucket, `.cellar-plaintext/`. An app never names those and
+`cellar_flutter` never does.
+
+**Where new code goes.**
+
+| The code | Package |
+|---|---|
+| Behaves differently on one operating system or filesystem | cellar, as an override in `lib/src/backends/file_system/os/` |
+| Changes what is stored, how it is read, or what survives a crash | cellar |
+| Finds an app's folders through Flutter or one of its plugins | `cellar_flutter` |
+| Finds a folder in any other way (a server's configuration, a flag) | the program that calls cellar |
+| Needs the Flutter SDK for any other reason | neither: cellar stays pure Dart, and `cellar_flutter` holds no storage behavior |
+
+`cellar_flutter` stays a thin package on purpose: one function that asks
+`path_provider` for the two folders, builds the `Cellar` and opens it, plus a
+re-export of this API. A storage feature added there would be missing for
+every program that is not a Flutter app.
+
+Held by `pubspec.yaml`, which lists neither the Flutter SDK nor a plugin, so
+an import of one does not resolve and `make analyze` fails; and by the error
+of a native `open()` without roots, which names the three ways to say where
+(`default_backend/default_backend_native.dart`; the group "where a native
+cellar stores is the caller's to say" of
+`platform/native/cellar_at_path_battery.dart`).
 
 ---
 
@@ -1863,9 +1919,9 @@ every constructor:
   plugin asks, no environment reads. A native open() without roots
   throws one teaching error (pointing at cellar_flutter for Flutter
   apps, explicit roots/atPath for everyone else). Web ignores roots —
-  IndexedDB has no directories. Autos live in the sugar package
-  (`cellar_flutter`'s openCellar via path_provider), never in the
-  core.
+  IndexedDB has no directories. Finding an app's folders belongs to
+  `cellar_flutter`'s `openCellar`, never to the core: see
+  [How and where](#how-and-where).
 - **`Cellar.atPath(path, …)`** — the dev brings a filesystem root
   (Downloads, external storage, anywhere path_provider doesn't reach).
   Native-only; also the plugin-free door tests use.

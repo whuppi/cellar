@@ -10,6 +10,11 @@
 /// get them resolved by `package:cellar_flutter`'s `openCellar`;
 /// servers and CLIs pass their configured data directories (or use
 /// `Cellar.atPath` for a single explicit root).
+///
+/// This type is the whole of "where": the app says it, and this package
+/// only decides how to store under it. Code that finds a folder does not
+/// belong in this package; `docs/ARCHITECTURE.md`, "How and where", has
+/// the rule.
 class StorageRoots {
   /// Both directories, absolute native paths without trailing slashes.
   const StorageRoots({required this.support, required this.cache});
