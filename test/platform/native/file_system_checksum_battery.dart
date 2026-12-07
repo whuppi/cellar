@@ -1,0 +1,480 @@
+/// What the checksum of a stored body costs the filesystem backend: nothing
+/// for a bucket that asked for none and writes an object with no metadata,
+/// and one sidecar per object, with the flush and rename counts of the commit
+/// routine, for a bucket that asked for one.
+library;
+
+import 'dart:collection';
+import 'dart:io' show Directory, FileSystemException, Platform;
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart' show Cellar;
+import 'package:cellar/cellar_lowlevel.dart'
+    show EncryptedBackend, ReadError, VerifyOutcome;
+import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/sidecar.dart';
+import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/write_options.dart';
+import 'package:test/test.dart';
+
+import '../../batteries/checksum_battery.dart';
+import '../../batteries/checksum_cellar_battery.dart';
+import '../../harness/fake_encryptor.dart';
+import '../../harness/hold.dart';
+import '../../harness/kill_points.dart';
+import '../../harness/temp_dir.dart';
+import '../../harness/volatile_file_system.dart';
+
+/// A chunk that counts how often a loop walks over it.
+final class _Chunk extends ListBase<int> {
+  _Chunk(this._bytes, this._walks);
+
+  final List<int> _bytes;
+  final List<int> _walks;
+
+  @override
+  Iterator<int> get iterator {
+    _walks[0]++;
+    return _bytes.iterator;
+  }
+
+  @override
+  int get length => _bytes.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('read only');
+
+  @override
+  int operator [](int index) => _bytes[index];
+
+  @override
+  void operator []=(int index, int value) =>
+      throw UnsupportedError('read only');
+}
+
+/// A disk that counts the renames and flushes it is asked for.
+final class _CountingDisk extends VolatileFileSystem {
+  int renames = 0;
+  int flushes = 0;
+
+  @override
+  Future<void> flush({
+    required List<String> files,
+    required List<String> folders,
+    required Durability level,
+  }) {
+    flushes++;
+    return super.flush(files: files, folders: folders, level: level);
+  }
+
+  @override
+  Future<void> renameOver(String fromPath, String toPath) {
+    renames++;
+    return super.renameOver(fromPath, toPath);
+  }
+}
+
+/// How many walks over the chunk of one `writeStream` of [key].
+Future<int> _walksOf(
+  FileSystemBackend backend,
+  String key, [
+  WriteOptions options = const WriteOptions(),
+]) async {
+  final walks = [0];
+  await backend.writeStream(
+    key,
+    Stream.value(_Chunk([1, 2, 3, 4], walks)),
+    options,
+  );
+  return walks[0];
+}
+
+bool _sameBytes(Uint8List a, Uint8List b) {
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// A disk that runs [onBodyRead] before every read of a body starts.
+final class _RewritingDisk extends VolatileFileSystem {
+  Future<void> Function()? onBodyRead;
+
+  @override
+  Stream<List<int>> openRead(String path) async* {
+    final hook = onBodyRead;
+    if (hook != null &&
+        !path.endsWith('.meta.json') &&
+        !path.contains('.cellar')) {
+      await hook();
+    }
+    yield* super.openRead(path);
+  }
+}
+
+/// A port that holds the next read of a body open: not the metadata files
+/// and not what cellar keeps in its own folder.
+mixin _HoldsBodyReads on FileSystemOs {
+  Hold? _held;
+
+  Hold holdNextBodyRead() => _held = Hold();
+
+  Future<void> _park(String path) async {
+    final hold = _held;
+    if (hold == null ||
+        path.endsWith('.meta.json') ||
+        path.contains('.cellar')) {
+      return;
+    }
+    _held = null;
+    await hold.arrive();
+  }
+
+  @override
+  Future<Uint8List> readFile(String path) async {
+    await _park(path);
+    return super.readFile(path);
+  }
+
+  @override
+  Stream<List<int>> openRead(String path) async* {
+    await _park(path);
+    yield* super.openRead(path);
+  }
+}
+
+final class _HoldingPosixOs extends DefaultFileSystemOs with _HoldsBodyReads {}
+
+final class _HoldingWindowsOs extends WindowsFileSystemOs
+    with _HoldsBodyReads {}
+
+final class _HoldingDisk extends VolatileFileSystem with _HoldsBodyReads {}
+
+/// Changes one byte of the body at [path] through the port: the file is
+/// overwritten in place at its own length, and its modification time is put
+/// back, so the sidecar entry that names the body by size and time still
+/// matches it. Both the real disk and the volatile one allow it, since the
+/// port has `overwriteFile` and `setModified`.
+Future<void> _flipThroughPort(FileSystemOs os, String path) async {
+  final facts = await os.statFile(path);
+  final bytes = await os.readFile(path);
+  bytes[bytes.length ~/ 2] ^= 0xFF;
+  await os.overwriteFile(path, bytes);
+  await os.setModified(path, facts!.modified);
+}
+
+ChecksumStack _stackOver(
+  String base,
+  FileSystemOs os,
+  Hold Function() hold, {
+  required bool encrypted,
+}) => (
+  open: ({required checksum, required verifyReads}) {
+    final files = FileSystemBackend(
+      base,
+      os: os,
+      checksum: checksum,
+      verifyReads: verifyReads,
+    );
+    if (!encrypted) return files;
+    return EncryptedBackend(
+      inner: files,
+      encryptor: FakeEncryptor(streamChunkSize: 64),
+      keyResolver: const FixedKeyResolver('checksum'),
+    );
+  },
+  corrupt: (key) => _flipThroughPort(os, '$base/$key'),
+  holdNextBodyRead: hold,
+);
+
+void registerFileSystemChecksumTests() {
+  group('the checksum over the filesystem', () {
+    late Directory tempRoot;
+    var counter = 0;
+    setUpAll(() async => tempRoot = await makeTempDir('checksum_fs_'));
+    tearDownAll(() async {
+      try {
+        await tempRoot.delete(recursive: true);
+      } on FileSystemException {
+        // Best-effort cleanup of a scratch folder.
+      }
+    });
+
+    ChecksumStack realFolder({required bool encrypted}) {
+      final base = '${tempRoot.path}/${counter++}';
+      if (Platform.isWindows) {
+        final os = _HoldingWindowsOs();
+        return _stackOver(base, os, os.holdNextBodyRead, encrypted: encrypted);
+      }
+      final os = _HoldingPosixOs();
+      return _stackOver(base, os, os.holdNextBodyRead, encrypted: encrypted);
+    }
+
+    ChecksumStack volatileDisk() {
+      final disk = _HoldingDisk();
+      return _stackOver(
+        '/volatile/${counter++}',
+        disk,
+        disk.holdNextBodyRead,
+        encrypted: false,
+      );
+    }
+
+    runChecksumBattery(
+      'FileSystemBackend over a folder',
+      () => realFolder(encrypted: false),
+      checksIfMetadata: true,
+    );
+    runChecksumBattery(
+      'FileSystemBackend over VolatileFileSystem',
+      volatileDisk,
+      checksIfMetadata: true,
+    );
+    runChecksumBattery(
+      'EncryptedBackend over FileSystemBackend',
+      () => realFolder(encrypted: true),
+      checksIfMetadata: true,
+      encrypts: true,
+    );
+    runChecksumCellarEndToEnd('Cellar.atPath on a real folder', (
+      buckets,
+    ) async {
+      final dir = await makeTempDir('checksum_cellar_');
+      addTearDown(() => dir.delete(recursive: true));
+      final os = FileSystemOs.current();
+      return (
+        cellar: Cellar.atPath(dir.path, name: 'app', buckets: buckets),
+        corrupt: (String bucket, String key) =>
+            _flipThroughPort(os, '${dir.path}/$bucket/$key'),
+      );
+    });
+  });
+
+  group('a bucket that asked for no checksum', () {
+    late FileSystemBackend backend;
+    setUp(() {
+      backend = FileSystemBackend('/store', os: VolatileFileSystem());
+    });
+
+    test('computes no CRC for an object with no metadata', () async {
+      final plain = await _walksOf(backend, 'plain');
+      final withType = await _walksOf(
+        backend,
+        'typed',
+        const WriteOptions(contentType: 'text/plain'),
+      );
+      final withMetadata = await _walksOf(
+        backend,
+        'meta',
+        const WriteOptions(metadata: {'a': 'b'}),
+      );
+      expect(plain, lessThan(withType));
+      expect(withType, withMetadata);
+    });
+
+    test('computes no CRC for a plain write over a key that has a sidecar, '
+        'and the commit removes the sidecar', () async {
+      final disk = VolatileFileSystem();
+      final over = FileSystemBackend('/store', os: disk);
+      await over.write(
+        'k',
+        Uint8List(1),
+        const WriteOptions(contentType: 'text/plain'),
+      );
+      expect(await disk.fileExists('/store/k.meta.json'), isTrue);
+      final fresh = await _walksOf(over, 'fresh');
+      expect(await _walksOf(over, 'k'), fresh);
+      expect(await disk.fileExists('/store/k.meta.json'), isFalse);
+      expect(await over.read('k'), [1, 2, 3, 4]);
+      expect((await over.head('k'))!.contentType, isNull);
+    });
+
+    test('writes no sidecar for an object with no metadata', () async {
+      final disk = VolatileFileSystem();
+      final plain = FileSystemBackend('/store', os: disk);
+      await plain.write('k', Uint8List(3));
+      expect(await disk.fileExists('/store/k.meta.json'), isFalse);
+    });
+  });
+
+  group('a bucket that asked for a checksum', () {
+    late _CountingDisk disk;
+    setUp(() => disk = _CountingDisk());
+
+    /// The renames and flushes of one `write` of [key] into a folder that
+    /// exists already.
+    Future<({int renames, int flushes})> counted(
+      FileSystemBackend backend,
+      String key, [
+      WriteOptions options = const WriteOptions(),
+    ]) async {
+      disk.renames = 0;
+      disk.flushes = 0;
+      await backend.write(key, Uint8List(3), options);
+      return (renames: disk.renames, flushes: disk.flushes);
+    }
+
+    test('writes one sidecar for an object with no metadata, and the commit '
+        'of an object with metadata', () async {
+      final off = FileSystemBackend('/store', os: disk);
+      final on = FileSystemBackend('/store', os: disk, checksum: true);
+      await off.write('warm', Uint8List(1));
+      final plain = await counted(off, 'plain');
+      final withMetadata = await counted(
+        off,
+        'meta',
+        const WriteOptions(metadata: {'a': 'b'}),
+      );
+      final checked = await counted(on, 'checked');
+      expect(await disk.fileExists('/store/checked.meta.json'), isTrue);
+      // Without the flag: the body's temp flushed, the body renamed, the
+      // folder flushed. With it, the sidecar's temp and folder join them.
+      expect(plain, (renames: 1, flushes: 2));
+      expect(checked, (renames: 2, flushes: 4));
+      expect(checked, withMetadata);
+      expect(checked.renames, plain.renames + 1, reason: 'the sidecar rename');
+      expect(
+        checked.flushes,
+        plain.flushes + 2,
+        reason: 'the sidecar temp, and its folder',
+      );
+    });
+
+    test('a body another program rewrote, with another modification time, is '
+        'noChecksum, and reads with verifyReads', () async {
+      final on = FileSystemBackend(
+        '/store',
+        os: disk,
+        checksum: true,
+        verifyReads: true,
+      );
+      await on.write('k', Uint8List.fromList(List.filled(20, 1)));
+      final facts = await disk.statFile('/store/k');
+      await disk.overwriteFile(
+        '/store/k',
+        Uint8List.fromList(List.filled(20, 2)),
+      );
+      await disk.setModified(
+        '/store/k',
+        facts!.modified.add(const Duration(seconds: 5)),
+      );
+      expect(await on.verify('k'), VerifyOutcome.noChecksum);
+      expect(await on.read('k'), List.filled(20, 2));
+      final streamed = <int>[];
+      await for (final chunk in on.readStream('k')) {
+        streamed.addAll(chunk);
+      }
+      expect(streamed, List.filled(20, 2));
+    });
+
+    test('keeps the sidecar when the metadata is updated to nothing', () async {
+      final on = FileSystemBackend('/store', os: disk, checksum: true);
+      await on.write('k', Uint8List(3), const WriteOptions(contentType: 'a/b'));
+      await on.updateMetadata('k');
+      expect(await disk.fileExists('/store/k.meta.json'), isTrue);
+    });
+
+    group('crash safety with the flag on', () {
+      final oldBody = Uint8List.fromList('old body, the longer one'.codeUnits);
+      final newBody = Uint8List.fromList('new body'.codeUnits);
+
+      /// The key is absent, or holds the old object or the new one whole, and
+      /// `verify` finds no corruption in it.
+      Future<void> expectIntact(
+        FileSystemBackend fresh,
+        String key, {
+        required List<Uint8List> allowed,
+      }) async {
+        if (await fresh.head(key) == null) return;
+        final read = await fresh.read(key);
+        expect(
+          allowed.any((a) => a.length == read.length && _sameBytes(a, read)),
+          isTrue,
+          reason: '$key holds "${String.fromCharCodes(read)}"',
+        );
+        expect(await fresh.verify(key), isIn(VerifyOutcome.values));
+      }
+
+      test('a first write killed at any mutation', () {
+        return forEveryKillPoint(
+          checksum: true,
+          arrange: (b) async {},
+          act: (b) => b.write('k', newBody),
+          check: (fresh, at) => expectIntact(fresh, 'k', allowed: [newBody]),
+        );
+      });
+
+      test('an overwrite killed at any mutation', () {
+        return forEveryKillPoint(
+          checksum: true,
+          arrange: (b) => b.write('k', oldBody),
+          act: (b) => b.write('k', newBody),
+          check: (fresh, at) =>
+              expectIntact(fresh, 'k', allowed: [oldBody, newBody]),
+        );
+      });
+
+      test('a move killed at any mutation', () {
+        return forEveryKillPoint(
+          checksum: true,
+          arrange: (b) => b.write('a', oldBody),
+          act: (b) => b.move('a', 'b'),
+          check: (fresh, at) async {
+            await expectIntact(fresh, 'a', allowed: [oldBody]);
+            await expectIntact(fresh, 'b', allowed: [oldBody]);
+          },
+        );
+      });
+
+      test('an overwrite killed at any mutation leaves, in every state a '
+          'power cut allows, an object that verifies', () {
+        return forEveryCrashState(
+          checksum: true,
+          arrange: (b) => b.write('k', oldBody),
+          act: (b) => b.write('k', newBody),
+          check: (fresh, returned) =>
+              expectIntact(fresh, 'k', allowed: [oldBody, newBody]),
+        );
+      });
+
+      test('an overwrite that fails at any mutation leaves an object that '
+          'verifies', () {
+        return forEveryThrowPoint(
+          checksum: true,
+          error: const FileSystemException('injected'),
+          arrange: (b) => b.write('k', oldBody),
+          act: (b) => b.write('k', newBody),
+          thrown: isA<Object>(),
+          mayComplete: true,
+          check: (fresh, left, at) =>
+              expectIntact(fresh, 'k', allowed: [oldBody, newBody]),
+        );
+      });
+    });
+
+    test('verify starts over at most four times when the object is replaced '
+        'during every attempt', () async {
+      final disk = _RewritingDisk();
+      final backend = FileSystemBackend('/store', os: disk, checksum: true);
+      await backend.write('k', Uint8List(40));
+      var rewrites = 0;
+      disk.onBodyRead = () async {
+        rewrites++;
+        await backend.write('k', Uint8List(40 + rewrites));
+      };
+      await expectLater(backend.verify('k'), throwsA(isA<ReadError>()));
+      expect(rewrites, 4);
+    });
+
+    test('a leftover sweep and the strict reader treat its sidecar as '
+        'cellar\'s own', () async {
+      final on = FileSystemBackend('/store', os: disk, checksum: true);
+      await on.write('k', Uint8List(3));
+      final raw = await disk.readFile('/store/k.meta.json');
+      expect(Sidecar.isWrittenByCellar(raw), isTrue);
+      expect(Sidecar.parse(raw)!.current.isEmpty, isTrue);
+    });
+  });
+}

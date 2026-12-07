@@ -55,6 +55,7 @@ export 'src/core/volume_host.dart' show VolumeHost;
 export 'src/cellar/volumes.dart' show Volumes;
 export 'src/core/object_mover.dart' show ObjectMover;
 export 'src/core/other_writers.dart' show OtherWriters;
+export 'src/core/object_verifier.dart' show ObjectVerifier, VerifyOutcome;
 export 'src/core/stored_bytes.dart'
     show
         StoredBytesChanged,

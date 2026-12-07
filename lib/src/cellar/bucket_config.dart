@@ -14,14 +14,17 @@ import 'package:cellar/src/core/durability.dart';
 /// BucketConfig(lifecycle: Lifecycle.scratch())                // wipe on open
 /// BucketConfig(osBackup: false)                               // skip iCloud
 /// BucketConfig(durability: Durability.strict)                 // survive power cuts
+/// BucketConfig(checksum: true, verifyReads: true)             // notice damage
 /// ```
 class BucketConfig {
   /// Defaults: no lifecycle rules, participates in OS backup, relaxed
-  /// durability.
+  /// durability, no checksum.
   const BucketConfig({
     this.lifecycle,
     this.osBackup = true,
     this.durability = Durability.relaxed,
+    this.checksum = false,
+    this.verifyReads = false,
   });
 
   /// Eviction rules. Null means the bucket is permanent (no eviction).
@@ -65,6 +68,49 @@ class BucketConfig {
   /// reports the commit, `relaxed` lets it answer sooner. A browser may
   /// still evict an origin's data whatever the level.
   final Durability durability;
+
+  /// Whether every object of the bucket is stored with the CRC-32 of its
+  /// stored bytes, so that damage to them can be noticed: by `Cellar.verify`,
+  /// and by every whole read when [verifyReads] is set.
+  ///
+  /// A CRC-32 detects damage: a bad sector, a write the disk tore. On the
+  /// filesystem the checksum belongs to the body that the object's metadata
+  /// file names by size and modification time, so only damage that leaves
+  /// both as they were is found; a file another program rewrote has another
+  /// time, is that program's object, and verifies as `noChecksum`. Over
+  /// IndexedDB and any chunked store any changed chunk record is found. It
+  /// does not say who wrote the bytes or whether two
+  /// objects are equal, and it is no defence against a person who changes
+  /// them: cellar offers no content digest, since the digest of an
+  /// encrypted object's plaintext kept beside it would say what the object
+  /// is. In an encrypted bucket the checksum is of the stored ciphertext,
+  /// which the encryption layer's own MACs check as well on every read.
+  ///
+  /// **Cost.** Every byte written is walked once for the checksum. On the
+  /// filesystem the checksum lives in the object's metadata file, so an
+  /// object with no content type and no metadata also gets that file: one
+  /// more small file, with its own temp, flush and rename, for each such
+  /// object. On IndexedDB and any chunked store it is one more entry of the
+  /// manifest record, at no further cost.
+  ///
+  /// A bucket that turns this on later has older objects without a checksum
+  /// (`VerifyOutcome.noChecksum` until they are written again); one that
+  /// turns it off keeps what is stored. Neither is an error. A bucket built
+  /// by `Cellar.withBackends` ignores this: its backends are the caller's.
+  final bool checksum;
+
+  /// Whether a whole read is checked against the checksum of the object.
+  ///
+  /// `Cellar.read` compares the bytes with the checksum before it returns,
+  /// and throws `CorruptedFileError` when they differ. `Cellar.readStream`
+  /// compares when the stream ends and then ends with that error in place of
+  /// a normal end: the bytes it delivered before are already with the
+  /// caller. An object with no checksum is read as without this flag.
+  /// `readRange` and `materialize` are not checked: a handle is a link, a
+  /// descriptor or a file the caller reads by itself, and nothing passes
+  /// through cellar. Allowed without [checksum]: it then checks whatever has
+  /// a checksum (on the filesystem, objects that have metadata).
+  final bool verifyReads;
 }
 
 /// Default bucket name used when `Cellar` is constructed without a

@@ -26,10 +26,17 @@ SameKeyStack memorySameKeyStack() => (
 
 /// A [ChunkedBackend] over an [InMemoryBackend], and over an [AtomicBackend]
 /// when [atomic] is set.
-SameKeyStack chunkedSameKeyStack({required bool atomic}) {
+SameKeyStack chunkedSameKeyStack({
+  required bool atomic,
+  bool checksum = false,
+}) {
   final memory = InMemoryBackend();
   final backing = atomic ? AtomicBackend(memory) : FaultyBackend(memory);
-  final chunked = ChunkedBackend(backing: backing, chunkSize: sameKeyChunkSize);
+  final chunked = ChunkedBackend(
+    backing: backing,
+    chunkSize: sameKeyChunkSize,
+    checksum: checksum,
+  );
   return (
     backend: chunked,
     checkResidue: chunkResidueCheck(chunked, () async {
@@ -76,6 +83,19 @@ void runPureSameKeyBatteries() {
   runSameKeyBattery(
     'ChunkedBackend over a chunk store',
     () => chunkedSameKeyStack(atomic: true),
+    serialisesStreams: false,
+    holdsPrefixDelete: true,
+  );
+  // The manifest's checksum changes no same-key result.
+  runSameKeyBattery(
+    'ChunkedBackend over InMemory with a checksum',
+    () => chunkedSameKeyStack(atomic: false, checksum: true),
+    serialisesStreams: false,
+    holdsPrefixDelete: true,
+  );
+  runSameKeyBattery(
+    'ChunkedBackend over a chunk store with a checksum',
+    () => chunkedSameKeyStack(atomic: true, checksum: true),
     serialisesStreams: false,
     holdsPrefixDelete: true,
   );

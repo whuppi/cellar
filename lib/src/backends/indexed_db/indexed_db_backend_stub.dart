@@ -26,6 +26,8 @@ class IndexedDbBackend extends ChunkedBackend {
     required String dbName,
     Durability durability = Durability.relaxed,
     super.chunkSize = ChunkedBackend.defaultChunkSize,
+    super.checksum,
+    super.verifyReads,
     void Function(String message)? onNotice,
   }) : super(backing: const _UnreachableBacking()) {
     throw UnsupportedError(

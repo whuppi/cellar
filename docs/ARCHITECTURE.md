@@ -622,9 +622,11 @@ new body has the same size and modification time as the one it replaces
 and the metadata differs, the writer first computes the checksum of each
 side that has none, so the reader can always tell them apart. When the new
 object has no metadata and a sidecar existed, that sidecar is written first
-and deleted last, without a flush. A sidecar is never rewritten in place.
+and deleted last, without a flush; in a bucket that keeps a checksum it is not
+deleted (**Checksums**). A sidecar is never rewritten in place.
 `updateMetadata` commits a sidecar the same way, or deletes it and flushes
-when the new metadata is empty, and throws `FileNotFoundError` for a key
+when the new metadata is empty (it keeps it where the bucket keeps a
+checksum), and throws `FileNotFoundError` for a key
 with no object. `delete` removes the body and flushes, then removes the
 sidecar and flushes. A sidecar without a body is ignored; a body without
 its sidecar would be an object that lost its metadata, so the body goes
@@ -1297,7 +1299,8 @@ browser may also evict an origin's data whatever the level.
 
 `ChunkedBackend` (`lib/src/decorators/chunked/`) stores an object under a key
 `K` as a manifest record `K__manifest` (an empty body; its metadata holds
-`generation`, `chunkCount` and `totalSize`, then the caller's keys) and chunk
+`generation`, `chunkCount` and `totalSize`, and `cellar.crc32` when the layer
+keeps a checksum, then the caller's keys) and chunk
 records `K__g<generation>__c<index>`. A write takes a random generation (see
 **Two tabs on one store**), puts its chunks, then the manifest naming it, then
 removes the records the manifest does not name. Only the commit is serialised
@@ -1466,7 +1469,11 @@ what a backend knows of other instances that change its store, see [Other
 writers](#other-writers); the filesystem backend and the raw IndexedDB store
 offer themselves, the chunk and encryption layers their backing's or inner
 backend's object unchanged, and the in-memory backend and `ForwardingBackend`
-offer null). The
+offer null) and `verifier` (an `ObjectVerifier`, which checks one object's
+stored bytes against the checksum kept with it, see
+[Checksums](#checksums); the filesystem backend and the chunk layer offer
+themselves, the encryption layer its inner backend's, and the in-memory
+backend and `ForwardingBackend` null). The
 value is fixed for the life of the backend and built once, in its constructor.
 `conditions` is true for `FileSystemBackend`, and for `EncryptedBackend` over a
 backend that has it; it is false for `ChunkedBackend`, `IndexedDbBackend` and
@@ -1752,6 +1759,103 @@ that sort after it),
 `batteries/two_writers_battery.dart` (a known total against a fresh walk with a
 second instance, and two writers that each enforce a limit, a pass of either
 leaving the bucket within it, on the filesystem and in Chrome) and the owed-cleanup case of `batteries/chunk_coordination_battery.dart`.
+
+### Checksums
+
+A checksum notices corruption: a bad sector, a write the filesystem tore. It
+is a CRC-32 (`lib/src/core/crc32.dart`) of the
+bytes as the layer stores them, so under encryption it is of the ciphertext.
+It does not say who wrote the bytes or whether two objects are equal, and
+cellar offers no content digest: the digest of an encrypted object's plaintext
+kept beside it would say what the object is.
+
+**Where the CRC lives.**
+
+| Stack | Place | Form |
+|---|---|---|
+| `FileSystemBackend` | `crc32` of the `body` of the sidecar's current entry (**The filesystem sidecar**) | eight lower-case hex digits |
+| `ChunkedBackend`, `IndexedDbBackend` | the manifest's metadata, under `metaCrc32 = 'cellar.crc32'` (`lib/src/core/reserved_metadata.dart`), one of `chunkedMetadataNames`: the layer refuses it from a caller and strips it from what it answers | eight lower-case hex digits |
+| `EncryptedBackend` | none of its own: the inner backend's checksum is of the ciphertext it stores | |
+
+The name of the manifest entry carries the algorithm, as the sidecar's field
+does: a stronger checksum later is another name, and an old object is never
+misread.
+
+**When it is computed.** Only for a bucket with `BucketConfig.checksum`, as the
+bytes pass: `FileSystemBackend(checksum:)` and `ChunkedBackend(checksum:)`
+(passed on by `IndexedDbBackend`) take the flag. The filesystem has one more
+case that is no flag's: a body written with a content type or metadata is
+walked for a CRC, since its sidecar holds one anyway. A write of an object with
+no metadata, in a bucket with no checksum, runs no CRC pass over its bytes,
+also over a key that has a sidecar, which the commit removes: that is the cost
+rule, held by `platform/native/file_system_checksum_battery.dart`, which counts
+the walks over a chunk. The one case that needs a CRC to tell two bodies of the
+same size and time apart is computed by the commit, as before.
+
+**The cost on the filesystem.** With the flag every commit writes a sidecar,
+also for an object with no content type and no metadata, since the sidecar is
+where the checksum lives. That is one more small file with its own temp, flush
+and rename for each such object: a plain write is one body temp flush, one
+rename and one folder flush (`flushes: 2, renames: 1`), and with the flag the
+sidecar's temp flush and folder flush and its rename join them (`flushes: 4,
+renames: 2`), the counts of an object that has metadata. `updateMetadata` to
+nothing keeps the sidecar. A `copy`, whose body the operating system copies,
+takes the CRC from the source's entry when that entry names the source's
+current body and the source is still that body after the copy, and reads the
+new temp once otherwise; a `move` carries what the source's entry holds. The
+sidecar of an object with no metadata is a sidecar as cellar writes one
+(`Sidecar.isWrittenByCellar`), and the leftover sweep treats it like any other.
+Crash safety is the sidecar's own: the checksum is written with the identity of
+the body it names, so a kill at any point leaves the old object or the new one
+and `verify` never reports damage for either. Over a chunk layer the CRC is
+one more field of the manifest that is committed last, at no further cost.
+
+**`verify`.** `ObjectVerifier.verify(key)` reads the stored bytes once and
+compares. `FileSystemBackend` stats the body and takes the entry of the sidecar
+that names it (as `head` does); no entry, or no CRC in it, is `noChecksum`.
+A file that another program rewrote has another modification time, so no entry
+names it and `verify` answers `noChecksum`: by cellar's rule for other writers
+it is that program's object, not damage. Only damage that leaves the size and
+modification time as they were (a bad sector, a torn write the filesystem did
+not catch) is `CorruptedFileError` on the filesystem; over the chunk layer any
+changed chunk record is caught.
+After a mismatch it stats again: another size or modification time means the
+object was replaced meanwhile, and the check starts over, at most four times,
+then `ReadError` whose cause says the object kept changing; the same identity
+is `CorruptedFileError`, whose `cause` names both values. It takes no key
+queue, since it would hold a key for the length of a large file. The chunk layer
+runs inside `readingObject`, so the generation it reads stays whole while it
+compares; a manifest with no CRC is `noChecksum`, and a missing chunk stays the
+error it is. `Cellar.verify` and `StorageScope.verify` call it, and throw
+`UnsupportedError` over a stack with no verifier.
+
+**`verifyReads`.** `read` compares before it returns and `readStream` when the
+stream ends, ending with `CorruptedFileError` in place of a normal end: the bytes
+it delivered before are already with the caller. An object with no checksum is
+read as without the flag. `readRange` and `materialize` are not checked, since
+a range is a part and a handle is a link, a descriptor or a file the caller
+reads by itself. On the filesystem the read takes the body's facts and its
+sidecar entry before it reads (one more small read per whole read), and a
+mismatch is compared with a stat taken after: a changed identity means the
+object was replaced while it was read, the reader got a whole old body, and
+the read stands. The chunk layer compares against the manifest the read
+started on.
+
+**The plaintext store of an encrypted bucket** that `Cellar` builds under
+`.cellar-plaintext/` never gets either flag: it holds decrypted copies that are
+wiped at every open.
+
+**Held by** `batteries/checksum_battery.dart` (every stack: the operations,
+one changed byte, no checksum, the flag turned on and off over a store, the
+verified reads, the key overwritten while a read or a verify holds it) over the
+chunk layer with and without encryption in both runners, the filesystem over a
+folder, the volatile disk and under encryption, and IndexedDB;
+`batteries/checksum_cellar_battery.dart` for the facade and a bucket end to end;
+`platform/native/file_system_checksum_battery.dart` for the cost, the crash
+safety with the flag on (`forEveryKillPoint`, `forEveryCrashState` and
+`forEveryThrowPoint` over a first write, an overwrite and a move) and the four-
+attempt bound; and the same-key and stored-bytes batteries, run once more with
+the flag on over the filesystem and the chunk layer.
 
 ---
 

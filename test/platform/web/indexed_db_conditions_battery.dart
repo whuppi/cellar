@@ -44,6 +44,7 @@ final class _HeldStore extends ForwardingBackend implements ChunkStoreBacking {
     storedBytes: null,
     conditions: true,
     otherWriters: null,
+    verifier: null,
   );
 
   @override

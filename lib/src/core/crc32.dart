@@ -11,6 +11,9 @@ final class Crc32 {
   /// The checksum of [bytes] alone.
   static int of(List<int> bytes) => (Crc32()..add(bytes)).value;
 
+  /// [value] as eight lower-case hex digits, the form a stored checksum has.
+  static String text(int value) => value.toRadixString(16).padLeft(8, '0');
+
   static final Uint32List _table = _buildTable();
 
   static Uint32List _buildTable() {

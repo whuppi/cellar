@@ -10,6 +10,8 @@ Future<StorageBackend> initBackendForBucket({
   required bool osManaged,
   bool osBackup = true,
   Durability durability = Durability.relaxed,
+  bool checksum = false,
+  bool verifyReads = false,
   StorageRoots? roots,
   void Function(String message)? onNotice,
 }) {

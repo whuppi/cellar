@@ -15,6 +15,7 @@ import 'package:cellar/src/core/storage_backend.dart';
 /// `kCFURLIsExcludedFromBackupKey` resource property. No-op elsewhere.
 /// [durability] — what a power cut may take back from the bucket's writes;
 /// see [Durability].
+/// [checksum] and [verifyReads] — as in `BucketConfig`.
 /// [roots] — the caller-supplied directories. REQUIRED on native: the
 /// core never guesses storage locations (no HOME/XDG/APPDATA
 /// conventions, no plugin asks). Flutter apps get them resolved by
@@ -29,6 +30,8 @@ Future<StorageBackend> initBackendForBucket({
   required bool osManaged,
   bool osBackup = true,
   Durability durability = Durability.relaxed,
+  bool checksum = false,
+  bool verifyReads = false,
   StorageRoots? roots,
   void Function(String message)? onNotice,
 }) async {
@@ -46,6 +49,8 @@ Future<StorageBackend> initBackendForBucket({
     '$root/$name/$bucket',
     osBackup: osBackup,
     durability: durability,
+    checksum: checksum,
+    verifyReads: verifyReads,
     onNotice: onNotice,
   );
   // Best-effort sweep of any tombstones left by a prior session

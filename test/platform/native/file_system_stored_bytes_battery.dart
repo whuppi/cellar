@@ -72,10 +72,28 @@ void registerFileSystemStoredBytesTests() {
       }
     });
 
-    FileSystemBackend realFolder() =>
-        FileSystemBackend('${tempRoot.path}/${counter++}');
-    FileSystemBackend volatileDisk() =>
-        FileSystemBackend('/volatile/${counter++}', os: VolatileFileSystem());
+    FileSystemBackend realFolder({bool checksum = false}) =>
+        FileSystemBackend('${tempRoot.path}/${counter++}', checksum: checksum);
+    FileSystemBackend volatileDisk({bool checksum = false}) =>
+        FileSystemBackend(
+          '/volatile/${counter++}',
+          os: VolatileFileSystem(),
+          checksum: checksum,
+        );
+
+    // The sidecar every object then has is no object's bytes: no report moves.
+    runStoredBytesBattery(
+      'FileSystemBackend on a real folder with a checksum',
+      () {
+        return plainStack(realFolder(checksum: true));
+      },
+    );
+    runStoredBytesBattery(
+      'FileSystemBackend on the volatile disk with a checksum',
+      () {
+        return plainStack(volatileDisk(checksum: true));
+      },
+    );
 
     runStoredBytesBattery('FileSystemBackend on a real folder', () {
       return plainStack(realFolder());

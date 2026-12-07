@@ -1,5 +1,6 @@
 import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/object_mover.dart';
+import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/volume_host.dart';
@@ -25,6 +26,7 @@ final class BackendCapabilities {
     required this.storedBytes,
     required this.conditions,
     required this.otherWriters,
+    required this.verifier,
   });
 
   /// A backend that offers nothing beyond the contract.
@@ -38,7 +40,8 @@ final class BackendCapabilities {
       move = null,
       storedBytes = null,
       conditions = false,
-      otherWriters = null;
+      otherWriters = null,
+      verifier = null;
 
   /// The host of volumes, or null when this backend cannot hold a space an
   /// engine opens in place.
@@ -73,4 +76,9 @@ final class BackendCapabilities {
   /// it does for a store with one writer. A wrapper offers its inner backend's
   /// object, unchanged.
   final OtherWriters? otherWriters;
+
+  /// What checks one object's stored bytes against the checksum kept with
+  /// it, or null when this backend keeps none. A wrapper offers its inner
+  /// backend's verifier only when the bytes it stores are the inner ones.
+  final ObjectVerifier? verifier;
 }

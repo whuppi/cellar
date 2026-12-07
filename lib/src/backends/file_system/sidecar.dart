@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:cellar/src/core/crc32.dart';
+
 /// The version of an object whose body was last modified at [bodyModified] and
 /// whose metadata file was last modified at [sidecarModified], both in
 /// microseconds since the epoch; [sidecarModified] is null for an object that
@@ -26,7 +28,8 @@ final class BodyIdentity {
   /// Modification time, in microseconds since the epoch, UTC.
   final int modified;
 
-  /// CRC-32 of the bytes; null when the operating system copied them.
+  /// CRC-32 of the bytes; null when nothing walked over them: the operating
+  /// system copied them, or the write kept no checksum.
   final int? crc32;
 
   /// Whether a body of [size] bytes last modified at [modified] is this one.
@@ -37,7 +40,7 @@ final class BodyIdentity {
   Map<String, Object?> toJson() => {
     'size': size,
     'modified': modified,
-    if (crc32 case final crc?) 'crc32': crc.toRadixString(16).padLeft(8, '0'),
+    if (crc32 case final crc?) 'crc32': Crc32.text(crc),
   };
 
   static final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');

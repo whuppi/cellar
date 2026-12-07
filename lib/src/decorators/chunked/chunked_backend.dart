@@ -9,6 +9,7 @@ import 'package:cellar/src/decorators/chunked/chunk_records.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/chunk_store_backing.dart';
 import 'package:cellar/src/core/conditions.dart';
+import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/key_queue.dart';
@@ -19,6 +20,7 @@ import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_mover.dart';
+import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/core/errors.dart';
@@ -142,7 +144,9 @@ import 'package:cellar/src/core/errors.dart';
 /// arbitrarily-large object as a platform-local handle is
 /// platform-specific (filesystem path on native, Blob URL on web).
 /// Subclasses or wrapping decorators provide it.
-class ChunkedBackend with DisposeGuard implements StorageBackend {
+class ChunkedBackend
+    with DisposeGuard
+    implements StorageBackend, ObjectVerifier {
   /// Wrap [backing], splitting every object into [chunkSize]-byte records.
   ///
   /// Throws [ArgumentError] for a [backing] that offers a chunk store and
@@ -152,10 +156,17 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// [coordination] says who reads a key and who fills a generation of it
   /// across the instances on one store; instances given the same object see
   /// each other. By default this instance sees no other.
+  ///
+  /// With [checksum] every object is stored with the CRC-32 of its bytes, kept
+  /// in its manifest; one stored without it has none, and neither is an error.
+  /// With [verifyReads] a whole [read] and [readStream] is compared with the
+  /// checksum of the object, when it has one.
   ChunkedBackend({
     required StorageBackend backing,
     this.chunkSize = defaultChunkSize,
     ChunkCoordination? coordination,
+    this.checksum = false,
+    this.verifyReads = false,
   }) : _backing = backing,
        _store = backing.capabilities.chunkStore,
        _conditional = backing.capabilities.conditions,
@@ -216,6 +227,8 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     // The commits of another instance are the backing's commits: this layer
     // adds none of its own to count.
     otherWriters: _backing.capabilities.otherWriters,
+    // The checksum is in the manifest, whatever the backing is.
+    verifier: this,
   );
 
   /// What this layer says about the stored bytes of its objects. Each report
@@ -233,6 +246,12 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
 
   /// Plaintext bytes per chunk record.
   final int chunkSize;
+
+  /// Whether every object is stored with the CRC-32 of its bytes.
+  final bool checksum;
+
+  /// Whether a whole read is checked against the checksum of the object.
+  final bool verifyReads;
 
   /// Commits, deletes and metadata changes of one key, one at a time.
   final KeyQueue _queue = KeyQueue();
@@ -399,6 +418,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// hold, and only the commit rounds run on the key.
   Future<void> _write(String key, Uint8List bytes, WriteOptions options) {
     final store = _store;
+    final crc32 = checksum ? Crc32.of(bytes) : null;
     if (store == null) {
       return _writeChunkedStream(
         key,
@@ -415,7 +435,11 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
             await put(chunkCount, Uint8List.sublistView(bytes, offset, end));
             chunkCount++;
           }
-          return (chunkCount: chunkCount, totalSize: bytes.length);
+          return (
+            chunkCount: chunkCount,
+            totalSize: bytes.length,
+            crc32: crc32,
+          );
         },
       );
     }
@@ -445,6 +469,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
             generation: generation,
             chunkCount: chunkCount,
             totalSize: bytes.length,
+            crc32: crc32,
             contentType: options.contentType,
             metadata: options.metadata,
           );
@@ -658,6 +683,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       fill: (generation, put) async {
         var index = 0;
         var totalSize = 0;
+        final crc = checksum ? Crc32() : null;
         final buffer = BytesBuilder(copy: false);
 
         Future<void> flush() async {
@@ -667,6 +693,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         }
 
         await for (final chunk in byteStream) {
+          crc?.add(chunk);
           var offset = 0;
           while (offset < chunk.length) {
             final remaining = chunkSize - buffer.length;
@@ -684,7 +711,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
           options.onProgress?.call(totalSize, null);
         }
         await flush(); // final partial chunk (may be empty for empty input)
-        return (chunkCount: index, totalSize: totalSize);
+        return (chunkCount: index, totalSize: totalSize, crc32: crc?.value);
       },
     );
   }
@@ -711,7 +738,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
   /// again in the commit, where it counts.
   Future<void> _writeChunkedStream(
     String key, {
-    required Future<({int chunkCount, int totalSize})> Function(
+    required Future<({int chunkCount, int totalSize, int? crc32})> Function(
       int generation,
       Future<void> Function(int index, Uint8List bytes) put,
     )
@@ -745,7 +772,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         : await _queue.run(key, () => _holdFill(key));
     final put = <String>[];
     try {
-      final ({int chunkCount, int totalSize}) written;
+      final ({int chunkCount, int totalSize, int? crc32}) written;
       try {
         written = await fill(generation, (index, bytes) {
           // Listed before the put: a put that failed may still have landed.
@@ -762,6 +789,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         generation,
         chunkCount: written.chunkCount,
         totalSize: written.totalSize,
+        crc32: written.crc32,
         contentType: contentType,
         metadata: metadata,
         put: put,
@@ -828,6 +856,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     int generation, {
     required int chunkCount,
     required int totalSize,
+    required int? crc32,
     required String? contentType,
     required Map<String, String> metadata,
     required List<String> put,
@@ -865,6 +894,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
                     generation: generation,
                     chunkCount: chunkCount,
                     totalSize: totalSize,
+                    crc32: crc32,
                     contentType: contentType,
                     metadata: metadata,
                   ),
@@ -924,6 +954,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
               generation: generation,
               chunkCount: chunkCount,
               totalSize: totalSize,
+              crc32: crc32,
               contentType: contentType,
               metadata: metadata,
               replaced: replaced,
@@ -967,7 +998,41 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         for (var i = 0; i < manifest.chunkCount; i++) {
           builder.add(await _readChunk(key, manifest.generation, i));
         }
-        return builder.takeBytes();
+        final bytes = builder.takeBytes();
+        final kept = manifest.crc32;
+        if (verifyReads && kept != null) {
+          _expectChecksum(key, kept, Crc32.of(bytes));
+        }
+        return bytes;
+      });
+    });
+  }
+
+  /// Throws [CorruptedFileError] naming both values unless [actual], the
+  /// CRC-32 of the stored bytes read, is [kept], the one the manifest holds.
+  void _expectChecksum(String key, int kept, int actual) {
+    if (actual == kept) return;
+    throw CorruptedFileError(
+      key,
+      cause:
+          'the stored bytes have CRC-32 ${Crc32.text(actual)}, but the '
+          'checksum kept with the object is ${Crc32.text(kept)}',
+    );
+  }
+
+  @override
+  Future<VerifyOutcome> verify(String key) async {
+    checkNotDisposed();
+    return _naming([key], () {
+      return readingObject(key, (manifest) async {
+        final kept = manifest.crc32;
+        if (kept == null) return VerifyOutcome.noChecksum;
+        final crc = Crc32();
+        for (var i = 0; i < manifest.chunkCount; i++) {
+          crc.add(await _readChunk(key, manifest.generation, i));
+        }
+        _expectChecksum(key, kept, crc.value);
+        return VerifyOutcome.verified;
       });
     });
   }
@@ -981,9 +1046,14 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     try {
       final manifest = await _readManifest(key);
       if (manifest == null) throw FileNotFoundError(key);
+      final kept = verifyReads ? manifest.crc32 : null;
+      final crc = kept == null ? null : Crc32();
       for (var i = 0; i < manifest.chunkCount; i++) {
-        yield await _readChunk(key, manifest.generation, i);
+        final chunk = await _readChunk(key, manifest.generation, i);
+        crc?.add(chunk);
+        yield chunk;
       }
+      if (kept != null) _expectChecksum(key, kept, crc!.value);
     } on StorageError catch (error, stack) {
       final named = _named(error, [key]);
       if (identical(named, error)) rethrow;
@@ -1614,6 +1684,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
             return (
               chunkCount: manifest.chunkCount,
               totalSize: manifest.totalSize,
+              crc32: manifest.crc32,
             );
           },
         );
@@ -1674,6 +1745,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
                 return (
                   chunkCount: manifest.chunkCount,
                   totalSize: manifest.totalSize,
+                  crc32: manifest.crc32,
                 );
               },
             );
@@ -1730,6 +1802,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
               generation: counts.generation,
               chunkCount: counts.chunkCount,
               totalSize: counts.totalSize,
+              crc32: counts.crc32,
               metadata: metadata,
             ),
           );
@@ -1756,6 +1829,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
                 generation: manifest.generation,
                 chunkCount: manifest.chunkCount,
                 totalSize: manifest.totalSize,
+                crc32: manifest.crc32,
                 metadata: metadata,
               ),
               ifMatch: _conditional ? manifest.version : null,
@@ -2035,6 +2109,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     required int generation,
     required int chunkCount,
     required int totalSize,
+    required int? crc32,
     required ChunkedManifest? replaced,
     String? contentType,
     Map<String, String> metadata = const {},
@@ -2047,6 +2122,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       generation: generation,
       chunkCount: chunkCount,
       totalSize: totalSize,
+      crc32: crc32,
       contentType: contentType,
       metadata: metadata,
     );
@@ -2068,6 +2144,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     required int generation,
     required int chunkCount,
     required int totalSize,
+    required int? crc32,
     String? contentType,
     Map<String, String> metadata = const {},
   }) => (
@@ -2078,6 +2155,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
         generation: generation,
         chunkCount: chunkCount,
         totalSize: totalSize,
+        crc32: crc32,
         metadata: metadata,
       ),
     ),
@@ -2087,12 +2165,14 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     required int generation,
     required int chunkCount,
     required int totalSize,
+    required int? crc32,
     required Map<String, String> metadata,
   }) => {
     ...metadata,
     metaGeneration: '$generation',
     metaChunkCount: '$chunkCount',
     metaTotalSize: '$totalSize',
+    if (crc32 != null) metaCrc32: Crc32.text(crc32),
   };
 
   Future<ChunkedManifest?> _readManifest(String key) async {
@@ -2101,13 +2181,21 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
     return _decodeManifest(info);
   }
 
-  ({int generation, int chunkCount, int totalSize}) _manifestCounts(
+  static final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
+
+  ({int generation, int chunkCount, int totalSize, int? crc32}) _manifestCounts(
     Map<String, String> raw,
-  ) => (
-    generation: int.tryParse(raw[metaGeneration] ?? '') ?? 0,
-    chunkCount: int.tryParse(raw[metaChunkCount] ?? '') ?? 0,
-    totalSize: int.tryParse(raw[metaTotalSize] ?? '') ?? 0,
-  );
+  ) {
+    final crc = raw[metaCrc32];
+    return (
+      generation: int.tryParse(raw[metaGeneration] ?? '') ?? 0,
+      chunkCount: int.tryParse(raw[metaChunkCount] ?? '') ?? 0,
+      totalSize: int.tryParse(raw[metaTotalSize] ?? '') ?? 0,
+      crc32: crc != null && _crcText.hasMatch(crc)
+          ? int.parse(crc, radix: 16)
+          : null,
+    );
+  }
 
   ChunkedManifest _decodeManifest(ObjectInfo info) {
     final raw = info.metadata;
@@ -2120,6 +2208,7 @@ class ChunkedBackend with DisposeGuard implements StorageBackend {
       generation: counts.generation,
       chunkCount: counts.chunkCount,
       totalSize: counts.totalSize,
+      crc32: counts.crc32,
       contentType: info.contentType,
       metadata: userMeta,
       lastModified: info.lastModified,
@@ -2245,8 +2334,13 @@ class ChunkedManifest {
     required this.metadata,
     required this.lastModified,
     required this.encrypted,
+    this.crc32,
     this.version,
   });
+
+  /// CRC-32 of the object's bytes as the layer stored them; null when the
+  /// object was written without a checksum.
+  final int? crc32;
 
   /// The version of the manifest record, which is the version of the object:
   /// null over a backing that keeps none.

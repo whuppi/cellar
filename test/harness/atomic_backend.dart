@@ -27,6 +27,7 @@ class AtomicBackend extends FaultyBackend implements ChunkStoreBacking {
     storedBytes: null,
     conditions: _memory.conditions,
     otherWriters: null,
+    verifier: null,
   );
 
   Future<void> _stepsEnd = Future<void>.value();

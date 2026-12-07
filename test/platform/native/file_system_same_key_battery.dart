@@ -88,9 +88,9 @@ void registerFileSystemSameKeyTests() {
       }
     });
 
-    SameKeyStack realFolder({bool encrypted = false}) {
+    SameKeyStack realFolder({bool encrypted = false, bool checksum = false}) {
       final base = '${tempRoot.path}/${counter++}';
-      final files = FileSystemBackend(base);
+      final files = FileSystemBackend(base, checksum: checksum);
       final faulty = FaultyBackend(files);
       return (
         backend: encrypted
@@ -111,11 +111,11 @@ void registerFileSystemSameKeyTests() {
       );
     }
 
-    SameKeyStack volatileDisk({bool locks = true}) {
+    SameKeyStack volatileDisk({bool locks = true, bool checksum = false}) {
       final base = '/volatile/${counter++}';
       final disk = HoldingDisk()..lockSupported = locks;
       return (
-        backend: FileSystemBackend(base, os: disk),
+        backend: FileSystemBackend(base, os: disk, checksum: checksum),
         checkResidue: () => _noWriteTempIn(_pathsOnDisk(disk, base)),
         holdNextWriteStreamEnd: null,
         holdNextRangeRead: null,
@@ -131,6 +131,17 @@ void registerFileSystemSameKeyTests() {
     runSameKeyBattery(
       'FileSystemBackend over VolatileFileSystem',
       volatileDisk,
+      serialisesStreams: false,
+      holdsPrefixDelete: true,
+    );
+    runSameKeyBattery(
+      'FileSystemBackend over a folder with a checksum',
+      () => realFolder(checksum: true),
+      serialisesStreams: false,
+    );
+    runSameKeyBattery(
+      'FileSystemBackend over VolatileFileSystem with a checksum',
+      () => volatileDisk(checksum: true),
       serialisesStreams: false,
       holdsPrefixDelete: true,
     );

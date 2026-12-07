@@ -33,6 +33,8 @@ import '../batteries/legacy_pair_battery.dart';
 import '../batteries/lifecycle_battery.dart';
 import '../batteries/move_bucket_battery.dart';
 import '../batteries/move_time_battery.dart';
+import '../batteries/checksum_battery.dart';
+import '../batteries/checksum_cellar_battery.dart';
 import '../batteries/same_key_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
@@ -45,6 +47,7 @@ import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/checksum_stacks.dart';
 import '../harness/same_key_stacks.dart';
 import '../harness/volatile_file_system.dart';
 
@@ -101,6 +104,10 @@ void main() {
   runKeyHashBattery();
   runKeyQueueBattery();
   runPureSameKeyBatteries();
+  runChecksumCellarBattery();
+  for (final stack in pureChecksumStacks) {
+    runChecksumBattery(stack.label, stack.create, encrypts: stack.encrypts);
+  }
   runPureStoredBytesBatteries();
   runPureStoredTotalModelBatteries(seeds: 20);
   runTwoWritersBattery('FileSystemBackend', () {

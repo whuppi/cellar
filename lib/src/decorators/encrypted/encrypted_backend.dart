@@ -124,6 +124,9 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
     conditions: _inner.capabilities.conditions,
     // The commits are the inner backend's.
     otherWriters: _inner.capabilities.otherWriters,
+    // The ciphertext is what the inner backend stores and checksums, so its
+    // verifier checks the right bytes as it is.
+    verifier: _inner.capabilities.verifier,
   );
 
   /// Reserved marker for one-shot plaintext temps written by [materialize].
