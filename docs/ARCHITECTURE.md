@@ -320,7 +320,7 @@ never used for another.
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
 | roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied support and cache directories of a native cellar. |
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle.dart`): the eviction rules of one bucket. |
-| materialize | Turning a key into a handle a platform tool can use: a file on native (`path`, and `uri` as a `file:` URI), a Blob URL on web (`uri`) (`MaterializedFile`, `lib/src/core/materialized_file.dart`). |
+| materialize | Turning a key into a handle a platform tool can use: a file on native (`path`, and `uri` as a `file:` URI), a Blob URL of a file of the origin private file system on web (`uri`) (`MaterializedFile`, `lib/src/core/materialized_file.dart`). |
 | battery | A test suite, a library with no `main` that exposes one function, that no file names as its own entry point: platform-blind ones in `test/batteries/`, the rest under `test/platform/` and `test/stress/`. |
 | runner | A `*_test.dart` entry under `test/runners/` that executes batteries in one world. |
 | conformance | The exam every backend passes: `runStorageBackendConformance` in `test/batteries/conformance_battery.dart`. |
@@ -866,7 +866,8 @@ the next section's.
 another tab, so the layer asks a coordination (`ChunkCoordination`, under
 `lib/src/decorators/chunked/`, not exported) instead. Over IndexedDB it is Web
 Locks, shared by every window and worker of the origin, and its names come
-from one function (`readLockName`, `fillLockName`):
+from one function each (`readLockName`, `fillLockName`; the handle lock below
+is not the chunk layer's, and its name comes from `handleLockName` beside them):
 
 - `cellar r <db> <key>`, the read lock. A reader holds it shared from before it
   reads the manifest until it has finished. A commit that removes chunk records
@@ -882,6 +883,10 @@ from one function (`readLockName`, `fillLockName`):
   the key, and only its commit rounds run on the key. A
   commit asks (shared, `ifAvailable`) before it removes a generation's records:
   a held lock means a writer is filling.
+- `cellar h <db> <instance>`, the handle lock. A backend object holds it
+  exclusively from before its first materialized file is made until its last
+  handle is released, so a sweep that is granted it knows the instance is gone.
+  `<instance>` is 16 hex digits drawn once per backend object.
 
 The exclusive request is only ever tried, never queued. A waiting exclusive
 request would hold back every shared request made after it, so a reader that
@@ -2191,10 +2196,10 @@ tests cover the `withBackends` and `atPath` origins by what they leave behind
 
 **Materialize.** `materialize(key)` returns the platform's notion of a
 usable handle — real file path on native (`path`; a hard link of the stored
-file when unencrypted and shared, so nothing is copied), Blob URL on web
-(`uri`) — with `decrypt`/`exclusive` axes, `isSnapshot` saying whether it is
-a copy that stays until release, and `release()` as the caller's end of the
-deal. Deleting or overwriting a key never invalidates a live handle. The full
+file when unencrypted and shared, so nothing is copied), Blob URL of a file of
+the origin private file system on web (`uri`) — with `decrypt`/`exclusive`
+axes, `isSnapshot` saying whether it is a copy that stays until release, and
+`release()` as the caller's end of the deal. Deleting or overwriting a key never invalidates a live handle. The full
 per-backend behavior matrix lives on `StorageBackend.materialize`'s doc
 comment.
 
@@ -2219,6 +2224,29 @@ proven on Linux and by the reading of Android's policy, and not yet run on
 a device. Held by
 `test/platform/native/file_system_handle_battery.dart`.
 
+On the web a handle is a file of the origin private file system at
+`cellar-handles/d-<db>/<instance>/<n>`: one folder per backend object, `<n>`
+counting from 0. `materialize` reads the object's chunks one at a time into the
+file, then hands out a Blob URL of it, cut to the object's content type when it
+has one. A browser reads such a file back at any size, which a Blob built in
+memory does not: in headless Chrome a Blob of 512 MB or more failed to read,
+and a file did not at 3 GB. The file is the handle's own, and only its
+`release()` removes it, so a write or a delete of the key leaves it as it was.
+While a backend object has a handle it holds the Web Lock
+`cellar h <db> <instance>`. `sweepTombstones`, which a `Cellar` starts for each
+web bucket, asks for the lock of every other instance folder under
+`cellar-handles/d-<db>/` with `ifAvailable`: when it is granted the instance is
+gone, and the sweep removes the folder while it holds the lock; when it is not,
+the instance is alive and stays. No clock or age decides it. The copy uses the
+origin's storage while the handle is held. A page with no
+`navigator.storage.getDirectory`, no `createWritable` on a file handle, no Web
+Locks, or one that refuses them (a `SecurityError`, `NotSupportedError` or
+`TypeError` on first use) falls back to a `Blob` built from one `Blob` per
+chunk, decided once per backend object and told once to `onNotice`; such a
+Blob may not be readable above a few hundred megabytes. `createWritable` needs
+Chrome 86, Firefox 111 or Safari 26, which is why the fallback exists. Only
+Chrome is measured. Held by `test/platform/web/indexed_db_blob_battery.dart`.
+
 The plaintext of an encrypted object never goes into its bucket. `Cellar`
 gives each encrypted bucket on native a store of its own for it,
 `.cellar-plaintext/<bucket>/` under the cache root of
@@ -2235,8 +2263,10 @@ their own; without one, the layer writes the copy into the bucket's own
 backend, under a hidden key that the first `materialize` of a later layer
 sweeps. The cost is one sentence: an encrypted object is decrypted again at
 the first `materialize` after its last handle was released, which is the price
-of leaving no plaintext at rest. The web keeps its path until the web handle
-is rebuilt: the copy goes into the bucket's own database. Held by the
+of leaving no plaintext at rest. On the web the plaintext still passes through
+the bucket's own database, but only for the length of the call: the handle is
+a snapshot, so the one-shot entry is deleted before `materialize` answers, on
+every platform where the store's handle is a snapshot. Held by the
 decrypt-cache group of `test/platform/native/materialize_behavior_battery.dart`
 and the encryption groups of
 `test/platform/native/cellar_at_path_battery.dart`.

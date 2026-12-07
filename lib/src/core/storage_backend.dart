@@ -277,9 +277,9 @@ abstract interface class StorageBackend {
   /// | Local     | yes       | true    | true      | Decrypt to temp (caller owns; removed at release) |
   /// | Local     | yes       | false   | false     | Original encrypted path       |
   /// | Local     | yes       | false   | true      | Copy encrypted to temp        |
-  /// | IndexedDB | no        | any     | any       | Blob URL                      |
-  /// | IndexedDB | yes       | true    | any       | Decrypt + blob URL            |
-  /// | IndexedDB | yes       | false   | any       | Raw blob URL                  |
+  /// | IndexedDB | no        | any     | any       | Blob URL of a file of the origin private file system (a Blob in memory where the page cannot make files) |
+  /// | IndexedDB | yes       | true    | any       | Decrypt + the same Blob URL   |
+  /// | IndexedDB | yes       | false   | any       | Raw, the same Blob URL        |
   ///
   /// ## Lifecycle
   ///
@@ -291,7 +291,8 @@ abstract interface class StorageBackend {
   ///   the handles of the object and removed when the last of them is
   ///   released.
   /// - Local, `exclusive: true`: the copy is removed.
-  /// - IndexedDB: blob URL revoked.
+  /// - IndexedDB: the blob URL is revoked and the file is removed. The file
+  ///   uses the origin's storage until then, so release every handle.
   Future<MaterializedFile> materialize(
     String key, {
     bool decrypt = true,

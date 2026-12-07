@@ -1111,7 +1111,8 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
   }
 
   /// Stream-decrypt into a one-shot plaintext entry the caller owns.
-  /// On release, the plaintext is deleted so no decrypted bytes linger.
+  /// The entry is deleted as soon as the store's handle is a snapshot, else
+  /// on release, so no decrypted bytes linger.
   ///
   /// The entry goes to the decrypt cache when one is configured (the
   /// app's designated plaintext area); only when there is no cache does
@@ -1135,16 +1136,30 @@ class EncryptedBackend with DisposeGuard implements StorageBackend {
       exclusive: false,
     );
     // A file of its own, under a key nothing else writes: a snapshot.
-    return _plaintextOf(handle, key, isSnapshot: true, () async {
-      await handle.release();
-      // Always clean up the plaintext. These are one-shot temps never
-      // meant to outlive the caller's use; if this delete fails the
-      // sweep on the next materialize reclaims it.
+    //
+    // A snapshot keeps its bytes when the entry goes, so the entry goes now
+    // and the plaintext is in the store only for the length of this call.
+    // Any other handle needs the entry until it is released.
+    //
+    // These are one-shot temps never meant to outlive the caller's use; if a
+    // delete fails the sweep on the next materialize reclaims it.
+    Future<void> deleteEntry() async {
       try {
         await store.delete(freshKey);
       } on StorageError {
         // Best-effort — the crash sweep is the safety net.
       }
+    }
+
+    if (handle.isSnapshot) {
+      await deleteEntry();
+      return _plaintextOf(handle, key, isSnapshot: true, handle.release);
+    }
+    // The entry is this handle's file: the sweep of another instance of the
+    // layer can remove it, so it is no snapshot.
+    return _plaintextOf(handle, key, isSnapshot: false, () async {
+      await handle.release();
+      await deleteEntry();
     });
   }
 
