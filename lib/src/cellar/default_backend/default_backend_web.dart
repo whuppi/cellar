@@ -13,7 +13,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 /// rather than `indexedDB.deleteDatabase` — same end state, done through
 /// the backend interface.)
 ///
-/// `osManaged` is accepted for API uniformity with native but is a no-op
+/// `inCacheRoot` is accepted for API uniformity with native but is a no-op
 /// on web — IndexedDB quota is origin-wide, not per-DB.
 /// `osBackup` is also a no-op on web — there's no iCloud/Time Machine
 /// equivalent for IndexedDB.
@@ -24,7 +24,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 Future<StorageBackend> initBackendForBucket({
   required String name,
   required String bucket,
-  required bool osManaged,
+  required bool inCacheRoot,
   bool osBackup = true,
   Durability durability = Durability.relaxed,
   bool checksum = false,
@@ -34,7 +34,7 @@ Future<StorageBackend> initBackendForBucket({
 }) async {
   return _sweeping(
     IndexedDbBackend(
-      dbName: '${name}__$bucket',
+      databaseName: '${name}__$bucket',
       durability: durability,
       checksum: checksum,
       verifyReads: verifyReads,
@@ -63,7 +63,7 @@ Future<StorageBackend> initDefaultBackend({
   StorageRoots? roots,
   void Function(String message)? onNotice,
 }) async {
-  return _sweeping(IndexedDbBackend(dbName: name, onNotice: onNotice));
+  return _sweeping(IndexedDbBackend(databaseName: name, onNotice: onNotice));
 }
 
 /// Starts [backend]'s sweep without waiting for it, and ignores its failure:

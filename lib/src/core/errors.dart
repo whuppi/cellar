@@ -8,9 +8,9 @@
 /// ```dart
 /// try {
 ///   await cellar.read('missing/key');
-/// } on FileNotFoundError catch (e) {
+/// } on ObjectNotFoundError catch (e) {
 ///   print('Not found: ${e.key}');
-/// } on CorruptedFileError catch (e) {
+/// } on CorruptedObjectError catch (e) {
 ///   print('Corrupted: ${e.key}, cause: ${e.cause}');
 /// } on StorageError catch (e) {
 ///   print('Storage error: ${e.message}');
@@ -30,13 +30,13 @@ sealed class StorageError implements Exception {
       key != null ? 'StorageError($key): $message' : 'StorageError: $message';
 }
 
-/// File/object not found at the given key.
-class FileNotFoundError extends StorageError {
+/// No object at the given key.
+class ObjectNotFoundError extends StorageError {
   /// [key] is the missing object's key.
-  const FileNotFoundError(String key) : super('File not found', key: key);
+  const ObjectNotFoundError(String key) : super('Object not found', key: key);
 
   @override
-  String toString() => 'FileNotFoundError($key)';
+  String toString() => 'ObjectNotFoundError($key)';
 }
 
 /// Encryption was requested but no key could be resolved.
@@ -49,24 +49,24 @@ class EncryptionKeyMissingError extends StorageError {
   String toString() => 'EncryptionKeyMissingError($key)';
 }
 
-/// File is corrupted — cannot be read or decrypted.
-class CorruptedFileError extends StorageError {
+/// Object is corrupted — cannot be read or decrypted.
+class CorruptedObjectError extends StorageError {
   /// [key] is the unreadable object; [cause] the underlying evidence.
-  const CorruptedFileError(String key, {this.cause})
-    : super('File corrupted or unreadable', key: key);
+  const CorruptedObjectError(String key, {this.cause})
+    : super('Object corrupted or unreadable', key: key);
 
   /// The underlying error that revealed the corruption.
   final Object? cause;
 
   @override
   String toString() =>
-      'CorruptedFileError($key${cause != null ? ', cause: $cause' : ''})';
+      'CorruptedObjectError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
 /// Sidecar metadata is corrupted or unreadable.
 ///
-/// The file data may still be intact. Metadata can be reconstructed
-/// by re-reading the file header (for encrypted files) or re-writing
+/// The object's bytes may still be intact. Metadata can be reconstructed
+/// by re-reading the object's header (for encrypted objects) or re-writing
 /// the metadata.
 class CorruptedMetadataError extends StorageError {
   /// [key] is the object whose sidecar failed to parse.
@@ -94,7 +94,7 @@ class ChunkVerificationError extends StorageError {
   String toString() => 'ChunkVerificationError($key, chunk $chunkIndex)';
 }
 
-/// The encrypted file header is invalid or from an unsupported version.
+/// The encrypted object's header is invalid or from an unsupported version.
 class InvalidHeaderError extends StorageError {
   /// [key] is the object with the bad header (or a placeholder when the
   /// key isn't known at parse time).
@@ -179,7 +179,7 @@ class StorageFullError extends WriteError {
 ///
 /// Thrown when the store itself refuses or fails the read: permission
 /// denied, a device error, a browser connection that was closed. A key that
-/// is not there is never this: that is [FileNotFoundError], decided by
+/// is not there is never this: that is [ObjectNotFoundError], decided by
 /// whether the key exists, not by the kind of failure the store reported.
 class ReadError extends StorageError {
   /// [key] is the object (or prefix) whose read failed; [cause] the
@@ -199,19 +199,19 @@ class ReadError extends StorageError {
 ///
 /// Thrown by a write with `ifAbsent` or `ifMatch`, and by a delete or a
 /// metadata change with `ifMatch`. Nothing was changed: the object, its
-/// version and its time are as they were. Read the object again and decide
+/// etag and its time are as they were. Read the object again and decide
 /// again; `Cellar.patchMetadata` does it for you.
 class PreconditionFailedError extends StorageError {
-  /// [key] is the object the condition named. [expected] is the version the
+  /// [key] is the object the condition named. [expected] is the etag the
   /// caller asked for, null when the condition was `ifAbsent`. [actual] is
-  /// the version the object has now, null when the key holds no object.
+  /// the etag the object has now, null when the key holds no object.
   const PreconditionFailedError(String key, {this.expected, this.actual})
     : super('Precondition failed', key: key);
 
-  /// The version the change was conditional on; null for `ifAbsent`.
+  /// The etag the change was conditional on; null for `ifAbsent`.
   final String? expected;
 
-  /// The version of the object now; null when the key holds no object.
+  /// The etag of the object now; null when the key holds no object.
   final String? actual;
 
   @override
@@ -229,19 +229,26 @@ class PreconditionFailedError extends StorageError {
 /// that carries `ifAbsent` or `ifMatch` when its `capabilities.conditions` is
 /// false. It never performs such a call without the condition: a caller that
 /// asked for "only if unchanged" is never given "whatever the state".
-class CapabilityMissingError extends StorageError {
+///
+/// It is a mistake of the calling code, so it is an [Error] and not a
+/// [StorageError]: `on StorageError` does not catch it. Ask the backend's
+/// `capabilities` before the call, or know the stack you built.
+final class CapabilityMissingError extends Error {
   /// [capability] is the name of the `BackendCapabilities` field that is
   /// absent (`conditions`, `volumes`, `storedBytes`, `verifier` or
   /// `materializer`); [backend] names the stack that lacks it, for the
   /// message a developer reads; [needed] says in a sentence what asked for it.
   /// [key] is the object or volume the call named, or null for a call that
   /// names none.
-  const CapabilityMissingError({
-    super.key,
+  CapabilityMissingError({
+    this.key,
     required this.capability,
     required this.backend,
     this.needed,
-  }) : super('This backend does not offer the capability');
+  });
+
+  /// The object or volume the call named, or null for a call that names none.
+  final String? key;
 
   /// The name of the `BackendCapabilities` field the backend lacks.
   final String capability;

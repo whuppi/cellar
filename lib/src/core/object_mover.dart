@@ -8,7 +8,7 @@
 ///
 /// Deliberately NOT part of `StorageBackend`: a backend offers its mover as
 /// `BackendCapabilities.move`; a caller never asks what type a backend is,
-/// it reads `backend.capabilities.move`, which is the mover to call or null.
+/// it reads `backend.capabilities.mover`, which is the mover to call or null.
 /// A decorator offers its inner backend's mover only when moving through the
 /// decorator gives the same result as moving through the inner backend.
 abstract interface class ObjectMover {
@@ -23,7 +23,7 @@ abstract interface class ObjectMover {
   /// that holds one object's bytes with another object's content type or
   /// metadata. A destination that holds an object is replaced.
   ///
-  /// Throws `FileNotFoundError` naming [sourceKey] when there is no such
+  /// Throws `ObjectNotFoundError` naming [sourceKey] when there is no such
   /// object, and changes nothing. The key rule of a write applies to
   /// [destKey]: a move that would make it both an object and a folder of
   /// objects throws `KeyConflictError`, and leaves the source as it was.

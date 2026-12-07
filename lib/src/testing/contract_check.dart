@@ -61,7 +61,7 @@ Future<ConformanceReport> reportOf(
   String suite,
   List<ContractCheck> checks,
 ) async {
-  final results = <ConformanceCheck>[];
+  final results = <CheckResult>[];
   for (final check in checks) {
     try {
       var running = check.runWithReason();
@@ -76,7 +76,7 @@ Future<ConformanceReport> reportOf(
       }
       final (outcome, reason) = await running;
       results.add(
-        ConformanceCheck(
+        CheckResult(
           name: check.name,
           passed: true,
           applied: outcome == CheckOutcome.passed,
@@ -85,11 +85,7 @@ Future<ConformanceReport> reportOf(
       );
     } on Object catch (error) {
       results.add(
-        ConformanceCheck(
-          name: check.name,
-          passed: false,
-          detail: error.toString(),
-        ),
+        CheckResult(name: check.name, passed: false, detail: error.toString()),
       );
     }
   }

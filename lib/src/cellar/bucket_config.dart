@@ -51,7 +51,7 @@ class BucketConfig {
   /// - Web: no-op (IndexedDB has no concept of OS-level backup).
   /// - `Cellar.atPath`: respects this flag on iOS/macOS, no-op elsewhere.
   ///
-  /// Independent of `Lifecycle.osManaged` — you can have a permanent
+  /// Independent of `Lifecycle.inCacheRoot` — you can have a permanent
   /// bucket (no lifecycle) that's backup-excluded, or a cache
   /// bucket that IS backed up. Different axes.
   final bool osBackup;
@@ -102,7 +102,7 @@ class BucketConfig {
   /// Whether a whole read is checked against the checksum of the object.
   ///
   /// `Cellar.read` compares the bytes with the checksum before it returns,
-  /// and throws `CorruptedFileError` when they differ. `Cellar.readStream`
+  /// and throws `CorruptedObjectError` when they differ. `Cellar.readStream`
   /// compares when the stream ends and then ends with that error in place of
   /// a normal end: the bytes it delivered before are already with the
   /// caller. An object with no checksum is read as without this flag.

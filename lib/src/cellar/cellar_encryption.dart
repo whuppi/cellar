@@ -1,9 +1,9 @@
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
-import 'package:cellar/src/decorators/encrypted/file_encryptor.dart';
+import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 
 /// Encryption configuration for a `Cellar`.
 ///
-/// Pass an [encryptor] (your [FileEncryptor] implementation) and an
+/// Pass an [encryptor] (your [ObjectEncryptor] implementation) and an
 /// optional [keyResolver] (resolves per-key encryption keys; required
 /// for any backend that needs key lookups). [encryptByDefault] is the
 /// fallback policy when a write's `encrypt:` parameter is null.
@@ -17,9 +17,9 @@ class CellarEncryption {
   });
 
   /// The encryption algorithm. Bring your own (e.g. AES via
-  /// `cipher_kit`, libsodium, WebCrypto, …) or implement [FileEncryptor]
+  /// `cipher_kit`, libsodium, WebCrypto, …) or implement [ObjectEncryptor]
   /// over any other library.
-  final FileEncryptor encryptor;
+  final ObjectEncryptor encryptor;
 
   /// Per-key encryption key lookup. Required if your encryptor needs a
   /// key per object; optional for global-key configurations.

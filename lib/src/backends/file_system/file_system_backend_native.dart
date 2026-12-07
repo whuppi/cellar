@@ -65,7 +65,7 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// A condition (`ifAbsent`, `ifMatch`) is checked inside that commit, under
 /// the same lock, so it is exact against every isolate and process on the
-/// machine: see [ObjectInfo.version] for what a version is made of.
+/// machine: see [ObjectInfo.etag] for what an etag is made of.
 ///
 /// ## Handles
 ///
@@ -73,7 +73,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// `exclusive: true`, at `.cellar/handles/<instance>/<n>/<name>`: one instance
 /// folder per backend object, one folder per handle, the key's last segment as
 /// the name. A write, a delete or an eviction of the key leaves the link
-/// reading the bytes it had, and `release` removes it.
+/// reading the bytes it had, and `dispose` removes it.
 ///
 /// While any handle is held, the file `lease` in the instance folder is
 /// touched every ten minutes. The sweep ([sweepTombstones]) of another backend
@@ -85,10 +85,10 @@ import 'package:cellar/src/core/write_options.dart';
 /// On Linux and Android, where links are refused (Android refuses them to
 /// apps), the handle is the path of a descriptor the backend keeps open,
 /// `/proc/<pid>/fd/<n>`: a snapshot, with no file name of the key and one
-/// descriptor per live handle, which `release` closes.
+/// descriptor per live handle, which `dispose` closes.
 ///
 /// A filesystem that makes no links on any other system (FAT, exFAT) gets the
-/// object's own path with `isSnapshot` false, a release that does nothing, and
+/// object's own path with `isSnapshot` false, a dispose that does nothing, and
 /// one `onNotice`: a write of the key changes that file and a delete removes
 /// it.
 ///
@@ -192,7 +192,7 @@ class FileSystemBackend
   late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: _volumeHost,
     chunkStore: null,
-    move: this,
+    mover: this,
     storedBytes: _reports,
     conditions: true,
     otherWriters: this,
@@ -202,7 +202,7 @@ class FileSystemBackend
 
   /// What this backend says about the stored bytes of its objects. Each report
   /// is made inside the queue of the key it names, at its commit point.
-  final StoredBytesReports _reports = StoredBytesReports();
+  final StoredBytesEmitter _reports = StoredBytesEmitter();
 
   /// What a power cut may take back from this backend's writes.
   final Durability durability;
@@ -535,7 +535,7 @@ class FileSystemBackend
   }
 
   /// Runs [body], a read of [key]: a failed operation is a [ReadError]. A
-  /// missing key is the [FileNotFoundError] the body decides by existence,
+  /// missing key is the [ObjectNotFoundError] the body decides by existence,
   /// never this.
   Future<T> _reading<T>(String key, Future<T> Function() body) async {
     try {
@@ -567,7 +567,7 @@ class FileSystemBackend
     try {
       await _os.copyFile(source, temp);
     } on FileSystemException {
-      if (!await _os.fileExists(source)) throw FileNotFoundError(sourceKey);
+      if (!await _os.fileExists(source)) throw ObjectNotFoundError(sourceKey);
       rethrow;
     }
   }
@@ -1049,23 +1049,23 @@ class FileSystemBackend
     }
   }
 
-  /// The version of the object at [path], or null when there is none: the
+  /// The etag of the object at [path], or null when there is none: the
   /// modification times of its body and of its metadata file. Inside the
   /// stripe lock of the key it is exact. Outside it, a commit in flight may
   /// show the body of one commit with the metadata file of the next, which no
   /// commit leaves: a check that reads it fails, and the check under the lock
   /// decides.
-  Future<String?> _versionAt(String path) async {
+  Future<String?> _etagAt(String path) async {
     final body = await _os.statFile(path);
     if (body == null) return null;
-    return objectVersion(
+    return objectEtag(
       body.modified.microsecondsSinceEpoch,
       (await _os.statFile(_sidecarOf(path)))?.modified.microsecondsSinceEpoch,
     );
   }
 
   /// Throws [PreconditionFailedError] unless the object at [path] meets the
-  /// condition: no object for [ifAbsent], the version [ifMatch] for that. A
+  /// condition: no object for [ifAbsent], the etag [ifMatch] for that. A
   /// call with neither does nothing and touches no file. It changes nothing.
   Future<void> _checkCondition(
     String path, {
@@ -1073,7 +1073,7 @@ class FileSystemBackend
     required String? ifMatch,
   }) async {
     if (!ifAbsent && ifMatch == null) return;
-    final actual = await _versionAt(path);
+    final actual = await _etagAt(path);
     if (ifAbsent ? actual == null : actual == ifMatch) return;
     throw PreconditionFailedError(
       _keyOfPath(path),
@@ -1253,7 +1253,7 @@ class FileSystemBackend
     checkNotDisposed();
     final file = _file(key);
     if (!await _reading(key, () => _os.fileExists(file))) {
-      throw FileNotFoundError(key);
+      throw ObjectNotFoundError(key);
     }
     final kept = verifyReads ? await _reading(key, () => _keptCrc(file)) : null;
     if (kept == null) {
@@ -1282,7 +1282,7 @@ class FileSystemBackend
         // Subtype varies by substrate (PathNotFoundException on the real
         // filesystem, base FileSystemException on dart:io-compatible
         // stand-ins) — decide not-found by existence, then rethrow.
-        if (!await _os.fileExists(path)) throw FileNotFoundError(key);
+        if (!await _os.fileExists(path)) throw ObjectNotFoundError(key);
         rethrow;
       }
     });
@@ -1300,7 +1300,7 @@ class FileSystemBackend
     return crc == null ? null : (facts: facts, crc: crc);
   }
 
-  /// Throws [CorruptedFileError] when the bytes of a whole read, whose CRC-32
+  /// Throws [CorruptedObjectError] when the bytes of a whole read, whose CRC-32
   /// is [actual], are not the body that [kept] names. A body that is gone or
   /// has another identity now was replaced while it was read: the reader got
   /// a whole body, so the read stands.
@@ -1313,7 +1313,7 @@ class FileSystemBackend
     if (actual == kept.crc) return;
     final now = await _reading(key, () => _os.statFile(path));
     if (now == null || !_sameBody(now, kept.facts)) return;
-    throw CorruptedFileError(key, cause: _mismatch(actual, kept.crc));
+    throw CorruptedObjectError(key, cause: _mismatch(actual, kept.crc));
   }
 
   static String _mismatch(int actual, int kept) =>
@@ -1331,13 +1331,13 @@ class FileSystemBackend
     return _reading(key, () async {
       for (var attempt = 0; attempt < _verifyAttempts; attempt++) {
         final facts = await _os.statFile(path);
-        if (facts == null) throw FileNotFoundError(key);
+        if (facts == null) throw ObjectNotFoundError(key);
         final kept = _crcIfSame(await _entryAt(path, facts), facts);
         if (kept == null) {
           // A body replaced since the stat has an entry this stat does not
           // match, which must not read as a missing checksum.
           final now = await _os.statFile(path);
-          if (now == null) throw FileNotFoundError(key);
+          if (now == null) throw ObjectNotFoundError(key);
           if (_sameBody(now, facts)) return VerifyOutcome.noChecksum;
           continue;
         }
@@ -1345,14 +1345,14 @@ class FileSystemBackend
         try {
           actual = await _crcOf(path);
         } on FileSystemException {
-          if (!await _os.fileExists(path)) throw FileNotFoundError(key);
+          if (!await _os.fileExists(path)) throw ObjectNotFoundError(key);
           rethrow;
         }
         if (actual == kept) return VerifyOutcome.verified;
         final now = await _os.statFile(path);
-        if (now == null) throw FileNotFoundError(key);
+        if (now == null) throw ObjectNotFoundError(key);
         if (_sameBody(now, facts)) {
-          throw CorruptedFileError(key, cause: _mismatch(actual, kept));
+          throw CorruptedObjectError(key, cause: _mismatch(actual, kept));
         }
       }
       throw ReadError(
@@ -1380,7 +1380,7 @@ class FileSystemBackend
         );
       } on FileSystemException {
         // Same substrate-varying subtype as in read() — decide by existence.
-        if (!await _os.fileExists(_file(key))) throw FileNotFoundError(key);
+        if (!await _os.fileExists(_file(key))) throw ObjectNotFoundError(key);
         rethrow;
       }
     });
@@ -1403,10 +1403,7 @@ class FileSystemBackend
         metadata: entry.metadata,
         lastModified: stat.modified.toUtc(),
         encrypted: false,
-        version: objectVersion(
-          stat.modified.microsecondsSinceEpoch,
-          sidecarModified,
-        ),
+        etag: objectEtag(stat.modified.microsecondsSinceEpoch, sidecarModified),
       );
     });
   }
@@ -1428,7 +1425,7 @@ class FileSystemBackend
       () => _queue.run(
         file,
         // A bucket whose folder is missing holds no object: nothing to
-        // delete, and a version asked for is not there.
+        // delete, and an etag asked for is not there.
         () => _underStripes(
           [_stripeOf(key)],
           ifAbsent: () {
@@ -1729,7 +1726,7 @@ class FileSystemBackend
     final source = _file(sourceKey);
     final (sourceFacts, entry) = await _reading(sourceKey, () async {
       final sourceFacts = await _os.statFile(source);
-      if (sourceFacts == null) throw FileNotFoundError(sourceKey);
+      if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
       return (sourceFacts, await _entryAt(source, sourceFacts));
     });
     final sourceCrc = _crcIfSame(entry, sourceFacts);
@@ -1779,11 +1776,11 @@ class FileSystemBackend
         [source, dest],
         () => _underStripes(
           {_stripeOf(sourceKey), _stripeOf(destKey)},
-          ifAbsent: () => throw FileNotFoundError(sourceKey),
+          ifAbsent: () => throw ObjectNotFoundError(sourceKey),
           () async {
             final (facts, entry) = await _reading(sourceKey, () async {
               final sourceFacts = await _os.statFile(source);
-              if (sourceFacts == null) throw FileNotFoundError(sourceKey);
+              if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
               return (sourceFacts, await _entryAt(source, sourceFacts));
             });
             await _commitLocked(
@@ -1807,7 +1804,7 @@ class FileSystemBackend
   // ── Metadata update ──
 
   @override
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
@@ -1822,14 +1819,14 @@ class FileSystemBackend
         () => _underStripes(
           [_stripeOf(key)],
           ifAbsent: () => throw ifMatch == null
-              ? FileNotFoundError(key)
+              ? ObjectNotFoundError(key)
               : PreconditionFailedError(key, expected: ifMatch),
           () async {
             // Before anything else: a missing object under a condition is a
             // failed condition, never a missing file.
             await _checkCondition(path, ifAbsent: false, ifMatch: ifMatch);
             final facts = await _reading(key, () => _os.statFile(path));
-            if (facts == null) throw FileNotFoundError(key);
+            if (facts == null) throw ObjectNotFoundError(key);
             await _replaceMetadata(
               path,
               facts,
@@ -1857,7 +1854,7 @@ class FileSystemBackend
   /// [_entryAt] with the modification time of the sidecar it read, in
   /// microseconds since the epoch, null when there is none. The time is taken
   /// before the sidecar is read, so a sidecar replaced in between gives an
-  /// older time than the content: a version made from it never matches the
+  /// older time than the content: an etag made from it never matches the
   /// object after the change.
   Future<({SidecarEntry entry, int? sidecarModified})> _readEntry(
     String path,
@@ -2051,7 +2048,7 @@ class FileSystemBackend
     checkNotDisposed();
     final file = _file(key);
     final present = await _reading(key, () => _os.fileExists(file));
-    if (!present) throw FileNotFoundError(key);
+    if (!present) throw ObjectNotFoundError(key);
 
     // The handle is counted before anything is awaited, so the lease cannot
     // be removed between its creation and the handle's folder.
@@ -2080,7 +2077,7 @@ class FileSystemBackend
           path: held.path,
           key: key,
           isSnapshot: true,
-          release: held.close,
+          dispose: held.close,
         );
       }
       _noticeMissingLinks();
@@ -2088,7 +2085,7 @@ class FileSystemBackend
         path: file,
         key: key,
         isSnapshot: false,
-        release: () async {},
+        dispose: () async {},
       );
     } catch (_) {
       await _uncountHandle();
@@ -2136,7 +2133,7 @@ class FileSystemBackend
     try {
       await _os.hardLink(file, path);
     } on FileSystemException {
-      if (!await _os.fileExists(file)) throw FileNotFoundError(key);
+      if (!await _os.fileExists(file)) throw ObjectNotFoundError(key);
       return null;
     }
     return _handle(key, folder, path);
@@ -2149,7 +2146,7 @@ class FileSystemBackend
         try {
           return await _os.holdOpen(file);
         } on FileSystemException {
-          if (!await _os.fileExists(file)) throw FileNotFoundError(key);
+          if (!await _os.fileExists(file)) throw ObjectNotFoundError(key);
           rethrow;
         }
       });
@@ -2159,7 +2156,7 @@ class FileSystemBackend
       path: path,
       key: key,
       isSnapshot: true,
-      release: () async {
+      dispose: () async {
         await _removeHandle(folder, path);
         await _uncountHandle();
       },
@@ -2219,7 +2216,7 @@ class FileSystemBackend
   bool _leaseHeld = false;
   Timer? _leaseTimer;
 
-  /// Serialises the creation and the removal of the lease, so a release that
+  /// Serialises the creation and the removal of the lease, so a dispose that
   /// takes the count to zero never removes the lease a new handle just made.
   final KeyQueue _leaseQueue = KeyQueue();
 
@@ -2277,7 +2274,7 @@ class FileSystemBackend
   // no object operation looks: `volumes/<key>/.v<16 hex>/`. The `.v…` folder
   // is the volume's incarnation; its name is made once, when the volume comes
   // into being, and a delete removes the folder, so an engine still open on
-  // it can never touch the volume a later `at` makes. Every change of the
+  // it can never touch the volume a later `create` makes. Every change of the
   // volume space of a bucket holds one lock file, `locks/10`, for its whole
   // length: volume changes are rare, and one lock makes the key's folders,
   // which other keys share, safe to remove.
@@ -2357,7 +2354,7 @@ class FileSystemBackend
     return [for (final name in names) '$folder/$name'];
   }
 
-  Future<Volume> _volumeAt(String key) async {
+  Future<Volume> _volumeCreate(String key) async {
     checkNotDisposed();
     keys.validateKeyForWrite(key);
     final path = await _writing(key, () async {
@@ -2522,7 +2519,7 @@ class FileSystemBackend
     keys.validateKeyForWrite(destKey);
     await _writing(key, () async {
       final source = await _incarnationOf(key);
-      if (source == null) throw FileNotFoundError(key);
+      if (source == null) throw ObjectNotFoundError(key);
       if (await dest._incarnationOf(destKey) != null) {
         throw KeyConflictError(destKey, conflictsWith: destKey);
       }
@@ -2576,7 +2573,7 @@ class FileSystemBackend
       if (!_sameFacts(before, after)) {
         // A folder that is gone was deleted meanwhile, which is no engine's
         // write.
-        if (!await _os.folderExists(source)) throw FileNotFoundError(key);
+        if (!await _os.folderExists(source)) throw ObjectNotFoundError(key);
         throw VolumeInUseError([key]);
       }
       await dest._os.flush(
@@ -2594,7 +2591,7 @@ class FileSystemBackend
       // Another instance deleted the volume while it was copied: the key has
       // none now, and the listing or the copy that failed says nothing more.
       if (error is FileSystemException && !await _os.folderExists(source)) {
-        throw FileNotFoundError(key);
+        throw ObjectNotFoundError(key);
       }
       rethrow;
     }
@@ -2685,7 +2682,7 @@ class FileSystemBackend
     String? staged;
     try {
       await _writing(key, () async {
-        if (await _incarnationOf(key) == null) throw FileNotFoundError(key);
+        if (await _incarnationOf(key) == null) throw ObjectNotFoundError(key);
         await dest._ensureBackupAttribute();
         final crossing = await _underVolumeLocks(
           dest,
@@ -2698,7 +2695,7 @@ class FileSystemBackend
         final copy = staged = await _stage(key, crossing, dest);
         await _underVolumeLocks(dest, () async {
           final now = await _incarnationOf(key);
-          if (now == null) throw FileNotFoundError(key);
+          if (now == null) throw ObjectNotFoundError(key);
           if (now != crossing) throw VolumeInUseError([key]);
           await dest._adopt(copy, destKey);
           try {
@@ -2734,7 +2731,7 @@ class FileSystemBackend
     String destKey,
   ) async {
     final source = await _incarnationOf(key);
-    if (source == null) throw FileNotFoundError(key);
+    if (source == null) throw ObjectNotFoundError(key);
     if (await dest._incarnationOf(destKey) != null) {
       throw KeyConflictError(destKey, conflictsWith: destKey);
     }
@@ -2824,7 +2821,7 @@ class FileSystemBackend
 
   @override
   Future<void> dispose() async {
-    // A handle stays valid until its release, and the sweep of another
+    // A handle stays valid until its dispose, and the sweep of another
     // instance removes what is never released; dispose only stops the lease
     // timer and arms the guard so use-after-dispose fails fast instead of
     // racing a torn-down owner.
@@ -2861,7 +2858,7 @@ final class _FileSystemVolumes implements VolumeHost {
   final FileSystemBackend _backend;
 
   @override
-  Future<Volume> at(String key) => _backend._volumeAt(key);
+  Future<Volume> create(String key) => _backend._volumeCreate(key);
 
   @override
   Future<List<String>> keys(String prefix) => _backend._volumeKeys(prefix);

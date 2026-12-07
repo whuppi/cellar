@@ -41,7 +41,7 @@ void registerFileSystemLifecycleTests() {
         defaultBucket: 'cache',
       );
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       for (var i = 0; i < count; i++) {
         await cellar.write(_key(i), _bytes(size));
         File(

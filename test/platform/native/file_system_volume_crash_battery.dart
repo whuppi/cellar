@@ -71,7 +71,7 @@ Future<void> _arrange(
   VolatileFileSystem disk,
 ) async {
   final volume =
-      await backend.capabilities.volumes!.at('db/a') as VolumeDirectory;
+      await backend.capabilities.volumes!.create('db/a') as VolumeDirectory;
   for (final entry in _engine.entries) {
     final path = '${volume.path}${entry.key}';
     await disk.createFolder(path.substring(0, path.lastIndexOf('/')));

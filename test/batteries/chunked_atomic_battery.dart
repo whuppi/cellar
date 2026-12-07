@@ -19,7 +19,7 @@ void runChunkedAtomicBattery() {
     setUp(() {
       memory = InMemoryBackend();
       backing = AtomicBackend(memory);
-      chunked = ChunkedBackend(backing: backing, chunkSize: chunkSize);
+      chunked = ChunkedBackend(inner: backing, chunkSize: chunkSize);
     });
 
     Uint8List seq(int n, int salt) =>
@@ -52,7 +52,7 @@ void runChunkedAtomicBattery() {
 
     group('move', () {
       Future<void> moveTo(String source, String dest) =>
-          chunked.capabilities.move!.move(source, dest);
+          chunked.capabilities.mover!.move(source, dest);
       final manifestOf = ChunkedBackend.manifestSuffix;
 
       test('copies the chunks one at a time, then puts the destination '
@@ -285,7 +285,7 @@ void runChunkedAtomicBattery() {
 
         await expectLater(
           chunked.copy('missing', 'k'),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
 
         expect(backing.writes, isEmpty);
@@ -470,7 +470,7 @@ void runChunkedAtomicBattery() {
       );
     });
 
-    group('updateMetadata', () {
+    group('replaceMetadata', () {
       test(
         'keeps the generation, count and size, and the written time',
         () async {
@@ -482,7 +482,7 @@ void runChunkedAtomicBattery() {
           final before = (await chunked.head('k'))!.lastModified;
           await Future<void>.delayed(const Duration(milliseconds: 20));
 
-          await chunked.updateMetadata(
+          await chunked.replaceMetadata(
             'k',
             contentType: 'x/y',
             metadata: {'b': '2'},
@@ -501,7 +501,7 @@ void runChunkedAtomicBattery() {
         await chunked.write('k', older);
         backing.afterManifestHead = () => chunked.write('k', newer);
 
-        await chunked.updateMetadata('k', metadata: {'m': '1'});
+        await chunked.replaceMetadata('k', metadata: {'m': '1'});
 
         expect(await chunked.read('k'), newer);
         expect((await chunked.head('k'))!.metadata, {'m': '1'});
@@ -509,11 +509,11 @@ void runChunkedAtomicBattery() {
       });
 
       test(
-        'a missing key is a FileNotFoundError and creates nothing',
+        'a missing key is a ObjectNotFoundError and creates nothing',
         () async {
           await expectLater(
-            chunked.updateMetadata('k', metadata: {'m': '1'}),
-            throwsA(isA<FileNotFoundError>()),
+            chunked.replaceMetadata('k', metadata: {'m': '1'}),
+            throwsA(isA<ObjectNotFoundError>()),
           );
           expect(await recordKeys(), isEmpty);
         },

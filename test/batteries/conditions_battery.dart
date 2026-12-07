@@ -7,7 +7,7 @@ import '../harness/timeouts.dart';
 
 export 'package:cellar/testing.dart' show ConditionsStack;
 
-/// Runs the conditional changes (`ifAbsent`, `ifMatch`) and the versions they
+/// Runs the conditional changes (`ifAbsent`, `ifMatch`) and the etags they
 /// rest on (`ConditionsConformance`, in `lib/src/testing/`) as one test per
 /// check, over a stack built by [create].
 ///
@@ -26,7 +26,7 @@ void runConditionsBattery(
       try {
         expect(built.stack.capabilities.conditions, conditions);
       } finally {
-        await (built.close ?? built.stack.dispose)();
+        await (built.dispose ?? built.stack.dispose)();
       }
     });
 

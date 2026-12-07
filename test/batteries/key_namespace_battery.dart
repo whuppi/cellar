@@ -82,9 +82,9 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
               expect(await cellar.exists(key), isFalse);
             });
 
-            test('is refused by updateMetadata and patchMetadata', () async {
+            test('is refused by replaceMetadata and patchMetadata', () async {
               await expectLater(
-                cellar.updateMetadata(key, metadata: {'k': 'v'}),
+                cellar.replaceMetadata(key, metadata: {'k': 'v'}),
                 throwsA(refused),
               );
               await expectLater(
@@ -98,21 +98,11 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
               () async {
                 await cellar.write('src', _bytes);
                 await expectLater(
-                  cellar.copyAcrossBuckets(
-                    fromBucket: 'main',
-                    fromKey: 'src',
-                    toBucket: 'other',
-                    toKey: key,
-                  ),
+                  cellar.copy('src', key, bucket: 'main', toBucket: 'other'),
                   throwsA(refused),
                 );
                 await expectLater(
-                  cellar.moveAcrossBuckets(
-                    fromBucket: 'main',
-                    fromKey: 'src',
-                    toBucket: 'other',
-                    toKey: key,
-                  ),
+                  cellar.move('src', key, bucket: 'main', toBucket: 'other'),
                   throwsA(refused),
                 );
                 expect(await cellar.read('src'), _bytes);
@@ -121,7 +111,7 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
             );
 
             test('is refused by volumes.at', () async {
-              await expectLater(cellar.volumes.at(key), throwsA(refused));
+              await expectLater(cellar.volumes.create(key), throwsA(refused));
             });
           });
         }
@@ -248,21 +238,11 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
             await c.write('a', _bytes, bucket: 'other');
             await c.write('a/x', _bytes);
             await expectLater(
-              c.copyAcrossBuckets(
-                fromBucket: 'main',
-                fromKey: 'a/x',
-                toBucket: 'other',
-                toKey: 'a/x',
-              ),
+              c.copy('a/x', 'a/x', bucket: 'main', toBucket: 'other'),
               throwsA(conflict('a/x', 'a')),
             );
             await expectLater(
-              c.moveAcrossBuckets(
-                fromBucket: 'main',
-                fromKey: 'a/x',
-                toBucket: 'other',
-                toKey: 'a/x',
-              ),
+              c.move('a/x', 'a/x', bucket: 'main', toBucket: 'other'),
               throwsA(conflict('a/x', 'a')),
             );
             await expectLater(

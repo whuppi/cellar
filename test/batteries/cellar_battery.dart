@@ -2,6 +2,7 @@
 /// eviction — pure, runs on every platform.
 library;
 
+import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import 'dart:typed_data';
 import 'package:cellar/cellar.dart';
@@ -97,7 +98,7 @@ void _facade() {
         await cellar.write('k', Uint8List.fromList([4]), bucket: 'cache');
         expect(
           () => cellar.read('k'), // default bucket is 'main'
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
       });
 
@@ -199,90 +200,73 @@ void _facade() {
         );
       });
 
-      test('copyAcrossBuckets duplicates bytes', () async {
+      test('copy with toBucket duplicates bytes', () async {
         await cellar.write(
           'thumb/x',
           Uint8List.fromList([7, 8, 9]),
           bucket: 'cache',
         );
-        await cellar.copyAcrossBuckets(
-          fromBucket: 'cache',
-          fromKey: 'thumb/x',
+        await cellar.copy(
+          'thumb/x',
+          'final/x',
+          bucket: 'cache',
           toBucket: 'main',
-          toKey: 'final/x',
         );
         expect(await cellar.read('final/x'), Uint8List.fromList([7, 8, 9]));
         // Source still exists.
         expect(await cellar.exists('thumb/x', bucket: 'cache'), isTrue);
       });
 
-      test('moveAcrossBuckets copies then deletes source', () async {
+      test('move with toBucket copies then deletes source', () async {
         await cellar.write(
           'thumb/x',
           Uint8List.fromList([1, 2]),
           bucket: 'cache',
         );
-        await cellar.moveAcrossBuckets(
-          fromBucket: 'cache',
-          fromKey: 'thumb/x',
+        await cellar.move(
+          'thumb/x',
+          'final/x',
+          bucket: 'cache',
           toBucket: 'main',
-          toKey: 'final/x',
         );
         expect(await cellar.exists('thumb/x', bucket: 'cache'), isFalse);
         expect(await cellar.read('final/x'), Uint8List.fromList([1, 2]));
       });
 
-      test('moveAcrossBuckets onto the same bucket and key keeps it', () async {
-        await cellar.write(
-          'a',
-          Uint8List.fromList([5]),
-          contentType: 'image/png',
-          metadata: {'k': 'v'},
-        );
-        await cellar.moveAcrossBuckets(
-          fromBucket: 'main',
-          fromKey: 'a',
-          toBucket: 'main',
-          toKey: 'a',
-        );
-        expect(await cellar.read('a'), Uint8List.fromList([5]));
-        final info = await cellar.head('a');
-        expect(info!.contentType, 'image/png');
-        expect(info.metadata['k'], 'v');
-      });
+      test(
+        'move with toBucket onto the same bucket and key keeps it',
+        () async {
+          await cellar.write(
+            'a',
+            Uint8List.fromList([5]),
+            contentType: 'image/png',
+            metadata: {'k': 'v'},
+          );
+          await cellar.move('a', 'a', bucket: 'main', toBucket: 'main');
+          expect(await cellar.read('a'), Uint8List.fromList([5]));
+          final info = await cellar.head('a');
+          expect(info!.contentType, 'image/png');
+          expect(info.metadata['k'], 'v');
+        },
+      );
 
-      test('moveAcrossBuckets of a missing key onto itself throws', () {
+      test('move with toBucket of a missing key onto itself throws', () {
         expect(
-          cellar.moveAcrossBuckets(
-            fromBucket: 'main',
-            fromKey: 'a',
-            toBucket: 'main',
-            toKey: 'a',
-          ),
-          throwsA(isA<FileNotFoundError>()),
+          cellar.move('a', 'a', bucket: 'main', toBucket: 'main'),
+          throwsA(isA<ObjectNotFoundError>()),
         );
       });
 
-      test('moveAcrossBuckets to another key of the bucket moves', () async {
+      test('move with toBucket to another key of the bucket moves', () async {
         await cellar.write('a', Uint8List.fromList([5]));
-        await cellar.moveAcrossBuckets(
-          fromBucket: 'main',
-          fromKey: 'a',
-          toBucket: 'main',
-          toKey: 'b',
-        );
+        await cellar.move('a', 'b', bucket: 'main', toBucket: 'main');
         expect(await cellar.exists('a'), isFalse);
         expect(await cellar.read('b'), Uint8List.fromList([5]));
       });
 
       test('the same key in another bucket is a real move', () async {
         await cellar.write('a', Uint8List.fromList([5]));
-        await cellar.moveAcrossBuckets(
-          fromBucket: 'main',
-          fromKey: 'a',
-          toBucket: 'cache',
-          toKey: 'a',
-        );
+        await cellar.move('a', 'a', bucket: 'main', toBucket: 'cache');
         expect(await cellar.exists('a'), isFalse);
         expect(
           await cellar.read('a', bucket: 'cache'),
@@ -298,12 +282,7 @@ void _facade() {
           metadata: {'k': 'v'},
           bucket: 'cache',
         );
-        await cellar.copyAcrossBuckets(
-          fromBucket: 'cache',
-          fromKey: 'src',
-          toBucket: 'main',
-          toKey: 'dst',
-        );
+        await cellar.copy('src', 'dst', bucket: 'cache', toBucket: 'main');
         final info = await cellar.head('dst');
         expect(info!.contentType, 'image/png');
         expect(info.metadata['k'], 'v');
@@ -558,8 +537,8 @@ void _facade() {
         expect(info.metadata['k'], 'v');
       });
 
-      test('move of a missing key onto itself throws FileNotFoundError', () {
-        expect(cellar.move('a', 'a'), throwsA(isA<FileNotFoundError>()));
+      test('move of a missing key onto itself throws ObjectNotFoundError', () {
+        expect(cellar.move('a', 'a'), throwsA(isA<ObjectNotFoundError>()));
       });
 
       test('copy onto its own key keeps the object', () async {
@@ -568,19 +547,16 @@ void _facade() {
         expect(await cellar.read('a'), Uint8List.fromList([42]));
       });
 
-      test('move into another bucket is NOT what move does', () async {
-        // `move` is within-bucket only. Cross-bucket is a separate
-        // method (moveAcrossBuckets). This test documents the boundary.
+      test('move without toBucket stays in the bucket', () async {
         await cellar.write('src', Uint8List.fromList([1]));
-        // No way to express cross-bucket via `move`; the bucket: param
-        // applies to BOTH src and dst.
+        // `bucket:` names the bucket of both keys until `toBucket:` is given.
         await cellar.move('src', 'dst', bucket: 'main');
         expect(await cellar.exists('src'), isFalse);
         expect(await cellar.exists('dst'), isTrue);
       });
     });
 
-    group('updateMetadata via the facade', () {
+    group('replaceMetadata via the facade', () {
       late InMemoryBackend backend;
       late Cellar cellar;
       setUp(() async {
@@ -600,7 +576,7 @@ void _facade() {
           contentType: 'text/plain',
           metadata: {'v': '1'},
         );
-        await cellar.updateMetadata(
+        await cellar.replaceMetadata(
           'doc',
           contentType: 'application/json',
           metadata: {'v': '2', 'edited': '2026-01-01'},
@@ -614,9 +590,9 @@ void _facade() {
         expect(info.metadata['edited'], '2026-01-01');
       });
 
-      test('updateMetadata routes through the bucket + keyPrefix', () async {
+      test('replaceMetadata routes through the bucket + keyPrefix', () async {
         await cellar.write('a', Uint8List.fromList([1]));
-        await cellar.updateMetadata(
+        await cellar.replaceMetadata(
           'a',
           contentType: 'image/png',
           metadata: const {},
@@ -633,7 +609,7 @@ void _facade() {
           backends: {'main': InMemoryBackend()},
           defaultBucket: 'main',
         );
-        addTearDown(cellar.close);
+        addTearDown(cellar.dispose);
         await cellar.write('k', Uint8List.fromList([1, 2, 3]));
         return cellar;
       }
@@ -674,6 +650,130 @@ void _facade() {
       );
     });
 
+    group('CapabilityMissingError is a mistake of the calling code', () {
+      test('it is an Error and not a StorageError, so '
+          'on StorageError does not catch it', () async {
+        final cellar = await _build(
+          backends: {'main': InMemoryBackend(conditions: false)},
+          defaultBucket: 'main',
+        );
+        addTearDown(cellar.dispose);
+
+        Object? caught;
+        try {
+          try {
+            await cellar.write('k', Uint8List.fromList([1]), ifAbsent: true);
+          } on StorageError catch (_) {
+            fail('on StorageError caught it');
+          }
+        } on Object catch (error) {
+          caught = error;
+        }
+
+        expect(caught, isA<CapabilityMissingError>());
+        expect(caught, isA<Error>());
+        expect(caught, isNot(isA<StorageError>()));
+        expect(await cellar.exists('k'), isFalse);
+      });
+
+      test('under a keyPrefix it names the key the caller used', () async {
+        final cellar = await _build(
+          backends: {'main': InMemoryBackend(conditions: false)},
+          defaultBucket: 'main',
+          keyPrefix: 'user/u1',
+        );
+        addTearDown(cellar.dispose);
+
+        await expectLater(
+          () => cellar.write('k', Uint8List.fromList([1]), ifAbsent: true),
+          throwsA(
+            isA<CapabilityMissingError>()
+                .having((e) => e.key, 'key', 'k')
+                .having((e) => e.capability, 'capability', 'conditions'),
+          ),
+        );
+      });
+    });
+
+    group('storedBytes with a prefix', () {
+      Future<void> fill(Cellar cellar) async {
+        await cellar.write('a/x', Uint8List(10));
+        await cellar.write('a/y', Uint8List(20));
+        await cellar.write('b/z', Uint8List(40));
+      }
+
+      test('over an unencrypted, unchunked bucket it is the sum of the plain '
+          'sizes of list(prefix)', () async {
+        final cellar = await _build();
+        addTearDown(cellar.dispose);
+        await fill(cellar);
+
+        for (final prefix in ['a/', 'b/', 'a/x', 'c/']) {
+          final plain = [
+            for (final info in await cellar.list(prefix)) info.size,
+          ].fold<int>(0, (a, b) => a + b);
+          expect(
+            await cellar.storedBytes(prefix: prefix),
+            plain,
+            reason: prefix,
+          );
+        }
+        expect(await cellar.storedBytes(prefix: 'a/'), 30);
+      });
+
+      test('over an encrypted bucket it is the sum of the entries stored '
+          'bytes, and larger than the plain sum', () async {
+        final cellar = Cellar.withBackends({
+          'main': EncryptedBackend(
+            inner: InMemoryBackend(),
+            encryptor: FakeEncryptor(),
+            keyResolver: const FixedKeyResolver('test-key'),
+            encryptByDefault: true,
+          ),
+        }, defaultBucket: 'main');
+        await cellar.open();
+        addTearDown(cellar.dispose);
+        await fill(cellar);
+
+        final page = await cellar.listPage('a/', limit: 100);
+        final stored = page.entries.fold<int>(0, (a, e) => a + e.storedBytes);
+        final plain = [
+          for (final info in await cellar.list('a/')) info.size,
+        ].fold<int>(0, (a, b) => a + b);
+
+        expect(await cellar.storedBytes(prefix: 'a/'), stored);
+        expect(stored, greaterThan(plain));
+        expect(plain, 30);
+      });
+
+      test('an empty prefix walks, and equals storedBytes() on a bucket '
+          'nothing else writes', () async {
+        final cellar = await _build();
+        addTearDown(cellar.dispose);
+        await fill(cellar);
+
+        expect(await cellar.storedBytes(prefix: ''), 70);
+        expect(
+          await cellar.storedBytes(prefix: ''),
+          await cellar.storedBytes(),
+        );
+      });
+
+      test('an invalid prefix throws as list does', () async {
+        final cellar = await _build();
+        addTearDown(cellar.dispose);
+
+        await expectLater(
+          cellar.storedBytes(prefix: '/lead'),
+          throwsA(isA<InvalidKeyError>()),
+        );
+        await expectLater(
+          cellar.list('/lead'),
+          throwsA(isA<InvalidKeyError>()),
+        );
+      });
+    });
+
     group('construction validation', () {
       test('withBackends rejects empty backend map', () {
         expect(
@@ -695,7 +795,7 @@ void _facade() {
     group('writeStream onProgress', () {
       test('facade forwards progress from a chunked stack', () async {
         final cellar = Cellar.withBackends({
-          'default': ChunkedBackend(backing: InMemoryBackend()),
+          'default': ChunkedBackend(inner: InMemoryBackend()),
         }, defaultBucket: 'default');
         await cellar.open();
         final calls = <int>[];
@@ -735,7 +835,7 @@ void _facade() {
 
       test('open() after close throws StateError', () async {
         final cellar = await _build();
-        await cellar.close();
+        await cellar.dispose();
         expect(cellar.open, throwsStateError);
       });
 
@@ -777,7 +877,7 @@ void _facade() {
 
         second.failing = false;
         await cellar.open();
-        addTearDown(cellar.close);
+        addTearDown(cellar.dispose);
         expect(cellar.isOpen, isTrue);
         await cellar.runLifecycle(bucket: 'cache');
         expect(await cellar.listKeys(''), ['still-mine']);
@@ -787,14 +887,14 @@ void _facade() {
     group('close', () {
       test('close on a Cellar without lifecycle is a no-op', () async {
         final cellar = await _build();
-        await cellar.close();
+        await cellar.dispose();
       });
 
       test('close does NOT dispose caller-provided backends', () async {
         // Ownership rule: withBackends backends belong to the caller.
         final mine = InMemoryBackend();
         final cellar = await _build(backends: {'default': mine});
-        await cellar.close();
+        await cellar.dispose();
         await mine.write('still-mine', Uint8List.fromList([1]));
         expect(await mine.exists('still-mine'), isTrue);
       });
@@ -810,7 +910,7 @@ void _facade() {
             ),
           },
         );
-        await cellar.close();
+        await cellar.dispose();
         // Subsequent runLifecycle doesn't crash (runner is null).
         await cellar.runLifecycle();
       });
@@ -950,7 +1050,7 @@ void _lifecycleConfig() {
       expect(l.maxBytes, isNull);
       expect(l.maxAge, isNull);
       expect(l.wipeOnOpen, isFalse);
-      expect(l.osManaged, isFalse);
+      expect(l.inCacheRoot, isFalse);
       expect(l.runInterval, const Duration(hours: 1));
       expect(l.hasRules, isFalse);
     });
@@ -962,23 +1062,23 @@ void _lifecycleConfig() {
     });
 
     group('Lifecycle.cache factory', () {
-      test('osManaged defaults to true', () {
+      test('inCacheRoot defaults to true', () {
         const l = Lifecycle.cache();
-        expect(l.osManaged, isTrue);
+        expect(l.inCacheRoot, isTrue);
         expect(l.wipeOnOpen, isFalse);
       });
 
-      test('honors maxBytes / maxAge / runInterval / osManaged: false', () {
+      test('honors maxBytes / maxAge / runInterval / inCacheRoot: false', () {
         const l = Lifecycle.cache(
           maxBytes: 100,
           maxAge: Duration(days: 7),
           runInterval: Duration(minutes: 30),
-          osManaged: false,
+          inCacheRoot: false,
         );
         expect(l.maxBytes, 100);
         expect(l.maxAge, const Duration(days: 7));
         expect(l.runInterval, const Duration(minutes: 30));
-        expect(l.osManaged, isFalse);
+        expect(l.inCacheRoot, isFalse);
         expect(l.wipeOnOpen, isFalse);
       });
 
@@ -995,11 +1095,11 @@ void _lifecycleConfig() {
         expect(l.hasRules, isTrue);
       });
 
-      test('osManaged defaults to true; can be overridden', () {
+      test('inCacheRoot defaults to true; can be overridden', () {
         const a = Lifecycle.scratch();
-        expect(a.osManaged, isTrue);
-        const b = Lifecycle.scratch(osManaged: false);
-        expect(b.osManaged, isFalse);
+        expect(a.inCacheRoot, isTrue);
+        const b = Lifecycle.scratch(inCacheRoot: false);
+        expect(b.inCacheRoot, isFalse);
       });
 
       test('no maxBytes or maxAge', () {
@@ -1039,7 +1139,7 @@ void _lifecycleEviction() {
         expect(await cellar.exists('item-4'), isTrue);
         expect(await cellar.exists('item-0'), isFalse);
 
-        await cellar.close();
+        await cellar.dispose();
       });
 
       test('no eviction when under cap', () async {
@@ -1055,7 +1155,7 @@ void _lifecycleEviction() {
         await cellar.runLifecycle();
 
         expect(await cellar.exists('a'), isTrue);
-        await cellar.close();
+        await cellar.dispose();
       });
     });
 
@@ -1082,7 +1182,7 @@ void _lifecycleEviction() {
         expect(await cellar.exists('old'), isFalse);
         expect(await cellar.exists('new'), isTrue);
 
-        await cellar.close();
+        await cellar.dispose();
       });
 
       test('no eviction when all items younger than maxAge', () async {
@@ -1101,7 +1201,7 @@ void _lifecycleEviction() {
         expect(await cellar.exists('a'), isTrue);
         expect(await cellar.exists('b'), isTrue);
 
-        await cellar.close();
+        await cellar.dispose();
       });
     });
 
@@ -1122,7 +1222,7 @@ void _lifecycleEviction() {
 
         expect(backend.objectCount, 0);
 
-        await cellar.close();
+        await cellar.dispose();
       });
     });
 
@@ -1149,7 +1249,7 @@ void _lifecycleEviction() {
         expect(cacheB.objectCount, 0);
         expect(mainB.objectCount, 1);
 
-        await cellar.close();
+        await cellar.dispose();
       });
     });
 
@@ -1162,7 +1262,7 @@ void _lifecycleEviction() {
 
         await cellar.runLifecycle(); // does not throw
 
-        await cellar.close();
+        await cellar.dispose();
       });
     });
   });

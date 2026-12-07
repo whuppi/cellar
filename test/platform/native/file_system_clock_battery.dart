@@ -129,7 +129,7 @@ void registerFileSystemClockTests() {
         _bytes(10, 9),
         reason: 'the rewritten object is not the one the walk chose',
       );
-      await cellar.close();
+      await cellar.dispose();
     });
   });
 
@@ -176,7 +176,7 @@ void registerFileSystemClockTests() {
       await expectDelta(
         'a metadata change',
         1,
-        () => backend.updateMetadata(
+        () => backend.replaceMetadata(
           'a',
           contentType: 'type/x',
           metadata: const {'k': 'v'},

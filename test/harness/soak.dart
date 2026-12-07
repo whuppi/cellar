@@ -3,7 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart'
-    show FileNotFoundError, ObjectInfo, PreconditionFailedError, WriteOptions;
+    show ObjectNotFoundError, ObjectInfo, PreconditionFailedError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 
 /// The keys every writer of the soak works on.
@@ -47,7 +47,7 @@ Future<void> runSoakWriter({
       } else if (roll < 72) {
         await backend.delete(key);
       } else if (roll < 86) {
-        await backend.updateMetadata(
+        await backend.replaceMetadata(
           key,
           contentType: 'type/upd',
           metadata: {'upd': '$writer-$round'},
@@ -57,7 +57,7 @@ Future<void> runSoakWriter({
         if (other == key) other = soakKeys[(soakKeys.indexOf(key) + 1) % 8];
         await backend.move(key, other);
       }
-    } on FileNotFoundError {
+    } on ObjectNotFoundError {
       // The key was deleted or moved by another writer first.
     }
   }
@@ -110,7 +110,7 @@ Future<({List<String> problems, int checked})> sampleSoak(
     final Uint8List bytes;
     try {
       bytes = await backend.read(key);
-    } on FileNotFoundError {
+    } on ObjectNotFoundError {
       continue;
     }
     final second = await backend.head(key);
@@ -127,7 +127,7 @@ const String counterKey = 'counter/n';
 
 /// One writer of the counter: adds one to the number stored at [counterKey]
 /// [rounds] times, by a read, an addition and a write that is conditional on
-/// the version the read started from, starting the object with an `ifAbsent`
+/// the etag the read started from, starting the object with an `ifAbsent`
 /// write. A change that fails its condition is read and tried again, up to
 /// [maxAttempts] attempts in all. With [conditional] false the write carries no
 /// condition, which loses increments: the fault the test shows the condition
@@ -147,8 +147,8 @@ Future<int> runCounterWriter({
       if (++attempts > maxAttempts) {
         throw StateError('the counter needed more than $maxAttempts attempts');
       }
-      // The version is read before the bytes: bytes that are newer than their
-      // version only make the write fail.
+      // The etag is read before the bytes: bytes that are newer than their
+      // etag only make the write fail.
       final head = await backend.head(counterKey);
       try {
         if (head == null) {
@@ -164,13 +164,13 @@ Future<int> runCounterWriter({
           await backend.write(
             counterKey,
             _counterBytes(value + 1),
-            WriteOptions(ifMatch: conditional ? head.version : null),
+            WriteOptions(ifMatch: conditional ? head.etag : null),
           );
         }
         added = true;
       } on PreconditionFailedError {
         failed++;
-      } on FileNotFoundError {
+      } on ObjectNotFoundError {
         // Cannot happen: nothing deletes the counter. Read again.
       }
     }

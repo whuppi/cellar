@@ -56,7 +56,7 @@ final class _Rig {
       onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
     );
     runner.register('b', scope, lifecycle);
-    addTearDown(runner.close);
+    addTearDown(runner.dispose);
   }
 
   final _Counting store;
@@ -132,7 +132,7 @@ void _order() {
       expect(rig.store.walks, 1);
     });
 
-    test('oldestWritten evicts the three oldest, read or not', () async {
+    test('oldestFirst evicts the three oldest, read or not', () async {
       final rig = _Rig(
         const Lifecycle(maxBytes: 70, runInterval: Duration(days: 30)),
       );
@@ -459,7 +459,7 @@ void _reads() {
         },
       );
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       return cellar;
     }
 
@@ -498,7 +498,7 @@ void _reads() {
       final cellar = await open();
       await expectLater(
         cellar.read('ghost'),
-        throwsA(isA<FileNotFoundError>()),
+        throwsA(isA<ObjectNotFoundError>()),
       );
       await cellar.write('ghost', Uint8List(10));
       await cellar.write('other', Uint8List(10));

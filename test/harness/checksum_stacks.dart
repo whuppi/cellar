@@ -59,7 +59,7 @@ ChecksumStack chunkedChecksumStack({
   return (
     open: ({required checksum, required verifyReads}) {
       final chunked = ChunkedBackend(
-        backing: backing,
+        inner: backing,
         chunkSize: checksumChunkSize,
         checksum: checksum,
         verifyReads: verifyReads,

@@ -19,7 +19,7 @@ enum VerifyOutcome {
 /// noticed, since the checksum is kept for the body they name.
 abstract interface class ObjectVerifier {
   /// Reads the stored bytes of [key] once and compares them with the
-  /// checksum kept with the object. Throws `FileNotFoundError` when there is
-  /// no object and `CorruptedFileError` when the bytes do not match.
+  /// checksum kept with the object. Throws `ObjectNotFoundError` when there is
+  /// no object and `CorruptedObjectError` when the bytes do not match.
   Future<VerifyOutcome> verify(String key);
 }

@@ -21,7 +21,7 @@ enum EvictionReason {
 enum EvictionOrder {
   /// The oldest written object goes first, read or not. An image shown every
   /// day goes before one fetched once yesterday, once it was written first.
-  oldestWritten,
+  oldestFirst,
 
   /// An object the application read recently stays; among the others the
   /// oldest written goes first.
@@ -64,7 +64,7 @@ enum EvictionOrder {
 ///
 /// All rules run on every backend (local, IndexedDB, custom, atPath) — the
 /// same evaluation logic. This is the load-bearing eviction story; OS-level
-/// eviction (when [osManaged] is true on iOS/Android) is a bonus on top.
+/// eviction (of a bucket in the cache folder on iOS/Android) is a bonus on top.
 ///
 /// ## Common patterns — use the factory shortcuts
 ///
@@ -86,12 +86,12 @@ class Lifecycle {
     this.maxAge,
     this.wipeOnOpen = false,
     this.runInterval = const Duration(hours: 1),
-    this.osManaged = false,
+    this.inCacheRoot = false,
     this.canEvict,
     this.onEvicted,
     this.enforceOnWrite = false,
     this.evictTo,
-    this.order = EvictionOrder.oldestWritten,
+    this.order = EvictionOrder.oldestFirst,
   }) : assert(
          !enforceOnWrite || maxBytes != null,
          'enforceOnWrite needs a maxBytes',
@@ -102,13 +102,13 @@ class Lifecycle {
          'evictTo needs a maxBytes, and must lie between 0 and it',
        );
 
-  /// Cache-style lifecycle. Bounded by [maxBytes] and/or [maxAge]; OS may
-  /// also evict on iOS/Android by default.
+  /// Cache-style lifecycle. Bounded by [maxBytes] and/or [maxAge]; the bucket
+  /// lives in the cache folder by default.
   ///
   /// ```dart
   /// Lifecycle.cache(maxBytes: 100 * 1024 * 1024)            // 100MB cap
   /// Lifecycle.cache(maxAge: Duration(days: 7))              // age cap
-  /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, osManaged: false)  // no OS interference
+  /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, inCacheRoot: false)  // in the support folder
   /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, enforceOnWrite: true)  // kept as written
   /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, order: EvictionOrder.unreadFirst)  // keeps what is read
   /// ```
@@ -116,12 +116,12 @@ class Lifecycle {
     this.maxBytes,
     this.maxAge,
     this.runInterval = const Duration(hours: 1),
-    this.osManaged = true,
+    this.inCacheRoot = true,
     this.canEvict,
     this.onEvicted,
     this.enforceOnWrite = false,
     this.evictTo,
-    this.order = EvictionOrder.oldestWritten,
+    this.order = EvictionOrder.oldestFirst,
   }) : wipeOnOpen = false,
        assert(
          !enforceOnWrite || maxBytes != null,
@@ -135,7 +135,7 @@ class Lifecycle {
 
   /// Scratch-style lifecycle. Wipes the bucket every time `Cellar.open`
   /// runs. For in-progress work that should never survive an app restart.
-  const Lifecycle.scratch({this.osManaged = true})
+  const Lifecycle.scratch({this.inCacheRoot = true})
     : maxBytes = null,
       maxAge = null,
       wipeOnOpen = true,
@@ -144,7 +144,7 @@ class Lifecycle {
       onEvicted = null,
       enforceOnWrite = false,
       evictTo = null,
-      order = EvictionOrder.oldestWritten;
+      order = EvictionOrder.oldestFirst;
 
   /// Total bytes cap, counted as the bucket stores them (an encrypted object
   /// counts its stored size, not the length a read returns). When exceeded,
@@ -201,16 +201,16 @@ class Lifecycle {
   final int? evictTo;
 
   /// Which objects a pass that must free bytes evicts first. The default,
-  /// [EvictionOrder.oldestWritten], takes the oldest written. With
+  /// [EvictionOrder.oldestFirst], takes the oldest written. With
   /// [EvictionOrder.unreadFirst] the objects the application read recently
   /// stay.
   ///
   /// The marks of that order, and the bucket's size as the runner last knew
   /// it, are saved in one small object of the bucket's own, under a name no
-  /// caller can use: `list`, `listPage`, `totalSize` and every size the cellar
+  /// caller can use: `list`, `listPage`, `storedBytes` and every size the cellar
   /// reports leave it out, and `Cellar.deletePrefix('')` removes it like the
   /// rest. A bucket with [enforceOnWrite] saves the same record, so the next
-  /// open does not count it again. The record is a hint, saved at `Cellar.close`
+  /// open does not count it again. The record is a hint, saved at `Cellar.dispose`
   /// and a few minutes after a change: a process that dies without closing
   /// leaves the record of the last save, marks a few minutes old and a size
   /// that misses what was written since, and the first pass that walks the
@@ -230,20 +230,18 @@ class Lifecycle {
   /// `runInterval` across configured buckets.
   final Duration runInterval;
 
-  /// On iOS and Android, place the bucket under a directory the OS may
-  /// also evict (`getApplicationCacheDirectory()` / `getTemporaryDirectory()`).
-  /// The OS *may* delete contents under storage pressure (it's a "may," not
-  /// a "will" — see path_provider docs).
+  /// Whether the bucket's folder is under `StorageRoots.cache` (true) or
+  /// under `StorageRoots.support` (false), on every native platform.
   ///
-  /// **No-op on macOS, Linux, Windows, web, custom backends, atPath.** Those
-  /// platforms either don't auto-evict (desktop, openAtPath), don't have
-  /// per-bucket control (web's origin-wide IndexedDB quota), or don't
-  /// have an OS lifecycle concept (a remote store). The flag is accepted for API
-  /// uniformity; it changes nothing on those platforms.
+  /// What the system does with its cache folder is the platform's: iOS and
+  /// Android may delete it under storage pressure, so a bucket there can lose
+  /// objects that cellar's own rules did not evict. With `Cellar.atPath`,
+  /// `Cellar.withBackends` and on the web the flag changes nothing: there is
+  /// no roots pair to choose from.
   ///
   /// Cellar's lifecycle rules ([maxBytes], [maxAge], [wipeOnOpen]) run on
-  /// every backend regardless. OS eviction is a bonus, not a contract.
-  final bool osManaged;
+  /// every backend regardless.
+  final bool inCacheRoot;
 
   /// Asked before an object is evicted, for any reason; answering false
   /// keeps it. A kept object still counts toward [maxBytes], so a bucket

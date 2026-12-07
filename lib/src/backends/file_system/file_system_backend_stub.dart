@@ -112,7 +112,7 @@ class FileSystemBackend
   Future<void> copy(String sourceKey, String destKey) =>
       throw UnsupportedError('stub');
   @override
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},

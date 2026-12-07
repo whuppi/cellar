@@ -77,7 +77,7 @@ Future<List<String>> storeShowcase(String path) async {
     'store.listed: ${(listed.map((o) => o.key).toList()..sort()).join(',')}',
     'store.afterDeletePrefix: ${(await cellar.list('docs/')).length}',
   ];
-  await cellar.close();
+  await cellar.dispose();
   return lines;
 }
 
@@ -98,9 +98,9 @@ Future<List<String>> streamShowcase(String path) async {
   final lines = [
     'stream.range: $slice',
     'stream.bytes: $streamed',
-    'stream.size: ${await cellar.objectSize('big/data')}',
+    'stream.size: ${(await cellar.head('big/data'))?.size}',
   ];
-  await cellar.close();
+  await cellar.dispose();
   return lines;
 }
 
@@ -130,7 +130,7 @@ Future<List<String>> bucketsShowcase(String path) async {
     'buckets.wiped: ${!await cellar.exists('junk/b', bucket: 'cache')}',
     'buckets.mainSurvives: ${await cellar.exists('keep/a')}',
   ];
-  await cellar.close();
+  await cellar.dispose();
   return lines;
 }
 
@@ -141,13 +141,13 @@ Future<List<String>> scopeShowcase(String path) async {
   await ada.open();
   await ada.write('photos/cat', _bytes('meow'));
   final scoped = await ada.listKeys('');
-  await ada.close();
+  await ada.dispose();
 
   // The same directory without the prefix sees the key where it rests.
   final whole = Cellar.atPath(path, name: 'scope');
   await whole.open();
   final stored = await whole.listKeys('');
-  await whole.close();
+  await whole.dispose();
   return [
     'scope.scoped: ${scoped.join(',')}',
     'scope.stored: ${stored.join(',')}',
@@ -173,7 +173,7 @@ Future<List<String>> watchShowcase(String path) async {
     'watch.keyTouches: ${key.touches('avatars/ada', bucket: cellar.defaultBucket)}',
     'watch.prefix: ${prefix.prefix}',
   ];
-  await cellar.close();
+  await cellar.dispose();
   return lines;
 }
 
@@ -195,14 +195,14 @@ Future<List<String>> encryptShowcase(String path) async {
   final back = utf8.decode(await cellar.read('diary/today'));
   final raw = await cellar.materialize('diary/today', decrypt: false);
   final stored = File(raw.path!).lengthSync();
-  await raw.release();
+  await raw.dispose();
   final lines = [
     'encrypt.read: $back',
     'encrypt.stored: $stored',
     'encrypt.overhead: ${stored - 'Dear diary'.length}',
     'encrypt.plainStored: ${(await cellar.head('plain/note'))?.size}',
   ];
-  await cellar.close();
+  await cellar.dispose();
   return lines;
 }
 
@@ -217,8 +217,8 @@ Future<List<String>> materializeShowcase(String path) async {
     'materialize.exists: ${File(handle.path!).existsSync()}',
     'materialize.contents: ${File(handle.path!).readAsStringSync()}',
   ];
-  await handle.release();
-  await cellar.close();
+  await handle.dispose();
+  await cellar.dispose();
   return lines;
 }
 
@@ -227,7 +227,7 @@ Future<List<String>> materializeShowcase(String path) async {
 Future<List<String>> volumeShowcase(String path) async {
   final cellar = Cellar.atPath(path, name: 'volume');
   await cellar.open();
-  final volume = await cellar.volumes.at('profiles/ada');
+  final volume = await cellar.volumes.create('profiles/ada');
   final folder = switch (volume) {
     VolumeDirectory(:final path) => path,
     VolumeIndexedDb(:final databaseName) => databaseName,
@@ -244,7 +244,7 @@ Future<List<String>> volumeShowcase(String path) async {
   ];
   await cellar.deletePrefix('profiles/ada');
   lines.add('volume.deleted: ${!Directory(folder).existsSync()}');
-  await cellar.close();
+  await cellar.dispose();
   return lines;
 }
 
@@ -252,17 +252,17 @@ Future<List<String>> volumeShowcase(String path) async {
 
 Future<List<String>> backendShowcase(String path) async {
   final cellar = Cellar.withBackends(
-    {'main': ChunkedBackend(backing: FileSystemBackend(path), chunkSize: 1024)},
+    {'main': ChunkedBackend(inner: FileSystemBackend(path), chunkSize: 1024)},
     defaultBucket: 'main',
     keyPrefix: 'user/alice',
   );
   await cellar.open();
   await cellar.write('blob', Uint8List(3000));
   final lines = [
-    'backend.size: ${await cellar.objectSize('blob')}',
+    'backend.size: ${(await cellar.head('blob'))?.size}',
     'backend.keys: ${(await cellar.listKeys('')).join(',')}',
   ];
-  await cellar.close();
+  await cellar.dispose();
   return lines;
 }
 
@@ -274,7 +274,7 @@ Future<List<String>> errorShowcase(String path) async {
   var caught = 'none';
   try {
     await cellar.read('missing');
-  } on FileNotFoundError catch (e) {
+  } on ObjectNotFoundError catch (e) {
     caught = e.runtimeType.toString();
   }
   var rejected = 'none';
@@ -283,7 +283,7 @@ Future<List<String>> errorShowcase(String path) async {
   } on InvalidKeyError catch (e) {
     rejected = e.runtimeType.toString();
   }
-  await cellar.close();
+  await cellar.dispose();
   return ['errors.missing: $caught', 'errors.badKey: $rejected'];
 }
 
@@ -309,7 +309,7 @@ class _FixedKey implements EncryptionKeyResolver {
   void clearCache() {}
 }
 
-class _XorEncryptor implements FileEncryptor {
+class _XorEncryptor implements ObjectEncryptor {
   static const _magic = [0x58, 0x4F, 0x52, 0x21]; // "XOR!"
 
   @override
@@ -345,7 +345,7 @@ class _XorEncryptor implements FileEncryptor {
   Future<Uint8List> encryptBytes(
     Uint8List plaintext,
     Object key, {
-    int chunkSize = FileEncryptor.defaultChunkSize,
+    int chunkSize = ObjectEncryptor.defaultChunkSize,
   }) async {
     final out = BytesBuilder()..add(_header(plaintext.length, chunkSize));
     var index = 0;
@@ -365,7 +365,7 @@ class _XorEncryptor implements FileEncryptor {
   Stream<List<int>> encryptStream(
     Stream<List<int>> plaintext,
     Object key, {
-    int chunkSize = FileEncryptor.defaultChunkSize,
+    int chunkSize = ObjectEncryptor.defaultChunkSize,
   }) async* {
     // The size is unknown until the stream ends: the header says 0 and the
     // cellar keeps the real size beside the object.

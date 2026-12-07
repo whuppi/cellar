@@ -22,10 +22,10 @@ import 'package:cellar/src/core/volume.dart';
 ///
 /// [StorageBackend]: package:cellar/src/core/storage_backend.dart
 abstract interface class VolumeHost {
-  /// The volume at [key], made when there is none. Never touches what an
-  /// engine keeps in it; asking twice answers the same volume, also when two
-  /// instances ask at once.
-  Future<Volume> at(String key);
+  /// Creates the volume at [key] when there is none; nothing is done when it
+  /// exists. Never touches what an engine keeps in it; asking twice answers
+  /// the same volume, also when two instances ask at once.
+  Future<Volume> create(String key);
 
   /// The keys that have a volume and begin with [prefix] (a raw string
   /// prefix), sorted.
@@ -40,7 +40,7 @@ abstract interface class VolumeHost {
   Future<void> delete(String key);
 
   /// Copies the volume at [key] to [destKey] on [dest], a host of the same
-  /// substrate. Throws `FileNotFoundError` when [key] has no volume and
+  /// substrate. Throws `ObjectNotFoundError` when [key] has no volume and
   /// `KeyConflictError` when [destKey] has one. A [dest] of another substrate
   /// is an [ArgumentError].
   ///

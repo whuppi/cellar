@@ -69,7 +69,7 @@ void registerFileSystemConformanceTests() {
     runStorageBackendConformance(
       'ChunkedBackend over FileSystemBackend',
       create: () => ChunkedBackend(
-        backing: FileSystemBackend(
+        inner: FileSystemBackend(
           '/volatile/${counter++}',
           os: VolatileFileSystem(),
         ),
@@ -93,7 +93,7 @@ void registerFileSystemConformanceTests() {
       () => FileSystemBackend('${tempRoot.path}/${counter++}'),
       offers: {
         'volumes',
-        'move',
+        'mover',
         'storedBytes',
         'conditions',
         'verifier',
@@ -108,7 +108,7 @@ void registerFileSystemConformanceTests() {
           '/volatile/${counter++}',
           os: VolatileFileSystem(),
         );
-        return ChunkedBackend(backing: chunkedFiles);
+        return ChunkedBackend(inner: chunkedFiles);
       },
       closeInner: () => chunkedFiles.dispose(),
       offers: {'volumes', 'storedBytes', 'conditions', 'verifier'},
@@ -130,7 +130,7 @@ void registerFileSystemConformanceTests() {
       closeInner: () => encryptedFiles.dispose(),
       offers: {
         'volumes',
-        'move',
+        'mover',
         'storedBytes',
         'conditions',
         'verifier',

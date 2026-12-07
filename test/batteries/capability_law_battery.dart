@@ -9,7 +9,7 @@ import '../harness/timeouts.dart';
 /// `BackendCapabilities` field.
 const List<String> _abilities = [
   'volumes',
-  'move',
+  'mover',
   'storedBytes',
   'conditions',
   'verifier',
@@ -18,7 +18,7 @@ const List<String> _abilities = [
 
 bool _declares(BackendCapabilities capabilities, String name) => switch (name) {
   'volumes' => capabilities.volumes != null,
-  'move' => capabilities.move != null,
+  'mover' => capabilities.mover != null,
   'storedBytes' => capabilities.storedBytes != null,
   'conditions' => capabilities.conditions,
   'verifier' => capabilities.verifier != null,
@@ -87,7 +87,7 @@ void runCapabilityLaw(
 
     test('volumes', () async {
       if (offers.contains('volumes')) {
-        final volume = await scope.volumes.at('v');
+        final volume = await scope.volumes.create('v');
         expect(volume.key, 'v');
         expect(await scope.volumes.list(), ['v']);
         await scope.volumes.delete('v');
@@ -96,7 +96,7 @@ void runCapabilityLaw(
       }
       final before = await seen();
       await expectLater(
-        () => scope.volumes.at('v'),
+        () => scope.volumes.create('v'),
         throwsA(_missing('volumes')),
       );
       expect(await seen(), before);
@@ -157,7 +157,7 @@ void runCapabilityLaw(
     test('materializer', () async {
       if (offers.contains('materializer')) {
         final handle = await scope.materialize('held');
-        await handle.release();
+        await handle.dispose();
         return;
       }
       final before = await seen();

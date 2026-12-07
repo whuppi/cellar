@@ -24,11 +24,8 @@ typedef ChecksumCellar = ({
 /// What the facade offers over backends the caller built.
 void runChecksumCellarBattery() {
   group('Cellar.verify over built backends', () {
-    ChunkedBackend chunked() => ChunkedBackend(
-      backing: InMemoryBackend(),
-      chunkSize: 64,
-      checksum: true,
-    );
+    ChunkedBackend chunked() =>
+        ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64, checksum: true);
 
     test('checks the default bucket and a named one', () async {
       final cellar = Cellar.withBackends({
@@ -36,7 +33,7 @@ void runChecksumCellarBattery() {
         'other': chunked(),
       }, defaultBucket: 'main');
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       await cellar.write('a', _data);
       await cellar.write('b', _data, bucket: 'other');
       expect(await cellar.verify('a'), VerifyOutcome.verified);
@@ -50,21 +47,21 @@ void runChecksumCellarBattery() {
         keyPrefix: 'user/u1',
       );
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       await cellar.write('a', _data);
       expect(await cellar.verify('a'), VerifyOutcome.verified);
       await expectLater(
         cellar.verify('missing'),
-        throwsA(isA<FileNotFoundError>()),
+        throwsA(isA<ObjectNotFoundError>()),
       );
     }, timeout: t(10));
 
     test('an object stored with no checksum is noChecksum', () async {
       final cellar = Cellar.withBackends({
-        'main': ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64),
+        'main': ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
       }, defaultBucket: 'main');
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       await cellar.write('a', _data);
       expect(await cellar.verify('a'), VerifyOutcome.noChecksum);
     }, timeout: t(10));
@@ -75,7 +72,7 @@ void runChecksumCellarBattery() {
         'main': InMemoryBackend(),
       }, defaultBucket: 'main');
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       await cellar.write('a', _data);
       await expectLater(
         cellar.verify('a'),
@@ -103,7 +100,7 @@ void runChecksumCellarEndToEnd(
         'plain': const BucketConfig(),
       });
       await open.cellar.open();
-      addTearDown(open.cellar.close);
+      addTearDown(open.cellar.dispose);
     });
 
     test('an object is verified, read and streamed back intact', () async {
@@ -127,11 +124,11 @@ void runChecksumCellarEndToEnd(
       await open.corrupt('default', 'a');
       await expectLater(
         cellar.verify('a', bucket: 'default'),
-        throwsA(isA<CorruptedFileError>()),
+        throwsA(isA<CorruptedObjectError>()),
       );
       await expectLater(
         cellar.read('a', bucket: 'default'),
-        throwsA(isA<CorruptedFileError>()),
+        throwsA(isA<CorruptedObjectError>()),
       );
       final streamed = <int>[];
       Object? error;
@@ -142,7 +139,7 @@ void runChecksumCellarEndToEnd(
       } on Object catch (e) {
         error = e;
       }
-      expect(error, isA<CorruptedFileError>());
+      expect(error, isA<CorruptedObjectError>());
       expect(streamed.length, _data.length, reason: 'the bytes came first');
     }, timeout: t(15));
 

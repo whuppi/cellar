@@ -18,12 +18,12 @@ typedef ConditionsStack = ({
   /// look at. A failed condition must leave the same files as before it.
   Future<List<String>> Function()? files,
 
-  /// Releases what the stack constructed, or null when disposing the stack is
+  /// Disposes what the stack constructed, or null when disposing the stack is
   /// enough.
-  Future<void> Function()? close,
+  Future<void> Function()? dispose,
 });
 
-/// Conditional changes (`ifAbsent`, `ifMatch`) and the versions they rest on,
+/// Conditional changes (`ifAbsent`, `ifMatch`) and the etags they rest on,
 /// over a stack built by [create].
 ///
 /// The checks of a stack that checks conditions and the checks of a stack
@@ -67,7 +67,7 @@ void conditionsChecks(Suite s, FutureOr<ConditionsStack> Function() create) {
     stack = built.stack;
   });
 
-  s.tearDown(() => (built.close ?? stack.dispose)());
+  s.tearDown(() => (built.dispose ?? stack.dispose)());
 
   s.tagged(supportedTag, () {
     s.setUp(() {
@@ -103,7 +103,7 @@ typedef _Seen = ({
   String? contentType,
   String metadata,
   DateTime lastModified,
-  String? version,
+  String? etag,
   String body,
 });
 
@@ -117,13 +117,13 @@ Future<_Seen?> _seen(StorageBackend stack, String key) async {
         .map((name) => '$name=${info.metadata[name]}')
         .join(','),
     lastModified: info.lastModified,
-    version: info.version,
+    etag: info.etag,
     body: String.fromCharCodes(await stack.read(key)),
   );
 }
 
-Future<String> _version(StorageBackend stack, String key) async =>
-    (await stack.head(key))!.version!;
+Future<String> _etag(StorageBackend stack, String key) async =>
+    (await stack.head(key))!.etag!;
 
 /// Runs [call] and returns the [PreconditionFailedError] it throws.
 Future<PreconditionFailedError> _failure(Future<void> Function() call) async {
@@ -167,33 +167,33 @@ void _supported(Suite s, ConditionsStack Function() built) {
 
       expect(error.key, 'a');
       expect(error.expected, isNull);
-      expect(error.actual, before!.version);
+      expect(error.actual, before!.etag);
       expect(await _seen(stack(), 'a'), before);
     });
   });
 
   s.group('ifMatch on write', () {
-    s.check('writes over the version it names', () async {
+    s.check('writes over the etag it names', () async {
       await stack().write('a', _bytes('one'), meta);
-      final version = await _version(stack(), 'a');
+      final etag = await _etag(stack(), 'a');
 
       await stack().write(
         'a',
         _bytes('two'),
-        WriteOptions(contentType: 'text/b', ifMatch: version),
+        WriteOptions(contentType: 'text/b', ifMatch: etag),
       );
 
       expect(String.fromCharCodes(await stack().read('a')), 'two');
     });
 
-    s.check('fails on an older version and on a made-up one', () async {
+    s.check('fails on an older etag and on a made-up one', () async {
       await stack().write('a', _bytes('one'), meta);
-      final older = await _version(stack(), 'a');
+      final older = await _etag(stack(), 'a');
       await stack().write('a', _bytes('two'), meta);
-      final current = await _version(stack(), 'a');
+      final current = await _etag(stack(), 'a');
       final before = await _seen(stack(), 'a');
 
-      for (final asked in [older, 'not-a-version']) {
+      for (final asked in [older, 'not-an-etag']) {
         final error = await _failure(
           () =>
               stack().write('a', _bytes('three'), WriteOptions(ifMatch: asked)),
@@ -205,7 +205,7 @@ void _supported(Suite s, ConditionsStack Function() built) {
       expect(await _seen(stack(), 'a'), before);
     });
 
-    s.check('fails on an empty key with no actual version', () async {
+    s.check('fails on an empty key with no actual etag', () async {
       final error = await _failure(
         () => stack().write(
           'a',
@@ -221,22 +221,22 @@ void _supported(Suite s, ConditionsStack Function() built) {
   });
 
   s.group('ifMatch on delete', () {
-    s.check('deletes the version it names', () async {
+    s.check('deletes the etag it names', () async {
       await stack().write('a', _bytes('one'), meta);
 
-      await stack().delete('a', ifMatch: await _version(stack(), 'a'));
+      await stack().delete('a', ifMatch: await _etag(stack(), 'a'));
 
       expect(await stack().head('a'), isNull);
     });
 
-    s.check('fails on an older version and on a made-up one', () async {
+    s.check('fails on an older etag and on a made-up one', () async {
       await stack().write('a', _bytes('one'), meta);
-      final older = await _version(stack(), 'a');
+      final older = await _etag(stack(), 'a');
       await stack().write('a', _bytes('two'), meta);
-      final current = await _version(stack(), 'a');
+      final current = await _etag(stack(), 'a');
       final before = await _seen(stack(), 'a');
 
-      for (final asked in [older, 'not-a-version']) {
+      for (final asked in [older, 'not-an-etag']) {
         final error = await _failure(() => stack().delete('a', ifMatch: asked));
         expect(error.key, 'a');
         expect(error.expected, asked);
@@ -255,15 +255,15 @@ void _supported(Suite s, ConditionsStack Function() built) {
     });
   });
 
-  s.group('ifMatch on updateMetadata', () {
-    s.check('changes the version it names', () async {
+  s.group('ifMatch on replaceMetadata', () {
+    s.check('changes the etag it names', () async {
       await stack().write('a', _bytes('one'), meta);
 
-      await stack().updateMetadata(
+      await stack().replaceMetadata(
         'a',
         contentType: 'text/b',
         metadata: {'k': 'w'},
-        ifMatch: await _version(stack(), 'a'),
+        ifMatch: await _etag(stack(), 'a'),
       );
 
       final info = (await stack().head('a'))!;
@@ -271,16 +271,16 @@ void _supported(Suite s, ConditionsStack Function() built) {
       expect(info.metadata, {'k': 'w'});
     });
 
-    s.check('fails on an older version and on a made-up one', () async {
+    s.check('fails on an older etag and on a made-up one', () async {
       await stack().write('a', _bytes('one'), meta);
-      final older = await _version(stack(), 'a');
+      final older = await _etag(stack(), 'a');
       await stack().write('a', _bytes('two'), meta);
-      final current = await _version(stack(), 'a');
+      final current = await _etag(stack(), 'a');
       final before = await _seen(stack(), 'a');
 
-      for (final asked in [older, 'not-a-version']) {
+      for (final asked in [older, 'not-an-etag']) {
         final error = await _failure(
-          () => stack().updateMetadata(
+          () => stack().replaceMetadata(
             'a',
             contentType: 'text/b',
             metadata: {'k': 'w'},
@@ -294,9 +294,10 @@ void _supported(Suite s, ConditionsStack Function() built) {
       expect(await _seen(stack(), 'a'), before);
     });
 
-    s.check('fails on an empty key, never as a missing file', () async {
+    s.check('fails on an empty key, never as a missing object', () async {
       final error = await _failure(
-        () => stack().updateMetadata('a', metadata: {'k': 'v'}, ifMatch: 'x-y'),
+        () =>
+            stack().replaceMetadata('a', metadata: {'k': 'v'}, ifMatch: 'x-y'),
       );
 
       expect(error.expected, 'x-y');
@@ -304,12 +305,12 @@ void _supported(Suite s, ConditionsStack Function() built) {
     });
   });
 
-  s.group('the version', () {
+  s.group('the etag', () {
     s.check('is there, and equal for two reads with nothing between', () async {
       await stack().write('a', _bytes('one'), meta);
 
-      final first = (await stack().head('a'))!.version;
-      final second = (await stack().head('a'))!.version;
+      final first = (await stack().head('a'))!.etag;
+      final second = (await stack().head('a'))!.etag;
 
       expect(first, isNotNull);
       expect(second, first);
@@ -320,65 +321,65 @@ void _supported(Suite s, ConditionsStack Function() built) {
       await stack().write('b', _bytes('two'));
 
       final listed = {
-        for (final info in await stack().list('')) info.key: info.version,
+        for (final info in await stack().list('')) info.key: info.etag,
       };
 
-      expect(listed['a'], await _version(stack(), 'a'));
-      expect(listed['b'], await _version(stack(), 'b'));
+      expect(listed['a'], await _etag(stack(), 'a'));
+      expect(listed['b'], await _etag(stack(), 'b'));
     });
 
     s.check('changes with other bytes', () async {
       await stack().write('a', _bytes('one'), meta);
-      final before = await _version(stack(), 'a');
+      final before = await _etag(stack(), 'a');
 
       await stack().write('a', _bytes('two'), meta);
 
-      expect(await _version(stack(), 'a'), isNot(before));
+      expect(await _etag(stack(), 'a'), isNot(before));
     });
 
     s.check('changes with the same bytes written again', () async {
       await stack().write('a', _bytes('one'), meta);
-      final before = await _version(stack(), 'a');
+      final before = await _etag(stack(), 'a');
 
       await stack().write('a', _bytes('one'), meta);
 
-      expect(await _version(stack(), 'a'), isNot(before));
+      expect(await _etag(stack(), 'a'), isNot(before));
     });
 
     s.check('changes with a metadata change', () async {
       await stack().write('a', _bytes('one'), meta);
-      final before = await _version(stack(), 'a');
+      final before = await _etag(stack(), 'a');
 
-      await stack().updateMetadata(
+      await stack().replaceMetadata(
         'a',
         contentType: 'text/a',
         metadata: {'k': 'w'},
       );
 
-      expect(await _version(stack(), 'a'), isNot(before));
+      expect(await _etag(stack(), 'a'), isNot(before));
     });
 
     s.check('changes with a content type change', () async {
       await stack().write('a', _bytes('one'), meta);
-      final before = await _version(stack(), 'a');
+      final before = await _etag(stack(), 'a');
 
-      await stack().updateMetadata(
+      await stack().replaceMetadata(
         'a',
         contentType: 'text/b',
         metadata: {'k': 'v'},
       );
 
-      expect(await _version(stack(), 'a'), isNot(before));
+      expect(await _etag(stack(), 'a'), isNot(before));
     });
 
     s.check('differs across a delete and a write of the same bytes', () async {
       await stack().write('a', _bytes('one'), meta);
-      final first = await _version(stack(), 'a');
+      final first = await _etag(stack(), 'a');
       await stack().write('a', _bytes('two'), meta);
-      final second = await _version(stack(), 'a');
+      final second = await _etag(stack(), 'a');
       await stack().delete('a');
       await stack().write('a', _bytes('one'), meta);
-      final third = await _version(stack(), 'a');
+      final third = await _etag(stack(), 'a');
 
       expect({first, second, third}, hasLength(3));
       final error = await _failure(
@@ -437,7 +438,8 @@ void _supported(Suite s, ConditionsStack Function() built) {
           () => scope.delete('a', ifMatch: 'x-y'),
         );
         final onUpdate = await _failure(
-          () => scope.updateMetadata('a', metadata: {'k': 'v'}, ifMatch: 'x-y'),
+          () =>
+              scope.replaceMetadata('a', metadata: {'k': 'v'}, ifMatch: 'x-y'),
         );
         final onMissing = await _failure(
           () => scope.delete('absent', ifMatch: 'x-y'),
@@ -467,7 +469,7 @@ void _supported(Suite s, ConditionsStack Function() built) {
 
     s.tearDown(() async {
       await subscription.cancel();
-      await cellar.close();
+      await cellar.dispose();
     });
 
     s.check('announces nothing for a failed condition, one event for a passed '
@@ -485,14 +487,14 @@ void _supported(Suite s, ConditionsStack Function() built) {
         throwsA(isA<PreconditionFailedError>()),
       );
       await expectLater(
-        cellar.updateMetadata('a', metadata: {'k': 'v'}, ifMatch: 'x-y'),
+        cellar.replaceMetadata('a', metadata: {'k': 'v'}, ifMatch: 'x-y'),
         throwsA(isA<PreconditionFailedError>()),
       );
       await _pumpEventQueue();
       expect(heard, isEmpty);
 
-      final version = (await cellar.head('a'))!.version;
-      await cellar.write('a', _bytes('two'), ifMatch: version);
+      final etag = (await cellar.head('a'))!.etag;
+      await cellar.write('a', _bytes('two'), ifMatch: etag);
       await _pumpEventQueue();
       expect(heard, hasLength(1));
     });
@@ -529,11 +531,11 @@ void _refused(Suite s, ConditionsStack Function() built) {
 
   const meta = WriteOptions(contentType: 'text/a', metadata: {'k': 'v'});
 
-  s.check('has no version', () async {
+  s.check('has no etag', () async {
     await stack().write('a', _bytes('one'), meta);
 
-    expect((await stack().head('a'))!.version, isNull);
-    expect((await stack().list('')).single.version, isNull);
+    expect((await stack().head('a'))!.etag, isNull);
+    expect((await stack().list('')).single.etag, isNull);
   });
 
   s.check('refuses every conditional call and changes nothing', () async {
@@ -563,7 +565,7 @@ void _refused(Suite s, ConditionsStack Function() built) {
         const WriteOptions(ifMatch: 'x-y'),
       ),
       'delete ifMatch': () => stack().delete('held', ifMatch: 'x-y'),
-      'updateMetadata ifMatch': () => stack().updateMetadata(
+      'replaceMetadata ifMatch': () => stack().replaceMetadata(
         'held',
         contentType: 'text/b',
         metadata: {'k': 'w'},
@@ -586,9 +588,9 @@ void _refused(Suite s, ConditionsStack Function() built) {
 
       final error = await scope
           .delete('a', ifMatch: 'x-y')
-          .then<StorageError?>(
+          .then<CapabilityMissingError?>(
             (_) => null,
-            onError: (Object e) => e as StorageError,
+            onError: (Object e) => e as CapabilityMissingError,
           );
 
       expect(error, _conditionsMissing);
@@ -605,7 +607,7 @@ void _refused(Suite s, ConditionsStack Function() built) {
     final subscription = cellar.changes.listen(heard.add);
     s.addCleanup(() async {
       await subscription.cancel();
-      await cellar.close();
+      await cellar.dispose();
     });
 
     await expectLater(

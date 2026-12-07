@@ -1,7 +1,7 @@
 # slopfairy config for whuppi/cellar — cross-platform object storage for
 # Dart and Flutter (filesystem on native, IndexedDB on web) with chunked and
 # encrypted decorators, buckets, key-prefix scoping, lifecycle eviction and
-# database files. Pure Dart; one FFI call behind the FileSystemOs seam.
+# volumes. Pure Dart; one FFI call behind the FileSystemOs seam.
 # Overrides defaults; missing keys use built-in behavior.
 
 reviews:
@@ -45,6 +45,11 @@ personality:
     - Every backend passes one conformance battery on the VM and in real
       Chrome; behavior is pinned there.
     - The core never guesses storage locations: roots arrive from the caller.
+    - A failure at run time is a subtype of the sealed StorageError and is
+      meant to be caught; a mistake of the calling code is an ArgumentError, a
+      StateError or a CapabilityMissingError, and is not.
+    - Every method of StorageBackend works on every backend; what a backend
+      may lack is a field of BackendCapabilities, never a throw.
     - CI and releases run on the shared whuppi/ci tooling, pinned to an exact
       tag; versions and changelogs are managed by that release tooling, not
       release-please.

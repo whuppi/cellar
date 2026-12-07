@@ -14,7 +14,7 @@ void runChunkedBattery() {
 
     setUp(() {
       backing = InMemoryBackend();
-      chunked = ChunkedBackend(backing: backing, chunkSize: chunkSize);
+      chunked = ChunkedBackend(inner: backing, chunkSize: chunkSize);
     });
 
     Uint8List seq(int n) =>
@@ -135,10 +135,10 @@ void runChunkedBattery() {
         );
       });
 
-      test('throws FileNotFoundError on missing key', () async {
+      test('throws ObjectNotFoundError on missing key', () async {
         expect(
           () => chunked.readRange('missing', start: 0, length: 1),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
       });
     });
@@ -160,7 +160,7 @@ void runChunkedBattery() {
 
         expect(await chunked.exists('a'), isFalse);
         expect(await chunked.head('a'), isNull);
-        expect(() => chunked.read('a'), throwsA(isA<FileNotFoundError>()));
+        expect(() => chunked.read('a'), throwsA(isA<ObjectNotFoundError>()));
       });
 
       test(

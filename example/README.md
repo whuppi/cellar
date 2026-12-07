@@ -39,11 +39,11 @@ Ten sections, one per capability area:
 | **buckets** | `BucketConfig`, `Lifecycle`, `wipeBucket` | A size-capped cache bucket evicts, a wiped bucket empties, the main bucket stays |
 | **scope** | `keyPrefix` | Keys come back scope-relative while the object rests under `user/ada/` |
 | **watch** | `Cellar.changes` | `KeyChanged` for a write, `PrefixChanged` for a prefix delete |
-| **encrypt** | `CellarEncryption`, `FileEncryptor`, `EncryptionKeyResolver` | A toy cipher behind both seams: reads decrypt, bytes at rest are ciphertext, `encrypt: false` stays plain |
-| **materialize** | `materialize`, `MaterializedFile.release` | A real file path for code that cannot take Dart bytes |
+| **encrypt** | `CellarEncryption`, `ObjectEncryptor`, `EncryptionKeyResolver` | A toy cipher behind both seams: reads decrypt, bytes at rest are ciphertext, `encrypt: false` stays plain |
+| **materialize** | `materialize`, `MaterializedFile.dispose` | A real file path for code that cannot take Dart bytes |
 | **volume** | `Cellar.volumes`, `VolumeDirectory` | A space an engine rewrites in place; cellar makes, lists, sizes and deletes it, and no object listing sees it |
 | **backend** | `Cellar.withBackends`, `ChunkedBackend`, `FileSystemBackend` | A hand-built stack under a key prefix |
-| **errors** | `FileNotFoundError`, `InvalidKeyError` | Typed errors from reads and key validation |
+| **errors** | `ObjectNotFoundError`, `InvalidKeyError` | Typed errors from reads and key validation |
 
 ## One file on purpose
 
@@ -55,7 +55,7 @@ that page.
 
 The encryption section uses an XOR cipher with a checksum per chunk, only
 to show the two seams. It is not secure. Real code implements
-`FileEncryptor` over libsodium, Web Crypto or another vetted library.
+`ObjectEncryptor` over libsodium, Web Crypto or another vetted library.
 
 ## Native only on purpose
 

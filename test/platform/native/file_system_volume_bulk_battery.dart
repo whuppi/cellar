@@ -62,12 +62,12 @@ void registerFileSystemVolumeBulkTests() {
         lifecycles: lifecycles,
       );
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
       if (!fill) return cellar;
       await cellar.write('p/o1', _bytes(4));
       await cellar.write('q/o2', _bytes(4));
       for (final key in _volumeKeys) {
-        final volume = await cellar.volumes.at(key) as VolumeDirectory;
+        final volume = await cellar.volumes.create(key) as VolumeDirectory;
         await disk.writeFile('${volume.path}/f', _bytes(3));
       }
       return cellar;
@@ -113,7 +113,7 @@ void registerFileSystemVolumeBulkTests() {
         test('wipeOnOpen removes the volumes of the bucket, and the open '
             'throws one error naming the one that refused', () async {
           final first = await open(keyPrefix: prefix);
-          await first.close();
+          await first.dispose();
           disk.refused.add('/volumes/${scoped}p/b/');
 
           final reopened = Cellar.withBackends(
@@ -154,7 +154,7 @@ void registerFileSystemVolumeBulkTests() {
           expect(await cellar.listKeys('', bucket: 'two'), ['p/o1']);
           expect(await cellar.volumes.list(bucket: 'one'), ['p/b', 'q/v']);
           expect(await cellar.volumes.list(bucket: 'two'), ['p/a', 'p/c']);
-          final moved = await cellar.volumes.at('p/a', bucket: 'two');
+          final moved = await cellar.volumes.create('p/a', bucket: 'two');
           expect(
             await disk.readFile('${(moved as VolumeDirectory).path}/f'),
             _bytes(3),
@@ -164,7 +164,8 @@ void registerFileSystemVolumeBulkTests() {
         test('copyPrefixAcrossBuckets copies the volumes under the prefix, and '
             'names the one that changed while it was copied', () async {
           final cellar = await open(keyPrefix: prefix);
-          final changing = await cellar.volumes.at('p/b') as VolumeDirectory;
+          final changing =
+              await cellar.volumes.create('p/b') as VolumeDirectory;
           disk.onCopyFile = (from, to) async {
             if (from.startsWith(changing.path)) {
               await disk.writeFile(from, _bytes(9));

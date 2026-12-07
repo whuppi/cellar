@@ -33,7 +33,7 @@ SameKeyStack chunkedSameKeyStack({
   final memory = InMemoryBackend();
   final backing = atomic ? AtomicBackend(memory) : FaultyBackend(memory);
   final chunked = ChunkedBackend(
-    backing: backing,
+    inner: backing,
     chunkSize: sameKeyChunkSize,
     checksum: checksum,
   );

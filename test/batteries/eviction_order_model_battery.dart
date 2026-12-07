@@ -107,7 +107,7 @@ void runEvictionOrderModelBattery({required int seeds, int steps = 150}) {
     'ChunkedBackend over a chunk store': () {
       final memory = InMemoryBackend();
       return (
-        backend: ChunkedBackend(backing: AtomicBackend(memory), chunkSize: 64),
+        backend: ChunkedBackend(inner: AtomicBackend(memory), chunkSize: 64),
         restamp: (String key, DateTime when) => memory.setLastModified(
           '$key${ChunkedBackend.manifestSuffix}',
           when,
@@ -221,6 +221,6 @@ Future<int> _run(_Stack stack, int seed, int steps) async {
     }
     return evictions;
   } finally {
-    await runner.close();
+    await runner.dispose();
   }
 }

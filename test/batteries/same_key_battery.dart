@@ -384,7 +384,7 @@ void runSameKeyBattery(
         if (result.error == null) {
           expect(result.bytes, older, reason: 'a whole object or an error');
         } else {
-          expect(result.error, isA<FileNotFoundError>());
+          expect(result.error, isA<ObjectNotFoundError>());
         }
         expect(await backend.exists(key), isFalse);
       }, timeout: _testTimeout);
@@ -444,7 +444,7 @@ void runSameKeyBattery(
         if (await backend.head(key) == null) {
           await expectLater(
             backend.read(key),
-            throwsA(isA<FileNotFoundError>()),
+            throwsA(isA<ObjectNotFoundError>()),
           );
         } else {
           await expectWriter(newer, 'b');
@@ -620,7 +620,7 @@ void runSameKeyBattery(
         if (await backend.head(key) == null) {
           await expectLater(
             backend.read(key),
-            throwsA(isA<FileNotFoundError>()),
+            throwsA(isA<ObjectNotFoundError>()),
           );
         } else {
           await expectWriter(newer, 'b');
@@ -667,7 +667,7 @@ void runSameKeyChunkBattery(String label, {required bool atomic}) {
     setUp(() {
       final memory = InMemoryBackend();
       backing = atomic ? AtomicBackend(memory) : FaultyBackend(memory);
-      chunked = ChunkedBackend(backing: backing, chunkSize: 64);
+      chunked = ChunkedBackend(inner: backing, chunkSize: 64);
     });
 
     test('copy of a key overwritten while its chunks are read gives the '
@@ -695,7 +695,7 @@ void runSameKeyChunkBattery(String label, {required bool atomic}) {
           final hold = backing.holdNextRead(
             (record) => record.endsWith('__c2'),
           );
-          final move = chunked.capabilities.move!.move(key, 'dest');
+          final move = chunked.capabilities.mover!.move(key, 'dest');
           await hold.reached.timeout(_bound);
           var written = false;
           final write = chunked.write(key, newer).then((_) => written = true);

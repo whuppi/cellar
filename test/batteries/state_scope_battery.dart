@@ -50,15 +50,15 @@ void runStateScopeBattery(String label, StorageBackend Function() create) {
         expect(await scope.readState(), _bytes(40, 3));
         await scope.writeState(_bytes(10, 4));
         expect(await scope.readState(), _bytes(10, 4));
-        expect(await backend.exists(scope.key(keys.stateKey)), isTrue);
+        expect(await backend.exists(scope.backendKey(keys.stateKey)), isTrue);
       });
 
       test('it is in no listing, and no size counts it', () async {
         await fill();
-        final before = await scope.totalSize('');
+        final before = await scope.storedBytesUnder('');
         await scope.writeState(_bytes(500));
 
-        expect(await scope.totalSize(''), before);
+        expect(await scope.storedBytesUnder(''), before);
         expect([for (final info in await scope.list('')) info.key]..sort(), [
           'a/one',
           'two',
@@ -103,7 +103,7 @@ void runStateScopeBattery(String label, StorageBackend Function() create) {
           'head': () => scope.head(name),
           'exists': () => scope.exists(name),
           'delete': () => scope.delete(name),
-          'updateMetadata': () => scope.updateMetadata(name),
+          'replaceMetadata': () => scope.replaceMetadata(name),
           'patchMetadata': () => scope.patchMetadata(name),
           'copy from': () => scope.copy(name, 'x'),
           'copy to': () => scope.copy('x', name),
@@ -113,7 +113,7 @@ void runStateScopeBattery(String label, StorageBackend Function() create) {
           'list': () => scope.list(name),
           'listPage': () => scope.listPage(name, limit: 5),
           'materialize': () => scope.materialize(name),
-          'volume at': () => scope.volumes.at(name),
+          'volume at': () => scope.volumes.create(name),
           'volume delete': () => scope.volumes.delete(name),
         };
         for (final MapEntry(key: label, value: call) in calls.entries) {
@@ -136,7 +136,7 @@ void runStateScopeBattery(String label, StorageBackend Function() create) {
 
         await scope.deletePrefix('');
         expect(await scope.readState(), isNull);
-        expect(await backend.exists(scope.key(keys.stateKey)), isFalse);
+        expect(await backend.exists(scope.backendKey(keys.stateKey)), isFalse);
         expect(await scope.listKeys(''), isEmpty);
       });
     });
@@ -152,7 +152,7 @@ void runStateScopeBattery(String label, StorageBackend Function() create) {
       await tenant.writeState(_bytes(100));
 
       expect(await all.listKeys(''), ['user/u1/x']);
-      expect(await all.totalSize(''), await tenant.totalSize(''));
+      expect(await all.storedBytesUnder(''), await tenant.storedBytesUnder(''));
     });
   });
 }

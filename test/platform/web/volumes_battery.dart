@@ -77,10 +77,10 @@ Future<int> _engineReads(String name) async {
   }
 }
 
-/// Every key of the store [store] of the bucket database [dbName].
-Future<List<String>> _storeKeys(String dbName, String store) async {
+/// Every key of the store [store] of the bucket database [databaseName].
+Future<List<String>> _storeKeys(String databaseName, String store) async {
   final opened = Completer<web.IDBDatabase>();
-  final request = _factory.open(dbName);
+  final request = _factory.open(databaseName);
   request.onsuccess = (web.Event event) {
     opened.complete(request.result as web.IDBDatabase);
   }.toJS;
@@ -103,17 +103,17 @@ Future<List<String>> _storeKeys(String dbName, String store) async {
   }
 }
 
-/// Puts [name] among the tombstones of the bucket database [dbName] straight
+/// Puts [name] among the tombstones of the bucket database [databaseName] straight
 /// through the browser, as a delete (or, with [kind] `copy`, a copy) that a
 /// closing tab left would have, put at [putAt] (now by default).
 Future<void> _plantTombstone(
-  String dbName,
+  String databaseName,
   String name, {
   String kind = 'delete',
   DateTime? putAt,
 }) async {
   final opened = Completer<web.IDBDatabase>();
-  final request = _factory.open(dbName);
+  final request = _factory.open(databaseName);
   request.onsuccess = (web.Event event) {
     opened.complete(request.result as web.IDBDatabase);
   }.toJS;
@@ -141,10 +141,14 @@ Future<void> _plantTombstone(
 }
 
 /// Deletes the record [key] of the object store [store] of the bucket
-/// database [dbName] straight through the browser.
-Future<void> _deleteRecord(String dbName, String store, String key) async {
+/// database [databaseName] straight through the browser.
+Future<void> _deleteRecord(
+  String databaseName,
+  String store,
+  String key,
+) async {
   final opened = Completer<web.IDBDatabase>();
-  final request = _factory.open(dbName);
+  final request = _factory.open(databaseName);
   request.onsuccess = (web.Event event) {
     opened.complete(request.result as web.IDBDatabase);
   }.toJS;
@@ -231,20 +235,20 @@ Future<void> _eventually(Future<bool> Function() condition, String what) async {
 
 void runVolumesBattery() {
   group('Volumes on IndexedDB', () {
-    late String dbName;
+    late String databaseName;
     late IndexedDbBackend backend;
     late VolumeHost volumes;
     final held = <web.IDBDatabase>[];
 
     IndexedDbBackend open(String name) {
-      final made = IndexedDbBackend(dbName: name);
+      final made = IndexedDbBackend(databaseName: name);
       addTearDown(made.dispose);
       return made;
     }
 
     setUp(() {
-      dbName = 'cellar_volumes_${_databases++}';
-      backend = open(dbName);
+      databaseName = 'cellar_volumes_${_databases++}';
+      backend = open(databaseName);
       volumes = backend.capabilities.volumes!;
     });
 
@@ -254,7 +258,7 @@ void runVolumesBattery() {
       }
       held.clear();
       for (final name in await _databaseNames()) {
-        if (name.startsWith(dbName)) {
+        if (name.startsWith(databaseName)) {
           final request = _factory.deleteDatabase(name);
           request.onsuccess = (web.Event event) {}.toJS;
         }
@@ -270,24 +274,24 @@ void runVolumesBattery() {
     group('the operations', () {
       test('at answers the same database for the same key, and another for '
           'another key and for another bucket', () async {
-        final first = await volumes.at('db/a');
-        expect(await volumes.at('db/a'), first);
-        expect(await volumes.at('db/b'), isNot(first));
-        final other = open('${dbName}_other');
-        expect(await other.capabilities.volumes!.at('db/a'), isNot(first));
+        final first = await volumes.create('db/a');
+        expect(await volumes.create('db/a'), first);
+        expect(await volumes.create('db/b'), isNot(first));
+        final other = open('${databaseName}_other');
+        expect(await other.capabilities.volumes!.create('db/a'), isNot(first));
         first as VolumeIndexedDb;
-        expect(first.databaseName, startsWith('${dbName}__volume__'));
+        expect(first.databaseName, startsWith('${databaseName}__volume__'));
       });
 
       test(
         'two instances racing at(key) always answer the same name',
         () async {
-          final other = open(dbName);
+          final other = open(databaseName);
           for (var i = 0; i < 20; i++) {
             final key = 'race/k$i';
             final answers = await Future.wait([
-              volumes.at(key),
-              other.capabilities.volumes!.at(key),
+              volumes.create(key),
+              other.capabilities.volumes!.create(key),
             ]).timeout(_bound);
             expect(answers[0], answers[1], reason: 'round $i made two volumes');
           }
@@ -296,7 +300,7 @@ void runVolumesBattery() {
 
       test('list answers the keys by raw prefix, sorted', () async {
         for (final key in ['b/c', 'a2', 'a/b', 'a']) {
-          await volumes.at(key);
+          await volumes.create(key);
         }
         expect(await volumes.keys(''), ['a', 'a/b', 'a2', 'b/c']);
         expect(await volumes.keys('a'), ['a', 'a/b', 'a2']);
@@ -307,7 +311,7 @@ void runVolumesBattery() {
       test('size is 0 for a key with none and for a database the engine has '
           'not created, and counts what the engine wrote', () async {
         expect(await volumes.size('none'), 0);
-        final volume = await volumes.at('db/a') as VolumeIndexedDb;
+        final volume = await volumes.create('db/a') as VolumeIndexedDb;
         expect(await volumes.size('db/a'), 0);
         await engineOpens(volume.databaseName, bytes: 25);
         expect(await volumes.size('db/a'), 25);
@@ -315,7 +319,7 @@ void runVolumesBattery() {
 
       test('a volume and an object may have the same key', () async {
         await backend.write('k', Uint8List(4));
-        await volumes.at('k');
+        await volumes.create('k');
         expect(await backend.read('k'), Uint8List(4));
         await backend.delete('k');
         expect(await volumes.keys(''), ['k']);
@@ -332,30 +336,30 @@ void runVolumesBattery() {
 
           setUp(() async {
             target = toOther
-                ? open('${dbName}_other').capabilities.volumes!
+                ? open('${databaseName}_other').capabilities.volumes!
                 : volumes;
-            source = await volumes.at('src') as VolumeIndexedDb;
+            source = await volumes.create('src') as VolumeIndexedDb;
             await engineOpens(source.databaseName, bytes: 12);
           });
 
           test('copy makes a new database with the same records', () async {
             await volumes.copyTo('src', target, 'dst');
-            final copy = await target.at('dst') as VolumeIndexedDb;
+            final copy = await target.create('dst') as VolumeIndexedDb;
             expect(copy.databaseName, isNot(source.databaseName));
             expect(await _engineReads(copy.databaseName), 12);
-            expect(await volumes.at('src'), source);
+            expect(await volumes.create('src'), source);
           });
 
           test('move leaves no source, and the destination is whole', () async {
             await volumes.moveTo('src', target, 'dst');
             expect(await volumes.keys(''), toOther ? isEmpty : ['dst']);
-            final moved = await target.at('dst') as VolumeIndexedDb;
+            final moved = await target.create('dst') as VolumeIndexedDb;
             expect(await _engineReads(moved.databaseName), 12);
           });
 
           test('a destination that has a volume is a KeyConflictError and '
               'nothing changes', () async {
-            final other = await target.at('dst');
+            final other = await target.create('dst');
             for (final act in [volumes.copyTo, volumes.moveTo]) {
               await expectLater(
                 act('src', target, 'dst'),
@@ -364,16 +368,16 @@ void runVolumesBattery() {
                 ),
               );
             }
-            expect(await target.at('dst'), other);
-            expect(await volumes.at('src'), source);
+            expect(await target.create('dst'), other);
+            expect(await volumes.create('src'), source);
           });
 
-          test('a source with no volume is a FileNotFoundError', () async {
+          test('a source with no volume is a ObjectNotFoundError', () async {
             for (final act in [volumes.copyTo, volumes.moveTo]) {
               await expectLater(
                 act('absent', target, 'dst'),
                 throwsA(
-                  isA<FileNotFoundError>().having(
+                  isA<ObjectNotFoundError>().having(
                     (e) => e.key,
                     'key',
                     'absent',
@@ -388,7 +392,7 @@ void runVolumesBattery() {
       test(
         'a move in one bucket copies nothing: the database name stays',
         () async {
-          final volume = await volumes.at('db/a') as VolumeIndexedDb;
+          final volume = await volumes.create('db/a') as VolumeIndexedDb;
           await engineOpens(volume.databaseName);
           final before = await _databaseNames();
 
@@ -396,13 +400,13 @@ void runVolumesBattery() {
 
           expect(await volumes.keys(''), ['db/b']);
           expect(
-            (await volumes.at('db/b') as VolumeIndexedDb).databaseName,
+            (await volumes.create('db/b') as VolumeIndexedDb).databaseName,
             volume.databaseName,
           );
           expect(await _databaseNames(), unorderedEquals(before));
           expect(
             (await _storeKeys(
-              dbName,
+              databaseName,
               'volumes',
             )).where((key) => key.startsWith('.tombstone/')),
             isEmpty,
@@ -411,7 +415,7 @@ void runVolumesBattery() {
       );
 
       test('a copy to a host of another kind is an ArgumentError', () async {
-        await volumes.at('k');
+        await volumes.create('k');
         await expectLater(
           volumes.copyTo('k', _OtherHost(), 'k'),
           throwsArgumentError,
@@ -422,15 +426,15 @@ void runVolumesBattery() {
     group('a delete never waits', () {
       test('with a connection to the volume\'s database open, delete returns, '
           'at answers another database, and the tombstone is there', () async {
-        final first = await volumes.at('db/a') as VolumeIndexedDb;
+        final first = await volumes.create('db/a') as VolumeIndexedDb;
         final engine = await engineOpens(first.databaseName);
 
         await volumes.delete('db/a').timeout(_bound);
 
-        final second = await volumes.at('db/a') as VolumeIndexedDb;
+        final second = await volumes.create('db/a') as VolumeIndexedDb;
         expect(second.databaseName, isNot(first.databaseName));
         expect(
-          await _storeKeys(dbName, 'volumes'),
+          await _storeKeys(databaseName, 'volumes'),
           contains('.tombstone/${first.databaseName}'),
         );
         expect(await _databaseNames(), contains(first.databaseName));
@@ -443,7 +447,7 @@ void runVolumesBattery() {
         );
         await _eventually(
           () async => !(await _storeKeys(
-            dbName,
+            databaseName,
             'volumes',
           )).any((key) => key.startsWith('.tombstone/')),
           'the removal of the tombstone',
@@ -452,16 +456,16 @@ void runVolumesBattery() {
 
       test('the sweep of a reopen removes the database a tombstone names, '
           'and returns while a connection still holds it', () async {
-        final volume = await volumes.at('db/a') as VolumeIndexedDb;
+        final volume = await volumes.create('db/a') as VolumeIndexedDb;
         final engine = await engineOpens(volume.databaseName);
         await backend.dispose();
-        await _plantTombstone(dbName, volume.databaseName);
+        await _plantTombstone(databaseName, volume.databaseName);
 
-        final reopened = open(dbName);
+        final reopened = open(databaseName);
         await reopened.sweepTombstones().timeout(_bound);
         expect(await _databaseNames(), contains(volume.databaseName));
         expect(
-          await _storeKeys(dbName, 'volumes'),
+          await _storeKeys(databaseName, 'volumes'),
           contains('.tombstone/${volume.databaseName}'),
         );
 
@@ -473,7 +477,7 @@ void runVolumesBattery() {
         );
         await _eventually(
           () async => !(await _storeKeys(
-            dbName,
+            databaseName,
             'volumes',
           )).any((key) => key.startsWith('.tombstone/')),
           'the removal of the tombstone',
@@ -482,16 +486,16 @@ void runVolumesBattery() {
 
       test('delete of a key with none is no error', () async {
         await volumes.delete('nothing/here').timeout(_bound);
-        expect(await _storeKeys(dbName, 'volumes'), isEmpty);
+        expect(await _storeKeys(databaseName, 'volumes'), isEmpty);
       });
     });
 
     group('a copy in flight', () {
       test('survives another instance opening: its sweep leaves the new '
           'database, and the copy commits with every byte', () async {
-        final source = await volumes.at('db/a') as VolumeIndexedDb;
+        final source = await volumes.create('db/a') as VolumeIndexedDb;
         await engineOpens(source.databaseName, bytes: 12);
-        final otherName = '${dbName}_other';
+        final otherName = '${databaseName}_other';
         final other = open(otherName);
         final reached = Completer<void>();
         final release = Completer<void>();
@@ -525,7 +529,8 @@ void runVolumesBattery() {
         release.complete();
         await copy.timeout(_bound);
         final made =
-            await other.capabilities.volumes!.at('db/copy') as VolumeIndexedDb;
+            await other.capabilities.volumes!.create('db/copy')
+                as VolumeIndexedDb;
         expect(made.databaseName, half);
         expect(await _engineReads(made.databaseName), 12);
         expect(await _databaseNames(), contains(half));
@@ -533,9 +538,9 @@ void runVolumesBattery() {
 
       test('whose tombstone was removed fails with a WriteError for the '
           'destination key and leaves no record', () async {
-        final source = await volumes.at('db/a') as VolumeIndexedDb;
+        final source = await volumes.create('db/a') as VolumeIndexedDb;
         await engineOpens(source.databaseName);
-        final otherName = '${dbName}_other';
+        final otherName = '${databaseName}_other';
         final other = open(otherName);
         volumeCopyBeforeCommit = (destKey) async {
           volumeCopyBeforeCommit = null;
@@ -561,7 +566,7 @@ void runVolumesBattery() {
       test('removes a delete\'s at once and a copy\'s only when it is a day '
           'old', () async {
         Future<String> leftover(String key) async {
-          final volume = await volumes.at(key) as VolumeIndexedDb;
+          final volume = await volumes.create(key) as VolumeIndexedDb;
           final engine = await engineOpens(volume.databaseName);
           engine.close();
           held.remove(engine);
@@ -572,25 +577,25 @@ void runVolumesBattery() {
         final youngCopy = await leftover('x/youngcopy');
         final freshDelete = await leftover('x/delete');
         await backend.dispose();
-        await _deleteRecord(dbName, 'volumes', 'x/oldcopy');
-        await _deleteRecord(dbName, 'volumes', 'x/youngcopy');
-        await _deleteRecord(dbName, 'volumes', 'x/delete');
+        await _deleteRecord(databaseName, 'volumes', 'x/oldcopy');
+        await _deleteRecord(databaseName, 'volumes', 'x/youngcopy');
+        await _deleteRecord(databaseName, 'volumes', 'x/delete');
         final now = DateTime.now();
         await _plantTombstone(
-          dbName,
+          databaseName,
           oldCopy,
           kind: 'copy',
           putAt: now.subtract(const Duration(days: 2)),
         );
         await _plantTombstone(
-          dbName,
+          databaseName,
           youngCopy,
           kind: 'copy',
           putAt: now.subtract(const Duration(hours: 1)),
         );
-        await _plantTombstone(dbName, freshDelete);
+        await _plantTombstone(databaseName, freshDelete);
 
-        await open(dbName).sweepTombstones().timeout(_bound);
+        await open(databaseName).sweepTombstones().timeout(_bound);
 
         await _eventually(
           () async {
@@ -603,7 +608,7 @@ void runVolumesBattery() {
         );
         expect(
           (await _storeKeys(
-            dbName,
+            databaseName,
             'volumes',
           )).where((key) => key.startsWith('.tombstone/')),
           ['.tombstone/$youngCopy'],
@@ -614,13 +619,13 @@ void runVolumesBattery() {
     group('the schema', () {
       test('a database a development build made at version 2 loses its '
           'registry store, and takes volumes', () async {
-        await _makeOldDatabase(dbName, 2, ['files', 'engines']);
-        final fresh = open(dbName);
+        await _makeOldDatabase(databaseName, 2, ['files', 'engines']);
+        final fresh = open(databaseName);
 
-        final volume = await fresh.capabilities.volumes!.at('db/a');
+        final volume = await fresh.capabilities.volumes!.create('db/a');
 
         expect(volume, isA<VolumeIndexedDb>());
-        final (version, stores) = await _shapeOf(dbName);
+        final (version, stores) = await _shapeOf(databaseName);
         expect(version, 3);
         expect(stores, ['files', 'volumes']);
         expect(await fresh.capabilities.volumes!.keys(''), ['db/a']);
@@ -628,12 +633,12 @@ void runVolumesBattery() {
 
       test('a database made by 1.0.0, at version 1, opens and takes '
           'volumes', () async {
-        await _makeOldDatabase(dbName, 1, ['files']);
-        final fresh = open(dbName);
+        await _makeOldDatabase(databaseName, 1, ['files']);
+        final fresh = open(databaseName);
 
-        await fresh.capabilities.volumes!.at('db/a');
+        await fresh.capabilities.volumes!.create('db/a');
 
-        final (version, stores) = await _shapeOf(dbName);
+        final (version, stores) = await _shapeOf(databaseName);
         expect(version, 3);
         expect(stores, ['files', 'volumes']);
       });
@@ -642,10 +647,10 @@ void runVolumesBattery() {
     group('a copy that does not commit', () {
       test('leaves a tombstone and no record, and the sweep removes the half '
           'copy', () async {
-        final source = await volumes.at('db/a') as VolumeIndexedDb;
+        final source = await volumes.create('db/a') as VolumeIndexedDb;
         await engineOpens(source.databaseName);
-        final other = open('${dbName}_other');
-        final otherName = '${dbName}_other';
+        final other = open('${databaseName}_other');
+        final otherName = '${databaseName}_other';
 
         // The commit of the copy is the only put of a record under this key.
         final failing = _FailCommit('db/copy');
@@ -692,13 +697,13 @@ void runVolumesBattery() {
       test(
         'keys leaves them out, and a volume key cannot collide with one',
         () async {
-          final volume = await volumes.at('tombstone/x') as VolumeIndexedDb;
+          final volume = await volumes.create('tombstone/x') as VolumeIndexedDb;
           await engineOpens(volume.databaseName);
           await volumes.delete('tombstone/x');
-          await volumes.at('tombstone/y');
+          await volumes.create('tombstone/y');
           expect(
             (await _storeKeys(
-              dbName,
+              databaseName,
               'volumes',
             )).where((key) => key.startsWith('.tombstone/')),
             isNotEmpty,
@@ -707,7 +712,7 @@ void runVolumesBattery() {
           expect(await volumes.keys(''), ['tombstone/y']);
           expect(await volumes.keys('tombstone/'), ['tombstone/y']);
           await expectLater(
-            volumes.at('.tombstone/x'),
+            volumes.create('.tombstone/x'),
             throwsA(isA<InvalidKeyError>()),
           );
           await expectLater(
@@ -721,10 +726,10 @@ void runVolumesBattery() {
           'the registry is no commit', () async {
         await backend.write('o', Uint8List(3));
         final marks = backend.capabilities.otherWriters!;
-        final other = open(dbName);
+        final other = open(databaseName);
         final before = await other.capabilities.otherWriters!.mark();
-        final volume = await volumes.at('o') as VolumeIndexedDb;
-        await volumes.at('o2');
+        final volume = await volumes.create('o') as VolumeIndexedDb;
+        await volumes.create('o2');
         await volumes.moveTo('o2', volumes, 'o3');
         await volumes.delete('o3');
         await volumes.delete('o');
@@ -743,7 +748,7 @@ void runVolumesBattery() {
 /// A host of another substrate than IndexedDB.
 final class _OtherHost implements VolumeHost {
   @override
-  Future<Volume> at(String key) async =>
+  Future<Volume> create(String key) async =>
       const VolumeDirectory(key: 'k', path: '/p');
 
   @override

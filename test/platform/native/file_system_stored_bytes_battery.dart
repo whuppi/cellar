@@ -149,7 +149,7 @@ void registerFileSystemStoredBytesTests() {
       got.clear();
 
       final host = source.capabilities.volumes!;
-      final volume = await host.at('db') as VolumeDirectory;
+      final volume = await host.create('db') as VolumeDirectory;
       await File('${volume.path}/main.sqlite').writeAsBytes(_bytes(40));
       await host.copyTo('db', host, 'copy');
       await host.copyTo('db', dest.capabilities.volumes!, 'copy');

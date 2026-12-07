@@ -57,7 +57,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// delete / deletePrefix  — remove by key or prefix
 /// list / listPage        — enumerate keys under prefix, whole / a page
 /// copy                   — duplicate from one key to another
-/// updateMetadata         — change content-type / metadata in place
+/// replaceMetadata         — change content-type / metadata in place
 /// ```
 ///
 /// Implementations shipped with cellar:
@@ -102,7 +102,7 @@ abstract interface class StorageBackend {
   ///
   /// [options] controls encryption, content type, and metadata, and may make
   /// the write conditional: `ifAbsent` writes only to a key that holds no
-  /// object, `ifMatch` only over an object of that `ObjectInfo.version`. A
+  /// object, `ifMatch` only over an object of that `ObjectInfo.etag`. A
   /// condition that does not hold throws `PreconditionFailedError` and
   /// changes nothing; the check is part of the commit, so no other change of
   /// the key lands between it and the write. A backend whose
@@ -159,8 +159,8 @@ abstract interface class StorageBackend {
 
   /// Delete a single object.
   ///
-  /// With [ifMatch] the object is deleted only when its `ObjectInfo.version`
-  /// is that one; a key that holds no object, or another version, throws
+  /// With [ifMatch] the object is deleted only when its `ObjectInfo.etag`
+  /// is that one; a key that holds no object, or another etag, throws
   /// `PreconditionFailedError` and changes nothing. Without it, a missing key
   /// is a silent success. A backend whose `capabilities.conditions` is false
   /// throws `CapabilityMissingError` when [ifMatch] is given.
@@ -233,11 +233,11 @@ abstract interface class StorageBackend {
   ///   in-place metadata update).
   ///
   /// With [ifMatch] the change is made only when the object's
-  /// `ObjectInfo.version` is that one; a key that holds no object, or another
-  /// version, throws `PreconditionFailedError` (never `FileNotFoundError`)
+  /// `ObjectInfo.etag` is that one; a key that holds no object, or another
+  /// etag, throws `PreconditionFailedError` (never `ObjectNotFoundError`)
   /// and changes nothing. A backend whose `capabilities.conditions` is false
   /// throws `CapabilityMissingError` when [ifMatch] is given.
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
@@ -265,7 +265,7 @@ abstract interface class StorageBackend {
   /// Ownership rule: a backend disposes ONLY what it created. Decorators
   /// (`EncryptedBackend`, `ChunkedBackend`) never dispose the backend
   /// they wrap — whoever constructed the inner backend disposes it.
-  /// `Cellar.close()` follows the same rule: it disposes the backends it
+  /// `Cellar.dispose()` follows the same rule: it disposes the backends it
   /// built, and leaves `Cellar.withBackends`-provided ones to the caller.
   Future<void> dispose();
 }

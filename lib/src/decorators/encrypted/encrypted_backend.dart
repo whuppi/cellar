@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/src/decorators/encrypted/file_encryptor.dart';
+import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/error_keys.dart';
@@ -44,7 +44,7 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// Every change of one key runs inside a queue for the key: `write`,
 /// `writeStream` (the encrypted one is one call of the inner backend),
-/// `updateMetadata`, `delete`, `copy` and `move`. A streamed write therefore
+/// `replaceMetadata`, `delete`, `copy` and `move`. A streamed write therefore
 /// holds its key until its stream ends, and every other change of the key
 /// waits for it. `deletePrefix` takes no queue, since it would wait for a
 /// stream: a streamed write that a prefix delete crosses ends as the inner
@@ -59,10 +59,10 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// ## Conditions
 ///
-/// `ifAbsent`, `ifMatch` and the versions of `ObjectInfo` are the inner
+/// `ifAbsent`, `ifMatch` and the etags of `ObjectInfo` are the inner
 /// backend's, and this layer offers conditions when it does. An encrypted
 /// streamed write is one commit of the inner backend: the condition is on it,
-/// and the version a caller reads afterwards is the one the write made.
+/// and the etag a caller reads afterwards is the one the write made.
 //
 // DESIGN NOTES.
 //
@@ -98,7 +98,7 @@ class EncryptedBackend
   /// the cache's entry, so the cache must be able to hand one out.
   EncryptedBackend({
     required StorageBackend inner,
-    required FileEncryptor encryptor,
+    required ObjectEncryptor encryptor,
     EncryptionKeyResolver? keyResolver,
     StorageBackend? decryptCache,
     this.encryptByDefault = true,
@@ -131,7 +131,7 @@ class EncryptedBackend
     chunkStore: null,
     // The ciphertext is not bound to the storage key, so an object whose key
     // is the same on both sides moves as it is; see [_move].
-    move: switch (_inner.capabilities.move) {
+    mover: switch (_inner.capabilities.mover) {
       final inner? => _EncryptedMover(this, inner),
       null => null,
     },
@@ -141,7 +141,7 @@ class EncryptedBackend
       final inner? => _VisibleStoredBytes(inner),
       null => null,
     },
-    // A condition goes to the inner commit, and the version a caller reads is
+    // A condition goes to the inner commit, and the etag a caller reads is
     // the inner object's: this layer changes no bytes between them.
     conditions: _inner.capabilities.conditions,
     // The commits are the inner backend's.
@@ -174,7 +174,7 @@ class EncryptedBackend
   /// Holds a key across the steps of an operation that changes it in more
   /// than one call of [_inner].
   final KeyQueue _queue = KeyQueue();
-  final FileEncryptor _encryptor;
+  final ObjectEncryptor _encryptor;
   final EncryptionKeyResolver? _keyResolver;
 
   /// In-flight decrypt-cache fills keyed by cache key. Concurrent
@@ -199,7 +199,7 @@ class EncryptedBackend
   /// [materialize] with `decrypt: true, exclusive: false` writes the
   /// decrypted bytes here keyed by `{key}+{mtime}`; calls for the same file
   /// version share the entry while a handle of it is held, and the last
-  /// release removes it. When null, every materialize call decrypts fresh
+  /// dispose removes it. When null, every materialize call decrypts fresh
   /// into a temp via the inner backend.
   ///
   /// The cache is itself a [StorageBackend] — typically a
@@ -295,7 +295,7 @@ class EncryptedBackend
       _encryptor.encryptStream(
         countingStream,
         encKey,
-        chunkSize: FileEncryptor.defaultChunkSize,
+        chunkSize: ObjectEncryptor.defaultChunkSize,
       ),
     );
     try {
@@ -412,7 +412,7 @@ class EncryptedBackend
 
   /// Decrypts the inner object's [source], which is read once.
   ///
-  /// The first [FileEncryptor.headerSize] bytes say what the object is: an
+  /// The first [ObjectEncryptor.headerSize] bytes say what the object is: an
   /// object that does not start with the encryption header, or that ends
   /// before it, is plaintext and passes through as it comes. Otherwise the
   /// rest is cut into pieces of one chunk and its MAC, with one piece of
@@ -509,7 +509,7 @@ class EncryptedBackend
     Object? earlier;
     for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
       final before = await _inner.head(key);
-      if (before == null) throw FileNotFoundError(key);
+      if (before == null) throw ObjectNotFoundError(key);
       Uint8List? result;
       Object? failure;
       StackTrace? failureStack;
@@ -543,9 +543,9 @@ class EncryptedBackend
   bool _mayBeAChange(Object error) {
     if (error is StorageError) {
       return error is ChunkVerificationError ||
-          error is CorruptedFileError ||
+          error is CorruptedObjectError ||
           error is InvalidHeaderError ||
-          error is FileNotFoundError;
+          error is ObjectNotFoundError;
     }
     return error is _ShortRange ||
         error is RangeError ||
@@ -652,7 +652,7 @@ class EncryptedBackend
   /// one an older version stored), else the size that follows from
   /// [metaEncryptionChunkSize] and the stored length. Null when it names
   /// neither. A chunk size over a stored length shorter than its own framing
-  /// throws [CorruptedFileError] when [strict], and names nothing otherwise.
+  /// throws [CorruptedObjectError] when [strict], and names nothing otherwise.
   int? _namedSize(ObjectInfo info, {required bool strict}) {
     final original = int.tryParse(info.metadata[metaOriginalSize] ?? '');
     if (original != null) return original;
@@ -668,7 +668,7 @@ class EncryptedBackend
     );
     if (geometry != null) return geometry.originalSize;
     if (!strict) return null;
-    throw CorruptedFileError(
+    throw CorruptedObjectError(
       info.key,
       cause: 'ciphertext shorter than its own framing',
     );
@@ -786,7 +786,7 @@ class EncryptedBackend
   /// [copy], for a caller that holds [destKey].
   Future<void> _copy(String sourceKey, String destKey) async {
     final info = await _inner.head(sourceKey);
-    if (info == null) throw FileNotFoundError(sourceKey);
+    if (info == null) throw ObjectNotFoundError(sourceKey);
 
     if (info.metadata[metaEncrypted] != 'true') {
       // Not encrypted — simple copy
@@ -855,7 +855,7 @@ class EncryptedBackend
     ObjectMover inner,
   ) async {
     final info = await _inner.head(sourceKey);
-    if (info == null) throw FileNotFoundError(sourceKey);
+    if (info == null) throw ObjectNotFoundError(sourceKey);
     if (info.metadata[metaEncrypted] != 'true') {
       return inner.move(sourceKey, destKey);
     }
@@ -879,7 +879,7 @@ class EncryptedBackend
   // ── Metadata update ──
 
   @override
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
@@ -895,14 +895,14 @@ class EncryptedBackend
     return _queue.run(key, () async {
       final info = await _inner.head(key);
       if (info == null || info.metadata[metaEncrypted] != 'true') {
-        return _inner.updateMetadata(
+        return _inner.replaceMetadata(
           key,
           contentType: contentType,
           metadata: metadata,
           ifMatch: ifMatch,
         );
       }
-      return _inner.updateMetadata(
+      return _inner.replaceMetadata(
         key,
         contentType: contentType,
         metadata: {
@@ -930,7 +930,7 @@ class EncryptedBackend
   ///    metadata patch never ran, is read by. The framing is
   ///    header + N×(chunk + MAC) with a short final unit, so the length
   ///    determines the geometry exactly. (This is why
-  ///    FileEncryptor.parseHeader's chunkSize and nonce must be final at
+  ///    ObjectEncryptor.parseHeader's chunkSize and nonce must be final at
   ///    stream start — only the size may be provisional.)
   Future<
     ({
@@ -966,7 +966,7 @@ class EncryptedBackend
         macSize: _encryptor.chunkMacSize,
       );
       if (derived == null) {
-        throw CorruptedFileError(
+        throw CorruptedObjectError(
           key,
           cause: 'ciphertext shorter than its own framing',
         );
@@ -1011,7 +1011,7 @@ class EncryptedBackend
       );
     }
     final info = await _inner.head(key);
-    if (info == null) throw FileNotFoundError(key);
+    if (info == null) throw ObjectNotFoundError(key);
 
     final isEncrypted = info.metadata[metaEncrypted] == 'true';
 
@@ -1032,8 +1032,8 @@ class EncryptedBackend
     //
     // 1. _decryptCache present → shared entries are content-addressed by
     //    {key, mtime, size}, shared while a handle holds them and deleted at
-    //    the last release; exclusive entries are
-    //    one-shot keys the caller owns, deleted on release. Either way the
+    //    the last dispose; exclusive entries are
+    //    one-shot keys the caller owns, deleted on dispose. Either way the
     //    plaintext lands in the cache — the one store the app designated
     //    for plaintext-at-rest — never in the primary store.
     //
@@ -1060,7 +1060,7 @@ class EncryptedBackend
   /// Stream-decrypt into [cache] at a content-addressed key and materialize
   /// from the cache. While a handle of the same {key, mtime, size} is held,
   /// further calls reuse the entry — no re-decrypt. The entry is removed at
-  /// the last release, so no plaintext stays at rest.
+  /// the last dispose, so no plaintext stays at rest.
   Future<MaterializedFile> _materializeViaCache(
     StorageBackend cache,
     ObjectMaterializer cacheMaterializer,
@@ -1097,7 +1097,7 @@ class EncryptedBackend
               cacheKey,
               exclusive: false,
             );
-          } on FileNotFoundError {
+          } on ObjectNotFoundError {
             // Another instance removed the entry between the check and the
             // call: fill it again.
             if (round == _cacheFillRounds) rethrow;
@@ -1110,9 +1110,9 @@ class EncryptedBackend
     }
     // What the cache hands out for its entry, a snapshot or its own file: the
     // entry itself is reaped by a rewrite of the object and removed at the
-    // last release.
+    // last dispose.
     return _plaintextOf(handle, key, isSnapshot: handle.isSnapshot, () async {
-      await handle.release();
+      await handle.dispose();
       await _releaseCacheHold(cache, cacheKey);
     });
   }
@@ -1165,7 +1165,7 @@ class EncryptedBackend
 
   /// Stream-decrypt into a one-shot plaintext entry the caller owns.
   /// The entry is deleted as soon as the store's handle is a snapshot, else
-  /// on release, so no decrypted bytes linger.
+  /// on dispose, so no decrypted bytes linger.
   ///
   /// The entry goes to the decrypt cache when one is configured (the
   /// app's designated plaintext area); only when there is no cache does
@@ -1196,7 +1196,7 @@ class EncryptedBackend
     //
     // A snapshot keeps its bytes when the entry goes, so the entry goes now
     // and the plaintext is in the store only for the length of this call.
-    // Any other handle needs the entry until it is released.
+    // Any other handle needs the entry until it is disposed.
     //
     // These are one-shot temps never meant to outlive the caller's use; if a
     // delete fails the sweep on the next materialize reclaims it.
@@ -1210,12 +1210,12 @@ class EncryptedBackend
 
     if (handle.isSnapshot) {
       await deleteEntry();
-      return _plaintextOf(handle, key, isSnapshot: true, handle.release);
+      return _plaintextOf(handle, key, isSnapshot: true, handle.dispose);
     }
     // The entry is this handle's file: the sweep of another instance of the
     // layer can remove it, so it is no snapshot.
     return _plaintextOf(handle, key, isSnapshot: false, () async {
-      await handle.release();
+      await handle.dispose();
       await deleteEntry();
     });
   }
@@ -1234,13 +1234,13 @@ class EncryptedBackend
             uri: handle.uri,
             key: key,
             isSnapshot: isSnapshot,
-            release: release,
+            dispose: release,
           )
         : MaterializedFile.file(
             path: path,
             key: key,
             isSnapshot: isSnapshot,
-            release: release,
+            dispose: release,
           );
   }
 

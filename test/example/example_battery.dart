@@ -91,7 +91,7 @@ void registerExampleTests() {
   });
 
   test('errors — typed and sealed', () {
-    expect(lines['errors.missing'], 'FileNotFoundError');
+    expect(lines['errors.missing'], 'ObjectNotFoundError');
     expect(lines['errors.badKey'], 'InvalidKeyError');
   });
 }

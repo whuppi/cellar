@@ -83,7 +83,7 @@ void registerCellarAtPathTests() {
         );
         await quiet.open();
         await quiet.write('a', Uint8List.fromList([1, 2, 3]));
-        await quiet.close();
+        await quiet.dispose();
         expect(notices, isEmpty);
 
         final throwing = Cellar.atPath(
@@ -94,7 +94,7 @@ void registerCellarAtPathTests() {
         await throwing.open();
         await throwing.write('b', Uint8List.fromList([4]));
         expect(await throwing.read('b'), Uint8List.fromList([4]));
-        await throwing.close();
+        await throwing.dispose();
       });
     });
 
@@ -120,14 +120,14 @@ void registerCellarAtPathTests() {
           isEmpty,
         );
 
-        await handle.release();
+        await handle.dispose();
         expect(
           await _filesHoldingSecret(
             Directory('${tempDir.path}/.cellar-plaintext'),
           ),
           isEmpty,
         );
-        await cellar.close();
+        await cellar.dispose();
       });
 
       test('a leftover in the plaintext store is gone after open', () async {
@@ -144,7 +144,7 @@ void registerCellarAtPathTests() {
         );
         await cellar.open();
         expect(leftover.existsSync(), isFalse);
-        await cellar.close();
+        await cellar.dispose();
       });
 
       test('list, stored bytes and bucket names do not show the plaintext '
@@ -162,8 +162,8 @@ void registerCellarAtPathTests() {
         expect((await cellar.list('')).map((o) => o.key), ['k']);
         expect(await cellar.storedBytes(), stored);
         expect(cellar.bucketNames, ['default']);
-        await handle.release();
-        await cellar.close();
+        await handle.dispose();
+        await cellar.dispose();
       });
     });
 
@@ -192,8 +192,8 @@ void registerCellarAtPathTests() {
             startsWith('${cache.path}/app/.cellar-plaintext/default/'),
           );
           expect(await _filesHoldingSecret(support), isEmpty);
-          await handle.release();
-          await cellar.close();
+          await handle.dispose();
+          await cellar.dispose();
         },
       );
     });
@@ -210,7 +210,7 @@ void registerCellarAtPathTests() {
           reason: 'default bucket should land under {path}/default/',
         );
 
-        await cellar.close();
+        await cellar.dispose();
       });
 
       test('multi-bucket lays out as {path}/{bucket}/...', () async {
@@ -231,7 +231,7 @@ void registerCellarAtPathTests() {
         expect(File('${tempDir.path}/main/a').existsSync(), isTrue);
         expect(File('${tempDir.path}/cache/b').existsSync(), isTrue);
 
-        await cellar.close();
+        await cellar.dispose();
       });
 
       test('keyPrefix prefixes keys in every bucket', () async {
@@ -259,7 +259,7 @@ void registerCellarAtPathTests() {
           isTrue,
         );
 
-        await cellar.close();
+        await cellar.dispose();
       });
 
       test('rejects unknown defaultBucket', () {
@@ -300,7 +300,7 @@ void registerCellarAtPathTests() {
         await cellar.open(); // should be a no-op, not throw
         await cellar.write('a', Uint8List.fromList([1]));
         expect(File('${tempDir.path}/default/a').existsSync(), isTrue);
-        await cellar.close();
+        await cellar.dispose();
       });
 
       test(
@@ -341,7 +341,7 @@ void registerCellarAtPathTests() {
           await cellar.write('b', Uint8List.fromList([1]), bucket: 'cache');
           expect(File('${tempDir.path}/cache/b').existsSync(), isTrue);
           expect(File('${tempDir.path}/cache/a').existsSync(), isFalse);
-          await cellar.close();
+          await cellar.dispose();
         },
         // The folder is made unreadable with chmod, which Windows has not.
         skip: Platform.isWindows ? 'POSIX permissions' : false,
@@ -350,7 +350,7 @@ void registerCellarAtPathTests() {
       test('close() prevents re-open', () async {
         final cellar = Cellar.atPath(tempDir.path, name: 'exports');
         await cellar.open();
-        await cellar.close();
+        await cellar.dispose();
         expect(() => cellar.open(), throwsA(isA<StateError>()));
       });
     });

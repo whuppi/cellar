@@ -2,7 +2,7 @@
 /// buckets under, resolved once per cellar.
 ///
 /// `support` holds persistent buckets; `cache` holds buckets whose
-/// `Lifecycle.osManaged` is true (iOS/Android may evict there). On web
+/// `Lifecycle.inCacheRoot` is true (iOS/Android may evict there). On web
 /// the default constructor uses IndexedDB and never consults roots.
 ///
 /// The core never guesses these — no HOME/XDG/APPDATA conventions, no
@@ -22,6 +22,6 @@ class StorageRoots {
   /// Root for persistent buckets.
   final String support;
 
-  /// Root for OS-evictable buckets (`Lifecycle.osManaged`).
+  /// Root for buckets whose `Lifecycle.inCacheRoot` is true.
   final String cache;
 }

@@ -16,9 +16,9 @@
 /// // Need a path/URL to hand to non-Dart code? Materialize it.
 /// final handle = await cellar.materialize('photos/sunset');
 /// // handle.path: a filesystem path on native; handle.uri: a blob URL on web
-/// await handle.release();
+/// await handle.dispose();
 ///
-/// await cellar.close();
+/// await cellar.dispose();
 /// ```
 ///
 /// ## Multi-bucket + lifecycle
@@ -79,7 +79,7 @@ export 'src/cellar/volumes.dart' show Volumes;
 export 'src/core/durability.dart' show Durability;
 
 // ── Bring-your-own interfaces (encryption is optional) ──────────────
-export 'src/decorators/encrypted/file_encryptor.dart' show FileEncryptor;
+export 'src/decorators/encrypted/object_encryptor.dart' show ObjectEncryptor;
 export 'src/decorators/encrypted/encryption_key_resolver.dart'
     show EncryptionKeyResolver;
 

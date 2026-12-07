@@ -8,7 +8,7 @@ import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart'
-    show FileNotFoundError, WriteError, WriteOptions;
+    show ObjectNotFoundError, WriteError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:test/test.dart';
 
@@ -114,7 +114,7 @@ Future<Held?> look(FileSystemBackend backend, String key) async {
     expect(await backend.exists(key), isFalse, reason: 'exists $key');
     await expectLater(
       backend.read(key),
-      throwsA(isA<FileNotFoundError>()),
+      throwsA(isA<ObjectNotFoundError>()),
       reason: 'read $key',
     );
     return null;
@@ -179,7 +179,7 @@ void registerFileSystemMoveCrashTests() {
               if (source == null) {
                 await expectLater(
                   backend.move(srcKey, dstKey),
-                  throwsA(isA<FileNotFoundError>()),
+                  throwsA(isA<ObjectNotFoundError>()),
                 );
               } else {
                 await backend.move(srcKey, dstKey);

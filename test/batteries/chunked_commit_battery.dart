@@ -18,7 +18,7 @@ void runChunkedCommitBattery() {
     void reset() {
       memory = InMemoryBackend();
       backing = FaultyBackend(memory);
-      chunked = ChunkedBackend(backing: backing, chunkSize: chunkSize);
+      chunked = ChunkedBackend(inner: backing, chunkSize: chunkSize);
     }
 
     setUp(reset);
@@ -357,7 +357,7 @@ void runChunkedCommitBattery() {
           write = chunked.write('k', newer);
         };
 
-        await chunked.updateMetadata('k', metadata: {'m': '1'});
+        await chunked.replaceMetadata('k', metadata: {'m': '1'});
         await write;
 
         expect(await chunked.read('k'), newer);
@@ -434,11 +434,11 @@ void runChunkedCommitBattery() {
         );
       });
 
-      test('the manifest update of updateMetadata', () async {
+      test('the manifest update of replaceMetadata', () async {
         await chunked.write(key, older);
-        backing.failUpdateMetadata();
+        backing.failReplaceMetadata();
         await expectLater(
-          chunked.updateMetadata(key, metadata: {'a': '1'}),
+          chunked.replaceMetadata(key, metadata: {'a': '1'}),
           throwsA(writeFailure(key)),
         );
       });
@@ -486,13 +486,13 @@ void runChunkedCommitBattery() {
         await expectLater(
           chunked.read('missing'),
           throwsA(
-            isA<FileNotFoundError>().having((e) => e.key, 'key', 'missing'),
+            isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'missing'),
           ),
         );
         await expectLater(
-          chunked.updateMetadata('missing'),
+          chunked.replaceMetadata('missing'),
           throwsA(
-            isA<FileNotFoundError>().having((e) => e.key, 'key', 'missing'),
+            isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'missing'),
           ),
         );
       });
@@ -504,7 +504,7 @@ void runChunkedCommitBattery() {
         await expectLater(
           chunked.read(key),
           throwsA(
-            isA<CorruptedFileError>()
+            isA<CorruptedObjectError>()
                 .having((e) => e.key, 'key', key)
                 .having((e) => e.cause, 'cause', contains('chunk 2')),
           ),

@@ -1,4 +1,4 @@
-import 'package:cellar/src/core/chunk_store_backing.dart';
+import 'package:cellar/src/core/chunk_store.dart';
 import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/object_verifier.dart';
@@ -23,7 +23,7 @@ final class BackendCapabilities {
   const BackendCapabilities({
     required this.volumes,
     required this.chunkStore,
-    required this.move,
+    required this.mover,
     required this.storedBytes,
     required this.conditions,
     required this.otherWriters,
@@ -39,7 +39,7 @@ final class BackendCapabilities {
   const BackendCapabilities.none()
     : volumes = null,
       chunkStore = null,
-      move = null,
+      mover = null,
       storedBytes = null,
       conditions = false,
       otherWriters = null,
@@ -52,11 +52,11 @@ final class BackendCapabilities {
 
   /// The atomic record steps the chunk layer uses over this backend, or null
   /// when the layer must do the same work in ordered single-record steps.
-  final ChunkStoreBacking? chunkStore;
+  final ChunkStore? chunkStore;
 
   /// The mover that moves an object to another key as one step of its store,
   /// or null when a move must copy the object and delete the source.
-  final ObjectMover? move;
+  final ObjectMover? mover;
 
   /// What this backend says about the stored bytes of its objects as it
   /// changes them, or null when it says nothing and a caller must walk the
@@ -67,10 +67,10 @@ final class BackendCapabilities {
 
   /// Whether this backend checks `ifAbsent` and `ifMatch` as part of the
   /// change itself, so that no other change of the key lands between the
-  /// check and the change, and gives every object an `ObjectInfo.version`.
+  /// check and the change, and gives every object an `ObjectInfo.etag`.
   /// A backend that answers false throws `CapabilityMissingError` for a
   /// call that carries a condition, before it changes anything, and returns
-  /// null versions. A wrapper answers true only when it passes every
+  /// null etags. A wrapper answers true only when it passes every
   /// condition to a backend that does.
   final bool conditions;
 

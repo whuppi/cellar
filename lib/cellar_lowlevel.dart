@@ -14,7 +14,7 @@
 ///
 /// final mainBackend = EncryptedBackend(
 ///   inner: ChunkedBackend(
-///     backing: FileSystemBackend('/var/data/main'),
+///     inner: FileSystemBackend('/var/data/main'),
 ///   ),
 ///   encryptor: myEncryptor,
 /// );
@@ -49,7 +49,7 @@ export 'src/core/durability.dart' show Durability;
 // What a backend can do beyond the contract, as a value read from
 // `StorageBackend.capabilities`. The volume host is the first.
 export 'src/core/backend_capabilities.dart' show BackendCapabilities;
-export 'src/core/chunk_store_backing.dart' show ChunkStoreBacking;
+export 'src/core/chunk_store.dart' show ChunkStore;
 export 'src/core/volume.dart' show Volume, VolumeDirectory, VolumeIndexedDb;
 export 'src/core/volume_host.dart' show VolumeHost;
 export 'src/cellar/volumes.dart' show Volumes;
@@ -63,11 +63,11 @@ export 'src/core/stored_bytes.dart'
         StoredBytesChanging,
         StoredBytesReport,
         StoredBytesReporter,
-        StoredBytesReports,
+        StoredBytesEmitter,
         StoredBytesUnknown;
 
 // The typed errors every backend throws — part of the low-level contract.
-// A caller assembling backends directly catches these (FileNotFoundError,
+// A caller assembling backends directly catches these (ObjectNotFoundError,
 // ChunkVerificationError, InvalidHeaderError, …) without also importing
 // the high-level cellar.dart entrypoint.
 export 'src/core/errors.dart';
@@ -88,7 +88,7 @@ export 'src/backends/indexed_db/indexed_db_backend.dart' show IndexedDbBackend;
 
 // Bring-your-own-crypto interfaces — implement these to plug encryption into
 // EncryptedBackend (cipher_kit, or any crypto lib, provides implementations).
-export 'src/decorators/encrypted/file_encryptor.dart' show FileEncryptor;
+export 'src/decorators/encrypted/object_encryptor.dart' show ObjectEncryptor;
 export 'src/decorators/encrypted/encryption_key_resolver.dart'
     show EncryptionKeyResolver;
 

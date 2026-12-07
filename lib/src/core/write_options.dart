@@ -88,8 +88,8 @@ class WriteOptions {
   /// `CapabilityMissingError`. Not together with [ifMatch].
   final bool ifAbsent;
 
-  /// Write only when the object at the key has this `ObjectInfo.version`.
-  /// A key that holds no object, or an object of another version, throws
+  /// Write only when the object at the key has this `ObjectInfo.etag`.
+  /// A key that holds no object, or an object of another etag, throws
   /// `PreconditionFailedError` and changes nothing: "write if nobody changed
   /// it since I looked".
   ///

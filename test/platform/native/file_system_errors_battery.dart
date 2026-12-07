@@ -1,7 +1,7 @@
 /// Every failure of the filesystem backend is one of cellar's typed errors:
 /// a refused or failed write is a `WriteError` (a `StorageFullError` when the
 /// disk is out of room), a failed read is a `ReadError`, and a missing key
-/// is a `FileNotFoundError`, decided by existence.
+/// is a `ObjectNotFoundError`, decided by existence.
 library;
 
 import 'dart:async';
@@ -130,15 +130,15 @@ final writePaths = <WritePath>[
     key: 'dst',
   ),
   WritePath(
-    'updateMetadata',
+    'replaceMetadata',
     arrange: (b) => b.write('k', oldBody, withMeta),
-    act: (b) => b.updateMetadata('k', metadata: {'a': '2'}),
+    act: (b) => b.replaceMetadata('k', metadata: {'a': '2'}),
     key: 'k',
   ),
   WritePath(
-    'updateMetadata that clears the metadata',
+    'replaceMetadata that clears the metadata',
     arrange: (b) => b.write('k', oldBody, withMeta),
-    act: (b) => b.updateMetadata('k'),
+    act: (b) => b.replaceMetadata('k'),
     key: 'k',
   ),
   WritePath(
@@ -183,12 +183,12 @@ final writePaths = <WritePath>[
   WritePath(
     'volume at',
     arrange: (b) => b.write('other', oldBody),
-    act: (b) => b.capabilities.volumes!.at('db/deep/a'),
+    act: (b) => b.capabilities.volumes!.create('db/deep/a'),
     key: 'db/deep/a',
   ),
   WritePath(
     'volume delete',
-    arrange: (b) => b.capabilities.volumes!.at('src'),
+    arrange: (b) => b.capabilities.volumes!.create('src'),
     act: (b) => b.capabilities.volumes!.delete('src'),
     key: 'src',
     // The removal of the trash after the rename is left to the sweep at
@@ -197,14 +197,14 @@ final writePaths = <WritePath>[
   ),
   WritePath(
     'volume copyTo',
-    arrange: (b) => b.capabilities.volumes!.at('src'),
+    arrange: (b) => b.capabilities.volumes!.create('src'),
     act: (b) =>
         b.capabilities.volumes!.copyTo('src', b.capabilities.volumes!, 'dst'),
     key: 'src',
   ),
   WritePath(
     'volume moveTo',
-    arrange: (b) => b.capabilities.volumes!.at('src'),
+    arrange: (b) => b.capabilities.volumes!.create('src'),
     act: (b) =>
         b.capabilities.volumes!.moveTo('src', b.capabilities.volumes!, 'dst'),
     key: 'src',
@@ -452,7 +452,7 @@ void registerFileSystemErrorsTests() {
         final probed = await backend.materialize('k', exclusive: true);
         final points = disk.mutations - probe;
         // The first handle makes the lease; each run below must make it too.
-        await probed.release();
+        await probed.dispose();
         expect(points, greaterThan(0));
         for (var n = 1; n <= points; n++) {
           disk.throwAt(n, noSpace());
@@ -477,10 +477,10 @@ void registerFileSystemErrorsTests() {
         );
       });
 
-      test('a missing key is still a FileNotFoundError', () {
+      test('a missing key is still a ObjectNotFoundError', () {
         return expectLater(
           backend.materialize('nope', exclusive: true),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
       });
     });
@@ -499,26 +499,28 @@ void registerFileSystemErrorsTests() {
         disk.throwOnRead('/store/nope', denied('/store/nope'));
         await expectLater(
           backend.read('nope'),
-          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+          throwsA(
+            isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'nope'),
+          ),
         );
         await expectLater(
           backend.readRange('nope', start: 0, length: 1),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
         await expectLater(
           backend.readStream('nope').toList(),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
         await expectLater(
           backend.materialize('nope'),
-          throwsA(isA<FileNotFoundError>()),
+          throwsA(isA<ObjectNotFoundError>()),
         );
         expect(await backend.head('nope'), isNull);
         expect(await backend.exists('nope'), isFalse);
       });
 
       test(
-        'copy of a missing source throws FileNotFoundError naming the source '
+        'copy of a missing source throws ObjectNotFoundError naming the source '
         'and writes nothing',
         () async {
           await backend.write('dst', oldBody);
@@ -526,7 +528,7 @@ void registerFileSystemErrorsTests() {
           await expectLater(
             backend.copy('nope', 'dst'),
             throwsA(
-              isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope'),
+              isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'nope'),
             ),
           );
           expect(disk.mutations, before);
@@ -534,10 +536,10 @@ void registerFileSystemErrorsTests() {
         },
       );
 
-      test('updateMetadata of a missing key', () {
+      test('replaceMetadata of a missing key', () {
         return expectLater(
-          backend.updateMetadata('nope', metadata: {'a': '1'}),
-          throwsA(isA<FileNotFoundError>()),
+          backend.replaceMetadata('nope', metadata: {'a': '1'}),
+          throwsA(isA<ObjectNotFoundError>()),
         );
       });
     });
@@ -559,7 +561,9 @@ void registerFileSystemErrorsTests() {
             backend.capabilities.volumes!,
             'dst',
           ),
-          throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'nope')),
+          throwsA(
+            isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'nope'),
+          ),
         );
       });
     });

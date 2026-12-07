@@ -148,7 +148,7 @@ void registerFrozenStringsTests() {
     test('chunk records are "<key>__g<gen>__c<index>" beside '
         '"<key>__manifest"', () async {
       final backing = InMemoryBackend();
-      final chunked = ChunkedBackend(backing: backing, chunkSize: 4);
+      final chunked = ChunkedBackend(inner: backing, chunkSize: 4);
       addTearDown(chunked.dispose);
 
       await chunked.write('doc', Uint8List.fromList(List.filled(10, 7)));
@@ -166,7 +166,7 @@ void registerFrozenStringsTests() {
     test('the chunk manifest carries generation, chunkCount, '
         'totalSize', () async {
       final backing = InMemoryBackend();
-      final chunked = ChunkedBackend(backing: backing, chunkSize: 4);
+      final chunked = ChunkedBackend(inner: backing, chunkSize: 4);
       addTearDown(chunked.dispose);
 
       await chunked.write('doc', Uint8List.fromList(List.filled(10, 7)));
@@ -213,7 +213,7 @@ void registerFrozenStringsTests() {
         roots: StorageRoots(support: dir.path, cache: '${dir.path}/cache'),
       );
       await cellar.open();
-      addTearDown(cellar.close);
+      addTearDown(cellar.dispose);
 
       await cellar.write('note', Uint8List.fromList([1]));
 
@@ -249,7 +249,7 @@ void registerFrozenStringsTests() {
       final source = _read(
         'lib/src/cellar/default_backend/default_backend_web.dart',
       );
-      expect(source, contains(r"dbName: '${name}__$"));
+      expect(source, contains(r"databaseName: '${name}__$"));
     });
   });
 }

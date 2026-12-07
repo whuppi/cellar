@@ -51,7 +51,7 @@ abstract interface class EncryptionKeyResolver {
   ///
   /// Returns the encryption key, or null if encryption is not available
   /// for this key. The return type is `Object?` on purpose — cellar
-  /// doesn't care what kind of key your `FileEncryptor` expects.
+  /// doesn't care what kind of key your `ObjectEncryptor` expects.
   Future<Object?> resolveKey(String storageKey);
 
   /// Clear cached keys (call on user lock/switch). Implement as a no-op

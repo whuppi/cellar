@@ -23,7 +23,7 @@ import 'package:cellar/src/core/volume.dart';
 ///
 /// What a bucket's settings mean for a volume: its location, its backup flag
 /// and the key prefix apply. Its size limit, eviction, durability, encryption,
-/// checksums and versions do not: the engine encrypts its own file.
+/// checksums and etags do not: the engine encrypts its own file.
 ///
 /// Every call on a `Cellar`'s volumes takes the bucket to use; on a scope's it
 /// is always null, since a scope is one bucket. Backends that host no
@@ -36,11 +36,11 @@ final class Volumes {
 
   final StorageScope Function(String? bucket) _scopeFor;
 
-  /// The volume at [key], made when there is none. The answer is a value:
-  /// nothing to close, nothing to release. Asking makes the volume, so there
-  /// is no `exists`.
-  Future<Volume> at(String key, {String? bucket}) =>
-      _scopeFor(bucket).volumeAt(key);
+  /// Creates the volume at [key] when there is none; nothing is done when it
+  /// exists. The answer is the volume, a value: nothing to close, nothing to
+  /// release. Asking makes the volume, so there is no `exists`.
+  Future<Volume> create(String key, {String? bucket}) =>
+      _scopeFor(bucket).volumeCreate(key);
 
   /// The keys that have a volume and begin with [prefix] (a raw string
   /// prefix), sorted.
@@ -60,7 +60,7 @@ final class Volumes {
       _scopeFor(bucket).volumeDelete(key);
 
   /// Copies the volume at [from] to [to], in [toBucket] when it is given.
-  /// Throws `FileNotFoundError` when [from] has no volume and
+  /// Throws `ObjectNotFoundError` when [from] has no volume and
   /// `KeyConflictError` when [to] has one.
   ///
   /// Cellar cannot make a copy of a live engine consistent: close the engine
@@ -81,7 +81,7 @@ final class Volumes {
   /// Moves the volume at [from] to [to], in [toBucket] when it is given, with
   /// the errors of [copy]. On native the destination is a new incarnation: an
   /// engine still open on the old place is cut off from it. On web, within one
-  /// bucket, only the key changes and the volume keeps its database; ask `at`
+  /// bucket, only the key changes and the volume keeps its database; ask `create`
   /// again for what the engine opens.
   Future<void> move(
     String from,

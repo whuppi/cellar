@@ -7,7 +7,7 @@ import 'package:cellar/src/core/storage_backend.dart';
 Future<StorageBackend> initBackendForBucket({
   required String name,
   required String bucket,
-  required bool osManaged,
+  required bool inCacheRoot,
   bool osBackup = true,
   Durability durability = Durability.relaxed,
   bool checksum = false,

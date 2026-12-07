@@ -14,7 +14,7 @@ import 'package:cellar/cellar_lowlevel.dart'
         ChunkedBackend,
         CapabilityMissingError,
         EncryptedBackend,
-        FileNotFoundError,
+        ObjectNotFoundError,
         ForwardingBackend,
         ObjectInfo,
         PreconditionFailedError,
@@ -60,7 +60,7 @@ void registerFileSystemConditionsTests() {
       return (
         stack: wrap == null ? backend : wrap(backend),
         files: () => _filesUnder(FileSystemOs.current(), root),
-        close: null,
+        dispose: null,
       );
     }
 
@@ -71,7 +71,7 @@ void registerFileSystemConditionsTests() {
       return (
         stack: wrap == null ? backend : wrap(backend),
         files: () => _filesUnder(os, root),
-        close: null,
+        dispose: null,
       );
     }
 
@@ -94,13 +94,13 @@ void registerFileSystemConditionsTests() {
     );
     runConditionsBattery(
       'ChunkedBackend over FileSystemBackend',
-      () => onVolatile(wrap: (backend) => ChunkedBackend(backing: backend)),
+      () => onVolatile(wrap: (backend) => ChunkedBackend(inner: backend)),
       conditions: true,
     );
 
     _twoInstances();
     _clock();
-    _versions();
+    _etags();
     _model();
     _patch();
   });
@@ -197,7 +197,7 @@ void _patch() {
       expect((await backend.head('k'))!.metadata, {'a': '1'});
     });
 
-    test('with a stale version it fails and leaves the metadata as it '
+    test('with a stale etag it fails and leaves the metadata as it '
         'was', () async {
       final backend = FileSystemBackend('/store', os: VolatileFileSystem());
       final scope = StorageScope(backend, keyPrefix: 'u');
@@ -206,7 +206,7 @@ void _patch() {
         _bytes(10, 1),
         const WriteOptions(metadata: {'keep': 'me'}),
       );
-      final stale = (await scope.head('k'))!.version!;
+      final stale = (await scope.head('k'))!.etag!;
       await scope.patchMetadata('k', set: {'a': '1'});
       final before = await scope.head('k');
 
@@ -216,7 +216,7 @@ void _patch() {
           isA<PreconditionFailedError>()
               .having((e) => e.key, 'key', 'k')
               .having((e) => e.expected, 'expected', stale)
-              .having((e) => e.actual, 'actual', before!.version),
+              .having((e) => e.actual, 'actual', before!.etag),
         ),
       );
       await expectLater(
@@ -226,9 +226,9 @@ void _patch() {
         ),
       );
       expect((await scope.head('k'))!.metadata, before.metadata);
-      expect((await scope.head('k'))!.version, before.version);
+      expect((await scope.head('k'))!.etag, before.etag);
 
-      await scope.patchMetadata('k', set: {'b': '2'}, ifMatch: before.version);
+      await scope.patchMetadata('k', set: {'b': '2'}, ifMatch: before.etag);
       expect((await scope.head('k'))!.metadata, {
         'keep': 'me',
         'a': '1',
@@ -236,12 +236,12 @@ void _patch() {
       });
     });
 
-    test('a missing object is a FileNotFoundError, and an object that keeps '
+    test('a missing object is a ObjectNotFoundError, and an object that keeps '
         'changing a WriteError after sixteen attempts', () async {
       final backend = FileSystemBackend('/store', os: VolatileFileSystem());
       await expectLater(
         StorageScope(backend).patchMetadata('absent', set: {'a': '1'}),
-        throwsA(isA<FileNotFoundError>()),
+        throwsA(isA<ObjectNotFoundError>()),
       );
 
       await plain(backend);
@@ -341,9 +341,9 @@ void _twoInstances() {
     test('an ifMatch write held after its fill fails when the other instance '
         'overwrites the key, and leaves that write whole', () async {
       await a.write('k', _bytes(10, 1), _by('first'));
-      final version = (await a.head('k'))!.version!;
+      final etag = (await a.head('k'))!.etag!;
       final held = disk.holdNextFlush(_bodyTempFlush);
-      final writeA = a.write('k', _bytes(20, 2), _by('a', ifMatch: version));
+      final writeA = a.write('k', _bytes(20, 2), _by('a', ifMatch: etag));
       await held.reached.timeout(_bound);
 
       await b.write('k', _bytes(30, 3), _by('b'));
@@ -352,7 +352,7 @@ void _twoInstances() {
         throwsA(
           isA<PreconditionFailedError>()
               .having((e) => e.key, 'key', 'k')
-              .having((e) => e.expected, 'expected', version),
+              .having((e) => e.expected, 'expected', etag),
         ),
       );
       held.release();
@@ -387,7 +387,7 @@ void _twoInstances() {
     test('a change between the early check and the commit is caught: a '
         'streamed ifMatch write whose stream is still open', () async {
       await a.write('k', _bytes(10, 1), _by('first'));
-      final version = (await a.head('k'))!.version!;
+      final etag = (await a.head('k'))!.etag!;
       final listening = Completer<void>();
       final controller = StreamController<List<int>>(
         onListen: listening.complete,
@@ -395,7 +395,7 @@ void _twoInstances() {
       final writeA = a.writeStream(
         'k',
         controller.stream,
-        _by('a', ifMatch: version),
+        _by('a', ifMatch: etag),
       );
       await listening.future.timeout(_bound);
       controller.add(_bytes(20, 2));
@@ -444,17 +444,13 @@ void _twoInstances() {
       'ahead of it changes the object: the check is under the lock',
       () async {
         await a.write('k', _bytes(10, 1));
-        final version = (await a.head('k'))!.version!;
+        final etag = (await a.head('k'))!.etag!;
         final held = disk.holdNextRename(_bodyTempRename);
-        final writeA = a.write(
-          'k',
-          _bytes(20, 2),
-          WriteOptions(ifMatch: version),
-        );
+        final writeA = a.write('k', _bytes(20, 2), WriteOptions(ifMatch: etag));
         await held.reached.timeout(_bound);
         Object? failure;
         final writeB = b
-            .write('k', _bytes(30, 3), WriteOptions(ifMatch: version))
+            .write('k', _bytes(30, 3), WriteOptions(ifMatch: etag))
             .then<void>((_) {}, onError: (Object e) => failure = e);
         await Future<void>.delayed(_settle);
         expect(failure, isNull, reason: 'B waits for the stripe A holds');
@@ -463,10 +459,10 @@ void _twoInstances() {
         await Future.wait([writeA, writeB]).timeout(_bound);
 
         expect(failure, isA<PreconditionFailedError>());
-        expect((failure! as PreconditionFailedError).expected, version);
+        expect((failure! as PreconditionFailedError).expected, etag);
         expect(
           (failure! as PreconditionFailedError).actual,
-          (await a.head('k'))!.version,
+          (await a.head('k'))!.etag,
         );
         expect(await b.read('k'), _bytes(20, 2));
         await _expectNoTemps(disk);
@@ -476,18 +472,18 @@ void _twoInstances() {
     test('an ifMatch delete that waits for the stripe fails when the commit '
         'ahead of it changes the metadata, and the object stays', () async {
       await a.write('k', _bytes(10, 1), _by('first'));
-      final version = (await a.head('k'))!.version!;
+      final etag = (await a.head('k'))!.etag!;
       final held = disk.holdNextRename(_sidecarRename);
-      final changeA = a.updateMetadata(
+      final changeA = a.replaceMetadata(
         'k',
         contentType: 'type/a',
         metadata: const {'writer': 'a'},
-        ifMatch: version,
+        ifMatch: etag,
       );
       await held.reached.timeout(_bound);
       Object? failure;
       final deleteB = b
-          .delete('k', ifMatch: version)
+          .delete('k', ifMatch: etag)
           .then<void>((_) {}, onError: (Object e) => failure = e);
       await Future<void>.delayed(_settle);
       expect(failure, isNull, reason: 'B waits for the stripe A holds');
@@ -501,15 +497,15 @@ void _twoInstances() {
 
     test('an ifMatch metadata change that waits for the stripe fails when '
         'the delete ahead of it removes the object, with no actual '
-        'version', () async {
+        'etag', () async {
       await a.write('k', _bytes(10, 1), _by('first'));
-      final version = (await a.head('k'))!.version!;
+      final etag = (await a.head('k'))!.etag!;
       final held = disk.holdNextDelete();
-      final deleteA = a.delete('k', ifMatch: version);
+      final deleteA = a.delete('k', ifMatch: etag);
       await held.reached.timeout(_bound);
       Object? failure;
       final changeB = b
-          .updateMetadata('k', metadata: const {'x': 'y'}, ifMatch: version)
+          .replaceMetadata('k', metadata: const {'x': 'y'}, ifMatch: etag)
           .then<void>((_) {}, onError: (Object e) => failure = e);
       await Future<void>.delayed(_settle);
       expect(failure, isNull, reason: 'B waits for the stripe A holds');
@@ -532,7 +528,7 @@ void _clock() {
       final a = FileSystemBackend('/store', os: disk);
       final b = FileSystemBackend('/store', os: disk);
       await a.write('k', _bytes(10, 1));
-      final version = (await a.head('k'))!.version!;
+      final etag = (await a.head('k'))!.etag!;
       final reports = <Object>[];
       final stop = b.capabilities.storedBytes!.listen(reports.add);
       addTearDown(stop);
@@ -548,19 +544,15 @@ void _clock() {
         throwsA(isA<PreconditionFailedError>()),
       );
       await expectLater(
-        b.updateMetadata('k', metadata: const {'a': 'b'}, ifMatch: 'x-y'),
+        b.replaceMetadata('k', metadata: const {'a': 'b'}, ifMatch: 'x-y'),
         throwsA(isA<PreconditionFailedError>()),
       );
       // Fails under the lock: A commits first, B's check comes after.
       final held = disk.holdNextRename(_bodyTempRename);
-      final writeA = a.write(
-        'k',
-        _bytes(20, 2),
-        WriteOptions(ifMatch: version),
-      );
+      final writeA = a.write('k', _bytes(20, 2), WriteOptions(ifMatch: etag));
       await held.reached.timeout(_bound);
       final writeB = expectLater(
-        b.write('k', _bytes(30, 3), WriteOptions(ifMatch: version)),
+        b.write('k', _bytes(30, 3), WriteOptions(ifMatch: etag)),
         throwsA(isA<PreconditionFailedError>()),
       );
       await Future<void>.delayed(_settle);
@@ -573,42 +565,39 @@ void _clock() {
       expect(reports, isEmpty, reason: 'B changed nothing');
     });
 
-    test(
-      'through a bucket whose folder is missing: ifAbsent writes, '
-      'ifMatch fails with no actual version, and no folder is made',
-      () async {
-        final disk = VolatileFileSystem();
-        final backend = FileSystemBackend('/store', os: disk);
+    test('through a bucket whose folder is missing: ifAbsent writes, '
+        'ifMatch fails with no actual etag, and no folder is made', () async {
+      final disk = VolatileFileSystem();
+      final backend = FileSystemBackend('/store', os: disk);
 
-        await expectLater(
-          backend.write('k', _bytes(5, 1), _by('a', ifMatch: 'x-y')),
-          throwsA(
-            isA<PreconditionFailedError>().having(
-              (e) => e.actual,
-              'actual',
-              isNull,
-            ),
+      await expectLater(
+        backend.write('k', _bytes(5, 1), _by('a', ifMatch: 'x-y')),
+        throwsA(
+          isA<PreconditionFailedError>().having(
+            (e) => e.actual,
+            'actual',
+            isNull,
           ),
-        );
-        await expectLater(
-          backend.delete('k', ifMatch: 'x-y'),
-          throwsA(isA<PreconditionFailedError>()),
-        );
-        await expectLater(
-          backend.updateMetadata('k', metadata: const {}, ifMatch: 'x-y'),
-          throwsA(isA<PreconditionFailedError>()),
-        );
-        expect(await disk.folderExists('/store'), isFalse);
+        ),
+      );
+      await expectLater(
+        backend.delete('k', ifMatch: 'x-y'),
+        throwsA(isA<PreconditionFailedError>()),
+      );
+      await expectLater(
+        backend.replaceMetadata('k', metadata: const {}, ifMatch: 'x-y'),
+        throwsA(isA<PreconditionFailedError>()),
+      );
+      expect(await disk.folderExists('/store'), isFalse);
 
-        await backend.write('k', _bytes(5, 1), _by('a', ifAbsent: true));
-        await _expectObject(backend, 'k', _bytes(5, 1), 'a');
-      },
-    );
+      await backend.write('k', _bytes(5, 1), _by('a', ifAbsent: true));
+      await _expectObject(backend, 'k', _bytes(5, 1), 'a');
+    });
   });
 }
 
-void _versions() {
-  group('versions', () {
+void _etags() {
+  group('etags', () {
     test('are pairwise different over a thousand rounds of write, delete and '
         'write on one key while the clock is frozen', () async {
       final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
@@ -616,10 +605,10 @@ void _versions() {
       final seen = <String>{};
       for (var i = 0; i < 1000; i++) {
         await backend.write('k', _bytes(10, i));
-        seen.add((await backend.head('k'))!.version!);
+        seen.add((await backend.head('k'))!.etag!);
         await backend.delete('k');
         await backend.write('k', _bytes(10, i), _by('w'));
-        seen.add((await backend.head('k'))!.version!);
+        seen.add((await backend.head('k'))!.etag!);
       }
       expect(seen, hasLength(2000));
     });
@@ -632,17 +621,17 @@ void _versions() {
       final first = (await backend.head('k'))!;
       final firstFiles = await _filesUnder(disk, '/store');
 
-      await backend.updateMetadata(
+      await backend.replaceMetadata(
         'k',
         contentType: 'type/a',
         metadata: const {'x': '1'},
       );
       final given = (await backend.head('k'))!;
-      await backend.updateMetadata('k');
+      await backend.replaceMetadata('k');
       final cleared = (await backend.head('k'))!;
 
-      expect(given.version, isNot(first.version));
-      expect(cleared.version, first.version);
+      expect(given.etag, isNot(first.etag));
+      expect(cleared.etag, first.etag);
       expect(cleared.size, first.size);
       expect(cleared.contentType, first.contentType);
       expect(cleared.metadata, first.metadata);
@@ -652,18 +641,18 @@ void _versions() {
       expect(await _filesUnder(disk, '/store'), firstFiles);
     });
 
-    test('of a key a move lands on differ from every version it had, and '
+    test('of a key a move lands on differ from every etag it had, and '
         'an ifMatch with an old one fails', () async {
       final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
       final backend = FileSystemBackend('/store', os: disk);
       final had = <String>{};
-      Future<String> versionOf(String key) async =>
-          (await backend.head(key))!.version!;
+      Future<String> etagOf(String key) async =>
+          (await backend.head(key))!.etag!;
 
       await backend.write('k', _bytes(10, 1), _by('k1'));
-      had.add(await versionOf('k'));
+      had.add(await etagOf('k'));
       await backend.write('k', _bytes(10, 1));
-      had.add(await versionOf('k'));
+      had.add(await etagOf('k'));
       await backend.delete('k');
       for (final (source, options) in [
         ('plain', const WriteOptions()),
@@ -671,7 +660,7 @@ void _versions() {
       ]) {
         await backend.write(source, _bytes(10, 1), options);
         await backend.move(source, 'k');
-        final landed = await versionOf('k');
+        final landed = await etagOf('k');
         expect(had, isNot(contains(landed)), reason: 'after moving $source');
         for (final old in had) {
           await expectLater(
@@ -686,7 +675,7 @@ void _versions() {
 }
 
 void _model() {
-  group('versions against a model', () {
+  group('etags against a model', () {
     for (final seed in [11, 12, 13]) {
       test('over 2000 random steps and 6 keys (seed $seed)', () async {
         printOnFailure('conditions model seed $seed');
@@ -709,7 +698,7 @@ Future<void> _runModel(int seed) async {
   final state = <String, _State>{};
   final content =
       <String, ({Uint8List bytes, String? type, Map<String, String> meta})>{};
-  final versionOf = <String, _State>{};
+  final etagOf = <String, _State>{};
   final stateOf = <_State, String>{};
 
   ({String? type, Map<String, String> meta}) randomMeta() {
@@ -734,16 +723,16 @@ Future<void> _runModel(int seed) async {
       return;
     }
     expect(info, isNotNull, reason: '$key is present in the model');
-    final version = info!.version!;
+    final etag = info!.etag!;
     expect(
-      versionOf.putIfAbsent(version, () => model),
+      etagOf.putIfAbsent(etag, () => model),
       model,
-      reason: 'version $version names one state',
+      reason: 'etag $etag names one state',
     );
     expect(
-      stateOf.putIfAbsent(model, () => version),
-      version,
-      reason: 'state $model has one version',
+      stateOf.putIfAbsent(model, () => etag),
+      etag,
+      reason: 'state $model has one etag',
     );
     final held = content[key]!;
     expect(info.contentType, held.type);
@@ -760,13 +749,13 @@ Future<void> _runModel(int seed) async {
     final meta = randomMeta();
     final bytes = _bytes(1 + random.nextInt(30), random.nextInt(256));
     final options = WriteOptions(contentType: meta.type, metadata: meta.meta);
-    // A version asked for: the key's own, or one seen on any key.
+    // An etag asked for: the key's own, or one seen on any key.
     final seen = stateOf.values.toList();
-    final askedVersion = random.nextInt(3) == 0 && seen.isNotEmpty
+    final askedEtag = random.nextInt(3) == 0 && seen.isNotEmpty
         ? seen[random.nextInt(seen.length)]
         : stateOf[held];
     final holds =
-        askedVersion != null && held != null && versionOf[askedVersion] == held;
+        askedEtag != null && held != null && etagOf[askedEtag] == held;
 
     switch (random.nextInt(8)) {
       case 0:
@@ -799,7 +788,7 @@ Future<void> _runModel(int seed) async {
           WriteOptions(
             contentType: meta.type,
             metadata: meta.meta,
-            ifMatch: askedVersion ?? 'x-y',
+            ifMatch: askedEtag ?? 'x-y',
           ),
         );
         if (holds) {
@@ -815,7 +804,7 @@ Future<void> _runModel(int seed) async {
         state.remove(key);
         content.remove(key);
       case 4:
-        final delete = backend.delete(key, ifMatch: askedVersion ?? 'x-y');
+        final delete = backend.delete(key, ifMatch: askedEtag ?? 'x-y');
         if (holds) {
           await delete;
           state.remove(key);
@@ -825,7 +814,7 @@ Future<void> _runModel(int seed) async {
         }
       case 5:
         if (held == null) break;
-        await backend.updateMetadata(
+        await backend.replaceMetadata(
           key,
           contentType: meta.type,
           metadata: meta.meta,
@@ -841,11 +830,11 @@ Future<void> _runModel(int seed) async {
           meta: meta.meta,
         );
       case 6:
-        final update = backend.updateMetadata(
+        final update = backend.replaceMetadata(
           key,
           contentType: meta.type,
           metadata: meta.meta,
-          ifMatch: askedVersion ?? 'x-y',
+          ifMatch: askedEtag ?? 'x-y',
         );
         if (!holds) {
           await expectFailure(update);

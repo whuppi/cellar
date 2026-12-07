@@ -8,7 +8,7 @@ import 'package:cellar/src/core/storage_backend.dart';
 /// [name] — the cellar's storage area name (e.g. `'my_app'`).
 /// [bucket] — the bucket name within that area (e.g. `'main'`,
 /// `'image_cache'`).
-/// [osManaged] — when true, place the bucket under [StorageRoots.cache]
+/// [inCacheRoot] — when true, place the bucket under [StorageRoots.cache]
 /// (iOS/Android may evict there). When false, use [StorageRoots.support].
 /// [osBackup] — when false on iOS/macOS, exclude the bucket's
 /// directory from iCloud backup (iOS) and Time Machine (macOS) via the
@@ -27,7 +27,7 @@ import 'package:cellar/src/core/storage_backend.dart';
 Future<StorageBackend> initBackendForBucket({
   required String name,
   required String bucket,
-  required bool osManaged,
+  required bool inCacheRoot,
   bool osBackup = true,
   Durability durability = Durability.relaxed,
   bool checksum = false,
@@ -44,7 +44,7 @@ Future<StorageBackend> initBackendForBucket({
       'Cellar.atPath.',
     );
   }
-  final root = osManaged ? roots.cache : roots.support;
+  final root = inCacheRoot ? roots.cache : roots.support;
   final backend = FileSystemBackend(
     '$root/$name/$bucket',
     osBackup: osBackup,

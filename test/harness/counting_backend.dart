@@ -22,7 +22,7 @@ final class CountingBackend extends ForwardingBackend {
   CountingBackend(super.inner);
 
   /// The mutating calls that ran, by name: `write`, `writeStream`,
-  /// `updateMetadata`, `copy` and `delete`.
+  /// `replaceMetadata`, `copy` and `delete`.
   final List<String> calls = [];
 
   /// The calls that read bytes, by name: `read`, `readRange`, `readStream`.
@@ -78,14 +78,14 @@ final class CountingBackend extends ForwardingBackend {
   }
 
   @override
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
   }) {
-    calls.add('updateMetadata');
-    return super.updateMetadata(
+    calls.add('replaceMetadata');
+    return super.replaceMetadata(
       key,
       contentType: contentType,
       metadata: metadata,

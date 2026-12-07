@@ -7,7 +7,7 @@ import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/decorators/chunked/chunk_coordination.dart';
 import 'package:cellar/src/decorators/chunked/chunk_records.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
-import 'package:cellar/src/core/chunk_store_backing.dart';
+import 'package:cellar/src/core/chunk_store.dart';
 import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -93,9 +93,9 @@ import 'package:cellar/src/core/errors.dart';
 /// midway leaves more garbage, removed by the next commit or delete of the
 /// key.
 ///
-/// ## Versions and conditions
+/// ## Etags and conditions
 ///
-/// The version of an object is the version of its manifest record, so the
+/// The etag of an object is the etag of its manifest record, so the
 /// layer answers `conditions` when its backing does. Every change of an
 /// object reads the manifest, decides from it (the caller's condition, the
 /// size before, the generation) and applies the change only if
@@ -120,7 +120,7 @@ import 'package:cellar/src/core/errors.dart';
 /// runs one at a time per key, and the last to commit wins whole. A read
 /// holds its key while it runs: the chunks of the generation it started on
 /// stay until it has finished, even when the key is overwritten or deleted
-/// meanwhile, or it ends with [FileNotFoundError] when a `deletePrefix`
+/// meanwhile, or it ends with [ObjectNotFoundError] when a `deletePrefix`
 /// removed the object. A `deletePrefix` over a key that a streamed write is
 /// filling makes that write fail with [WriteError]; the delete holds every key
 /// under its prefix, so a commit of one lands before it starts or after it
@@ -146,11 +146,11 @@ import 'package:cellar/src/core/errors.dart';
 class ChunkedBackend
     with DisposeGuard
     implements StorageBackend, ObjectVerifier {
-  /// Wrap [backing], splitting every object into [chunkSize]-byte records.
+  /// Wrap [inner], splitting every object into [chunkSize]-byte records.
   ///
-  /// Throws [ArgumentError] for a [backing] that offers a chunk store and
+  /// Throws [ArgumentError] for an [inner] that offers a chunk store and
   /// answers `conditions` false: the layer holds a commit to the manifest it
-  /// decided from, and cannot without versions.
+  /// decided from, and cannot without etags.
   ///
   /// [coordination] says who reads a key and who fills a generation of it
   /// across the instances on one store; instances given the same object see
@@ -161,20 +161,20 @@ class ChunkedBackend
   /// With [verifyReads] a whole [read] and [readStream] is compared with the
   /// checksum of the object, when it has one.
   ChunkedBackend({
-    required StorageBackend backing,
+    required StorageBackend inner,
     this.chunkSize = defaultChunkSize,
     ChunkCoordination? coordination,
     this.checksum = false,
     this.verifyReads = false,
-  }) : _backing = backing,
-       _store = backing.capabilities.chunkStore,
-       _conditional = backing.capabilities.conditions,
+  }) : _inner = inner,
+       _store = inner.capabilities.chunkStore,
+       _conditional = inner.capabilities.conditions,
        _coordination = coordination ?? MemoryChunkCoordination() {
     if (_store != null && !_conditional) {
       throw ArgumentError.value(
-        backing,
-        'backing',
-        'a chunk store must give every record a version and answer '
+        inner,
+        'inner',
+        'a chunk store must give every record an etag and answer '
             'conditions: true',
       );
     }
@@ -201,12 +201,12 @@ class ChunkedBackend
   /// Per-chunk record marker. The chunk index follows it.
   static const String chunkPrefix = '__c';
 
-  final StorageBackend _backing;
+  final StorageBackend _inner;
 
   late final BackendCapabilities _capabilities = BackendCapabilities(
     // A volume is not chunked: the engine opens it where the backing put it,
     // so this layer offers the backing's host itself.
-    volumes: _backing.capabilities.volumes,
+    volumes: _inner.capabilities.volumes,
     // A chunk layer is not a chunk store.
     chunkStore: null,
     // Every chunk record's name carries the object's key, so a move copies
@@ -215,17 +215,17 @@ class ChunkedBackend
     // the source's written time and deletes the source: over any other
     // backing the time cannot be kept, so a move is the scope's copy and
     // delete.
-    move: _store == null ? null : _ChunkedMover(this),
+    mover: _store == null ? null : _ChunkedMover(this),
     // The reports are this layer's own: they speak of objects, and the
     // backing's speak of records.
     storedBytes: _reports,
-    // The version of an object is its manifest record's, and every change is
+    // The etag of an object is its manifest record's, and every change is
     // held to the manifest it was decided from: over a backing with no
     // conditions a conditional call is refused.
     conditions: _conditional,
     // The commits of another instance are the backing's commits: this layer
     // adds none of its own to count.
-    otherWriters: _backing.capabilities.otherWriters,
+    otherWriters: _inner.capabilities.otherWriters,
     // The checksum is in the manifest, whatever the backing is.
     verifier: this,
     // How to hand out an arbitrarily large object as a platform-local handle
@@ -235,15 +235,15 @@ class ChunkedBackend
 
   /// What this layer says about the stored bytes of its objects. Each report
   /// is made inside the queue of the key it names, at its commit point.
-  final StoredBytesReports _reports = StoredBytesReports();
+  final StoredBytesEmitter _reports = StoredBytesEmitter();
 
   @override
   BackendCapabilities get capabilities => _capabilities;
 
   /// The backing's atomic steps, when it offers them.
-  final ChunkStoreBacking? _store;
+  final ChunkStore? _store;
 
-  /// Whether the backing gives records versions and checks conditions.
+  /// Whether the backing gives records etags and checks conditions.
   final bool _conditional;
 
   /// Plaintext bytes per chunk record.
@@ -290,7 +290,7 @@ class ChunkedBackend
 
   /// The backing backend — exposed for subclasses that need to add
   /// platform-specific operations (e.g. `ObjectMaterializer.materialize`) on top.
-  StorageBackend get backing => _backing;
+  StorageBackend get inner => _inner;
 
   /// The manifest for [key], or null when the object doesn't exist.
   /// For subclasses whose `materialize` reads chunk records directly.
@@ -342,7 +342,7 @@ class ChunkedBackend
   }
 
   /// Reads one chunk record of [key] exactly as [read] does: a chunk the
-  /// manifest names and the backing lacks is a [CorruptedFileError], and any
+  /// manifest names and the backing lacks is a [CorruptedObjectError], and any
   /// other failure names [key].
   ///
   /// For a subclass whose `materialize` reads chunk records itself.
@@ -453,7 +453,7 @@ class ChunkedBackend
         ifMatch: options.ifMatch,
         apply: (round) async {
           final replaced = round.manifest;
-          round.notice(before: replaced?.totalSize ?? 0);
+          round.notice(before: replaced?.size ?? 0);
           final generation = _newGeneration();
           final puts = <String, ({Uint8List bytes, WriteOptions options})>{};
           var chunkCount = 0;
@@ -621,7 +621,7 @@ class ChunkedBackend
 
   /// Throws [PreconditionFailedError] naming [key] unless [manifest], the
   /// object as read, meets the caller's condition: no object for [ifAbsent],
-  /// the version [ifMatch] for that. A call with neither does nothing.
+  /// the etag [ifMatch] for that. A call with neither does nothing.
   void _checkCaller(
     String key,
     ChunkedManifest? manifest, {
@@ -629,18 +629,18 @@ class ChunkedBackend
     required String? ifMatch,
   }) {
     if (!ifAbsent && ifMatch == null) return;
-    if (ifAbsent ? manifest == null : manifest?.version == ifMatch) return;
+    if (ifAbsent ? manifest == null : manifest?.etag == ifMatch) return;
     throw PreconditionFailedError(
       key,
       expected: ifMatch,
-      actual: manifest?.version,
+      actual: manifest?.etag,
     );
   }
 
   /// The `unchanged` of a step that replaces the manifest of [key] as read:
-  /// its version, or none.
+  /// its etag, or none.
   Map<String, String?> _unchangedOf(String key, ChunkedManifest? manifest) => {
-    _manifestKey(key): manifest?.version,
+    _manifestKey(key): manifest?.etag,
   };
 
   /// Where generations come from; a test replaces it to make two writers
@@ -727,7 +727,7 @@ class ChunkedBackend
   /// both keys from before the fill to after the commit, so it never asks the
   /// queue for them again. [sourceManifest] is the source's manifest as the
   /// move read it: the commit applies only if the source still has its
-  /// version. [afterFill] runs when the fill has ended, before the commit: the
+  /// etag. [afterFill] runs when the fill has ended, before the commit: the
   /// move lets go of its read of the source there, since a commit that removes
   /// the source's records cannot hold off its own reader.
   ///
@@ -883,7 +883,7 @@ class ChunkedBackend
           apply: (round) async {
             final replaced = round.manifest;
             round.notice(
-              before: replaced?.totalSize ?? 0,
+              before: replaced?.size ?? 0,
               source: removeSource,
               sourceSize: totalSize,
             );
@@ -922,7 +922,7 @@ class ChunkedBackend
                 // The source first: when both changed, the move starts again.
                 unchanged: {
                   if (removeSource != null)
-                    _manifestKey(removeSource): sourceManifest?.version,
+                    _manifestKey(removeSource): sourceManifest?.etag,
                   ..._unchangedOf(key, replaced),
                 },
               );
@@ -945,8 +945,7 @@ class ChunkedBackend
             if (put.isNotEmpty) {
               final listed = (await _listKeys('$key$generationPrefix')).toSet();
               for (final record in put) {
-                if (!listed.contains(record) &&
-                    !await _backing.exists(record)) {
+                if (!listed.contains(record) && !await _inner.exists(record)) {
                   throw _deletedByPrefix(key);
                 }
               }
@@ -968,7 +967,7 @@ class ChunkedBackend
             );
           },
         );
-      } on FileNotFoundError catch (error) {
+      } on ObjectNotFoundError catch (error) {
         if (landed) rethrow;
         await _discard(put);
         if (put.contains(error.key)) throw _deletedByPrefix(key);
@@ -1010,11 +1009,11 @@ class ChunkedBackend
     });
   }
 
-  /// Throws [CorruptedFileError] naming both values unless [actual], the
+  /// Throws [CorruptedObjectError] naming both values unless [actual], the
   /// CRC-32 of the stored bytes read, is [kept], the one the manifest holds.
   void _expectChecksum(String key, int kept, int actual) {
     if (actual == kept) return;
-    throw CorruptedFileError(
+    throw CorruptedObjectError(
       key,
       cause:
           'the stored bytes have CRC-32 ${Crc32.text(actual)}, but the '
@@ -1047,7 +1046,7 @@ class ChunkedBackend
     final leave = await _holdRead(key);
     try {
       final manifest = await _readManifest(key);
-      if (manifest == null) throw FileNotFoundError(key);
+      if (manifest == null) throw ObjectNotFoundError(key);
       final kept = verifyReads ? manifest.crc32 : null;
       final crc = kept == null ? null : Crc32();
       for (var i = 0; i < manifest.chunkCount; i++) {
@@ -1077,7 +1076,7 @@ class ChunkedBackend
 
   Future<Uint8List> _readRange(String key, int start, int length) =>
       readingObject(key, (manifest) async {
-        final end = (start + length).clamp(0, manifest.totalSize);
+        final end = (start + length).clamp(0, manifest.size);
         if (end <= start) return Uint8List(0);
 
         final firstChunk = start ~/ chunkSize;
@@ -1099,7 +1098,7 @@ class ChunkedBackend
   /// Reads [key] as one reader: [body] gets the manifest the read starts on,
   /// and the records of its generation stay until [body] has finished, even
   /// when the key is overwritten or deleted meanwhile. A key with no
-  /// manifest is a [FileNotFoundError]. For a subclass whose `materialize`
+  /// manifest is a [ObjectNotFoundError]. For a subclass whose `materialize`
   /// reads chunk records itself.
   @protected
   Future<T> readingObject<T>(
@@ -1109,7 +1108,7 @@ class ChunkedBackend
     final leave = await _holdRead(key);
     try {
       final manifest = await _readManifest(key);
-      if (manifest == null) throw FileNotFoundError(key);
+      if (manifest == null) throw ObjectNotFoundError(key);
       return await body(manifest);
     } finally {
       leave();
@@ -1216,12 +1215,12 @@ class ChunkedBackend
       if (manifest == null) return null;
       return ObjectInfo(
         key: key,
-        size: manifest.totalSize,
+        size: manifest.size,
         contentType: manifest.contentType,
         metadata: manifest.metadata,
         lastModified: manifest.lastModified,
         encrypted: manifest.encrypted,
-        version: manifest.version,
+        etag: manifest.etag,
       );
     });
   }
@@ -1229,7 +1228,7 @@ class ChunkedBackend
   @override
   Future<bool> exists(String key) {
     checkNotDisposed();
-    return _naming([key], () => _backing.exists(_manifestKey(key)));
+    return _naming([key], () => _inner.exists(_manifestKey(key)));
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -1260,7 +1259,7 @@ class ChunkedBackend
         // Chunk records no manifest names are not objects: only a manifest is
         // noticed.
         if (manifest != null) {
-          round.notice(before: manifest.totalSize);
+          round.notice(before: manifest.size);
           if (store != null) {
             await store.applyAtomically(
               puts: const {},
@@ -1273,9 +1272,9 @@ class ChunkedBackend
           } else {
             // With the manifest gone the key reads as absent, and a failure
             // after it leaves garbage, never a manifest without its chunks.
-            await _backing.delete(
+            await _inner.delete(
               _manifestKey(key),
-              ifMatch: _conditional ? manifest.version : null,
+              ifMatch: _conditional ? manifest.etag : null,
             );
           }
           round.after = 0;
@@ -1414,7 +1413,7 @@ class ChunkedBackend
       return;
     }
     for (final recordKey in recordKeys) {
-      await _backing.delete(recordKey);
+      await _inner.delete(recordKey);
     }
   }
 
@@ -1424,7 +1423,7 @@ class ChunkedBackend
   Future<void> _discard(List<String> recordKeys) async {
     for (final recordKey in recordKeys) {
       try {
-        await _backing.delete(recordKey);
+        await _inner.delete(recordKey);
       } on Object {
         // Garbage, removed by the next write of this key.
       }
@@ -1436,7 +1435,7 @@ class ChunkedBackend
   Future<List<String>> _listKeys(String prefix) async {
     final store = _store;
     if (store != null) return store.listKeys(prefix);
-    return [for (final info in await _backing.list(prefix)) info.key];
+    return [for (final info in await _inner.list(prefix)) info.key];
   }
 
   /// The logical key of the manifest record [recordKey], or null when it is
@@ -1483,7 +1482,7 @@ class ChunkedBackend
     // a prefix belongs to an object whose key begins with it: the raw delete
     // is exact.
     if (prefix.isEmpty || prefix.endsWith('/')) {
-      await _backing.deletePrefix(prefix);
+      await _inner.deletePrefix(prefix);
       return;
     }
     // Any other prefix can end inside a record's suffix or inside another
@@ -1509,7 +1508,7 @@ class ChunkedBackend
     if (store == null) {
       for (final records in owned.values) {
         for (final recordKey in records) {
-          await _backing.delete(recordKey);
+          await _inner.delete(recordKey);
         }
       }
       return;
@@ -1574,12 +1573,12 @@ class ChunkedBackend
         results.add(
           ObjectInfo(
             key: batch[j],
-            size: manifest.totalSize,
+            size: manifest.size,
             contentType: manifest.contentType,
             metadata: manifest.metadata,
             lastModified: manifest.lastModified,
             encrypted: manifest.encrypted,
-            version: manifest.version,
+            etag: manifest.etag,
           ),
         );
       }
@@ -1621,11 +1620,7 @@ class ChunkedBackend
           ? null
           : '$_recordCursorTag${recordKeys.last}';
     } else {
-      final page = await _backing.listPage(
-        prefix,
-        cursor: cursor,
-        limit: limit,
-      );
+      final page = await _inner.listPage(prefix, cursor: cursor, limit: limit);
       recordKeys = [for (final entry in page.entries) entry.key];
       next = page.cursor;
     }
@@ -1651,7 +1646,7 @@ class ChunkedBackend
         entries.add(
           ObjectEntry(
             key: batch[j],
-            storedBytes: manifest.totalSize,
+            storedBytes: manifest.size,
             lastModified: manifest.lastModified,
           ),
         );
@@ -1687,7 +1682,7 @@ class ChunkedBackend
             }
             return (
               chunkCount: manifest.chunkCount,
-              totalSize: manifest.totalSize,
+              totalSize: manifest.size,
               crc32: manifest.crc32,
             );
           },
@@ -1723,14 +1718,14 @@ class ChunkedBackend
   /// The commit applies only if the source is still the manifest the move
   /// read. When another instance changed it meanwhile, the copy is discarded
   /// and the move starts again from the read of the source (a source that is
-  /// gone by then is a [FileNotFoundError]), at most [_moveRounds] times.
+  /// gone by then is a [ObjectNotFoundError]), at most [_moveRounds] times.
   Future<void> _move(String sourceKey, String destKey) =>
       _queue.runAll([sourceKey, destKey], () async {
         for (var round = 0; round < _moveRounds; round++) {
           final leave = await _holdRead(sourceKey);
           try {
             final manifest = await _readManifest(sourceKey);
-            if (manifest == null) throw FileNotFoundError(sourceKey);
+            if (manifest == null) throw ObjectNotFoundError(sourceKey);
             await _writeChunkedStream(
               destKey,
               contentType: manifest.contentType,
@@ -1748,7 +1743,7 @@ class ChunkedBackend
                 }
                 return (
                   chunkCount: manifest.chunkCount,
-                  totalSize: manifest.totalSize,
+                  totalSize: manifest.size,
                   crc32: manifest.crc32,
                 );
               },
@@ -1772,7 +1767,7 @@ class ChunkedBackend
   // ══════════════════════════════════════════════════════════════════════
 
   @override
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
@@ -1785,10 +1780,10 @@ class ChunkedBackend
     _refuseOwnNames(key, metadata);
     await _naming([
       key,
-    ], () => _updateMetadata(key, contentType, metadata, ifMatch));
+    ], () => _replaceMetadata(key, contentType, metadata, ifMatch));
   }
 
-  Future<void> _updateMetadata(
+  Future<void> _replaceMetadata(
     String key,
     String? contentType,
     Map<String, String> metadata,
@@ -1798,7 +1793,7 @@ class ChunkedBackend
     try {
       if (store != null) {
         // Read and written in one step: a write that commits a new
-        // generation meanwhile keeps its pointer, and a version asked for is
+        // generation meanwhile keeps its pointer, and an etag asked for is
         // checked in the same step.
         await store.changeMetadata(_manifestKey(key), (_, current) {
           final counts = _manifestCounts(current);
@@ -1827,24 +1822,24 @@ class ChunkedBackend
           removesGarbage: false,
           apply: (round) async {
             final manifest = round.manifest;
-            if (manifest == null) throw FileNotFoundError(key);
-            await _backing.updateMetadata(
+            if (manifest == null) throw ObjectNotFoundError(key);
+            await _inner.replaceMetadata(
               _manifestKey(key),
               contentType: contentType,
               metadata: _manifestMetadata(
                 generation: manifest.generation,
                 chunkCount: manifest.chunkCount,
-                totalSize: manifest.totalSize,
+                totalSize: manifest.size,
                 crc32: manifest.crc32,
                 metadata: metadata,
               ),
-              ifMatch: _conditional ? manifest.version : null,
+              ifMatch: _conditional ? manifest.etag : null,
             );
           },
         ),
       );
-    } on FileNotFoundError {
-      throw FileNotFoundError(key);
+    } on ObjectNotFoundError {
+      throw ObjectNotFoundError(key);
     }
   }
 
@@ -1894,7 +1889,7 @@ class ChunkedBackend
         if (recordKeys.isNotEmpty) after = recordKeys.last;
         last = recordKeys.length < _sweepPage;
       } else {
-        final page = await _backing.listPage(
+        final page = await _inner.listPage(
           '',
           cursor: cursor,
           limit: _sweepPage,
@@ -1980,7 +1975,7 @@ class ChunkedBackend
   Future<void> _requireFreeKey(String key) async {
     final conflict = await _conflictOf(key);
     if (conflict == null) return;
-    if (await _backing.exists(_manifestKey(key))) return;
+    if (await _inner.exists(_manifestKey(key))) return;
     throw KeyConflictError(key, conflictsWith: conflict);
   }
 
@@ -1988,7 +1983,7 @@ class ChunkedBackend
   /// its nearest ancestor that is an object, else an object below it.
   Future<String?> _conflictOf(String key) async {
     for (final ancestor in keyAncestors(key)) {
-      if (await _backing.exists(_manifestKey(ancestor))) return ancestor;
+      if (await _inner.exists(_manifestKey(ancestor))) return ancestor;
     }
     final prefix = '$key/';
     final store = _store;
@@ -2004,7 +1999,7 @@ class ChunkedBackend
         );
         if (recordKeys.isNotEmpty) after = recordKeys.last;
       } else {
-        final page = await _backing.listPage(
+        final page = await _inner.listPage(
           prefix,
           cursor: cursor,
           limit: _keyRulePage,
@@ -2030,11 +2025,11 @@ class ChunkedBackend
   /// Records read at once while looking for an object under a key.
   static const int _keyRulePage = 64;
 
-  /// [ChunkStoreBacking.applyAtomically] for a write that creates [key]: the
+  /// [ChunkStore.applyAtomically] for a write that creates [key]: the
   /// step also checks the key rule, and a conflict names the keys the caller
   /// used.
   Future<void> _applyCreating(
-    ChunkStoreBacking store,
+    ChunkStore store,
     String key, {
     required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
     required List<String> deletes,
@@ -2068,21 +2063,21 @@ class ChunkedBackend
     int generation,
     int index,
     Uint8List bytes,
-  ) => _backing.write(chunkKeyFor(key, generation, index), bytes);
+  ) => _inner.write(chunkKeyFor(key, generation, index), bytes);
 
-  /// A chunk the backing lacks is [FileNotFoundError] for [key] when the key
+  /// A chunk the backing lacks is [ObjectNotFoundError] for [key] when the key
   /// no longer holds that generation (another process, or a prefix delete,
-  /// removed the object this read started on), and [CorruptedFileError] when
+  /// removed the object this read started on), and [CorruptedObjectError] when
   /// it still does.
   Future<Uint8List> _readChunk(String key, int generation, int index) async {
     try {
-      return await _backing.read(chunkKeyFor(key, generation, index));
-    } on FileNotFoundError {
+      return await _inner.read(chunkKeyFor(key, generation, index));
+    } on ObjectNotFoundError {
       final now = await _readManifest(key);
       if (now == null || now.generation != generation) {
-        throw FileNotFoundError(key);
+        throw ObjectNotFoundError(key);
       }
-      throw CorruptedFileError(
+      throw CorruptedObjectError(
         key,
         cause: 'Missing chunk $index referenced by manifest',
       );
@@ -2091,7 +2086,7 @@ class ChunkedBackend
 
   /// Puts the manifest of [key] over a backing with no chunk store. Over a
   /// backing with conditions it holds only for the manifest [replaced], the
-  /// one the change was decided from: none for `ifAbsent`, else its version.
+  /// one the change was decided from: none for `ifAbsent`, else its etag.
   Future<void> _writeManifest(
     String key, {
     required int generation,
@@ -2114,7 +2109,7 @@ class ChunkedBackend
       contentType: contentType,
       metadata: metadata,
     );
-    await _backing.write(
+    await _inner.write(
       _manifestKey(key),
       put.bytes,
       _conditional
@@ -2122,7 +2117,7 @@ class ChunkedBackend
               contentType: put.options.contentType,
               metadata: put.options.metadata,
               ifAbsent: replaced == null,
-              ifMatch: replaced?.version,
+              ifMatch: replaced?.etag,
             )
           : put.options,
     );
@@ -2164,7 +2159,7 @@ class ChunkedBackend
   };
 
   Future<ChunkedManifest?> _readManifest(String key) async {
-    final info = await _backing.head(_manifestKey(key));
+    final info = await _inner.head(_manifestKey(key));
     if (info == null) return null;
     return _decodeManifest(info);
   }
@@ -2195,13 +2190,13 @@ class ChunkedBackend
     return ChunkedManifest(
       generation: counts.generation,
       chunkCount: counts.chunkCount,
-      totalSize: counts.totalSize,
+      size: counts.totalSize,
       crc32: counts.crc32,
       contentType: info.contentType,
       metadata: userMeta,
       lastModified: info.lastModified,
       encrypted: info.encrypted,
-      version: info.version,
+      etag: info.etag,
     );
   }
 
@@ -2259,7 +2254,7 @@ final class _Round {
     required this.sourceAlone,
   });
 
-  final StoredBytesReports _reports;
+  final StoredBytesEmitter _reports;
   final String _key;
 
   /// Whether the round holds the key alone: only then does it remove chunk
@@ -2317,22 +2312,22 @@ class ChunkedManifest {
   const ChunkedManifest({
     required this.generation,
     required this.chunkCount,
-    required this.totalSize,
+    required this.size,
     required this.contentType,
     required this.metadata,
     required this.lastModified,
     required this.encrypted,
     this.crc32,
-    this.version,
+    this.etag,
   });
 
   /// CRC-32 of the object's bytes as the layer stored them; null when the
   /// object was written without a checksum.
   final int? crc32;
 
-  /// The version of the manifest record, which is the version of the object:
+  /// The etag of the manifest record, which is the etag of the object:
   /// null over a backing that keeps none.
-  final String? version;
+  final String? etag;
 
   /// Write generation whose chunk records this manifest points at. Each
   /// overwrite bumps it, so an in-flight write never touches the records
@@ -2343,7 +2338,7 @@ class ChunkedManifest {
   final int chunkCount;
 
   /// Logical object size in bytes (the sum of all chunks).
-  final int totalSize;
+  final int size;
 
   /// Stored content type, if any.
   final String? contentType;

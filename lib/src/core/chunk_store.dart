@@ -13,17 +13,17 @@ import 'package:cellar/src/core/write_options.dart';
 /// Offer it only when the backing can do each member below as one step that
 /// either happens completely or not at all.
 ///
-/// A chunk store gives every record a version (`ObjectInfo.version` of the
+/// A chunk store gives every record an etag (`ObjectInfo.etag` of the
 /// record, new on every put and every metadata change) and answers
-/// `capabilities.conditions` true: the chunk layer makes the version of the
-/// manifest record the version of the object, and `ChunkedBackend` throws an
+/// `capabilities.conditions` true: the chunk layer makes the etag of the
+/// manifest record the etag of the object, and `ChunkedBackend` throws an
 /// [ArgumentError] for a backing that offers a chunk store without conditions.
 ///
 /// A backend offers it by returning itself as
 /// `BackendCapabilities.chunkStore`. A wrapper never offers it unless it
 /// forwards each call to a backing that does, since the chunk layer would
 /// then rely on a guarantee the wrapper cannot keep.
-abstract interface class ChunkStoreBacking {
+abstract interface class ChunkStore {
   /// The record keys that begin with [prefix], as a raw string prefix, in
   /// code-unit order, with no values read.
   ///
@@ -57,20 +57,20 @@ abstract interface class ChunkStoreBacking {
   /// violated, inside the same step, so a step with no violation makes no
   /// request for it.
   ///
-  /// [unchanged] maps record keys to the version each must have when the step
+  /// [unchanged] maps record keys to the etag each must have when the step
   /// runs; a null value means the key must have no record. It is checked
   /// inside the same step, before anything of it is visible and before the
   /// preconditions above, so a step that lost a race reports that and never a
   /// key conflict decided from a stale view. A record that differs fails the
   /// whole step with a `PreconditionFailedError` whose `key` is that record
-  /// key, `expected` the version asked for and `actual` the version the
+  /// key, `expected` the etag asked for and `actual` the etag the
   /// record has, or null when it has none; no record changes.
   ///
   /// [present] lists record keys that must have a record when the step runs
   /// (the chunks a streamed write put before it commits). It is checked in
   /// the same step as [unchanged], after it and before the preconditions
   /// above and before anything of the step is visible. A listed key with no
-  /// record fails the whole step with a `FileNotFoundError` whose `key` is that
+  /// record fails the whole step with a `ObjectNotFoundError` whose `key` is that
   /// record key, and no record changes.
   ///
   /// [writtenAt] maps a key among [puts] to the time its record is stored as
@@ -92,11 +92,11 @@ abstract interface class ChunkStoreBacking {
 
   /// Replaces [key]'s content type and metadata with what [change] returns
   /// from the current ones, in one step, keeping its written time and its
-  /// bytes, and gives the record a new version. Throws `FileNotFoundError`
+  /// bytes, and gives the record a new etag. Throws `ObjectNotFoundError`
   /// when [key] has no record and [ifMatch] is null.
   ///
-  /// With [ifMatch] the record must have that version, checked inside the
-  /// step: another version, or no record, throws `PreconditionFailedError`
+  /// With [ifMatch] the record must have that etag, checked inside the
+  /// step: another etag, or no record, throws `PreconditionFailedError`
   /// and changes nothing.
   ///
   /// [change] is synchronous and runs once, inside the step.

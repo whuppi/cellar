@@ -23,9 +23,9 @@ enum EncryptedStreamShape {
   corruptHeader,
 }
 
-/// A [FileEncryptor] over [FakeEncryptor] that changes how the encrypted
+/// A [ObjectEncryptor] over [FakeEncryptor] that changes how the encrypted
 /// stream is cut into events, or what the header says, and nothing else.
-class ReshapingEncryptor implements FileEncryptor {
+class ReshapingEncryptor implements ObjectEncryptor {
   ReshapingEncryptor({
     this.shape,
     this.reportsZeroChunkSize = false,
@@ -54,7 +54,7 @@ class ReshapingEncryptor implements FileEncryptor {
   Stream<List<int>> encryptStream(
     Stream<List<int>> plaintext,
     Object key, {
-    int chunkSize = FileEncryptor.defaultChunkSize,
+    int chunkSize = ObjectEncryptor.defaultChunkSize,
   }) async* {
     if (shape == EncryptedStreamShape.headerAfterFirstPlaintext) {
       final iterator = StreamIterator<List<int>>(plaintext);
@@ -117,7 +117,7 @@ class ReshapingEncryptor implements FileEncryptor {
   Future<Uint8List> encryptBytes(
     Uint8List plaintext,
     Object key, {
-    int chunkSize = FileEncryptor.defaultChunkSize,
+    int chunkSize = ObjectEncryptor.defaultChunkSize,
   }) => _fake.encryptBytes(plaintext, key, chunkSize: chunkSize);
 
   @override

@@ -133,7 +133,7 @@ abstract interface class StoredBytesReporter {
 /// What a backend of your own uses to offer the capability: call [changed]
 /// and [unknown] where the mutation commits, and offer this object as
 /// `BackendCapabilities.storedBytes`.
-final class StoredBytesReports implements StoredBytesReporter {
+final class StoredBytesEmitter implements StoredBytesReporter {
   final List<void Function(StoredBytesReport)> _listeners = [];
 
   /// Gives notice that the object at [key], which takes [before] stored

@@ -24,11 +24,11 @@ import 'dart:typed_data';
 //
 // DESIGN NOTE — interface, not implementation.
 //
-// Cellar declares what it needs from a file encryptor and nothing more.
+// Cellar declares what it needs from an object encryptor and nothing more.
 // The `key` parameter is `Object` on purpose: cellar doesn't care
 // whether your key is a SecretKey, raw bytes, a handle from a hardware
-// keystore, or anything else. Whoever implements FileEncryptor knows.
-abstract interface class FileEncryptor {
+// keystore, or anything else. Whoever implements ObjectEncryptor knows.
+abstract interface class ObjectEncryptor {
   /// Default encryption chunk size — 256 KiB. Balances per-chunk MAC
   /// overhead against memory per chunk in flight.
   static const int defaultChunkSize = 256 * 1024;
@@ -53,7 +53,7 @@ abstract interface class FileEncryptor {
   Stream<List<int>> encryptStream(
     Stream<List<int>> plaintext,
     Object key, {
-    int chunkSize = FileEncryptor.defaultChunkSize,
+    int chunkSize = ObjectEncryptor.defaultChunkSize,
   });
 
   /// Encrypt a byte buffer. Convenience wrapper for small files.
@@ -63,7 +63,7 @@ abstract interface class FileEncryptor {
   Future<Uint8List> encryptBytes(
     Uint8List plaintext,
     Object key, {
-    int chunkSize = FileEncryptor.defaultChunkSize,
+    int chunkSize = ObjectEncryptor.defaultChunkSize,
   });
 
   /// True streaming decrypt.

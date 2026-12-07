@@ -66,7 +66,7 @@ final class _Disk extends VolatileFileSystem {
 /// Makes the volume `db/a` of [backend] hold two files, one nested.
 Future<void> _seed(FileSystemBackend backend, VolatileFileSystem disk) async {
   final volume =
-      await backend.capabilities.volumes!.at('db/a') as VolumeDirectory;
+      await backend.capabilities.volumes!.create('db/a') as VolumeDirectory;
   await disk.createFolder('${volume.path}/sub');
   await disk.writeFile('${volume.path}/data', _bytes(10));
   await disk.writeFile('${volume.path}/sub/wal', _bytes(6, 5));
@@ -80,7 +80,8 @@ Future<Map<String, int>> _sizes(
   FileSystemBackend backend,
   String key,
 ) async {
-  final volume = await backend.capabilities.volumes!.at(key) as VolumeDirectory;
+  final volume =
+      await backend.capabilities.volumes!.create(key) as VolumeDirectory;
   return {
     await for (final entry in disk.listFolder(volume.path, recursive: true))
       if (entry.isFile)
@@ -253,7 +254,7 @@ void registerFileSystemVolumeConcurrencyTests() {
         final other = FileSystemBackend('/a', os: disk).capabilities.volumes!;
         disk.beforeLockAfterCopy = () async {
           await other.delete('db/a');
-          await other.at('db/a');
+          await other.create('db/a');
         };
 
         await expectLater(
@@ -271,7 +272,7 @@ void registerFileSystemVolumeConcurrencyTests() {
   });
 
   group('a source that vanishes during a copy', () {
-    test('is a FileNotFoundError and leaves no staging folder', () async {
+    test('is a ObjectNotFoundError and leaves no staging folder', () async {
       final disk = _Disk();
       final a = FileSystemBackend('/store', os: disk);
       await _seed(a, disk);
@@ -284,7 +285,7 @@ void registerFileSystemVolumeConcurrencyTests() {
 
       await expectLater(
         a.capabilities.volumes!.copyTo('db/a', a.capabilities.volumes!, 'db/b'),
-        throwsA(isA<FileNotFoundError>().having((e) => e.key, 'key', 'db/a')),
+        throwsA(isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'db/a')),
       );
 
       expect(await _entries(disk, '/store/.cellar/staging'), isEmpty);

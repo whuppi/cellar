@@ -4,7 +4,7 @@ import 'package:cellar/cellar_lowlevel.dart';
 
 import 'in_memory_backend.dart';
 
-/// A backend whose `write`, `delete` and `updateMetadata` complete a few
+/// A backend whose `write`, `delete` and `replaceMetadata` complete a few
 /// event-loop turns after the inner call has completed, as a store does that
 /// keeps working after its record is visible. A layer above it that reports
 /// when its call returns reports later than a listing can show the change.
@@ -52,13 +52,13 @@ final class SlowBackend extends ForwardingBackend {
   }
 
   @override
-  Future<void> updateMetadata(
+  Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
   }) async {
-    await inner.updateMetadata(
+    await inner.replaceMetadata(
       key,
       contentType: contentType,
       metadata: metadata,

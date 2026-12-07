@@ -57,7 +57,7 @@ void registerFileSystemVolumesTests() {
           'volume of the key is another place', () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
         final host = hostOf(backend);
-        final first = await host.at('db/a') as VolumeDirectory;
+        final first = await host.create('db/a') as VolumeDirectory;
         await _engineWrites(first, 'data', [1, 2, 3]);
         final file = File('${first.path}/data');
         final reader = await file.open();
@@ -78,7 +78,7 @@ void registerFileSystemVolumesTests() {
           // The Windows outcome: the delete refused and changed nothing.
           expect(Platform.isWindows, isTrue);
           expect(refused.keys, ['db/a']);
-          expect(await host.at('db/a'), first);
+          expect(await host.create('db/a'), first);
           await writer.writeFrom([4]);
           await writer.flush();
           expect(await file.readAsBytes(), [1, 2, 3, 4]);
@@ -101,7 +101,7 @@ void registerFileSystemVolumesTests() {
           throwsA(isA<FileSystemException>()),
           reason: 'the old path is gone',
         );
-        final second = await host.at('db/a') as VolumeDirectory;
+        final second = await host.create('db/a') as VolumeDirectory;
         expect(second.path, isNot(first.path));
         expect(
           _filesOf(second),
@@ -123,8 +123,8 @@ void registerFileSystemVolumesTests() {
           for (var i = 0; i < 50; i++) {
             final key = 'race/k$i';
             final answers = await Future.wait([
-              hostOf(a).at(key),
-              hostOf(b).at(key),
+              hostOf(a).create(key),
+              hostOf(b).create(key),
             ]).timeout(_bound);
             expect(answers[0], answers[1], reason: 'round $i made two volumes');
           }
@@ -135,8 +135,8 @@ void registerFileSystemVolumesTests() {
       test('a key and a key below it are both volumes at once', () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
         final host = hostOf(backend);
-        final outer = await host.at('a');
-        final inner = await host.at('a/b');
+        final outer = await host.create('a');
+        final inner = await host.create('a/b');
         expect(outer, isNot(inner));
         await _engineWrites(outer, 'x', [1]);
         await _engineWrites(inner, 'y', [2, 2]);
@@ -151,7 +151,7 @@ void registerFileSystemVolumesTests() {
       test('a volume and an object may have the same key', () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
         await backend.write('k', _bytes(10));
-        final volume = await hostOf(backend).at('k');
+        final volume = await hostOf(backend).create('k');
         await _engineWrites(volume, 'f', _bytes(50));
         expect(await backend.read('k'), _bytes(10));
         expect(await hostOf(backend).size('k'), 50);
@@ -178,7 +178,7 @@ void registerFileSystemVolumesTests() {
             defaultBucket: 'cache',
           );
           await cellar.open();
-          addTearDown(cellar.close);
+          addTearDown(cellar.dispose);
           for (var i = 0; i < 5; i++) {
             await cellar.write('k$i', _bytes(10));
             File(
@@ -205,7 +205,7 @@ void registerFileSystemVolumesTests() {
           'exists': await cellar.exists('k3'),
           'read': await cellar.read('k3'),
           'stored': await cellar.storedBytes(),
-          'total': await cellar.totalSize(''),
+          'total': await cellar.storedBytes(prefix: ''),
           'mark': await other.capabilities.otherWriters!.mark(),
         };
 
@@ -217,7 +217,7 @@ void registerFileSystemVolumesTests() {
         expect(before, await snapshot(plain, plainOther));
 
         for (final key in ['k3', 'k0', 'db/main']) {
-          final volume = await withVolumes.volumes.at(key);
+          final volume = await withVolumes.volumes.create(key);
           await _engineWrites(volume, 'data', _bytes(500));
           await _engineWrites(volume, 'journal', _bytes(500));
         }
@@ -259,12 +259,12 @@ void registerFileSystemVolumesTests() {
           defaultBucket: 'one',
         );
         await cellar.open();
-        addTearDown(cellar.close);
+        addTearDown(cellar.dispose);
       });
 
       test('list answers the keys by raw prefix, sorted', () async {
         for (final key in ['b/c', 'a2', 'a/b', 'a']) {
-          await cellar.volumes.at(key);
+          await cellar.volumes.create(key);
         }
         expect(await cellar.volumes.list(), ['a', 'a/b', 'a2', 'b/c']);
         expect(await cellar.volumes.list(prefix: 'a'), ['a', 'a/b', 'a2']);
@@ -276,7 +276,7 @@ void registerFileSystemVolumesTests() {
       test('size is 0 for a key with none, and counts the files an engine '
           'writes, nested ones included', () async {
         expect(await cellar.volumes.size('none'), 0);
-        final volume = await cellar.volumes.at('db/main');
+        final volume = await cellar.volumes.create('db/main');
         expect(await cellar.volumes.size('db/main'), 0);
         await _engineWrites(volume, 'data', _bytes(5));
         await _engineWrites(volume, 'wal/segment', _bytes(7));
@@ -287,19 +287,19 @@ void registerFileSystemVolumesTests() {
 
       test('asking again answers the same volume', () async {
         expect(
-          await cellar.volumes.at('db/main'),
-          await cellar.volumes.at('db/main'),
+          await cellar.volumes.create('db/main'),
+          await cellar.volumes.create('db/main'),
         );
         expect(
-          await cellar.volumes.at('db/main'),
-          isNot(await cellar.volumes.at('db/main', bucket: 'two')),
+          await cellar.volumes.create('db/main'),
+          isNot(await cellar.volumes.create('db/main', bucket: 'two')),
         );
       });
 
       test('delete of a key with none is no error, and a delete removes the '
           'folders of the key', () async {
         await cellar.volumes.delete('nothing/here');
-        await cellar.volumes.at('deep/er/key');
+        await cellar.volumes.create('deep/er/key');
         await cellar.volumes.delete('deep/er/key');
         expect(await cellar.volumes.list(), isEmpty);
         expect(
@@ -315,11 +315,11 @@ void registerFileSystemVolumesTests() {
 
       test('a key follows the key rules of a write', () async {
         await expectLater(
-          cellar.volumes.at('a/../b'),
+          cellar.volumes.create('a/../b'),
           throwsA(isA<InvalidKeyError>()),
         );
         await expectLater(
-          cellar.volumes.at('x.meta.json'),
+          cellar.volumes.create('x.meta.json'),
           throwsA(isA<InvalidKeyError>()),
         );
       });
@@ -332,7 +332,7 @@ void registerFileSystemVolumesTests() {
           late Volume source;
 
           setUp(() async {
-            source = await cellar.volumes.at('src', bucket: bucket);
+            source = await cellar.volumes.create('src', bucket: bucket);
             await _engineWrites(source, 'data', [1, 2, 3]);
             await _engineWrites(source, 'sub/more', [4, 5]);
           });
@@ -346,7 +346,7 @@ void registerFileSystemVolumesTests() {
                 bucket: bucket,
                 toBucket: toBucket,
               );
-              final copy = await cellar.volumes.at('dst', bucket: toBucket);
+              final copy = await cellar.volumes.create('dst', bucket: toBucket);
               expect(copy, isNot(source));
               expect(_filesOf(copy), _filesOf(source));
               expect(_filesOf(copy), {
@@ -375,7 +375,10 @@ void registerFileSystemVolumesTests() {
                 await cellar.volumes.list(bucket: bucket),
                 toBucket == null ? ['dst'] : isEmpty,
               );
-              final moved = await cellar.volumes.at('dst', bucket: toBucket);
+              final moved = await cellar.volumes.create(
+                'dst',
+                bucket: toBucket,
+              );
               expect(_filesOf(moved), {
                 '/data': [1, 2, 3],
                 '/sub/more': [4, 5],
@@ -388,7 +391,7 @@ void registerFileSystemVolumesTests() {
 
           test('a destination that has a volume is a KeyConflictError and '
               'nothing changes', () async {
-            final other = await cellar.volumes.at('dst', bucket: toBucket);
+            final other = await cellar.volumes.create('dst', bucket: toBucket);
             await _engineWrites(other, 'mine', [9]);
             for (final act in [cellar.volumes.copy, cellar.volumes.move]) {
               await expectLater(
@@ -404,12 +407,12 @@ void registerFileSystemVolumesTests() {
             expect(_filesOf(source), hasLength(2));
           });
 
-          test('a source with no volume is a FileNotFoundError', () async {
+          test('a source with no volume is a ObjectNotFoundError', () async {
             for (final act in [cellar.volumes.copy, cellar.volumes.move]) {
               await expectLater(
                 act('absent', 'dst', bucket: bucket, toBucket: toBucket),
                 throwsA(
-                  isA<FileNotFoundError>().having(
+                  isA<ObjectNotFoundError>().having(
                     (e) => e.key,
                     'key',
                     'absent',
@@ -428,24 +431,24 @@ void registerFileSystemVolumesTests() {
       test('copy and move across two roots', () async {
         final a = FileSystemBackend('${tempDir.path}/rootA/main');
         final b = FileSystemBackend('${tempDir.path}/rootB/main');
-        final volume = await hostOf(a).at('k');
+        final volume = await hostOf(a).create('k');
         await _engineWrites(volume, 'f', [1, 2]);
 
         await hostOf(a).copyTo('k', hostOf(b), 'k');
-        expect(_filesOf(await hostOf(b).at('k')), {
+        expect(_filesOf(await hostOf(b).create('k')), {
           '/f': [1, 2],
         });
         await hostOf(a).moveTo('k', hostOf(b), 'moved');
         expect(await hostOf(a).keys(''), isEmpty);
         expect(await hostOf(b).keys(''), ['k', 'moved']);
-        expect(_filesOf(await hostOf(b).at('moved')), {
+        expect(_filesOf(await hostOf(b).create('moved')), {
           '/f': [1, 2],
         });
       });
 
       test('a copy to a host of another kind is an ArgumentError', () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
-        await hostOf(backend).at('k');
+        await hostOf(backend).create('k');
         await expectLater(
           hostOf(backend).copyTo('k', _OtherHost(), 'k'),
           throwsArgumentError,
@@ -461,8 +464,8 @@ void registerFileSystemVolumesTests() {
             keyPrefix: 'user/u1',
           );
           await scoped.open();
-          addTearDown(scoped.close);
-          final volume = await scoped.volumes.at('db/main');
+          addTearDown(scoped.dispose);
+          final volume = await scoped.volumes.create('db/main');
           expect(volume.key, 'db/main');
           expect(
             (volume as VolumeDirectory).path,
@@ -479,7 +482,7 @@ void registerFileSystemVolumesTests() {
           await expectLater(
             scoped.volumes.copy('gone', 'x'),
             throwsA(
-              isA<FileNotFoundError>().having((e) => e.key, 'key', 'gone'),
+              isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'gone'),
             ),
           );
         },
@@ -501,8 +504,8 @@ void registerFileSystemVolumesTests() {
           defaultBucket: 'c',
         );
         await capped.open();
-        addTearDown(capped.close);
-        final volume = await capped.volumes.at('big');
+        addTearDown(capped.dispose);
+        final volume = await capped.volumes.create('big');
         await _engineWrites(volume, 'f', _bytes(1000));
         await capped.runLifecycle();
         expect(await capped.volumes.size('big'), 1000);
@@ -514,7 +517,7 @@ void registerFileSystemVolumesTests() {
           'and leaves no staging folder', () async {
         final disk = VolatileFileSystem();
         final backend = FileSystemBackend('/store', os: disk);
-        final volume = await hostOf(backend).at('db') as VolumeDirectory;
+        final volume = await hostOf(backend).create('db') as VolumeDirectory;
         await disk.writeFile('${volume.path}/data', _bytes(10));
         await disk.writeFile('${volume.path}/other', _bytes(10));
         disk.onCopyFile = (from, to) async {
@@ -543,7 +546,7 @@ void registerFileSystemVolumesTests() {
       test('a copy of files that did not change commits', () async {
         final disk = VolatileFileSystem();
         final backend = FileSystemBackend('/store', os: disk);
-        final volume = await hostOf(backend).at('db') as VolumeDirectory;
+        final volume = await hostOf(backend).create('db') as VolumeDirectory;
         await disk.writeFile('${volume.path}/data', _bytes(10));
         await hostOf(backend).copyTo('db', hostOf(backend), 'copy');
         expect(await hostOf(backend).size('copy'), 10);
@@ -555,7 +558,7 @@ void registerFileSystemVolumesTests() {
 /// A host of another substrate than the filesystem.
 final class _OtherHost implements VolumeHost {
   @override
-  Future<Volume> at(String key) =>
+  Future<Volume> create(String key) =>
       Future.value(const VolumeIndexedDb(key: 'k', databaseName: 'n'));
 
   @override
