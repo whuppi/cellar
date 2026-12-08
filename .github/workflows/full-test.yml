@@ -58,14 +58,16 @@ jobs:
       runner: ${{ steps.resolve.outputs.runner }}
       portability: ${{ steps.resolve.outputs.portability }}
       filter: ${{ steps.resolve.outputs.filter }}
-      mac: ${{ steps.mac.outputs.runs-on }}
+      runners: ${{ steps.runners.outputs.runners }}
     steps:
-      # Where this run's macOS rows go: the organization's own Mac while it
-      # says it is free, a GitHub-hosted runner otherwise.
-      - id: mac
-        uses: whuppi/ci/actions/pick-mac@v2.13.0
+      # Which machine each hosted runner of this run means: the hosted runner
+      # itself, or a machine of the organization standing in for it. Only a
+      # pull request's run may use such a machine.
+      - id: runners
+        uses: whuppi/ci/actions/resolve-runners@8a4decf72d10fefed4a966669e253ba282b2a840
         with:
-          seen: ${{ vars.MAC_RUNNER_SEEN }}
+          variables: ${{ toJSON(vars) }}
+          own: ${{ github.event_name == 'pull_request' }}
       - id: resolve
         shell: bash
         env:
@@ -111,7 +113,7 @@ jobs:
           - { name: "verify: Compile exe (win-x64)",     runner: windows-2025-vs2026, make: verify-example, timeout: 20 }
 
     name: ${{ matrix.name }}
-    runs-on: ${{ startsWith(matrix.runner, 'macos') && fromJSON(needs.inputs.outputs.mac) || matrix.runner }}
+    runs-on: ${{ fromJSON(needs.inputs.outputs.runners)[matrix.runner] }}
     timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read  # checkout + caches; no API writes
