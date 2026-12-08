@@ -3,6 +3,7 @@ import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
+import 'package:cellar/src/core/storage_persistence.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/volume_host.dart';
 
@@ -29,6 +30,7 @@ final class BackendCapabilities {
     required this.otherWriters,
     required this.verifier,
     required this.materializer,
+    required this.persistence,
   });
 
   /// A backend that offers nothing beyond the contract.
@@ -44,7 +46,8 @@ final class BackendCapabilities {
       conditions = false,
       otherWriters = null,
       verifier = null,
-      materializer = null;
+      materializer = null,
+      persistence = null;
 
   /// The host of volumes, or null when this backend cannot hold a space an
   /// engine opens in place.
@@ -90,4 +93,11 @@ final class BackendCapabilities {
   /// URL to point at. A wrapper offers its inner backend's materializer only
   /// when it can still hand out a handle of the object it stores.
   final ObjectMaterializer? materializer;
+
+  /// What reads, and asks the system to grant, the persistence of the storage
+  /// this backend writes to, or null when it cannot tell where its bytes
+  /// live: the system's own rules for them are then unknown to a caller. A
+  /// wrapper offers its inner backend's object, unchanged: it does not change
+  /// where the bytes live.
+  final PersistencePermission? persistence;
 }

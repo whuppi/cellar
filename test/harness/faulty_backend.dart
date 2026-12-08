@@ -21,6 +21,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     otherWriters: null,
     verifier: null,
     materializer: this,
+    persistence: null,
   );
 
   int _writes = 0;

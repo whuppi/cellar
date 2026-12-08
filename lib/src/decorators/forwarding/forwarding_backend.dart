@@ -61,6 +61,7 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
     otherWriters: null,
     verifier: null,
     materializer: null,
+    persistence: null,
   );
 
   @override

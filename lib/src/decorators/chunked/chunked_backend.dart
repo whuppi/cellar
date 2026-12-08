@@ -231,6 +231,8 @@ class ChunkedBackend
     // How to hand out an arbitrarily large object as a platform-local handle
     // is platform-specific: a subclass with one (IndexedDbBackend) offers it.
     materializer: null,
+    // The chunk records live where the backing puts them.
+    persistence: _inner.capabilities.persistence,
   );
 
   /// What this layer says about the stored bytes of its objects. Each report

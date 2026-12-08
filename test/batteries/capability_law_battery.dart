@@ -5,7 +5,7 @@ import 'package:test/test.dart';
 
 import '../harness/timeouts.dart';
 
-/// The six abilities a scope asks of a backend, by the name of their
+/// The seven abilities a scope asks of a backend, by the name of their
 /// `BackendCapabilities` field.
 const List<String> _abilities = [
   'volumes',
@@ -14,6 +14,7 @@ const List<String> _abilities = [
   'conditions',
   'verifier',
   'materializer',
+  'persistence',
 ];
 
 bool _declares(BackendCapabilities capabilities, String name) => switch (name) {
@@ -23,6 +24,7 @@ bool _declares(BackendCapabilities capabilities, String name) => switch (name) {
   'conditions' => capabilities.conditions,
   'verifier' => capabilities.verifier != null,
   'materializer' => capabilities.materializer != null,
+  'persistence' => capabilities.persistence != null,
   _ => throw ArgumentError.value(name, 'name', 'not an ability'),
 };
 
@@ -166,6 +168,15 @@ void runCapabilityLaw(
         throwsA(_missing('materializer')),
       );
       expect(await seen(), before);
+    }, timeout: t(10));
+
+    test('persistence', () async {
+      final persistence = scope.persistence;
+      if (!offers.contains('persistence')) {
+        expect(persistence, isNull);
+        return;
+      }
+      expect(StoragePersistence.values, contains(await persistence!.state()));
     }, timeout: t(10));
 
     test('a handle is a file or a URI, with an absolute uri', () async {

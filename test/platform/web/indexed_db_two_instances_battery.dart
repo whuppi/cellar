@@ -167,8 +167,18 @@ void runIndexedDbTwoInstancesBattery() {
       await cellar.write('k', Uint8List(10));
       await cellar.write('k', Uint8List(20));
       await cellar.dispose();
-      expect(notices, hasLength(1));
-      expect(notices.single, contains('Web Locks'));
+      final locksNotices = notices.where((m) => m.contains('Web Locks'));
+      expect(locksNotices, hasLength(1));
+      expect(
+        notices,
+        everyElement(
+          anyOf(contains('Web Locks'), contains('requestPersistence')),
+        ),
+      );
+      expect(
+        notices.where((m) => m.contains('requestPersistence')).length,
+        lessThanOrEqualTo(1),
+      );
 
       final throwing = Cellar(
         name: 'cellar_notice_${_databases++}',

@@ -43,6 +43,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     otherWriters: null,
     verifier: null,
     materializer: null,
+    persistence: null,
   );
 
   /// An etag no record has had before.

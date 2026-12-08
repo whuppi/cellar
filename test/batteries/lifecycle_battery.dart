@@ -802,6 +802,7 @@ final class _PageHook extends CapabilityWrapper {
     otherWriters: inner.capabilities.otherWriters,
     verifier: null,
     materializer: inner.capabilities.materializer,
+    persistence: inner.capabilities.persistence,
   );
 
   @override
