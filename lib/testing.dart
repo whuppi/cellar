@@ -1,6 +1,6 @@
 /// The checks a backend of the application's own must pass, as code to run.
 ///
-/// Two suites ship here, with no test framework behind them:
+/// Three suites ship here, with no test framework behind them:
 ///
 /// - `StorageBackendConformance`: the `StorageBackend` contract. Round trips,
 ///   missing keys, metadata, listing, copy and move, ranges, key conflicts and
@@ -8,6 +8,11 @@
 /// - `ConditionsConformance`: conditional changes (`ifAbsent`, `ifMatch`) and
 ///   the etags they rest on, over a stack that checks them or one that
 ///   refuses them.
+/// - `SameKeyConformance`: operations on one key at the same time. A read
+///   that has started ends on one whole object, and the write that commits
+///   last leaves one whole object, never a mix of two. Its `serialisesStreams`
+///   flag says whether the stack holds a key for the whole of a streamed
+///   write; no capability says it, so the caller states it.
 ///
 /// A suite asserts nothing. It builds a fresh backend for each check, runs the
 /// check, and leaves the verdict to the caller, in one of two ways. A report,
@@ -44,5 +49,7 @@ export 'src/testing/conditions_conformance.dart'
 export 'src/testing/contract_check.dart' show CheckOutcome, ContractCheck;
 export 'src/testing/report.dart'
     show CheckResult, ConformanceFailure, ConformanceReport;
+export 'src/testing/same_key_conformance.dart'
+    show SameKeyConformance, SameKeyStack;
 export 'src/testing/storage_backend_conformance.dart'
     show StorageBackendConformance;

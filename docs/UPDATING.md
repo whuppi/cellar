@@ -19,7 +19,7 @@ Maintenance recipes. For architecture see
 | A new decorator is wanted | [S3 — Add a decorator](#s3--add-a-decorator) |
 | A backend can hold a space an engine opens in place | [S3b — Make a backend a volume host](#s3b--make-a-backend-a-volume-host) |
 | A thing only some backends can do | [S3c — Add a capability](#s3c--add-a-capability) |
-| A promise of the backend contract needs a check | [S3d — Add a check to the conformance or conditions suite](#s3d--add-a-check-to-the-conformance-or-conditions-suite) |
+| A promise of the backend contract needs a check | [S3d — Add a check to the conformance, conditions or same-key suite](#s3d--add-a-check-to-the-conformance-conditions-or-same-key-suite) |
 | A new `Cellar` method or `StorageBackend` member | [S4 — Add a facade method](#s4--add-a-facade-method) |
 | An OS behaves differently for a file operation | [S5 — Add an OS quirk](#s5--add-an-os-quirk) |
 | Before cutting a release | [S6 — Release](#s6--release) |
@@ -220,12 +220,15 @@ A capability is something only some backends can do, offered as a field of
    breaks no one who calls `none()`, but breaks every full constructor),
    roadmap row. The gate is `make check`.
 
-## S3d — Add a check to the conformance or conditions suite
+## S3d — Add a check to the conformance, conditions or same-key suite
 
-1. Add it in `lib/src/testing/storage_backend_conformance.dart` or
-   `lib/src/testing/conditions_conformance.dart`, in the vocabulary the file
+1. Add it in `lib/src/testing/storage_backend_conformance.dart`,
+   `lib/src/testing/conditions_conformance.dart` or
+   `lib/src/testing/same_key_conformance.dart`, in the vocabulary the file
    uses: `s.group`, `s.check`, `s.setUp`, and the file's own `expect`. The
-   adapters in `test/batteries/` pick it up as one test per check.
+   adapters in `test/batteries/` pick it up as one test per check. A probe
+   that holds a call open inside cellar's own layers is not a check: it goes
+   in `test/batteries/same_key_battery.dart`.
 2. A check about something a backend may not offer ends with
    `s.notApplicable(reason)` rather than returning early.
 3. A matcher the kit does not have goes in `lib/src/testing/expect.dart`,

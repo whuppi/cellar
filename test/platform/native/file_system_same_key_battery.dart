@@ -88,7 +88,10 @@ void registerFileSystemSameKeyTests() {
       }
     });
 
-    SameKeyStack realFolder({bool encrypted = false, bool checksum = false}) {
+    InstrumentedSameKeyStack realFolder({
+      bool encrypted = false,
+      bool checksum = false,
+    }) {
       final base = '${tempRoot.path}/${counter++}';
       final files = FileSystemBackend(base, checksum: checksum);
       final faulty = FaultyBackend(files);
@@ -111,7 +114,10 @@ void registerFileSystemSameKeyTests() {
       );
     }
 
-    SameKeyStack volatileDisk({bool locks = true, bool checksum = false}) {
+    InstrumentedSameKeyStack volatileDisk({
+      bool locks = true,
+      bool checksum = false,
+    }) {
       final base = '/volatile/${counter++}';
       final disk = HoldingDisk()..lockSupported = locks;
       return (

@@ -240,7 +240,7 @@ void main() {
       'persistence',
     },
   );
-  SameKeyStack idbSameKeyStack({bool encrypted = false}) {
+  InstrumentedSameKeyStack idbSameKeyStack({bool encrypted = false}) {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_same_key_${dbCounter++}',
       chunkSize: sameKeyChunkSize,

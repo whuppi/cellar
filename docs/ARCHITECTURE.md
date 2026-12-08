@@ -331,9 +331,9 @@ never used for another.
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle.dart`): the eviction rules of one bucket. |
 | inCacheRoot | `Lifecycle.inCacheRoot`: the bucket's folder is under `StorageRoots.cache` when true and under `StorageRoots.support` when false, on every native platform. The platform decides what it does with its cache folder. |
 | materialize | Turning a key into a handle a platform tool can use: a `MaterializedFile` on native (`path`, never null, and `uri` as a `file:` URI), a `MaterializedUri` on web (`uri`, a Blob URL of a file of the origin private file system), both under the sealed `MaterializedObject` (`lib/src/core/materialized_object.dart`). A capability, `ObjectMaterializer` (`lib/src/core/object_materializer.dart`) offered as `capabilities.materializer`, never a method of `StorageBackend`. |
-| battery | A test suite, a library with no `main` that exposes one function, that no file names as its own entry point: platform-blind ones in `test/batteries/`, the rest under `test/platform/` and `test/stress/`. The conformance and conditions batteries there are adapters: the checks are in `lib/src/testing/`. |
+| battery | A test suite, a library with no `main` that exposes one function, that no file names as its own entry point: platform-blind ones in `test/batteries/`, the rest under `test/platform/` and `test/stress/`. The conformance and conditions batteries there are adapters: the checks are in `lib/src/testing/`; the same-key battery is an adapter plus the probes of cellar's own layers. |
 | runner | A `*_test.dart` entry under `test/runners/` that executes batteries in one world. |
-| conformance | The exam every backend passes: `StorageBackendConformance` (and `ConditionsConformance` for conditional changes), the checks in `lib/src/testing/`, exported by `package:cellar/testing.dart`. The adapters `runStorageBackendConformance` and `runConditionsBattery` in `test/batteries/` run them as one test per check. |
+| conformance | The exam every backend passes: `StorageBackendConformance` (`ConditionsConformance` for conditional changes, `SameKeyConformance` for operations on one key at the same time), the checks in `lib/src/testing/`, exported by `package:cellar/testing.dart`. The adapters `runStorageBackendConformance`, `runConditionsBattery` and `runSameKeyBattery` in `test/batteries/` run them as one test per check. |
 
 ---
 
@@ -388,6 +388,7 @@ lib/
     testing/                  ← the checks a backend of your own must pass
       storage_backend_conformance.dart ← the StorageBackend contract, as checks
       conditions_conformance.dart      ← ifAbsent, ifMatch and etags, as checks
+      same_key_conformance.dart        ← operations on one key at the same time, as checks
       contract_check.dart · report.dart ← ContractCheck, ConformanceReport
       suite.dart · expect.dart  ← the kit: collector, expect and the matchers
 test/                         ← batteries, runners, platform suites (see Test architecture)
@@ -2725,10 +2726,18 @@ IndexedDB) run in its full-test CI matrix.
 ## The testing library
 
 `package:cellar/testing.dart` ships the checks a backend of the
-application's own must pass: `StorageBackendConformance` and
-`ConditionsConformance`, each a list of `ContractCheck` (a name, an optional
-bound, a `run()`) and a `run()` that reports. A suite asserts nothing; the
-caller decides what to require, by the report or by one test per check.
+application's own must pass: `StorageBackendConformance`,
+`ConditionsConformance` and `SameKeyConformance`, each a list of
+`ContractCheck` (a name, an optional bound, a `run()`) and a `run()` that
+reports. A suite asserts nothing; the caller decides what to require, by the
+report or by one test per check.
+
+`SameKeyConformance` holds the checks that need only the backend: the writes of
+one key while another write is filling, the reads while the key is overwritten,
+deleted or removed by a prefix. The probes that hold a call open inside a stack
+(`holdNextWriteStreamEnd`, `holdNextRangeRead`, `holdNextDeletePrefix`) stay in
+`test/batteries/same_key_battery.dart`: they assert how cellar's own layers are
+built, not what a backend must do, so no hook enters the public API.
 
 - **The collector** (`lib/src/testing/suite.dart`). A suite function takes a
   `Suite` and declares groups, set-ups, tear-downs and checks on it, in the
