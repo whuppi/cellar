@@ -15,6 +15,7 @@ import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
+import 'package:cellar/src/core/storage_persistence.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/volume.dart';
 import 'package:cellar/src/core/volume_host.dart';
@@ -107,6 +108,10 @@ class StorageScope {
   /// What hands out a stored object as a platform-local handle, or null when
   /// the backend has no file or URL to point at.
   ObjectMaterializer? get materializer => _backend.capabilities.materializer;
+
+  /// What reads and requests the persistence of the backend's storage, or
+  /// null when the backend cannot tell where its bytes live.
+  PersistencePermission? get persistence => _backend.capabilities.persistence;
 
   /// Reads the stored bytes of the scoped key once and compares them with the
   /// checksum kept with the object. Throws [CapabilityMissingError] for

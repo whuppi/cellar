@@ -7,6 +7,8 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
+import 'package:cellar/src/backends/indexed_db/browser_persistence.dart';
+import 'package:cellar/src/backends/indexed_db/browser_storage.dart';
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
 import 'package:cellar/src/decorators/chunked/chunk_coordination.dart';
 import 'package:cellar/src/core/chunk_store.dart';
@@ -137,7 +139,11 @@ class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
     otherWriters: super.capabilities.otherWriters,
     verifier: super.capabilities.verifier,
     materializer: this,
+    // The grant covers the whole origin, so every database of it.
+    persistence: _persistence,
   );
+
+  final BrowserPersistence _persistence = browserPersistence();
 
   @override
   Future<void> dispose() async {
@@ -784,6 +790,9 @@ class _RawIndexedDbBackend
     otherWriters: this,
     verifier: null,
     materializer: null,
+    // The raw store is one database of the origin: the grant is the origin's,
+    // which the facade asks through the backend on top of it.
+    persistence: null,
   );
 
   @override

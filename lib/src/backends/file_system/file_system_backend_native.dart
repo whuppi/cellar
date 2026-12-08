@@ -198,6 +198,9 @@ class FileSystemBackend
     otherWriters: this,
     verifier: this,
     materializer: this,
+    // A folder's fate belongs to the system that placed it, which only the
+    // facade knows.
+    persistence: null,
   );
 
   /// What this backend says about the stored bytes of its objects. Each report

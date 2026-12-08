@@ -1,0 +1,333 @@
+import 'package:cellar/cellar.dart';
+import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/src/backends/indexed_db/browser_persistence.dart';
+import 'package:test/test.dart';
+
+import 'package:cellar/src/cellar/persistence_notice.dart';
+
+import '../harness/fake_encryptor.dart';
+import '../harness/in_memory_backend.dart';
+import '../harness/timeouts.dart';
+
+/// A [PersistencePermission] that answers what it is told and counts its asks.
+class _FakePermission implements PersistencePermission {
+  _FakePermission(this.stateAnswer, [StoragePersistence? requestAnswer])
+    : requestAnswer = requestAnswer ?? stateAnswer;
+
+  StoragePersistence stateAnswer;
+  StoragePersistence requestAnswer;
+  var states = 0;
+  var requests = 0;
+
+  @override
+  Future<StoragePersistence> state() async {
+    states++;
+    return stateAnswer;
+  }
+
+  @override
+  Future<StoragePersistence> request() async {
+    requests++;
+    stateAnswer = requestAnswer;
+    return requestAnswer;
+  }
+}
+
+/// A [PersistencePermission] whose `state` throws.
+class _ThrowingPermission extends _FakePermission {
+  _ThrowingPermission() : super(StoragePersistence.unknown);
+
+  @override
+  Future<StoragePersistence> state() async {
+    states++;
+    throw StateError('the backend failed');
+  }
+}
+
+typedef _Bucket = ({bool inCacheRoot, PersistencePermission? permission});
+
+_Bucket _lasting(PersistencePermission? permission) =>
+    (inCacheRoot: false, permission: permission);
+
+_Bucket _cached(PersistencePermission? permission) =>
+    (inCacheRoot: true, permission: permission);
+
+/// A backend over memory that offers [permission], or nothing when it is null.
+class _PlacedBackend extends ForwardingBackend {
+  _PlacedBackend(this.permission) : super(InMemoryBackend());
+
+  final PersistencePermission? permission;
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    chunkStore: null,
+    mover: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    otherWriters: null,
+    verifier: null,
+    materializer: null,
+    persistence: permission,
+  );
+}
+
+Future<Cellar> _open(
+  Map<String, StorageBackend> backends, {
+  Map<String, Lifecycle>? lifecycles,
+}) async {
+  final cellar = Cellar.withBackends(
+    backends,
+    defaultBucket: backends.keys.first,
+    lifecycles: lifecycles,
+  );
+  await cellar.open();
+  addTearDown(cellar.dispose);
+  return cellar;
+}
+
+Future<bool> Function() _answers(
+  bool value, [
+  List<String>? calls,
+  String? n,
+]) => () async {
+  if (calls != null) calls.add(n ?? '');
+  return value;
+};
+
+Future<bool> _fails() => Future<bool>.error(TypeError());
+
+/// What the system may delete: the browser's answer, and the cellar's
+/// questions about it. Pure, runs on every platform.
+void runPersistenceBattery() {
+  group('BrowserPersistence', () {
+    test('without the Storage API both answers are unknown', () async {
+      const p = BrowserPersistence(persisted: null, persist: null);
+      expect(await p.state(), StoragePersistence.unknown);
+      expect(await p.request(), StoragePersistence.unknown);
+    }, timeout: t(10));
+
+    test(
+      'a persisted origin is persistent and request does not ask persist',
+      () async {
+        final calls = <String>[];
+        final p = BrowserPersistence(
+          persisted: _answers(true, calls, 'persisted'),
+          persist: _answers(true, calls, 'persist'),
+        );
+        expect(await p.state(), StoragePersistence.persistent);
+        expect(await p.request(), StoragePersistence.persistent);
+        expect(calls.where((c) => c == 'persist'), isEmpty);
+      },
+      timeout: t(10),
+    );
+
+    test('a worker, which cannot persist, stays best effort on both', () async {
+      final p = BrowserPersistence(persisted: _answers(false), persist: null);
+      expect(await p.state(), StoragePersistence.bestEffort);
+      expect(await p.request(), StoragePersistence.bestEffort);
+    }, timeout: t(10));
+
+    test('a grant turns best effort into persistent on request', () async {
+      final p = BrowserPersistence(
+        persisted: _answers(false),
+        persist: _answers(true),
+      );
+      expect(await p.state(), StoragePersistence.bestEffort);
+      expect(await p.request(), StoragePersistence.persistent);
+    }, timeout: t(10));
+
+    test('a refusal is best effort on both', () async {
+      final p = BrowserPersistence(
+        persisted: _answers(false),
+        persist: _answers(false),
+      );
+      expect(await p.state(), StoragePersistence.bestEffort);
+      expect(await p.request(), StoragePersistence.bestEffort);
+    }, timeout: t(10));
+
+    test('a function that throws or a future that fails is unknown', () async {
+      final throwing = BrowserPersistence(
+        persisted: () => throw StateError('no'),
+        persist: null,
+      );
+      expect(await throwing.state(), StoragePersistence.unknown);
+      expect(await throwing.request(), StoragePersistence.unknown);
+
+      final failing = BrowserPersistence(persisted: _fails, persist: null);
+      expect(await failing.state(), StoragePersistence.unknown);
+      expect(await failing.request(), StoragePersistence.unknown);
+
+      final refusing = BrowserPersistence(
+        persisted: _answers(false),
+        persist: _fails,
+      );
+      expect(await refusing.state(), StoragePersistence.bestEffort);
+      expect(await refusing.request(), StoragePersistence.unknown);
+    }, timeout: t(10));
+
+    test('a revoked grant is seen: nothing is cached', () async {
+      var granted = true;
+      final p = BrowserPersistence(
+        persisted: () async => granted,
+        persist: null,
+      );
+      expect(await p.state(), StoragePersistence.persistent);
+      granted = false;
+      expect(await p.state(), StoragePersistence.bestEffort);
+    }, timeout: t(10));
+  });
+
+  group('Cellar persistence', () {
+    test(
+      'a backend with a permission answers its values for both calls',
+      () async {
+        final fake = _FakePermission(
+          StoragePersistence.bestEffort,
+          StoragePersistence.persistent,
+        );
+        final cellar = await _open({'main': _PlacedBackend(fake)});
+
+        expect(await cellar.persistence(), StoragePersistence.bestEffort);
+        expect(
+          await cellar.requestPersistence(),
+          StoragePersistence.persistent,
+        );
+        expect(
+          await cellar.persistence(bucket: 'main'),
+          StoragePersistence.persistent,
+        );
+        expect(fake.requests, 1);
+      },
+      timeout: t(10),
+    );
+
+    test('a backend without one answers unknown, and never throws', () async {
+      final cellar = await _open({'main': InMemoryBackend()});
+
+      expect(await cellar.persistence(), StoragePersistence.unknown);
+      expect(await cellar.requestPersistence(), StoragePersistence.unknown);
+    }, timeout: t(10));
+
+    test(
+      'an encrypted and a chunked stack pass the permission through',
+      () async {
+        final fake = _FakePermission(StoragePersistence.persistent);
+        final cellar = await _open({
+          'encrypted': EncryptedBackend(
+            inner: _PlacedBackend(fake),
+            encryptor: FakeEncryptor(),
+            keyResolver: const FixedKeyResolver('k'),
+          ),
+          'chunked': ChunkedBackend(inner: _PlacedBackend(fake)),
+          'both': EncryptedBackend(
+            inner: ChunkedBackend(inner: _PlacedBackend(fake)),
+            encryptor: FakeEncryptor(),
+            keyResolver: const FixedKeyResolver('k'),
+          ),
+        });
+
+        for (final bucket in ['encrypted', 'chunked', 'both']) {
+          expect(
+            await cellar.persistence(bucket: bucket),
+            StoragePersistence.persistent,
+            reason: bucket,
+          );
+        }
+        expect(fake.states, 3);
+      },
+      timeout: t(10),
+    );
+
+    test('an unknown bucket fails as every method does', () async {
+      final cellar = await _open({'main': InMemoryBackend()});
+
+      expect(
+        () => cellar.persistence(bucket: 'nope'),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(
+        () => cellar.requestPersistence(bucket: 'nope'),
+        throwsA(isA<ArgumentError>()),
+      );
+    }, timeout: t(10));
+  });
+
+  group('lastingStorageIsBestEffort', () {
+    test(
+      'two lasting best-effort entries: true, and the second is not asked',
+      () async {
+        final first = _FakePermission(StoragePersistence.bestEffort);
+        final second = _FakePermission(StoragePersistence.bestEffort);
+
+        expect(
+          await lastingStorageIsBestEffort([_lasting(first), _lasting(second)]),
+          isTrue,
+        );
+        expect(first.states, 1);
+        expect(second.states, 0);
+      },
+      timeout: t(10),
+    );
+
+    test('every entry in the cache root: false, and none is asked', () async {
+      final a = _FakePermission(StoragePersistence.bestEffort);
+      final b = _FakePermission(StoragePersistence.bestEffort);
+
+      expect(
+        await lastingStorageIsBestEffort([_cached(a), _cached(b)]),
+        isFalse,
+      );
+      expect(a.states + b.states, 0);
+    }, timeout: t(10));
+
+    test('persistent, unknown and no permission: false', () async {
+      expect(
+        await lastingStorageIsBestEffort([
+          _lasting(_FakePermission(StoragePersistence.persistent)),
+        ]),
+        isFalse,
+      );
+      expect(
+        await lastingStorageIsBestEffort([
+          _lasting(_FakePermission(StoragePersistence.unknown)),
+        ]),
+        isFalse,
+      );
+      expect(await lastingStorageIsBestEffort([_lasting(null)]), isFalse);
+    }, timeout: t(10));
+
+    test('a state that throws is not known: false, and a later lasting best '
+        'effort entry still gives true', () async {
+      final throwing = _ThrowingPermission();
+
+      expect(await lastingStorageIsBestEffort([_lasting(throwing)]), isFalse);
+      expect(throwing.states, 1);
+      expect(
+        await lastingStorageIsBestEffort([
+          _lasting(throwing),
+          _lasting(_FakePermission(StoragePersistence.bestEffort)),
+        ]),
+        isTrue,
+      );
+    }, timeout: t(10));
+
+    test(
+      'best effort in the cache root beside a persistent lasting entry: false',
+      () async {
+        expect(
+          await lastingStorageIsBestEffort([
+            _cached(_FakePermission(StoragePersistence.bestEffort)),
+            _lasting(_FakePermission(StoragePersistence.persistent)),
+          ]),
+          isFalse,
+        );
+      },
+      timeout: t(10),
+    );
+
+    test('no entries: false', () async {
+      expect(await lastingStorageIsBestEffort(const []), isFalse);
+    }, timeout: t(10));
+  });
+}

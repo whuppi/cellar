@@ -321,7 +321,9 @@ never used for another.
 | disk | The hardware under a filesystem: where a flush makes data arrive, the cache it keeps, the room it has. Never "drive", except in a vendor's own words. |
 | volume | A space inside a bucket that an engine opens in place and rewrites, never an object. Sealed type `Volume` (`lib/src/core/volume.dart`); capability `VolumeHost`; the doors are `Cellar.volumes` and `StorageScope.volumes` (`lib/src/cellar/volumes.dart`). |
 | incarnation | The identity a volume gets when it is made: a random id in the folder name on native and in the database name on web. A delete removes it, and a later `create` makes a new one. |
-| capability | Something a backend may lack, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`volumes`, `chunkStore`, `mover`, `storedBytes`, `verifier`, `materializer`; `conditions` is a bool). Read from `StorageBackend.capabilities`, never found by a type test. A call that needs a missing one throws `CapabilityMissingError`. |
+| capability | Something a backend may lack, offered as a field of `BackendCapabilities` (`lib/src/core/backend_capabilities.dart`): the object to call, or null (`volumes`, `chunkStore`, `mover`, `storedBytes`, `verifier`, `materializer`, `persistence`; `conditions` is a bool). Read from `StorageBackend.capabilities`, never found by a type test. A call that needs a missing one throws `CapabilityMissingError`. |
+| persistence | Whether the system may delete a bucket's bytes on its own, as the enum `StoragePersistence` (`lib/src/core/storage_persistence.dart`): `persistent` (only the user or the application deletes them), `bestEffort` (the system may delete them to free space) or `unknown` (cellar cannot tell). Asked with `Cellar.persistence`, requested with `Cellar.requestPersistence`. |
+| PersistencePermission | The capability behind `persistence` (`lib/src/core/storage_persistence.dart`), offered as `capabilities.persistence`: `state()` reads what holds now and `request()` asks the system for the grant. `IndexedDbBackend` offers one over `navigator.storage`; a refusal is `bestEffort`, never an error. |
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
 | durability level | `Durability` (`lib/src/core/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned. |
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
@@ -359,6 +361,8 @@ lib/
           windows_file_system_os.dart     ← tombstoned deletes + rename-over
       indexed_db/
         indexed_db_backend.dart           ← switch · _web impl · _stub
+        browser_persistence.dart          ← BrowserPersistence, pure Dart
+        browser_storage.dart              ← reads navigator.storage (web only)
     cellar/                   ← the product: facade + config + machinery
       default_backend/        ← what the plain Cellar() builds:
                                 FileSystemBackend on native, IndexedDB on web
@@ -368,6 +372,7 @@ lib/
       cellar_encryption.dart  ← encryption config form
       lifecycle.dart          ← eviction rules + factory shortcuts
       lifecycle_runner.dart   ← the timer + eviction pass
+      persistence_notice.dart ← whether open tells that storage may be deleted
       storage_roots.dart      ← the caller-supplied support and cache roots
       storage_scope.dart      ← tenant prefixing; results are scope-relative
     core/                     ← the contract every backend implements
@@ -375,7 +380,7 @@ lib/
       dispose_guard.dart · volume.dart · volume_host.dart
       errors.dart · key_validation.dart · materialized_object.dart
       object_info.dart · object_materializer.dart · storage_backend.dart
-      write_options.dart
+      storage_persistence.dart · write_options.dart
     decorators/               ← wrap any backend
       chunked/                ← chunk-and-manifest (fixed-size records)
       encrypted/              ← transparent encryption + the two BYO interfaces
@@ -1508,7 +1513,11 @@ backend and `ForwardingBackend` null) and `materializer` (an
 [Materialize](#the-facade); the filesystem backend and `IndexedDbBackend`
 offer themselves, the encryption layer itself when its inner backend offers
 one, and the bare chunk layer, the in-memory backend and `ForwardingBackend`
-null). The
+null) and `persistence` (a `PersistencePermission`, which reads and requests
+whether the system may delete the bytes without asking, see
+[Persistence](#persistence); `IndexedDbBackend` offers its own, the chunk and
+encryption layers their backing's or inner backend's unchanged, and the
+filesystem backend, the in-memory backend and `ForwardingBackend` null). The
 value is fixed for the life of the backend and built once, in its constructor.
 
 **The law.** A method of `StorageBackend` works on every backend. Anything a
@@ -1539,17 +1548,17 @@ inner backend's, and `BackendCapabilities.none()` has false.
 `ForwardingBackend` answers its inner backend's `conditions` and null for the
 rest of the table below.
 
-| Backend | `volumes` | `chunkStore` | `move` | `storedBytes` | `conditions` | `verifier` | `materializer` |
-|---|---|---|---|---|---|---|---|
-| `FileSystemBackend` (native) | a host of its own | null | itself: a rename | its own reports | true | itself | itself |
-| `FileSystemBackend` (web stub) | null | null | null | null | false | null | null |
-| the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename | null: its records are not objects | true | null | null |
-| `IndexedDbBackend` | a host of its own | null | the chunk layer's (below) | the chunk layer's: a volume is no object, so it reports nothing | the chunk layer's | the chunk layer's | itself |
-| `ChunkedBackend(inner)` | the backing's | null | its own when the backing offers a chunk store (below), else null | its own, never the backing's | the backing's | itself | null |
-| `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) | the inner backend's, without the hidden decrypt temps; null when the inner offers none | the inner backend's | the inner backend's | itself when the inner backend offers one, else null |
-| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | null, likewise | the inner backend's | null, likewise | null, likewise |
-| `InMemoryBackend` (test helper) | null | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference | true, or false when built without | null | null |
-| `AtomicBackend` (test helper) | null | itself | null | null | its memory's | null | itself |
+| Backend | `volumes` | `chunkStore` | `move` | `storedBytes` | `conditions` | `verifier` | `materializer` | `persistence` |
+|---|---|---|---|---|---|---|---|---|
+| `FileSystemBackend` (native) | a host of its own | null | itself: a rename | its own reports | true | itself | itself | null: only the facade knows which folder it is |
+| `FileSystemBackend` (web stub) | null | null | null | null | false | null | null | null |
+| the raw IndexedDB store inside `IndexedDbBackend` | null | itself | null: IndexedDB has no rename | null: its records are not objects | true | null | null | null |
+| `IndexedDbBackend` | a host of its own | null | the chunk layer's (below) | the chunk layer's: a volume is no object, so it reports nothing | the chunk layer's | the chunk layer's | itself | its own: a `BrowserPersistence` over `navigator.storage` |
+| `ChunkedBackend(inner)` | the backing's | null | its own when the backing offers a chunk store (below), else null | its own, never the backing's | the backing's | itself | null | the backing's |
+| `EncryptedBackend(inner)` | the inner backend's | null | its own when the inner backend offers one, else null (see below) | the inner backend's, without the hidden decrypt temps; null when the inner offers none | the inner backend's | the inner backend's | itself when the inner backend offers one, else null | the inner backend's |
+| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | null, likewise | the inner backend's | null, likewise | null, likewise | null, likewise |
+| `InMemoryBackend` (test helper) | null | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference | true, or false when built without | null | null | null |
+| `AtomicBackend` (test helper) | null | itself | null | null | its memory's | null | itself | null |
 
 **A move keeps the time the object was written, on every stack `Cellar.open`
 builds.** On the filesystem that time is the file's modification time, which
@@ -1817,6 +1826,44 @@ that sort after it),
 `batteries/two_writers_battery.dart` (a known total against a fresh walk with a
 second instance, and two writers that each enforce a limit, a pass of either
 leaving the bucket within it, on the filesystem and in Chrome) and the owed-cleanup case of `batteries/chunk_coordination_battery.dart`.
+
+### Persistence
+
+A browser may delete everything an origin stored (IndexedDB and the origin
+private file system together, so every bucket and every volume) when the
+device is short of space, and Safari does it after seven days of use without
+a visit, until the origin is granted persistence (`navigator.storage.persisted()`
+and `persist()` of the WHATWG Storage standard). `capabilities.persistence`
+(`PersistencePermission`, `lib/src/core/storage_persistence.dart`) is how a
+backend says so: `state()` asks the system each time, since a grant can be
+revoked, and `request()` asks it to grant and answers what holds afterwards,
+a refusal being `StoragePersistence.bestEffort`, never an error.
+
+`IndexedDbBackend` offers a `BrowserPersistence`
+(`lib/src/backends/indexed_db/browser_persistence.dart`, pure Dart) over the two
+calls it reads from `navigator.storage` of the global scope: a missing
+`persisted` (no secure context, an old browser) is `unknown`, a missing
+`persist` (a worker) leaves `bestEffort` as the answer of `request()`, and a
+call that throws is `unknown`. The chunk and encryption layers pass the
+capability through unchanged, since they do not change where the bytes live.
+
+`Cellar.persistence` and `Cellar.requestPersistence` answer for the top of a
+bucket's stack and never throw `CapabilityMissingError`: the capability's
+answer when there is one, else, for a cellar that placed the bucket itself,
+`bestEffort` for a bucket in the cache root (`Lifecycle.inCacheRoot`, where the
+system deletes files when it is short of space) and `persistent` for any other,
+else `unknown` (`Cellar.atPath`, `Cellar.withBackends`). Cellar never requests
+on its own: a browser may show a prompt and grants more readily inside a
+user's action, so the application chooses the moment. `Cellar.open` calls
+`onNotice` once when a bucket meant to last (no lifecycle, or one outside the
+cache root) answers `bestEffort`.
+
+Held by `batteries/persistence_battery.dart` (every row of the browser's table
+against fakes, a revoked grant, the facade over a fake permission and through
+the decorators, and `lastingStorageIsBestEffort`, the decision of the notice, over fakes), the persistence ability of `batteries/capability_law_battery.dart`,
+`platform/native/file_system_persistence_battery.dart` and
+`platform/web/indexed_db_persistence_battery.dart` (the answer equals the
+Storage API's, read directly, in Chrome).
 
 ### Checksums
 

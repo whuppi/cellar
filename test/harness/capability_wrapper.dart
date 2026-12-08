@@ -21,6 +21,7 @@ class CapabilityWrapper extends ForwardingBackend {
           otherWriters: inner.capabilities.otherWriters,
           verifier: inner.capabilities.verifier,
           materializer: inner.capabilities.materializer,
+          persistence: inner.capabilities.persistence,
         )
       : super.capabilities;
 }

@@ -37,6 +37,7 @@ import '../batteries/move_time_battery.dart';
 import '../batteries/checksum_battery.dart';
 import '../batteries/checksum_cellar_battery.dart';
 import '../batteries/same_key_battery.dart';
+import '../batteries/persistence_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../batteries/state_record_battery.dart';
@@ -211,6 +212,7 @@ void main() {
     return () => ChunkedBackend(inner: memory, chunkSize: 64);
   });
   runStackBattery();
+  runPersistenceBattery();
   runKeyNamespaceBattery('InMemoryBackend', InMemoryBackend.new);
   runMoveTimeBattery('ChunkedBackend over a chunk store', () {
     final memory = InMemoryBackend();

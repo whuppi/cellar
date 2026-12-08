@@ -12,6 +12,7 @@ import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/core/storage_persistence.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/cellar/cellar_encryption.dart';
@@ -19,6 +20,7 @@ import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/cellar/lifecycle.dart';
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
+import 'package:cellar/src/cellar/persistence_notice.dart';
 import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/volumes.dart';
 
@@ -201,7 +203,9 @@ class Cellar {
   /// instances on it: the filesystem has no file locks (native), or the page has
   /// no Web Locks (web). Two instances on such a store can then remove what
   /// the other is reading or filling, and a total the lifecycle runner keeps
-  /// is not exact. A callback that throws never fails an open or a write.
+  /// is not exact. It also hears, once for each open, that the browser may
+  /// delete the origin's storage without asking (see [requestPersistence]). A
+  /// callback that throws never fails an open or a write.
   /// A cellar built over backends of your own ([Cellar.withBackends]) has
   /// none: give the notice callback to the backend you build.
   final void Function(String message)? onNotice;
@@ -366,6 +370,34 @@ class Cellar {
     _scopes = scopes;
     _lifecycleRunner = runner;
     _opened = true;
+    await _noticeBestEffort();
+  }
+
+  /// Tells [onNotice], once, that the system may delete the storage on its
+  /// own, when a bucket meant to last (no lifecycle, or one outside the cache
+  /// root) lives where it may. A permission that throws and a notice that
+  /// throws are dropped: neither fails an open.
+  Future<void> _noticeBestEffort() async {
+    final notice = onNotice;
+    if (notice == null) return;
+    final buckets = [
+      for (final entry in _scopes!.entries)
+        (
+          inCacheRoot: _buckets[entry.key]!.lifecycle?.inCacheRoot ?? false,
+          permission: entry.value.persistence,
+        ),
+    ];
+    if (!await lastingStorageIsBestEffort(buckets)) return;
+    try {
+      notice(
+        'The system may delete the storage of this cellar without asking, '
+        'to free space: nothing marks it persistent yet. Call '
+        'Cellar.requestPersistence from a user action, at the moment the '
+        'user saves something they would not want to lose.',
+      );
+    } catch (_) {
+      // A notice is told, never a reason to fail an open.
+    }
   }
 
   /// Undoes a failed [open]: stops the runner and disposes the backends this
@@ -1054,6 +1086,60 @@ class Cellar {
     final name = bucket ?? _defaultBucket;
     _lifecycleOf(name);
     return _lifecycleRunner!.countBytes(name);
+  }
+
+  /// Whether the system may delete the bytes of [bucket] (the default bucket
+  /// when null) on its own.
+  ///
+  /// A browser may delete everything an origin stored, every bucket and every
+  /// volume together, when the device is short of space, and Safari does it
+  /// after seven days of use without a visit, until the origin is granted
+  /// persistence; the answer is the browser's, asked afresh each time. On
+  /// native, a cellar that placed the bucket answers
+  /// [StoragePersistence.bestEffort] for a bucket in the cache root
+  /// (`Lifecycle.inCacheRoot`), where the system deletes files when it is
+  /// short of space, and [StoragePersistence.persistent] for any other. A
+  /// bucket whose backend does not say, and every bucket of [Cellar.atPath]
+  /// and [Cellar.withBackends], answers [StoragePersistence.unknown].
+  ///
+  /// Works on every backend and never throws `CapabilityMissingError`. Throws
+  /// [ArgumentError] when [bucket] is unknown.
+  Future<StoragePersistence> persistence({String? bucket}) {
+    final scope = _scopeFor(bucket);
+    final permission = scope.persistence;
+    if (permission != null) return permission.state();
+    return Future.value(_placedPersistence(bucket ?? _defaultBucket));
+  }
+
+  /// Asks the system to make the storage of [bucket] (the default bucket when
+  /// null) persistent, and answers what holds afterwards, as [persistence]
+  /// does. A refusal answers [StoragePersistence.bestEffort]; it never throws.
+  ///
+  /// Call it from a user's action, at the moment the user saves something
+  /// they would not want to lose: a browser may show a prompt, and grants more
+  /// readily inside a user gesture, so cellar never asks on its own. On the web
+  /// the grant covers the whole origin, so every bucket and volume. Chromium
+  /// decides without a prompt; Firefox prompts. A storage the cellar placed
+  /// natively has nothing to request: the answer is the one [persistence]
+  /// gives.
+  ///
+  /// Works on every backend and never throws `CapabilityMissingError`. Throws
+  /// [ArgumentError] when [bucket] is unknown.
+  Future<StoragePersistence> requestPersistence({String? bucket}) {
+    final scope = _scopeFor(bucket);
+    final permission = scope.persistence;
+    if (permission != null) return permission.request();
+    return Future.value(_placedPersistence(bucket ?? _defaultBucket));
+  }
+
+  /// The persistence of a bucket whose backend says nothing: known only for a
+  /// bucket this cellar placed itself, where the cache root is the one place
+  /// the system empties.
+  StoragePersistence _placedPersistence(String bucket) {
+    if (_origin != _Origin.platform) return StoragePersistence.unknown;
+    return _buckets[bucket]!.lifecycle?.inCacheRoot ?? false
+        ? StoragePersistence.bestEffort
+        : StoragePersistence.persistent;
   }
 
   /// Throws [ArgumentError] when [lifecycle] asks for a size rule it has no

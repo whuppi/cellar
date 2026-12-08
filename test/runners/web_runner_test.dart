@@ -34,6 +34,7 @@ import '../batteries/legacy_pair_battery.dart';
 import '../batteries/lifecycle_battery.dart';
 import '../batteries/move_bucket_battery.dart';
 import '../batteries/move_time_battery.dart';
+import '../batteries/persistence_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../batteries/state_record_battery.dart';
@@ -57,6 +58,7 @@ import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
 import '../platform/web/indexed_db_conditions_battery.dart';
 import '../platform/web/indexed_db_other_writers_battery.dart';
+import '../platform/web/indexed_db_persistence_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
 import '../platform/web/volumes_battery.dart';
 
@@ -190,6 +192,7 @@ void main() {
     return () => ChunkedBackend(inner: memory, chunkSize: 64);
   });
   runStackBattery();
+  runPersistenceBattery();
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
@@ -210,6 +213,7 @@ void main() {
       'conditions',
       'verifier',
       'materializer',
+      'persistence',
     },
   );
   late IndexedDbBackend lawIdb;
@@ -233,6 +237,7 @@ void main() {
       'conditions',
       'verifier',
       'materializer',
+      'persistence',
     },
   );
   SameKeyStack idbSameKeyStack({bool encrypted = false}) {
@@ -545,6 +550,7 @@ void main() {
   runIndexedDbConditionsBattery();
   runIndexedDbTwoInstancesBattery();
   runIndexedDbOtherWritersBattery();
+  runIndexedDbPersistenceBattery();
   runTwoWritersBattery('IndexedDbBackend', () {
     final name = 'cellar_two_writers_${dbCounter++}';
     final a = IndexedDbBackend(databaseName: name, chunkSize: sameKeyChunkSize);

@@ -57,6 +57,8 @@ export 'src/cellar/volumes.dart' show Volumes;
 export 'src/core/object_materializer.dart' show ObjectMaterializer;
 export 'src/core/object_mover.dart' show ObjectMover;
 export 'src/core/other_writers.dart' show OtherWriters;
+export 'src/core/storage_persistence.dart'
+    show PersistencePermission, StoragePersistence;
 export 'src/core/object_verifier.dart' show ObjectVerifier, VerifyOutcome;
 export 'src/core/stored_bytes.dart'
     show

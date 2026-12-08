@@ -422,6 +422,32 @@ Your `maxBytes` / `maxAge` rules run everywhere regardless; the system's deletio
 
 </details>
 
+### What the system may delete
+
+A bucket's bytes are safe from your own code's mistakes, not always from the system that holds them:
+
+| Where the bytes live | Who may delete them without asking |
+|---|---|
+| iOS and Android cache folder (`Lifecycle(inCacheRoot: true)`) | The system, when the device is short of space |
+| Any other native folder | Nobody but the user and your app |
+| A browser, without the grant | The browser, under storage pressure; Safari after seven days of use without a visit. It deletes the whole origin at once: every bucket and every volume |
+| A browser, with the grant | Only the user |
+
+Ask, and request the grant at the moment the user saves something they would not want to lose, from a user's action (a browser grants more readily there, and Firefox shows a prompt):
+
+```dart
+// persistent, bestEffort or unknown (a backend of your own, or a browser
+// without the Storage API).
+final state = await cellar.persistence(bucket: 'main');
+
+if (state == StoragePersistence.bestEffort) {
+  // A refusal is not an error: it answers bestEffort.
+  await cellar.requestPersistence();
+}
+```
+
+Cellar never requests on its own. `onNotice` hears once at `open()` when a bucket that is meant to last is best effort on the web.
+
 ### Encrypt
 
 Cellar ships **zero cryptography**. Implement two small interfaces over the library of your choice (libsodium, Web Crypto, a vetted Dart cipher) and every write is encrypted transparently — streaming chunks, per-chunk MACs:

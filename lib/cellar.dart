@@ -78,6 +78,7 @@ export 'src/core/materialized_object.dart'
 export 'src/core/volume.dart' show Volume, VolumeDirectory, VolumeIndexedDb;
 export 'src/cellar/volumes.dart' show Volumes;
 export 'src/core/durability.dart' show Durability;
+export 'src/core/storage_persistence.dart' show StoragePersistence;
 
 // ── Bring-your-own interfaces (encryption is optional) ──────────────
 export 'src/decorators/encrypted/object_encryptor.dart' show ObjectEncryptor;

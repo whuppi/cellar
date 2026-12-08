@@ -153,6 +153,8 @@ class EncryptedBackend
     // decrypted one is a handle of a plaintext entry: both need the inner
     // backend (or the decrypt cache) to hand out handles.
     materializer: _inner.capabilities.materializer == null ? null : this,
+    // The bytes live where the inner backend puts them.
+    persistence: _inner.capabilities.persistence,
   );
 
   /// Reserved marker for one-shot plaintext temps written by [materialize].

@@ -147,6 +147,7 @@ class _CountingBackend extends ForwardingBackend {
     otherWriters: null,
     verifier: null,
     materializer: inner.capabilities.materializer,
+    persistence: inner.capabilities.persistence,
   );
 
   @override
@@ -177,6 +178,7 @@ class _VanishingOnce extends ForwardingBackend implements ObjectMaterializer {
     otherWriters: null,
     verifier: null,
     materializer: this,
+    persistence: null,
   );
 
   @override
