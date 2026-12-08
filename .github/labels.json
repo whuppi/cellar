@@ -8,6 +8,7 @@
   { "name": "upgrade-sdk",      "color": "1D76DB", "description": "Flutter SDK bump, review the change (auto)" },
   { "name": "upgrade-locks",    "color": "1D76DB", "description": "Lockfile refresh (auto)" },
   { "name": "ready-to-test",    "color": "FBCA04", "description": "Triggers the full cross-target test run (manual)" },
+  { "name": "hosted-runners",   "color": "C5DEF5", "description": "The full test runs on GitHub-hosted runners only (manual)" },
   { "name": "release",          "color": "6F42C1", "description": "Release promotion PR (manual)" },
   { "name": "needs-info",       "color": "D876E3", "description": "Awaiting the reporter (manual)" },
   { "name": "wont-fix",         "color": "EEEEEE", "description": "Intentional or out of scope (manual)" },
