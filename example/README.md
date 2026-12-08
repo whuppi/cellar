@@ -1,6 +1,6 @@
 # cellar example
 
-A console tour of every cellar capability: storing and listing objects,
+A console tour of ten parts of cellar: storing and listing objects,
 streaming and range reads, buckets with lifecycle rules, key-prefix
 scoping, the changes stream, bring-your-own encryption, materialized
 paths, volumes, a hand-built backend stack and typed errors.
@@ -30,7 +30,7 @@ claim in the tour is proven on every run. It also runs as part of
 
 ## What's inside
 
-Ten sections, one per capability area:
+Ten sections, one per part of the tour:
 
 | Section | Surface | What it covers |
 |---|---|---|
