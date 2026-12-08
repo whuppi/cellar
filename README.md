@@ -76,7 +76,7 @@ One rule up front: **the core never guesses where your data lives.** You pass a 
 
 ## Quick start
 
-Construct, open, use, close — the whole lifecycle:
+Construct, open, use, dispose — the whole lifecycle:
 
 ```dart
 import 'package:cellar/cellar.dart';
@@ -112,7 +112,7 @@ Same code on every platform: native lands in real files under the app's private 
 3. **Use** — every data method, all async.
 4. **Dispose** — `await cellar.dispose()`. Stops the timer, disposes the backends it built. A disposed cellar can't be opened again — construct a new one.
 
-Operations before `open()` or after `close()` throw `StateError` — the lifecycle can't be half-entered.
+Operations before `open()` or after `dispose()` throw `StateError` — the lifecycle can't be half-entered.
 
 </details>
 
@@ -529,7 +529,7 @@ final database = switch (volume) {
 };
 ```
 
-`create` makes the volume when there is none, does nothing when it exists, and answers a value: nothing to close, nothing to release. `list`, `size`, `delete`, `copy` and `move` complete the set, and a volume key follows the rules of a write. A volume and an object may have the same key: they are two spaces. No object operation reaches a volume, so no listing, count, lifecycle pass or `storedBytes` total ever sees one.
+`create` makes the volume when there is none, does nothing when it exists, and answers a value: nothing to dispose. `list`, `size`, `delete`, `copy` and `move` complete the set, and a volume key follows the rules of a write. A volume and an object may have the same key: they are two spaces. No object operation reaches a volume, so no listing, count, lifecycle pass or `storedBytes` total ever sees one.
 
 That one switch is the only place your app names a platform. A profile is an ordinary prefix, and `deletePrefix`, `wipeBucket`, `moveBucket` and `copyPrefixAcrossBuckets` carry the volumes under it after the objects, identical on every platform. A volume that refuses does not stop the rest: everything else is done, and one `VolumeInUseError` names those that stayed.
 
@@ -568,7 +568,7 @@ Native-only by design — it throws `UnsupportedError` at `open()` on web, so cr
 
 ### Bring your own backend
 
-`package:cellar/cellar_lowlevel.dart` exposes the raw pieces for hand-rolled stacks — every backend and decorator implements the same 13-method `StorageBackend` interface:
+`package:cellar/cellar_lowlevel.dart` exposes the raw pieces for hand-rolled stacks — every backend and decorator implements the same `StorageBackend` interface:
 
 ```dart
 import 'package:cellar/cellar.dart';
@@ -633,6 +633,7 @@ class AuditedBackend extends ForwardingBackend {
     otherWriters: inner.capabilities.otherWriters,
     verifier: inner.capabilities.verifier,
     materializer: inner.capabilities.materializer,
+    persistence: inner.capabilities.persistence,
   );
 }
 ```

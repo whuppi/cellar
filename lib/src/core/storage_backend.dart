@@ -47,7 +47,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// across the tabs and workers of an origin in a secure context. A backend
 /// you write yourself promises what its own documentation says.
 ///
-/// ## Method surface (13 methods)
+/// ## Method surface
 ///
 /// ```
 /// write / writeStream    — store bytes at a key
@@ -57,7 +57,9 @@ import 'package:cellar/src/core/write_options.dart';
 /// delete / deletePrefix  — remove by key or prefix
 /// list / listPage        — enumerate keys under prefix, whole / a page
 /// copy                   — duplicate from one key to another
-/// replaceMetadata         — change content-type / metadata in place
+/// replaceMetadata        — change content-type / metadata in place
+/// dispose                — end the backend, and only what it built
+/// capabilities           — getter: what the backend offers beyond these
 /// ```
 ///
 /// Implementations shipped with cellar:
@@ -89,7 +91,7 @@ import 'package:cellar/src/core/write_options.dart';
 //    a specific key format. Now the caller says encrypt: true/false/null
 //    explicitly. The backend never inspects the key string.
 //
-// 5. 13 methods, not more. Every method must be implementable by local
+// 5. No method beyond these. Every method must be implementable by local
 //    filesystem, IndexedDB, a remote store. If a method only works on one
 //    backend, it doesn't belong here.
 abstract interface class StorageBackend {

@@ -1,21 +1,33 @@
-/// Cross-platform object storage for Flutter.
+/// Cross-platform object storage in pure Dart: no Flutter SDK, no plugins.
 ///
 /// Construct a `Cellar`, open it, use it. The same API works on every
-/// platform — native filesystem on mobile/desktop, IndexedDB on web —
-/// and your app code never branches on platform.
+/// platform — the native filesystem under the folders you give it, IndexedDB
+/// on web — and your app code never branches on platform. Flutter apps use
+/// `cellar_flutter`, which finds the folders.
 ///
 /// ```dart
 /// import 'package:cellar/cellar.dart';
 ///
-/// final cellar = Cellar(name: 'my_app');
+/// final cellar = Cellar(
+///   name: 'my_app',
+///   roots: StorageRoots(
+///     support: '/var/lib/my_app',
+///     cache: '/var/cache/my_app',
+///   ),
+/// );
 /// await cellar.open();
 ///
 /// await cellar.write('photos/sunset', bytes);
 /// final stream = cellar.readStream('photos/sunset');
 ///
-/// // Need a path/URL to hand to non-Dart code? Materialize it.
+/// // Need a path or a URI to hand to non-Dart code? Materialize it.
 /// final handle = await cellar.materialize('photos/sunset');
-/// // handle.path: a filesystem path on native; handle.uri: a blob URL on web
+/// switch (handle) {
+///   case MaterializedFile(:final path): // native: a filesystem path
+///     print(path);
+///   case MaterializedUri(:final uri): // web: a blob URL
+///     print(uri);
+/// }
 /// await handle.dispose();
 ///
 /// await cellar.dispose();
@@ -26,6 +38,7 @@
 /// ```dart
 /// final cellar = Cellar(
 ///   name: 'my_app',
+///   roots: myRoots,
 ///   buckets: {
 ///     'main': BucketConfig(),
 ///     'image_cache': BucketConfig(
@@ -36,8 +49,11 @@
 ///     ),
 ///   },
 ///   defaultBucket: 'main',
-///   keyPrefix: 'user/$uid',
-///   encryption: CellarEncryption(encryptor: myEncryptor),
+///   keyPrefix: 'user/ada',
+///   encryption: CellarEncryption(
+///     encryptor: myEncryptor,
+///     keyResolver: myKeyResolver,
+///   ),
 /// );
 /// await cellar.open();
 ///
