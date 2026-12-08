@@ -63,7 +63,7 @@ jobs:
       # Where this run's macOS rows go: the organization's own Mac while it
       # says it is free, a GitHub-hosted runner otherwise.
       - id: mac
-        uses: whuppi/ci/actions/pick-mac@843387d54cd12fc6506057cf65744eed771ddce9
+        uses: whuppi/ci/actions/pick-mac@v2.13.0
         with:
           seen: ${{ vars.MAC_RUNNER_SEEN }}
       - id: resolve
@@ -118,7 +118,7 @@ jobs:
     steps:
       - name: Check filter
         id: filter
-        uses: whuppi/ci/actions/matrix-filter@v2.11.0
+        uses: whuppi/ci/actions/matrix-filter@v2.13.0
         with:
           name: ${{ matrix.name }}
           filter: ${{ needs.inputs.outputs.filter }}
@@ -128,7 +128,7 @@ jobs:
         if: steps.filter.outputs.match == 'true'
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v2.11.0
+      - uses: whuppi/ci/actions/make-target@v2.13.0
         if: steps.filter.outputs.match == 'true'
         with:
           make-target: ${{ matrix.make }}
@@ -215,6 +215,6 @@ jobs:
             fi
           done
           echo "FAILED: the matrix never ran on $HEAD_SHA, and the PR changes:"
-          printf '%s\n' "$tested" | head -20 | sed 's/^/  /'
+          printf '%s\n' "$tested" | sed -n '1,20p' | sed 's/^/  /'
           echo "Add the ready-to-test label to run it."
           exit 1

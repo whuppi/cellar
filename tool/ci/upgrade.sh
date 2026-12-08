@@ -45,7 +45,7 @@ set_kv() {  # KEY value file — replace the KEY="old" line with KEY="new"
   # versions.env is sourced, so a value is executed on read. Validate the shape
   # before writing so a malformed upstream string can't be persisted and run.
   case "$1" in
-    *VERSION*) printf '%s' "$2" | grep -qE '^[A-Za-z0-9._+-]+$' \
+    *VERSION*) printf '%s' "$2" | grep -E '^[A-Za-z0-9._+-]+$' >/dev/null \
                  || { echo "set_kv: refusing malformed version for $1: '$2'" >&2; return 1; } ;;
     *) echo "set_kv: unknown key shape '$1' (expect *_VERSION)" >&2; return 1 ;;
   esac
