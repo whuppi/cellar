@@ -5,12 +5,19 @@
 #
 # Rows: package tests (VM + real Chrome per OS), example journeys (host VM),
 # integration smokes (real plugins on real devices), and verify (release builds).
+#
+# Once a week the whole matrix also runs on the development branch, on GitHub's
+# own runners: the watch on what a runner image or a new SDK patch changes when
+# no pull request is open. Nobody waits for that run, so unattended-failures.yml
+# keeps an issue open while it is red.
 name: Full Test
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     branches: [prod, dev]
+  schedule:
+    - cron: '0 3 * * 1'  # Mondays at 3am UTC
   workflow_dispatch:
     inputs:
       portability:
@@ -87,6 +94,7 @@ jobs:
     needs: inputs
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
       (github.event.action == 'labeled' && github.event.label.name == 'ready-to-test')
     strategy:
       fail-fast: false

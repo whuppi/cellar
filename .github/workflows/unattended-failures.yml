@@ -1,0 +1,27 @@
+# Unattended failures — one open issue (label ci-unattended-failure) while the
+# newest scheduled run of the full test is red, closed when it is green again.
+# Delegates to the shared reusable workflow. It runs on a schedule and by hand
+# only, so no pull request can start it.
+name: Unattended failures
+
+on:
+  schedule:
+    - cron: '0 9 * * *'  # daily at 9am UTC
+  workflow_dispatch:
+
+permissions: {}
+
+# One watch at a time — never cancel one that is writing the issue.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    permissions:
+      actions: read  # the runs and their jobs
+      issues: write  # the one issue and its comments
+    uses: whuppi/ci/.github/workflows/unattended-failures.yml@v3.0.0
+    with:
+      workflows: Full Test
+      branch: dev

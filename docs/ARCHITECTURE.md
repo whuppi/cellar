@@ -2585,13 +2585,14 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | Workflow | Trigger | Kind |
 |---|---|---|
 | `ci.yml` | Pull request to `dev` or `prod`; manual dispatch with a runner choice | Local: one job per gate target through the `make-target` action, and a `CI Gate` job that evaluates them |
-| `full-test.yml` | The `ready-to-test` label on a pull request; manual dispatch with a portability toggle and a filter | Local: a matrix of `test-unit`, `test-web`, `test-example` and `verify-example` across Linux, macOS and Windows |
+| `full-test.yml` | The `ready-to-test` label on a pull request; Mondays at 03:00 UTC on `dev`; manual dispatch with a portability toggle and a filter | Local: a matrix of `test-unit`, `test-web`, `test-example` and `verify-example` across Linux, macOS and Windows |
 | `debug-ssh.yml` | Manual dispatch | Local: opens an SSH session to a runner through a `whuppi/ci` action |
 | `upgrade-check.yml` | Daily at 08:00 UTC; manual dispatch | The `shared` job is a thin caller of the `whuppi/ci` reusable workflow; the `pins` job is local (see `docs/UPDATING.md`, **Flutter version pinning**) |
 | `release.yml` | A push to `dev` or `prod` that touches `CHANGELOG.pre.md` or `CHANGELOG.md`; manual dispatch | Thin caller of the `whuppi/ci` release workflow |
 | `pr-checks.yml` | Pull request to `dev` or `prod` opened, edited, pushed or reopened | Thin caller |
 | `triage.yml` | An issue opened; a pull request opened or pushed (`pull_request_target`) | Thin caller |
 | `retry.yml` | A `CI` or `Full Test` run completes (`workflow_run`) | Thin caller |
+| `unattended-failures.yml` | Daily at 09:00 UTC; manual dispatch | Thin caller: one issue labelled `ci-unattended-failure` while the newest scheduled `Full Test` run is red |
 | `auto-close.yml` | Daily at 09:00 UTC; an issue labeled or commented | Thin caller |
 | `labels.yml` | A push to `dev` that touches `.github/labels.json`; manual dispatch | Thin caller |
 
