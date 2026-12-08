@@ -23,3 +23,12 @@ rules:
     ignore:
       - retry.yml
       - triage.yml
+  # obfuscation: the full test reads each row's runner from a table the
+  # resolve job made (`fromJSON(needs.inputs.outputs.runners)[matrix.runner]`):
+  # the row names a hosted runner, and the table answers with that runner or
+  # with a machine of the organization standing in for it. The index is the
+  # row's own label, never text from outside the workflow file, and a lookup
+  # is the one form that keeps every decision out of the workflow.
+  obfuscation:
+    ignore:
+      - full-test.yml

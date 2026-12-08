@@ -58,7 +58,16 @@ jobs:
       runner: ${{ steps.resolve.outputs.runner }}
       portability: ${{ steps.resolve.outputs.portability }}
       filter: ${{ steps.resolve.outputs.filter }}
+      runners: ${{ steps.runners.outputs.runners }}
     steps:
+      # Which machine each hosted runner of this run means: the hosted runner
+      # itself, or a machine of the organization standing in for it. Only a
+      # pull request's run may use such a machine, and one labelled
+      # hosted-runners does not.
+      - id: runners
+        uses: whuppi/ci/actions/resolve-runners@v3.0.0
+        with:
+          variables: ${{ toJSON(vars) }}
       - id: resolve
         shell: bash
         env:
@@ -104,14 +113,14 @@ jobs:
           - { name: "verify: Compile exe (win-x64)",     runner: windows-2025-vs2026, make: verify-example, timeout: 20 }
 
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ fromJSON(needs.inputs.outputs.runners)[matrix.runner] }}
     timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read  # checkout + caches; no API writes
     steps:
       - name: Check filter
         id: filter
-        uses: whuppi/ci/actions/matrix-filter@v2.11.0
+        uses: whuppi/ci/actions/matrix-filter@v3.0.0
         with:
           name: ${{ matrix.name }}
           filter: ${{ needs.inputs.outputs.filter }}
@@ -121,7 +130,7 @@ jobs:
         if: steps.filter.outputs.match == 'true'
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v2.11.0
+      - uses: whuppi/ci/actions/make-target@v3.0.0
         if: steps.filter.outputs.match == 'true'
         with:
           make-target: ${{ matrix.make }}
@@ -208,6 +217,6 @@ jobs:
             fi
           done
           echo "FAILED: the matrix never ran on $HEAD_SHA, and the PR changes:"
-          printf '%s\n' "$tested" | head -20 | sed 's/^/  /'
+          printf '%s\n' "$tested" | sed -n '1,20p' | sed 's/^/  /'
           echo "Add the ready-to-test label to run it."
           exit 1
