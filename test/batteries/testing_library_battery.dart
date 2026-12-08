@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart' show ChunkedBackend;
+import 'package:cellar/cellar_lowlevel.dart' show ChunkedBackend, WriteOptions;
 import 'package:cellar/src/testing/contract_check.dart';
 import 'package:cellar/src/testing/expect.dart' as kit;
 import 'package:cellar/src/testing/suite.dart';
@@ -1364,6 +1364,28 @@ class _CorruptingBackend extends InMemoryBackend {
   }
 }
 
+/// A backend that is wrong about one key at once: a streamed write stores the
+/// object when its first chunk arrives and ignores the rest, so the write that
+/// commits last does not win whole.
+class _FirstChunkOnlyBackend extends InMemoryBackend {
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    var stored = false;
+    await for (final chunk in byteStream) {
+      if (stored) continue;
+      stored = true;
+      await write(key, Uint8List.fromList(chunk), options);
+    }
+  }
+}
+
+SameKeyStack _sameKeyStack(InMemoryBackend backend) =>
+    (stack: backend, checkResidue: null, dispose: null);
+
 ConditionsStack _stack({required bool conditions}) => (
   stack: InMemoryBackend(conditions: conditions),
   files: null,
@@ -1442,6 +1464,48 @@ void _reports() {
         isNotEmpty,
       );
       expect(report.toString(), contains('FAIL  round-trip write then read'));
+    });
+
+    test(
+      'the same-key suite passes a backend that keeps every promise',
+      () async {
+        final suite = SameKeyConformance(
+          create: () => _sameKeyStack(InMemoryBackend()),
+          serialisesStreams: false,
+          reportsProgress: false,
+        );
+
+        final report = await suite.run();
+
+        expect(report.passed, isTrue, reason: report.toString());
+        expect(report.total, suite.checks.length);
+        expect(report.failures, isEmpty);
+      },
+    );
+
+    test('the same-key suite fails the checks of a backend that is wrong '
+        'about one key at once', () async {
+      final suite = SameKeyConformance(
+        create: () => _sameKeyStack(_FirstChunkOnlyBackend()),
+        serialisesStreams: false,
+        reportsProgress: false,
+      );
+
+      final report = await suite.run();
+
+      expect(report.passed, isFalse);
+      expect(report.total, suite.checks.length);
+      expect(
+        report.failures.map((check) => check.name),
+        contains(
+          'writes a streamed write that commits last wins whole over a '
+          'buffered one',
+        ),
+      );
+      expect(
+        report.checks.where((check) => check.passed && check.applied),
+        isNotEmpty,
+      );
     });
 
     test('a check that never completes is failed by its bound and the next '

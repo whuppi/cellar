@@ -16,7 +16,7 @@ const int sameKeyChunkSize = 64;
 const int sameKeyEncryptionChunkSize = 64;
 
 /// A plain [InMemoryBackend].
-SameKeyStack memorySameKeyStack() => (
+InstrumentedSameKeyStack memorySameKeyStack() => (
   backend: InMemoryBackend(),
   checkResidue: _nothing,
   holdNextWriteStreamEnd: null,
@@ -26,7 +26,7 @@ SameKeyStack memorySameKeyStack() => (
 
 /// A [ChunkedBackend] over an [InMemoryBackend], and over an [AtomicBackend]
 /// when [atomic] is set.
-SameKeyStack chunkedSameKeyStack({
+InstrumentedSameKeyStack chunkedSameKeyStack({
   required bool atomic,
   bool checksum = false,
 }) {
@@ -50,7 +50,7 @@ SameKeyStack chunkedSameKeyStack({
 
 /// An [EncryptedBackend] over [inner], with a [FaultyBackend] between them so
 /// the encrypted layer's calls to its inner backend can be held.
-SameKeyStack encryptedSameKeyStack(SameKeyStack inner) {
+InstrumentedSameKeyStack encryptedSameKeyStack(InstrumentedSameKeyStack inner) {
   final faulty = FaultyBackend(inner.backend);
   return (
     backend: EncryptedBackend(
@@ -100,7 +100,7 @@ void runPureSameKeyBatteries() {
     holdsPrefixDelete: true,
   );
   for (final (name, inner, holdsPrefixDelete)
-      in <(String, SameKeyStack Function(), bool)>[
+      in <(String, InstrumentedSameKeyStack Function(), bool)>[
         ('InMemory', memorySameKeyStack, false),
         (
           'ChunkedBackend over InMemory',

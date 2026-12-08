@@ -601,6 +601,15 @@ Future<void> main() async {
 
 The report lists every check as `PASS`, `FAIL` or `N/A`. `StorageBackendConformance(create: MyBackend.new).checks` gives the checks as a list, to run as one test each in the framework you use. Neither way needs a test framework in `dependencies`.
 
+A third suite, `SameKeyConformance`, checks what the backend does when several operations reach one key at the same time: a read that has started ends on one whole object, and the write that commits last leaves one whole object. It needs one answer no capability gives, whether a streamed write holds its key until it ends:
+
+```dart
+final report = await SameKeyConformance(
+  create: () => (stack: MyBackend(), checkResidue: null, dispose: null),
+  serialisesStreams: false,
+).run();
+```
+
 What a backend can do beyond that contract is a value, `capabilities`: volumes, a native move, stored-bytes reports, conditions, a verifier and handles (`materializer`, an `ObjectMaterializer`, for the `materialize` call). A method of `StorageBackend` works on every backend; what a backend may lack is a field of that value, present or absent, and a call that needs a missing one throws `CapabilityMissingError`, naming the capability. A backend that offers nothing extra answers `BackendCapabilities.none()`:
 
 ```dart
@@ -711,7 +720,7 @@ Scope edges, each with a reasoned WONT_DO row in the [capability roadmap](docs/C
 - **Per-key TTL** — give expiring data its own bucket (`maxAge`), or evict by key prefix.
 - **User-visible files** (Files app, Downloads, pickers, share sheets) — [`device_io`](https://pub.dev/packages/device_io); cellar stores the bytes those flows produce.
 - **Atomic changes of several keys** — a conditional write changes one object; change a set by writing the new objects under new keys and switching one pointer object with `ifMatch` ([Change only if unchanged](#change-only-if-unchanged)).
-- **Sync and remote backends** — implement `StorageBackend` over your remote of choice and run the same checks the built-ins pass (`package:cellar/testing.dart`).
+- **Sync and remote backends** — implement `StorageBackend` over your remote of choice and run the same checks the built-ins pass, `StorageBackendConformance`, `ConditionsConformance` and `SameKeyConformance` (`package:cellar/testing.dart`).
 - **Compression** — `gzip.encode` before write (and before encrypting — ciphertext doesn't compress).
 - **Locking across a network filesystem or two browser tabs** — cellar locks commits on a local native folder, across isolates and processes; a filesystem with no file locks and two tabs on one store stay yours to serialize.
 
