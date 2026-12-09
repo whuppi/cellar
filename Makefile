@@ -346,6 +346,9 @@ test-web:
 	  else mkdir -p "$$dir" && echo "$$json" > "$$dir/policies.json"; fi; \
 	  echo "firefox policy written to $$dir"; ls -la "$$dir"; command -v firefox || true; \
 	fi; \
+	if [ "$(BROWSER)" = "safari" ] && [ -n "$$CI" ]; then \
+	  sw_vers; /usr/bin/safaridriver --version; sudo safaridriver --enable; echo "safaridriver --enable: $$?"; \
+	fi; \
 	$(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json
 
 test-web-firefox: BROWSER := firefox
