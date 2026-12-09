@@ -335,6 +335,17 @@ test-web:
 	  chmod +x $(TEST_RESULTS_DIR)/chrome-ci; \
 	  export CHROME_EXECUTABLE="$$PWD/$(TEST_RESULTS_DIR)/chrome-ci"; \
 	fi; \
+	if [ "$(BROWSER)" = "firefox" ] && [ -n "$$CI" ]; then \
+	  case "$$(uname -s)" in \
+	    Linux)  dir=/etc/firefox/policies ;; \
+	    Darwin) dir=/Applications/Firefox.app/Contents/Resources/distribution ;; \
+	    *)      dir="$$PROGRAMFILES/Mozilla Firefox/distribution" ;; \
+	  esac; \
+	  json='{"policies":{"Preferences":{"dom.storageManager.prompt.testing":{"Value":true,"Status":"locked"},"dom.storageManager.prompt.testing.allow":{"Value":true,"Status":"locked"}}}}'; \
+	  if [ "$$(uname -s)" = "Linux" ] || [ "$$(uname -s)" = "Darwin" ]; then sudo mkdir -p "$$dir" && echo "$$json" | sudo tee "$$dir/policies.json" >/dev/null; \
+	  else mkdir -p "$$dir" && echo "$$json" > "$$dir/policies.json"; fi; \
+	  echo "firefox policy written to $$dir"; ls -la "$$dir"; command -v firefox || true; \
+	fi; \
 	$(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json
 
 test-web-firefox: BROWSER := firefox
