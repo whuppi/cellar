@@ -348,6 +348,7 @@ test-web:
 	fi; \
 	if [ "$(BROWSER)" = "safari" ] && [ -n "$$CI" ]; then \
 	  sw_vers; /usr/bin/safaridriver --version; sudo safaridriver --enable; echo "safaridriver --enable: $$?"; \
+	  python3 tool/safari_probe.py || true; \
 	fi; \
 	$(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json
 
