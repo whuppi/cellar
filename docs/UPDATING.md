@@ -24,6 +24,7 @@ Maintenance recipes. For architecture see
 | An OS behaves differently for a file operation | [S5 — Add an OS quirk](#s5--add-an-os-quirk) |
 | Before cutting a release | [S6 — Release](#s6--release) |
 | A change reaches what `cellar_flutter` re-exports or forwards | [S7 — Keep the satellite `cellar_flutter` in step](#s7--keep-the-satellite-cellar_flutter-in-step) |
+| A browser, or a version of one, is to be run by CI | [S8 — Add a browser to the web rows](#s8--add-a-browser-to-the-web-rows) |
 | A release run does not start, or fails | [Release mechanics](#release-mechanics), Failure recovery |
 
 ---
@@ -303,6 +304,30 @@ dependency; local co-development uses its `pubspec_overrides.yaml`.
 4. A breaking change here (a major) needs a `cellar_flutter` major or a
    documented floor raise in the same bump PR; read its changelog
    before you merge it. The gate is `make check` in `cellar_flutter`.
+
+---
+
+## S8 — Add a browser to the web rows
+
+The web runner is one file and the browser is a variable
+(`docs/ARCHITECTURE.md`, **Browsers**). A new browser is a new group of
+rows, never a new test file.
+
+1. Run the runner in it once, on the machine that has it:
+   `make test-web BROWSER=<name>`, with a name the `test` package knows.
+   Read every failure before changing anything: a test that waits for a
+   person (a permission prompt) needs the machine set up, a test that fails
+   on an answer needs the code or the test fixed.
+2. What the machine needs goes into a `whuppi/ci` capability, set by a
+   flag on the row (`firefox: true`, `safari: true`), never into the
+   `Makefile`.
+3. Add a target that sets `BROWSER` (as `test-web-firefox` does) and the
+   rows in `full-test.yml`: one per system that can host the browser, the
+   first the core row, the others marked `portability: true`.
+4. Never add a skip for the browser. When it truly behaves differently,
+   the test states what it expects there.
+5. Update the comment beside the web rows: what is now run, and what stays
+   supported without being run.
 
 ---
 

@@ -1,15 +1,16 @@
-# Default test target is the VM. Web tests run explicitly with -p chrome.
+# Default test target is the VM. Web tests run explicitly with -p <browser>.
 #
 #   dart test                                            # VM batteries + native runners
 #   dart test -p chrome test/runners/web_runner_test.dart  # every battery in real Chrome
 #
 # Or use the Makefile:
 #   make test-unit  # VM
-#   make test-web   # Chrome
+#   make test-web   # Chrome; BROWSER=firefox or BROWSER=safari for another
 #   make check      # the full gate
 #
 # The web runner is pure js-interop against real IndexedDB — no Flutter,
-# no dart:ui — so plain `dart test` runs it anywhere Chrome exists.
+# no dart:ui — so plain `dart test` runs it in any browser the test package
+# can start.
 
 platforms: [vm]
 
