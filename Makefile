@@ -13,7 +13,7 @@ VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks \
         analyze analyze-floor lint-shell platforms format test-guards \
-        test test-unit test-web test-example verify-example \
+        test test-unit test-web test-web-firefox test-web-safari test-example verify-example \
         clean
 
 # ═══════════════════════════════════════════════════════════════════
@@ -321,16 +321,27 @@ verify-example:
 	$(DART) compile exe example/main.dart -o "$$out" && "./$$out" && \
 	echo "✓ compiled release executable runs against cellar ($$out)"
 
+# The browser is a variable: `make test-web BROWSER=firefox`. Chrome is the
+# default and what `make check` runs. The matrix runs the other engines
+# through the two targets below, since a matrix row names a target.
+BROWSER ?= chrome
+
 test-web:
-	@echo "=== Web: batteries + IndexedDB + Blob in real Chrome (dart test) ==="
+	@echo "=== Web: batteries + IndexedDB + Blob in real $(BROWSER) (dart test) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	@if [ "$$(uname -s)" = "Linux" ] && [ -n "$$CI" ]; then \
+	@if [ "$(BROWSER)" = "chrome" ] && [ "$$(uname -s)" = "Linux" ] && [ -n "$$CI" ]; then \
 	  base="$${CHROME_EXECUTABLE:-$$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)}"; \
 	  printf '#!/bin/sh\nexec "%s" --no-sandbox --disable-gpu "$$@"\n' "$$base" > $(TEST_RESULTS_DIR)/chrome-ci; \
 	  chmod +x $(TEST_RESULTS_DIR)/chrome-ci; \
 	  export CHROME_EXECUTABLE="$$PWD/$(TEST_RESULTS_DIR)/chrome-ci"; \
 	fi; \
-	$(DART) test $(TIMEOUT) -p chrome test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json
+	$(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json
+
+test-web-firefox: BROWSER := firefox
+test-web-firefox: test-web
+
+test-web-safari: BROWSER := safari
+test-web-safari: test-web
 
 # ═══════════════════════════════════════════════════════════════════
 # § 4 — Clean
