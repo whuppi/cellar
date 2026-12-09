@@ -347,15 +347,9 @@ test-web:
 	  echo "firefox policy written to $$dir"; ls -la "$$dir"; command -v firefox || true; \
 	fi; \
 	if [ "$(BROWSER)" = "safari" ] && [ -n "$$CI" ]; then \
-	  sw_vers; /usr/bin/safaridriver --version; sudo safaridriver --enable; echo "safaridriver --enable: $$?"; \
-	  export SAFARI_EXECUTABLE="$$PWD/tool/safaridriver_logged.sh"; \
+	  sudo safaridriver --enable; \
 	fi; \
-	$(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json; rc=$$?; \
-	if [ "$(BROWSER)" = "safari" ] && [ -n "$$CI" ]; then \
-	  echo "--- safaridriver args"; cat /tmp/safaridriver-args.log; \
-	  for f in $$(find "$$HOME/Library/Logs/com.apple.WebDriver" -type f 2>/dev/null); do echo "--- $$f"; grep -E "HTTPServer|POST|GET|DELETE|error|Error|session|navigate|url" "$$f" | cut -c1-400 | sed -n 1,60p; done; \
-	fi; \
-	exit $$rc
+	$(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json
 
 test-web-firefox: BROWSER := firefox
 test-web-firefox: test-web
