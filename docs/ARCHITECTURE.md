@@ -2574,7 +2574,8 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | `check` | The full gate before a pull request: the `check` target in the `Makefile` lists its parts. |
 | `analyze`, `analyze-floor`, `lint-shell`, `platforms` | The static gates: resolve, format and analyze; analyze `lib/` against the oldest allowed dependencies; shell lint; pana platform attribution. |
 | `test-guards` | The mechanical rules over the test suite and the changelogs (see **Test architecture**). |
-| `test`, `test-unit`, `test-web` | Run the batteries: on the VM, in real Chrome, or both. |
+| `test`, `test-unit`, `test-web` | Run the batteries: on the VM, in a real browser, or both. The browser is Chrome unless `BROWSER` names another (see **Browsers**). |
+| `test-web-firefox`, `test-web-safari` | `test-web` with `BROWSER` set, for a matrix row, which names a target. |
 | `test-example` | Run the example battery, which pins the output of `example/main.dart`. |
 | `verify-example` | Compile `example/main.dart` to a release executable and run it. |
 | `hooks`, `format`, `clean` | Local helpers; no workflow calls them. |
@@ -2586,7 +2587,7 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | Workflow | Trigger | Kind |
 |---|---|---|
 | `ci.yml` | Pull request to `dev` or `prod`; manual dispatch with a runner choice | Local: one job per gate target through the `make-target` action, and a `CI Gate` job that evaluates them |
-| `full-test.yml` | The `ready-to-test` label on a pull request; Mondays at 03:00 UTC on `dev`; manual dispatch with a portability toggle and a filter | Local: a matrix of `test-unit`, `test-web`, `test-example` and `verify-example` across Linux, macOS and Windows |
+| `full-test.yml` | The `ready-to-test` label on a pull request; Mondays at 03:00 UTC on `dev`; manual dispatch with a portability toggle and a filter | Local: a matrix of `test-unit`, `test-web` (one group of rows per browser), `test-example` and `verify-example` across Linux, macOS and Windows |
 | `debug-ssh.yml` | Manual dispatch | Local: opens an SSH session to a runner through a `whuppi/ci` action |
 | `upgrade-check.yml` | Daily at 08:00 UTC; manual dispatch | The `shared` job is a thin caller of the `whuppi/ci` reusable workflow; the `pins` job is local (see `docs/UPDATING.md`, **Flutter version pinning**) |
 | `release.yml` | A push to `dev` or `prod` that touches `CHANGELOG.pre.md` or `CHANGELOG.md`; manual dispatch | Thin caller of the `whuppi/ci` release workflow |
@@ -2610,6 +2611,35 @@ target), "The repo guard" (why privileged workflows check the owner),
 
 ---
 
+### Browsers
+
+Nothing in the web code is written for one engine: it rests on the web
+standards, and the same runner file proves it in each browser.
+
+- **One target, the browser a variable.** `make test-web` runs
+  `test/runners/web_runner_test.dart` in the browser `BROWSER` names, Chrome
+  by default, which is what a local `make check` runs. `full-test.yml` runs
+  it in Chrome and Firefox on Linux, macOS and Windows, and in Safari on
+  macOS, the one system that has it. The rows are the record of what is run
+  and at which version; no version is repeated in a doc.
+- **A browser test never skips by engine.** A difference between engines is
+  written as an expectation, so every browser row runs the same tests. A
+  test that skips itself says why, by what the stack under test can do.
+- **A browser row that ran nothing is red.** `dart test` exits 0 when every
+  test was skipped. `tool/web_report_check.dart` reads the run's report and
+  fails the target unless every suite ran in the browser the row names and
+  at least one test ran and passed; it prints each skip reason with its
+  count.
+- **What a CI machine needs is the row's, never the Makefile's.** Firefox
+  asks the user before it grants persistence and waits for the answer, so
+  the row's `firefox: true` answers that prompt; Safari is driven through
+  `safaridriver`, which the row's `safari: true` switches on, and which the
+  `test` package uses from 1.33.0 on.
+- **Supported is wider than run.** The rows run the newest version of each
+  desktop browser. Older versions, and the browsers on phones, are supported
+  and not run; the comment beside the web rows in `full-test.yml` says which
+  and why, so the gap is written where the rows are.
+
 ## Test architecture
 
 Feature tests are written once as platform-blind **batteries**
@@ -2621,8 +2651,8 @@ many configurations.
 The invariants every test keeps:
 
 1. **One assertion, every world.** The same assertion runs on the VM and
-   in Chrome; a result that differs by platform is a red build, not an
-   unknown.
+   in every browser of the matrix; a result that differs by platform or by
+   browser is a red build, not an unknown.
 2. **What may differ is quarantined.** It lives in `test/platform/`,
    where it can be listed by filename.
 3. **One charter per battery.** A battery owns one subject (the
@@ -2673,7 +2703,7 @@ test/
                                     the stored-total model over a real
                                     folder, one runner per mode
     native_stress_runner_test.dart  the stress batteries
-    web_runner_test.dart            the IDENTICAL batteries in real Chrome,
+    web_runner_test.dart            the IDENTICAL batteries in a real browser,
                                     plus IndexedDB conformance, Blob, and
                                     volume suites
     example_runner_test.dart        the example battery, on the VM

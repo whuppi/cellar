@@ -321,9 +321,12 @@ verify-example:
 	$(DART) compile exe example/main.dart -o "$$out" && "./$$out" && \
 	echo "✓ compiled release executable runs against cellar ($$out)"
 
-# The browser is a variable: `make test-web BROWSER=firefox`. Chrome is the
-# default and what `make check` runs. The matrix runs the other engines
-# through the two targets below, since a matrix row names a target.
+# The browser is a variable: `make test-web BROWSER=firefox` (or safari, on a
+# Mac). Chrome is the default and what `make check` runs. The matrix runs the
+# other engines through the two targets below, since a matrix row names a
+# target. What each browser needs on a CI machine (Firefox's persistence
+# prompt answered, Safari's automation switched on) is set up by the row's
+# `firefox: true` or `safari: true`, never here.
 BROWSER ?= chrome
 
 test-web:
@@ -335,21 +338,9 @@ test-web:
 	  chmod +x $(TEST_RESULTS_DIR)/chrome-ci; \
 	  export CHROME_EXECUTABLE="$$PWD/$(TEST_RESULTS_DIR)/chrome-ci"; \
 	fi; \
-	if [ "$(BROWSER)" = "firefox" ] && [ -n "$$CI" ]; then \
-	  case "$$(uname -s)" in \
-	    Linux)  dir=/etc/firefox/policies ;; \
-	    Darwin) dir=/Applications/Firefox.app/Contents/Resources/distribution ;; \
-	    *)      dir="$$PROGRAMFILES/Mozilla Firefox/distribution" ;; \
-	  esac; \
-	  json='{"policies":{"Preferences":{"dom.storageManager.prompt.testing":{"Value":true,"Status":"locked"},"dom.storageManager.prompt.testing.allow":{"Value":true,"Status":"locked"}}}}'; \
-	  if [ "$$(uname -s)" = "Linux" ] || [ "$$(uname -s)" = "Darwin" ]; then sudo mkdir -p "$$dir" && echo "$$json" | sudo tee "$$dir/policies.json" >/dev/null; \
-	  else mkdir -p "$$dir" && echo "$$json" > "$$dir/policies.json"; fi; \
-	  echo "firefox policy written to $$dir"; ls -la "$$dir"; command -v firefox || true; \
-	fi; \
-	if [ "$(BROWSER)" = "safari" ] && [ -n "$$CI" ]; then \
-	  sudo safaridriver --enable; \
-	fi; \
-	$(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json
+	rm -f $(TEST_RESULTS_DIR)/web.json; \
+	$(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
+	$(DART) tool/web_report_check.dart $(TEST_RESULTS_DIR)/web.json $(BROWSER)
 
 test-web-firefox: BROWSER := firefox
 test-web-firefox: test-web

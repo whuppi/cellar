@@ -1119,9 +1119,10 @@ class Cellar {
   /// they would not want to lose: a browser may show a prompt, and grants more
   /// readily inside a user gesture, so cellar never asks on its own. On the web
   /// the grant covers the whole origin, so every bucket and volume. Chromium
-  /// decides without a prompt; Firefox prompts. A storage the cellar placed
-  /// natively has nothing to request: the answer is the one [persistence]
-  /// gives.
+  /// decides without a prompt; Firefox prompts, and the future completes when
+  /// the user has answered, so never wait for it before showing the app. A
+  /// storage the cellar placed natively has nothing to request: the answer is
+  /// the one [persistence] gives.
   ///
   /// Works on every backend and never throws `CapabilityMissingError`. Throws
   /// [ArgumentError] when [bucket] is unknown.
