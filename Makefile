@@ -72,8 +72,10 @@ hooks:
 #                     script and workflow run block.
 # ═══════════════════════════════════════════════════════════════════
 
-# cellar's own Dart. The Dart under tool/ is stamped from whuppi/ci and keeps
-# the format of its source: formatting it here would make every copy drift.
+# cellar's own Dart: what `format` and `analyze` read. The Dart under tool/ is
+# stamped from whuppi/ci, where it is formatted, analyzed and tested: formatting
+# it here would make every copy drift, and analyzing it here needs the tool's
+# own packages, which a run that only analyzes has not fetched.
 FORMAT_DIRS := lib test example
 
 format:
@@ -91,7 +93,7 @@ analyze:
 	  $(DART) format $(FORMAT_DIRS); \
 	fi
 	@echo "=== Dart: analyze (shared core) ==="
-	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="lib test tool example" EXAMPLE_DIR="" bash tool/analyze_core.sh
+	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="$(FORMAT_DIRS)" EXAMPLE_DIR="" bash tool/analyze_core.sh
 
 analyze-floor:
 	@$(DART) pub get >/dev/null
