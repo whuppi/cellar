@@ -12,7 +12,7 @@
 # every expected platform — catching a regression like an unconditional
 # dart:io/ffi import in a shared file silently dropping web, before it ships.
 #
-# PANA_VERSION tracks pub.dev's LATEST via each repo's upgrade radar, so the
+# PANA_VERSION tracks pub.dev's LATEST via each repo's upgrade job, so the
 # gate runs the same pana pub.dev runs — otherwise it drifts from the verdict
 # it exists to predict. pana needs a recent STABLE sdk: a pre-release dart
 # can't satisfy pana's floor, so `activate` fails loudly rather than silently
@@ -21,7 +21,8 @@
 # Env (all REQUIRED, no fallback — the caller passes them; a missing one fails
 # loud, never guesses):
 #   DART                 SDK command — a STABLE sdk
-#   PANA_VERSION         read from the caller's tool/versions.env
+#   PANA_VERSION         the environment's value, else the caller's
+#                        tool/versions.env (a pin is a default)
 #   EXPECTED_PLATFORMS   space-separated, e.g. android ios linux macos windows web
 # Run from the package root. Needs jq + rsync (both preinstalled on CI runners).
 # ────────────────────────────────────────────────────────────────────
@@ -42,8 +43,9 @@ command -v jq >/dev/null 2>&1 || {
 # PANA_VERSION comes from the caller's own tool/versions.env, stamped next to
 # this script. Pinned so the gate runs the same pana pub.dev runs.
 if [ -f "$SCRIPT_DIR/versions.env" ]; then
-  # shellcheck source=/dev/null
-  . "$SCRIPT_DIR/versions.env"
+  # shellcheck source=pins.sh
+  . "$SCRIPT_DIR/pins.sh"
+  load_pins "$SCRIPT_DIR/versions.env"
 fi
 : "${PANA_VERSION:?platforms_gate: PANA_VERSION must be set (tool/versions.env or env)}"
 

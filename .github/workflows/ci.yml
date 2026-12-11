@@ -48,7 +48,7 @@ jobs:
     permissions:
       contents: read  # checkout + paths-filter, read-only
     outputs:
-      code: ${{ steps.filter.outputs.code }}
+      sets: ${{ steps.filter.outputs.changes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,141 +57,60 @@ jobs:
         id: filter
         with:
           filters: |
+            # support:begin paths
             code:
               - 'lib/**'
               - 'test/**'
               - 'example/**'
-              - 'tool/**'
               - 'pubspec.yaml'
               - 'analysis_options.yaml'
               - 'Makefile'
               - '.github/**'
+              - 'tool/**'
+            # support:end paths
 
-  # Analyze also formats: under CI a formatting diff fails the job.
-  analyze:
-    name: Analyze
+  # Each check of tool/support.yaml, once, on the default runner, the way a row
+  # of Full Test runs: through make-target, which sets the machine up from the
+  # entry's keys. A check runs when the pull request touched one of its path
+  # sets; one with no path set (the guards) always runs. The list is written by
+  # `make support-write`.
+  checks:
+    name: ${{ matrix.name }}
     needs: [inputs, changes]
-    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.inputs.outputs.runner }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # support:begin fast
+          - { name: "Shell lint", make: lint-shell, paths: "code", timeout: 10 }
+          - { name: "Analyze", make: analyze, paths: "code", timeout: 15 }
+          - { name: "Analyze floor", make: analyze-floor, paths: "code", timeout: 15 }
+          - { name: "Platforms", make: platforms, paths: "code", timeout: 15 }
+          - { name: "Guards", make: test-guards, paths: "", timeout: 15 }
+          - { name: "Support file", make: support, paths: "code", timeout: 10 }
+          - { name: "Unit", make: test-unit, paths: "code", timeout: 20 }
+          - { name: "CLI example", make: test-example, paths: "code", timeout: 15 }
+          - { name: "Web", make: test-web, paths: "code", chrome: true, headless-display: true, timeout: 30 }
+          # support:end fast
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !matrix.paths || contains(fromJSON(needs.changes.outputs.sets), matrix.paths) }}
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v3.5.0
+      - uses: whuppi/ci/actions/make-target@v6.0.0
+        if: ${{ !matrix.paths || contains(fromJSON(needs.changes.outputs.sets), matrix.paths) }}
         with:
-          make-target: analyze
-
-  # Analyze the shipped code against the OLDEST in-range deps, so the wide lower
-  # bounds are honest, not just the newest a fresh build resolves.
-  analyze-floor:
-    name: Analyze (floor deps)
-    needs: [inputs, changes]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ needs.inputs.outputs.runner }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v3.5.0
-        with:
-          make-target: analyze-floor
-
-  # Gate pub.dev platform support: pana must still report all 6 platforms, so an
-  # unconditional dart:io import that silently drops web is caught here, not on
-  # pub.dev after publish.
-  platforms:
-    name: Platform support
-    needs: [inputs, changes]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ needs.inputs.outputs.runner }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v3.5.0
-        with:
-          make-target: platforms
-
-  # Never skipped for a docs-only PR: its subjects are docs too (the
-  # changelog's shape, the migration guide's cover of every breaking change).
-  test-guards:
-    name: Test guards
-    needs: [inputs, changes]
-    runs-on: ${{ needs.inputs.outputs.runner }}
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v3.5.0
-        with:
-          make-target: test-guards
-
-  test-unit:
-    name: Unit tests (VM)
-    needs: [inputs, changes]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ needs.inputs.outputs.runner }}
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v3.5.0
-        with:
-          make-target: test-unit
-
-  test-web:
-    name: Web adapters (Chrome)
-    needs: [inputs, changes]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ needs.inputs.outputs.runner }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v3.5.0
-        with:
-          make-target: test-web
-          chrome: 'true'
-          headless-display: 'true'
-
-  test-example:
-    name: Example showcase
-    needs: [inputs, changes]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ needs.inputs.outputs.runner }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v3.5.0
-        with:
-          make-target: test-example
+          row: ${{ toJSON(matrix) }}
+          row-extra-keys: paths
 
   gate:
     name: CI Gate
     if: always()
-    needs: [inputs, changes, analyze, analyze-floor, platforms, test-guards, test-unit, test-web, test-example]
+    needs: [inputs, changes, checks]
     runs-on: ${{ needs.inputs.outputs.runner }}
     timeout-minutes: 5
     permissions: {}
@@ -200,32 +119,10 @@ jobs:
         shell: bash
         env:
           CHANGES: ${{ needs.changes.result }}
-          CODE: ${{ needs.changes.outputs.code }}
-          ANALYZE: ${{ needs.analyze.result }}
-          FLOOR: ${{ needs.analyze-floor.result }}
-          PLATFORMS: ${{ needs.platforms.result }}
-          GUARDS: ${{ needs.test-guards.result }}
-          UNIT: ${{ needs.test-unit.result }}
-          WEB: ${{ needs.test-web.result }}
-          EXAMPLE: ${{ needs.test-example.result }}
+          CHECKS: ${{ needs.checks.result }}
         run: |
-          # A failed (not skipped) changes job clears its outputs, so CODE
-          # arrives empty — which must NOT read as "doc-only". Gate on the job
-          # result before trusting its output.
-          if [[ "$CHANGES" != "success" ]]; then
-            echo "FAILED: change detection did not succeed (changes=$CHANGES)"
-            exit 1
-          fi
-          if [[ "$GUARDS" != "success" ]]; then
-            echo "FAILED: guards=$GUARDS"
-            exit 1
-          fi
-          if [[ "$CODE" != "true" ]]; then
-            echo "Doc-only PR — the guards passed, CI gate passes"
-            exit 0
-          fi
-          if [[ "$ANALYZE" != "success" ]] || [[ "$FLOOR" != "success" ]] || [[ "$PLATFORMS" != "success" ]] || [[ "$GUARDS" != "success" ]] || [[ "$UNIT" != "success" ]] || [[ "$WEB" != "success" ]] || [[ "$EXAMPLE" != "success" ]]; then
-            echo "FAILED: analyze=$ANALYZE floor=$FLOOR platforms=$PLATFORMS guards=$GUARDS unit=$UNIT web=$WEB example=$EXAMPLE"
+          if [[ "$CHANGES" != "success" ]] || [[ "$CHECKS" != "success" ]]; then
+            echo "FAILED: changes=$CHANGES checks=$CHECKS"
             exit 1
           fi
           echo "All CI checks passed"

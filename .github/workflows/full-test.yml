@@ -1,4 +1,5 @@
-# Full test — maintainer adds "ready-to-test" to trigger. Label auto-removed on
+# Full test — a maintainer adds a test label (`test-full`, or `test-pair-wise`,
+# `test-ahead` or `test-all` for more rows) to trigger it. Label auto-removed on
 # new pushes (stale results = wasted compute). Single matrix — core rows run
 # always, portability rows (marked [P]) run when the portability toggle is on.
 # Each row declares capabilities; the shared make-target provisions them.
@@ -72,7 +73,7 @@ jobs:
       # pull request's run may use such a machine, and one labelled
       # hosted-runners does not.
       - id: runners
-        uses: whuppi/ci/actions/resolve-runners@v3.5.0
+        uses: whuppi/ci/actions/resolve-runners@v6.0.0
         with:
           variables: ${{ toJSON(vars) }}
       - id: resolve
@@ -95,43 +96,31 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'schedule' ||
-      (github.event.action == 'labeled' && github.event.label.name == 'ready-to-test')
+      (github.event.action == 'labeled' && startsWith(github.event.label.name, 'test-'))
     strategy:
       fail-fast: false
       matrix:
         include:
-          # ── Package tests ──
-          # A row's limit is about twice its measured run or more (whole job, on the
-          # run of 2026-12-07): Linux 4.5 min, macOS 9, Windows 17.5, Web 7.5
-          # on Linux, 16 on macOS and 9 on Windows. Windows waits on its disk
-          # for most of the VM suite.
-          - { name: "pkg: Linux (ubuntu-x64)",     runner: ubuntu-24.04,        make: test-unit, timeout: 20 }
-          - { name: "pkg: macOS (macos-arm64)",    runner: macos-15,            make: test-unit, timeout: 20 }
-          - { name: "pkg: Windows (win-x64)",      runner: windows-2025-vs2026, make: test-unit, timeout: 35 }
-          # Web: the same runner file in each browser. What is run: the newest
-          # Chrome (the build whuppi/ci pins), and the Firefox and Safari of the
-          # runner image, on every system that can host them. Supported and
-          # NOT run: older versions of each (an old Chrome or Firefox build
-          # would be downloaded in the job, not built yet; an old desktop Safari
-          # cannot run here at all, since a hosted Mac carries only the current
-          # one), and the browsers on phones (Safari on iPhone, Chrome and
-          # Firefox on Android: the test package starts desktop browsers only,
-          # so they need a harness of our own, not built yet).
-          - { name: "pkg: Web (ubuntu-x64)",       runner: ubuntu-24.04,        make: test-web, timeout: 30, chrome: true, headless-display: true }
-          - { name: "pkg: Web (macos-arm64) [P]",  runner: macos-15,            make: test-web, timeout: 30, chrome: true, portability: true }
-          - { name: "pkg: Web (win-x64) [P]",      runner: windows-2025-vs2026, make: test-web, timeout: 40, chrome: true, portability: true }
-          - { name: "pkg: Web Firefox (ubuntu-x64)",      runner: ubuntu-24.04,        make: test-web-firefox, timeout: 30, firefox: true, headless-display: true }
-          - { name: "pkg: Web Firefox (macos-arm64) [P]", runner: macos-15,            make: test-web-firefox, timeout: 30, firefox: true, portability: true }
-          - { name: "pkg: Web Firefox (win-x64) [P]",     runner: windows-2025-vs2026, make: test-web-firefox, timeout: 40, firefox: true, portability: true }
-          - { name: "pkg: Web Safari (macos-arm64)",      runner: macos-15,            make: test-web-safari,  timeout: 30, safari: true }
-
-          # ── CLI example (int) + compiled executable (verify) ──
-          - { name: "int: CLI example (ubuntu-x64)",   runner: ubuntu-24.04,        make: test-example, timeout: 15 }
-          - { name: "int: CLI example (macos-arm64)",  runner: macos-15,            make: test-example, timeout: 15 }
-          - { name: "int: CLI example (win-x64)",      runner: windows-2025-vs2026, make: test-example, timeout: 20 }
-          - { name: "verify: Compile exe (ubuntu-x64)",  runner: ubuntu-24.04,        make: verify-example, timeout: 15 }
-          - { name: "verify: Compile exe (macos-arm64)", runner: macos-15,            make: verify-example, timeout: 15 }
-          - { name: "verify: Compile exe (win-x64)",     runner: windows-2025-vs2026, make: verify-example, timeout: 20 }
+          # The rows of tool/support.yaml, written by `make support-write`. A
+          # row's limit is its check's unless the row states its own there.
+          # support:begin matrix
+          - { name: "pkg: Unit (ubuntu-x64)", runner: ubuntu-24.04, make: test-unit, timeout: 20, class: base }
+          - { name: "pkg: Unit (macos-arm64) [P]", runner: macos-15, make: test-unit, timeout: 20, class: portability }
+          - { name: "pkg: Unit (win-x64) [P]", runner: windows-2025-vs2026, make: test-unit, timeout: 35, class: portability }
+          - { name: "pkg: Web (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, chrome: true, headless-display: true, timeout: 30, class: base }
+          - { name: "pkg: Web (macos-arm64) [P]", runner: macos-15, make: test-web, chrome: true, timeout: 30, class: portability }
+          - { name: "pkg: Web (win-x64) [P]", runner: windows-2025-vs2026, make: test-web, chrome: true, timeout: 40, class: portability }
+          - { name: "pkg: Web Firefox (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "BROWSER=firefox", firefox: true, headless-display: true, timeout: 30, class: base }
+          - { name: "pkg: Web Firefox (macos-arm64) [P]", runner: macos-15, make: test-web, args: "BROWSER=firefox", firefox: true, timeout: 30, class: portability }
+          - { name: "pkg: Web Firefox (win-x64) [P]", runner: windows-2025-vs2026, make: test-web, args: "BROWSER=firefox", firefox: true, timeout: 40, class: portability }
+          - { name: "pkg: Web Safari (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=safari", safari: true, timeout: 30, class: base }
+          - { name: "int: CLI example (ubuntu-x64)", runner: ubuntu-24.04, make: test-example, timeout: 15, class: base }
+          - { name: "int: CLI example (macos-arm64) [P]", runner: macos-15, make: test-example, timeout: 15, class: portability }
+          - { name: "int: CLI example (win-x64) [P]", runner: windows-2025-vs2026, make: test-example, timeout: 20, class: portability }
+          - { name: "verify: Compile exe (ubuntu-x64)", runner: ubuntu-24.04, make: verify-example, timeout: 15, class: base }
+          - { name: "verify: Compile exe (macos-arm64) [P]", runner: macos-15, make: verify-example, timeout: 15, class: portability }
+          - { name: "verify: Compile exe (win-x64) [P]", runner: windows-2025-vs2026, make: verify-example, timeout: 20, class: portability }
+          # support:end matrix
 
     name: ${{ matrix.name }}
     runs-on: ${{ fromJSON(needs.inputs.outputs.runners)[matrix.runner] }}
@@ -141,29 +130,24 @@ jobs:
     steps:
       - name: Check filter
         id: filter
-        uses: whuppi/ci/actions/matrix-filter@v3.5.0
+        uses: whuppi/ci/actions/matrix-filter@v6.0.0
         with:
-          name: ${{ matrix.name }}
+          row: ${{ toJSON(matrix) }}
           filter: ${{ needs.inputs.outputs.filter }}
           portability: ${{ needs.inputs.outputs.portability }}
-          row-portability: ${{ matrix.portability || 'false' }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.filter.outputs.match == 'true'
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v3.5.0
+      - uses: whuppi/ci/actions/make-target@v6.0.0
         if: steps.filter.outputs.match == 'true'
         with:
-          make-target: ${{ matrix.make }}
-          chrome: ${{ matrix.chrome || 'false' }}
-          firefox: ${{ matrix.firefox || 'false' }}
-          safari: ${{ matrix.safari || 'false' }}
-          headless-display: ${{ matrix.headless-display || 'false' }}
+          row: ${{ toJSON(matrix) }}
       - name: Upload test results
         if: always() && steps.filter.outputs.match == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.make }}-${{ matrix.runner }}
+          name: ${{ matrix.make }}-${{ matrix.runner }}-${{ strategy.job-index }}
           path: test-results/
           if-no-files-found: ignore
 
@@ -216,7 +200,7 @@ jobs:
             echo "All jobs passed"
             exit 0
           fi
-          # The matrix was skipped: a push drops the ready-to-test label, and
+          # The matrix was skipped: a push drops the test-full label, and
           # any other label runs this workflow too. A skip passes only when
           # the PR changes nothing the matrix tests (docs), or when a run on
           # this same commit ran the whole matrix and passed it: its `Full
@@ -241,5 +225,5 @@ jobs:
           done
           echo "FAILED: the matrix never ran on $HEAD_SHA, and the PR changes:"
           printf '%s\n' "$tested" | sed -n '1,20p' | sed 's/^/  /'
-          echo "Add the ready-to-test label to run it."
+          echo "Add the test-full label to run it."
           exit 1

@@ -11,9 +11,9 @@ TEST_RESULTS_DIR ?= test-results
 TIMEOUT := $(if $(CI),--timeout=30x,)
 VERBOSE := $(if $(CI),--verbose,)
 
-.PHONY: check hooks \
+.PHONY: check hooks support support-write \
         analyze analyze-floor lint-shell platforms format test-guards \
-        test test-unit test-web test-web-firefox test-web-safari test-example verify-example \
+        test test-unit test-web test-example verify-example \
         clean
 
 # ═══════════════════════════════════════════════════════════════════
@@ -25,7 +25,19 @@ VERBOSE := $(if $(CI),--verbose,)
 #               Idempotent.
 # ═══════════════════════════════════════════════════════════════════
 
-check: lint-shell analyze analyze-floor platforms test-guards test test-example
+# support:begin make-check
+check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-example test-web
+# support:end make-check
+
+# The support file against what was written from it: the lists of ci.yml and
+# full-test.yml, the `check:` line above and docs/SUPPORT.md. `make
+# support-write` writes them again after a change of tool/support.yaml.
+support:
+	@$(DART) pub get --directory=tool/support_matrix > /dev/null
+	@$(DART) run tool/support_matrix/bin/support_matrix.dart check
+support-write:
+	@$(DART) pub get --directory=tool/support_matrix > /dev/null
+	@$(DART) run tool/support_matrix/bin/support_matrix.dart write
 
 hooks:
 	@git config core.hooksPath .githooks
@@ -60,8 +72,14 @@ hooks:
 #                     script and workflow run block.
 # ═══════════════════════════════════════════════════════════════════
 
+# cellar's own Dart: what `format` and `analyze` read. The Dart under tool/ is
+# stamped from whuppi/ci, where it is formatted, analyzed and tested: formatting
+# it here would make every copy drift, and analyzing it here needs the tool's
+# own packages, which a run that only analyzes has not fetched.
+FORMAT_DIRS := lib test example
+
 format:
-	@$(DART) format lib test tool example
+	@$(DART) format $(FORMAT_DIRS)
 
 # analyze_core.sh requires FLUTTER even in a pure-Dart package (it analyzes
 # a Flutter example when one exists; ours is one bare file, EXAMPLE_DIR="").
@@ -70,12 +88,12 @@ analyze:
 	@$(DART) pub get
 	@echo "=== Dart: format ==="
 	@if [ -n "$$CI" ]; then \
-	  $(DART) format --set-exit-if-changed lib test tool example; \
+	  $(DART) format --set-exit-if-changed $(FORMAT_DIRS); \
 	else \
-	  $(DART) format lib test tool example; \
+	  $(DART) format $(FORMAT_DIRS); \
 	fi
 	@echo "=== Dart: analyze (shared core) ==="
-	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="lib test tool example" EXAMPLE_DIR="" bash tool/analyze_core.sh
+	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="$(FORMAT_DIRS)" EXAMPLE_DIR="" bash tool/analyze_core.sh
 
 analyze-floor:
 	@$(DART) pub get >/dev/null
@@ -322,11 +340,10 @@ verify-example:
 	echo "✓ compiled release executable runs against cellar ($$out)"
 
 # The browser is a variable: `make test-web BROWSER=firefox` (or safari, on a
-# Mac). Chrome is the default and what `make check` runs. The matrix runs the
-# other engines through the two targets below, since a matrix row names a
-# target. What each browser needs on a CI machine (Firefox's persistence
-# prompt answered, Safari's automation switched on) is set up by the row's
-# `firefox: true` or `safari: true`, never here.
+# Mac). Chrome is the default and what `make check` runs. A row of the support
+# file passes BROWSER as its make argument. What each browser needs on a CI
+# machine (Firefox's persistence prompt answered, Safari's automation switched
+# on) is set up by the row's `firefox: true` or `safari: true`, never here.
 BROWSER ?= chrome
 
 test-web:
@@ -341,12 +358,6 @@ test-web:
 	rm -f $(TEST_RESULTS_DIR)/web.json; \
 	$(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
 	$(DART) tool/web_report_check.dart $(TEST_RESULTS_DIR)/web.json $(BROWSER)
-
-test-web-firefox: BROWSER := firefox
-test-web-firefox: test-web
-
-test-web-safari: BROWSER := safari
-test-web-safari: test-web
 
 # ═══════════════════════════════════════════════════════════════════
 # § 4 — Clean

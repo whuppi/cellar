@@ -1,0 +1,70 @@
+# cellar: what runs where, and why. tool/support_matrix reads this file; the path
+# filter and the quick list of ci.yml, the rows of full-test.yml, the `check:`
+# line of the Makefile and docs/SUPPORT.md are written from it (`make
+# support-write`), and `make support` fails when one of them was edited by hand.
+row_keys: tool/row_keys.txt
+doc: docs/SUPPORT.md
+generated: [.github/workflows/ci.yml, .github/workflows/full-test.yml, Makefile]
+
+runners:
+  ubuntu-24.04:        { label: ubuntu-x64,  at: { system: linux,   host: linux } }
+  macos-15:            { label: macos-arm64, at: { system: macos,   host: macos } }
+  windows-2025-vs2026: { label: win-x64,     at: { system: windows, host: windows } }
+
+paths:
+  code: [lib/**, test/**, example/**, pubspec.yaml, analysis_options.yaml]
+
+checks:
+  lint-shell:     { kind: static, label: Shell lint, paths: [code], timeout: 10 }
+  analyze:        { kind: static, label: Analyze, paths: [code], timeout: 15 }
+  analyze-floor:  { kind: static, label: Analyze floor, paths: [code], timeout: 15 }
+  platforms:      { kind: static, label: Platforms, paths: [code], timeout: 15 }
+  test-guards:    { kind: static, label: Guards, timeout: 15 }
+  support:        { kind: static, label: Support file, paths: [code], timeout: 10 }
+  test-unit:      { kind: pkg, label: Unit, world: native, paths: [code], timeout: 20 }
+  test-example:   { kind: int, label: CLI example, world: native, paths: [code], timeout: 15 }
+  verify-example: { kind: verify, label: Compile exe, world: native, paths: [code], timeout: 15, in_check: "it compiles a release executable; Full Test runs it" }
+  test-web:       { kind: pkg, label: Web, world: web, paths: [code], timeout: 30 }
+
+worlds:
+  native:
+    view: [system]
+    factors:
+      check:  { from: check }
+      system: { from: runner, values: [linux, macos, windows] }
+  web:
+    view: [browser, host]
+    factors:
+      check:   { from: check }
+      browser:
+        arg: BROWSER
+        values:
+          chrome:  { label: Chrome,  capabilities: { chrome: true } }
+          firefox: { label: Firefox, capabilities: { firefox: true } }
+          safari:  { label: Safari,  capabilities: { safari: true } }
+      host:
+        from: runner
+        values:
+          linux:   { capabilities: { headless-display: true } }
+          macos:   {}
+          windows: {}
+    never:
+      - { at: { browser: safari, host: [linux, windows] }, why: "Safari exists on macOS only" }
+
+rows:
+  - { cell: native/test-unit/linux,        runner: ubuntu-24.04 }
+  - { cell: native/test-unit/macos,        runner: macos-15 }
+  - { cell: native/test-unit/windows,      runner: windows-2025-vs2026, timeout: 35 }
+  - { cell: web/test-web/chrome/linux,     runner: ubuntu-24.04 }
+  - { cell: web/test-web/chrome/macos,     runner: macos-15 }
+  - { cell: web/test-web/chrome/windows,   runner: windows-2025-vs2026, timeout: 40 }
+  - { cell: web/test-web/firefox/linux,    runner: ubuntu-24.04 }
+  - { cell: web/test-web/firefox/macos,    runner: macos-15 }
+  - { cell: web/test-web/firefox/windows,  runner: windows-2025-vs2026, timeout: 40 }
+  - { cell: web/test-web/safari/macos,     runner: macos-15 }
+  - { cell: native/test-example/linux,     runner: ubuntu-24.04 }
+  - { cell: native/test-example/macos,     runner: macos-15 }
+  - { cell: native/test-example/windows,   runner: windows-2025-vs2026, timeout: 20 }
+  - { cell: native/verify-example/linux,   runner: ubuntu-24.04 }
+  - { cell: native/verify-example/macos,   runner: macos-15 }
+  - { cell: native/verify-example/windows, runner: windows-2025-vs2026, timeout: 20 }

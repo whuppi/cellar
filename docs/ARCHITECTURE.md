@@ -407,9 +407,9 @@ tool/                         ← scripts; the stamped ones are listed in
   check_migration.sh          ← the migration guide wall (this repo's own)
   commit-types.txt            ← the commit types the commit-msg hook accepts
   versions.env                ← PANA_VERSION, the one pin local to this repo
-  stamped-files.txt           ← the list of stamped scripts
-  ci/
-    upgrade.sh                ← CI-only, never run by make: bumps versions.env
+  stamped-files.txt           ← the list of stamped files
+  support.yaml                ← what runs where, and why; the rows are written from it
+  support/                    ← the stamped tool that reads it (`make support`)
 docs/                         ← this file, UPDATING, CAPABILITY_ROADMAP, MIGRATION
 assets/                       ← the README banner images
 ```
@@ -2575,7 +2575,7 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | `analyze`, `analyze-floor`, `lint-shell`, `platforms` | The static gates: resolve, format and analyze; analyze `lib/` against the oldest allowed dependencies; shell lint; pana platform attribution. |
 | `test-guards` | The mechanical rules over the test suite and the changelogs (see **Test architecture**). |
 | `test`, `test-unit`, `test-web` | Run the batteries: on the VM, in a real browser, or both. The browser is Chrome unless `BROWSER` names another (see **Browsers**). |
-| `test-web-firefox`, `test-web-safari` | `test-web` with `BROWSER` set, for a matrix row, which names a target. |
+| `support`, `support-write` | Check `tool/support.yaml` against the lists written from it (the quick list of `ci.yml`, the rows of `full-test.yml`, the `check:` line, `docs/SUPPORT.md`); write them again. |
 | `test-example` | Run the example battery, which pins the output of `example/main.dart`. |
 | `verify-example` | Compile `example/main.dart` to a release executable and run it. |
 | `hooks`, `format`, `clean` | Local helpers; no workflow calls them. |
@@ -2587,7 +2587,7 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | Workflow | Trigger | Kind |
 |---|---|---|
 | `ci.yml` | Pull request to `dev` or `prod`; manual dispatch with a runner choice | Local: one job per gate target through the `make-target` action, and a `CI Gate` job that evaluates them |
-| `full-test.yml` | The `ready-to-test` label on a pull request; Mondays at 03:00 UTC on `dev`; manual dispatch with a portability toggle and a filter | Local: a matrix of `test-unit`, `test-web` (one group of rows per browser), `test-example` and `verify-example` across Linux, macOS and Windows |
+| `full-test.yml` | The `test-full` label on a pull request; Mondays at 03:00 UTC on `dev`; manual dispatch with a portability toggle and a filter | Local: a matrix of `test-unit`, `test-web` (one group of rows per browser), `test-example` and `verify-example` across Linux, macOS and Windows |
 | `debug-ssh.yml` | Manual dispatch | Local: opens an SSH session to a runner through a `whuppi/ci` action |
 | `upgrade-check.yml` | Daily at 08:00 UTC; manual dispatch | The `shared` job is a thin caller of the `whuppi/ci` reusable workflow; the `pins` job is local (see `docs/UPDATING.md`, **Flutter version pinning**) |
 | `release.yml` | A push to `dev` or `prod` that touches `CHANGELOG.pre.md` or `CHANGELOG.md`; manual dispatch | Thin caller of the `whuppi/ci` release workflow |
@@ -2596,7 +2596,7 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | `retry.yml` | A `CI` or `Full Test` run completes (`workflow_run`) | Thin caller |
 | `unattended-failures.yml` | Daily at 09:00 UTC; manual dispatch | Thin caller: one issue labelled `ci-unattended-failure` while the newest scheduled `Full Test` run is red |
 | `auto-close.yml` | Daily at 09:00 UTC; an issue labeled or commented | Thin caller |
-| `labels.yml` | A push to `dev` that touches `.github/labels.json`; manual dispatch | Thin caller |
+| `labels.yml` | A push to `dev` that touches `tool/labels.json`; manual dispatch | Thin caller |
 
 A thin caller holds triggers, permissions and inputs; the jobs are in
 `whuppi/ci`. The privileged triggers (`pull_request_target`,

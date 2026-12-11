@@ -65,7 +65,7 @@ moves by hand only when the code needs a newer Dart.
 |---|---|---|
 | `.fvmrc` | The Flutter SDK release | The `flutter-sdk` job of the shared `upgrade-check.yml`: a draft pull request from `chore/flutter-sdk`, daily at 08:00 UTC |
 | `pubspec.lock` | The resolved dependency versions | The `lockfiles` job of the same workflow (`chore/lockfiles`, in-range updates); Dependabot (weekly, pub only, into `dev`) for the constraints |
-| `tool/versions.env`, `PANA_VERSION` | The pana version the `platforms` gate runs | The local `pins` job of `upgrade-check.yml`, which runs `tool/ci/upgrade.sh apply` and opens a draft pull request from `chore/pins`; the script tracks the latest pana on pub.dev |
+| `tool/versions.env`, `PANA_VERSION` | The pana version the `platforms` gate runs | The `pins` job of the shared `upgrade-check.yml` (`pins: true`), which raises the pins every package shares and opens a draft pull request from `chore/pins`; it tracks the latest pana on pub.dev |
 | Every `uses:` ref in `.github/` | The `whuppi/ci` version and the third-party action SHAs | The `action-refs` sweep of the same workflow (`chore/action-refs`); Dependabot has no `github-actions` entry on purpose |
 | The fvm, Chrome and gate-binary pins | The tools the shared actions install | `whuppi/ci` itself; they arrive with a `whuppi/ci` release |
 
@@ -92,7 +92,7 @@ still break is code, which the steps below find.
 4. Run `make check`. A failure of `analyze-floor` after a fix means the
    fix uses an API newer than a lower bound in `pubspec.yaml`; raise the
    bound (S1, step 3).
-5. Add the `ready-to-test` label and read every row of the Full Test run.
+5. Add the `test-full` label and read every row of the Full Test run.
 6. Merge the pull request whole, or keep it open.
 
 There is no second pass over an app template: `example/` holds one Dart
@@ -321,9 +321,11 @@ rows, never a new test file.
 2. What the machine needs goes into a `whuppi/ci` capability, set by a
    flag on the row (`firefox: true`, `safari: true`), never into the
    `Makefile`.
-3. Add a target that sets `BROWSER` (as `test-web-firefox` does) and the
-   rows in `full-test.yml`: one per system that can host the browser, the
-   first the core row, the others marked `portability: true`.
+3. Add the browser as a value of the `browser` factor in `tool/support.yaml`,
+   with the row key that sets its machine up, and a row for each system that
+   can host it; then `make support-write`. The rows of `full-test.yml` are
+   written from that file, never by hand: the first system is the base row
+   and the tool marks the others as portability rows.
 4. Never add a skip for the browser. When it truly behaves differently,
    the test states what it expects there.
 5. Update the comment beside the web rows: what is now run, and what stays
