@@ -38,12 +38,8 @@ List<Problem> checkRowKeys(Model model, Set<String> known) {
   void inspect(String at, Map<String, String> capabilities) {
     for (final String key in capabilities.keys) {
       if (!known.contains(key)) {
-        problems.add(
-          Problem(
-            'unknown-capability',
-            '$at.$key: "$key" is not a key the row actions know',
-          ),
-        );
+        problems.add(Problem('unknown-capability',
+            '$at.$key: "$key" is not a key the row actions know'));
       }
     }
   }
@@ -54,10 +50,8 @@ List<Problem> checkRowKeys(Model model, Set<String> known) {
   for (final World world in model.worlds) {
     for (final Factor factor in world.factors) {
       for (final FactorValue value in factor.values) {
-        inspect(
-          'worlds.${world.name}.factors.${factor.name}.values.${value.name}.capabilities',
-          value.capabilities,
-        );
+        inspect('worlds.${world.name}.factors.${factor.name}.values.${value.name}.capabilities',
+            value.capabilities);
       }
     }
   }

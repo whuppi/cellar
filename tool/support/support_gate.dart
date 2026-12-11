@@ -108,9 +108,7 @@ int _run(List<String> args) {
           flutterRef != null ||
           bcdFile != null ||
           nativeFile != null)) {
-    return _usageError(
-      '--flutter, --flutter-ref, --bcd and --native belong to lock',
-    );
+    return _usageError('--flutter, --flutter-ref, --bcd and --native belong to lock');
   }
 
   final Model model;
@@ -143,14 +141,7 @@ int _run(List<String> args) {
     case 'suggest':
       return _suggest(model, positional[1]);
     case 'lock':
-      return _lock(
-        model,
-        flutterFile!,
-        flutterRef!,
-        bcdFile,
-        nativeFile,
-        useCache,
-      );
+      return _lock(model, flutterFile!, flutterRef!, bcdFile, nativeFile, useCache);
     case 'doc':
       return _doc(model);
     case 'probe':
@@ -189,9 +180,7 @@ int _usageError(String message) {
   if (!file.existsSync()) {
     return (
       null,
-      <Problem>[
-        Problem('missing-lock', '${model.lock}: the file does not exist'),
-      ],
+      <Problem>[Problem('missing-lock', '${model.lock}: the file does not exist')],
     );
   }
   try {
@@ -199,22 +188,17 @@ int _usageError(String message) {
     final Lock built = buildLock(model, lock.cards, lock.flutterRef);
     final Set<String> have = lock.ranges.keys.toSet();
     final Set<String> want = built.ranges.keys.toSet();
-    final bool same =
-        have.length == want.length &&
+    final bool same = have.length == want.length &&
         have.containsAll(want) &&
-        want.every(
-          (String name) =>
-              jsonEncode(lock.ranges[name]!.toJson()) ==
-              jsonEncode(built.ranges[name]!.toJson()),
-        );
+        want.every((String name) =>
+            jsonEncode(lock.ranges[name]!.toJson()) ==
+            jsonEncode(built.ranges[name]!.toJson()));
     if (!same) {
       return (
         null,
         <Problem>[
-          Problem(
-            'stale-lock',
-            '${model.lock}: the ranges differ from what the model and the lock\'s cards yield; run lock',
-          ),
+          Problem('stale-lock',
+              '${model.lock}: the ranges differ from what the model and the lock\'s cards yield; run lock'),
         ],
       );
     }
@@ -232,9 +216,7 @@ int _usageError(String message) {
   } on LockProblem catch (error) {
     return (
       null,
-      <Problem>[
-        Problem('stale-lock', '${model.lock}: ${error.problem.message}'),
-      ],
+      <Problem>[Problem('stale-lock', '${model.lock}: ${error.problem.message}')],
     );
   }
 }
@@ -360,14 +342,8 @@ int _lock(
   }
   final Seams? seams = model.seams;
   if (seams != null) {
-    final (int?, Lock?) withCalls = _lockCalls(
-      model,
-      lock,
-      seams,
-      bcdFile,
-      nativeFile,
-      useCache,
-    );
+    final (int?, Lock?) withCalls =
+        _lockCalls(model, lock, seams, bcdFile, nativeFile, useCache);
     if (withCalls.$1 != null) {
       return withCalls.$1!;
     }
@@ -434,13 +410,8 @@ int _lock(
   }
   return (
     null,
-    Lock(
-      lock.flutterRef,
-      lock.cards,
-      lock.ranges,
-      sources: sources,
-      calls: resolved.calls,
-    ),
+    Lock(lock.flutterRef, lock.cards, lock.ranges,
+        sources: sources, calls: resolved.calls),
   );
 }
 
@@ -472,12 +443,8 @@ _Analysis _analyse(Model model, Lock? lock) {
     roadmapText = File(roadmapPath).readAsStringSync();
   }
   final Derived derived = deriveRows(model, lock);
-  final Generated generated = generateBlocks(
-    model,
-    derived.rows,
-    lock,
-    _pubspecText(model),
-  );
+  final Generated generated =
+      generateBlocks(model, derived.rows, lock, _pubspecText(model));
   final List<WorldReport> reports = <WorldReport>[
     for (final World world in model.worlds)
       judge(world, derived.rows, roadmapText),
@@ -498,12 +465,12 @@ _Analysis _analyse(Model model, Lock? lock) {
 
 /// The text of the model's document.
 String _docText(Model model, Lock? lock, _Analysis analysis) => renderDoc(
-  model,
-  lock,
-  analysis.derived.rows,
-  analysis.reports,
-  analysis.problems,
-);
+      model,
+      lock,
+      analysis.derived.rows,
+      analysis.reports,
+      analysis.problems,
+    );
 
 int _check(Model model, bool useCache) {
   final (Lock?, List<Problem>) loaded = _loadLock(model);
@@ -521,12 +488,8 @@ int _check(Model model, bool useCache) {
       return 2;
     }
     if (lock == null || !_sameLines(scanned, callLines(lock))) {
-      problems.add(
-        Problem(
-          'stale-lock',
-          '${model.lock}: the calls differ from what the seam folders hold; run lock',
-        ),
-      );
+      problems.add(Problem('stale-lock',
+          '${model.lock}: the calls differ from what the seam folders hold; run lock'));
     }
   }
   final _Analysis analysis = _analyse(model, lock);
@@ -557,12 +520,8 @@ int _check(Model model, bool useCache) {
     if (!file.existsSync()) {
       problems.add(Problem('stale-doc', '$docPath: the file does not exist'));
     } else if (file.readAsStringSync() != _docText(model, lock, analysis)) {
-      problems.add(
-        Problem(
-          'stale-doc',
-          '$docPath: differs from what the model yields; run write',
-        ),
-      );
+      problems.add(Problem('stale-doc',
+          '$docPath: differs from what the model yields; run write'));
     }
   }
   final String? probePath = model.probe;
@@ -572,16 +531,10 @@ int _check(Model model, bool useCache) {
     if (probe.$2 != null) {
       problems.add(probe.$2!);
     } else if (!file.existsSync()) {
-      problems.add(
-        Problem('stale-probe', '$probePath: the file does not exist'),
-      );
+      problems.add(Problem('stale-probe', '$probePath: the file does not exist'));
     } else if (file.readAsStringSync() != probe.$1) {
-      problems.add(
-        Problem(
-          'stale-probe',
-          '$probePath: differs from what the model yields; run write',
-        ),
-      );
+      problems.add(Problem('stale-probe',
+          '$probePath: differs from what the model yields; run write'));
     }
   }
   _printProblems(problems);
@@ -601,10 +554,7 @@ String _summary(WorldReport report) => 'support: ${reportSummary(report)}';
   if (lock == null) {
     return (
       null,
-      Problem(
-        'stale-probe',
-        '${model.probe}: the model has no lock to take calls from',
-      ),
+      Problem('stale-probe', '${model.probe}: the model has no lock to take calls from'),
     );
   }
   try {
@@ -676,12 +626,8 @@ int _write(Model model) {
     if (text == null) {
       continue;
     }
-    final String after = rewrite(
-      text,
-      analysis.generated.blocks,
-      problems,
-      path,
-    );
+    final String after =
+        rewrite(text, analysis.generated.blocks, problems, path);
     if (after != text) {
       changed[path] = after;
     }
@@ -728,18 +674,16 @@ int _rows(Model model) {
   }
   final Derived derived = deriveRows(model, loaded.$1);
   for (final RunRow row in derived.rows) {
-    stdout.writeln(
-      <String>[
-        row.name,
-        rowClassName(row.rowClass),
-        row.runner,
-        row.check,
-        row.args.isEmpty ? '-' : row.args.join(' '),
-        row.capabilities.isEmpty ? '-' : _capabilityText(row.capabilities),
-        '${row.timeout}',
-        row.cell,
-      ].join(' | '),
-    );
+    stdout.writeln(<String>[
+      row.name,
+      rowClassName(row.rowClass),
+      row.runner,
+      row.check,
+      row.args.isEmpty ? '-' : row.args.join(' '),
+      row.capabilities.isEmpty ? '-' : _capabilityText(row.capabilities),
+      '${row.timeout}',
+      row.cell,
+    ].join(' | '));
   }
   _printProblems(derived.problems);
   return derived.problems.isEmpty ? 0 : 1;
@@ -756,12 +700,8 @@ int _block(Model model, String name) {
     return 1;
   }
   final Derived derived = deriveRows(model, loaded.$1);
-  final Generated generated = generateBlocks(
-    model,
-    derived.rows,
-    loaded.$1,
-    _pubspecText(model),
-  );
+  final Generated generated =
+      generateBlocks(model, derived.rows, loaded.$1, _pubspecText(model));
   final String? text = generated.blocks[name];
   if (text == null) {
     return _usageError('no block named $name');
@@ -792,11 +732,8 @@ int _suggest(Model model, String worldName) {
   }
   final Derived derived = deriveRows(model, loaded.$1);
   final Placement placement = placeRuns(world, derived.rows);
-  final List<Cell> cells = suggest(
-    world,
-    existing(world),
-    placement.rowsByCellId.keys.toSet(),
-  );
+  final List<Cell> cells =
+      suggest(world, existing(world), placement.rowsByCellId.keys.toSet());
   for (final Cell cell in cells) {
     stdout.writeln(cell.id);
   }
@@ -842,9 +779,8 @@ int _cell(Model model, String id) {
   final StringBuffer make = StringBuffer('make ${check.name}');
   final List<String> runner = <String>[];
   final List<String> ranges = <String>[];
-  final Map<String, String> capabilities = Map<String, String>.of(
-    check.capabilities,
-  );
+  final Map<String, String> capabilities =
+      Map<String, String>.of(check.capabilities);
   for (int i = 0; i < world.factors.length; i++) {
     final Factor factor = world.factors[i];
     final String value = cell.values[i];
@@ -863,30 +799,24 @@ int _cell(Model model, String id) {
       continue;
     }
     final String? rangeName = rangeNameFor(factor, cell.value);
-    final RangeFacts? facts = rangeName == null
-        ? null
-        : lock?.ranges[rangeName];
+    final RangeFacts? facts = rangeName == null ? null : lock?.ranges[rangeName];
     for (final MapEntry<String, String> entry
         in factor.valueNamed(value).capabilities.entries) {
       final String? filled = fillForRange(model, lock, rangeName, entry.value);
       if (filled == null) {
-        _printProblems(<Problem>[
-          noNumber(model, lock, rangeName, entry.value, id)!,
-        ]);
+        _printProblems(
+            <Problem>[noNumber(model, lock, rangeName, entry.value, id)!]);
         return 1;
       }
       capabilities[entry.key] = filled;
     }
     final String? number = switch (value) {
-      'floor' =>
-        rangeName == null ? null : effectiveFloor(model, lock, rangeName),
+      'floor' => rangeName == null ? null : effectiveFloor(model, lock, rangeName),
       'newest' => facts?.newest,
       _ => null,
     };
     if (facts != null && number != null) {
-      ranges.add(
-        'range: ${factor.name}=$value is $number of "${facts.phrase}"',
-      );
+      ranges.add('range: ${factor.name}=$value is $number of "${facts.phrase}"');
     }
   }
   stdout.writeln(make);

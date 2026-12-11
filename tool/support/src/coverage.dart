@@ -8,8 +8,8 @@ class Coverage {
   /// Creates the coverage of [world], whose existing cells are [existing]
   /// and whose run cells are those with an id in [runIds].
   Coverage(this.world, this.existing, this.runIds)
-    : pairs = _countingPairs(world),
-      _seen = <String>{} {
+      : pairs = _countingPairs(world),
+        _seen = <String>{} {
     for (final Cell cell in existing) {
       if (runIds.contains(cell.id)) {
         for (final (int, int) pair in pairs) {
@@ -65,12 +65,8 @@ class Coverage {
       for (final Cell cell in existing) {
         final String text = combo(cell);
         if (!run.contains(text) && reported.add(text)) {
-          problems.add(
-            Problem(
-              'group-not-run',
-              '${world.name}: $text occurs in a cell but in no run cell',
-            ),
-          );
+          problems.add(Problem('group-not-run',
+              '${world.name}: $text occurs in a cell but in no run cell'));
         }
       }
     }
@@ -82,11 +78,9 @@ List<(int, int)> _countingPairs(World world) {
   final List<(int, int)> pairs = <(int, int)>[];
   for (int i = 0; i < world.factors.length; i++) {
     for (int j = i + 1; j < world.factors.length; j++) {
-      final bool independent = world.independent.any(
-        (Independent d) =>
-            d.factors.contains(world.factors[i].name) &&
-            d.factors.contains(world.factors[j].name),
-      );
+      final bool independent = world.independent.any((Independent d) =>
+          d.factors.contains(world.factors[i].name) &&
+          d.factors.contains(world.factors[j].name));
       if (!independent) {
         pairs.add((i, j));
       }

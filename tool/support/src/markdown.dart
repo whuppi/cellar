@@ -92,14 +92,14 @@ void _table(StringBuffer out, List<String> head, List<List<String>> body) {
 
 /// The verdict word of [proof]; null is a cell nothing judges.
 String _word(Proof? proof) => switch (proof) {
-  null => '🟥 **NONE**',
-  Proof.run => '🟩 run',
-  Proof.covered => '🟦 pairs',
-  Proof.argued => '🟨 argued',
-  Proof.upstream => '🟪 upstream',
-  Proof.todo => '🟧 todo',
-  Proof.impossible => '⬛ impossible',
-};
+      null => '🟥 **NONE**',
+      Proof.run => '🟩 run',
+      Proof.covered => '🟦 pairs',
+      Proof.argued => '🟨 argued',
+      Proof.upstream => '🟪 upstream',
+      Proof.todo => '🟧 todo',
+      Proof.impossible => '⬛ impossible',
+    };
 
 /// Writes the table of problem counts by kind, or says there is none.
 void _problems(StringBuffer out, List<Problem> problems) {
@@ -114,14 +114,10 @@ void _problems(StringBuffer out, List<Problem> problems) {
   for (final Problem problem in problems) {
     counts[problem.kind] = (counts[problem.kind] ?? 0) + 1;
   }
-  _table(
-    out,
-    <String>['Kind', 'Count'],
-    <List<String>>[
-      for (final String kind in counts.keys.toList()..sort())
-        <String>[_cell(kind), _cell('${counts[kind]}')],
-    ],
-  );
+  _table(out, <String>['Kind', 'Count'], <List<String>>[
+    for (final String kind in counts.keys.toList()..sort())
+      <String>[_cell(kind), _cell('${counts[kind]}')],
+  ]);
 }
 
 /// Writes the table of what the README promises, one line per claim.
@@ -144,15 +140,18 @@ void _versions(StringBuffer out, Model model, Lock lock) {
       _source(model.ranges[claim.range], claim.target, lock.flutterRef),
     ]);
   }
-  _table(out, <String>[
-    'Target',
-    'Architectures',
-    'Supported',
-    'Floor',
-    'Newest',
-    'May also run from',
-    'Source',
-  ], body);
+  _table(
+      out,
+      <String>[
+        'Target',
+        'Architectures',
+        'Supported',
+        'Floor',
+        'Newest',
+        'May also run from',
+        'Source',
+      ],
+      body);
 }
 
 /// The cell that says where a range's numbers come from: a link named
@@ -168,9 +167,7 @@ String _source(RangeSource? range, String target, String ref) {
       .replaceAll('(', '%28')
       .replaceAll(')', '%29')
       .replaceAll('|', '%7C');
-  final String text = _cell(
-    target,
-  ).replaceAll('[', r'\[').replaceAll(']', r'\]');
+  final String text = _cell(target).replaceAll('[', r'\[').replaceAll(']', r'\]');
   return '[$text]($link)';
 }
 
@@ -195,32 +192,24 @@ void _calls(
   final List<String> ids = trackedIds(model, kind);
   out.writeln('## $title');
   out.writeln();
-  out.writeln(
-    'Every call the code makes outside the package, and the first '
-    'version that has it. Found by scanning '
-    '${folders.map((String f) => '`$f`').join(', ')}.',
-  );
+  out.writeln('Every call the code makes outside the package, and the first '
+      'version that has it. Found by scanning '
+      '${folders.map((String f) => '`$f`').join(', ')}.');
   out.writeln();
-  _table(
-    out,
-    <String>['Call', 'Data', ...ids, 'Note'],
-    <List<String>>[
-      for (final LockCall call in calls)
-        <String>[
-          _cell(call.call.substring(call.call.indexOf(' ') + 1), code: true),
-          call.key == null ? '' : _cell(call.key!, code: true),
-          for (final String id in ids) _cell(call.since?[id] ?? ''),
-          _cell(
-            <String>[
-              if (call.note != null) call.note!,
-              if (call.partial != null) 'in part: ${call.partial!.join(', ')}',
-              if (exceptionFor(model, call) case final CallException e)
-                '${e.how.name}: ${e.why}',
-            ].join('; '),
-          ),
-        ],
-    ],
-  );
+  _table(out, <String>['Call', 'Data', ...ids, 'Note'], <List<String>>[
+    for (final LockCall call in calls)
+      <String>[
+        _cell(call.call.substring(call.call.indexOf(' ') + 1), code: true),
+        call.key == null ? '' : _cell(call.key!, code: true),
+        for (final String id in ids) _cell(call.since?[id] ?? ''),
+        _cell(<String>[
+          if (call.note != null) call.note!,
+          if (call.partial != null) 'in part: ${call.partial!.join(', ')}',
+          if (exceptionFor(model, call) case final CallException e)
+            '${e.how.name}: ${e.why}',
+        ].join('; ')),
+      ],
+  ]);
 }
 
 /// The cells of a region as `factor=value|value, factor=value`.
@@ -262,8 +251,7 @@ List<List<String>> _product(List<Factor> factors) {
   for (final Factor factor in factors) {
     product = <List<String>>[
       for (final List<String> prefix in product)
-        for (final String value in factor.valueNames)
-          <String>[...prefix, value],
+        for (final String value in factor.valueNames) <String>[...prefix, value],
     ];
   }
   return product;
@@ -293,10 +281,8 @@ void _grid(
   Map<String, Verdict> byId,
   String check,
 ) {
-  out.writeln(
-    '### `make $check`: each target, normal and with one thing '
-    'changed',
-  );
+  out.writeln('### `make $check`: each target, normal and with one thing '
+      'changed');
   out.writeln();
 
   final List<Factor> view = <Factor>[
@@ -306,8 +292,7 @@ void _grid(
   final List<(String, String?, String?)> columns = <(String, String?, String?)>[
     ('normal', null, null),
     for (final Factor factor in world.factors)
-      if (factor.from != FactorSource.check &&
-          !world.view.contains(factor.name))
+      if (factor.from != FactorSource.check && !world.view.contains(factor.name))
         for (final FactorValue value in factor.values.skip(1))
           (_columnName(model, factor, value, lock), factor.name, value.name),
   ];
@@ -334,10 +319,14 @@ void _grid(
       body.add(<String>[_cell(picked.join(' / ')), ...line]);
     }
   }
-  _table(out, <String>[
-    _cell(world.view.join(' / ')),
-    for (final (String, String?, String?) column in columns) _cell(column.$1),
-  ], body);
+  _table(
+    out,
+    <String>[
+      _cell(world.view.join(' / ')),
+      for (final (String, String?, String?) column in columns) _cell(column.$1),
+    ],
+    body,
+  );
 }
 
 /// Writes the table of the rows of [world] with the command that runs each.
@@ -377,20 +366,16 @@ void _rules(StringBuffer out, World world, WorldReport report) {
   }
   out.writeln('### Rules for what does not run');
   out.writeln();
-  _table(
-    out,
-    <String>['Rule', 'Where', 'Proof', 'Why', 'Cells'],
-    <List<String>>[
-      for (int i = 0; i < world.rules.length; i++)
-        <String>[
-          _cell('${i + 1}'),
-          _cell(_regionText(world.rules[i].at), code: true),
-          _cell(world.rules[i].proof.name),
-          _cell(world.rules[i].why),
-          _cell('${judged[i]}'),
-        ],
-    ],
-  );
+  _table(out, <String>['Rule', 'Where', 'Proof', 'Why', 'Cells'], <List<String>>[
+    for (int i = 0; i < world.rules.length; i++)
+      <String>[
+        _cell('${i + 1}'),
+        _cell(_regionText(world.rules[i].at), code: true),
+        _cell(world.rules[i].proof.name),
+        _cell(world.rules[i].why),
+        _cell('${judged[i]}'),
+      ],
+  ]);
 }
 
 /// Writes the table of the exclusions the model states for [world]; the ones
@@ -405,14 +390,10 @@ void _never(StringBuffer out, World world) {
   }
   out.writeln('### Cannot exist');
   out.writeln();
-  _table(
-    out,
-    <String>['Where', 'Why'],
-    <List<String>>[
-      for (final Never item in stated)
-        <String>[_cell(_regionText(item.at), code: true), _cell(item.why)],
-    ],
-  );
+  _table(out, <String>['Where', 'Why'], <List<String>>[
+    for (final Never item in stated)
+      <String>[_cell(_regionText(item.at), code: true), _cell(item.why)],
+  ]);
 }
 
 /// What a cell's verdict comes from, as text.
@@ -429,23 +410,17 @@ String _from(Verdict verdict) {
 /// Writes the folded list of every cell of the world with its verdict.
 void _cells(StringBuffer out, WorldReport report) {
   out.writeln('<details>');
-  out.writeln(
-    '<summary>All ${report.verdicts.length} cells of '
-    '${report.world.name}</summary>',
-  );
+  out.writeln('<summary>All ${report.verdicts.length} cells of '
+      '${report.world.name}</summary>');
   out.writeln();
-  _table(
-    out,
-    <String>['Cell', 'Verdict', 'From'],
-    <List<String>>[
-      for (final Verdict verdict in report.verdicts)
-        <String>[
-          _cell(verdict.cell.id, code: true),
-          _cell(_word(verdict.proof)),
-          _cell(_from(verdict)),
-        ],
-    ],
-  );
+  _table(out, <String>['Cell', 'Verdict', 'From'], <List<String>>[
+    for (final Verdict verdict in report.verdicts)
+      <String>[
+        _cell(verdict.cell.id, code: true),
+        _cell(_word(verdict.proof)),
+        _cell(_from(verdict)),
+      ],
+  ]);
   out.writeln('</details>');
   out.writeln();
 }

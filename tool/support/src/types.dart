@@ -99,8 +99,8 @@ enum FactorSource {
 class FactorRange {
   /// Creates a range that is the same for every cell.
   const FactorRange.named(String this.name)
-    : by = null,
-      of = const <String, String>{};
+      : by = null,
+        of = const <String, String>{};
 
   /// Creates a range chosen by the value the cell has for the factor [by].
   const FactorRange.chosen(String this.by, this.of) : name = null;
@@ -136,9 +136,8 @@ class Factor {
   final FactorRange? range;
 
   /// The names of the values, in order.
-  List<String> get valueNames => <String>[
-    for (final FactorValue v in values) v.name,
-  ];
+  List<String> get valueNames =>
+      <String>[for (final FactorValue v in values) v.name];
 
   /// The value named [name].
   FactorValue valueNamed(String name) =>
@@ -621,12 +620,7 @@ class Verdict {
 /// Everything the gate found about one world.
 class WorldReport {
   /// Creates a report.
-  const WorldReport(
-    this.world,
-    this.combinations,
-    this.verdicts,
-    this.problems,
-  );
+  const WorldReport(this.world, this.combinations, this.verdicts, this.problems);
 
   /// The world reported.
   final World world;

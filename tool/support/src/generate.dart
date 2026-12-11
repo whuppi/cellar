@@ -21,11 +21,7 @@ class Generated {
 }
 
 /// The paths every path filter lists besides the model's own globs.
-const List<String> _alwaysListed = <String>[
-  'Makefile',
-  '.github/**',
-  'tool/**',
-];
+const List<String> _alwaysListed = <String>['Makefile', '.github/**', 'tool/**'];
 
 /// Generates the blocks `matrix`, `fast`, `paths`, `make-check` and, for a
 /// model with claims, `readme`.
@@ -49,23 +45,33 @@ Generated generateBlocks(
 
   final List<String> matrix = <String>[
     for (final RunRow row in rows)
-      '- { ${<String>['name: "${row.name}"', 'runner: ${row.runner}', 'make: ${row.check}', if (row.args.isNotEmpty) 'args: "${row.args.join(' ')}"', for (final MapEntry<String, String> c in row.capabilities.entries) '${c.key}: ${c.value}', 'timeout: ${row.timeout}', 'class: ${rowClassName(row.rowClass)}'].join(', ')} }',
+      '- { ${<String>[
+        'name: "${row.name}"',
+        'runner: ${row.runner}',
+        'make: ${row.check}',
+        if (row.args.isNotEmpty) 'args: "${row.args.join(' ')}"',
+        for (final MapEntry<String, String> c in row.capabilities.entries)
+          '${c.key}: ${c.value}',
+        'timeout: ${row.timeout}',
+        'class: ${rowClassName(row.rowClass)}',
+      ].join(', ')} }',
   ];
 
   final List<String> fast = <String>[];
   for (final Check check in inCheck) {
-    final Map<String, String>? capabilities = _baseCapabilities(
-      model,
-      check,
-      problems,
-      lock,
-    );
+    final Map<String, String>? capabilities =
+        _baseCapabilities(model, check, problems, lock);
     if (capabilities == null) {
       continue;
     }
-    fast.add(
-      '- { ${<String>['name: "${check.label}"', 'make: ${check.name}', 'paths: "${check.paths.join(' ')}"', for (final MapEntry<String, String> c in capabilities.entries) '${c.key}: ${c.value}', 'timeout: ${check.timeout}'].join(', ')} }',
-    );
+    fast.add('- { ${<String>[
+      'name: "${check.label}"',
+      'make: ${check.name}',
+      'paths: "${check.paths.join(' ')}"',
+      for (final MapEntry<String, String> c in capabilities.entries)
+        '${c.key}: ${c.value}',
+      'timeout: ${check.timeout}',
+    ].join(', ')} }');
   }
 
   final List<String> paths = <String>[];
@@ -89,19 +95,13 @@ Generated generateBlocks(
     for (final Claim claim in model.claims) {
       final RangeFacts? facts = lock.ranges[claim.range];
       if (facts == null) {
-        problems.add(
-          Problem(
-            'stale-lock',
-            'claim ${claim.target}: the lock has no range "${claim.range}"',
-          ),
-        );
+        problems.add(Problem('stale-lock',
+            'claim ${claim.target}: the lock has no range "${claim.range}"'));
         continue;
       }
       final String phrase = supportedPhrase(model, lock, claim.range, facts);
-      readme.add(
-        '| ${_cell(claim.target)} | ${_cell(facts.arch)} | '
-        '${_cell(phrase)} | ${_cell(mayRunFrom(model, lock, claim.range) ?? '')} |',
-      );
+      readme.add('| ${_cell(claim.target)} | ${_cell(facts.arch)} | '
+          '${_cell(phrase)} | ${_cell(mayRunFrom(model, lock, claim.range) ?? '')} |');
     }
     if (model.docLink != null) {
       readme.addAll(<String>['', docLinkLine(model, pubspec)]);
@@ -147,8 +147,7 @@ String docLinkLine(Model model, String? pubspec) {
   }
   if (repository is! String || repository.trim().isEmpty) {
     throw const FormatException(
-      'doc_link: no repository: set doc_link.repository or the pubspec\'s repository:',
-    );
+        'doc_link: no repository: set doc_link.repository or the pubspec\'s repository:');
   }
   String address = repository.trim();
   if (address.endsWith('/')) {
@@ -158,12 +157,10 @@ String docLinkLine(Model model, String? pubspec) {
     address = address.substring(0, address.length - 4);
   }
   if (!_githubAddress.hasMatch(address)) {
-    final String at = given != null
-        ? 'doc_link.repository'
-        : 'doc_link: pubspec.yaml repository';
+    final String at =
+        given != null ? 'doc_link.repository' : 'doc_link: pubspec.yaml repository';
     throw FormatException(
-      '$at: "$repository" is not of the form https://github.com/<owner>/<repo>',
-    );
+        '$at: "$repository" is not of the form https://github.com/<owner>/<repo>');
   }
   final String path = model.doc!;
   return 'Every cell, its proof and its command: '
@@ -171,19 +168,18 @@ String docLinkLine(Model model, String? pubspec) {
 }
 
 /// A GitHub repository address: https, the host, and two path parts.
-final RegExp _githubAddress = RegExp(
-  r'^https://github\.com/[^/?#\s]+/[^/?#\s]+$',
-);
+final RegExp _githubAddress =
+    RegExp(r'^https://github\.com/[^/?#\s]+/[^/?#\s]+$');
 
 String _cell(String text) => text.replaceAll('|', r'\|');
 
 /// The class as written in the matrix: `base`, `portability` or `pair-wise`.
 String rowClassName(RowClass rowClass) => switch (rowClass) {
-  RowClass.base => 'base',
-  RowClass.portability => 'portability',
-  RowClass.pairWise => 'pair-wise',
-  RowClass.ahead => 'ahead',
-};
+      RowClass.base => 'base',
+      RowClass.portability => 'portability',
+      RowClass.pairWise => 'pair-wise',
+      RowClass.ahead => 'ahead',
+    };
 
 String _lines(List<String> lines) =>
     lines.isEmpty ? '' : '${lines.join('\n')}\n';
@@ -195,9 +191,8 @@ Map<String, String>? _baseCapabilities(
   List<Problem> problems,
   Lock? lock,
 ) {
-  final Map<String, String> capabilities = Map<String, String>.of(
-    check.capabilities,
-  );
+  final Map<String, String> capabilities =
+      Map<String, String>.of(check.capabilities);
   final String? worldName = check.world;
   if (worldName == null) {
     return capabilities;
@@ -214,12 +209,8 @@ Map<String, String>? _baseCapabilities(
       case FactorSource.runner:
         final String? value = first?.at[factor.name];
         if (value == null) {
-          problems.add(
-            Problem(
-              'no-base-cell',
-              '${check.name}: the first runner has no ${factor.name}',
-            ),
-          );
+          problems.add(Problem('no-base-cell',
+              '${check.name}: the first runner has no ${factor.name}'));
           return null;
         }
         values.add(value);
@@ -230,12 +221,8 @@ Map<String, String>? _baseCapabilities(
   final Cell base = Cell(world, values);
   final bool exists = existing(world).any((Cell c) => c == base);
   if (!exists) {
-    problems.add(
-      Problem(
-        'no-base-cell',
-        '${check.name}: the base cell ${base.id} does not exist',
-      ),
-    );
+    problems.add(Problem('no-base-cell',
+        '${check.name}: the base cell ${base.id} does not exist'));
     return null;
   }
   String valueOf(String name) =>
@@ -251,8 +238,7 @@ Map<String, String>? _baseCapabilities(
       final String? filled = fillForRange(model, lock, rangeName, entry.value);
       if (filled == null) {
         problems.add(
-          noNumber(model, lock, rangeName, entry.value, check.name)!,
-        );
+            noNumber(model, lock, rangeName, entry.value, check.name)!);
         return null;
       }
       capabilities[entry.key] = filled;

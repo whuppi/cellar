@@ -5,9 +5,8 @@ import 'dart:io';
 
 import 'types.dart';
 
-final RegExp _begin = RegExp(
-  r'^(\s*)(?:# support:begin (\S+)|<!-- support:begin (\S+) -->)\s*$',
-);
+final RegExp _begin =
+    RegExp(r'^(\s*)(?:# support:begin (\S+)|<!-- support:begin (\S+) -->)\s*$');
 
 /// The name a begin line marks; [begin] must be a match of [_begin].
 String _nameOf(RegExpMatch begin) => (begin.group(2) ?? begin.group(3))!;
@@ -57,9 +56,7 @@ String rewrite(
       }
     }
     if (close < 0) {
-      problems.add(
-        Problem('unclosed-block', '$path: block $name has no end line'),
-      );
+      problems.add(Problem('unclosed-block', '$path: block $name has no end line'));
       out.add(lines[i]);
       i++;
       continue;

@@ -36,25 +36,21 @@ Future<void> main(List<String> args) async {
   }
   for (final String folder in folders) {
     if (_packageConfigOf(folder) == null) {
-      stderr.writeln(
-        'scan: no $_packageConfig found for $folder or above it: '
-        'run `dart pub get` (or `flutter pub get`) first',
-      );
+      stderr.writeln('scan: no $_packageConfig found for $folder or above it: '
+          'run `dart pub get` (or `flutter pub get`) first');
       exitCode = 2;
       return;
     }
   }
-  final AnalysisContextCollection collection = AnalysisContextCollection(
-    includedPaths: folders,
-  );
+  final AnalysisContextCollection collection =
+      AnalysisContextCollection(includedPaths: folders);
   final Set<String> calls = <String>{};
   final List<String> unresolved = <String>[];
   try {
     for (final String folder in folders) {
       final List<String> files = <String>[
-        for (final FileSystemEntity entity in Directory(
-          folder,
-        ).listSync(recursive: true))
+        for (final FileSystemEntity entity
+            in Directory(folder).listSync(recursive: true))
           if (entity is File && entity.path.endsWith('.dart')) entity.path,
       ]..sort();
       for (final String path in files) {
@@ -134,9 +130,7 @@ bool _isIn(Element? element, String uri) =>
 
 /// The nearest interface or extension type that declares [element].
 InterfaceElement? _owner(Element? element) {
-  Element? at = element is InterfaceElement
-      ? element
-      : element?.enclosingElement;
+  Element? at = element is InterfaceElement ? element : element?.enclosingElement;
   while (at != null && at is! InterfaceElement) {
     at = at.enclosingElement;
   }

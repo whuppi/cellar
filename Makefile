@@ -72,8 +72,12 @@ hooks:
 #                     script and workflow run block.
 # ═══════════════════════════════════════════════════════════════════
 
+# cellar's own Dart. The Dart under tool/ is stamped from whuppi/ci and keeps
+# the format of its source: formatting it here would make every copy drift.
+FORMAT_DIRS := lib test example
+
 format:
-	@$(DART) format lib test tool example
+	@$(DART) format $(FORMAT_DIRS)
 
 # analyze_core.sh requires FLUTTER even in a pure-Dart package (it analyzes
 # a Flutter example when one exists; ours is one bare file, EXAMPLE_DIR="").
@@ -82,9 +86,9 @@ analyze:
 	@$(DART) pub get
 	@echo "=== Dart: format ==="
 	@if [ -n "$$CI" ]; then \
-	  $(DART) format --set-exit-if-changed lib test tool example; \
+	  $(DART) format --set-exit-if-changed $(FORMAT_DIRS); \
 	else \
-	  $(DART) format lib test tool example; \
+	  $(DART) format $(FORMAT_DIRS); \
 	fi
 	@echo "=== Dart: analyze (shared core) ==="
 	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="lib test tool example" EXAMPLE_DIR="" bash tool/analyze_core.sh

@@ -34,21 +34,21 @@ class RangeFacts {
 
   /// The same facts with the architectures [arch].
   RangeFacts withArch(String arch) => RangeFacts(
-    phrase: phrase,
-    arch: arch,
-    floor: floor,
-    newest: newest,
-    latest: latest,
-  );
+        phrase: phrase,
+        arch: arch,
+        floor: floor,
+        newest: newest,
+        latest: latest,
+      );
 
   /// The facts as the lock file holds them.
   Map<String, Object?> toJson() => <String, Object?>{
-    'phrase': phrase,
-    'arch': arch,
-    if (floor != null) 'floor': floor,
-    if (newest != null) 'newest': newest,
-    if (latest != null) 'latest': latest,
-  };
+        'phrase': phrase,
+        'arch': arch,
+        if (floor != null) 'floor': floor,
+        if (newest != null) 'newest': newest,
+        if (latest != null) 'latest': latest,
+      };
 }
 
 /// One scanned call and what the data says about it.
@@ -75,12 +75,12 @@ class LockCall {
 
   /// The entry as the lock file holds it.
   Map<String, Object?> toJson() => <String, Object?>{
-    'call': call,
-    if (key != null) 'key': key,
-    if (note != null) 'note': note,
-    if (since != null) 'since': since,
-    if (partial != null) 'partial': partial,
-  };
+        'call': call,
+        if (key != null) 'key': key,
+        if (note != null) 'note': note,
+        if (since != null) 'since': since,
+        if (partial != null) 'partial': partial,
+      };
 }
 
 /// The lock file: the cards it was read from and the ranges they yield.
@@ -138,8 +138,7 @@ const List<String> _keptAttributes = <String>['arch', 'supported'];
 /// Every `<PlatformCard ... />` of [markdown] by its `name`, in order, with
 /// the attributes `arch` and `supported`.
 Map<String, Map<String, String>> parseCards(String markdown) {
-  final Map<String, Map<String, String>> cards =
-      <String, Map<String, String>>{};
+  final Map<String, Map<String, String>> cards = <String, Map<String, String>>{};
   for (final RegExpMatch card in _card.allMatches(markdown)) {
     final Map<String, String> attributes = <String, String>{
       for (final RegExpMatch a in _attribute.allMatches(card.group(1)!))
@@ -169,19 +168,12 @@ RangeFacts parsePhrase(String phrase) {
   final String text = withoutLinks(phrase).trim();
   final RegExpMatch? latest = _latest.firstMatch(text);
   if (latest != null) {
-    return RangeFacts(
-      phrase: text,
-      arch: '',
-      latest: int.parse(latest.group(1)!),
-    );
+    return RangeFacts(phrase: text, arch: '', latest: int.parse(latest.group(1)!));
   }
   final RegExpMatch? andNewer = _andNewer.firstMatch(text);
   if (andNewer != null) {
     return RangeFacts(
-      phrase: text,
-      arch: '',
-      floor: _number(andNewer.group(1)!, text),
-    );
+        phrase: text, arch: '', floor: _number(andNewer.group(1)!, text));
   }
   final RegExpMatch? toRange = _toRange.firstMatch(text);
   if (toRange != null) {
@@ -218,11 +210,7 @@ String _number(String part, String phrase) {
 ///
 /// Throws a [LockProblem] for a card the file lacks (`unknown-card`) or a
 /// phrase with no number (`bad-phrase`).
-Lock buildLock(
-  Model model,
-  Map<String, Map<String, String>> cards,
-  String ref,
-) {
+Lock buildLock(Model model, Map<String, Map<String, String>> cards, String ref) {
   final Map<String, RangeFacts> ranges = <String, RangeFacts>{};
   for (final MapEntry<String, RangeSource> entry in model.ranges.entries) {
     final RangeSource source = entry.value;
@@ -232,12 +220,8 @@ Lock buildLock(
     if (card != null) {
       final Map<String, String>? attributes = cards[card];
       if (attributes == null) {
-        throw LockProblem(
-          Problem(
-            'unknown-card',
-            'ranges.${entry.key}: Flutter\'s file has no card "$card"',
-          ),
-        );
+        throw LockProblem(Problem('unknown-card',
+            'ranges.${entry.key}: Flutter\'s file has no card "$card"'));
       }
       phrase = attributes['supported'] ?? '';
       arch = attributes['arch'] ?? '';
@@ -246,13 +230,10 @@ Lock buildLock(
       arch = source.arch ?? '';
     }
     try {
-      ranges[entry.key] = parsePhrase(
-        phrase,
-      ).withArch(withoutLinks(arch).trim());
+      ranges[entry.key] = parsePhrase(phrase).withArch(withoutLinks(arch).trim());
     } on FormatException catch (error) {
       throw LockProblem(
-        Problem('bad-phrase', 'ranges.${entry.key}: ${error.message}'),
-      );
+          Problem('bad-phrase', 'ranges.${entry.key}: ${error.message}'));
     }
   }
   return Lock(ref, cards, ranges);
@@ -284,26 +265,19 @@ Lock decodeLock(String json) {
   if (ref is! String) {
     throw const FormatException('flutter.ref: must be text');
   }
-  final Map<String, Map<String, String>> cards =
-      <String, Map<String, String>>{};
-  for (final MapEntry<String, Object?> card in _object(
-    flutter['cards'],
-    'flutter.cards',
-  ).entries) {
-    final Map<String, Object?> attributes = _object(
-      card.value,
-      'flutter.cards.${card.key}',
-    );
+  final Map<String, Map<String, String>> cards = <String, Map<String, String>>{};
+  for (final MapEntry<String, Object?> card
+      in _object(flutter['cards'], 'flutter.cards').entries) {
+    final Map<String, Object?> attributes =
+        _object(card.value, 'flutter.cards.${card.key}');
     cards[card.key] = <String, String>{
       for (final MapEntry<String, Object?> a in attributes.entries)
         a.key: _text(a.value, 'flutter.cards.${card.key}.${a.key}'),
     };
   }
   final Map<String, RangeFacts> ranges = <String, RangeFacts>{};
-  for (final MapEntry<String, Object?> range in _object(
-    top['ranges'],
-    'ranges',
-  ).entries) {
+  for (final MapEntry<String, Object?> range
+      in _object(top['ranges'], 'ranges').entries) {
     final String at = 'ranges.${range.key}';
     final Map<String, Object?> facts = _object(range.value, at);
     final Object? latest = facts['latest'];
@@ -314,19 +288,16 @@ Lock decodeLock(String json) {
       phrase: _text(facts['phrase'], '$at.phrase'),
       arch: _text(facts['arch'], '$at.arch'),
       floor: facts['floor'] == null ? null : _text(facts['floor'], '$at.floor'),
-      newest: facts['newest'] == null
-          ? null
-          : _text(facts['newest'], '$at.newest'),
+      newest:
+          facts['newest'] == null ? null : _text(facts['newest'], '$at.newest'),
       latest: latest as int?,
     );
   }
   Map<String, String>? sources;
   if (top.containsKey('sources')) {
     sources = <String, String>{
-      for (final MapEntry<String, Object?> entry in _object(
-        top['sources'],
-        'sources',
-      ).entries)
+      for (final MapEntry<String, Object?> entry
+          in _object(top['sources'], 'sources').entries)
         entry.key: _text(entry.value, 'sources.${entry.key}'),
     };
   }
@@ -343,30 +314,23 @@ Lock decodeLock(String json) {
       Map<String, String>? since;
       if (entry.containsKey('since')) {
         since = <String, String>{
-          for (final MapEntry<String, Object?> s in _object(
-            entry['since'],
-            '$at.since',
-          ).entries)
+          for (final MapEntry<String, Object?> s
+              in _object(entry['since'], '$at.since').entries)
             s.key: _text(s.value, '$at.since.${s.key}'),
         };
       }
-      calls.add(
-        LockCall(
-          _text(entry['call'], '$at.call'),
-          key: entry['key'] == null ? null : _text(entry['key'], '$at.key'),
-          note: entry['note'] == null ? null : _text(entry['note'], '$at.note'),
-          since: since,
-          partial: entry['partial'] == null
-              ? null
-              : <String>[
-                  for (final Object? id in _list(
-                    entry['partial'],
-                    '$at.partial',
-                  ))
-                    _text(id, '$at.partial'),
-                ],
-        ),
-      );
+      calls.add(LockCall(
+        _text(entry['call'], '$at.call'),
+        key: entry['key'] == null ? null : _text(entry['key'], '$at.key'),
+        note: entry['note'] == null ? null : _text(entry['note'], '$at.note'),
+        since: since,
+        partial: entry['partial'] == null
+            ? null
+            : <String>[
+                for (final Object? id in _list(entry['partial'], '$at.partial'))
+                  _text(id, '$at.partial'),
+              ],
+      ));
     }
   }
   return Lock(ref, cards, ranges, sources: sources, calls: calls);
@@ -429,10 +393,8 @@ String? fillTemplates(String text, RangeFacts? facts, String? floor) {
   if (missingNumber(text, facts, floor) != null) {
     return null;
   }
-  return text.replaceAllMapped(
-    _template,
-    (Match m) => m.group(1) == 'floor' ? floor! : facts!.newest!,
-  );
+  return text.replaceAllMapped(_template,
+      (Match m) => m.group(1) == 'floor' ? floor! : facts!.newest!);
 }
 
 /// `floor` or `newest` for the first template of [text] whose number is

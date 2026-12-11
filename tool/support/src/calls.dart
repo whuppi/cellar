@@ -85,16 +85,13 @@ Map<String, Map<String, String>> parseSymbols(String yamlText) {
       final Object? version = s.value;
       if (version is! String || !_number.hasMatch(version)) {
         throw FormatException(
-          '$at.since.${s.key}: must be a dotted number written as text',
-        );
+            '$at.since.${s.key}: must be a dotted number written as text');
       }
       versions['${s.key}'] = version;
     }
     final Object? source = value['source'];
     if (source is! YamlMap) {
-      throw FormatException(
-        '$at.source: must be a map with a page and a quote for each system of since',
-      );
+      throw FormatException('$at.source: must be a map with a page and a quote for each system of since');
     }
     for (final dynamic id in source.keys) {
       if (!versions.containsKey('$id')) {
@@ -152,13 +149,9 @@ String _version(Object? added) {
 /// without `flags`, `prefix` or `alternative_name`, or null when none counts.
 Map<String, dynamic>? _statement(Map<String, dynamic> node, String id) {
   final Object? compat = node['__compat'];
-  final Object? support = compat is Map<String, dynamic>
-      ? compat['support']
-      : null;
+  final Object? support = compat is Map<String, dynamic> ? compat['support'] : null;
   final Object? entry = support is Map<String, dynamic> ? support[id] : null;
-  final List<Object?> statements = entry is List<dynamic>
-      ? entry
-      : <Object?>[?entry];
+  final List<Object?> statements = entry is List<dynamic> ? entry : <Object?>[?entry];
   for (final Object? statement in statements) {
     if (statement is Map<String, dynamic> &&
         !statement.containsKey('flags') &&
@@ -210,18 +203,14 @@ Resolved resolveCalls(
         final List<String> inPart = <String>[];
         for (final String id in browsers) {
           final Map<String, dynamic>? statement = _statement(node, id);
-          since[id] = statement == null
-              ? 'never'
-              : _version(statement['version_added']);
+          since[id] = statement == null ? 'never' : _version(statement['version_added']);
           if (statement?['partial_implementation'] == true) {
             inPart.add(id);
           }
         }
         partial = inPart.isEmpty ? null : inPart;
       }
-      calls.add(
-        LockCall(line, key: key, note: note, since: since, partial: partial),
-      );
+      calls.add(LockCall(line, key: key, note: note, since: since, partial: partial));
     } else {
       problems.add(Problem('no-data', '$line: the data has no $key'));
     }
@@ -235,19 +224,12 @@ Resolved resolveCalls(
     final String rest = parts.skip(2).join(' ');
     if (parts.first == 'native') {
       if (rest == '?') {
-        problems.add(
-          Problem(
-            'unreadable-call',
-            '$line: the symbol is not a string literal',
-          ),
-        );
+        problems.add(Problem('unreadable-call', '$line: the symbol is not a string literal'));
         continue;
       }
       final Map<String, String>? row = symbols[rest];
       if (row == null) {
-        problems.add(
-          Problem('unknown-symbol', '$line: the table of symbols lacks it'),
-        );
+        problems.add(Problem('unknown-symbol', '$line: the table of symbols lacks it'));
         continue;
       }
       final Map<String, String> since = <String, String>{
@@ -276,9 +258,8 @@ Resolved resolveCalls(
       case 'setter':
         final List<String> at = rest.split('.');
         final String name = at.last;
-        final String member = name.startsWith('on') && name.length > 2
-            ? '${name.substring(2)}_event'
-            : name;
+        final String member =
+            name.startsWith('on') && name.length > 2 ? '${name.substring(2)}_event' : name;
         data(line, 'api.${at.first}.$member');
       case 'member':
         final List<String> at = rest.split('.');
@@ -294,29 +275,15 @@ Resolved resolveCalls(
         } else if (_hasData(bcd, 'api.$via.options_${parameter}_parameter')) {
           data(line, 'api.$via.options_${parameter}_parameter');
         } else {
-          data(
-            line,
-            'api.$via',
-            note: 'no data of its own; takes the version of $via',
-          );
+          data(line, 'api.$via', note: 'no data of its own; takes the version of $via');
         }
       case 'name':
         if (rest == '?') {
-          problems.add(
-            Problem(
-              'unreadable-call',
-              '$line: the name is not a string literal',
-            ),
-          );
+          problems.add(Problem('unreadable-call', '$line: the name is not a string literal'));
         } else {
           final String? mapped = model.names[rest];
           if (mapped == null) {
-            problems.add(
-              Problem(
-                'unmapped-name',
-                '$line: `names` does not say what "$rest" is',
-              ),
-            );
+            problems.add(Problem('unmapped-name', '$line: `names` does not say what "$rest" is'));
           } else if (mapped == 'builtin') {
             calls.add(LockCall(line, note: 'a name of the language'));
           } else {
@@ -324,9 +291,7 @@ Resolved resolveCalls(
           }
         }
       default:
-        problems.add(
-          Problem('unreadable-call', '$line: not a line the scanner writes'),
-        );
+        problems.add(Problem('unreadable-call', '$line: not a line the scanner writes'));
     }
   }
   return Resolved(calls, problems);
@@ -372,10 +337,8 @@ Problem? noNumber(
   );
   return missing == null
       ? null
-      : Problem(
-          'no-number',
-          '$where: the range "${rangeName ?? ''}" has no $missing number',
-        );
+      : Problem('no-number',
+          '$where: the range "${rangeName ?? ''}" has no $missing number');
 }
 
 /// The words of [facts] for [range] as a table says them: the phrase, and
@@ -489,12 +452,8 @@ List<Problem> checkCalls(Model model, Lock? lock, List<SourceFile> files) {
   for (final MapEntry<String, RangeSource> entry in model.ranges.entries) {
     final RangeFacts? facts = lock?.ranges[entry.key];
     if (entry.value.floor != null && facts?.floor != null) {
-      problems.add(
-        Problem(
-          'floor-twice',
-          'ranges.${entry.key}: the model gives a floor and the lock already has ${facts!.floor}',
-        ),
-      );
+      problems.add(Problem('floor-twice',
+          'ranges.${entry.key}: the model gives a floor and the lock already has ${facts!.floor}'));
     }
   }
   final Seams? seams = model.seams;
@@ -517,12 +476,8 @@ List<Problem> checkCalls(Model model, Lock? lock, List<SourceFile> files) {
         continue;
       }
       if (value == 'never' || compareVersions(value, floor) > 0) {
-        problems.add(
-          Problem(
-            'call-above-floor',
-            '${call.call}: ${track.$2} has it from $value; the floor of ${entry.key} is $floor',
-          ),
-        );
+        problems.add(Problem('call-above-floor',
+            '${call.call}: ${track.$2} has it from $value; the floor of ${entry.key} is $floor'));
       }
     }
   }
@@ -531,12 +486,8 @@ List<Problem> checkCalls(Model model, Lock? lock, List<SourceFile> files) {
       continue;
     }
     for (final String id in call.partial ?? const <String>[]) {
-      problems.add(
-        Problem(
-          'partial-support',
-          '${call.call}: $id has it only in part from ${call.since?[id]}',
-        ),
-      );
+      problems.add(Problem('partial-support',
+          '${call.call}: $id has it only in part from ${call.since?[id]}'));
     }
   }
   for (int i = 0; i < model.exceptions.length; i++) {
@@ -548,35 +499,24 @@ List<Problem> checkCalls(Model model, Lock? lock, List<SourceFile> files) {
           exception.covers(key.substring(4));
     });
     if (!used) {
-      problems.add(
-        Problem(
-          'stale-exception',
-          'exceptions[$i]: no scanned call matches ${exception.calls.join(', ')}',
-        ),
-      );
+      problems.add(Problem('stale-exception',
+          'exceptions[$i]: no scanned call matches ${exception.calls.join(', ')}'));
     }
   }
-  final List<String> folders = <String>[
-    for (final String f in seams.all) _clean(f),
-  ];
+  final List<String> folders = <String>[for (final String f in seams.all) _clean(f)];
   for (final SourceFile file in files) {
     final String path = _clean(file.path);
     if (folders.any((String f) => path.startsWith('$f/'))) {
       continue;
     }
     for (final RegExpMatch match in _outsideImport.allMatches(file.text)) {
-      problems.add(
-        Problem(
-          'call-outside-seam',
-          '$path: imports ${match.group(1)}, outside every seam folder',
-        ),
-      );
+      problems.add(Problem('call-outside-seam',
+          '$path: imports ${match.group(1)}, outside every seam folder'));
     }
   }
   return problems;
 }
 
 /// The scanner's lines of a lock's calls.
-List<String> callLines(Lock lock) => <String>[
-  for (final LockCall call in lock.calls ?? const <LockCall>[]) call.call,
-];
+List<String> callLines(Lock lock) =>
+    <String>[for (final LockCall call in lock.calls ?? const <LockCall>[]) call.call];

@@ -35,9 +35,7 @@ Derived deriveRows(Model model, [Lock? lock]) {
     final String who = 'row ${spec.cell} on ${spec.runner}';
     final Runner? runner = model.runners[spec.runner];
     if (runner == null) {
-      problems.add(
-        Problem('unknown-runner', '$who: the runner is not in runners'),
-      );
+      problems.add(Problem('unknown-runner', '$who: the runner is not in runners'));
       continue;
     }
     final (Cell?, String) found = _find(model, spec.cell);
@@ -51,8 +49,7 @@ Derived deriveRows(Model model, [Lock? lock]) {
     for (final Factor factor in world.factors) {
       if (factor.from == FactorSource.runner &&
           runner.at[factor.name] != cell.value(factor.name)) {
-        mismatch =
-            '$who: the runner has ${factor.name}='
+        mismatch = '$who: the runner has ${factor.name}='
             '${runner.at[factor.name]}, the cell has ${cell.value(factor.name)}';
       }
     }
@@ -90,27 +87,21 @@ Derived deriveRows(Model model, [Lock? lock]) {
       for (final Factor factor in away)
         fill(factor, factor.valueNamed(cell.value(factor.name)).label) ?? '',
     ];
-    final Map<String, String> capabilities = Map<String, String>.of(
-      check.capabilities,
-    );
+    final Map<String, String> capabilities =
+        Map<String, String>.of(check.capabilities);
     final List<Problem> conflicts = <Problem>[];
     for (final Factor factor in world.factors) {
       if (factor.from == FactorSource.check) {
         continue;
       }
-      final Map<String, String> more = factor
-          .valueNamed(cell.value(factor.name))
-          .capabilities;
+      final Map<String, String> more =
+          factor.valueNamed(cell.value(factor.name)).capabilities;
       for (final MapEntry<String, String> entry in more.entries) {
         final String value = fill(factor, entry.value) ?? '';
         final String? had = capabilities[entry.key];
         if (had != null && had != value) {
-          conflicts.add(
-            Problem(
-              'capability-conflict',
-              '$who: ${entry.key} is "$had" and "$value"',
-            ),
-          );
+          conflicts.add(Problem('capability-conflict',
+              '$who: ${entry.key} is "$had" and "$value"'));
         } else {
           capabilities[entry.key] = value;
         }
@@ -138,13 +129,13 @@ Derived deriveRows(Model model, [Lock? lock]) {
     final RowClass rowClass = ahead
         ? RowClass.ahead
         : (!keys.add(key)
-              ? RowClass.portability
-              : (away.length <= 1 ? RowClass.base : RowClass.pairWise));
+            ? RowClass.portability
+            : (away.length <= 1 ? RowClass.base : RowClass.pairWise));
 
     final String title = labels.isEmpty
         ? ''
         : labels.first +
-              (labels.length > 1 ? ' ${labels.skip(1).join(', ')}' : '');
+            (labels.length > 1 ? ' ${labels.skip(1).join(', ')}' : '');
     final String mark = switch (rowClass) {
       RowClass.base => '',
       RowClass.portability => ' [P]',
@@ -153,27 +144,15 @@ Derived deriveRows(Model model, [Lock? lock]) {
     };
     final String name = '${check.kind}: $title (${runner.label})$mark';
     if (!names.add(name)) {
-      problems.add(
-        Problem('duplicate-row-name', '$who: the name "$name" is taken'),
-      );
+      problems.add(Problem('duplicate-row-name', '$who: the name "$name" is taken'));
     }
 
     final List<String> args = <String>[
       for (final Factor factor in away)
         if (factor.arg != null) '${factor.arg}=${cell.value(factor.name)}',
     ];
-    rows.add(
-      RunRow(
-        name,
-        rowClass,
-        spec.runner,
-        check.name,
-        args,
-        capabilities,
-        spec.timeout ?? check.timeout,
-        spec.cell,
-      ),
-    );
+    rows.add(RunRow(name, rowClass, spec.runner, check.name, args, capabilities,
+        spec.timeout ?? check.timeout, spec.cell));
   }
 
   final Set<String> run = <String>{for (final RunRow row in rows) row.check};

@@ -196,6 +196,5 @@ void writeScan(String key, List<String> lines) {
     }
   }
   _scanFile(key).writeAsStringSync(
-    <String>[for (final String line in lines) '$line\n'].join(),
-  );
+      <String>[for (final String line in lines) '$line\n'].join());
 }

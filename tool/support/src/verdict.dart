@@ -15,11 +15,8 @@ import 'types.dart';
 WorldReport judge(World world, List<RunRow> rows, String? roadmapText) {
   final List<Cell> cells = existing(world);
   final Placement placement = placeRuns(world, rows);
-  final Coverage coverage = Coverage(
-    world,
-    cells,
-    placement.rowsByCellId.keys.toSet(),
-  );
+  final Coverage coverage =
+      Coverage(world, cells, placement.rowsByCellId.keys.toSet());
 
   final List<Problem> problems = <Problem>[
     ...placement.problems,
@@ -52,25 +49,14 @@ WorldReport judge(World world, List<RunRow> rows, String? roadmapText) {
     }
     used.add(index);
     final Rule rule = world.rules[index];
-    verdicts.add(
-      Verdict(
-        cell,
-        rule.proof,
-        index,
-        const <String>[],
-        rule.by.isEmpty ? null : _swap(cell, rule.by).id,
-      ),
-    );
+    verdicts.add(Verdict(cell, rule.proof, index, const <String>[],
+        rule.by.isEmpty ? null : _swap(cell, rule.by).id));
   }
 
   for (int i = 0; i < world.rules.length; i++) {
     if (!used.contains(i)) {
-      problems.add(
-        Problem(
-          'stale-rule',
-          'verdicts[$i] (${_describe(world.rules[i].at)}) judges no cell',
-        ),
-      );
+      problems.add(Problem('stale-rule',
+          'verdicts[$i] (${_describe(world.rules[i].at)}) judges no cell'));
     }
   }
 
@@ -84,28 +70,16 @@ WorldReport judge(World world, List<RunRow> rows, String? roadmapText) {
     }
     final Verdict? target = byId[by];
     if (target == null) {
-      problems.add(
-        Problem(
-          'by-missing',
-          '${verdict.cell.id} rests on $by, which does not exist',
-        ),
-      );
+      problems.add(Problem('by-missing',
+          '${verdict.cell.id} rests on $by, which does not exist'));
     } else if (target.proof == null) {
-      problems.add(
-        Problem(
-          'by-unjudged',
-          '${verdict.cell.id} rests on $by, which has no verdict',
-        ),
-      );
+      problems.add(Problem('by-unjudged',
+          '${verdict.cell.id} rests on $by, which has no verdict'));
     } else {
       final int? rule = target.rule;
       if (rule != null && world.rules[rule].by.isNotEmpty) {
-        problems.add(
-          Problem(
-            'by-unjudged',
-            '${verdict.cell.id} rests on $by, which rests on another cell',
-          ),
-        );
+        problems.add(Problem('by-unjudged',
+            '${verdict.cell.id} rests on $by, which rests on another cell'));
       }
     }
   }
@@ -116,12 +90,8 @@ WorldReport judge(World world, List<RunRow> rows, String? roadmapText) {
     if (rule.proof == Proof.todo &&
         roadmap != null &&
         !(roadmapText?.contains(roadmap) ?? false)) {
-      problems.add(
-        Problem(
-          'todo-no-roadmap',
-          'verdicts[$i] names "$roadmap", which the roadmap does not contain',
-        ),
-      );
+      problems.add(Problem('todo-no-roadmap',
+          'verdicts[$i] names "$roadmap", which the roadmap does not contain'));
     }
   }
 
