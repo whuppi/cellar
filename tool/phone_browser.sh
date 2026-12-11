@@ -39,7 +39,8 @@
 #   iphone-safari   Safari of the booted iOS simulator (xcrun simctl openurl)
 #
 # Env:
-#   PHONE_DEVICE   the simulator to open the page in (default booted)
+#   PHONE_DEVICE       the simulator to open the page in (default booted)
+#   PHONE_OPEN_LIMIT   the seconds the open command may take (default 60)
 #
 # Overrides for the offline test (tool/ci/phone_browser_test.sh); each default
 # is what a machine uses:
@@ -72,7 +73,11 @@ done
 
 case "$phone" in
   iphone-safari)
-    "${PHONE_XCRUN:-xcrun}" simctl openurl "${PHONE_DEVICE:-booted}" "$url"
+    # A simulator that is not ready can keep the open command for ever, and
+    # the test program cannot end a script whose child still runs: the
+    # command gets a limit, and its failure is this script's.
+    perl -e 'alarm shift; exec @ARGV' "${PHONE_OPEN_LIMIT:-60}" \
+      "${PHONE_XCRUN:-xcrun}" simctl openurl "${PHONE_DEVICE:-booted}" "$url"
     ;;
   *)
     echo "phone_browser: no phone named $phone; the phones are: iphone-safari" >&2
@@ -81,11 +86,26 @@ case "$phone" in
 esac
 echo "phone_browser: $phone has the page $url"
 
-# The test program ends this script when the suite is done, as it ends a browser.
-# The wait replaces this shell, so no child is left behind to hold the
-# test program's pipes open after the script is ended.
+# The test program ends this script when the suite is done, as it ends a
+# browser, and then waits for its page to let go of the connection. A browser
+# that is ended takes its page with it; a phone's browser stays open, so the
+# script closes it on the way out, or the test program never ends.
+close_page() {
+  case "$phone" in
+    iphone-safari)
+      "${PHONE_XCRUN:-xcrun}" simctl terminate "${PHONE_DEVICE:-booted}" com.apple.mobilesafari >/dev/null 2>&1 || true
+      ;;
+  esac
+}
+
 if [ -n "${PHONE_WAIT:-}" ]; then
   $PHONE_WAIT
+  close_page
 else
-  exec tail -f /dev/null
+  # The waiting child writes nowhere, so it never holds the test program's
+  # pipes open; a signal ends it and closes the page.
+  tail -f /dev/null >/dev/null 2>&1 &
+  waiter=$!
+  trap 'kill "$waiter" 2>/dev/null || true; close_page; exit 0' TERM INT HUP
+  wait "$waiter"
 fi

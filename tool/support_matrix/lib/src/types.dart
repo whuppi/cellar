@@ -138,7 +138,8 @@ class FactorRange {
 /// One axis of a world; its first value is the base choice.
 class Factor {
   /// Creates a factor.
-  const Factor(this.name, this.values, this.from, this.arg, {this.range});
+  const Factor(this.name, this.values, this.from, this.arg,
+      {this.range, this.bases = const <String>{}});
 
   /// The factor's name.
   final String name;
@@ -154,6 +155,14 @@ class Factor {
 
   /// The range `{floor}` and `{newest}` resolve in, when the factor has one.
   final FactorRange? range;
+
+  /// The values that are each a base choice of their own, when the model
+  /// names more than the first; empty means the first value alone.
+  final Set<String> bases;
+
+  /// Whether [value] is a base choice of this factor.
+  bool isBase(String value) =>
+      bases.isEmpty ? value == values.first.name : bases.contains(value);
 
   /// The names of the values, in order.
   List<String> get valueNames =>
@@ -390,6 +399,22 @@ class Seams {
   List<String> get all => <String>[...web, ...native];
 }
 
+/// A call the compiled program makes that no scan of the seam folders sees,
+/// named by its path in the compat data.
+class Need {
+  /// Creates a need.
+  const Need(this.key, this.why);
+
+  /// The compat data path, such as `javascript.builtins.Array.at`.
+  final String key;
+
+  /// What makes the compiled program call it.
+  final String why;
+
+  /// The call line the lock holds for the need.
+  String get line => 'web need $key';
+}
+
 /// How a call newer than a floor is covered.
 enum ExceptionHow {
   /// The code detects the missing feature and takes another path.
@@ -404,7 +429,9 @@ class CallException {
   /// Creates an exception.
   const CallException(this.calls, this.how, this.why, this.variant);
 
-  /// The patterns `<Interface>`, `<Interface>.<member>` and `<Interface>.*`.
+  /// The patterns: a data key without its `api.` start such as `<Interface>`
+  /// or `<Interface>.<member>`, the full key of a need, or either with a
+  /// trailing `.*`.
   final List<String> calls;
 
   /// How the code copes.
@@ -458,7 +485,11 @@ class Model {
     this.source = const <String>['lib'],
     this.names = const <String, String>{},
     this.exceptions = const <CallException>[],
+    this.needs = const <Need>[],
   });
+
+  /// What the compiled program calls that the seam folders do not show.
+  final List<Need> needs;
 
   /// The folders that may call outside the package, when the model says.
   final Seams? seams;

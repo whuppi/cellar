@@ -102,16 +102,14 @@ class Cellar {
     Map<String, BucketConfig>? buckets,
     String defaultBucket = defaultBucketName,
     this.keyPrefix,
-    CellarEncryption? encryption,
+    this._encryption,
     this.onEvictionError,
     this.onNotice,
-    StorageRoots? roots,
+    this._roots,
   }) : _buckets = _resolveBuckets(buckets, defaultBucket),
        _defaultBucket = defaultBucket,
-       _encryption = encryption,
        _origin = _Origin.platform,
        _providedBackends = null,
-       _roots = roots,
        _atPath = null;
 
   /// Open at a dev-supplied native filesystem path.
@@ -134,12 +132,11 @@ class Cellar {
     Map<String, BucketConfig>? buckets,
     String defaultBucket = defaultBucketName,
     this.keyPrefix,
-    CellarEncryption? encryption,
+    this._encryption,
     this.onEvictionError,
     this.onNotice,
   }) : _buckets = _resolveBuckets(buckets, defaultBucket),
        _defaultBucket = defaultBucket,
-       _encryption = encryption,
        _origin = _Origin.atPath,
        _providedBackends = null,
        _roots = null,
@@ -161,14 +158,13 @@ class Cellar {
     Map<String, StorageBackend> backends, {
     required String defaultBucket,
     this.keyPrefix,
-    CellarEncryption? encryption,
+    this._encryption,
     Map<String, Lifecycle>? lifecycles,
     this.onEvictionError,
   }) : name = null,
        onNotice = null,
        _buckets = _bucketConfigsFor(backends, lifecycles),
        _defaultBucket = defaultBucket,
-       _encryption = encryption,
        _origin = _Origin.withBackends,
        _providedBackends = _validateBackends(backends, defaultBucket),
        _roots = null,
@@ -667,9 +663,8 @@ class Cellar {
     String? bucket,
     String? ifMatch,
   }) async {
-    await _scopeFor(
-      bucket,
-    ).patchMetadata(key, set: set, remove: remove, ifMatch: ifMatch);
+    await _scopeFor(bucket)
+        .patchMetadata(key, set: set, remove: remove, ifMatch: ifMatch);
     _announce(KeyChanged(bucket ?? _defaultBucket, key));
   }
 

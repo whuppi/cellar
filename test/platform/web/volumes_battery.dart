@@ -528,9 +528,9 @@ void runVolumesBattery() {
 
         release.complete();
         await copy.timeout(_bound);
-        final made =
-            await other.capabilities.volumes!.create('db/copy')
-                as VolumeIndexedDb;
+        final made = await other.capabilities.volumes!.create(
+          'db/copy',
+        ) as VolumeIndexedDb;
         expect(made.databaseName, half);
         expect(await _engineReads(made.databaseName), 12);
         expect(await _databaseNames(), contains(half));

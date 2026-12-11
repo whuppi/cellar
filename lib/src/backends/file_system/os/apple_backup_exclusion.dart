@@ -16,50 +16,44 @@ import 'package:ffi/ffi.dart';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 
-typedef _CFURLCreateC =
-    Pointer<Void> Function(
-      Pointer<Void> allocator,
-      Pointer<Utf8> buffer,
-      Long bufLen,
-      Uint8 isDirectory,
-    );
-typedef _CFURLCreateDart =
-    Pointer<Void> Function(
-      Pointer<Void> allocator,
-      Pointer<Utf8> buffer,
-      int bufLen,
-      int isDirectory,
-    );
+typedef _CFURLCreateC = Pointer<Void> Function(
+  Pointer<Void> allocator,
+  Pointer<Utf8> buffer,
+  Long bufLen,
+  Uint8 isDirectory,
+);
+typedef _CFURLCreateDart = Pointer<Void> Function(
+  Pointer<Void> allocator,
+  Pointer<Utf8> buffer,
+  int bufLen,
+  int isDirectory,
+);
 
-typedef _CFURLSetPropC =
-    Uint8 Function(
-      Pointer<Void> url,
-      Pointer<Void> key,
-      Pointer<Void> value,
-      Pointer<Void> errorOut,
-    );
-typedef _CFURLSetPropDart =
-    int Function(
-      Pointer<Void> url,
-      Pointer<Void> key,
-      Pointer<Void> value,
-      Pointer<Void> errorOut,
-    );
+typedef _CFURLSetPropC = Uint8 Function(
+  Pointer<Void> url,
+  Pointer<Void> key,
+  Pointer<Void> value,
+  Pointer<Void> errorOut,
+);
+typedef _CFURLSetPropDart = int Function(
+  Pointer<Void> url,
+  Pointer<Void> key,
+  Pointer<Void> value,
+  Pointer<Void> errorOut,
+);
 
-typedef _CFURLCopyPropC =
-    Uint8 Function(
-      Pointer<Void> url,
-      Pointer<Void> key,
-      Pointer<Pointer<Void>> valueOut,
-      Pointer<Void> errorOut,
-    );
-typedef _CFURLCopyPropDart =
-    int Function(
-      Pointer<Void> url,
-      Pointer<Void> key,
-      Pointer<Pointer<Void>> valueOut,
-      Pointer<Void> errorOut,
-    );
+typedef _CFURLCopyPropC = Uint8 Function(
+  Pointer<Void> url,
+  Pointer<Void> key,
+  Pointer<Pointer<Void>> valueOut,
+  Pointer<Void> errorOut,
+);
+typedef _CFURLCopyPropDart = int Function(
+  Pointer<Void> url,
+  Pointer<Void> key,
+  Pointer<Pointer<Void>> valueOut,
+  Pointer<Void> errorOut,
+);
 
 typedef _CFBooleanGetC = Uint8 Function(Pointer<Void> boolean);
 typedef _CFBooleanGetDart = int Function(Pointer<Void> boolean);

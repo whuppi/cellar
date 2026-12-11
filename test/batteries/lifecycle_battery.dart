@@ -1704,9 +1704,8 @@ void _enforcing() {
       await rig.write(7, 150);
       await rig.store.held!.future.timeout(_wait);
       expect(rig.store.walks, 2);
-      await Future.wait([
-        for (var i = 100; i < 120; i++) rig.write(i, 1),
-      ]).timeout(_wait);
+      await Future.wait([for (var i = 100; i < 120; i++) rig.write(i, 1)])
+          .timeout(_wait);
       expect(rig.store.walks, 2, reason: 'the writes did not start a walk');
       return rig;
     }

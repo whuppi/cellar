@@ -170,9 +170,9 @@ void runChunkedBattery() {
           await chunked.write('a', data);
 
           // Yank manifest.
-          final manifestKey = (await backing.list(
-            '',
-          )).firstWhere((i) => i.key.endsWith('__manifest')).key;
+          final manifestKey = (await backing.list(''))
+              .firstWhere((i) => i.key.endsWith('__manifest'))
+              .key;
           await backing.delete(manifestKey);
 
           // Write again — orphaned chunks should be cleaned up implicitly.

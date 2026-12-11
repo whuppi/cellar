@@ -23,8 +23,8 @@ sealed class MaterializedObject {
   MaterializedObject({
     required this.key,
     required this.isSnapshot,
-    required Future<void> Function() dispose,
-  }) : _dispose = dispose;
+    required this._dispose,
+  });
 
   /// Where the bytes are, on every platform: a `file:` URI on native, a
   /// `blob:` URL on web. What a player or a fetch takes. Valid until

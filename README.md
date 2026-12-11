@@ -704,7 +704,7 @@ Plain `throw`s are reserved for programmer error — `StateError` for using a di
 | Windows | x64, Arm64 | 10, 11 |
 | Linux: Debian | x64, Arm64 | 10 to 13 |
 | Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS |
-| Chrome | JavaScript | 115 and newer |
+| Chrome | JavaScript | 92 and newer |
 | Chrome on Android | JavaScript | 109 and newer |
 | Firefox | JavaScript | 126 and newer |
 | Safari | JavaScript | 15.4 and newer |

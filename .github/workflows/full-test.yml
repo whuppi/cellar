@@ -107,6 +107,10 @@ jobs:
           - { name: "pkg: Unit (ubuntu-x64)", runner: ubuntu-24.04, make: test-unit, timeout: 20, class: base }
           - { name: "pkg: Unit (macos-arm64) [P]", runner: macos-15, make: test-unit, timeout: 20, class: portability }
           - { name: "pkg: Unit (win-x64) [P]", runner: windows-2025-vs2026, make: test-unit, timeout: 35, class: portability }
+          - { name: "pkg: Unit (ubuntu-arm64) [P]", runner: ubuntu-24.04-arm, make: test-unit, timeout: 20, class: portability }
+          - { name: "pkg: Unit Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-unit, args: "SDK=floor", fvm-floor: true, timeout: 20, class: base }
+          - { name: "pkg: Unit Dart floor (macos-arm64) [P]", runner: macos-15, make: test-unit, args: "SDK=floor", fvm-floor: true, timeout: 20, class: portability }
+          - { name: "pkg: Unit Dart floor (win-x64) [P]", runner: windows-2025-vs2026, make: test-unit, args: "SDK=floor", fvm-floor: true, timeout: 35, class: portability }
           - { name: "pkg: Web (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, chrome: true, headless-display: true, timeout: 30, class: base }
           - { name: "pkg: Web (macos-arm64) [P]", runner: macos-15, make: test-web, chrome: true, timeout: 30, class: portability }
           - { name: "pkg: Web (win-x64) [P]", runner: windows-2025-vs2026, make: test-web, chrome: true, timeout: 40, class: portability }
@@ -114,14 +118,23 @@ jobs:
           - { name: "pkg: Web Firefox (macos-arm64) [P]", runner: macos-15, make: test-web, args: "BROWSER=firefox", firefox: true, timeout: 30, class: portability }
           - { name: "pkg: Web Firefox (win-x64) [P]", runner: windows-2025-vs2026, make: test-web, args: "BROWSER=firefox", firefox: true, timeout: 40, class: portability }
           - { name: "pkg: Web Safari (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=safari", safari: true, timeout: 30, class: base }
-          - { name: "pkg: Web 115 (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, chrome: 115, headless-display: true, timeout: 30, class: base }
+          - { name: "pkg: Web 92 (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, chrome: 92, headless-display: true, timeout: 30, class: base }
           - { name: "pkg: Web Firefox, 126 (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "BROWSER=firefox", firefox: 126, headless-display: true, timeout: 30, class: base }
+          - { name: "pkg: Web iPhone Safari (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=iphone-safari", ios-simulator: true, timeout: 45, class: base }
+          - { name: "pkg: Web iPhone Safari, 15.4 (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=iphone-safari", ios-simulator: true, ios-simulator-runtime: 15.4, ios-simulator-model: iPhone 13, timeout: 60, class: base }
+          - { name: "pkg: Web Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "SDK=floor", chrome: true, headless-display: true, fvm-floor: true, timeout: 30, class: base }
+          - { name: "pkg: Web Firefox, Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "BROWSER=firefox SDK=floor", firefox: true, headless-display: true, fvm-floor: true, timeout: 30, class: base }
+          - { name: "pkg: Web Safari, Dart floor (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=safari SDK=floor", safari: true, fvm-floor: true, timeout: 30, class: base }
+          - { name: "pkg: Web iPhone Safari, Dart floor (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=iphone-safari SDK=floor", ios-simulator: true, fvm-floor: true, timeout: 45, class: base }
+          - { name: "pkg: Web 92, Dart floor (ubuntu-x64) [pairs]", runner: ubuntu-24.04, make: test-web, args: "SDK=floor", chrome: 92, headless-display: true, fvm-floor: true, timeout: 30, class: pair-wise }
           - { name: "int: CLI example (ubuntu-x64)", runner: ubuntu-24.04, make: test-example, timeout: 15, class: base }
           - { name: "int: CLI example (macos-arm64) [P]", runner: macos-15, make: test-example, timeout: 15, class: portability }
           - { name: "int: CLI example (win-x64) [P]", runner: windows-2025-vs2026, make: test-example, timeout: 20, class: portability }
+          - { name: "int: CLI example Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-example, args: "SDK=floor", fvm-floor: true, timeout: 15, class: base }
           - { name: "verify: Compile exe (ubuntu-x64)", runner: ubuntu-24.04, make: verify-example, timeout: 15, class: base }
           - { name: "verify: Compile exe (macos-arm64) [P]", runner: macos-15, make: verify-example, timeout: 15, class: portability }
           - { name: "verify: Compile exe (win-x64) [P]", runner: windows-2025-vs2026, make: verify-example, timeout: 20, class: portability }
+          - { name: "verify: Compile exe Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: verify-example, args: "SDK=floor", fvm-floor: true, timeout: 15, class: base }
           # support:end matrix
 
     name: ${{ matrix.name }}

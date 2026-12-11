@@ -25,13 +25,9 @@ ranges:
   # 2.28 is the glibc of Debian 10, the oldest system of the two Linux cards.
   glibc:      { stated: "2.28 and newer", arch: "x64, Arm64", source: "https://sources.debian.org/src/glibc/", tracks: native/linux }
   # A browser's floor is the newest first version among the calls the seam
-  # makes there: the tool computes it, and nothing here states it. A floor is
-  # raised by hand only where no build that old can be run, with the reason.
-  chrome:
-    tracks: bcd/chrome
-    arch: JavaScript
-    floor: "115"
-    why: "115 is the oldest Chrome that Chrome for Testing publishes with its driver, so it is the oldest a row can run; the calls need 86"
+  # makes there and the calls of `needs`: the tool computes it, and nothing
+  # here states it.
+  chrome:     { tracks: bcd/chrome, arch: JavaScript }
   chrome-android: { tracks: bcd/chrome_android, arch: JavaScript }
   firefox:    { tracks: bcd/firefox, arch: JavaScript }
   safari:     { tracks: bcd/safari, arch: JavaScript }
@@ -70,6 +66,11 @@ names:
   done: builtin
   value: builtin
 
+# What the compiled program calls by itself, which no scan of the seam sees.
+needs:
+  - key: javascript.builtins.Array.at
+    why: "the JavaScript that Dart compiles calls it where an async function rethrows; in a browser without it such a function never completes"
+
 exceptions:
   - call: [FileSystemFileHandle.createWritable, "FileSystemWritableFileStream.*"]
     how: detected
@@ -80,6 +81,7 @@ runners:
   ubuntu-24.04:        { label: ubuntu-x64,  at: { system: linux,   cpu: x64,   host: linux },   versions: { ubuntu: "24.04" } }
   macos-15:            { label: macos-arm64, at: { system: macos,   cpu: arm64, host: macos },   versions: { macos: "15" } }
   windows-2025-vs2026: { label: win-x64,     at: { system: windows, cpu: x64,   host: windows }, versions: { windows: "11" } }
+  ubuntu-24.04-arm:    { label: ubuntu-arm64, at: { system: linux,  cpu: arm64, host: linux },   versions: { ubuntu: "24.04" } }
 
 paths:
   code: [lib/**, test/**, example/**, pubspec.yaml, analysis_options.yaml]
@@ -103,7 +105,14 @@ worlds:
       check:  { from: check }
       system: { from: runner, values: [linux, macos, windows, android, ios] }
       cpu:    { from: runner, values: [x64, arm64, arm32] }
-      sdk:    { values: [pinned, floor] }
+      # The Dart of the pubspec's lower bound, which the row's `fvm-floor`
+      # installs beside the pinned one (FLUTTER_FLOOR_VERSION of
+      # tool/versions.env); `SDK=floor` makes the target run with it.
+      sdk:
+        arg: SDK
+        values:
+          pinned: {}
+          floor:  { label: Dart floor, capabilities: { fvm-floor: true } }
     never:
       - { at: { check: [test-example, verify-example], system: [android, ios] }, why: "the example is a command-line program, and a phone installs none" }
       - { at: { cpu: arm32, system: [linux, macos, windows, ios] }, why: "Flutter builds for 32-bit arm on Android only" }
@@ -113,14 +122,6 @@ worlds:
         proof: todo
         roadmap: "cellar's own suite on a phone"
         why: "cellar_flutter's example runs its journeys through this package on an Android emulator and an iOS simulator, both of the host's CPU; cellar's own suite runs on no phone, and nothing runs on 32-bit arm"
-      - at: { sdk: floor }
-        proof: todo
-        roadmap: "The Dart floor as a row"
-        why: "the pubspec promises Dart 3.11.0; `make analyze-floor` resolves the oldest dependencies with the pinned SDK, and no row installs the 3.11.0 SDK"
-      - at: { system: linux, cpu: arm64 }
-        proof: todo
-        roadmap: "Linux on arm64 as a row"
-        why: "arm64 runs on macOS only, and Apple passes the arguments of a variadic call (`open`, `fcntl`) another way than Linux and Android do"
       - at: { system: macos, cpu: x64 }
         proof: argued
         why: "an Intel Mac makes the same calls by the same names as an arm64 Mac, which runs; x64 runs on Linux and Windows; the seam has no code that reads the CPU"
@@ -131,43 +132,53 @@ worlds:
     view: [browser, host]
     factors:
       check:   { from: check }
+      # Each browser the README names is a base of its own: its newest and
+      # its floor both run on every pull request.
       browser:
         arg: BROWSER
+        bases: [chrome, firefox, safari, iphone-safari]
         values:
-          chrome:  { label: Chrome,  capabilities: { chrome: true } }
-          firefox: { label: Firefox, capabilities: { firefox: true } }
-          safari:  { label: Safari,  capabilities: { safari: true } }
+          chrome:         { label: Chrome,  capabilities: { chrome: true } }
+          firefox:        { label: Firefox, capabilities: { firefox: true } }
+          safari:         { label: Safari,  capabilities: { safari: true } }
+          iphone-safari:  { label: iPhone Safari, capabilities: { ios-simulator: true } }
+          android-chrome: { label: Android Chrome }
       host:
         from: runner
         values:
           linux:   { capabilities: { headless-display: true } }
           macos:   {}
           windows: {}
-          android: {}
-          iphone:  {}
       version:
-        range: { by: browser, of: { chrome: chrome, firefox: firefox, safari: safari } }
+        range: { by: browser, of: { chrome: chrome, firefox: firefox, safari: safari, iphone-safari: safari-ios, android-chrome: chrome-android } }
         values:
           newest: {}
           floor:
             label: "{floor}"
-            capabilities: { by: browser, of: { chrome: { chrome: "{floor}" }, firefox: { firefox: "{floor}" }, safari: {} } }
+            capabilities:
+              by: browser
+              of:
+                chrome:         { chrome: "{floor}" }
+                firefox:        { firefox: "{floor}" }
+                safari:         {}
+                iphone-safari:  { ios-simulator-runtime: "{floor}", ios-simulator-model: iPhone 13 }
+                android-chrome: {}
       variant: { values: [normal, no-writable-files] }
       compiler: { values: [js, wasm] }
-      sdk:     { values: [pinned, floor] }
-    all_combinations:
-      - [check, browser]
+      sdk:
+        arg: SDK
+        values:
+          pinned: {}
+          floor:  { label: Dart floor, capabilities: { fvm-floor: true } }
+    independent:
+      - { factors: [host, sdk], why: "a Dart SDK compiles the same JavaScript on every system, and the browser runs that, so the system the compiler ran on is not in the result" }
     never:
-      - { at: { browser: safari, host: [linux, windows, android] }, why: "Safari exists on Apple's systems only" }
+      - { at: { browser: [safari, iphone-safari], host: [linux, windows] }, why: "Safari and the iOS simulator exist on macOS only" }
     verdicts:
-      - at: { host: [android, iphone] }
+      - at: { browser: android-chrome }
         proof: todo
-        roadmap: "Browsers on phones"
-        why: "`dart test` starts a browser on the machine it runs on; a phone's browser needs the suite compiled to a page and driven through WebDriver"
-      - at: { sdk: floor }
-        proof: todo
-        roadmap: "The Dart floor as a row"
-        why: "the pubspec promises Dart 3.11.0, and no row compiles the suite with the 3.11.0 SDK"
+        roadmap: "Chrome on Android"
+        why: "the emulator images of the shared CI carry no Chrome, so nothing opens the suite's page in it yet"
       - at: { variant: no-writable-files }
         proof: todo
         roadmap: "A row with an optional browser API removed"
@@ -177,10 +188,10 @@ worlds:
         roadmap: "The suite compiled to WebAssembly"
         why: "the rows compile the suite to JavaScript; `dart2wasm` is another compiler with its own number types, and no row runs its output"
       - at: { browser: safari, version: floor }
-        proof: todo
-        roadmap: "Safari at its floor, on the iPhone simulator"
-        why: "a Mac runs only its own Safari, so Safari's floor runs in the simulator of that iOS version; the row waits for the phone rows"
-      - at: { version: floor, host: [macos, windows] }
+        proof: argued
+        by: { browser: iphone-safari }
+        why: "a Mac runs only its own Safari, so no machine has an old one; Safari on a Mac and on an iPhone are one engine, and the floor runs in the iPhone simulator of that iOS version"
+      - at: { browser: [chrome, firefox], version: floor, host: [macos, windows] }
         proof: argued
         by: { host: linux }
         why: "a floor build runs on its cheapest host: what an old Chrome or Firefox lacks, it lacks on every system, and the newest build runs on all three"
@@ -189,6 +200,10 @@ rows:
   - { cell: native/test-unit/linux/x64/pinned,     runner: ubuntu-24.04 }
   - { cell: native/test-unit/macos/arm64/pinned,     runner: macos-15 }
   - { cell: native/test-unit/windows/x64/pinned,     runner: windows-2025-vs2026, timeout: 35 }
+  - { cell: native/test-unit/linux/arm64/pinned,   runner: ubuntu-24.04-arm }
+  - { cell: native/test-unit/linux/x64/floor,      runner: ubuntu-24.04 }
+  - { cell: native/test-unit/macos/arm64/floor,    runner: macos-15 }
+  - { cell: native/test-unit/windows/x64/floor,    runner: windows-2025-vs2026, timeout: 35 }
   - { cell: web/test-web/chrome/linux/newest/normal/js/pinned, runner: ubuntu-24.04 }
   - { cell: web/test-web/chrome/macos/newest/normal/js/pinned, runner: macos-15 }
   - { cell: web/test-web/chrome/windows/newest/normal/js/pinned, runner: windows-2025-vs2026, timeout: 40 }
@@ -198,9 +213,18 @@ rows:
   - { cell: web/test-web/safari/macos/newest/normal/js/pinned, runner: macos-15 }
   - { cell: web/test-web/chrome/linux/floor/normal/js/pinned, runner: ubuntu-24.04 }
   - { cell: web/test-web/firefox/linux/floor/normal/js/pinned, runner: ubuntu-24.04 }
+  - { cell: web/test-web/iphone-safari/macos/newest/normal/js/pinned, runner: macos-15, timeout: 45 }
+  - { cell: web/test-web/iphone-safari/macos/floor/normal/js/pinned, runner: macos-15, timeout: 60 }
+  - { cell: web/test-web/chrome/linux/newest/normal/js/floor, runner: ubuntu-24.04 }
+  - { cell: web/test-web/firefox/linux/newest/normal/js/floor, runner: ubuntu-24.04 }
+  - { cell: web/test-web/safari/macos/newest/normal/js/floor, runner: macos-15 }
+  - { cell: web/test-web/iphone-safari/macos/newest/normal/js/floor, runner: macos-15, timeout: 45 }
+  - { cell: web/test-web/chrome/linux/floor/normal/js/floor, runner: ubuntu-24.04 }
   - { cell: native/test-example/linux/x64/pinned,  runner: ubuntu-24.04 }
   - { cell: native/test-example/macos/arm64/pinned,  runner: macos-15 }
   - { cell: native/test-example/windows/x64/pinned,  runner: windows-2025-vs2026, timeout: 20 }
+  - { cell: native/test-example/linux/x64/floor,   runner: ubuntu-24.04 }
   - { cell: native/verify-example/linux/x64/pinned, runner: ubuntu-24.04 }
   - { cell: native/verify-example/macos/arm64/pinned, runner: macos-15 }
   - { cell: native/verify-example/windows/x64/pinned, runner: windows-2025-vs2026, timeout: 20 }
+  - { cell: native/verify-example/linux/x64/floor, runner: ubuntu-24.04 }

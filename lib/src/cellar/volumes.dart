@@ -74,9 +74,9 @@ final class Volumes {
     String to, {
     String? bucket,
     String? toBucket,
-  }) => _scopeFor(
-    bucket,
-  ).copyVolumeToScope(from, _scopeFor(toBucket ?? bucket), to);
+  }) =>
+      _scopeFor(bucket)
+          .copyVolumeToScope(from, _scopeFor(toBucket ?? bucket), to);
 
   /// Moves the volume at [from] to [to], in [toBucket] when it is given, with
   /// the errors of [copy]. On native the destination is a new incarnation: an
@@ -88,7 +88,7 @@ final class Volumes {
     String to, {
     String? bucket,
     String? toBucket,
-  }) => _scopeFor(
-    bucket,
-  ).moveVolumeToScope(from, _scopeFor(toBucket ?? bucket), to);
+  }) =>
+      _scopeFor(bucket)
+          .moveVolumeToScope(from, _scopeFor(toBucket ?? bucket), to);
 }

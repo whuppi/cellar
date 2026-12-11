@@ -43,9 +43,9 @@ Future<void> writeDurable(
 }
 
 /// A disk's files as one comparable line, names in order.
-String show(Map<String, String> disk) => [
-  for (final name in disk.keys.toList()..sort()) '$name=${disk[name]}',
-].join(' ');
+String show(Map<String, String> disk) =>
+    [for (final name in disk.keys.toList()..sort()) '$name=${disk[name]}']
+        .join(' ');
 
 Future<Set<String>> describe(List<VolatileFileSystem> states) async => {
   for (final state in states) show(await files(state)),

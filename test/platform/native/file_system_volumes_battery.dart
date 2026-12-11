@@ -197,9 +197,8 @@ void registerFileSystemVolumesTests() {
           addTearDown(cellar.dispose);
           for (var i = 0; i < 5; i++) {
             await cellar.write('k$i', _bytes(10));
-            File(
-              '$root/cache/k$i',
-            ).setLastModifiedSync(DateTime.utc(2020).add(Duration(days: i)));
+            File('$root/cache/k$i')
+                .setLastModifiedSync(DateTime.utc(2020).add(Duration(days: i)));
           }
           return cellar;
         }

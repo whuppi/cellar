@@ -4,7 +4,9 @@ library;
 
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+
 import 'dart:typed_data';
+
 import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:test/test.dart';
@@ -639,9 +641,8 @@ void _facade() {
           await expectLater(
             () => cellar.verify('k'),
             throwsA(
-              missing(
-                'verifier',
-              ).having((e) => e.needed, 'needed', contains('"main"')),
+              missing('verifier')
+                  .having((e) => e.needed, 'needed', contains('"main"')),
             ),
           );
 
@@ -737,9 +738,8 @@ void _facade() {
 
         final page = await cellar.listPage('a/', limit: 100);
         final stored = page.entries.fold<int>(0, (a, e) => a + e.storedBytes);
-        final plain = [
-          for (final info in await cellar.list('a/')) info.size,
-        ].fold<int>(0, (a, b) => a + b);
+        final plain = [for (final info in await cellar.list('a/')) info.size]
+            .fold<int>(0, (a, b) => a + b);
 
         expect(await cellar.storedBytes(prefix: 'a/'), stored);
         expect(stored, greaterThan(plain));

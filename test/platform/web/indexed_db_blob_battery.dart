@@ -236,9 +236,8 @@ void runIndexedDbBlobBattery() {
         await released;
         await backend.sweepTombstones();
         expect(
-          (await _handleFiles(
-            databaseName,
-          )).where((f) => f.startsWith('$alive/')),
+          (await _handleFiles(databaseName))
+              .where((f) => f.startsWith('$alive/')),
           isEmpty,
         );
         expect(await _handleFiles(databaseName), hasLength(1));
@@ -337,9 +336,8 @@ void runIndexedDbBlobBattery() {
           'media/clip',
           Uint8List.fromList(List<int>.generate(200 * 1024, (i) => i & 0xFF)),
         );
-        final generation = (await backend.manifestFor(
-          'media/clip',
-        ))!.generation;
+        final generation = (await backend.manifestFor('media/clip'))!
+            .generation;
         await _deleteRecord(databaseName, 'media/clip__g${generation}__c1');
 
         await expectLater(

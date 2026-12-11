@@ -555,9 +555,9 @@ void runIndexedDbCommitBattery() {
 
     group('a full store is typed', () {
       test('a volume copy into a full store is a StorageFullError', () async {
-        final source =
-            await backend.capabilities.volumes!.create('db/a')
-                as VolumeIndexedDb;
+        final source = await backend.capabilities.volumes!.create(
+          'db/a',
+        ) as VolumeIndexedDb;
         await _seedDatabase(source.databaseName);
         final other = IndexedDbBackend(
           databaseName: 'cellar_commit_${counter++}',
@@ -920,9 +920,8 @@ void runIndexedDbCommitBattery() {
             _prototype('IDBDatabase'),
             'createObjectStore',
             _throwingFunction(
-              _prototype(
-                'IDBDatabase',
-              ).getProperty<JSFunction>('createObjectStore'.toJS),
+              _prototype('IDBDatabase')
+                  .getProperty<JSFunction>('createObjectStore'.toJS),
               'ConstraintError',
               null,
             ),

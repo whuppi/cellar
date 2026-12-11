@@ -143,8 +143,11 @@ FileSystemException posixFailure(String message, String path, int code) =>
 typedef _OpenC = Int Function(Pointer<Char> path, Int flags, VarArgs<()> rest);
 typedef _OpenDart = int Function(Pointer<Char> path, int flags);
 
-typedef _FcntlC =
-    Int Function(Int fd, Int command, VarArgs<(IntPtr,)> argument);
+typedef _FcntlC = Int Function(
+  Int fd,
+  Int command,
+  VarArgs<(IntPtr,)> argument,
+);
 typedef _FcntlDart = int Function(int fd, int command, int argument);
 
 /// Lookups run once per isolate, on first use, so importing this file on a

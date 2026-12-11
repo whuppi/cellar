@@ -238,27 +238,24 @@ void registerFileSystemBackendTests() {
       });
 
       group('sidecar self-heal', () {
-        test(
-          'an unparseable sidecar is left in place; head returns empty metadata',
-          () async {
-            await backend.write(
-              'file',
-              Uint8List.fromList([1]),
-              const WriteOptions(contentType: 'image/png'),
-            );
-            final metaFile = File('${tempDir.path}/file.meta.json');
-            await metaFile.writeAsString('not valid json!!!');
+        test('an unparseable sidecar is left in place; head returns empty metadata', () async {
+          await backend.write(
+            'file',
+            Uint8List.fromList([1]),
+            const WriteOptions(contentType: 'image/png'),
+          );
+          final metaFile = File('${tempDir.path}/file.meta.json');
+          await metaFile.writeAsString('not valid json!!!');
 
-            final info = await backend.head('file');
-            expect(info, isNotNull);
-            expect(info!.size, 1);
-            expect(info.contentType, isNull);
-            expect(info.metadata, isEmpty);
+          final info = await backend.head('file');
+          expect(info, isNotNull);
+          expect(info!.size, 1);
+          expect(info.contentType, isNull);
+          expect(info.metadata, isEmpty);
 
-            // A read never deletes: the next write replaces the sidecar.
-            expect(await metaFile.readAsString(), 'not valid json!!!');
-          },
-        );
+          // A read never deletes: the next write replaces the sidecar.
+          expect(await metaFile.readAsString(), 'not valid json!!!');
+        });
 
         test('next write after self-heal rebuilds the sidecar', () async {
           await backend.write(

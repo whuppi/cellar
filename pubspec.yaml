@@ -16,7 +16,11 @@ topics:
   - cross-platform
 
 environment:
-  sdk: ">=3.11.0 <4.0.0"
+  # 3.13 is the first Dart whose file API keeps a file's modification time to
+  # the microsecond; before it, the time is cut to the whole second when it is
+  # written. A commit's time and an object's etag are that time, so on an older
+  # SDK two commits within one second cannot be told apart.
+  sdk: ">=3.13.0 <4.0.0"
 
 # Pure Dart on purpose — no Flutter SDK, no plugins. Flutter apps use
 # package:cellar_flutter, which resolves storage roots via path_provider
