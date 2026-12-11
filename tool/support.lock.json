@@ -1,0 +1,1496 @@
+{
+  "flutter": {
+    "ref": "080d98a0314d1ea7de80d9d9f577a4b6feb08f2e",
+    "cards": {
+      "Android": {
+        "arch": "x64, Arm32, Arm64",
+        "supported": "24 to 37"
+      },
+      "iOS": {
+        "arch": "Arm64",
+        "supported": "15 to 27"
+      },
+      "Windows": {
+        "arch": "x64, Arm64",
+        "supported": "10, 11"
+      },
+      "macOS": {
+        "arch": "x64, Arm64",
+        "supported": "Monterey (12) to Golden Gate (27)"
+      },
+      "Debian (Linux)": {
+        "arch": "x64, Arm64",
+        "supported": "10 to 13"
+      },
+      "Ubuntu (Linux)": {
+        "arch": "x64, Arm64",
+        "supported": "20.04 LTS to 24.04 LTS"
+      },
+      "Chrome": {
+        "arch": "JavaScript, WebAssembly",
+        "supported": "[Latest 2](https://chromereleases.googleblog.com/search/label/Stable%20updates)"
+      },
+      "Firefox": {
+        "arch": "JavaScript, WebAssembly (147+ with opt-in)",
+        "supported": "[Latest 2](https://www.mozilla.org/en-US/firefox/releases/)"
+      },
+      "Safari": {
+        "arch": "JavaScript, WebAssembly (26.2+ with opt-in)",
+        "supported": "15.6 and newer"
+      },
+      "Edge": {
+        "arch": "JavaScript, WebAssembly",
+        "supported": "[Latest 2](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-relnote-stable-channel)"
+      }
+    }
+  },
+  "ranges": {
+    "android": {
+      "phrase": "24 to 37",
+      "arch": "x64, Arm32, Arm64",
+      "floor": "24",
+      "newest": "37"
+    },
+    "ios": {
+      "phrase": "15 to 27",
+      "arch": "Arm64",
+      "floor": "15",
+      "newest": "27"
+    },
+    "macos": {
+      "phrase": "Monterey (12) to Golden Gate (27)",
+      "arch": "x64, Arm64",
+      "floor": "12",
+      "newest": "27"
+    },
+    "windows": {
+      "phrase": "10, 11",
+      "arch": "x64, Arm64",
+      "floor": "10",
+      "newest": "11"
+    },
+    "debian": {
+      "phrase": "10 to 13",
+      "arch": "x64, Arm64",
+      "floor": "10",
+      "newest": "13"
+    },
+    "ubuntu": {
+      "phrase": "20.04 LTS to 24.04 LTS",
+      "arch": "x64, Arm64",
+      "floor": "20.04",
+      "newest": "24.04"
+    },
+    "glibc": {
+      "phrase": "2.28 and newer",
+      "arch": "x64, Arm64",
+      "floor": "2.28"
+    },
+    "chrome": {
+      "phrase": "Latest 2",
+      "arch": "JavaScript, WebAssembly",
+      "latest": 2
+    },
+    "chrome-android": {
+      "phrase": "Latest 2",
+      "arch": "JavaScript, WebAssembly",
+      "latest": 2
+    },
+    "firefox": {
+      "phrase": "Latest 2",
+      "arch": "JavaScript, WebAssembly (147+ with opt-in)",
+      "latest": 2
+    },
+    "safari": {
+      "phrase": "15.6 and newer",
+      "arch": "JavaScript, WebAssembly (26.2+ with opt-in)",
+      "floor": "15.6"
+    },
+    "safari-ios": {
+      "phrase": "15.6 and newer",
+      "arch": "JavaScript, WebAssembly (26.2+ with opt-in)",
+      "floor": "15.6"
+    }
+  },
+  "sources": {
+    "bcd": "8.1.13"
+  },
+  "calls": [
+    {
+      "call": "native symbol CFBooleanGetValue",
+      "since": {
+        "ios": "15.0",
+        "macos": "12.0"
+      }
+    },
+    {
+      "call": "native symbol CFRelease",
+      "since": {
+        "ios": "15.0",
+        "macos": "12.0"
+      }
+    },
+    {
+      "call": "native symbol CFURLCopyResourcePropertyForKey",
+      "since": {
+        "ios": "4.0",
+        "macos": "10.6"
+      }
+    },
+    {
+      "call": "native symbol CFURLCreateFromFileSystemRepresentation",
+      "since": {
+        "ios": "15.0",
+        "macos": "12.0"
+      }
+    },
+    {
+      "call": "native symbol CFURLSetResourcePropertyForKey",
+      "since": {
+        "ios": "4.0",
+        "macos": "10.6"
+      }
+    },
+    {
+      "call": "native symbol CloseHandle",
+      "since": {
+        "windows": "5.0"
+      }
+    },
+    {
+      "call": "native symbol CreateFileW",
+      "since": {
+        "windows": "5.1"
+      }
+    },
+    {
+      "call": "native symbol CreateHardLinkW",
+      "since": {
+        "windows": "5.1"
+      }
+    },
+    {
+      "call": "native symbol FlushFileBuffers",
+      "since": {
+        "windows": "5.1"
+      }
+    },
+    {
+      "call": "native symbol ReadFile",
+      "since": {
+        "windows": "5.1"
+      }
+    },
+    {
+      "call": "native symbol SetFileInformationByHandle",
+      "since": {
+        "windows": "6.0"
+      }
+    },
+    {
+      "call": "native symbol __errno",
+      "since": {
+        "android": "9"
+      }
+    },
+    {
+      "call": "native symbol __errno_location",
+      "since": {
+        "linux": "2.17"
+      }
+    },
+    {
+      "call": "native symbol __error",
+      "since": {
+        "ios": "15.0",
+        "macos": "12.0"
+      }
+    },
+    {
+      "call": "native symbol close",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.17"
+      }
+    },
+    {
+      "call": "native symbol fcntl",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.17"
+      }
+    },
+    {
+      "call": "native symbol flock",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.17"
+      }
+    },
+    {
+      "call": "native symbol fsync",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.17"
+      }
+    },
+    {
+      "call": "native symbol kCFBooleanTrue",
+      "since": {
+        "ios": "15.0",
+        "macos": "12.0"
+      }
+    },
+    {
+      "call": "native symbol kCFURLIsExcludedFromBackupKey",
+      "since": {
+        "ios": "5.1",
+        "macos": "10.8"
+      }
+    },
+    {
+      "call": "native symbol link",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.17"
+      }
+    },
+    {
+      "call": "native symbol open",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.17"
+      }
+    },
+    {
+      "call": "native symbol strerror",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.17"
+      }
+    },
+    {
+      "call": "web argument BlobPropertyBag.type -",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web argument FileSystemGetDirectoryOptions.create FileSystemDirectoryHandle.getDirectoryHandle",
+      "key": "api.FileSystemDirectoryHandle.getDirectoryHandle",
+      "note": "no data of its own; takes the version of FileSystemDirectoryHandle.getDirectoryHandle",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web argument FileSystemGetFileOptions.create FileSystemDirectoryHandle.getFileHandle",
+      "key": "api.FileSystemDirectoryHandle.getFileHandle",
+      "note": "no data of its own; takes the version of FileSystemDirectoryHandle.getFileHandle",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web argument FileSystemRemoveOptions.recursive FileSystemDirectoryHandle.removeEntry",
+      "key": "api.FileSystemDirectoryHandle.removeEntry",
+      "note": "no data of its own; takes the version of FileSystemDirectoryHandle.removeEntry",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web argument IDBIndexParameters.multiEntry IDBObjectStore.createIndex",
+      "key": "api.IDBObjectStore.createIndex",
+      "note": "no data of its own; takes the version of IDBObjectStore.createIndex",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web argument IDBIndexParameters.unique IDBObjectStore.createIndex",
+      "key": "api.IDBObjectStore.createIndex",
+      "note": "no data of its own; takes the version of IDBObjectStore.createIndex",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web argument IDBObjectStoreParameters.autoIncrement IDBDatabase.createObjectStore",
+      "key": "api.IDBDatabase.createObjectStore",
+      "note": "no data of its own; takes the version of IDBDatabase.createObjectStore",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web argument IDBObjectStoreParameters.keyPath IDBDatabase.createObjectStore",
+      "key": "api.IDBDatabase.createObjectStore",
+      "note": "no data of its own; takes the version of IDBDatabase.createObjectStore",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web argument IDBTransactionOptions.durability IDBDatabase.transaction",
+      "key": "api.IDBDatabase.transaction",
+      "note": "no data of its own; takes the version of IDBDatabase.transaction",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web argument LockOptions.ifAvailable LockManager.request",
+      "key": "api.LockManager.request",
+      "note": "no data of its own; takes the version of LockManager.request",
+      "since": {
+        "chrome": "69",
+        "chrome_android": "69",
+        "firefox": "96",
+        "safari": "15.4",
+        "safari_ios": "15.4"
+      }
+    },
+    {
+      "call": "web argument LockOptions.mode LockManager.request",
+      "key": "api.LockManager.request",
+      "note": "no data of its own; takes the version of LockManager.request",
+      "since": {
+        "chrome": "69",
+        "chrome_android": "69",
+        "firefox": "96",
+        "safari": "15.4",
+        "safari_ios": "15.4"
+      }
+    },
+    {
+      "call": "web construct Blob",
+      "key": "api.Blob.Blob",
+      "since": {
+        "chrome": "20",
+        "chrome_android": "25",
+        "firefox": "13",
+        "safari": "6",
+        "safari_ios": "6"
+      }
+    },
+    {
+      "call": "web construct BlobPropertyBag",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web construct FileSystemGetDirectoryOptions",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web construct FileSystemGetFileOptions",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web construct FileSystemRemoveOptions",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web construct IDBIndexParameters",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web construct IDBObjectStoreParameters",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web construct IDBTransactionOptions",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web construct LockOptions",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web member Blob.size",
+      "key": "api.Blob.size",
+      "since": {
+        "chrome": "5",
+        "chrome_android": "18",
+        "firefox": "4",
+        "safari": "6",
+        "safari_ios": "6"
+      }
+    },
+    {
+      "call": "web member Blob.slice",
+      "key": "api.Blob.slice",
+      "since": {
+        "chrome": "21",
+        "chrome_android": "25",
+        "firefox": "13",
+        "safari": "7",
+        "safari_ios": "7"
+      }
+    },
+    {
+      "call": "web member DOMStringList.contains",
+      "key": "api.DOMStringList.contains",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1.5",
+        "safari": "5.1",
+        "safari_ios": "5"
+      }
+    },
+    {
+      "call": "web member DOMStringList.item",
+      "key": "api.DOMStringList.item",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "5.1",
+        "safari_ios": "5"
+      }
+    },
+    {
+      "call": "web member DOMStringList.length",
+      "key": "api.DOMStringList.length",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "5.1",
+        "safari_ios": "5"
+      }
+    },
+    {
+      "call": "web member Event.target",
+      "key": "api.Event.target",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "1",
+        "safari_ios": "1"
+      }
+    },
+    {
+      "call": "web member FileSystemDirectoryHandle.getDirectoryHandle",
+      "key": "api.FileSystemDirectoryHandle.getDirectoryHandle",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web member FileSystemDirectoryHandle.getFileHandle",
+      "key": "api.FileSystemDirectoryHandle.getFileHandle",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web member FileSystemDirectoryHandle.removeEntry",
+      "key": "api.FileSystemDirectoryHandle.removeEntry",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web member FileSystemFileHandle.createWritable",
+      "key": "api.FileSystemFileHandle.createWritable",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "26",
+        "safari_ios": "26"
+      }
+    },
+    {
+      "call": "web member FileSystemFileHandle.getFile",
+      "key": "api.FileSystemFileHandle.getFile",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web member FileSystemWritableFileStream.write",
+      "key": "api.FileSystemWritableFileStream.write",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "26",
+        "safari_ios": "26"
+      }
+    },
+    {
+      "call": "web member IDBCursor.continue_",
+      "key": "api.IDBCursor.continue",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBCursor.key",
+      "key": "api.IDBCursor.key",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBCursorWithValue.value",
+      "key": "api.IDBCursorWithValue.value",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBDatabase.close",
+      "key": "api.IDBDatabase.close",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBDatabase.createObjectStore",
+      "key": "api.IDBDatabase.createObjectStore",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBDatabase.deleteObjectStore",
+      "key": "api.IDBDatabase.deleteObjectStore",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBDatabase.objectStoreNames",
+      "key": "api.IDBDatabase.objectStoreNames",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBDatabase.transaction",
+      "key": "api.IDBDatabase.transaction",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBDatabase.version",
+      "key": "api.IDBDatabase.version",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBDatabaseInfo.name",
+      "note": "a member of an object with no data of its own"
+    },
+    {
+      "call": "web member IDBFactory.databases",
+      "key": "api.IDBFactory.databases",
+      "since": {
+        "chrome": "72",
+        "chrome_android": "72",
+        "firefox": "126",
+        "safari": "14",
+        "safari_ios": "14"
+      }
+    },
+    {
+      "call": "web member IDBFactory.deleteDatabase",
+      "key": "api.IDBFactory.deleteDatabase",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBFactory.open",
+      "key": "api.IDBFactory.open",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "15",
+        "safari_ios": "15"
+      }
+    },
+    {
+      "call": "web member IDBIndex.keyPath",
+      "key": "api.IDBIndex.keyPath",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBIndex.multiEntry",
+      "key": "api.IDBIndex.multiEntry",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBIndex.unique",
+      "key": "api.IDBIndex.unique",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.autoIncrement",
+      "key": "api.IDBObjectStore.autoIncrement",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.count",
+      "key": "api.IDBObjectStore.count",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.createIndex",
+      "key": "api.IDBObjectStore.createIndex",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.delete",
+      "key": "api.IDBObjectStore.delete",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.get",
+      "key": "api.IDBObjectStore.get",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.getAll",
+      "key": "api.IDBObjectStore.getAll",
+      "since": {
+        "chrome": "48",
+        "chrome_android": "48",
+        "firefox": "44",
+        "safari": "10.1",
+        "safari_ios": "10.3"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.getAllKeys",
+      "key": "api.IDBObjectStore.getAllKeys",
+      "since": {
+        "chrome": "48",
+        "chrome_android": "48",
+        "firefox": "44",
+        "safari": "10.1",
+        "safari_ios": "10.3"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.index",
+      "key": "api.IDBObjectStore.index",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.indexNames",
+      "key": "api.IDBObjectStore.indexNames",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.keyPath",
+      "key": "api.IDBObjectStore.keyPath",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.openCursor",
+      "key": "api.IDBObjectStore.openCursor",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.openKeyCursor",
+      "key": "api.IDBObjectStore.openKeyCursor",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "44",
+        "safari": "10.1",
+        "safari_ios": "10.3"
+      }
+    },
+    {
+      "call": "web member IDBObjectStore.put",
+      "key": "api.IDBObjectStore.put",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBRequest.error",
+      "key": "api.IDBRequest.error",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBRequest.result",
+      "key": "api.IDBRequest.result",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBRequest.transaction",
+      "key": "api.IDBRequest.transaction",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBTransaction.abort",
+      "key": "api.IDBTransaction.abort",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBTransaction.error",
+      "key": "api.IDBTransaction.error",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBTransaction.objectStore",
+      "key": "api.IDBTransaction.objectStore",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member IDBVersionChangeEvent.oldVersion",
+      "key": "api.IDBVersionChangeEvent.oldVersion",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web member LockManager.request",
+      "key": "api.LockManager.request",
+      "since": {
+        "chrome": "69",
+        "chrome_android": "69",
+        "firefox": "96",
+        "safari": "15.4",
+        "safari_ios": "15.4"
+      }
+    },
+    {
+      "call": "web member StorageManager.getDirectory",
+      "key": "api.StorageManager.getDirectory",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web member WritableStream.abort",
+      "key": "api.WritableStream.abort",
+      "since": {
+        "chrome": "59",
+        "chrome_android": "59",
+        "firefox": "100",
+        "safari": "14.1",
+        "safari_ios": "14.5"
+      }
+    },
+    {
+      "call": "web member WritableStream.close",
+      "key": "api.WritableStream.close",
+      "since": {
+        "chrome": "81",
+        "chrome_android": "81",
+        "firefox": "100",
+        "safari": "14.1",
+        "safari_ios": "14.5"
+      }
+    },
+    {
+      "call": "web name FileSystemFileHandle",
+      "key": "api.FileSystemFileHandle",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web name createWritable",
+      "key": "api.FileSystemFileHandle.createWritable",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "26",
+        "safari_ios": "26"
+      }
+    },
+    {
+      "call": "web name done",
+      "note": "a name of the language"
+    },
+    {
+      "call": "web name getDirectory",
+      "key": "api.StorageManager.getDirectory",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web name indexedDB",
+      "key": "api.indexedDB",
+      "since": {
+        "chrome": "24",
+        "chrome_android": "25",
+        "firefox": "16",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web name keys",
+      "key": "api.FileSystemDirectoryHandle.keys",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web name locks",
+      "key": "api.Navigator.locks",
+      "since": {
+        "chrome": "69",
+        "chrome_android": "69",
+        "firefox": "96",
+        "safari": "15.4",
+        "safari_ios": "15.4"
+      }
+    },
+    {
+      "call": "web name navigator",
+      "key": "api.Navigator",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "1",
+        "safari_ios": "1"
+      }
+    },
+    {
+      "call": "web name next",
+      "note": "a name of the language"
+    },
+    {
+      "call": "web name persist",
+      "key": "api.StorageManager.persist",
+      "since": {
+        "chrome": "55",
+        "chrome_android": "55",
+        "firefox": "57",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web name persisted",
+      "key": "api.StorageManager.persisted",
+      "since": {
+        "chrome": "55",
+        "chrome_android": "55",
+        "firefox": "57",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web name prototype",
+      "note": "a name of the language"
+    },
+    {
+      "call": "web name storage",
+      "key": "api.Navigator.storage",
+      "since": {
+        "chrome": "55",
+        "chrome_android": "55",
+        "firefox": "57",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web name value",
+      "note": "a name of the language"
+    },
+    {
+      "call": "web setter IDBDatabase.onversionchange",
+      "key": "api.IDBDatabase.versionchange_event",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web setter IDBOpenDBRequest.onblocked",
+      "key": "api.IDBOpenDBRequest.blocked_event",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web setter IDBOpenDBRequest.onupgradeneeded",
+      "key": "api.IDBOpenDBRequest.upgradeneeded_event",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web setter IDBRequest.onerror",
+      "key": "api.IDBRequest.error_event",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web setter IDBRequest.onsuccess",
+      "key": "api.IDBRequest.success_event",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web setter IDBTransaction.onabort",
+      "key": "api.IDBTransaction.abort_event",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web setter IDBTransaction.oncomplete",
+      "key": "api.IDBTransaction.complete_event",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web setter IDBTransaction.onerror",
+      "key": "api.IDBTransaction.error_event",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web static IDBKeyRange.bound",
+      "key": "api.IDBKeyRange.bound_static",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web static URL.createObjectURL",
+      "key": "api.URL.createObjectURL_static",
+      "since": {
+        "chrome": "19",
+        "chrome_android": "25",
+        "firefox": "19",
+        "safari": "6",
+        "safari_ios": "6"
+      }
+    },
+    {
+      "call": "web static URL.revokeObjectURL",
+      "key": "api.URL.revokeObjectURL_static",
+      "since": {
+        "chrome": "19",
+        "chrome_android": "25",
+        "firefox": "19",
+        "safari": "6",
+        "safari_ios": "6"
+      }
+    },
+    {
+      "call": "web type Blob",
+      "key": "api.Blob",
+      "since": {
+        "chrome": "5",
+        "chrome_android": "18",
+        "firefox": "4",
+        "safari": "6",
+        "safari_ios": "6"
+      }
+    },
+    {
+      "call": "web type BlobPropertyBag",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web type DOMException",
+      "key": "api.DOMException",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "1",
+        "safari_ios": "1"
+      }
+    },
+    {
+      "call": "web type DOMStringList",
+      "key": "api.DOMStringList",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "5.1",
+        "safari_ios": "5"
+      }
+    },
+    {
+      "call": "web type Event",
+      "key": "api.Event",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "1",
+        "safari_ios": "1"
+      }
+    },
+    {
+      "call": "web type FileSystemDirectoryHandle",
+      "key": "api.FileSystemDirectoryHandle",
+      "since": {
+        "chrome": "86",
+        "chrome_android": "109",
+        "firefox": "111",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web type FileSystemGetDirectoryOptions",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web type FileSystemGetFileOptions",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web type FileSystemRemoveOptions",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web type IDBCursor",
+      "key": "api.IDBCursor",
+      "since": {
+        "chrome": "24",
+        "chrome_android": "25",
+        "firefox": "16",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web type IDBCursorWithValue",
+      "key": "api.IDBCursorWithValue",
+      "since": {
+        "chrome": "24",
+        "chrome_android": "25",
+        "firefox": "16",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web type IDBDatabase",
+      "key": "api.IDBDatabase",
+      "since": {
+        "chrome": "24",
+        "chrome_android": "25",
+        "firefox": "16",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web type IDBFactory",
+      "key": "api.IDBFactory",
+      "since": {
+        "chrome": "24",
+        "chrome_android": "25",
+        "firefox": "16",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web type IDBIndexParameters",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web type IDBKeyRange",
+      "key": "api.IDBKeyRange",
+      "since": {
+        "chrome": "24",
+        "chrome_android": "25",
+        "firefox": "16",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web type IDBObjectStore",
+      "key": "api.IDBObjectStore",
+      "since": {
+        "chrome": "24",
+        "chrome_android": "25",
+        "firefox": "16",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web type IDBObjectStoreParameters",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web type IDBOpenDBRequest",
+      "key": "api.IDBOpenDBRequest",
+      "since": {
+        "chrome": "24",
+        "chrome_android": "25",
+        "firefox": "16",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web type IDBRequest",
+      "key": "api.IDBRequest",
+      "since": {
+        "chrome": "24",
+        "chrome_android": "25",
+        "firefox": "16",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web type IDBTransaction",
+      "key": "api.IDBTransaction",
+      "since": {
+        "chrome": "24",
+        "chrome_android": "25",
+        "firefox": "16",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web type IDBTransactionOptions",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web type IDBVersionChangeEvent",
+      "key": "api.IDBVersionChangeEvent",
+      "since": {
+        "chrome": "24",
+        "chrome_android": "25",
+        "firefox": "16",
+        "safari": "8",
+        "safari_ios": "8"
+      }
+    },
+    {
+      "call": "web type LockManager",
+      "key": "api.LockManager",
+      "since": {
+        "chrome": "69",
+        "chrome_android": "69",
+        "firefox": "96",
+        "safari": "15.4",
+        "safari_ios": "15.4"
+      }
+    },
+    {
+      "call": "web type LockOptions",
+      "note": "an options object, no data of its own"
+    },
+    {
+      "call": "web type StorageManager",
+      "key": "api.StorageManager",
+      "since": {
+        "chrome": "55",
+        "chrome_android": "55",
+        "firefox": "57",
+        "safari": "15.2",
+        "safari_ios": "15.2"
+      }
+    },
+    {
+      "call": "web type URL",
+      "key": "api.URL",
+      "since": {
+        "chrome": "32",
+        "chrome_android": "32",
+        "firefox": "19",
+        "safari": "7",
+        "safari_ios": "7"
+      }
+    }
+  ]
+}
