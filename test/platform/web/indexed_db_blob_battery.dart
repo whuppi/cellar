@@ -148,7 +148,7 @@ void runIndexedDbBlobBattery() {
       await backend.write('k', Uint8List.fromList([1, 2, 3]));
 
       final handle = await backend.materialize('k');
-      expect(await _handleFiles(databaseName), hasLength(1));
+      expect(await _handleFiles(databaseName), hasLength(_filesOf(1)));
       await handle.dispose();
       expect(await _handleFiles(databaseName), isEmpty);
       await handle.dispose();
@@ -181,9 +181,9 @@ void runIndexedDbBlobBattery() {
       final one = await backend.materialize('k');
       final two = await backend.materialize('k');
       addTearDown(two.dispose);
-      expect(await _handleFiles(databaseName), hasLength(2));
+      expect(await _handleFiles(databaseName), hasLength(_filesOf(2)));
       await one.dispose();
-      expect(await _handleFiles(databaseName), hasLength(1));
+      expect(await _handleFiles(databaseName), hasLength(_filesOf(1)));
       expect(await _bytesOf(two), data);
     });
 
@@ -230,7 +230,7 @@ void runIndexedDbBlobBattery() {
         final remaining = await _handleFiles(databaseName);
         expect(remaining.where((f) => f.startsWith('$gone/')), isEmpty);
         expect(remaining.where((f) => f.startsWith('$alive/')), hasLength(1));
-        expect(remaining, hasLength(2));
+        expect(remaining, hasLength(1 + _filesOf(1)));
 
         letGo.complete();
         await released;
@@ -240,7 +240,7 @@ void runIndexedDbBlobBattery() {
               .where((f) => f.startsWith('$alive/')),
           isEmpty,
         );
-        expect(await _handleFiles(databaseName), hasLength(1));
+        expect(await _handleFiles(databaseName), hasLength(_filesOf(1)));
       },
     );
 
@@ -401,6 +401,21 @@ Future<web.FileSystemDirectoryHandle?> _handlesOf(String databaseName) async {
   }
 }
 
+/// Whether this page can write a file of the origin private file system
+/// (`createWritable`), which Safari has from 26. Without it a handle is a Blob
+/// in memory and no file is made.
+bool _writesFiles() {
+  final handle = globalContext.getProperty<JSAny?>('FileSystemFileHandle'.toJS);
+  if (handle.isUndefinedOrNull) return false;
+  final prototype = (handle! as JSObject).getProperty<JSAny?>('prototype'.toJS);
+  return !prototype.isUndefinedOrNull &&
+      (prototype! as JSObject).has('createWritable');
+}
+
+/// The files [handles] live handles hold: one each where the page writes
+/// files, none where a handle is a Blob in memory.
+int _filesOf(int handles) => _writesFiles() ? handles : 0;
+
 /// Every file under `cellar-handles/d-<databaseName>/`, as `<instance>/<name>`.
 Future<List<String>> _handleFiles(String databaseName) async {
   final database = await _handlesOf(databaseName);
@@ -434,6 +449,9 @@ Future<void> _plantInstance(String databaseName, String instance) async {
   final file = await dir
       .getFileHandle('0', web.FileSystemGetFileOptions(create: true))
       .toDart;
+  // The file is there once its handle is made; its content is written only
+  // where the page can write one.
+  if (!_writesFiles()) return;
   final writable = await file.createWritable().toDart;
   await writable.write(Uint8List.fromList([1]).toJS).toDart;
   await writable.close().toDart;
