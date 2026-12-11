@@ -15,23 +15,23 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'src/calls.dart';
-import 'src/coverage.dart';
-import 'src/files.dart';
-import 'src/generate.dart';
-import 'src/lock.dart';
-import 'src/markdown.dart';
-import 'src/model.dart';
-import 'src/probe.dart';
-import 'src/row_keys.dart';
-import 'src/rows.dart';
-import 'src/scan_cache.dart';
-import 'src/space.dart';
-import 'src/types.dart';
-import 'src/verdict.dart';
+import 'package:support_matrix/src/calls.dart';
+import 'package:support_matrix/src/coverage.dart';
+import 'package:support_matrix/src/files.dart';
+import 'package:support_matrix/src/generate.dart';
+import 'package:support_matrix/src/lock.dart';
+import 'package:support_matrix/src/markdown.dart';
+import 'package:support_matrix/src/model.dart';
+import 'package:support_matrix/src/probe.dart';
+import 'package:support_matrix/src/row_keys.dart';
+import 'package:support_matrix/src/rows.dart';
+import 'package:support_matrix/src/scan_cache.dart';
+import 'package:support_matrix/src/space.dart';
+import 'package:support_matrix/src/types.dart';
+import 'package:support_matrix/src/verdict.dart';
 
 const String _usage =
-    'usage: support_gate.dart <check | write | rows | block NAME | suggest WORLD'
+    'usage: support_matrix.dart <check | write | rows | block NAME | suggest WORLD'
     ' | cell ID | doc | probe | lock --flutter FILE --flutter-ref TEXT'
     ' [--bcd FILE] [--native FILE]>'
     ' [--model PATH] [--no-cache]';
@@ -39,7 +39,7 @@ const String _usage =
 const int _maxPerKind = 20;
 
 /// The table of native symbols a lock reads when `--native` is not given.
-const String _defaultSymbols = 'tool/support/data/native_symbols.yaml';
+const String _defaultSymbols = 'tool/support_matrix/data/native_symbols.yaml';
 
 /// Runs the gate on the command line [args].
 void main(List<String> args) {
@@ -222,7 +222,7 @@ int _usageError(String message) {
 }
 
 /// What the Dart executable runs as the scanner: the kernel snapshot of
-/// [scanner], compiled once and kept under `.dart_tool/support`, or [scanner]
+/// [scanner], compiled once and kept under `.dart_tool/support_matrix`, or [scanner]
 /// itself when [useCache] is false or the compile failed, which is then said
 /// on stderr.
 String _scannerProgram(String scanner, {required bool useCache}) {
@@ -231,7 +231,7 @@ String _scannerProgram(String scanner, {required bool useCache}) {
   }
   final String key = snapshotKey(
     scanner,
-    Platform.script.resolve('pubspec.lock').toFilePath(),
+    Platform.script.resolve('../pubspec.lock').toFilePath(),
     Platform.version,
   );
   final String snapshot = snapshotPath(toolFolder(scanner), key);

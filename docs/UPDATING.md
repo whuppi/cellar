@@ -92,7 +92,7 @@ still break is code, which the steps below find.
 4. Run `make check`. A failure of `analyze-floor` after a fix means the
    fix uses an API newer than a lower bound in `pubspec.yaml`; raise the
    bound (S1, step 3).
-5. Add the `ready-to-test` label and read every row of the Full Test run.
+5. Add the `test-full` label and read every row of the Full Test run.
 6. Merge the pull request whole, or keep it open.
 
 There is no second pass over an app template: `example/` holds one Dart

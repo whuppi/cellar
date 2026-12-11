@@ -3,8 +3,8 @@
 # ────────────────────────────────────────────────────────────────────
 # lock.sh — fetch the makers' tables by pin and write a package's support lock.
 #
-# Canonical: whuppi/ci/tool/support/lock.sh; the workspace stamper copies it
-# verbatim into each consumer's tool/support/. Edit the canonical + re-stamp —
+# Canonical: whuppi/ci/tool/support_matrix/lock.sh; the workspace stamper copies it
+# verbatim into each consumer's tool/support_matrix/. Edit the canonical + re-stamp —
 # never a stamped copy. pr-checks fails a consumer PR whose stamped copy
 # drifted.
 #
@@ -12,7 +12,7 @@
 # (the environment wins), downloads through tool/fetch_verified.sh into a
 # fresh folder that is removed on exit, and runs
 #
-#   $DART tool/support/support_gate.dart lock --flutter FILE --flutter-ref REF [--bcd FILE]
+#   $DART tool/support_matrix/bin/support_matrix.dart lock --flutter FILE --flutter-ref REF [--bcd FILE]
 #
 # with every argument of its own added at the end (so `--model PATH` works).
 # The exit code is the tool's.
@@ -74,7 +74,7 @@ fi
 
 status=0
 # $dart is split on purpose: it may be several words, as in the Makefile.
-$dart tool/support/support_gate.dart lock \
+$dart tool/support_matrix/bin/support_matrix.dart lock \
   --flutter "$work/supported-platforms.md" --flutter-ref "$ref" \
   ${bcd[@]+"${bcd[@]}"} "$@" || status=$?
 exit "$status"

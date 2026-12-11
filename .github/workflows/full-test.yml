@@ -1,4 +1,5 @@
-# Full test — maintainer adds "ready-to-test" to trigger. Label auto-removed on
+# Full test — a maintainer adds a test label (`test-full`, or `test-pair-wise`,
+# `test-ahead` or `test-all` for more rows) to trigger it. Label auto-removed on
 # new pushes (stale results = wasted compute). Single matrix — core rows run
 # always, portability rows (marked [P]) run when the portability toggle is on.
 # Each row declares capabilities; the shared make-target provisions them.
@@ -72,7 +73,7 @@ jobs:
       # pull request's run may use such a machine, and one labelled
       # hosted-runners does not.
       - id: runners
-        uses: whuppi/ci/actions/resolve-runners@v5.0.0
+        uses: whuppi/ci/actions/resolve-runners@v6.0.0
         with:
           variables: ${{ toJSON(vars) }}
       - id: resolve
@@ -95,7 +96,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'schedule' ||
-      (github.event.action == 'labeled' && github.event.label.name == 'ready-to-test')
+      (github.event.action == 'labeled' && startsWith(github.event.label.name, 'test-'))
     strategy:
       fail-fast: false
       matrix:
@@ -129,7 +130,7 @@ jobs:
     steps:
       - name: Check filter
         id: filter
-        uses: whuppi/ci/actions/matrix-filter@v5.0.0
+        uses: whuppi/ci/actions/matrix-filter@v6.0.0
         with:
           row: ${{ toJSON(matrix) }}
           filter: ${{ needs.inputs.outputs.filter }}
@@ -138,7 +139,7 @@ jobs:
         if: steps.filter.outputs.match == 'true'
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v5.0.0
+      - uses: whuppi/ci/actions/make-target@v6.0.0
         if: steps.filter.outputs.match == 'true'
         with:
           row: ${{ toJSON(matrix) }}
@@ -199,7 +200,7 @@ jobs:
             echo "All jobs passed"
             exit 0
           fi
-          # The matrix was skipped: a push drops the ready-to-test label, and
+          # The matrix was skipped: a push drops the test-full label, and
           # any other label runs this workflow too. A skip passes only when
           # the PR changes nothing the matrix tests (docs), or when a run on
           # this same commit ran the whole matrix and passed it: its `Full
@@ -224,5 +225,5 @@ jobs:
           done
           echo "FAILED: the matrix never ran on $HEAD_SHA, and the PR changes:"
           printf '%s\n' "$tested" | sed -n '1,20p' | sed 's/^/  /'
-          echo "Add the ready-to-test label to run it."
+          echo "Add the test-full label to run it."
           exit 1

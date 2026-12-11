@@ -33,11 +33,11 @@ check: lint-shell analyze analyze-floor platforms test-guards support test-unit 
 # full-test.yml, the `check:` line above and docs/SUPPORT.md. `make
 # support-write` writes them again after a change of tool/support.yaml.
 support:
-	@$(DART) pub get --directory=tool/support > /dev/null
-	@$(DART) run tool/support/support_gate.dart check
+	@$(DART) pub get --directory=tool/support_matrix > /dev/null
+	@$(DART) run tool/support_matrix/bin/support_matrix.dart check
 support-write:
-	@$(DART) pub get --directory=tool/support > /dev/null
-	@$(DART) run tool/support/support_gate.dart write
+	@$(DART) pub get --directory=tool/support_matrix > /dev/null
+	@$(DART) run tool/support_matrix/bin/support_matrix.dart write
 
 hooks:
 	@git config core.hooksPath .githooks

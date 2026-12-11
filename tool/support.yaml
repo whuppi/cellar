@@ -1,4 +1,4 @@
-# cellar: what runs where, and why. tool/support reads this file; the path
+# cellar: what runs where, and why. tool/support_matrix reads this file; the path
 # filter and the quick list of ci.yml, the rows of full-test.yml, the `check:`
 # line of the Makefile and docs/SUPPORT.md are written from it (`make
 # support-write`), and `make support` fails when one of them was edited by hand.

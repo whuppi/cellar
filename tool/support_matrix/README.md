@@ -4,9 +4,9 @@
 
 A package writes one model of what it supports, in `tool/support.yaml`. The tool computes every combination of choices that model allows, places the CI rows on them, and gives each cell a verdict. It fails on a cell that has no verdict, on a rule that judges nothing, and on a generated block or file that differs from what the model yields. It also writes those blocks and files, so no one edits them by hand.
 
-The tool is a Dart program, `tool/support/support_gate.dart`. It carries its own `pubspec.yaml`, so the package that uses it adds no dependency.
+The tool is a Dart program, `tool/support_matrix/bin/support_matrix.dart`. It carries its own `pubspec.yaml`, so the package that uses it adds no dependency.
 
-All paths in this page are relative to the folder where you run the tool, which is the package root. Commands are written for `dart run tool/support/support_gate.dart`; run `dart pub get` one time in `tool/support` first.
+All paths in this page are relative to the folder where you run the tool, which is the package root. Commands are written for `dart run tool/support_matrix/bin/support_matrix.dart`; run `dart pub get` one time in `tool/support_matrix` first.
 
 ## 2. A small complete model
 
@@ -107,7 +107,7 @@ That was a hand edit of one line inside the block `fast`. The scanner failing ma
 `write` rewrites every block of every file in `generated`, and the files `doc` and `probe` when the model names them. It prints the path of each file it changed, one per line, and exits 0. A second run prints nothing. When the lock is stale or missing, or deriving the rows or the blocks raised a problem, it prints the problems and `support: nothing written (N problems)` and exits 1. It never writes the lock, and it does not refuse a model for cells that have no verdict: those files are written anyway, and `check` reports the cells.
 
 ```text
-$ dart run tool/support/support_gate.dart write
+$ dart run tool/support_matrix/bin/support_matrix.dart write
 ci.yml
 Makefile
 ```
@@ -131,7 +131,7 @@ The row class is one of `base`, `portability`, `pair-wise` and `ahead`; section 
 `block NAME` prints one generated block, exactly as `write` would put it in a file. The names are `matrix`, `fast`, `paths`, `make-check` and, for a model with claims, `readme`. It exits 1 when deriving or generating raised a problem (the block is printed first), and 2 for any other name.
 
 ```text
-$ dart run tool/support/support_gate.dart block fast
+$ dart run tool/support_matrix/bin/support_matrix.dart block fast
 - { name: "Shell lint", make: lint-shell, paths: "", timeout: 10 }
 - { name: "Unit", make: test-unit, paths: "code", timeout: 20 }
 ```
@@ -151,13 +151,13 @@ native/test-unit/macos/floor
 `cell ID` prints how to run one cell: the `make` line, the runner values the cell needs, the capabilities, and, when a factor has a range, the number its value stands for. It exits 1 when the id is no cell, when a `never` entry removes it (the message is `<id> does not exist: <why>`), when the lock has a problem, and when a template needs a number the range lacks (`no-number`).
 
 ```text
-$ dart run tool/support/support_gate.dart cell native/test-unit/linux/floor
+$ dart run tool/support_matrix/bin/support_matrix.dart cell native/test-unit/linux/floor
 make test-unit DART_SDK=floor
 runner: system=linux
 ```
 
 ```text
-$ dart run tool/support/support_gate.dart cell native/test-stress/linux/floor
+$ dart run tool/support_matrix/bin/support_matrix.dart cell native/test-stress/linux/floor
 support: native/test-stress/linux/floor does not exist: the stress test needs the pinned SDK
 ```
 
@@ -187,9 +187,9 @@ range: api=newest is 37 of "24 to 37"
 | `--flutter FILE` | Flutter's supported-platforms page, a Markdown file with `<PlatformCard ... />` cards. The tool reads the attributes `name`, `arch` and `supported` of each card. |
 | `--flutter-ref TEXT` | The commit of Flutter's documentation the file comes from. The tool stores the text as it is. |
 | `--bcd FILE` | The browser compat data, one JSON file. It must have `__meta.version`, which the tool stores as `sources.bcd`. Required when the model has `seams` and a range has `tracks: bcd/...`. |
-| `--native FILE` | The table of native symbols. The default is `tool/support/data/native_symbols.yaml`. |
+| `--native FILE` | The table of native symbols. The default is `tool/support_matrix/data/native_symbols.yaml`. |
 
-`tool/support/lock.sh` runs this command with its files fetched for you. From the package root, `bash tool/support/lock.sh` reads four pins from `tool/versions.env`, downloads both files through `tool/fetch_verified.sh`, which refuses a file whose sha256 differs from its pin, and passes every argument of its own on to `lock`:
+`tool/support_matrix/lock.sh` runs this command with its files fetched for you. From the package root, `bash tool/support_matrix/lock.sh` reads four pins from `tool/versions.env`, downloads both files through `tool/fetch_verified.sh`, which refuses a file whose sha256 differs from its pin, and passes every argument of its own on to `lock`:
 
 | Pin | Holds |
 |---|---|
@@ -198,7 +198,7 @@ range: api=newest is 37 of "24 to 37"
 | `MDN_BCD_VERSION` | A version of the npm package `@mdn/browser-compat-data`. Leave it out when no range tracks `bcd/...`; the script then passes no `--bcd`. |
 | `MDN_BCD_SHA256` | The sha256 of that version's tarball. |
 
-A variable that is set in the environment wins over the file, so `MDN_BCD_VERSION=... MDN_BCD_SHA256=... bash tool/support/lock.sh` tries another version for one run. `DART` names the Dart command (default `dart`).
+A variable that is set in the environment wins over the file, so `MDN_BCD_VERSION=... MDN_BCD_SHA256=... bash tool/support_matrix/lock.sh` tries another version for one run. `DART` names the Dart command (default `dart`).
 
 When the model has `seams`, `lock` also runs the scanner and resolves every call. It exits 1 on a card the file lacks (`unknown-card`), a phrase with no number (`bad-phrase`), and any call it cannot resolve (`unmapped-name`, `unknown-symbol`, `no-data`, `unreadable-call`); it writes nothing then. It exits 2 when `--flutter`, `--flutter-ref` or the `--bcd` a range needs is missing, when a named file does not exist, or when the scanner fails. The four lock options belong to `lock`: another command given one exits 2.
 
@@ -585,7 +585,7 @@ Every problem name the tool can report. A row whose second column starts with `l
 
 | Name | Raised when | Usual fix | Source |
 |---|---|---|---|
-| `bad-lock` | The lock file cannot be read, or is not a lock: the text is not JSON, or lacks a part of the lock. | Run `lock`. | `support_gate.dart` |
+| `bad-lock` | The lock file cannot be read, or is not a lock: the text is not JSON, or lacks a part of the lock. | Run `lock`. | `support_matrix.dart` |
 | `bad-phrase` | `lock`: the phrase of a range names no number. | Fix the card's `supported` text or the range's `stated`. | `src/lock.dart` |
 | `by-missing` | A rule's `by` points at a cell that does not exist. | Fix the `by` region. | `src/verdict.dart` |
 | `by-unjudged` | The cell a rule rests on has no verdict, or rests on another cell itself. | Judge the target cell, or point `by` at a run cell. | `src/verdict.dart` |
@@ -598,19 +598,19 @@ Every problem name the tool can report. A row whose second column starts with `l
 | `floor-twice` | The model gives a `floor` for a range whose phrase already has one. Judged for every model, with or without `seams`. | Delete the model's `floor`. | `src/calls.dart` |
 | `group-not-run` | A combination of an `all_combinations` group occurs in a cell and in no run cell. | Add a row for it. | `src/coverage.dart` |
 | `missing-block` | A file in `generated` does not exist or has no `support:begin` line. | Create the file and its marker lines. | `src/files.dart` |
-| `missing-lock` | The model has ranges or seams and the lock file does not exist. | Run `lock`. | `support_gate.dart` |
+| `missing-lock` | The model has ranges or seams and the lock file does not exist. | Run `lock`. | `support_matrix.dart` |
 | `no-base-cell` | A check's base cell does not exist, or the first runner has no value for a runner factor of the world. | Change the first runner, or the `never` entry. | `src/generate.dart` |
 | `no-data` | `lock`: the compat data has no entry for a call. | Check the key in the message against the compat data. | `src/calls.dart` |
-| `no-number` | A template needs a number that the range lacks, such as `{newest}` for `Latest 2`. The message is `<where>: the range "<name>" has no <floor\|newest> number`. | Use a range with the number, or drop the template. | `src/rows.dart`, `src/generate.dart`, `support_gate.dart` |
+| `no-number` | A template needs a number that the range lacks, such as `{newest}` for `Latest 2`. The message is `<where>: the range "<name>" has no <floor\|newest> number`. | Use a range with the number, or drop the template. | `src/rows.dart`, `src/generate.dart`, `support_matrix.dart` |
 | `no-such-cell` | A row names an id that is no combination, or a cell a `never` entry removes. | Fix the id; the message says why. | `src/rows.dart` |
 | `no-verdict` | A cell has no verdict. | Add a row, or a rule. `suggest` lists rows. | `src/verdict.dart` |
 | `partial-support` | A call's data says a tracked browser has it only in part, and no exception covers the call. | Add an exception, or remove the call. | `src/calls.dart` |
 | `runner-mismatch` | A row's runner has another value for a runner factor than its cell. | Use the right runner, or fix the cell. | `src/rows.dart` |
-| `stale-block` | A block in a generated file differs from what the model yields. | Run `write`. | `support_gate.dart` |
-| `stale-doc` | The document does not exist or differs. | Run `write`. | `support_gate.dart` |
+| `stale-block` | A block in a generated file differs from what the model yields. | Run `write`. | `support_matrix.dart` |
+| `stale-doc` | The document does not exist or differs. | Run `write`. | `support_matrix.dart` |
 | `stale-exception` | No scanned call matches an exception. | Delete the exception, or fix its pattern. | `src/calls.dart` |
-| `stale-lock` | The lock's ranges differ from what the model and the lock's cards yield, the scanned calls differ from the lock's, or a claim names a range the lock lacks. | Run `lock`. | `support_gate.dart`, `src/generate.dart` |
-| `stale-probe` | The probe file does not exist or differs, or the model has no lock to take calls from, or a call cannot be written into it. | Run `write`. | `support_gate.dart` |
+| `stale-lock` | The lock's ranges differ from what the model and the lock's cards yield, the scanned calls differ from the lock's, or a claim names a range the lock lacks. | Run `lock`. | `support_matrix.dart`, `src/generate.dart` |
+| `stale-probe` | The probe file does not exist or differs, or the model has no lock to take calls from, or a call cannot be written into it. | Run `write`. | `support_matrix.dart` |
 | `stale-rule` | A rule is the first to hold for no cell. | Delete or fix the rule. | `src/verdict.dart` |
 | `todo-no-roadmap` | A `todo` rule's `roadmap` text is not in the roadmap file. | Add the item to the file, or fix the text. | `src/verdict.dart` |
 | `unclosed-block` | A `support:begin` line has no matching `support:end` line. | Add the end line. | `src/files.dart` |
@@ -690,7 +690,7 @@ An exception that no scanned call matches is `stale-exception`. The pattern `Int
 
 ### The symbol table
 
-The native calls are looked up in a table of symbols, `tool/support/data/native_symbols.yaml` unless `lock --native` names another file. Its header says what a value means: "a version from which the vendor's own files prove the symbol is there. It is an upper bound on the first version, never a guess." So a value needs a page and the quoted words of that page. Every entry has `since` and `source`:
+The native calls are looked up in a table of symbols, `tool/support_matrix/data/native_symbols.yaml` unless `lock --native` names another file. Its header says what a value means: "a version from which the vendor's own files prove the symbol is there. It is an upper bound on the first version, never a guess." So a value needs a page and the quoted words of that page. Every entry has `since` and `source`:
 
 ```yaml
 fsync:
@@ -746,10 +746,10 @@ DART ?= dart
 export DART
 
 test-tools:
-	@if command -v $${DART%% *} >/dev/null 2>&1; then cd tool/support && $(DART) pub get && $(DART) analyze --fatal-infos . && $(DART) test; else echo "note: no Dart SDK ($$DART); CI runs the support gate's tests"; fi
+	@if command -v $${DART%% *} >/dev/null 2>&1; then cd tool/support_matrix && $(DART) pub get && $(DART) analyze --fatal-infos . && $(DART) test; else echo "note: no Dart SDK ($$DART); CI runs the support gate's tests"; fi
 
 test-support-browser:
-	cd tool/support && $(DART) pub get && $(DART) test -p chrome test/probe_browser_test.dart
+	cd tool/support_matrix && $(DART) pub get && $(DART) test -p chrome test/probe_browser_test.dart
 ```
 
 (`test-tools` in the real file has other lines too; only this one belongs to the support tool.) The one variable a developer may set is `DART`, the Dart command: `make test-tools DART=/path/to/dart`. A value with arguments works, because the guard tests only its first word. `test-support-browser` needs Chrome and is not part of `check`.
@@ -757,15 +757,15 @@ test-support-browser:
 To run the gate itself on a package, from the package root:
 
 ```text
-cd tool/support && dart pub get && cd ../..
-dart run tool/support/support_gate.dart check
+cd tool/support_matrix && dart pub get && cd ../..
+dart run tool/support_matrix/bin/support_matrix.dart check
 ```
 
 The tool keeps two caches, and both are safe to delete:
 
-- **The compiled scanner**, in the tool's own folder: `tool/support/.dart_tool/support/scan-<key>.dill`. The key is a hash of `scan.dart`, `tool/support/pubspec.lock` and the Dart version, so every package folder run shares one file. A new file deletes the old ones. When the compile fails, the scanner runs from source and the tool says so on standard error.
-- **The scan**, in the folder where the tool runs: `.dart_tool/support/scan-<key>.txt`, one file. The key is a hash of the scanner, `.dart_tool/package_config.json` and every `.dart` file under the seam folders, so an edit of a seam file makes a new scan and deletes the old one. A failed scan writes nothing.
+- **The compiled scanner**, in the tool's own folder: `tool/support_matrix/.dart_tool/support_matrix/scan-<key>.dill`. The key is a hash of `scan.dart`, `tool/support_matrix/pubspec.lock` and the Dart version, so every package folder run shares one file. A new file deletes the old ones. When the compile fails, the scanner runs from source and the tool says so on standard error.
+- **The scan**, in the folder where the tool runs: `.dart_tool/support_matrix/scan-<key>.txt`, one file. The key is a hash of the scanner, `.dart_tool/package_config.json` and every `.dart` file under the seam folders, so an edit of a seam file makes a new scan and deletes the old one. A failed scan writes nothing.
 
 `--no-cache` reads neither cache, writes neither, and runs the scanner from source.
 
-The tool needs no dev dependency in the package. Its dependencies (`analyzer`, `crypto` and `yaml`) are in `tool/support/pubspec.yaml`, and the package's own `pubspec.yaml` stays as it is.
+The tool needs no dev dependency in the package. Its dependencies (`analyzer`, `crypto` and `yaml`) are in `tool/support_matrix/pubspec.yaml`, and the package's own `pubspec.yaml` stays as it is.
