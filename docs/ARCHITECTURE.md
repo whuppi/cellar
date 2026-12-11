@@ -407,9 +407,9 @@ tool/                         ← scripts; the stamped ones are listed in
   check_migration.sh          ← the migration guide wall (this repo's own)
   commit-types.txt            ← the commit types the commit-msg hook accepts
   versions.env                ← PANA_VERSION, the one pin local to this repo
-  stamped-files.txt           ← the list of stamped scripts
-  ci/
-    upgrade.sh                ← CI-only, never run by make: bumps versions.env
+  stamped-files.txt           ← the list of stamped files
+  support.yaml                ← what runs where, and why; the rows are written from it
+  support/                    ← the stamped tool that reads it (`make support`)
 docs/                         ← this file, UPDATING, CAPABILITY_ROADMAP, MIGRATION
 assets/                       ← the README banner images
 ```
@@ -2575,7 +2575,7 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | `analyze`, `analyze-floor`, `lint-shell`, `platforms` | The static gates: resolve, format and analyze; analyze `lib/` against the oldest allowed dependencies; shell lint; pana platform attribution. |
 | `test-guards` | The mechanical rules over the test suite and the changelogs (see **Test architecture**). |
 | `test`, `test-unit`, `test-web` | Run the batteries: on the VM, in a real browser, or both. The browser is Chrome unless `BROWSER` names another (see **Browsers**). |
-| `test-web-firefox`, `test-web-safari` | `test-web` with `BROWSER` set, for a matrix row, which names a target. |
+| `support`, `support-write` | Check `tool/support.yaml` against the lists written from it (the quick list of `ci.yml`, the rows of `full-test.yml`, the `check:` line, `docs/SUPPORT.md`); write them again. |
 | `test-example` | Run the example battery, which pins the output of `example/main.dart`. |
 | `verify-example` | Compile `example/main.dart` to a release executable and run it. |
 | `hooks`, `format`, `clean` | Local helpers; no workflow calls them. |
