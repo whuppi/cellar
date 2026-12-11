@@ -87,29 +87,24 @@
       "floor": "2.28"
     },
     "chrome": {
-      "phrase": "Latest 2",
-      "arch": "JavaScript, WebAssembly",
-      "latest": 2
+      "phrase": "",
+      "arch": "JavaScript"
     },
     "chrome-android": {
-      "phrase": "Latest 2",
-      "arch": "JavaScript, WebAssembly",
-      "latest": 2
+      "phrase": "",
+      "arch": "JavaScript"
     },
     "firefox": {
-      "phrase": "Latest 2",
-      "arch": "JavaScript, WebAssembly (147+ with opt-in)",
-      "latest": 2
+      "phrase": "",
+      "arch": "JavaScript"
     },
     "safari": {
-      "phrase": "15.6 and newer",
-      "arch": "JavaScript, WebAssembly (26.2+ with opt-in)",
-      "floor": "15.6"
+      "phrase": "",
+      "arch": "JavaScript"
     },
     "safari-ios": {
-      "phrase": "15.6 and newer",
-      "arch": "JavaScript, WebAssembly (26.2+ with opt-in)",
-      "floor": "15.6"
+      "phrase": "",
+      "arch": "JavaScript"
     }
   },
   "sources": {

@@ -8,19 +8,19 @@ None.
 
 ## Supported versions
 
-| Target | Architectures | Supported | Floor | Newest | May also run from | Source |
-|---|---|---|---|---|---|---|
-| Android | x64, Arm32, Arm64 | 24 to 37 | 24 | 37 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| iOS | Arm64 | 15 to 27 | 15 | 27 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) | 12 | 27 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Windows | x64, Arm64 | 10, 11 | 10 | 11 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Linux: Debian | x64, Arm64 | 10 to 13 | 10 | 13 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS | 20.04 | 24.04 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Chrome | JavaScript, WebAssembly | Latest 2 |  |  | 86 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Chrome on Android | JavaScript, WebAssembly | Latest 2 |  |  | 109 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Firefox | JavaScript, WebAssembly (147+ with opt-in) | Latest 2 |  |  | 126 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Safari | JavaScript, WebAssembly (26.2+ with opt-in) | 15.6 and newer | 15.6 |  | 15.4 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Safari on iPhone and iPad | JavaScript, WebAssembly (26.2+ with opt-in) | 15.6 and newer | 15.6 |  | 15.4 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Target | Architectures | Supported | Floor | Newest | Source |
+|---|---|---|---|---|---|
+| Android | x64, Arm32, Arm64 | 24 to 37 | 24 | 37 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| iOS | Arm64 | 15 to 27 | 15 | 27 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) | 12 | 27 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Windows | x64, Arm64 | 10, 11 | 10 | 11 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Linux: Debian | x64, Arm64 | 10 to 13 | 10 | 13 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS | 20.04 | 24.04 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Chrome | JavaScript | 115 and newer | 115 |  | the package's own calls; raised to 115: 115 is the oldest Chrome that Chrome for Testing publishes with its driver, so it is the oldest a row can run; the calls need 86 |
+| Chrome on Android | JavaScript | 109 and newer | 109 |  | the package's own calls |
+| Firefox | JavaScript | 126 and newer | 126 |  | the package's own calls |
+| Safari | JavaScript | 15.4 and newer | 15.4 |  | the package's own calls |
+| Safari on iPhone and iPad | JavaScript | 15.4 and newer | 15.4 |  | the package's own calls |
 
 ## Browser calls
 
@@ -309,23 +309,23 @@ Every call the code makes outside the package, and the first version that has it
 
 ## World: web
 
-240 combinations, 192 exist: run 7, argued 1, todo 184.
+240 combinations, 192 exist: run 9, argued 4, todo 179.
 
 ### `make test-web`: each target, normal and with one thing changed
 
 | browser / host | normal | floor | no-writable-files | wasm | floor |
 |---|---|---|---|---|---|
-| chrome / linux | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
-| chrome / macos | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
-| chrome / windows | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| chrome / linux | 🟩 run | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo |
+| chrome / macos | 🟩 run | 🟨 argued | 🟧 todo | 🟧 todo | 🟧 todo |
+| chrome / windows | 🟩 run | 🟨 argued | 🟧 todo | 🟧 todo | 🟧 todo |
 | chrome / android | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
 | chrome / iphone | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
-| firefox / linux | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
-| firefox / macos | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
-| firefox / windows | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| firefox / linux | 🟩 run | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo |
+| firefox / macos | 🟩 run | 🟨 argued | 🟧 todo | 🟧 todo | 🟧 todo |
+| firefox / windows | 🟩 run | 🟨 argued | 🟧 todo | 🟧 todo | 🟧 todo |
 | firefox / android | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
 | firefox / iphone | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
-| safari / macos | 🟩 run | 🟨 argued | 🟧 todo | 🟧 todo | 🟧 todo |
+| safari / macos | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
 | safari / iphone | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
 
 ### Rows that run
@@ -339,6 +339,8 @@ Every call the code makes outside the package, and the first version that has it
 | pkg: Web Firefox (macos-arm64) [P] | `make test-web BROWSER=firefox` |
 | pkg: Web Firefox (win-x64) [P] | `make test-web BROWSER=firefox` |
 | pkg: Web Safari (macos-arm64) | `make test-web BROWSER=safari` |
+| pkg: Web 115 (ubuntu-x64) | `make test-web` with chrome: 115 |
+| pkg: Web Firefox, 126 (ubuntu-x64) | `make test-web BROWSER=firefox` with firefox: 126 |
 
 ### Rules for what does not run
 
@@ -348,8 +350,8 @@ Every call the code makes outside the package, and the first version that has it
 | 2 | `sdk=floor` | todo | the pubspec promises Dart 3.11.0, and no row compiles the suite with the 3.11.0 SDK | 56 |
 | 3 | `variant=no-writable-files` | todo | the path without `createWritable` is cellar's own code; the suite reaches it only in a browser that lacks the call, and no row removes it | 28 |
 | 4 | `compiler=wasm` | todo | the rows compile the suite to JavaScript; `dart2wasm` is another compiler with its own number types, and no row runs its output | 14 |
-| 5 | `browser=safari, version=floor` | argued | Apple published no simulator of iOS 15.6, and a Mac runs only its own Safari; every call of the seam is held to 15.6 by the compat data, and the probe asks the browser of each row for every call | 1 |
-| 6 | `browser=chrome\|firefox, version=floor` | todo | the promise is the latest two releases, which names no number: nothing holds a call to the release before the pinned one, and no row runs it | 6 |
+| 5 | `browser=safari, version=floor` | todo | a Mac runs only its own Safari, so Safari's floor runs in the simulator of that iOS version; the row waits for the phone rows | 1 |
+| 6 | `version=floor, host=macos\|windows` | argued | a floor build runs on its cheapest host: what an old Chrome or Firefox lacks, it lacks on every system, and the newest build runs on all three | 4 |
 
 ### Cannot exist
 
@@ -370,7 +372,7 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/chrome/linux/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/linux/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/chrome/linux/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
-| `web/test-web/chrome/linux/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/chrome/linux/floor/normal/js/pinned` | 🟩 run | pkg: Web 115 (ubuntu-x64) |
 | `web/test-web/chrome/linux/floor/normal/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/linux/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
 | `web/test-web/chrome/linux/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
@@ -386,7 +388,7 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/chrome/macos/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/macos/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/chrome/macos/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
-| `web/test-web/chrome/macos/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/chrome/macos/floor/normal/js/pinned` | 🟨 argued | rule 6 |
 | `web/test-web/chrome/macos/floor/normal/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/macos/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
 | `web/test-web/chrome/macos/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
@@ -402,7 +404,7 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/chrome/windows/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/windows/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/chrome/windows/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
-| `web/test-web/chrome/windows/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/chrome/windows/floor/normal/js/pinned` | 🟨 argued | rule 6 |
 | `web/test-web/chrome/windows/floor/normal/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/windows/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
 | `web/test-web/chrome/windows/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
@@ -450,7 +452,7 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/firefox/linux/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/firefox/linux/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/firefox/linux/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
-| `web/test-web/firefox/linux/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/firefox/linux/floor/normal/js/pinned` | 🟩 run | pkg: Web Firefox, 126 (ubuntu-x64) |
 | `web/test-web/firefox/linux/floor/normal/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/firefox/linux/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
 | `web/test-web/firefox/linux/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
@@ -466,7 +468,7 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/firefox/macos/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/firefox/macos/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/firefox/macos/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
-| `web/test-web/firefox/macos/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/firefox/macos/floor/normal/js/pinned` | 🟨 argued | rule 6 |
 | `web/test-web/firefox/macos/floor/normal/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/firefox/macos/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
 | `web/test-web/firefox/macos/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
@@ -482,7 +484,7 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/firefox/windows/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/firefox/windows/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/firefox/windows/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
-| `web/test-web/firefox/windows/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/firefox/windows/floor/normal/js/pinned` | 🟨 argued | rule 6 |
 | `web/test-web/firefox/windows/floor/normal/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/firefox/windows/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
 | `web/test-web/firefox/windows/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
@@ -530,7 +532,7 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/safari/macos/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/safari/macos/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/safari/macos/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
-| `web/test-web/safari/macos/floor/normal/js/pinned` | 🟨 argued | rule 5 |
+| `web/test-web/safari/macos/floor/normal/js/pinned` | 🟧 todo | rule 5 |
 | `web/test-web/safari/macos/floor/normal/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/safari/macos/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
 | `web/test-web/safari/macos/floor/normal/wasm/floor` | 🟧 todo | rule 2 |

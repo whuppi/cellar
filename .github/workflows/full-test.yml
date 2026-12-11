@@ -114,6 +114,8 @@ jobs:
           - { name: "pkg: Web Firefox (macos-arm64) [P]", runner: macos-15, make: test-web, args: "BROWSER=firefox", firefox: true, timeout: 30, class: portability }
           - { name: "pkg: Web Firefox (win-x64) [P]", runner: windows-2025-vs2026, make: test-web, args: "BROWSER=firefox", firefox: true, timeout: 40, class: portability }
           - { name: "pkg: Web Safari (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=safari", safari: true, timeout: 30, class: base }
+          - { name: "pkg: Web 115 (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, chrome: 115, headless-display: true, timeout: 30, class: base }
+          - { name: "pkg: Web Firefox, 126 (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "BROWSER=firefox", firefox: 126, headless-display: true, timeout: 30, class: base }
           - { name: "int: CLI example (ubuntu-x64)", runner: ubuntu-24.04, make: test-example, timeout: 15, class: base }
           - { name: "int: CLI example (macos-arm64) [P]", runner: macos-15, make: test-example, timeout: 15, class: portability }
           - { name: "int: CLI example (win-x64) [P]", runner: windows-2025-vs2026, make: test-example, timeout: 20, class: portability }

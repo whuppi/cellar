@@ -9,9 +9,10 @@ doc_link: {}
 probe: test/platform/web/support_probe.dart
 generated: [.github/workflows/ci.yml, .github/workflows/full-test.yml, Makefile, README.md]
 
-# What the README promises. Each range is the maker's own: a card of Flutter's
-# table of supported platforms, since the SDK the rows run is Flutter's Dart.
-# `tracks` holds every outside call of the seam folders to the range's floor.
+# What the README promises. A system's range is the maker's own: a card of
+# Flutter's table of supported platforms, since the SDK the rows run is
+# Flutter's Dart, and `tracks` holds every system call of the seam folders to
+# its floor.
 
 ranges:
   android:    { flutter: Android, tracks: native/android }
@@ -23,11 +24,18 @@ ranges:
   # No claim of its own: it holds the Linux calls to a number of their own kind.
   # 2.28 is the glibc of Debian 10, the oldest system of the two Linux cards.
   glibc:      { stated: "2.28 and newer", arch: "x64, Arm64", source: "https://sources.debian.org/src/glibc/", tracks: native/linux }
-  chrome:     { flutter: Chrome, tracks: bcd/chrome }
-  chrome-android: { flutter: Chrome, tracks: bcd/chrome_android }
-  firefox:    { flutter: Firefox, tracks: bcd/firefox }
-  safari:     { flutter: Safari, tracks: bcd/safari }
-  safari-ios: { flutter: Safari, tracks: bcd/safari_ios }
+  # A browser's floor is the newest first version among the calls the seam
+  # makes there: the tool computes it, and nothing here states it. A floor is
+  # raised by hand only where no build that old can be run, with the reason.
+  chrome:
+    tracks: bcd/chrome
+    arch: JavaScript
+    floor: "115"
+    why: "115 is the oldest Chrome that Chrome for Testing publishes with its driver, so it is the oldest a row can run; the calls need 86"
+  chrome-android: { tracks: bcd/chrome_android, arch: JavaScript }
+  firefox:    { tracks: bcd/firefox, arch: JavaScript }
+  safari:     { tracks: bcd/safari, arch: JavaScript }
+  safari-ios: { tracks: bcd/safari_ios, arch: JavaScript }
 
 claims:
   - { target: Android, range: android }
@@ -139,10 +147,16 @@ worlds:
           iphone:  {}
       version:
         range: { by: browser, of: { chrome: chrome, firefox: firefox, safari: safari } }
-        values: [newest, floor]
+        values:
+          newest: {}
+          floor:
+            label: "{floor}"
+            capabilities: { by: browser, of: { chrome: { chrome: "{floor}" }, firefox: { firefox: "{floor}" }, safari: {} } }
       variant: { values: [normal, no-writable-files] }
       compiler: { values: [js, wasm] }
       sdk:     { values: [pinned, floor] }
+    all_combinations:
+      - [check, browser]
     never:
       - { at: { browser: safari, host: [linux, windows, android] }, why: "Safari exists on Apple's systems only" }
     verdicts:
@@ -163,12 +177,13 @@ worlds:
         roadmap: "The suite compiled to WebAssembly"
         why: "the rows compile the suite to JavaScript; `dart2wasm` is another compiler with its own number types, and no row runs its output"
       - at: { browser: safari, version: floor }
-        proof: argued
-        why: "Apple published no simulator of iOS 15.6, and a Mac runs only its own Safari; every call of the seam is held to 15.6 by the compat data, and the probe asks the browser of each row for every call"
-      - at: { browser: [chrome, firefox], version: floor }
         proof: todo
-        roadmap: "The release before the newest, for Chrome and Firefox"
-        why: "the promise is the latest two releases, which names no number: nothing holds a call to the release before the pinned one, and no row runs it"
+        roadmap: "Safari at its floor, on the iPhone simulator"
+        why: "a Mac runs only its own Safari, so Safari's floor runs in the simulator of that iOS version; the row waits for the phone rows"
+      - at: { version: floor, host: [macos, windows] }
+        proof: argued
+        by: { host: linux }
+        why: "a floor build runs on its cheapest host: what an old Chrome or Firefox lacks, it lacks on every system, and the newest build runs on all three"
 
 rows:
   - { cell: native/test-unit/linux/x64/pinned,     runner: ubuntu-24.04 }
@@ -181,6 +196,8 @@ rows:
   - { cell: web/test-web/firefox/macos/newest/normal/js/pinned, runner: macos-15 }
   - { cell: web/test-web/firefox/windows/newest/normal/js/pinned, runner: windows-2025-vs2026, timeout: 40 }
   - { cell: web/test-web/safari/macos/newest/normal/js/pinned, runner: macos-15 }
+  - { cell: web/test-web/chrome/linux/floor/normal/js/pinned, runner: ubuntu-24.04 }
+  - { cell: web/test-web/firefox/linux/floor/normal/js/pinned, runner: ubuntu-24.04 }
   - { cell: native/test-example/linux/x64/pinned,  runner: ubuntu-24.04 }
   - { cell: native/test-example/macos/arm64/pinned,  runner: macos-15 }
   - { cell: native/test-example/windows/x64/pinned,  runner: windows-2025-vs2026, timeout: 20 }

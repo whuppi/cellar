@@ -696,23 +696,23 @@ Plain `throw`s are reserved for programmer error — `StateError` for using a di
 ## Platform support
 
 <!-- support:begin readme -->
-| Target | Architectures | Supported versions | May also run from |
-|---|---|---|---|
-| Android | x64, Arm32, Arm64 | 24 to 37 |  |
-| iOS | Arm64 | 15 to 27 |  |
-| macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) |  |
-| Windows | x64, Arm64 | 10, 11 |  |
-| Linux: Debian | x64, Arm64 | 10 to 13 |  |
-| Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS |  |
-| Chrome | JavaScript, WebAssembly | Latest 2 | 86 |
-| Chrome on Android | JavaScript, WebAssembly | Latest 2 | 109 |
-| Firefox | JavaScript, WebAssembly (147+ with opt-in) | Latest 2 | 126 |
-| Safari | JavaScript, WebAssembly (26.2+ with opt-in) | 15.6 and newer | 15.4 |
-| Safari on iPhone and iPad | JavaScript, WebAssembly (26.2+ with opt-in) | 15.6 and newer | 15.4 |
+| Target | Architectures | Supported versions |
+|---|---|---|
+| Android | x64, Arm32, Arm64 | 24 to 37 |
+| iOS | Arm64 | 15 to 27 |
+| macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) |
+| Windows | x64, Arm64 | 10, 11 |
+| Linux: Debian | x64, Arm64 | 10 to 13 |
+| Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS |
+| Chrome | JavaScript | 115 and newer |
+| Chrome on Android | JavaScript | 109 and newer |
+| Firefox | JavaScript | 126 and newer |
+| Safari | JavaScript | 15.4 and newer |
+| Safari on iPhone and iPad | JavaScript | 15.4 and newer |
 Every cell, its proof and its command: [docs/SUPPORT.md](https://github.com/whuppi/cellar/blob/v0.0.0/docs/SUPPORT.md)
 <!-- support:end readme -->
 
-Supported means a bug there is ours to fix. A version in the last column is not tested and not promised; nothing we know stops cellar there, and a report is welcome. A command-line tool or a server is the macOS, Windows and Linux lines. An Android or iOS app takes its folders from [`cellar_flutter`](https://github.com/whuppi/cellar_flutter), since on Android only the app itself can ask for them. In a browser the store is IndexedDB.
+Supported means a bug there is ours to fix. A command-line tool or a server is the macOS, Windows and Linux lines. An Android or iOS app takes its folders from [`cellar_flutter`](https://github.com/whuppi/cellar_flutter), since on Android only the app itself can ask for them. In a browser the store is IndexedDB.
 
 <details>
 <summary><b>🧩 where the data lands</b></summary>
