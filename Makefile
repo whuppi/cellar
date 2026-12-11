@@ -11,7 +11,7 @@ TEST_RESULTS_DIR ?= test-results
 TIMEOUT := $(if $(CI),--timeout=30x,)
 VERBOSE := $(if $(CI),--verbose,)
 
-.PHONY: check hooks support support-write \
+.PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards \
         test test-unit test-web test-example verify-example \
         clean
@@ -32,12 +32,21 @@ check: lint-shell analyze analyze-floor platforms test-guards support test-unit 
 # The support file against what was written from it: the lists of ci.yml and
 # full-test.yml, the `check:` line above and docs/SUPPORT.md. `make
 # support-write` writes them again after a change of tool/support.yaml.
+# `make support-lock` writes tool/support.lock.json again: the makers' tables
+# at the pins of tool/versions.env (it downloads them) and the outside calls
+# of the seam folders. Run it after a pin moves or a seam file changes.
 support:
+	@$(DART) pub get > /dev/null
 	@$(DART) pub get --directory=tool/support_matrix > /dev/null
 	@$(DART) run tool/support_matrix/bin/support_matrix.dart check
 support-write:
+	@$(DART) pub get > /dev/null
 	@$(DART) pub get --directory=tool/support_matrix > /dev/null
 	@$(DART) run tool/support_matrix/bin/support_matrix.dart write
+support-lock:
+	@$(DART) pub get > /dev/null
+	@$(DART) pub get --directory=tool/support_matrix > /dev/null
+	@DART="$(DART)" bash tool/support_matrix/lock.sh
 
 hooks:
 	@git config core.hooksPath .githooks

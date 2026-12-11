@@ -6,33 +6,222 @@
 
 None.
 
+## Supported versions
+
+| Target | Architectures | Supported | Floor | Newest | May also run from | Source |
+|---|---|---|---|---|---|---|
+| Android | x64, Arm32, Arm64 | 24 to 37 | 24 | 37 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| iOS | Arm64 | 15 to 27 | 15 | 27 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) | 12 | 27 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Windows | x64, Arm64 | 10, 11 | 10 | 11 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Linux: Debian | x64, Arm64 | 10 to 13 | 10 | 13 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS | 20.04 | 24.04 |  | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Chrome | JavaScript, WebAssembly | Latest 2 |  |  | 86 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Chrome on Android | JavaScript, WebAssembly | Latest 2 |  |  | 109 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Firefox | JavaScript, WebAssembly (147+ with opt-in) | Latest 2 |  |  | 126 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Safari | JavaScript, WebAssembly (26.2+ with opt-in) | 15.6 and newer | 15.6 |  | 15.4 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Safari on iPhone and iPad | JavaScript, WebAssembly (26.2+ with opt-in) | 15.6 and newer | 15.6 |  | 15.4 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+
+## Browser calls
+
+Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`.
+
+| Call | Data | chrome | chrome_android | firefox | safari | safari_ios | Note |
+|---|---|---|---|---|---|---|---|
+| `argument BlobPropertyBag.type -` |  |  |  |  |  |  | an options object, no data of its own |
+| `argument FileSystemGetDirectoryOptions.create FileSystemDirectoryHandle.getDirectoryHandle` | `api.FileSystemDirectoryHandle.getDirectoryHandle` | 86 | 109 | 111 | 15.2 | 15.2 | no data of its own; takes the version of FileSystemDirectoryHandle.getDirectoryHandle |
+| `argument FileSystemGetFileOptions.create FileSystemDirectoryHandle.getFileHandle` | `api.FileSystemDirectoryHandle.getFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 | no data of its own; takes the version of FileSystemDirectoryHandle.getFileHandle |
+| `argument FileSystemRemoveOptions.recursive FileSystemDirectoryHandle.removeEntry` | `api.FileSystemDirectoryHandle.removeEntry` | 86 | 109 | 111 | 15.2 | 15.2 | no data of its own; takes the version of FileSystemDirectoryHandle.removeEntry |
+| `argument IDBIndexParameters.multiEntry IDBObjectStore.createIndex` | `api.IDBObjectStore.createIndex` | 23 | 25 | 10 | 8 | 8 | no data of its own; takes the version of IDBObjectStore.createIndex |
+| `argument IDBIndexParameters.unique IDBObjectStore.createIndex` | `api.IDBObjectStore.createIndex` | 23 | 25 | 10 | 8 | 8 | no data of its own; takes the version of IDBObjectStore.createIndex |
+| `argument IDBObjectStoreParameters.autoIncrement IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | no data of its own; takes the version of IDBDatabase.createObjectStore |
+| `argument IDBObjectStoreParameters.keyPath IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | no data of its own; takes the version of IDBDatabase.createObjectStore |
+| `argument IDBTransactionOptions.durability IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 | no data of its own; takes the version of IDBDatabase.transaction |
+| `argument LockOptions.ifAvailable LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | no data of its own; takes the version of LockManager.request |
+| `argument LockOptions.mode LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | no data of its own; takes the version of LockManager.request |
+| `construct Blob` | `api.Blob.Blob` | 20 | 25 | 13 | 6 | 6 |  |
+| `construct BlobPropertyBag` |  |  |  |  |  |  | an options object, no data of its own |
+| `construct FileSystemGetDirectoryOptions` |  |  |  |  |  |  | an options object, no data of its own |
+| `construct FileSystemGetFileOptions` |  |  |  |  |  |  | an options object, no data of its own |
+| `construct FileSystemRemoveOptions` |  |  |  |  |  |  | an options object, no data of its own |
+| `construct IDBIndexParameters` |  |  |  |  |  |  | an options object, no data of its own |
+| `construct IDBObjectStoreParameters` |  |  |  |  |  |  | an options object, no data of its own |
+| `construct IDBTransactionOptions` |  |  |  |  |  |  | an options object, no data of its own |
+| `construct LockOptions` |  |  |  |  |  |  | an options object, no data of its own |
+| `member Blob.size` | `api.Blob.size` | 5 | 18 | 4 | 6 | 6 |  |
+| `member Blob.slice` | `api.Blob.slice` | 21 | 25 | 13 | 7 | 7 |  |
+| `member DOMStringList.contains` | `api.DOMStringList.contains` | 1 | 18 | 1.5 | 5.1 | 5 |  |
+| `member DOMStringList.item` | `api.DOMStringList.item` | 1 | 18 | 1 | 5.1 | 5 |  |
+| `member DOMStringList.length` | `api.DOMStringList.length` | 1 | 18 | 1 | 5.1 | 5 |  |
+| `member Event.target` | `api.Event.target` | 1 | 18 | 1 | 1 | 1 |  |
+| `member FileSystemDirectoryHandle.getDirectoryHandle` | `api.FileSystemDirectoryHandle.getDirectoryHandle` | 86 | 109 | 111 | 15.2 | 15.2 |  |
+| `member FileSystemDirectoryHandle.getFileHandle` | `api.FileSystemDirectoryHandle.getFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 |  |
+| `member FileSystemDirectoryHandle.removeEntry` | `api.FileSystemDirectoryHandle.removeEntry` | 86 | 109 | 111 | 15.2 | 15.2 |  |
+| `member FileSystemFileHandle.createWritable` | `api.FileSystemFileHandle.createWritable` | 86 | 109 | 111 | 26 | 26 | detected: Safari writes a file of the origin private file system only from 26; without it a materialized object is a Blob in memory, and the backend's notice says so |
+| `member FileSystemFileHandle.getFile` | `api.FileSystemFileHandle.getFile` | 86 | 109 | 111 | 15.2 | 15.2 |  |
+| `member FileSystemWritableFileStream.write` | `api.FileSystemWritableFileStream.write` | 86 | 109 | 111 | 26 | 26 | detected: Safari writes a file of the origin private file system only from 26; without it a materialized object is a Blob in memory, and the backend's notice says so |
+| `member IDBCursor.continue_` | `api.IDBCursor.continue` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBCursor.key` | `api.IDBCursor.key` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBCursorWithValue.value` | `api.IDBCursorWithValue.value` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBDatabase.close` | `api.IDBDatabase.close` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBDatabase.deleteObjectStore` | `api.IDBDatabase.deleteObjectStore` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBDatabase.objectStoreNames` | `api.IDBDatabase.objectStoreNames` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBDatabase.version` | `api.IDBDatabase.version` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBDatabaseInfo.name` |  |  |  |  |  |  | a member of an object with no data of its own |
+| `member IDBFactory.databases` | `api.IDBFactory.databases` | 72 | 72 | 126 | 14 | 14 |  |
+| `member IDBFactory.deleteDatabase` | `api.IDBFactory.deleteDatabase` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBFactory.open` | `api.IDBFactory.open` | 23 | 25 | 10 | 15 | 15 |  |
+| `member IDBIndex.keyPath` | `api.IDBIndex.keyPath` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBIndex.multiEntry` | `api.IDBIndex.multiEntry` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBIndex.unique` | `api.IDBIndex.unique` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBObjectStore.autoIncrement` | `api.IDBObjectStore.autoIncrement` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBObjectStore.count` | `api.IDBObjectStore.count` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBObjectStore.createIndex` | `api.IDBObjectStore.createIndex` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBObjectStore.delete` | `api.IDBObjectStore.delete` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBObjectStore.get` | `api.IDBObjectStore.get` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBObjectStore.getAll` | `api.IDBObjectStore.getAll` | 48 | 48 | 44 | 10.1 | 10.3 |  |
+| `member IDBObjectStore.getAllKeys` | `api.IDBObjectStore.getAllKeys` | 48 | 48 | 44 | 10.1 | 10.3 |  |
+| `member IDBObjectStore.index` | `api.IDBObjectStore.index` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBObjectStore.indexNames` | `api.IDBObjectStore.indexNames` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBObjectStore.keyPath` | `api.IDBObjectStore.keyPath` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBObjectStore.openCursor` | `api.IDBObjectStore.openCursor` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBObjectStore.openKeyCursor` | `api.IDBObjectStore.openKeyCursor` | 23 | 25 | 44 | 10.1 | 10.3 |  |
+| `member IDBObjectStore.put` | `api.IDBObjectStore.put` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBRequest.error` | `api.IDBRequest.error` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBRequest.result` | `api.IDBRequest.result` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBRequest.transaction` | `api.IDBRequest.transaction` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBTransaction.abort` | `api.IDBTransaction.abort` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBTransaction.error` | `api.IDBTransaction.error` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBTransaction.objectStore` | `api.IDBTransaction.objectStore` | 23 | 25 | 10 | 8 | 8 |  |
+| `member IDBVersionChangeEvent.oldVersion` | `api.IDBVersionChangeEvent.oldVersion` | 23 | 25 | 10 | 8 | 8 |  |
+| `member LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 |  |
+| `member StorageManager.getDirectory` | `api.StorageManager.getDirectory` | 86 | 109 | 111 | 15.2 | 15.2 |  |
+| `member WritableStream.abort` | `api.WritableStream.abort` | 59 | 59 | 100 | 14.1 | 14.5 |  |
+| `member WritableStream.close` | `api.WritableStream.close` | 81 | 81 | 100 | 14.1 | 14.5 |  |
+| `name FileSystemFileHandle` | `api.FileSystemFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 |  |
+| `name createWritable` | `api.FileSystemFileHandle.createWritable` | 86 | 109 | 111 | 26 | 26 | detected: Safari writes a file of the origin private file system only from 26; without it a materialized object is a Blob in memory, and the backend's notice says so |
+| `name done` |  |  |  |  |  |  | a name of the language |
+| `name getDirectory` | `api.StorageManager.getDirectory` | 86 | 109 | 111 | 15.2 | 15.2 |  |
+| `name indexedDB` | `api.indexedDB` | 24 | 25 | 16 | 8 | 8 |  |
+| `name keys` | `api.FileSystemDirectoryHandle.keys` | 86 | 109 | 111 | 15.2 | 15.2 |  |
+| `name locks` | `api.Navigator.locks` | 69 | 69 | 96 | 15.4 | 15.4 |  |
+| `name navigator` | `api.Navigator` | 1 | 18 | 1 | 1 | 1 |  |
+| `name next` |  |  |  |  |  |  | a name of the language |
+| `name persist` | `api.StorageManager.persist` | 55 | 55 | 57 | 15.2 | 15.2 |  |
+| `name persisted` | `api.StorageManager.persisted` | 55 | 55 | 57 | 15.2 | 15.2 |  |
+| `name prototype` |  |  |  |  |  |  | a name of the language |
+| `name storage` | `api.Navigator.storage` | 55 | 55 | 57 | 15.2 | 15.2 |  |
+| `name value` |  |  |  |  |  |  | a name of the language |
+| `setter IDBDatabase.onversionchange` | `api.IDBDatabase.versionchange_event` | 23 | 25 | 10 | 8 | 8 |  |
+| `setter IDBOpenDBRequest.onblocked` | `api.IDBOpenDBRequest.blocked_event` | 23 | 25 | 10 | 8 | 8 |  |
+| `setter IDBOpenDBRequest.onupgradeneeded` | `api.IDBOpenDBRequest.upgradeneeded_event` | 23 | 25 | 10 | 8 | 8 |  |
+| `setter IDBRequest.onerror` | `api.IDBRequest.error_event` | 23 | 25 | 10 | 8 | 8 |  |
+| `setter IDBRequest.onsuccess` | `api.IDBRequest.success_event` | 23 | 25 | 10 | 8 | 8 |  |
+| `setter IDBTransaction.onabort` | `api.IDBTransaction.abort_event` | 23 | 25 | 10 | 8 | 8 |  |
+| `setter IDBTransaction.oncomplete` | `api.IDBTransaction.complete_event` | 23 | 25 | 10 | 8 | 8 |  |
+| `setter IDBTransaction.onerror` | `api.IDBTransaction.error_event` | 23 | 25 | 10 | 8 | 8 |  |
+| `static IDBKeyRange.bound` | `api.IDBKeyRange.bound_static` | 23 | 25 | 10 | 8 | 8 |  |
+| `static URL.createObjectURL` | `api.URL.createObjectURL_static` | 19 | 25 | 19 | 6 | 6 |  |
+| `static URL.revokeObjectURL` | `api.URL.revokeObjectURL_static` | 19 | 25 | 19 | 6 | 6 |  |
+| `type Blob` | `api.Blob` | 5 | 18 | 4 | 6 | 6 |  |
+| `type BlobPropertyBag` |  |  |  |  |  |  | an options object, no data of its own |
+| `type DOMException` | `api.DOMException` | 1 | 18 | 1 | 1 | 1 |  |
+| `type DOMStringList` | `api.DOMStringList` | 1 | 18 | 1 | 5.1 | 5 |  |
+| `type Event` | `api.Event` | 1 | 18 | 1 | 1 | 1 |  |
+| `type FileSystemDirectoryHandle` | `api.FileSystemDirectoryHandle` | 86 | 109 | 111 | 15.2 | 15.2 |  |
+| `type FileSystemGetDirectoryOptions` |  |  |  |  |  |  | an options object, no data of its own |
+| `type FileSystemGetFileOptions` |  |  |  |  |  |  | an options object, no data of its own |
+| `type FileSystemRemoveOptions` |  |  |  |  |  |  | an options object, no data of its own |
+| `type IDBCursor` | `api.IDBCursor` | 24 | 25 | 16 | 8 | 8 |  |
+| `type IDBCursorWithValue` | `api.IDBCursorWithValue` | 24 | 25 | 16 | 8 | 8 |  |
+| `type IDBDatabase` | `api.IDBDatabase` | 24 | 25 | 16 | 8 | 8 |  |
+| `type IDBFactory` | `api.IDBFactory` | 24 | 25 | 16 | 8 | 8 |  |
+| `type IDBIndexParameters` |  |  |  |  |  |  | an options object, no data of its own |
+| `type IDBKeyRange` | `api.IDBKeyRange` | 24 | 25 | 16 | 8 | 8 |  |
+| `type IDBObjectStore` | `api.IDBObjectStore` | 24 | 25 | 16 | 8 | 8 |  |
+| `type IDBObjectStoreParameters` |  |  |  |  |  |  | an options object, no data of its own |
+| `type IDBOpenDBRequest` | `api.IDBOpenDBRequest` | 24 | 25 | 16 | 8 | 8 |  |
+| `type IDBRequest` | `api.IDBRequest` | 24 | 25 | 16 | 8 | 8 |  |
+| `type IDBTransaction` | `api.IDBTransaction` | 24 | 25 | 16 | 8 | 8 |  |
+| `type IDBTransactionOptions` |  |  |  |  |  |  | an options object, no data of its own |
+| `type IDBVersionChangeEvent` | `api.IDBVersionChangeEvent` | 24 | 25 | 16 | 8 | 8 |  |
+| `type LockManager` | `api.LockManager` | 69 | 69 | 96 | 15.4 | 15.4 |  |
+| `type LockOptions` |  |  |  |  |  |  | an options object, no data of its own |
+| `type StorageManager` | `api.StorageManager` | 55 | 55 | 57 | 15.2 | 15.2 |  |
+| `type URL` | `api.URL` | 32 | 32 | 19 | 7 | 7 |  |
+
+## System calls
+
+Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/file_system/os`.
+
+| Call | Data | android | ios | macos | windows | linux | Note |
+|---|---|---|---|---|---|---|---|
+| `symbol CFBooleanGetValue` |  |  | 15.0 | 12.0 |  |  |  |
+| `symbol CFRelease` |  |  | 15.0 | 12.0 |  |  |  |
+| `symbol CFURLCopyResourcePropertyForKey` |  |  | 4.0 | 10.6 |  |  |  |
+| `symbol CFURLCreateFromFileSystemRepresentation` |  |  | 15.0 | 12.0 |  |  |  |
+| `symbol CFURLSetResourcePropertyForKey` |  |  | 4.0 | 10.6 |  |  |  |
+| `symbol CloseHandle` |  |  |  |  | 5.0 |  |  |
+| `symbol CreateFileW` |  |  |  |  | 5.1 |  |  |
+| `symbol CreateHardLinkW` |  |  |  |  | 5.1 |  |  |
+| `symbol FlushFileBuffers` |  |  |  |  | 5.1 |  |  |
+| `symbol ReadFile` |  |  |  |  | 5.1 |  |  |
+| `symbol SetFileInformationByHandle` |  |  |  |  | 6.0 |  |  |
+| `symbol __errno` |  | 9 |  |  |  |  |  |
+| `symbol __errno_location` |  |  |  |  |  | 2.17 |  |
+| `symbol __error` |  |  | 15.0 | 12.0 |  |  |  |
+| `symbol close` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol fcntl` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol flock` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol fsync` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol kCFBooleanTrue` |  |  | 15.0 | 12.0 |  |  |  |
+| `symbol kCFURLIsExcludedFromBackupKey` |  |  | 5.1 | 10.8 |  |  |  |
+| `symbol link` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol open` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol strerror` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+
 ## World: native
 
-9 combinations, 9 exist: run 9.
+90 combinations, 44 exist: run 9, argued 6, todo 29.
 
 ### `make test-unit`: each target, normal and with one thing changed
 
-| system | normal |
-|---|---|
-| linux | 🟩 run |
-| macos | 🟩 run |
-| windows | 🟩 run |
+| system / cpu | normal | floor |
+|---|---|---|
+| linux / x64 | 🟩 run | 🟧 todo |
+| linux / arm64 | 🟧 todo | 🟧 todo |
+| macos / x64 | 🟨 argued | 🟧 todo |
+| macos / arm64 | 🟩 run | 🟧 todo |
+| windows / x64 | 🟩 run | 🟧 todo |
+| windows / arm64 | 🟨 argued | 🟧 todo |
+| android / x64 | 🟧 todo | 🟧 todo |
+| android / arm64 | 🟧 todo | 🟧 todo |
+| android / arm32 | 🟧 todo | 🟧 todo |
+| ios / arm64 | 🟧 todo | 🟧 todo |
 
 ### `make test-example`: each target, normal and with one thing changed
 
-| system | normal |
-|---|---|
-| linux | 🟩 run |
-| macos | 🟩 run |
-| windows | 🟩 run |
+| system / cpu | normal | floor |
+|---|---|---|
+| linux / x64 | 🟩 run | 🟧 todo |
+| linux / arm64 | 🟧 todo | 🟧 todo |
+| macos / x64 | 🟨 argued | 🟧 todo |
+| macos / arm64 | 🟩 run | 🟧 todo |
+| windows / x64 | 🟩 run | 🟧 todo |
+| windows / arm64 | 🟨 argued | 🟧 todo |
 
 ### `make verify-example`: each target, normal and with one thing changed
 
-| system | normal |
-|---|---|
-| linux | 🟩 run |
-| macos | 🟩 run |
-| windows | 🟩 run |
+| system / cpu | normal | floor |
+|---|---|---|
+| linux / x64 | 🟩 run | 🟧 todo |
+| linux / arm64 | 🟧 todo | 🟧 todo |
+| macos / x64 | 🟨 argued | 🟧 todo |
+| macos / arm64 | 🟩 run | 🟧 todo |
+| windows / x64 | 🟩 run | 🟧 todo |
+| windows / arm64 | 🟨 argued | 🟧 todo |
 
 ### Rows that run
 
@@ -48,38 +237,96 @@ None.
 | verify: Compile exe (macos-arm64) [P] | `make verify-example` |
 | verify: Compile exe (win-x64) [P] | `make verify-example` |
 
+### Rules for what does not run
+
+| Rule | Where | Proof | Why | Cells |
+|---|---|---|---|---|
+| 1 | `system=android\|ios` | todo | cellar_flutter's example runs its journeys through this package on an Android emulator and an iOS simulator, both of the host's CPU; cellar's own suite runs on no phone, and nothing runs on 32-bit arm | 8 |
+| 2 | `sdk=floor` | todo | the pubspec promises Dart 3.11.0; `make analyze-floor` resolves the oldest dependencies with the pinned SDK, and no row installs the 3.11.0 SDK | 18 |
+| 3 | `system=linux, cpu=arm64` | todo | arm64 runs on macOS only, and Apple passes the arguments of a variadic call (`open`, `fcntl`) another way than Linux and Android do | 3 |
+| 4 | `system=macos, cpu=x64` | argued | an Intel Mac makes the same calls by the same names as an arm64 Mac, which runs; x64 runs on Linux and Windows; the seam has no code that reads the CPU | 3 |
+| 5 | `system=windows, cpu=arm64` | argued | Windows on arm64 makes the same six calls of kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU | 3 |
+
+### Cannot exist
+
+| Where | Why |
+|---|---|
+| `check=test-example\|verify-example, system=android\|ios` | the example is a command-line program, and a phone installs none |
+| `cpu=arm32, system=linux\|macos\|windows\|ios` | Flutter builds for 32-bit arm on Android only |
+| `cpu=x64, system=ios` | an iPhone or an iPad is arm64 |
+
 <details>
-<summary>All 9 cells of native</summary>
+<summary>All 44 cells of native</summary>
 
 | Cell | Verdict | From |
 |---|---|---|
-| `native/test-unit/linux` | 🟩 run | pkg: Unit (ubuntu-x64) |
-| `native/test-unit/macos` | 🟩 run | pkg: Unit (macos-arm64) [P] |
-| `native/test-unit/windows` | 🟩 run | pkg: Unit (win-x64) [P] |
-| `native/test-example/linux` | 🟩 run | int: CLI example (ubuntu-x64) |
-| `native/test-example/macos` | 🟩 run | int: CLI example (macos-arm64) [P] |
-| `native/test-example/windows` | 🟩 run | int: CLI example (win-x64) [P] |
-| `native/verify-example/linux` | 🟩 run | verify: Compile exe (ubuntu-x64) |
-| `native/verify-example/macos` | 🟩 run | verify: Compile exe (macos-arm64) [P] |
-| `native/verify-example/windows` | 🟩 run | verify: Compile exe (win-x64) [P] |
+| `native/test-unit/linux/x64/pinned` | 🟩 run | pkg: Unit (ubuntu-x64) |
+| `native/test-unit/linux/x64/floor` | 🟧 todo | rule 2 |
+| `native/test-unit/linux/arm64/pinned` | 🟧 todo | rule 3 |
+| `native/test-unit/linux/arm64/floor` | 🟧 todo | rule 2 |
+| `native/test-unit/macos/x64/pinned` | 🟨 argued | rule 4 |
+| `native/test-unit/macos/x64/floor` | 🟧 todo | rule 2 |
+| `native/test-unit/macos/arm64/pinned` | 🟩 run | pkg: Unit (macos-arm64) [P] |
+| `native/test-unit/macos/arm64/floor` | 🟧 todo | rule 2 |
+| `native/test-unit/windows/x64/pinned` | 🟩 run | pkg: Unit (win-x64) [P] |
+| `native/test-unit/windows/x64/floor` | 🟧 todo | rule 2 |
+| `native/test-unit/windows/arm64/pinned` | 🟨 argued | rule 5 |
+| `native/test-unit/windows/arm64/floor` | 🟧 todo | rule 2 |
+| `native/test-unit/android/x64/pinned` | 🟧 todo | rule 1 |
+| `native/test-unit/android/x64/floor` | 🟧 todo | rule 1 |
+| `native/test-unit/android/arm64/pinned` | 🟧 todo | rule 1 |
+| `native/test-unit/android/arm64/floor` | 🟧 todo | rule 1 |
+| `native/test-unit/android/arm32/pinned` | 🟧 todo | rule 1 |
+| `native/test-unit/android/arm32/floor` | 🟧 todo | rule 1 |
+| `native/test-unit/ios/arm64/pinned` | 🟧 todo | rule 1 |
+| `native/test-unit/ios/arm64/floor` | 🟧 todo | rule 1 |
+| `native/test-example/linux/x64/pinned` | 🟩 run | int: CLI example (ubuntu-x64) |
+| `native/test-example/linux/x64/floor` | 🟧 todo | rule 2 |
+| `native/test-example/linux/arm64/pinned` | 🟧 todo | rule 3 |
+| `native/test-example/linux/arm64/floor` | 🟧 todo | rule 2 |
+| `native/test-example/macos/x64/pinned` | 🟨 argued | rule 4 |
+| `native/test-example/macos/x64/floor` | 🟧 todo | rule 2 |
+| `native/test-example/macos/arm64/pinned` | 🟩 run | int: CLI example (macos-arm64) [P] |
+| `native/test-example/macos/arm64/floor` | 🟧 todo | rule 2 |
+| `native/test-example/windows/x64/pinned` | 🟩 run | int: CLI example (win-x64) [P] |
+| `native/test-example/windows/x64/floor` | 🟧 todo | rule 2 |
+| `native/test-example/windows/arm64/pinned` | 🟨 argued | rule 5 |
+| `native/test-example/windows/arm64/floor` | 🟧 todo | rule 2 |
+| `native/verify-example/linux/x64/pinned` | 🟩 run | verify: Compile exe (ubuntu-x64) |
+| `native/verify-example/linux/x64/floor` | 🟧 todo | rule 2 |
+| `native/verify-example/linux/arm64/pinned` | 🟧 todo | rule 3 |
+| `native/verify-example/linux/arm64/floor` | 🟧 todo | rule 2 |
+| `native/verify-example/macos/x64/pinned` | 🟨 argued | rule 4 |
+| `native/verify-example/macos/x64/floor` | 🟧 todo | rule 2 |
+| `native/verify-example/macos/arm64/pinned` | 🟩 run | verify: Compile exe (macos-arm64) [P] |
+| `native/verify-example/macos/arm64/floor` | 🟧 todo | rule 2 |
+| `native/verify-example/windows/x64/pinned` | 🟩 run | verify: Compile exe (win-x64) [P] |
+| `native/verify-example/windows/x64/floor` | 🟧 todo | rule 2 |
+| `native/verify-example/windows/arm64/pinned` | 🟨 argued | rule 5 |
+| `native/verify-example/windows/arm64/floor` | 🟧 todo | rule 2 |
 
 </details>
 
 ## World: web
 
-9 combinations, 7 exist: run 7.
+240 combinations, 192 exist: run 7, argued 1, todo 184.
 
 ### `make test-web`: each target, normal and with one thing changed
 
-| browser / host | normal |
-|---|---|
-| chrome / linux | 🟩 run |
-| chrome / macos | 🟩 run |
-| chrome / windows | 🟩 run |
-| firefox / linux | 🟩 run |
-| firefox / macos | 🟩 run |
-| firefox / windows | 🟩 run |
-| safari / macos | 🟩 run |
+| browser / host | normal | floor | no-writable-files | wasm | floor |
+|---|---|---|---|---|---|
+| chrome / linux | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| chrome / macos | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| chrome / windows | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| chrome / android | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| chrome / iphone | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| firefox / linux | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| firefox / macos | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| firefox / windows | 🟩 run | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| firefox / android | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| firefox / iphone | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
+| safari / macos | 🟩 run | 🟨 argued | 🟧 todo | 🟧 todo | 🟧 todo |
+| safari / iphone | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo | 🟧 todo |
 
 ### Rows that run
 
@@ -93,24 +340,220 @@ None.
 | pkg: Web Firefox (win-x64) [P] | `make test-web BROWSER=firefox` |
 | pkg: Web Safari (macos-arm64) | `make test-web BROWSER=safari` |
 
+### Rules for what does not run
+
+| Rule | Where | Proof | Why | Cells |
+|---|---|---|---|---|
+| 1 | `host=android\|iphone` | todo | `dart test` starts a browser on the machine it runs on; a phone's browser needs the suite compiled to a page and driven through WebDriver | 80 |
+| 2 | `sdk=floor` | todo | the pubspec promises Dart 3.11.0, and no row compiles the suite with the 3.11.0 SDK | 56 |
+| 3 | `variant=no-writable-files` | todo | the path without `createWritable` is cellar's own code; the suite reaches it only in a browser that lacks the call, and no row removes it | 28 |
+| 4 | `compiler=wasm` | todo | the rows compile the suite to JavaScript; `dart2wasm` is another compiler with its own number types, and no row runs its output | 14 |
+| 5 | `browser=safari, version=floor` | argued | Apple published no simulator of iOS 15.6, and a Mac runs only its own Safari; every call of the seam is held to 15.6 by the compat data, and the probe asks the browser of each row for every call | 1 |
+| 6 | `browser=chrome\|firefox, version=floor` | todo | the promise is the latest two releases, which names no number: nothing holds a call to the release before the pinned one, and no row runs it | 6 |
+
 ### Cannot exist
 
 | Where | Why |
 |---|---|
-| `browser=safari, host=linux\|windows` | Safari exists on macOS only |
+| `browser=safari, host=linux\|windows\|android` | Safari exists on Apple's systems only |
 
 <details>
-<summary>All 7 cells of web</summary>
+<summary>All 192 cells of web</summary>
 
 | Cell | Verdict | From |
 |---|---|---|
-| `web/test-web/chrome/linux` | 🟩 run | pkg: Web (ubuntu-x64) |
-| `web/test-web/chrome/macos` | 🟩 run | pkg: Web (macos-arm64) [P] |
-| `web/test-web/chrome/windows` | 🟩 run | pkg: Web (win-x64) [P] |
-| `web/test-web/firefox/linux` | 🟩 run | pkg: Web Firefox (ubuntu-x64) |
-| `web/test-web/firefox/macos` | 🟩 run | pkg: Web Firefox (macos-arm64) [P] |
-| `web/test-web/firefox/windows` | 🟩 run | pkg: Web Firefox (win-x64) [P] |
-| `web/test-web/safari/macos` | 🟩 run | pkg: Web Safari (macos-arm64) |
+| `web/test-web/chrome/linux/newest/normal/js/pinned` | 🟩 run | pkg: Web (ubuntu-x64) |
+| `web/test-web/chrome/linux/newest/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/linux/newest/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/chrome/linux/newest/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/linux/newest/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/linux/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/linux/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/linux/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/linux/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/chrome/linux/floor/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/linux/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/chrome/linux/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/linux/floor/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/linux/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/linux/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/linux/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web (macos-arm64) [P] |
+| `web/test-web/chrome/macos/newest/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/macos/newest/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/chrome/macos/newest/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/macos/newest/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/macos/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/macos/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/macos/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/macos/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/chrome/macos/floor/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/macos/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/chrome/macos/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/macos/floor/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/macos/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/macos/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/macos/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/windows/newest/normal/js/pinned` | 🟩 run | pkg: Web (win-x64) [P] |
+| `web/test-web/chrome/windows/newest/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/windows/newest/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/chrome/windows/newest/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/windows/newest/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/windows/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/windows/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/windows/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/windows/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/chrome/windows/floor/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/windows/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/chrome/windows/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/windows/floor/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/windows/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/windows/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/chrome/windows/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/chrome/android/newest/normal/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/newest/normal/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/newest/no-writable-files/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/newest/no-writable-files/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/floor/normal/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/floor/normal/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/floor/no-writable-files/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/floor/no-writable-files/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/android/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/newest/normal/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/newest/normal/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/newest/no-writable-files/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/newest/no-writable-files/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/floor/normal/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/floor/normal/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/floor/no-writable-files/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/floor/no-writable-files/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/iphone/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/linux/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (ubuntu-x64) |
+| `web/test-web/firefox/linux/newest/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/linux/newest/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/firefox/linux/newest/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/linux/newest/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/linux/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/linux/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/linux/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/linux/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/firefox/linux/floor/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/linux/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/firefox/linux/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/linux/floor/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/linux/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/linux/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/linux/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (macos-arm64) [P] |
+| `web/test-web/firefox/macos/newest/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/macos/newest/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/firefox/macos/newest/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/macos/newest/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/macos/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/macos/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/macos/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/macos/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/firefox/macos/floor/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/macos/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/firefox/macos/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/macos/floor/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/macos/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/macos/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/macos/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/windows/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (win-x64) [P] |
+| `web/test-web/firefox/windows/newest/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/windows/newest/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/firefox/windows/newest/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/windows/newest/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/windows/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/windows/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/windows/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/windows/floor/normal/js/pinned` | 🟧 todo | rule 6 |
+| `web/test-web/firefox/windows/floor/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/windows/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/firefox/windows/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/windows/floor/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/windows/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/windows/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/firefox/windows/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/firefox/android/newest/normal/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/newest/normal/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/newest/no-writable-files/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/newest/no-writable-files/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/floor/normal/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/floor/normal/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/floor/no-writable-files/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/floor/no-writable-files/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/android/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/newest/normal/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/newest/normal/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/newest/no-writable-files/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/newest/no-writable-files/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/floor/normal/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/floor/normal/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/floor/no-writable-files/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/floor/no-writable-files/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/iphone/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web Safari (macos-arm64) |
+| `web/test-web/safari/macos/newest/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/safari/macos/newest/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/safari/macos/newest/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/safari/macos/newest/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/safari/macos/newest/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/safari/macos/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/safari/macos/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/safari/macos/floor/normal/js/pinned` | 🟨 argued | rule 5 |
+| `web/test-web/safari/macos/floor/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/safari/macos/floor/normal/wasm/pinned` | 🟧 todo | rule 4 |
+| `web/test-web/safari/macos/floor/normal/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/safari/macos/floor/no-writable-files/js/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/safari/macos/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/safari/macos/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 3 |
+| `web/test-web/safari/macos/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
+| `web/test-web/safari/iphone/newest/normal/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/newest/normal/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/newest/no-writable-files/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/newest/no-writable-files/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/floor/normal/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/floor/normal/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/floor/no-writable-files/js/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/floor/no-writable-files/js/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/iphone/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
 
 </details>
 

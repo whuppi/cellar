@@ -2635,10 +2635,9 @@ standards, and the same runner file proves it in each browser.
   the row's `firefox: true` answers that prompt; Safari is driven through
   `safaridriver`, which the row's `safari: true` switches on, and which the
   `test` package uses from 1.33.0 on.
-- **Supported is wider than run.** The rows run the newest version of each
-  desktop browser. Older versions, and the browsers on phones, are supported
-  and not run; the comment beside the web rows in `full-test.yml` says which
-  and why, so the gap is written where the rows are.
+- **Supported is wider than run.** `tool/support.yaml` states what is
+  promised and which folders may call a browser; every combination that no
+  row runs has its reason there, and `docs/SUPPORT.md` shows each one.
 
 ## Test architecture
 

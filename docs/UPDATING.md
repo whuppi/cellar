@@ -328,8 +328,37 @@ rows, never a new test file.
    and the tool marks the others as portability rows.
 4. Never add a skip for the browser. When it truly behaves differently,
    the test states what it expects there.
-5. Update the comment beside the web rows: what is now run, and what stays
-   supported without being run.
+5. A combination the new browser adds and no row runs needs its reason: a
+   rule under `verdicts` of the `web` world. `make support` names each one
+   that has none.
+
+---
+
+## S9 — Call a new browser API or system symbol
+
+Every call that leaves Dart is made in a seam folder (`seams` of
+`tool/support.yaml`), and the support lock holds each one with the first
+version of every browser or system that has it. `make support` fails when
+the code and the lock differ, and when a call is newer than the floor of a
+promised range.
+
+1. Write the name as a string literal at the call (`lookupFunction(...)`,
+   `getProperty('x'.toJS)`, `has('x')`). The scan reads a name only where
+   it is a literal, and `make support-lock` stops on one it cannot read.
+2. Run `make support-lock`, then `make support-write`, and commit the
+   lock, `docs/SUPPORT.md` and `test/platform/web/support_probe.dart` with
+   the code. The lock step downloads the makers' tables at the pins of
+   `tool/versions.env`.
+3. `call-above-floor` means a promised browser or system does not have the
+   call. Choose one: do without the call; detect it and take another path,
+   then state that as an entry of `exceptions` with the reason; or raise
+   the floor, which is a breaking change of what the README promises.
+4. A browser name the code reads as text has no type, so `names` says what
+   it is, once.
+5. A system symbol the table of the shared CI lacks
+   (`tool/support_matrix/data/native_symbols.yaml`) is added there, with the
+   vendor's page and its quoted words, and reaches this repository with the
+   next version of the shared CI.
 
 ---
 

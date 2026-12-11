@@ -60,6 +60,7 @@ import '../platform/web/indexed_db_conditions_battery.dart';
 import '../platform/web/indexed_db_other_writers_battery.dart';
 import '../platform/web/indexed_db_persistence_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
+import '../platform/web/support_probe_battery.dart';
 import '../platform/web/volumes_battery.dart';
 
 import 'package:cellar/cellar.dart' show Cellar;
@@ -551,6 +552,7 @@ void main() {
   runIndexedDbTwoInstancesBattery();
   runIndexedDbOtherWritersBattery();
   runIndexedDbPersistenceBattery();
+  runSupportProbeBattery();
   runTwoWritersBattery('IndexedDbBackend', () {
     final name = 'cellar_two_writers_${dbCounter++}';
     final a = IndexedDbBackend(databaseName: name, chunkSize: sameKeyChunkSize);

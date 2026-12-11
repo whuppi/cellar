@@ -18,16 +18,20 @@ BrowserPersistence browserPersistence() {
   }
   final manager = storage! as JSObject;
 
-  Future<bool> Function()? call(String method) {
-    if (!manager.has(method)) return null;
-    return () async {
-      final answer = manager.callMethod<JSPromise<JSBoolean>>(method.toJS);
-      return (await answer.toDart).toDart;
-    };
-  }
+  // Each method's name is written at its own call, never passed in a
+  // variable: the scan of this folder's browser calls reads a name only where
+  // it is a literal.
+  Future<bool> answer(JSPromise<JSBoolean> promise) async =>
+      (await promise.toDart).toDart;
 
   return BrowserPersistence(
-    persisted: call('persisted'),
-    persist: call('persist'),
+    persisted: manager.has('persisted')
+        ? () async =>
+              answer(manager.callMethod<JSPromise<JSBoolean>>('persisted'.toJS))
+        : null,
+    persist: manager.has('persist')
+        ? () async =>
+              answer(manager.callMethod<JSPromise<JSBoolean>>('persist'.toJS))
+        : null,
   );
 }

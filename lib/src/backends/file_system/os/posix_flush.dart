@@ -177,14 +177,23 @@ final Pointer<Utf8> Function(int code) _strerror = _process
 final int Function() _errno = _errnoReader();
 
 int Function() _errnoReader() {
-  for (final name in const ['__error', '__errno_location', '__errno']) {
-    if (_process.providesSymbol(name)) {
-      final location = _process
-          .lookupFunction<Pointer<Int> Function(), Pointer<Int> Function()>(
-            name,
-          );
-      return () => location().value;
-    }
-  }
-  return () => 0;
+  // Each name is a literal at its own lookup, never a variable in a loop: the
+  // scan of this folder's system calls reads a symbol only where it is one.
+  final Pointer<Int> Function()? location = _process.providesSymbol('__error')
+      ? _process
+            .lookupFunction<Pointer<Int> Function(), Pointer<Int> Function()>(
+              '__error',
+            )
+      : _process.providesSymbol('__errno_location')
+      ? _process
+            .lookupFunction<Pointer<Int> Function(), Pointer<Int> Function()>(
+              '__errno_location',
+            )
+      : _process.providesSymbol('__errno')
+      ? _process
+            .lookupFunction<Pointer<Int> Function(), Pointer<Int> Function()>(
+              '__errno',
+            )
+      : null;
+  return location == null ? () => 0 : () => location().value;
 }
