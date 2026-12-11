@@ -24,7 +24,7 @@ jobs:
   auto-close:
     permissions:
       issues: write  # label, comment on, and close resolved issues
-    uses: whuppi/ci/.github/workflows/auto-close.yml@v6.1.0
+    uses: whuppi/ci/.github/workflows/auto-close.yml@5d95966bb18b92a560c146ef8c95deeda7459a1e
     with:
       # Team slug, not a hardcoded person — membership is managed in the org
       # (the same team CODEOWNERS uses), so a maintainer change never edits this.
