@@ -19,10 +19,10 @@ final class ContractCheck {
   @internal
   ContractCheck({
     required this.name,
-    required Future<(CheckOutcome, String?)> Function() runner,
+    required this._runner,
     this.timeout,
     this.tag,
-  }) : _runner = runner;
+  });
 
   /// The name, with the names of its groups before it, separated by one space.
   final String name;

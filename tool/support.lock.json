@@ -87,29 +87,24 @@
       "floor": "2.28"
     },
     "chrome": {
-      "phrase": "Latest 2",
-      "arch": "JavaScript, WebAssembly",
-      "latest": 2
+      "phrase": "",
+      "arch": "JavaScript"
     },
     "chrome-android": {
-      "phrase": "Latest 2",
-      "arch": "JavaScript, WebAssembly",
-      "latest": 2
+      "phrase": "",
+      "arch": "JavaScript"
     },
     "firefox": {
-      "phrase": "Latest 2",
-      "arch": "JavaScript, WebAssembly (147+ with opt-in)",
-      "latest": 2
+      "phrase": "",
+      "arch": "JavaScript"
     },
     "safari": {
-      "phrase": "15.6 and newer",
-      "arch": "JavaScript, WebAssembly (26.2+ with opt-in)",
-      "floor": "15.6"
+      "phrase": "",
+      "arch": "JavaScript"
     },
     "safari-ios": {
-      "phrase": "15.6 and newer",
-      "arch": "JavaScript, WebAssembly (26.2+ with opt-in)",
-      "floor": "15.6"
+      "phrase": "",
+      "arch": "JavaScript"
     }
   },
   "sources": {
@@ -1140,6 +1135,18 @@
     {
       "call": "web name value",
       "note": "a name of the language"
+    },
+    {
+      "call": "web need javascript.builtins.Array.at",
+      "key": "javascript.builtins.Array.at",
+      "note": "the JavaScript that Dart compiles calls it where an async function rethrows; in a browser without it such a function never completes",
+      "since": {
+        "chrome": "92",
+        "chrome_android": "92",
+        "firefox": "90",
+        "safari": "15.4",
+        "safari_ios": "15.4"
+      }
     },
     {
       "call": "web setter IDBDatabase.onversionchange",

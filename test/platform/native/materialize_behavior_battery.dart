@@ -368,9 +368,8 @@ void registerMaterializeBehaviorTests() {
           );
           expect(await File(h2.path).readAsBytes(), bytes1);
           expect(
-            (await cacheAdapter.list(
-              '',
-            )).where((o) => o.key.startsWith('secret.dec.')),
+            (await cacheAdapter.list(''))
+                .where((o) => o.key.startsWith('secret.dec.')),
             hasLength(1),
           );
           await h2.dispose();
@@ -523,9 +522,9 @@ void registerMaterializeBehaviorTests() {
         final h2 = fileOf(await enc.materialize('k'));
         expect(await File(h2.path).readAsBytes(), v2);
 
-        final entries = (await cacheAdapter.list(
-          '',
-        )).where((o) => o.key.startsWith('k.dec.')).toList();
+        final entries = (await cacheAdapter.list(''))
+            .where((o) => o.key.startsWith('k.dec.'))
+            .toList();
         expect(
           entries,
           hasLength(1),
@@ -565,9 +564,8 @@ void registerMaterializeBehaviorTests() {
         final h = fileOf(await enc.materialize('k', exclusive: true));
         expect(h.path.startsWith(systemPath(cacheDir.path)), isTrue);
         expect(
-          (await innerAdapter.list(
-            '',
-          )).where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
+          (await innerAdapter.list(''))
+              .where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
           isEmpty,
           reason: 'plaintext temps belong in the designated cache store',
         );
@@ -660,9 +658,8 @@ void registerMaterializeBehaviorTests() {
         );
         final h = await enc.materialize('k');
         expect(
-          (await innerAdapter.list(
-            '',
-          )).where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
+          (await innerAdapter.list(''))
+              .where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
           isEmpty,
         );
         await h.dispose();
@@ -675,16 +672,14 @@ void registerMaterializeBehaviorTests() {
 
         // The handle is a snapshot, so the temp left the inner store at once…
         expect(
-          (await innerAdapter.list(
-            '',
-          )).where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
+          (await innerAdapter.list(''))
+              .where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
           isEmpty,
         );
         // …and the decorator never shows one as a user object.
         expect(
-          (await enc.list(
-            '',
-          )).where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
+          (await enc.list(''))
+              .where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
           isEmpty,
         );
         await h.dispose();
@@ -704,9 +699,8 @@ void registerMaterializeBehaviorTests() {
         await h.dispose();
 
         expect(
-          (await innerAdapter.list(
-            '',
-          )).where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
+          (await innerAdapter.list(''))
+              .where((o) => o.key.contains(EncryptedBackend.decryptTempMarker)),
           isEmpty,
           reason: 'the ghost temp and the call\'s own temp must both be gone',
         );

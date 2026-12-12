@@ -299,15 +299,15 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
       final bad = <String, Uint8List>{
         'not json': Uint8List.fromList('not json'.codeUnits),
         'another version': Uint8List.fromList(
-          String.fromCharCodes(
-            good.toBytes(),
-          ).replaceFirst('"v":1', '"v":2').codeUnits,
+          String.fromCharCodes(good.toBytes())
+              .replaceFirst('"v":1', '"v":2')
+              .codeUnits,
         ),
         'sets of the wrong size': wrongSize.toBytes(),
         'bits that are no power of two': Uint8List.fromList(
-          String.fromCharCodes(
-            good.toBytes(),
-          ).replaceFirst('"bits":1024', '"bits":1000').codeUnits,
+          String.fromCharCodes(good.toBytes())
+              .replaceFirst('"bits":1024', '"bits":1000')
+              .codeUnits,
         ),
       };
       for (final MapEntry(key: name, value: record) in bad.entries) {

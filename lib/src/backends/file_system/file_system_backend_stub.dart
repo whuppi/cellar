@@ -11,6 +11,7 @@ import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/write_options.dart';
+
 import 'dart:typed_data';
 
 /// Web stub for the native-only filesystem backend — constructor throws.

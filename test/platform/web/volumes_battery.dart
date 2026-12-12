@@ -26,6 +26,22 @@ Future<List<String>> _databaseNames() async {
   return [for (final info in infos.toDart) info.name];
 }
 
+/// The records the engine still reads through its open connection [db]. A
+/// database whose delete waits for that connection is the engine's until it
+/// closes: this is what the wait is for. Whether the browser still lists such
+/// a database is its own business (Firefox 126 does not, later ones do).
+Future<int> _engineCounts(web.IDBDatabase db) async {
+  final done = Completer<int>();
+  final request = db.transaction('records'.toJS).objectStore('records').count();
+  request.onsuccess = (web.Event event) {
+    done.complete((request.result as JSNumber).toDartInt);
+  }.toJS;
+  request.onerror = (web.Event event) {
+    done.completeError('the engine could not read its database');
+  }.toJS;
+  return done.future.timeout(_bound);
+}
+
 /// What an engine does: creates the database [name] with one store, puts
 /// [bytes] bytes in it, and leaves the connection open, as an engine does.
 /// The connection does not close on a version change, so a delete of the
@@ -437,7 +453,7 @@ void runVolumesBattery() {
           await _storeKeys(databaseName, 'volumes'),
           contains('.tombstone/${first.databaseName}'),
         );
-        expect(await _databaseNames(), contains(first.databaseName));
+        expect(await _engineCounts(engine), 1);
 
         engine.close();
         held.remove(engine);
@@ -463,7 +479,7 @@ void runVolumesBattery() {
 
         final reopened = open(databaseName);
         await reopened.sweepTombstones().timeout(_bound);
-        expect(await _databaseNames(), contains(volume.databaseName));
+        expect(await _engineCounts(engine), 1);
         expect(
           await _storeKeys(databaseName, 'volumes'),
           contains('.tombstone/${volume.databaseName}'),
@@ -528,9 +544,9 @@ void runVolumesBattery() {
 
         release.complete();
         await copy.timeout(_bound);
-        final made =
-            await other.capabilities.volumes!.create('db/copy')
-                as VolumeIndexedDb;
+        final made = await other.capabilities.volumes!.create(
+          'db/copy',
+        ) as VolumeIndexedDb;
         expect(made.databaseName, half);
         expect(await _engineReads(made.databaseName), 12);
         expect(await _databaseNames(), contains(half));

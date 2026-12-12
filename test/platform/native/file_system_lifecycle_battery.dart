@@ -44,9 +44,8 @@ void registerFileSystemLifecycleTests() {
       addTearDown(cellar.dispose);
       for (var i = 0; i < count; i++) {
         await cellar.write(_key(i), _bytes(size));
-        File(
-          '${tempDir.path}/cache/${_key(i)}',
-        ).setLastModifiedSync(DateTime.utc(2020).add(Duration(days: i)));
+        File('${tempDir.path}/cache/${_key(i)}')
+            .setLastModifiedSync(DateTime.utc(2020).add(Duration(days: i)));
       }
       return cellar;
     }

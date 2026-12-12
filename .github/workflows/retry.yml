@@ -27,4 +27,4 @@ jobs:
   retry:
     permissions:
       actions: write  # gh run rerun re-runs the failed jobs of the run
-    uses: whuppi/ci/.github/workflows/retry.yml@v6.1.0
+    uses: whuppi/ci/.github/workflows/retry.yml@5d95966bb18b92a560c146ef8c95deeda7459a1e

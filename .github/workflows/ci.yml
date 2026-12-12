@@ -101,7 +101,7 @@ jobs:
         if: ${{ !matrix.paths || contains(fromJSON(needs.changes.outputs.sets), matrix.paths) }}
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v6.1.0
+      - uses: whuppi/ci/actions/make-target@5d95966bb18b92a560c146ef8c95deeda7459a1e
         if: ${{ !matrix.paths || contains(fromJSON(needs.changes.outputs.sets), matrix.paths) }}
         with:
           row: ${{ toJSON(matrix) }}

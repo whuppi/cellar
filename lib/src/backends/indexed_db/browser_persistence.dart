@@ -13,11 +13,7 @@ import 'package:cellar/src/core/storage_persistence.dart';
 /// This class holds no browser type, so it runs on the VM.
 final class BrowserPersistence implements PersistencePermission {
   /// Persistence over the two Storage API calls, each null when missing.
-  const BrowserPersistence({
-    required Future<bool> Function()? persisted,
-    required Future<bool> Function()? persist,
-  }) : _persisted = persisted,
-       _persist = persist;
+  const BrowserPersistence({required this._persisted, required this._persist});
 
   final Future<bool> Function()? _persisted;
   final Future<bool> Function()? _persist;

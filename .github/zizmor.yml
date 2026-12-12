@@ -32,3 +32,19 @@ rules:
   obfuscation:
     ignore:
       - full-test.yml
+  # stale-action-refs: until the shared CI cuts its next version, every
+  # whuppi/ci ref here is a commit of its main and no tag points at it. The
+  # pin moves to the tag with that version, and this entry goes with it.
+  stale-action-refs:
+    ignore:
+      - auto-close.yml
+      - ci.yml
+      - debug-ssh.yml
+      - full-test.yml
+      - labels.yml
+      - pr-checks.yml
+      - release.yml
+      - retry.yml
+      - triage.yml
+      - unattended-failures.yml
+      - upgrade-check.yml

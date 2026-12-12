@@ -7,6 +7,16 @@
 
 DART    ?= fvm dart
 FLUTTER ?= fvm flutter
+
+# SDK=floor runs a target with the Dart of the pubspec's lower bound. A CI row
+# has it installed by `fvm-floor: true`, which names its program in
+# FVM_FLOOR_DART; a developer names any older Dart there.
+ifeq ($(SDK),floor)
+ifeq ($(strip $(FVM_FLOOR_DART)),)
+$(error SDK=floor needs FVM_FLOOR_DART, the path of the floor SDK's dart)
+endif
+DART := $(FVM_FLOOR_DART)
+endif
 TEST_RESULTS_DIR ?= test-results
 TIMEOUT := $(if $(CI),--timeout=30x,)
 VERBOSE := $(if $(CI),--verbose,)
@@ -349,7 +359,8 @@ verify-example:
 	echo "✓ compiled release executable runs against cellar ($$out)"
 
 # The browser is a variable: `make test-web BROWSER=firefox` (or safari, on a
-# Mac). Chrome is the default and what `make check` runs. A row of the support
+# Mac; or iphone-safari, with an iOS simulator booted: dart_test.yaml names
+# tool/phone_browser.sh as that browser's program, found on PATH). Chrome is the default and what `make check` runs. A row of the support
 # file passes BROWSER as its make argument. What each browser needs on a CI
 # machine (Firefox's persistence prompt answered, Safari's automation switched
 # on) is set up by the row's `firefox: true` or `safari: true`, never here.
@@ -365,7 +376,7 @@ test-web:
 	  export CHROME_EXECUTABLE="$$PWD/$(TEST_RESULTS_DIR)/chrome-ci"; \
 	fi; \
 	rm -f $(TEST_RESULTS_DIR)/web.json; \
-	$(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
+	PATH="$$PWD/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
 	$(DART) tool/web_report_check.dart $(TEST_RESULTS_DIR)/web.json $(BROWSER)
 
 # ═══════════════════════════════════════════════════════════════════

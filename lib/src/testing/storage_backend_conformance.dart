@@ -283,9 +283,8 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         await backend.replaceMetadata('u', metadata: {'a': '1'});
 
         expect((await backend.head('u'))!.lastModified, before);
-        final listed = (await backend.list(
-          '',
-        )).singleWhere((i) => i.key == 'u');
+        final listed = (await backend.list(''))
+            .singleWhere((i) => i.key == 'u');
         expect(listed.lastModified, before);
       },
     );
@@ -494,9 +493,9 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       // `a__g` also begins the chunk records of `a`; `a__man` ends inside
       // the chunk layer's suffix and names no object; `dir/` ends in `/`.
       for (final prefix in ['', 'a_', 'a__g', 'a__man', 'dir/', 'b']) {
-        final listed = (await backend.list(
-          prefix,
-        )).map((info) => info.key).toList();
+        final listed = (await backend.list(prefix))
+            .map((info) => info.key)
+            .toList();
         final walked = (await walk(
           prefix,
           4,

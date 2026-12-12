@@ -1013,9 +1013,9 @@ void _agreement() {
         final String? found;
         try {
           // package:test does not export its AsyncMatcher type.
-          found =
-              await (row.testMatcher as dynamic).matchAsync(row.actual())
-                  as String?;
+          found = await (row.testMatcher as dynamic).matchAsync(
+            row.actual(),
+          ) as String?;
         } on Object {
           expect(row.matches, isFalse, reason: 'package:test');
           await _expectKitFails(row);

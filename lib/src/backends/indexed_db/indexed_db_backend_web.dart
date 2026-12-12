@@ -744,10 +744,9 @@ class _RawIndexedDbBackend
     with DisposeGuard
     implements StorageBackend, ChunkStore, OtherWriters {
   _RawIndexedDbBackend({
-    required String databaseName,
-    required Durability durability,
-  }) : _databaseName = databaseName,
-       _durability = durability;
+    required this._databaseName,
+    required this._durability,
+  });
   final String _databaseName;
   final Durability _durability;
 

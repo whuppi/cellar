@@ -117,7 +117,7 @@ class FileSystemBackend
         ObjectVerifier {
   /// Create a backend rooted at `baseDir`.
   ///
-  /// [osBackup] (default `true`) controls whether the directory
+  /// `osBackup` (default `true`) controls whether the directory
   /// participates in OS backup (iCloud on iOS, Time Machine on macOS).
   /// Pass `false` for buckets whose contents are regenerable (cache,
   /// scratch) so they don't waste the user's backup quota. No-op on
@@ -136,25 +136,22 @@ class FileSystemBackend
   /// [tempName] supplies the 16 lower-case hex characters that name each write
   /// temp; tests fix it, the default is random. A name of another shape is not
   /// recognised as a temp by the sweep, which then never removes it.
-  /// [lockWait] is how long a commit waits for a lock another instance holds
-  /// before it fails with a [WriteError]. [onNotice] hears, once, that the
+  /// `lockWait` is how long a commit waits for a lock another instance holds
+  /// before it fails with a [WriteError]. `onNotice` hears, once, that the
   /// filesystem has no file locks, so instances on it are not coordinated with
   /// each other.
   FileSystemBackend(
     this._baseDir, {
-    bool osBackup = true,
+    this._osBackup = true,
     this.durability = Durability.relaxed,
     this.checksum = false,
     this.verifyReads = false,
     FileSystemOs? os,
     String Function()? tempName,
-    Duration lockWait = storeLockWait,
-    void Function(String message)? onNotice,
-  }) : _osBackup = osBackup,
-       _os = os ?? FileSystemOs.current(),
-       _tempName = tempName ?? _randomTempName,
-       _lockWait = lockWait,
-       _onNotice = onNotice;
+    this._lockWait = storeLockWait,
+    this._onNotice,
+  }) : _os = os ?? FileSystemOs.current(),
+       _tempName = tempName ?? _randomTempName;
 
   /// Suffix marking Windows delete-while-open leftovers — see
   /// [WindowsFileSystemOs], the quirk's home.
@@ -287,7 +284,7 @@ class FileSystemBackend
     );
   }
 
-  /// Tells [_onNotice], once, that the filesystem has no file locks.
+  /// Tells `onNotice`, once, that the filesystem has no file locks.
   void _noticeMissingLocks() {
     if (_os.lockSupported || _noticed) return;
     _noticed = true;
@@ -2178,7 +2175,7 @@ class FileSystemBackend
     }
   }
 
-  /// Tells [_onNotice], once, that the handle is the object's own path: the
+  /// Tells `onNotice`, once, that the handle is the object's own path: the
   /// filesystem makes no hard links and the system gives an open file no path.
   void _noticeMissingLinks() {
     if (_linksNoticed) return;

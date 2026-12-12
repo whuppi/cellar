@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: whuppi/ci/actions/debug-ssh@v6.1.0
+      - uses: whuppi/ci/actions/debug-ssh@5d95966bb18b92a560c146ef8c95deeda7459a1e
 
       - name: Keep alive (touch /tmp/stop to end)
         shell: bash

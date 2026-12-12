@@ -392,6 +392,12 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web need javascript.builtins.Array.at',
+    owner: 'Array.prototype',
+    property: 'at',
+    excepted: false,
+  ),
+  (
     call: 'web setter IDBDatabase.onversionchange',
     owner: 'IDBDatabase.prototype',
     property: 'onversionchange',

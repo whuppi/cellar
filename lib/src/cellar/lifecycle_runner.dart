@@ -15,8 +15,11 @@ import 'package:meta/meta.dart';
 /// deleted, or null when the bucket pass itself failed (e.g. the
 /// listing errored). Without an observer, a permanently failing delete
 /// retries forever with zero visibility.
-typedef EvictionErrorCallback =
-    void Function(String bucket, String? key, Object error);
+typedef EvictionErrorCallback = void Function(
+  String bucket,
+  String? key,
+  Object error,
+);
 
 /// Background runner that evaluates bucket lifecycle policies and
 /// evicts items.
@@ -66,10 +69,10 @@ typedef EvictionErrorCallback =
 /// [dispose] stops every running pass before it returns, and nothing reaches
 /// a bucket after that.
 class LifecycleRunner {
-  /// [now] injects the clock for age-eviction tests; production uses the
+  /// `now` injects the clock for age-eviction tests; production uses the
   /// real one. [pageSize] and [maxCandidates] bound a pass's memory.
   LifecycleRunner({
-    DateTime Function() now = DateTime.now,
+    this._now = DateTime.now,
     this.onEvictionError,
     this.onEvicted,
     this.pageSize = 256,
@@ -80,8 +83,7 @@ class LifecycleRunner {
   }) : assert(pageSize > 0),
        assert(maxCandidates > 0),
        assert(maxTouched > 0),
-       assert(stateInterval > Duration.zero),
-       _now = now;
+       assert(stateInterval > Duration.zero);
 
   final Map<String, _Bucket> _buckets = {};
 

@@ -90,22 +90,19 @@ import 'package:cellar/src/core/write_options.dart';
 class EncryptedBackend
     with DisposeGuard
     implements StorageBackend, ObjectMaterializer {
-  /// Wrap [inner] with transparent encryption via [encryptor], resolving
-  /// per-object keys through [keyResolver] (or explicit per-write keys).
+  /// Wrap `inner` with transparent encryption via `encryptor`, resolving
+  /// per-object keys through `keyResolver` (or explicit per-write keys).
   ///
   /// Throws [ArgumentError] for a [decryptCache] whose
   /// `capabilities.materializer` is null: a decrypted handle is a handle of
   /// the cache's entry, so the cache must be able to hand one out.
   EncryptedBackend({
-    required StorageBackend inner,
-    required ObjectEncryptor encryptor,
-    EncryptionKeyResolver? keyResolver,
+    required this._inner,
+    required this._encryptor,
+    this._keyResolver,
     StorageBackend? decryptCache,
     this.encryptByDefault = true,
-  }) : _inner = inner,
-       _encryptor = encryptor,
-       _keyResolver = keyResolver,
-       _decryptCache = decryptCache,
+  }) : _decryptCache = decryptCache,
        _decryptMaterializer = _materializerOfCache(decryptCache);
 
   static ObjectMaterializer? _materializerOfCache(StorageBackend? cache) {
@@ -174,7 +171,7 @@ class EncryptedBackend
   final StorageBackend _inner;
 
   /// Holds a key across the steps of an operation that changes it in more
-  /// than one call of [_inner].
+  /// than one call of `inner`.
   final KeyQueue _queue = KeyQueue();
   final ObjectEncryptor _encryptor;
   final EncryptionKeyResolver? _keyResolver;
