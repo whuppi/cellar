@@ -7,9 +7,14 @@ import 'types.dart';
 
 /// Parses [yamlText] into a [Model].
 ///
+/// [runnerLabels] is the table of standard runner labels, read from the tool's
+/// data file by the caller; a runner key the table knows takes that label
+/// when the model gives none.
+///
 /// Throws a [FormatException] whose message starts with the path of the
 /// offending key, such as `worlds.web.factors.browser.from: ...`.
-Model parseModel(String yamlText) {
+Model parseModel(String yamlText,
+    {Map<String, String> runnerLabels = const <String, String>{}}) {
   final Object? root = _load(yamlText);
   final Map<String, Object?> top = _map(root, '');
   _only(top, '', const <String>{
@@ -43,6 +48,7 @@ Model parseModel(String yamlText) {
       ranges[entry.key] = _rangeSource(entry.value, at);
     }
   }
+  _checkEngineOf(ranges);
   final Set<String> rangeNames = ranges.keys.toSet();
 
   final List<Claim> claims = <Claim>[];
@@ -122,7 +128,8 @@ Model parseModel(String yamlText) {
       _map(_need(top, '', 'runners'), 'runners');
   for (final MapEntry<String, Object?> entry in runnersIn.entries) {
     _name(entry.key, 'runners.${entry.key}');
-    runners[entry.key] = _runner(entry.value, 'runners.${entry.key}', rangeNames);
+    runners[entry.key] = _runner(
+        entry.value, entry.key, 'runners.${entry.key}', rangeNames, runnerLabels);
   }
 
   final Map<String, List<String>> paths = <String, List<String>>{};
@@ -166,11 +173,14 @@ Model parseModel(String yamlText) {
     for (int i = 0; i < items.length; i++) {
       final String at = 'rows[$i]';
       final Map<String, Object?> item = _map(items[i], at);
-      _only(item, at, const <String>{'cell', 'runner', 'timeout'});
+      _only(item, at, const <String>{'cell', 'runner', 'timeout', 'class'});
       rows.add(RowSpec(
         _string(_need(item, at, 'cell'), '$at.cell'),
         _string(_need(item, at, 'runner'), '$at.runner'),
         item.containsKey('timeout') ? _int(item['timeout'], '$at.timeout') : null,
+        item.containsKey('class')
+            ? _rowClass(item['class'], '$at.class')
+            : null,
       ));
     }
   }
@@ -352,7 +362,7 @@ RangeSource _rangeSource(Object? node, String path) {
       tracks: tracks,
     );
   }
-  _only(map, path, const <String>{'tracks', 'arch', 'floor', 'why'});
+  _only(map, path, const <String>{'tracks', 'arch', 'floor', 'why', 'engine_of'});
   _need(map, path, 'tracks');
   if (map.containsKey('floor') && !map.containsKey('why')) {
     throw FormatException('${_join(path, 'why')}: is missing');
@@ -370,7 +380,42 @@ RangeSource _rangeSource(Object? node, String path) {
         ? _floor(_text(map['floor'], '$path.floor'), '$path.floor')
         : null,
     why: map.containsKey('why') ? _why(map, path) : null,
+    engineOf: map.containsKey('engine_of')
+        ? _string(map['engine_of'], '$path.engine_of')
+        : null,
   );
+}
+
+/// Throws unless every `engine_of` of [ranges] names another computed range
+/// that tracks `bcd/...` and has no `engine_of` itself, and the range that
+/// has it tracks `bcd/...` too.
+void _checkEngineOf(Map<String, RangeSource> ranges) {
+  for (final MapEntry<String, RangeSource> entry in ranges.entries) {
+    final String? named = entry.value.engineOf;
+    if (named == null) {
+      continue;
+    }
+    final String at = 'ranges.${entry.key}.engine_of';
+    if (!(entry.value.tracks ?? '').startsWith('bcd/')) {
+      throw FormatException(
+          '$at: only a range that tracks bcd/... has an engine in the compat data');
+    }
+    final RangeSource? other = ranges[named];
+    if (other == null) {
+      throw FormatException('$at: "$named" is not a range');
+    }
+    if (named == entry.key) {
+      throw FormatException('$at: a range is not its own engine');
+    }
+    if (!other.computed || !(other.tracks ?? '').startsWith('bcd/')) {
+      throw FormatException(
+          '$at: "$named" is not a computed range that tracks bcd/...');
+    }
+    if (other.engineOf != null) {
+      throw FormatException(
+          '$at: "$named" has an engine_of itself; name the range it ends in');
+    }
+  }
 }
 
 final RegExp _tracksPattern = RegExp(r'^(bcd|native)/[A-Za-z0-9][A-Za-z0-9_-]*$');
@@ -444,9 +489,15 @@ Object? _load(String yamlText) {
   }
 }
 
-Runner _runner(Object? node, String path, Set<String> rangeNames) {
+Runner _runner(
+  Object? node,
+  String key,
+  String path,
+  Set<String> rangeNames,
+  Map<String, String> runnerLabels,
+) {
   final Map<String, Object?> map = _map(node, path);
-  _only(map, path, const <String>{'label', 'at', 'versions'});
+  _only(map, path, const <String>{'label', 'at', 'versions', 'scarce'});
   final Map<String, String> versions = <String, String>{};
   if (map.containsKey('versions')) {
     final Map<String, String> given = _textMap(map['versions'], '$path.versions');
@@ -459,11 +510,38 @@ Runner _runner(Object? node, String path, Set<String> rangeNames) {
       versions[entry.key] = entry.value;
     }
   }
+  String? scarce;
+  if (map.containsKey('scarce')) {
+    scarce = _string(map['scarce'], '$path.scarce');
+    if (scarce.trim().isEmpty) {
+      throw FormatException('$path.scarce: is empty; state the reason and its source');
+    }
+    if (scarce != scarce.trim() ||
+        _hasControl(scarce) ||
+        scarce.contains('"') ||
+        scarce.contains(r'\')) {
+      throw FormatException(
+          '$path.scarce: must be one line without a ", a \\ or a control character');
+    }
+  }
+  // A key the tool's runner table knows takes the standard label when the
+  // model gives none, and a label it does give must equal the table (a
+  // problem in `check`, so the message names the standard label).
+  final String? standard = runnerLabels[key];
+  final String label;
+  if (map.containsKey('label')) {
+    label = _safe(_string(map['label'], '$path.label'), '$path.label',
+        templates: false);
+  } else if (standard != null) {
+    label = standard;
+  } else {
+    throw FormatException('$path.label: is missing');
+  }
   return Runner(
-    _safe(_string(_need(map, path, 'label'), '$path.label'), '$path.label',
-        templates: false),
+    label,
     _textMap(_need(map, path, 'at'), '$path.at'),
     versions,
+    scarce,
   );
 }
 
@@ -538,7 +616,7 @@ Check _check(
     label: _safe(_string(_need(map, path, 'label'), '$path.label'),
         '$path.label',
         templates: false),
-    timeout: _int(_need(map, path, 'timeout'), '$path.timeout'),
+    timeout: map.containsKey('timeout') ? _int(map['timeout'], '$path.timeout') : null,
     world: world,
     at: at,
     paths: paths,
@@ -589,6 +667,10 @@ World _world(
   for (final Factor factor in factors) {
     _checkRange(factor, factors, '$path.factors.${factor.name}.range');
     _checkCapabilities(factor, factors, '$path.factors.${factor.name}');
+    if (factor.table?.walks != null && factor != factors.last) {
+      throw FormatException(
+          '$path.factors.${factor.name}.walk_by: a walking factor must be the last, the `*` cell walks it');
+    }
   }
   final int checkFactors =
       factors.where((Factor f) => f.from == FactorSource.check).length;
@@ -758,7 +840,15 @@ Factor _factor(
 ) {
   _name(name, path);
   final Map<String, Object?> map = _map(node, path);
-  _only(map, path, const <String>{'values', 'from', 'arg', 'range', 'bases'});
+  _only(map, path, const <String>{
+    'values',
+    'values_from',
+    'from',
+    'arg',
+    'range',
+    'bases',
+    'label_base',
+  });
   FactorRange? range;
   if (map.containsKey('range')) {
     range = _factorRange(map['range'], '$path.range', rangeNames);
@@ -784,6 +874,45 @@ Factor _factor(
       throw FormatException('$path.arg: is empty');
     }
     _name(arg, '$path.arg');
+  }
+  final bool labelBase =
+      map.containsKey('label_base') ? _flag(map['label_base'], '$path.label_base') : false;
+  if (labelBase && source != FactorSource.free) {
+    throw FormatException('$path.label_base: only a factor the row chooses has a label_base');
+  }
+  if (map.containsKey('values_from')) {
+    if (source == FactorSource.check) {
+      throw FormatException('$path.values_from: a from: check factor takes its values from the checks');
+    }
+    if (source == FactorSource.runner) {
+      throw FormatException('$path.values_from: only a factor the row chooses reads a table');
+    }
+    if (map.containsKey('values')) {
+      throw FormatException('$path.values_from: a factor has values or values_from, not both');
+    }
+    Set<String> bases = const <String>{};
+    if (map.containsKey('bases')) {
+      final List<String> listed = _texts(map['bases'], '$path.bases');
+      bases = listed.toSet();
+      if (bases.length != listed.length) {
+        throw FormatException('$path.bases: has a duplicate value');
+      }
+    }
+    final TableSource table = _tableSource(map['values_from'], '$path.values_from');
+    if (table.walks != null && arg == null) {
+      throw FormatException(
+          '$path.arg: is missing, a walk hands its values to the check through the factor\'s own arg');
+    }
+    return Factor(
+      name,
+      <FactorValue>[],
+      source,
+      arg,
+      range: range,
+      bases: bases,
+      labelBase: labelBase,
+      table: table,
+    );
   }
 
   if (source == FactorSource.check) {
@@ -880,7 +1009,8 @@ Factor _factor(
           '$path.bases: must hold the first value, "${values.first.name}"');
     }
   }
-  return Factor(name, values, source, arg, range: range, bases: bases);
+  return Factor(name, values, source, arg,
+      range: range, bases: bases, labelBase: labelBase);
 }
 
 /// Whether [node] is a capabilities map chosen by another factor: exactly the
@@ -1101,6 +1231,132 @@ int _int(Object? node, String path) {
     throw FormatException('$path: must be a whole number');
   }
   return node;
+}
+
+bool _flag(Object? node, String path) {
+  if (node is! bool) {
+    throw FormatException('$path: must be true or false');
+  }
+  return node;
+}
+
+/// Reads a factor's `values_from` map: the file, the value column, the label
+/// text, the class column, the capability texts and the walk keys. The tool
+/// names no column and knows no file meaning; the model maps them, and each
+/// column and `{column}` placeholder is checked against the table when it is
+/// read. A factor that walks names the column whose distinct values are its
+/// walks, and a `walk_label` text whose every placeholder is that column.
+TableSource _tableSource(Object? node, String path) {
+  final Map<String, Object?> map = _map(node, path);
+  _only(map, path, const <String>{
+    'file',
+    'value',
+    'label',
+    'class',
+    'capabilities',
+    'walk_by',
+    'walk_label',
+    'each',
+    'walk_why',
+  });
+  final String file = _string(_need(map, path, 'file'), '$path.file');
+  if (file.trim().isEmpty || _hasControl(file) || file != file.trim()) {
+    throw FormatException('$path.file: must be a file name');
+  }
+  final String? walks = map.containsKey('walk_by')
+      ? _name(_string(map['walk_by'], '$path.walk_by'), '$path.walk_by')
+      : null;
+  final String? walkLabel = map.containsKey('walk_label')
+      ? _string(map['walk_label'], '$path.walk_label')
+      : null;
+  final String? each =
+      map.containsKey('each') ? _reason(map['each'], '$path.each') : null;
+  final String? walkWhy = map.containsKey('walk_why')
+      ? _reason(map['walk_why'], '$path.walk_why')
+      : null;
+  if (walks == null) {
+    if (walkLabel != null) {
+      throw FormatException('$path.walk_label: only a walking factor has one');
+    }
+    if (walkWhy != null) {
+      throw FormatException('$path.walk_why: only a walking factor has one');
+    }
+  } else {
+    if (walkLabel == null) {
+      throw FormatException(
+          '$path.walk_label: is missing, a walk names its row');
+    }
+    if (each != null) {
+      throw FormatException(
+          '$path.each: a factor walks or lists each, not both');
+    }
+    _checkWalkLabel(walkLabel, walks, '$path.walk_label');
+  }
+  return TableSource(
+    file,
+    _name(_string(_need(map, path, 'value'), '$path.value'), '$path.value'),
+    label: map.containsKey('label') ? _string(map['label'], '$path.label') : null,
+    classColumn: map.containsKey('class')
+        ? _name(_string(map['class'], '$path.class'), '$path.class')
+        : null,
+    capabilities: map.containsKey('capabilities')
+        ? _tableCapabilities(map['capabilities'], '$path.capabilities')
+        : const <String, String>{},
+    walks: walks,
+    walkLabel: walkLabel,
+    each: each,
+    walkWhy: walkWhy,
+  );
+}
+
+/// The `capabilities` of a `values_from`: a name to a text holding table
+/// `{column}` placeholders (and range templates), checked when the table is
+/// read rather than as safe text here.
+Map<String, String> _tableCapabilities(Object? node, String path) {
+  final Map<String, String> map = _textMap(node, path);
+  for (final String key in map.keys) {
+    _name(key, '$path.$key');
+  }
+  return map;
+}
+
+/// [node] as a written reason: one line that is not empty and holds no `"`,
+/// no `\` and no control character.
+String _reason(Object? node, String path) {
+  final String text = _string(node, path);
+  if (text.trim().isEmpty ||
+      text != text.trim() ||
+      _hasControl(text) ||
+      text.contains('"') ||
+      text.contains(r'\')) {
+    throw FormatException(
+        '$path: must be one line without a ", a \\ or a control character');
+  }
+  return text;
+}
+
+/// Throws unless [label] fills the walk column [walks] as `{$walks}` and is
+/// otherwise safe text: a walk's title goes into the generated rows.
+void _checkWalkLabel(String label, String walks, String at) {
+  final String rest = label.replaceAll('{$walks}', '');
+  if (rest == label) {
+    throw FormatException('$at: must fill the walk column as "{$walks}"');
+  }
+  _safe(rest, at, templates: false);
+}
+
+/// The word a row entry states for its class, as the class it names.
+RowClass _rowClass(Object? node, String path) {
+  final String word = _string(node, path);
+  return switch (word) {
+    'base' => RowClass.base,
+    'portability' => RowClass.portability,
+    'pair-wise' => RowClass.pairWise,
+    'ahead' => RowClass.ahead,
+    _ => throw FormatException(
+          '$path: "$word" is not a row class, expected base, portability, pair-wise or ahead',
+        ),
+  };
 }
 
 /// A scalar read as its text, so `3.11` and `true` can be factor values.

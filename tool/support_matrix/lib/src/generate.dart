@@ -24,9 +24,20 @@ class Generated {
 /// The paths every path filter lists besides the model's own globs.
 const List<String> _alwaysListed = <String>['Makefile', '.github/**', 'tool/**'];
 
-/// Generates the blocks `matrix`, `fast`, `paths`, `make-check` and, for a
+/// Generates the blocks `matrix-<class>` for every row class, `matrix-<class>`
+/// `-one-at-a-time` for the walk rows, `fast`, `paths`, `make-check` and, for a
 /// model with claims, `readme`.
 ///
+/// Each `matrix-<class>` block holds the rows of that class that are not walk
+/// rows, whatever their runner. Each `matrix-<class>-one-at-a-time` block holds
+/// the walk rows of that class: those jobs hold `strategy.max-parallel: 1`, so
+/// one machine works at a time through a walk. A block with no rows is
+/// empty, and `check` refuses a model whose workflow carries a block for an
+/// empty class or lacks one for a class with rows (`bad-matrix-block`), since
+/// GitHub fails a matrix with no values.
+///
+/// A row of a check that states no timeout gets no `timeout:` key, and its
+/// job runs under the platform's own default.
 /// A check whose base cell does not exist is a `no-base-cell` problem and
 /// has no line in `fast`; one whose capability template needs a number its
 /// range lacks is a `no-number` problem and has none either. [lock] holds the
@@ -44,19 +55,27 @@ Generated generateBlocks(
       if (!check.isLocal && check.inCheck == null) check,
   ];
 
-  final List<String> matrix = <String>[
-    for (final RunRow row in rows)
-      '- { ${<String>[
-        'name: "${row.name}"',
-        'runner: ${row.runner}',
-        'make: ${row.check}',
-        if (row.args.isNotEmpty) 'args: "${row.args.join(' ')}"',
-        for (final MapEntry<String, String> c in row.capabilities.entries)
-          '${c.key}: ${c.value}',
-        'timeout: ${row.timeout}',
-        'class: ${rowClassName(row.rowClass)}',
-      ].join(', ')} }',
-  ];
+  final Map<String, List<String>> matrix = <String, List<String>>{
+    for (final RowClass rowClass in RowClass.values) ...<String, List<String>>{
+      rowClassName(rowClass): <String>[],
+      '${rowClassName(rowClass)}-one-at-a-time': <String>[],
+    },
+  };
+  for (final RunRow row in rows) {
+    final String name = row.walked
+        ? '${rowClassName(row.rowClass)}-one-at-a-time'
+        : rowClassName(row.rowClass);
+    matrix[name]!.add('- { ${<String>[
+      'name: "${row.name}"',
+      'runner: ${row.runner}',
+      'make: ${row.check}',
+      if (row.args.isNotEmpty) 'args: "${row.args.join(' ')}"',
+      for (final MapEntry<String, String> c in row.capabilities.entries)
+        '${c.key}: ${_scalar(c.value)}',
+      if (row.timeout != null) 'timeout: ${row.timeout}',
+      'class: ${rowClassName(row.rowClass)}',
+    ].join(', ')} }');
+  }
 
   final List<String> fast = <String>[];
   for (final Check check in inCheck) {
@@ -70,8 +89,8 @@ Generated generateBlocks(
       'make: ${check.name}',
       'paths: "${check.paths.join(' ')}"',
       for (final MapEntry<String, String> c in capabilities.entries)
-        '${c.key}: ${c.value}',
-      'timeout: ${check.timeout}',
+        '${c.key}: ${_scalar(c.value)}',
+      if (check.timeout != null) 'timeout: ${check.timeout}',
     ].join(', ')} }');
   }
 
@@ -110,7 +129,7 @@ Generated generateBlocks(
   }
 
   return Generated(<String, String>{
-    'matrix': _lines(matrix),
+    for (final String block in matrix.keys) 'matrix-$block': _lines(matrix[block]!),
     'fast': _lines(fast),
     'paths': _lines(paths),
     'make-check': 'check: ${inCheck.map((Check c) => c.name).join(' ')}\n',
@@ -174,16 +193,14 @@ final RegExp _githubAddress =
 
 String _cell(String text) => text.replaceAll('|', r'\|');
 
-/// The class as written in the matrix: `base`, `portability` or `pair-wise`.
-String rowClassName(RowClass rowClass) => switch (rowClass) {
-      RowClass.base => 'base',
-      RowClass.portability => 'portability',
-      RowClass.pairWise => 'pair-wise',
-      RowClass.ahead => 'ahead',
-    };
-
 String _lines(List<String> lines) =>
     lines.isEmpty ? '' : '${lines.join('\n')}\n';
+
+/// [value] as a YAML scalar of a generated line: `true` and `false` as they
+/// are, every other text in quotes, so a version such as `37.0` or `16.0`
+/// stays the text it is and never becomes a number that loses its `.0`.
+String _scalar(String value) =>
+    value == 'true' || value == 'false' ? value : '"$value"';
 
 /// The capabilities of [check]'s base cell, or null after a problem.
 Map<String, String>? _baseCapabilities(

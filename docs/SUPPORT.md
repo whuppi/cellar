@@ -229,19 +229,19 @@ Every call the code makes outside the package, and the first version that has it
 | Row | Run it locally |
 |---|---|
 | pkg: Unit (ubuntu-x64) | `make test-unit` |
-| pkg: Unit (macos-arm64) [P] | `make test-unit` |
-| pkg: Unit (win-x64) [P] | `make test-unit` |
-| pkg: Unit (ubuntu-arm64) [P] | `make test-unit` |
+| pkg: Unit (macos-arm64) [portability] | `make test-unit` |
+| pkg: Unit (windows-x64) [portability] | `make test-unit` |
+| pkg: Unit (ubuntu-arm64) [portability] | `make test-unit` |
 | pkg: Unit Dart floor (ubuntu-x64) | `make test-unit SDK=floor` |
-| pkg: Unit Dart floor (macos-arm64) [P] | `make test-unit SDK=floor` |
-| pkg: Unit Dart floor (win-x64) [P] | `make test-unit SDK=floor` |
+| pkg: Unit Dart floor (macos-arm64) [portability] | `make test-unit SDK=floor` |
+| pkg: Unit Dart floor (windows-x64) [portability] | `make test-unit SDK=floor` |
 | int: CLI example (ubuntu-x64) | `make test-example` |
-| int: CLI example (macos-arm64) [P] | `make test-example` |
-| int: CLI example (win-x64) [P] | `make test-example` |
+| int: CLI example (macos-arm64) [portability] | `make test-example` |
+| int: CLI example (windows-x64) [portability] | `make test-example` |
 | int: CLI example Dart floor (ubuntu-x64) | `make test-example SDK=floor` |
 | verify: Compile exe (ubuntu-x64) | `make verify-example` |
-| verify: Compile exe (macos-arm64) [P] | `make verify-example` |
-| verify: Compile exe (win-x64) [P] | `make verify-example` |
+| verify: Compile exe (macos-arm64) [portability] | `make verify-example` |
+| verify: Compile exe (windows-x64) [portability] | `make verify-example` |
 | verify: Compile exe Dart floor (ubuntu-x64) | `make verify-example SDK=floor` |
 
 ### Rules for what does not run
@@ -267,14 +267,14 @@ Every call the code makes outside the package, and the first version that has it
 |---|---|---|
 | `native/test-unit/linux/x64/pinned` | 🟩 run | pkg: Unit (ubuntu-x64) |
 | `native/test-unit/linux/x64/floor` | 🟩 run | pkg: Unit Dart floor (ubuntu-x64) |
-| `native/test-unit/linux/arm64/pinned` | 🟩 run | pkg: Unit (ubuntu-arm64) [P] |
+| `native/test-unit/linux/arm64/pinned` | 🟩 run | pkg: Unit (ubuntu-arm64) [portability] |
 | `native/test-unit/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-unit/macos/x64/pinned` | 🟨 argued | rule 2 |
 | `native/test-unit/macos/x64/floor` | 🟨 argued | rule 2 |
-| `native/test-unit/macos/arm64/pinned` | 🟩 run | pkg: Unit (macos-arm64) [P] |
-| `native/test-unit/macos/arm64/floor` | 🟩 run | pkg: Unit Dart floor (macos-arm64) [P] |
-| `native/test-unit/windows/x64/pinned` | 🟩 run | pkg: Unit (win-x64) [P] |
-| `native/test-unit/windows/x64/floor` | 🟩 run | pkg: Unit Dart floor (win-x64) [P] |
+| `native/test-unit/macos/arm64/pinned` | 🟩 run | pkg: Unit (macos-arm64) [portability] |
+| `native/test-unit/macos/arm64/floor` | 🟩 run | pkg: Unit Dart floor (macos-arm64) [portability] |
+| `native/test-unit/windows/x64/pinned` | 🟩 run | pkg: Unit (windows-x64) [portability] |
+| `native/test-unit/windows/x64/floor` | 🟩 run | pkg: Unit Dart floor (windows-x64) [portability] |
 | `native/test-unit/windows/arm64/pinned` | 🟨 argued | rule 3 |
 | `native/test-unit/windows/arm64/floor` | 🟨 argued | rule 3 |
 | `native/test-unit/android/x64/pinned` | 🟧 todo | rule 1 |
@@ -291,9 +291,9 @@ Every call the code makes outside the package, and the first version that has it
 | `native/test-example/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-example/macos/x64/pinned` | 🟨 argued | rule 2 |
 | `native/test-example/macos/x64/floor` | 🟨 argued | rule 2 |
-| `native/test-example/macos/arm64/pinned` | 🟩 run | int: CLI example (macos-arm64) [P] |
+| `native/test-example/macos/arm64/pinned` | 🟩 run | int: CLI example (macos-arm64) [portability] |
 | `native/test-example/macos/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-example/windows/x64/pinned` | 🟩 run | int: CLI example (win-x64) [P] |
+| `native/test-example/windows/x64/pinned` | 🟩 run | int: CLI example (windows-x64) [portability] |
 | `native/test-example/windows/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-example/windows/arm64/pinned` | 🟨 argued | rule 3 |
 | `native/test-example/windows/arm64/floor` | 🟨 argued | rule 3 |
@@ -303,9 +303,9 @@ Every call the code makes outside the package, and the first version that has it
 | `native/verify-example/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/macos/x64/pinned` | 🟨 argued | rule 2 |
 | `native/verify-example/macos/x64/floor` | 🟨 argued | rule 2 |
-| `native/verify-example/macos/arm64/pinned` | 🟩 run | verify: Compile exe (macos-arm64) [P] |
+| `native/verify-example/macos/arm64/pinned` | 🟩 run | verify: Compile exe (macos-arm64) [portability] |
 | `native/verify-example/macos/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/windows/x64/pinned` | 🟩 run | verify: Compile exe (win-x64) [P] |
+| `native/verify-example/windows/x64/pinned` | 🟩 run | verify: Compile exe (windows-x64) [portability] |
 | `native/verify-example/windows/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/windows/arm64/pinned` | 🟨 argued | rule 3 |
 | `native/verify-example/windows/arm64/floor` | 🟨 argued | rule 3 |
@@ -337,11 +337,11 @@ Every call the code makes outside the package, and the first version that has it
 | Row | Run it locally |
 |---|---|
 | pkg: Web (ubuntu-x64) | `make test-web` |
-| pkg: Web (macos-arm64) [P] | `make test-web` |
-| pkg: Web (win-x64) [P] | `make test-web` |
+| pkg: Web (macos-arm64) [portability] | `make test-web` |
+| pkg: Web (windows-x64) [portability] | `make test-web` |
 | pkg: Web Firefox (ubuntu-x64) | `make test-web BROWSER=firefox` |
-| pkg: Web Firefox (macos-arm64) [P] | `make test-web BROWSER=firefox` |
-| pkg: Web Firefox (win-x64) [P] | `make test-web BROWSER=firefox` |
+| pkg: Web Firefox (macos-arm64) [portability] | `make test-web BROWSER=firefox` |
+| pkg: Web Firefox (windows-x64) [portability] | `make test-web BROWSER=firefox` |
 | pkg: Web Safari (macos-arm64) | `make test-web BROWSER=safari` |
 | pkg: Web 92 (ubuntu-x64) | `make test-web` with chrome: 92 |
 | pkg: Web Firefox, 126 (ubuntu-x64) | `make test-web BROWSER=firefox` with firefox: 126 |
@@ -351,7 +351,7 @@ Every call the code makes outside the package, and the first version that has it
 | pkg: Web Firefox, Dart floor (ubuntu-x64) | `make test-web BROWSER=firefox SDK=floor` |
 | pkg: Web Safari, Dart floor (macos-arm64) | `make test-web BROWSER=safari SDK=floor` |
 | pkg: Web iPhone Safari, Dart floor (macos-arm64) | `make test-web BROWSER=iphone-safari SDK=floor` |
-| pkg: Web 92, Dart floor (ubuntu-x64) [pairs] | `make test-web SDK=floor` with chrome: 92 |
+| pkg: Web 92, Dart floor (ubuntu-x64) [pair-wise] | `make test-web SDK=floor` with chrome: 92 |
 
 ### Rules for what does not run
 
@@ -383,14 +383,14 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/chrome/linux/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/linux/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/linux/floor/normal/js/pinned` | 🟩 run | pkg: Web 92 (ubuntu-x64) |
-| `web/test-web/chrome/linux/floor/normal/js/floor` | 🟩 run | pkg: Web 92, Dart floor (ubuntu-x64) [pairs] |
+| `web/test-web/chrome/linux/floor/normal/js/floor` | 🟩 run | pkg: Web 92, Dart floor (ubuntu-x64) [pair-wise] |
 | `web/test-web/chrome/linux/floor/normal/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/chrome/linux/floor/normal/wasm/floor` | 🟧 todo | rule 3 |
 | `web/test-web/chrome/linux/floor/no-writable-files/js/pinned` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/linux/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/linux/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/linux/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
-| `web/test-web/chrome/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web (macos-arm64) [P] |
+| `web/test-web/chrome/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web (macos-arm64) [portability] |
 | `web/test-web/chrome/macos/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `web/test-web/chrome/macos/newest/normal/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/chrome/macos/newest/normal/wasm/floor` | 🟧 todo | rule 3 |
@@ -406,7 +406,7 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/chrome/macos/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/macos/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 2 |
 | `web/test-web/chrome/macos/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
-| `web/test-web/chrome/windows/newest/normal/js/pinned` | 🟩 run | pkg: Web (win-x64) [P] |
+| `web/test-web/chrome/windows/newest/normal/js/pinned` | 🟩 run | pkg: Web (windows-x64) [portability] |
 | `web/test-web/chrome/windows/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `web/test-web/chrome/windows/newest/normal/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/chrome/windows/newest/normal/wasm/floor` | 🟧 todo | rule 3 |
@@ -438,7 +438,7 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/firefox/linux/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/firefox/linux/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 2 |
 | `web/test-web/firefox/linux/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
-| `web/test-web/firefox/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (macos-arm64) [P] |
+| `web/test-web/firefox/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (macos-arm64) [portability] |
 | `web/test-web/firefox/macos/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `web/test-web/firefox/macos/newest/normal/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/firefox/macos/newest/normal/wasm/floor` | 🟧 todo | rule 3 |
@@ -454,7 +454,7 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/firefox/macos/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
 | `web/test-web/firefox/macos/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 2 |
 | `web/test-web/firefox/macos/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 2 |
-| `web/test-web/firefox/windows/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (win-x64) [P] |
+| `web/test-web/firefox/windows/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (windows-x64) [portability] |
 | `web/test-web/firefox/windows/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `web/test-web/firefox/windows/newest/normal/wasm/pinned` | 🟧 todo | rule 3 |
 | `web/test-web/firefox/windows/newest/normal/wasm/floor` | 🟧 todo | rule 3 |

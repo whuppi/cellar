@@ -29,4 +29,6 @@ jobs:
       contents: read        # labeler reads .github/labeler.yml + the PR file list
       issues: write         # assign maintainer on issue-opened events
       pull-requests: write  # apply labels, revoke test-full, post notices
-    uses: whuppi/ci/.github/workflows/triage.yml@5d95966bb18b92a560c146ef8c95deeda7459a1e
+    uses: whuppi/ci/.github/workflows/triage.yml@v7.0.1
+    with:
+      assignee: ${{ vars.DEFAULT_ASSIGNEE }}
