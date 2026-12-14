@@ -94,7 +94,7 @@ checks:
   test-guards:    { kind: static, label: Guards, timeout: 15 }
   support:        { kind: static, label: Support file, paths: [code], timeout: 10 }
   test-unit:      { kind: pkg, label: Unit, world: native, paths: [code], timeout: 20 }
-  test-tools:     { kind: static, label: Tool tests }
+  test-tools:     { kind: static, label: Tool tests, timeout: 10 }
   test-example:   { kind: int, label: CLI example, world: native, paths: [code], timeout: 15 }
   verify-example: { kind: verify, label: Compile exe, world: native, paths: [code], timeout: 15, in_check: "it compiles a release executable; Full Test runs it" }
   test-web:       { kind: pkg, label: Web, world: web, paths: [code], timeout: 30 }

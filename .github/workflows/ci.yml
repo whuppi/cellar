@@ -91,7 +91,7 @@ jobs:
           - { name: "Guards", make: test-guards, paths: "", timeout: 15 }
           - { name: "Support file", make: support, paths: "code", timeout: 10 }
           - { name: "Unit", make: test-unit, paths: "code", timeout: 20 }
-          - { name: "Tool tests", make: test-tools, paths: "" }
+          - { name: "Tool tests", make: test-tools, paths: "", timeout: 10 }
           - { name: "CLI example", make: test-example, paths: "code", timeout: 15 }
           - { name: "Web", make: test-web, paths: "code", chrome: true, headless-display: true, timeout: 30 }
           # support:end fast
@@ -102,7 +102,7 @@ jobs:
         if: ${{ !matrix.paths || contains(fromJSON(needs.changes.outputs.sets), matrix.paths) }}
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v7.0.1
+      - uses: whuppi/ci/actions/make-target@v8.0.3
         if: ${{ !matrix.paths || contains(fromJSON(needs.changes.outputs.sets), matrix.paths) }}
         with:
           row: ${{ toJSON(matrix) }}
@@ -116,6 +116,6 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: whuppi/ci/actions/judge-needs@v7.0.1
+      - uses: whuppi/ci/actions/judge-needs@v8.0.3
         with:
           needs: ${{ toJSON(needs) }}
