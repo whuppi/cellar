@@ -4,7 +4,8 @@ library;
 /// A machine a CI row runs on.
 class Runner {
   /// Creates a runner.
-  const Runner(this.label, this.at, [this.versions = const <String, String>{}]);
+  const Runner(this.label, this.at,
+      [this.versions = const <String, String>{}, this.scarce, this.ceiling]);
 
   /// The short name used in row names.
   final String label;
@@ -14,6 +15,15 @@ class Runner {
 
   /// Range name to the dotted version number this runner has in it.
   final Map<String, String> versions;
+
+  /// Why the machines of this runner are scarce, with its source, when the
+  /// model says so; null leaves the runner plentiful. A scarce runner walks
+  /// its table values in walks and runs its rows one machine at a time.
+  final String? scarce;
+
+  /// The longest job in minutes this runner takes; null for the hosted
+  /// runners' 360.
+  final int? ceiling;
 }
 
 /// A `make` target the gate knows about.
@@ -44,7 +54,8 @@ class Check {
   /// The title in row names; empty for a local check.
   final String label;
 
-  /// The CI timeout in minutes; 0 for a local check.
+  /// The CI timeout in minutes, the outside-the-walk minutes for a walking
+  /// check; 0 for a local check, which has no job.
   final int timeout;
 
   /// The world whose cells the check's rows sit on, when it has one.
@@ -76,6 +87,9 @@ class FactorValue {
     this.capabilities, {
     this.capabilitiesBy,
     this.capabilitiesOf = const <String, Map<String, String>>{},
+    this.tableClass,
+    this.tableRunner,
+    this.tableWalk,
   });
 
   /// The value's name.
@@ -93,6 +107,19 @@ class FactorValue {
 
   /// Value of [capabilitiesBy] to the capability keys a row needs.
   final Map<String, Map<String, String>> capabilitiesOf;
+
+  /// The row class the table's class column gives this value, when a table
+  /// factor read one; it places the row like a stated class, and naming the
+  /// computed class is no error.
+  final RowClass? tableClass;
+
+  /// The runner key the table's runner column limits this value to, when it
+  /// names one; null leaves the value open to every runner.
+  final String? tableRunner;
+
+  /// The text of the table's walk column for this value, when the model names
+  /// a walk column; the table loader fills it, and one walk shares one row.
+  final String? tableWalk;
 
   /// The capability keys a row on this value needs, where [valueOf] gives the
   /// row's value for a factor name.
@@ -135,11 +162,102 @@ class FactorRange {
   final Map<String, String> of;
 }
 
+/// What a factor reads from a table file in place of listed values.
+class TableSource {
+  /// Creates a table mapping: [value] is the column of value names, [label]
+  /// the label text with `{column}` placeholders (the value's name when
+  /// absent), [classColumn] the column of row classes and [capabilities]
+  /// capability texts with `{column}` placeholders. [walks] is the column a
+  /// scarce runner walks in walks, [walkLabel] the row title of a walk,
+  /// [each] the reason one value is one row even on a scarce runner, and
+  /// [walkWhy] the reason a walk forms on a runner the model does not
+  /// mark scarce.
+  const TableSource(this.file, this.value,
+      {this.label,
+      this.classColumn,
+      this.capabilities = const <String, String>{},
+      this.walks,
+      this.walkLabel,
+      this.each,
+      this.walkWhy,
+      this.walkLimits,
+      this.walkSeconds});
+
+  /// The path of the table file.
+  final String file;
+
+  /// The column whose text names each value.
+  final String value;
+
+  /// The label text, or null to use the value's name.
+  final String? label;
+
+  /// The column whose text is each value's row class, when the table gives one.
+  final String? classColumn;
+
+  /// Capability key to its text with `{column}` placeholders.
+  final Map<String, String> capabilities;
+
+  /// The column whose distinct values name the walks a scarce runner runs,
+  /// one row per walk; null when the factor lists no walks.
+  final String? walks;
+
+  /// The title a walk row carries, text holding `{<walks>}`.
+  final String? walkLabel;
+
+  /// The written reason one value of this table is one row of its own even
+  /// on a scarce runner; null when the model walks or the runner is plentiful.
+  final String? each;
+
+  /// The written reason a walk forms on a runner the model does not mark
+  /// scarce; null when none.
+  final String? walkWhy;
+
+  /// Where a walking factor's limits are declared; null for a table that
+  /// does not walk or names none.
+  final WalkLimits? walkLimits;
+
+  /// The seconds one walked value may take, the sum of its [walkLimits]
+  /// read from the script; null until the table is read.
+  final int? walkSeconds;
+
+  /// This table with its walked seconds set to [seconds].
+  TableSource withWalkSeconds(int seconds) => TableSource(
+        file,
+        value,
+        label: label,
+        classColumn: classColumn,
+        capabilities: capabilities,
+        walks: walks,
+        walkLabel: walkLabel,
+        each: each,
+        walkWhy: walkWhy,
+        walkLimits: walkLimits,
+        walkSeconds: seconds,
+      );
+}
+
+/// The script and the names of the limits a walk's values run under: each
+/// name is declared once in the script's block of limit lines.
+class WalkLimits {
+  /// Creates the limits of a walk.
+  const WalkLimits(this.file, this.each);
+
+  /// The path of the script that declares the limits.
+  final String file;
+
+  /// The names of the limit variables one walked value runs under.
+  final List<String> each;
+}
+
 /// One axis of a world; its first value is the base choice.
 class Factor {
   /// Creates a factor.
   const Factor(this.name, this.values, this.from, this.arg,
-      {this.range, this.bases = const <String>{}});
+      {this.range,
+      this.bases = const <String>{},
+      this.labelBase = false,
+      this.table});
 
   /// The factor's name.
   final String name;
@@ -159,6 +277,17 @@ class Factor {
   /// The values that are each a base choice of their own, when the model
   /// names more than the first; empty means the first value alone.
   final Set<String> bases;
+
+  /// Whether the base value's label stands in row names too; a factor that
+  /// [table] names values on its own without this key.
+  final bool labelBase;
+
+  /// The table the values come from, when the model reads one; the table
+  /// loader fills the values before any other stage sees the model.
+  final TableSource? table;
+
+  /// Whether every row names this factor's value in its title.
+  bool get namesValues => labelBase || table != null;
 
   /// Whether [value] is a base choice of this factor.
   bool isBase(String value) =>
@@ -306,8 +435,11 @@ class World {
 
 /// A row the model asks for: a cell, the runner it runs on and its timeout.
 class RowSpec {
-  /// Creates a row spec.
-  const RowSpec(this.cell, this.runner, [this.timeout]);
+  /// Creates a row spec. [stated] may come from the entry or, for a cell
+  /// ending in `*`, from a table value's class column; [statedFromTable]
+  /// says which, and a table class equal to the computed one is no error.
+  const RowSpec(this.cell, this.runner,
+      [this.timeout, this.stated, this.statedFromTable = false]);
 
   /// The id of the cell the row sits on.
   final String cell;
@@ -317,6 +449,14 @@ class RowSpec {
 
   /// The timeout in minutes, or null to take the check's.
   final int? timeout;
+
+  /// The class the entry or the table states, or null when the row takes its
+  /// computed one. A stated class only places the row in a rarer run than it
+  /// computes to.
+  final RowClass? stated;
+
+  /// Whether [stated] is a table value's class rather than the entry's key.
+  final bool statedFromTable;
 }
 
 /// Where the numbers of a named range come from.
@@ -332,7 +472,12 @@ class RangeSource {
     this.tracks,
     this.floor,
     this.why,
+    this.engineOf,
   });
+
+  /// The name of the computed range whose engine this range's browser runs,
+  /// or null; the compat data must show it at the floor.
+  final String? engineOf;
 
   /// Whether the range's floor comes from its calls, not from a table.
   bool get computed => flutter == null && stated == null;
@@ -366,7 +511,7 @@ class Claim {
   /// Creates a claim.
   const Claim(this.target, this.range);
 
-  /// What the line is about, such as `Android`.
+  /// What the line is about, such as `Tablets`.
   final String target;
 
   /// The name of the range that states its versions.
@@ -594,7 +739,29 @@ enum RowClass {
   ahead,
 }
 
-/// One CI row, derived from a [RowSpec].
+/// How many runs a class takes part in, from the class that takes part in
+/// every run to the one that takes part in the fewest: base and portability
+/// belong to a plain run, pair-wise and ahead only to a run that names them.
+/// Two classes of the same number run in the same sets of runs.
+int rowClassRarity(RowClass rowClass) => switch (rowClass) {
+      RowClass.base => 0,
+      RowClass.portability => 1,
+      RowClass.pairWise => 2,
+      RowClass.ahead => 2,
+    };
+
+/// The class as written in the matrix and in a row entry: `base`,
+/// `portability`, `pair-wise` or `ahead`.
+String rowClassName(RowClass rowClass) => switch (rowClass) {
+      RowClass.base => 'base',
+      RowClass.portability => 'portability',
+      RowClass.pairWise => 'pair-wise',
+      RowClass.ahead => 'ahead',
+    };
+
+/// One CI row, derived from a [RowSpec]. A row normally sits on one cell; a
+/// walk row runs one value of a table's walk column at a time and sits on
+/// every cell of its walk, so it holds a list of cell ids.
 class RunRow {
   /// Creates a row.
   const RunRow(
@@ -605,7 +772,8 @@ class RunRow {
     this.args,
     this.capabilities,
     this.timeout,
-    this.cell,
+    this.cells,
+    this.walked,
   );
 
   /// The row's name.
@@ -620,17 +788,24 @@ class RunRow {
   /// The make target.
   final String check;
 
-  /// The `NAME=value` pairs, in factor order.
+  /// The `NAME=value` pairs, in factor order. A walk row hands its factor's
+  /// values to the check as one comma-joined word.
   final List<String> args;
 
   /// The capability keys the row needs, as text.
   final Map<String, String> capabilities;
 
-  /// The timeout in minutes.
+  /// The job's timeout in minutes: the row's own, else the check's, else for
+  /// a walk row the check's minutes outside the walk plus its values' limits.
   final int timeout;
 
-  /// The id of the cell the row sits on.
-  final String cell;
+  /// The ids of the cells the row sits on, in table order.
+  final List<String> cells;
+
+  /// Whether the row is a walk row (one value of a table's `walks` column).
+  /// A walk row runs in its class's `matrix-<class>-one-at-a-time` block,
+  /// whatever its runner; every other row runs in `matrix-<class>`.
+  final bool walked;
 }
 
 /// A finding that fails the gate.

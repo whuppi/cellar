@@ -26,7 +26,7 @@ env:
 
 jobs:
   inputs:
-    name: Resolve inputs
+    name: "run: Resolve inputs"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -41,7 +41,7 @@ jobs:
         run: echo "runner=${OVERRIDE:-$DEFAULT}" >> "$GITHUB_OUTPUT"
 
   changes:
-    name: Detect changes
+    name: "run: Detect changes"
     needs: inputs
     runs-on: ${{ needs.inputs.outputs.runner }}
     timeout-minutes: 5
@@ -91,6 +91,7 @@ jobs:
           - { name: "Guards", make: test-guards, paths: "", timeout: 15 }
           - { name: "Support file", make: support, paths: "code", timeout: 10 }
           - { name: "Unit", make: test-unit, paths: "code", timeout: 20 }
+          - { name: "Tool tests", make: test-tools, paths: "", timeout: 10 }
           - { name: "CLI example", make: test-example, paths: "code", timeout: 15 }
           - { name: "Web", make: test-web, paths: "code", chrome: true, headless-display: true, timeout: 30 }
           # support:end fast
@@ -101,28 +102,20 @@ jobs:
         if: ${{ !matrix.paths || contains(fromJSON(needs.changes.outputs.sets), matrix.paths) }}
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@5d95966bb18b92a560c146ef8c95deeda7459a1e
+      - uses: whuppi/ci/actions/make-target@v8.0.3
         if: ${{ !matrix.paths || contains(fromJSON(needs.changes.outputs.sets), matrix.paths) }}
         with:
           row: ${{ toJSON(matrix) }}
           row-extra-keys: paths
 
   gate:
-    name: CI Gate
+    name: "gate: CI"
     if: always()
     needs: [inputs, changes, checks]
     runs-on: ${{ needs.inputs.outputs.runner }}
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Evaluate
-        shell: bash
-        env:
-          CHANGES: ${{ needs.changes.result }}
-          CHECKS: ${{ needs.checks.result }}
-        run: |
-          if [[ "$CHANGES" != "success" ]] || [[ "$CHECKS" != "success" ]]; then
-            echo "FAILED: changes=$CHANGES checks=$CHECKS"
-            exit 1
-          fi
-          echo "All CI checks passed"
+      - uses: whuppi/ci/actions/judge-needs@v8.0.3
+        with:
+          needs: ${{ toJSON(needs) }}

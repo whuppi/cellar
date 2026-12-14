@@ -23,7 +23,7 @@ VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards \
-        test test-unit test-web test-example verify-example \
+        test test-unit test-web test-tools test-example verify-example \
         clean
 
 # ═══════════════════════════════════════════════════════════════════
@@ -36,7 +36,7 @@ VERBOSE := $(if $(CI),--verbose,)
 # ═══════════════════════════════════════════════════════════════════
 
 # support:begin make-check
-check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-example test-web
+check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-example test-web
 # support:end make-check
 
 # The support file against what was written from it: the lists of ci.yml and
@@ -332,6 +332,11 @@ test-guards:
 # ═══════════════════════════════════════════════════════════════════
 
 test: test-unit test-web
+
+# Every offline test of the tool scripts: each *_test.sh under tool/ that git
+# lists (tracked or new), in path order, one at a time; the first failure stops.
+test-tools:
+	@set -e; for t in $$(git ls-files -co --exclude-standard 'tool/*_test.sh' | sort); do [ -f "$$t" ] || continue; echo "── $$t"; bash "$$t"; done
 
 # The folders are derived, never listed: a new test/ folder runs here the
 # day it lands. guards/ runs first, through test-guards.

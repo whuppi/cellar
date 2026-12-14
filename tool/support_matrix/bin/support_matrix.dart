@@ -22,11 +22,14 @@ import 'package:support_matrix/src/generate.dart';
 import 'package:support_matrix/src/lock.dart';
 import 'package:support_matrix/src/markdown.dart';
 import 'package:support_matrix/src/model.dart';
+import 'package:support_matrix/src/names.dart';
 import 'package:support_matrix/src/probe.dart';
 import 'package:support_matrix/src/row_keys.dart';
 import 'package:support_matrix/src/rows.dart';
+import 'package:support_matrix/src/runner_labels.dart';
 import 'package:support_matrix/src/scan_cache.dart';
 import 'package:support_matrix/src/space.dart';
+import 'package:support_matrix/src/tables.dart';
 import 'package:support_matrix/src/types.dart';
 import 'package:support_matrix/src/verdict.dart';
 
@@ -112,15 +115,27 @@ int _run(List<String> args) {
   }
 
   final Model model;
+  final Map<String, String> runnerLabels;
   try {
-    model = parseModel(File(modelPath).readAsStringSync());
-    final String? rowKeys = model.rowKeys;
+    runnerLabels = readRunnerLabels();
+    Model parsed =
+        parseModel(File(modelPath).readAsStringSync(), runnerLabels: runnerLabels);
+    final String? rowKeys = parsed.rowKeys;
     if (rowKeys != null) {
       readRowKeys(rowKeys);
     }
-    if (model.docLink != null) {
-      docLinkLine(model, _pubspecText(model));
+    if (parsed.docLink != null) {
+      docLinkLine(parsed, _pubspecText(parsed));
     }
+    final Expanded expanded = expandTables(parsed);
+    if (expanded.problems.isNotEmpty) {
+      _printProblems(expanded.problems);
+      stdout.writeln(
+          'support: FAIL (${expanded.problems.length} problems)');
+      return 1;
+    }
+    parsed = expanded.model;
+    model = parsed;
   } on FormatException catch (error) {
     stderr.writeln('support: ${error.message}');
     return 2;
@@ -131,9 +146,9 @@ int _run(List<String> args) {
 
   switch (command) {
     case 'check':
-      return _check(model, useCache);
+      return _check(model, runnerLabels, useCache);
     case 'write':
-      return _write(model);
+      return _write(model, runnerLabels);
     case 'rows':
       return _rows(model);
     case 'block':
@@ -143,7 +158,7 @@ int _run(List<String> args) {
     case 'lock':
       return _lock(model, flutterFile!, flutterRef!, bcdFile, nativeFile, useCache);
     case 'doc':
-      return _doc(model);
+      return _doc(model, runnerLabels);
     case 'probe':
       return _probe(model);
     default:
@@ -199,6 +214,20 @@ int _usageError(String message) {
         <Problem>[
           Problem('stale-lock',
               '${model.lock}: the ranges differ from what the model and the lock\'s cards yield; run lock'),
+        ],
+      );
+    }
+    final List<String> engines = engineIds(model);
+    final Set<String> held = lock.engines?.keys.toSet() ?? <String>{};
+    if (engines.isNotEmpty &&
+        (lock.engines == null ||
+            held.length != engines.length ||
+            !held.containsAll(engines))) {
+      return (
+        null,
+        <Problem>[
+          Problem('stale-lock',
+              '${model.lock}: the engines differ from the browsers the ranges with engine_of name; run lock'),
         ],
       );
     }
@@ -349,11 +378,44 @@ int _lock(
     }
     lock = withCalls.$2!;
   }
+  final List<String> engines = engineIds(model);
+  if (engines.isNotEmpty) {
+    final (int?, Lock?) withEngines = _lockEngines(lock, engines, bcdFile);
+    if (withEngines.$1 != null) {
+      return withEngines.$1!;
+    }
+    lock = withEngines.$2!;
+  }
   final File lockFile = File(model.lock);
   lockFile.parent.createSync(recursive: true);
   lockFile.writeAsStringSync(encodeLock(lock));
   stdout.writeln(model.lock);
   return 0;
+}
+
+/// [lock] with the engines of the releases of the browsers [ids] read from the
+/// compat data file [bcdFile], or the exit code when it stops.
+(int?, Lock?) _lockEngines(Lock lock, List<String> ids, String? bcdFile) {
+  if (bcdFile == null) {
+    return (_usageError('lock needs --bcd: a range has engine_of'), null);
+  }
+  final File file = File(bcdFile);
+  if (!file.existsSync()) {
+    stderr.writeln('support: no such file: $bcdFile');
+    return (2, null);
+  }
+  try {
+    final Map<String, Map<String, EngineRelease>> engines =
+        engineReleases(jsonDecode(file.readAsStringSync()), ids);
+    return (
+      null,
+      Lock(lock.flutterRef, lock.cards, lock.ranges,
+          sources: lock.sources, calls: lock.calls, engines: engines),
+    );
+  } on FormatException catch (error) {
+    stderr.writeln('support: ${error.message}');
+    return (2, null);
+  }
 }
 
 /// [lock] with the model's scanned calls resolved, or the exit code when it
@@ -438,7 +500,8 @@ class _Analysis {
 }
 
 /// Derives the rows, generates the blocks and judges every world of [model].
-_Analysis _analyse(Model model, Lock? lock) {
+/// [runnerLabels] is the standard-label table read with the model.
+_Analysis _analyse(Model model, Lock? lock, Map<String, String> runnerLabels) {
   String? roadmapText;
   final String? roadmapPath = model.roadmap;
   if (roadmapPath != null && File(roadmapPath).existsSync()) {
@@ -454,6 +517,8 @@ _Analysis _analyse(Model model, Lock? lock) {
   final String? rowKeysPath = model.rowKeys;
   return _Analysis(derived, generated, reports, <Problem>[
     if (rowKeysPath != null) ...checkRowKeys(model, readRowKeys(rowKeysPath)),
+    ...checkRunnerLabels(model, runnerLabels),
+    ...checkNames(model, derived.rows),
     ...derived.problems,
     ...generated.problems,
     ...checkCalls(
@@ -474,7 +539,7 @@ String _docText(Model model, Lock? lock, _Analysis analysis) => renderDoc(
       analysis.problems,
     );
 
-int _check(Model model, bool useCache) {
+int _check(Model model, Map<String, String> runnerLabels, bool useCache) {
   final (Lock?, List<Problem>) loaded = _loadLock(model);
   if (loaded.$2.isNotEmpty) {
     _printProblems(loaded.$2);
@@ -497,16 +562,25 @@ int _check(Model model, bool useCache) {
           '${model.lock}: the calls differ from what the seam folders and the needs hold; run lock'));
     }
   }
-  final _Analysis analysis = _analyse(model, lock);
+  final _Analysis analysis = _analyse(model, lock, runnerLabels);
   final Generated generated = analysis.generated;
   for (final WorldReport report in analysis.reports) {
     stdout.writeln(_summary(report));
   }
   problems.addAll(analysis.problems);
+  final Set<String> matrixBlocks = <String>{};
   for (final String path in model.generated) {
     final String? text = readGenerated(path, problems);
     if (text == null) {
       continue;
+    }
+    matrixBlocks.addAll(<String>{
+      for (final String name in blocksIn(text).keys)
+        if (name.startsWith('matrix-')) name,
+    });
+    for (final String name in matrixBlocksWithoutTimeout(text)) {
+      problems.add(Problem('no-timeout-key',
+          '$path: the job of block $name does not set timeout-minutes from matrix.timeout'));
     }
     final String after = rewrite(text, generated.blocks, problems, path);
     if (after != text) {
@@ -517,6 +591,26 @@ int _check(Model model, bool useCache) {
           if (was[name] != now[name]) name,
       ];
       problems.add(Problem('stale-block', '$path: ${names.join(', ')}'));
+    }
+  }
+  if (model.generated.isNotEmpty) {
+    for (final RowClass rowClass in RowClass.values) {
+      for (final bool oneAtATime in <bool>[false, true]) {
+        final String name = oneAtATime
+            ? 'matrix-${rowClassName(rowClass)}-one-at-a-time'
+            : 'matrix-${rowClassName(rowClass)}';
+        final bool hasRows = analysis.derived.rows.any((RunRow row) =>
+            row.rowClass == rowClass && row.walked == oneAtATime);
+        final String what =
+            oneAtATime ? 'walk rows of the class' : 'rows of the class';
+        if (hasRows && !matrixBlocks.contains(name)) {
+          problems.add(Problem('bad-matrix-block',
+              '$name: the model has $what and no generated file carries the block; add its marker lines to the workflow'));
+        } else if (!hasRows && matrixBlocks.contains(name)) {
+          problems.add(Problem('bad-matrix-block',
+              '$name: no row of this model belongs in it; take the block out of the workflow'));
+        }
+      }
     }
   }
   final String? docPath = model.doc;
@@ -587,13 +681,14 @@ int _probe(Model model) {
   return 0;
 }
 
-int _doc(Model model) {
+int _doc(Model model, Map<String, String> runnerLabels) {
   final (Lock?, List<Problem>) loaded = _loadLock(model);
   if (loaded.$2.isNotEmpty) {
     _printProblems(loaded.$2);
     return 2;
   }
-  stdout.write(_docText(model, loaded.$1, _analyse(model, loaded.$1)));
+  stdout.write(_docText(
+      model, loaded.$1, _analyse(model, loaded.$1, runnerLabels)));
   return 0;
 }
 
@@ -613,14 +708,14 @@ void _printProblems(List<Problem> problems) {
   }
 }
 
-int _write(Model model) {
+int _write(Model model, Map<String, String> runnerLabels) {
   final (Lock?, List<Problem>) loaded = _loadLock(model);
   if (loaded.$2.isNotEmpty) {
     _printProblems(loaded.$2);
     stdout.writeln('support: nothing written (${loaded.$2.length} problems)');
     return 1;
   }
-  final _Analysis analysis = _analyse(model, loaded.$1);
+  final _Analysis analysis = _analyse(model, loaded.$1, runnerLabels);
   final List<Problem> problems = <Problem>[
     ...analysis.derived.problems,
     ...analysis.generated.problems,
@@ -687,7 +782,7 @@ int _rows(Model model) {
       row.args.isEmpty ? '-' : row.args.join(' '),
       row.capabilities.isEmpty ? '-' : _capabilityText(row.capabilities),
       '${row.timeout}',
-      row.cell,
+      row.cells.join(','),
     ].join(' | '));
   }
   _printProblems(derived.problems);
