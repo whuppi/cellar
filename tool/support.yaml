@@ -78,26 +78,25 @@ exceptions:
     why: "Safari writes a file of the origin private file system only from 26; without it a materialized object is a Blob in memory, and the backend's notice says so"
 
 runners:
-  ubuntu-24.04:        { label: ubuntu-x64,  at: { system: linux,   cpu: x64,   host: linux },   versions: { ubuntu: "24.04" } }
-  macos-15:            { label: macos-arm64, at: { system: macos,   cpu: arm64, host: macos },   versions: { macos: "15" } }
-  windows-2025-vs2026: { label: windows-x64, at: { system: windows, cpu: x64,   host: windows }, versions: { windows: "11" } }
-  ubuntu-24.04-arm:    { label: ubuntu-arm64, at: { system: linux,  cpu: arm64, host: linux },   versions: { ubuntu: "24.04" } }
+  ubuntu-24.04:        { label: ubuntu-x64,  at: { system: linux,   cpu: x64,   host: linux },   versions: { ubuntu: "24.04" }, slow: 6 }
+  macos-15:            { label: macos-arm64, at: { system: macos,   cpu: arm64, host: macos },   versions: { macos: "15" }, slow: 6 }
+  windows-2025-vs2026: { label: windows-x64, at: { system: windows, cpu: x64,   host: windows }, versions: { windows: "11" }, slow: 6 }
+  ubuntu-24.04-arm:    { label: ubuntu-arm64, at: { system: linux,  cpu: arm64, host: linux },   versions: { ubuntu: "24.04" }, slow: 6 }
 
-paths:
-  code: [lib/**, test/**, example/**, pubspec.yaml, analysis_options.yaml]
+unread: ['*.md', 'docs/', 'LICENSE']
 
 checks:
-  lint-shell:     { kind: static, label: Shell lint, paths: [code], timeout: 10 }
-  analyze:        { kind: static, label: Analyze, paths: [code], timeout: 15 }
-  analyze-floor:  { kind: static, label: Analyze floor, paths: [code], timeout: 15 }
-  platforms:      { kind: static, label: Platforms, paths: [code], timeout: 15 }
+  lint-shell:     { kind: static, label: Shell lint, timeout: 10 }
+  analyze:        { kind: static, label: Analyze, timeout: 15 }
+  analyze-floor:  { kind: static, label: Analyze floor, timeout: 15 }
+  platforms:      { kind: static, label: Platforms, timeout: 15 }
   test-guards:    { kind: static, label: Guards, timeout: 15 }
-  support:        { kind: static, label: Support file, paths: [code], timeout: 10 }
-  test-unit:      { kind: pkg, label: Unit, world: native, paths: [code], timeout: 20 }
+  support:        { kind: static, label: Support file, timeout: 10 }
+  test-unit:      { kind: pkg, label: Unit, world: native, timeout: 20, inner_limit: 60, hung: test-hung }
   test-tools:     { kind: static, label: Tool tests, timeout: 10 }
-  test-example:   { kind: int, label: CLI example, world: native, paths: [code], timeout: 15 }
-  verify-example: { kind: verify, label: Compile exe, world: native, paths: [code], timeout: 15, in_check: "it compiles a release executable; Full Test runs it" }
-  test-web:       { kind: pkg, label: Web, world: web, paths: [code], timeout: 30 }
+  test-example:   { kind: int, label: CLI example, world: native, timeout: 15, inner_limit: 60, hung: test-hung }
+  verify-example: { kind: verify, label: Compile exe, world: native, timeout: 15, inner_limit: 60, hung: test-hung, in_check: "it compiles a release executable; Full Test runs it" }
+  test-web:       { kind: pkg, label: Web, world: web, timeout: 30, inner_limit: 60, hung: test-hung }
 
 worlds:
   native:
@@ -142,8 +141,8 @@ worlds:
           chrome:         { label: Chrome,  capabilities: { chrome: true } }
           firefox:        { label: Firefox, capabilities: { firefox: true } }
           safari:         { label: Safari,  capabilities: { safari: true } }
-          iphone-safari:  { label: iPhone Safari, capabilities: { ios-simulator: true } }
-          android-chrome: { label: Android Chrome }
+          iphone-safari:  { label: iPhone Safari, capabilities: { ios-simulator: true }, slow: 2 }
+          android-chrome: { label: Android Chrome, slow: 2 }
       host:
         from: runner
         values:

@@ -18,7 +18,9 @@ endif
 DART := $(FVM_FLOOR_DART)
 endif
 TEST_RESULTS_DIR ?= test-results
-TIMEOUT := $(if $(CI),--timeout=30x,)
+# The row's machine factor, passed by the row as SLOW=<n>: 1 at a desk.
+SLOW ?= 1
+TIMEOUT := --timeout=$(SLOW)x
 VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
@@ -124,7 +126,7 @@ analyze-floor:
 	exit $$rc
 
 platforms:
-	@DART="$(DART)" EXPECTED_PLATFORMS="android ios linux macos windows web" bash tool/platforms_gate.sh
+	@DART="$(DART)" bash tool/platforms_gate.sh
 
 lint-shell:
 	@bash tool/lint_shell.sh
@@ -383,6 +385,13 @@ test-web:
 	rm -f $(TEST_RESULTS_DIR)/web.json; \
 	PATH="$$PWD/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
 	$(DART) tool/web_report_check.dart $(TEST_RESULTS_DIR)/web.json $(BROWSER)
+
+# Names every test that started in a run and never finished, from the json
+# reporter files of the test targets: a bound that could not fire (a blocked
+# isolate, a browser that died) still leaves its name. Exits 0 always; it names
+# the hang and does not judge it.
+test-hung:
+	@$(DART) run tool/hung_tests.dart $(TEST_RESULTS_DIR)
 
 # ═══════════════════════════════════════════════════════════════════
 # § 4 — Clean

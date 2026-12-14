@@ -15,6 +15,14 @@ topics:
   - encryption
   - cross-platform
 
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  web:
+  windows:
+
 environment:
   # 3.13 is the first Dart whose file API keeps a file's modification time to
   # the microsecond; before it, the time is cut to the whole second when it is

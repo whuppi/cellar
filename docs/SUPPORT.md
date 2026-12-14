@@ -228,21 +228,21 @@ Every call the code makes outside the package, and the first version that has it
 
 | Row | Run it locally |
 |---|---|
-| pkg: Unit (ubuntu-x64) | `make test-unit` |
-| pkg: Unit (macos-arm64) [portability] | `make test-unit` |
-| pkg: Unit (windows-x64) [portability] | `make test-unit` |
-| pkg: Unit (ubuntu-arm64) [portability] | `make test-unit` |
-| pkg: Unit Dart floor (ubuntu-x64) | `make test-unit SDK=floor` |
-| pkg: Unit Dart floor (macos-arm64) [portability] | `make test-unit SDK=floor` |
-| pkg: Unit Dart floor (windows-x64) [portability] | `make test-unit SDK=floor` |
-| int: CLI example (ubuntu-x64) | `make test-example` |
-| int: CLI example (macos-arm64) [portability] | `make test-example` |
-| int: CLI example (windows-x64) [portability] | `make test-example` |
-| int: CLI example Dart floor (ubuntu-x64) | `make test-example SDK=floor` |
-| verify: Compile exe (ubuntu-x64) | `make verify-example` |
-| verify: Compile exe (macos-arm64) [portability] | `make verify-example` |
-| verify: Compile exe (windows-x64) [portability] | `make verify-example` |
-| verify: Compile exe Dart floor (ubuntu-x64) | `make verify-example SDK=floor` |
+| pkg: Unit (ubuntu-x64) | `make test-unit SLOW=6` |
+| pkg: Unit (macos-arm64) [portability] | `make test-unit SLOW=6` |
+| pkg: Unit (windows-x64) [portability] | `make test-unit SLOW=6` |
+| pkg: Unit (ubuntu-arm64) [portability] | `make test-unit SLOW=6` |
+| pkg: Unit Dart floor (ubuntu-x64) | `make test-unit SDK=floor SLOW=6` |
+| pkg: Unit Dart floor (macos-arm64) [portability] | `make test-unit SDK=floor SLOW=6` |
+| pkg: Unit Dart floor (windows-x64) [portability] | `make test-unit SDK=floor SLOW=6` |
+| int: CLI example (ubuntu-x64) | `make test-example SLOW=6` |
+| int: CLI example (macos-arm64) [portability] | `make test-example SLOW=6` |
+| int: CLI example (windows-x64) [portability] | `make test-example SLOW=6` |
+| int: CLI example Dart floor (ubuntu-x64) | `make test-example SDK=floor SLOW=6` |
+| verify: Compile exe (ubuntu-x64) | `make verify-example SLOW=6` |
+| verify: Compile exe (macos-arm64) [portability] | `make verify-example SLOW=6` |
+| verify: Compile exe (windows-x64) [portability] | `make verify-example SLOW=6` |
+| verify: Compile exe Dart floor (ubuntu-x64) | `make verify-example SDK=floor SLOW=6` |
 
 ### Rules for what does not run
 
@@ -336,22 +336,22 @@ Every call the code makes outside the package, and the first version that has it
 
 | Row | Run it locally |
 |---|---|
-| pkg: Web (ubuntu-x64) | `make test-web` |
-| pkg: Web (macos-arm64) [portability] | `make test-web` |
-| pkg: Web (windows-x64) [portability] | `make test-web` |
-| pkg: Web Firefox (ubuntu-x64) | `make test-web BROWSER=firefox` |
-| pkg: Web Firefox (macos-arm64) [portability] | `make test-web BROWSER=firefox` |
-| pkg: Web Firefox (windows-x64) [portability] | `make test-web BROWSER=firefox` |
-| pkg: Web Safari (macos-arm64) | `make test-web BROWSER=safari` |
-| pkg: Web 92 (ubuntu-x64) | `make test-web` with chrome: 92 |
-| pkg: Web Firefox, 126 (ubuntu-x64) | `make test-web BROWSER=firefox` with firefox: 126 |
-| pkg: Web iPhone Safari (macos-arm64) | `make test-web BROWSER=iphone-safari` |
-| pkg: Web iPhone Safari, 15.4 (macos-arm64) | `make test-web BROWSER=iphone-safari` with ios-simulator-runtime: 15.4, ios-simulator-model: iPhone 13 |
-| pkg: Web Dart floor (ubuntu-x64) | `make test-web SDK=floor` |
-| pkg: Web Firefox, Dart floor (ubuntu-x64) | `make test-web BROWSER=firefox SDK=floor` |
-| pkg: Web Safari, Dart floor (macos-arm64) | `make test-web BROWSER=safari SDK=floor` |
-| pkg: Web iPhone Safari, Dart floor (macos-arm64) | `make test-web BROWSER=iphone-safari SDK=floor` |
-| pkg: Web 92, Dart floor (ubuntu-x64) [pair-wise] | `make test-web SDK=floor` with chrome: 92 |
+| pkg: Web (ubuntu-x64) | `make test-web SLOW=6` |
+| pkg: Web (macos-arm64) [portability] | `make test-web SLOW=6` |
+| pkg: Web (windows-x64) [portability] | `make test-web SLOW=6` |
+| pkg: Web Firefox (ubuntu-x64) | `make test-web BROWSER=firefox SLOW=6` |
+| pkg: Web Firefox (macos-arm64) [portability] | `make test-web BROWSER=firefox SLOW=6` |
+| pkg: Web Firefox (windows-x64) [portability] | `make test-web BROWSER=firefox SLOW=6` |
+| pkg: Web Safari (macos-arm64) | `make test-web BROWSER=safari SLOW=6` |
+| pkg: Web 92 (ubuntu-x64) | `make test-web SLOW=6` with chrome: 92 |
+| pkg: Web Firefox, 126 (ubuntu-x64) | `make test-web BROWSER=firefox SLOW=6` with firefox: 126 |
+| pkg: Web iPhone Safari (macos-arm64) | `make test-web BROWSER=iphone-safari SLOW=12` |
+| pkg: Web iPhone Safari, 15.4 (macos-arm64) | `make test-web BROWSER=iphone-safari SLOW=12` with ios-simulator-runtime: 15.4, ios-simulator-model: iPhone 13 |
+| pkg: Web Dart floor (ubuntu-x64) | `make test-web SDK=floor SLOW=6` |
+| pkg: Web Firefox, Dart floor (ubuntu-x64) | `make test-web BROWSER=firefox SDK=floor SLOW=6` |
+| pkg: Web Safari, Dart floor (macos-arm64) | `make test-web BROWSER=safari SDK=floor SLOW=6` |
+| pkg: Web iPhone Safari, Dart floor (macos-arm64) | `make test-web BROWSER=iphone-safari SDK=floor SLOW=12` |
+| pkg: Web 92, Dart floor (ubuntu-x64) [pair-wise] | `make test-web SDK=floor SLOW=6` with chrome: 92 |
 
 ### Rules for what does not run
 

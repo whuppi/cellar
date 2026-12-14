@@ -52,7 +52,7 @@ jobs:
       # pull request's run may use such a machine, and one labelled
       # hosted-runners does not.
       - id: runners
-        uses: whuppi/ci/actions/resolve-runners@v8.0.3
+        uses: whuppi/ci/actions/resolve-runners@v9.0.2
         with:
           variables: ${{ toJSON(vars) }}
       - id: resolve
@@ -72,17 +72,25 @@ jobs:
     if: github.event.action != 'labeled' || startsWith(github.event.label.name, 'test-')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read  # the inert globs read the pull request's changed files
     outputs:
       classes: ${{ steps.decide.outputs.classes }}
     steps:
       - id: decide
-        uses: whuppi/ci/actions/run-classes@v8.0.3
+        uses: whuppi/ci/actions/run-classes@v9.0.2
         with:
           event: ${{ github.event_name }}
           schedule: ${{ github.event.schedule }}
           base-ref: ${{ github.base_ref }}
           labels: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          pull-number: ${{ github.event.pull_request.number }}
+          # support:begin unread
+          unread: |
+            *.md
+            docs/
+            LICENSE
+          # support:end unread
 
   # The rows of tool/support.yaml, written by `make support-write`, one block per
   # row class. A rows job of a class the run does not take is skipped whole.
@@ -97,23 +105,23 @@ jobs:
       matrix:
         include:
           # support:begin matrix-base
-          - { name: "pkg: Unit (ubuntu-x64)", runner: ubuntu-24.04, make: test-unit, timeout: 20, class: base }
-          - { name: "pkg: Unit Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-unit, args: "SDK=floor", fvm-floor: true, timeout: 20, class: base }
-          - { name: "pkg: Web (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, chrome: true, headless-display: true, timeout: 30, class: base }
-          - { name: "pkg: Web Firefox (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "BROWSER=firefox", firefox: true, headless-display: true, timeout: 30, class: base }
-          - { name: "pkg: Web Safari (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=safari", safari: true, timeout: 30, class: base }
-          - { name: "pkg: Web 92 (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, chrome: "92", headless-display: true, timeout: 30, class: base }
-          - { name: "pkg: Web Firefox, 126 (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "BROWSER=firefox", firefox: "126", headless-display: true, timeout: 30, class: base }
-          - { name: "pkg: Web iPhone Safari (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=iphone-safari", ios-simulator: true, timeout: 45, class: base }
-          - { name: "pkg: Web iPhone Safari, 15.4 (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=iphone-safari", ios-simulator: true, ios-simulator-runtime: "15.4", ios-simulator-model: "iPhone 13", timeout: 60, class: base }
-          - { name: "pkg: Web Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "SDK=floor", chrome: true, headless-display: true, fvm-floor: true, timeout: 30, class: base }
-          - { name: "pkg: Web Firefox, Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "BROWSER=firefox SDK=floor", firefox: true, headless-display: true, fvm-floor: true, timeout: 30, class: base }
-          - { name: "pkg: Web Safari, Dart floor (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=safari SDK=floor", safari: true, fvm-floor: true, timeout: 30, class: base }
-          - { name: "pkg: Web iPhone Safari, Dart floor (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=iphone-safari SDK=floor", ios-simulator: true, fvm-floor: true, timeout: 45, class: base }
-          - { name: "int: CLI example (ubuntu-x64)", runner: ubuntu-24.04, make: test-example, timeout: 15, class: base }
-          - { name: "int: CLI example Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-example, args: "SDK=floor", fvm-floor: true, timeout: 15, class: base }
-          - { name: "verify: Compile exe (ubuntu-x64)", runner: ubuntu-24.04, make: verify-example, timeout: 15, class: base }
-          - { name: "verify: Compile exe Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: verify-example, args: "SDK=floor", fvm-floor: true, timeout: 15, class: base }
+          - { name: "pkg: Unit (ubuntu-x64)", runner: ubuntu-24.04, make: test-unit, args: "SLOW=6", timeout: 26, hung: test-hung, class: base }
+          - { name: "pkg: Unit Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-unit, args: "SDK=floor SLOW=6", fvm-floor: true, timeout: 26, hung: test-hung, class: base }
+          - { name: "pkg: Web (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "SLOW=6", chrome: true, headless-display: true, timeout: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Firefox (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "BROWSER=firefox SLOW=6", firefox: true, headless-display: true, timeout: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Safari (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=safari SLOW=6", safari: true, timeout: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web 92 (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "SLOW=6", chrome: "92", headless-display: true, timeout: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Firefox, 126 (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "BROWSER=firefox SLOW=6", firefox: "126", headless-display: true, timeout: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web iPhone Safari (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=iphone-safari SLOW=12", ios-simulator: true, timeout: 57, hung: test-hung, class: base }
+          - { name: "pkg: Web iPhone Safari, 15.4 (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=iphone-safari SLOW=12", ios-simulator: true, ios-simulator-runtime: "15.4", ios-simulator-model: "iPhone 13", timeout: 72, hung: test-hung, class: base }
+          - { name: "pkg: Web Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "SDK=floor SLOW=6", chrome: true, headless-display: true, fvm-floor: true, timeout: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Firefox, Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-web, args: "BROWSER=firefox SDK=floor SLOW=6", firefox: true, headless-display: true, fvm-floor: true, timeout: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Safari, Dart floor (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=safari SDK=floor SLOW=6", safari: true, fvm-floor: true, timeout: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web iPhone Safari, Dart floor (macos-arm64)", runner: macos-15, make: test-web, args: "BROWSER=iphone-safari SDK=floor SLOW=12", ios-simulator: true, fvm-floor: true, timeout: 57, hung: test-hung, class: base }
+          - { name: "int: CLI example (ubuntu-x64)", runner: ubuntu-24.04, make: test-example, args: "SLOW=6", timeout: 21, hung: test-hung, class: base }
+          - { name: "int: CLI example Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: test-example, args: "SDK=floor SLOW=6", fvm-floor: true, timeout: 21, hung: test-hung, class: base }
+          - { name: "verify: Compile exe (ubuntu-x64)", runner: ubuntu-24.04, make: verify-example, args: "SLOW=6", timeout: 21, hung: test-hung, class: base }
+          - { name: "verify: Compile exe Dart floor (ubuntu-x64)", runner: ubuntu-24.04, make: verify-example, args: "SDK=floor SLOW=6", fvm-floor: true, timeout: 21, hung: test-hung, class: base }
           # support:end matrix-base
     runs-on: ${{ fromJSON(needs.inputs.outputs.runners)[matrix.runner] }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -123,7 +131,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v8.0.3
+      - uses: whuppi/ci/actions/make-target@v9.0.2
         with:
           row: ${{ toJSON(matrix) }}
       - name: Upload test results
@@ -143,19 +151,19 @@ jobs:
       matrix:
         include:
           # support:begin matrix-portability
-          - { name: "pkg: Unit (macos-arm64) [portability]", runner: macos-15, make: test-unit, timeout: 20, class: portability }
-          - { name: "pkg: Unit (windows-x64) [portability]", runner: windows-2025-vs2026, make: test-unit, timeout: 35, class: portability }
-          - { name: "pkg: Unit (ubuntu-arm64) [portability]", runner: ubuntu-24.04-arm, make: test-unit, timeout: 20, class: portability }
-          - { name: "pkg: Unit Dart floor (macos-arm64) [portability]", runner: macos-15, make: test-unit, args: "SDK=floor", fvm-floor: true, timeout: 20, class: portability }
-          - { name: "pkg: Unit Dart floor (windows-x64) [portability]", runner: windows-2025-vs2026, make: test-unit, args: "SDK=floor", fvm-floor: true, timeout: 35, class: portability }
-          - { name: "pkg: Web (macos-arm64) [portability]", runner: macos-15, make: test-web, chrome: true, timeout: 30, class: portability }
-          - { name: "pkg: Web (windows-x64) [portability]", runner: windows-2025-vs2026, make: test-web, chrome: true, timeout: 40, class: portability }
-          - { name: "pkg: Web Firefox (macos-arm64) [portability]", runner: macos-15, make: test-web, args: "BROWSER=firefox", firefox: true, timeout: 30, class: portability }
-          - { name: "pkg: Web Firefox (windows-x64) [portability]", runner: windows-2025-vs2026, make: test-web, args: "BROWSER=firefox", firefox: true, timeout: 40, class: portability }
-          - { name: "int: CLI example (macos-arm64) [portability]", runner: macos-15, make: test-example, timeout: 15, class: portability }
-          - { name: "int: CLI example (windows-x64) [portability]", runner: windows-2025-vs2026, make: test-example, timeout: 20, class: portability }
-          - { name: "verify: Compile exe (macos-arm64) [portability]", runner: macos-15, make: verify-example, timeout: 15, class: portability }
-          - { name: "verify: Compile exe (windows-x64) [portability]", runner: windows-2025-vs2026, make: verify-example, timeout: 20, class: portability }
+          - { name: "pkg: Unit (macos-arm64) [portability]", runner: macos-15, make: test-unit, args: "SLOW=6", timeout: 26, hung: test-hung, class: portability }
+          - { name: "pkg: Unit (windows-x64) [portability]", runner: windows-2025-vs2026, make: test-unit, args: "SLOW=6", timeout: 41, hung: test-hung, class: portability }
+          - { name: "pkg: Unit (ubuntu-arm64) [portability]", runner: ubuntu-24.04-arm, make: test-unit, args: "SLOW=6", timeout: 26, hung: test-hung, class: portability }
+          - { name: "pkg: Unit Dart floor (macos-arm64) [portability]", runner: macos-15, make: test-unit, args: "SDK=floor SLOW=6", fvm-floor: true, timeout: 26, hung: test-hung, class: portability }
+          - { name: "pkg: Unit Dart floor (windows-x64) [portability]", runner: windows-2025-vs2026, make: test-unit, args: "SDK=floor SLOW=6", fvm-floor: true, timeout: 41, hung: test-hung, class: portability }
+          - { name: "pkg: Web (macos-arm64) [portability]", runner: macos-15, make: test-web, args: "SLOW=6", chrome: true, timeout: 36, hung: test-hung, class: portability }
+          - { name: "pkg: Web (windows-x64) [portability]", runner: windows-2025-vs2026, make: test-web, args: "SLOW=6", chrome: true, timeout: 46, hung: test-hung, class: portability }
+          - { name: "pkg: Web Firefox (macos-arm64) [portability]", runner: macos-15, make: test-web, args: "BROWSER=firefox SLOW=6", firefox: true, timeout: 36, hung: test-hung, class: portability }
+          - { name: "pkg: Web Firefox (windows-x64) [portability]", runner: windows-2025-vs2026, make: test-web, args: "BROWSER=firefox SLOW=6", firefox: true, timeout: 46, hung: test-hung, class: portability }
+          - { name: "int: CLI example (macos-arm64) [portability]", runner: macos-15, make: test-example, args: "SLOW=6", timeout: 21, hung: test-hung, class: portability }
+          - { name: "int: CLI example (windows-x64) [portability]", runner: windows-2025-vs2026, make: test-example, args: "SLOW=6", timeout: 26, hung: test-hung, class: portability }
+          - { name: "verify: Compile exe (macos-arm64) [portability]", runner: macos-15, make: verify-example, args: "SLOW=6", timeout: 21, hung: test-hung, class: portability }
+          - { name: "verify: Compile exe (windows-x64) [portability]", runner: windows-2025-vs2026, make: verify-example, args: "SLOW=6", timeout: 26, hung: test-hung, class: portability }
           # support:end matrix-portability
     runs-on: ${{ fromJSON(needs.inputs.outputs.runners)[matrix.runner] }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -165,7 +173,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v8.0.3
+      - uses: whuppi/ci/actions/make-target@v9.0.2
         with:
           row: ${{ toJSON(matrix) }}
       - name: Upload test results
@@ -185,7 +193,7 @@ jobs:
       matrix:
         include:
           # support:begin matrix-pair-wise
-          - { name: "pkg: Web 92, Dart floor (ubuntu-x64) [pair-wise]", runner: ubuntu-24.04, make: test-web, args: "SDK=floor", chrome: "92", headless-display: true, fvm-floor: true, timeout: 30, class: pair-wise }
+          - { name: "pkg: Web 92, Dart floor (ubuntu-x64) [pair-wise]", runner: ubuntu-24.04, make: test-web, args: "SDK=floor SLOW=6", chrome: "92", headless-display: true, fvm-floor: true, timeout: 36, hung: test-hung, class: pair-wise }
           # support:end matrix-pair-wise
     runs-on: ${{ fromJSON(needs.inputs.outputs.runners)[matrix.runner] }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -195,7 +203,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v8.0.3
+      - uses: whuppi/ci/actions/make-target@v9.0.2
         with:
           row: ${{ toJSON(matrix) }}
       - name: Upload test results
@@ -216,6 +224,6 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: whuppi/ci/actions/judge-needs@v8.0.3
+      - uses: whuppi/ci/actions/judge-needs@v9.0.2
         with:
           needs: ${{ toJSON(needs) }}

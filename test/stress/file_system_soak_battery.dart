@@ -97,7 +97,7 @@ void registerFileSystemSoakTests() {
         ], FileSystemBackend(path));
         await _expectNoTemp(path);
       },
-      timeout: t(30),
+      timeout: t(10),
     );
 
     test(
@@ -110,7 +110,7 @@ void registerFileSystemSoakTests() {
         ], FileSystemBackend(path));
         await _expectNoTemp(path);
       },
-      timeout: t(40),
+      timeout: t(10),
     );
 
     const counterRounds = 2000;
@@ -141,7 +141,7 @@ void registerFileSystemSoakTests() {
         stdout.writeln('counter, two processes: failed conditions $failed');
         await _expectNoTemp(path);
       },
-      timeout: t(90),
+      timeout: t(60),
     );
 
     test('two isolates adding one to a counter with ifMatch lose no increment, '
@@ -162,7 +162,7 @@ void registerFileSystemSoakTests() {
       expect(failed.fold(0, (a, b) => a + b), greaterThan(0));
       stdout.writeln('counter, two isolates: failed conditions $failed');
       await _expectNoTemp(path);
-    }, timeout: t(90));
+    }, timeout: t(20));
 
     test('without the condition two processes lose increments', () async {
       final path = root.path;
@@ -180,7 +180,7 @@ void registerFileSystemSoakTests() {
       final value = await counterValue(path);
       stdout.writeln('counter, no condition: $value of ${2 * counterRounds}');
       expect(value, lessThan(2 * counterRounds));
-    }, timeout: t(90));
+    }, timeout: t(15));
 
     test(
       'ten thousand commits of two processes on one bucket carry ten thousand '
@@ -210,7 +210,7 @@ void registerFileSystemSoakTests() {
         expect(all, hasLength(10000));
         expect((await FileSystemBackend(path).readClock()).commits, 10000);
       },
-      timeout: t(200),
+      timeout: t(25),
     );
   });
 }

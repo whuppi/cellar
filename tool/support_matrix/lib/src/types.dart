@@ -5,7 +5,7 @@ library;
 class Runner {
   /// Creates a runner.
   const Runner(this.label, this.at,
-      [this.versions = const <String, String>{}, this.scarce, this.ceiling]);
+      [this.versions = const <String, String>{}, this.scarce, this.ceiling, this.slow]);
 
   /// The short name used in row names.
   final String label;
@@ -24,6 +24,10 @@ class Runner {
   /// The longest job in minutes this runner takes; null for the hosted
   /// runners' 360.
   final int? ceiling;
+
+  /// How many times slower than a desk this machine may be; null when the
+  /// model states none.
+  final int? slow;
 }
 
 /// A `make` target the gate knows about.
@@ -37,13 +41,22 @@ class Check {
     required this.timeout,
     required this.world,
     required this.at,
-    required this.paths,
     required this.capabilities,
     required this.inCheck,
+    this.innerLimit,
+    this.hung,
   });
 
   /// The `make` target.
   final String name;
+
+  /// The longest single wait the target's own guards allow, in seconds at a
+  /// desk; null when the check states none.
+  final int? innerLimit;
+
+  /// The make target that names what never finished, run once after the
+  /// row's target was ended at its limit; null when the check states none.
+  final String? hung;
 
   /// Why the check cannot run in CI, or null when it can.
   final String? local;
@@ -64,9 +77,6 @@ class Check {
   /// Factor name to the one value the check runs at; empty when it runs
   /// everywhere in its world.
   final Map<String, String> at;
-
-  /// Names from the model's `paths` that make the check run.
-  final List<String> paths;
 
   /// Capability keys the check needs, as text.
   final Map<String, String> capabilities;
@@ -90,7 +100,12 @@ class FactorValue {
     this.tableClass,
     this.tableRunner,
     this.tableWalk,
+    this.slow,
   });
+
+  /// How many times slower than a desk this value makes a row; null when the
+  /// value states none.
+  final int? slow;
 
   /// The value's name.
   final String name;
@@ -613,7 +628,6 @@ class Model {
   /// Creates a model.
   const Model(
     this.runners,
-    this.paths,
     this.checks,
     this.worlds,
     this.rows,
@@ -631,7 +645,12 @@ class Model {
     this.names = const <String, String>{},
     this.exceptions = const <CallException>[],
     this.needs = const <Need>[],
+    this.unread,
   });
+
+  /// The gitignore patterns naming the files no row reads, when the model
+  /// names any.
+  final List<String>? unread;
 
   /// What the compiled program calls that the seam folders do not show.
   final List<Need> needs;
@@ -651,9 +670,6 @@ class Model {
 
   /// Runner key to the runner, in file order.
   final Map<String, Runner> runners;
-
-  /// Path-set name to its globs, in file order.
-  final Map<String, List<String>> paths;
 
   /// Check name to the check, in file order.
   final Map<String, Check> checks;
@@ -773,8 +789,9 @@ class RunRow {
     this.capabilities,
     this.timeout,
     this.cells,
-    this.walked,
-  );
+    this.walked, {
+    this.hung,
+  });
 
   /// The row's name.
   final String name;
@@ -796,7 +813,8 @@ class RunRow {
   final Map<String, String> capabilities;
 
   /// The job's timeout in minutes: the row's own, else the check's, else for
-  /// a walk row the check's minutes outside the walk plus its values' limits.
+  /// a walk row the check's minutes outside the walk plus its values' limits;
+  /// plus one expiry of the check's inner bound times the row's slow.
   final int timeout;
 
   /// The ids of the cells the row sits on, in table order.
@@ -806,6 +824,10 @@ class RunRow {
   /// A walk row runs in its class's `matrix-<class>-one-at-a-time` block,
   /// whatever its runner; every other row runs in `matrix-<class>`.
   final bool walked;
+
+  /// The make target that names what never finished, run after the row's
+  /// target was ended at its limit; null when the check states none.
+  final String? hung;
 }
 
 /// A finding that fails the gate.

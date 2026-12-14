@@ -17,6 +17,10 @@ Model parseModel(String yamlText,
     {Map<String, String> runnerLabels = const <String, String>{}}) {
   final Object? root = _load(yamlText);
   final Map<String, Object?> top = _map(root, '');
+  if (top.containsKey('paths')) {
+    throw const FormatException(
+        'paths: replaced by unread:, the files no row reads; remove paths and list them there');
+  }
   _only(top, '', const <String>{
     'roadmap',
     'generated',
@@ -33,7 +37,7 @@ Model parseModel(String yamlText,
     'needs',
     'exceptions',
     'runners',
-    'paths',
+    'unread',
     'checks',
     'worlds',
     'rows',
@@ -132,22 +136,8 @@ Model parseModel(String yamlText,
         entry.value, entry.key, 'runners.${entry.key}', rangeNames, runnerLabels);
   }
 
-  final Map<String, List<String>> paths = <String, List<String>>{};
-  if (top.containsKey('paths')) {
-    final Map<String, Object?> pathsIn = _map(top['paths'], 'paths');
-    for (final MapEntry<String, Object?> entry in pathsIn.entries) {
-      final String at = 'paths.${entry.key}';
-      _name(entry.key, at);
-      final List<String> globs = _texts(entry.value, at);
-      for (int i = 0; i < globs.length; i++) {
-        if (globs[i].contains("'") || _hasControl(globs[i])) {
-          throw FormatException(
-              "$at[$i]: a glob may not hold a ' or a control character");
-        }
-      }
-      paths[entry.key] = globs;
-    }
-  }
+  final List<String>? unread =
+      top.containsKey('unread') ? _unreadPatterns(top['unread']) : null;
 
   final Map<String, Object?> worldsIn = _map(_need(top, '', 'worlds'), 'worlds');
   final Map<String, Object?> checksIn = _map(_need(top, '', 'checks'), 'checks');
@@ -158,7 +148,6 @@ Model parseModel(String yamlText,
         entry.value,
         'checks.${entry.key}',
         worldsIn.keys.toSet(),
-        paths.keys.toSet(),
       ),
   };
 
@@ -198,7 +187,6 @@ Model parseModel(String yamlText,
   };
   return Model(
     runners,
-    paths,
     checks,
     worlds,
     rows,
@@ -220,7 +208,23 @@ Model parseModel(String yamlText,
     exceptions: top.containsKey('exceptions')
         ? _exceptions(top['exceptions'], variants)
         : const <CallException>[],
+    unread: unread,
   );
+}
+
+/// The patterns of the `unread` key: non-empty text, none holding a control
+/// character. What they match is checked by `check`, against the tracked files.
+List<String> _unreadPatterns(Object? node) {
+  final List<Object?> items = _list(node, 'unread');
+  final List<String> patterns = <String>[];
+  for (int i = 0; i < items.length; i++) {
+    final Object? item = items[i];
+    if (item is! String || item.isEmpty || _hasControl(item)) {
+      throw FormatException('unread[$i]: must be a non-empty pattern');
+    }
+    patterns.add(item);
+  }
+  return patterns;
 }
 
 Seams _seams(Object? node) {
@@ -497,7 +501,8 @@ Runner _runner(
   Map<String, String> runnerLabels,
 ) {
   final Map<String, Object?> map = _map(node, path);
-  _only(map, path, const <String>{'label', 'at', 'versions', 'scarce', 'ceiling'});
+  _only(map, path,
+      const <String>{'label', 'at', 'versions', 'scarce', 'ceiling', 'slow'});
   int? ceiling;
   if (map.containsKey('ceiling')) {
     ceiling = _int(map['ceiling'], '$path.ceiling');
@@ -505,6 +510,7 @@ Runner _runner(
       throw FormatException('$path.ceiling: must be a whole number of minutes above 0');
     }
   }
+  final int? slow = _slow(map, path);
   final Map<String, String> versions = <String, String>{};
   if (map.containsKey('versions')) {
     final Map<String, String> given = _textMap(map['versions'], '$path.versions');
@@ -550,7 +556,21 @@ Runner _runner(
     versions,
     scarce,
     ceiling,
+    slow,
   );
+}
+
+/// Reads a `slow` key of a runner or a factor value: a whole number above 0,
+/// or null when the node states none.
+int? _slow(Map<String, Object?> map, String path) {
+  if (!map.containsKey('slow')) {
+    return null;
+  }
+  final Object? node = map['slow'];
+  if (node is! int || node < 1) {
+    throw FormatException('$path.slow: must be a whole number above 0');
+  }
+  return node;
 }
 
 Check _check(
@@ -558,10 +578,13 @@ Check _check(
   Object? node,
   String path,
   Set<String> worldNames,
-  Set<String> pathNames,
 ) {
   _name(name, path);
   final Map<String, Object?> map = _map(node, path);
+  if (map.containsKey('paths')) {
+    throw FormatException(
+        '$path.paths: replaced by unread:, the files no row reads; remove paths and list them there');
+  }
   if (map.containsKey('local')) {
     for (final String key in map.keys) {
       if (key != 'local') {
@@ -580,7 +603,6 @@ Check _check(
       timeout: 0,
       world: null,
       at: const <String, String>{},
-      paths: const <String>[],
       capabilities: const <String, String>{},
       inCheck: null,
     );
@@ -591,9 +613,10 @@ Check _check(
     'timeout',
     'world',
     'at',
-    'paths',
     'capabilities',
     'in_check',
+    'inner_limit',
+    'hung',
   });
   String? world;
   if (map.containsKey('world')) {
@@ -602,19 +625,25 @@ Check _check(
       throw FormatException('$path.world: there is no world "$world"');
     }
   }
+  int? innerLimit;
+  if (map.containsKey('inner_limit')) {
+    innerLimit = _int(map['inner_limit'], '$path.inner_limit');
+    if (innerLimit < 1) {
+      throw FormatException('$path.inner_limit: must be a whole number of seconds above 0');
+    }
+  }
+  String? hung;
+  if (map.containsKey('hung')) {
+    if (innerLimit == null) {
+      throw FormatException('$path.hung: only a check with inner_limit has one');
+    }
+    hung = _name(_string(map['hung'], '$path.hung'), '$path.hung');
+  }
   final Map<String, String> at = map.containsKey('at')
       ? _textMap(map['at'], '$path.at')
       : <String, String>{};
   if (at.isNotEmpty && world == null) {
     throw FormatException('$path.at: the check has no world');
-  }
-  final List<String> paths = map.containsKey('paths')
-      ? _texts(map['paths'], '$path.paths')
-      : <String>[];
-  for (int i = 0; i < paths.length; i++) {
-    if (!pathNames.contains(paths[i])) {
-      throw FormatException('$path.paths[$i]: there is no path set "${paths[i]}"');
-    }
   }
   return Check(
     name: name,
@@ -627,12 +656,13 @@ Check _check(
     timeout: _int(_need(map, path, 'timeout'), '$path.timeout'),
     world: world,
     at: at,
-    paths: paths,
     capabilities: map.containsKey('capabilities')
         ? _capabilities(map['capabilities'], '$path.capabilities', false)
         : <String, String>{},
     inCheck:
         map.containsKey('in_check') ? _string(map['in_check'], '$path.in_check') : null,
+    innerLimit: innerLimit,
+    hung: hung,
   );
 }
 
@@ -952,8 +982,9 @@ Factor _factor(
     for (final MapEntry<String, Object?> entry in items.entries) {
       final String at = '$path.values.${entry.key}';
       final Map<String, Object?> info = _map(entry.value, at);
-      _only(info, at, const <String>{'label', 'capabilities'});
+      _only(info, at, const <String>{'label', 'capabilities', 'slow'});
       _name(entry.key, at);
+      final int? slow = _slow(info, at);
       final String label = info.containsKey('label')
           ? _safe(_string(info['label'], '$at.label'), '$at.label',
               templates: range != null)
@@ -973,6 +1004,7 @@ Factor _factor(
               of.key: _capabilities(
                   of.value, '$capsAt.of.${of.key}', range != null),
           },
+          slow: slow,
         ));
       } else {
         values.add(FactorValue(
@@ -981,6 +1013,7 @@ Factor _factor(
           info.containsKey('capabilities')
               ? _capabilities(caps, '$at.capabilities', range != null)
               : const <String, String>{},
+          slow: slow,
         ));
       }
     }
