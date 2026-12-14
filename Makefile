@@ -362,10 +362,11 @@ test-example:
 
 # cellar's own suite inside a Flutter app on a phone: test_app/ runs
 # integration_test/suite_test.dart on the one phone that is booted. DEVICE is
-# the iOS simulator's UDID or the Android emulator's serial, the values the
-# ios-simulator and android-emulator capabilities of whuppi/ci export; the
-# target fails when neither is set.
-DEVICE ?= $(or $(IOS_SIMULATOR_UDID),$(ANDROID_EMULATOR_SERIAL))
+# the iOS simulator's UDID, which whuppi/ci's ios-simulator capability exports,
+# or else the serial of the Android emulator that adb lists as ready (the
+# android-emulator capability exports none, and puts adb on the target's path);
+# the target fails when neither is found.
+DEVICE ?= $(or $(IOS_SIMULATOR_UDID),$(shell adb devices 2>/dev/null | awk 'NR > 1 && $$2 == "device" { print $$1; exit }'))
 
 test-device:
 	@test -n "$(DEVICE)" || { echo "test-device: no phone is booted; boot an iOS simulator or an Android emulator, or pass DEVICE=<id>"; exit 1; }
