@@ -185,7 +185,7 @@ Every call the code makes outside the package, and the first version that has it
 
 ## World: native
 
-90 combinations, 44 exist: run 15, covered 9, argued 12, todo 8.
+90 combinations, 36 exist: run 15, covered 9, argued 12.
 
 ### `make test-unit`: each target, normal and with one thing changed
 
@@ -197,10 +197,6 @@ Every call the code makes outside the package, and the first version that has it
 | macos / arm64 | 🟩 run | 🟩 run |
 | windows / x64 | 🟩 run | 🟩 run |
 | windows / arm64 | 🟨 argued | 🟨 argued |
-| android / x64 | 🟧 todo | 🟧 todo |
-| android / arm64 | 🟧 todo | 🟧 todo |
-| android / arm32 | 🟧 todo | 🟧 todo |
-| ios / arm64 | 🟧 todo | 🟧 todo |
 
 ### `make test-example`: each target, normal and with one thing changed
 
@@ -248,9 +244,8 @@ Every call the code makes outside the package, and the first version that has it
 
 | Rule | Where | Proof | Why | Cells |
 |---|---|---|---|---|
-| 1 | `system=android\|ios` | todo | cellar_flutter's example runs its journeys through this package on an Android emulator and an iOS simulator, both of the host's CPU; cellar's own suite runs on no phone, and nothing runs on 32-bit arm | 8 |
-| 2 | `system=macos, cpu=x64` | argued | an Intel Mac makes the same calls by the same names as an arm64 Mac, which runs; x64 runs on Linux and Windows; the seam has no code that reads the CPU | 6 |
-| 3 | `system=windows, cpu=arm64` | argued | Windows on arm64 makes the same six calls of kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU | 6 |
+| 1 | `system=macos, cpu=x64` | argued | an Intel Mac makes the same calls by the same names as an arm64 Mac, which runs; x64 runs on Linux and Windows; the seam has no code that reads the CPU | 6 |
+| 2 | `system=windows, cpu=arm64` | argued | Windows on arm64 makes the same six calls of kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU | 6 |
 
 ### Cannot exist
 
@@ -259,9 +254,10 @@ Every call the code makes outside the package, and the first version that has it
 | `check=test-example\|verify-example, system=android\|ios` | the example is a command-line program, and a phone installs none |
 | `cpu=arm32, system=linux\|macos\|windows\|ios` | Flutter builds for 32-bit arm on Android only |
 | `cpu=x64, system=ios` | an iPhone or an iPad is arm64 |
+| `check=test-unit, system=android\|ios` | a phone has no Dart VM command line; its cells are test-device's |
 
 <details>
-<summary>All 44 cells of native</summary>
+<summary>All 36 cells of native</summary>
 
 | Cell | Verdict | From |
 |---|---|---|
@@ -269,46 +265,38 @@ Every call the code makes outside the package, and the first version that has it
 | `native/test-unit/linux/x64/floor` | 🟩 run | pkg: Unit Dart floor (ubuntu-x64) |
 | `native/test-unit/linux/arm64/pinned` | 🟩 run | pkg: Unit (ubuntu-arm64) [portability] |
 | `native/test-unit/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-unit/macos/x64/pinned` | 🟨 argued | rule 2 |
-| `native/test-unit/macos/x64/floor` | 🟨 argued | rule 2 |
+| `native/test-unit/macos/x64/pinned` | 🟨 argued | rule 1 |
+| `native/test-unit/macos/x64/floor` | 🟨 argued | rule 1 |
 | `native/test-unit/macos/arm64/pinned` | 🟩 run | pkg: Unit (macos-arm64) [portability] |
 | `native/test-unit/macos/arm64/floor` | 🟩 run | pkg: Unit Dart floor (macos-arm64) [portability] |
 | `native/test-unit/windows/x64/pinned` | 🟩 run | pkg: Unit (windows-x64) [portability] |
 | `native/test-unit/windows/x64/floor` | 🟩 run | pkg: Unit Dart floor (windows-x64) [portability] |
-| `native/test-unit/windows/arm64/pinned` | 🟨 argued | rule 3 |
-| `native/test-unit/windows/arm64/floor` | 🟨 argued | rule 3 |
-| `native/test-unit/android/x64/pinned` | 🟧 todo | rule 1 |
-| `native/test-unit/android/x64/floor` | 🟧 todo | rule 1 |
-| `native/test-unit/android/arm64/pinned` | 🟧 todo | rule 1 |
-| `native/test-unit/android/arm64/floor` | 🟧 todo | rule 1 |
-| `native/test-unit/android/arm32/pinned` | 🟧 todo | rule 1 |
-| `native/test-unit/android/arm32/floor` | 🟧 todo | rule 1 |
-| `native/test-unit/ios/arm64/pinned` | 🟧 todo | rule 1 |
-| `native/test-unit/ios/arm64/floor` | 🟧 todo | rule 1 |
+| `native/test-unit/windows/arm64/pinned` | 🟨 argued | rule 2 |
+| `native/test-unit/windows/arm64/floor` | 🟨 argued | rule 2 |
 | `native/test-example/linux/x64/pinned` | 🟩 run | int: CLI example (ubuntu-x64) |
 | `native/test-example/linux/x64/floor` | 🟩 run | int: CLI example Dart floor (ubuntu-x64) |
 | `native/test-example/linux/arm64/pinned` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-example/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-example/macos/x64/pinned` | 🟨 argued | rule 2 |
-| `native/test-example/macos/x64/floor` | 🟨 argued | rule 2 |
+| `native/test-example/macos/x64/pinned` | 🟨 argued | rule 1 |
+| `native/test-example/macos/x64/floor` | 🟨 argued | rule 1 |
 | `native/test-example/macos/arm64/pinned` | 🟩 run | int: CLI example (macos-arm64) [portability] |
 | `native/test-example/macos/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-example/windows/x64/pinned` | 🟩 run | int: CLI example (windows-x64) [portability] |
 | `native/test-example/windows/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-example/windows/arm64/pinned` | 🟨 argued | rule 3 |
-| `native/test-example/windows/arm64/floor` | 🟨 argued | rule 3 |
+| `native/test-example/windows/arm64/pinned` | 🟨 argued | rule 2 |
+| `native/test-example/windows/arm64/floor` | 🟨 argued | rule 2 |
 | `native/verify-example/linux/x64/pinned` | 🟩 run | verify: Compile exe (ubuntu-x64) |
 | `native/verify-example/linux/x64/floor` | 🟩 run | verify: Compile exe Dart floor (ubuntu-x64) |
 | `native/verify-example/linux/arm64/pinned` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/macos/x64/pinned` | 🟨 argued | rule 2 |
-| `native/verify-example/macos/x64/floor` | 🟨 argued | rule 2 |
+| `native/verify-example/macos/x64/pinned` | 🟨 argued | rule 1 |
+| `native/verify-example/macos/x64/floor` | 🟨 argued | rule 1 |
 | `native/verify-example/macos/arm64/pinned` | 🟩 run | verify: Compile exe (macos-arm64) [portability] |
 | `native/verify-example/macos/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/windows/x64/pinned` | 🟩 run | verify: Compile exe (windows-x64) [portability] |
 | `native/verify-example/windows/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/windows/arm64/pinned` | 🟨 argued | rule 3 |
-| `native/verify-example/windows/arm64/floor` | 🟨 argued | rule 3 |
+| `native/verify-example/windows/arm64/pinned` | 🟨 argued | rule 2 |
+| `native/verify-example/windows/arm64/floor` | 🟨 argued | rule 2 |
 
 </details>
 
@@ -527,6 +515,56 @@ Every call the code makes outside the package, and the first version that has it
 | `web/test-web/android-chrome/linux/floor/no-writable-files/js/floor` | 🟨 argued | rule 1 |
 | `web/test-web/android-chrome/linux/floor/no-writable-files/wasm/pinned` | 🟨 argued | rule 1 |
 | `web/test-web/android-chrome/linux/floor/no-writable-files/wasm/floor` | 🟨 argued | rule 1 |
+
+</details>
+
+## World: phones
+
+36 combinations, 8 exist: run 2, argued 6.
+
+### `make test-device`: each target, normal and with one thing changed
+
+| system | normal | iPhone simulator | arm64 | arm32 | Dart floor |
+|---|---|---|---|---|---|
+| linux | 🟩 run |  | 🟨 argued | 🟨 argued | 🟨 argued |
+
+### Rows that run
+
+| Row | Run it locally |
+|---|---|
+| pkg: Phone Android emulator (ubuntu-x64) | `make test-device SLOW=6` with api-level: 37.0, android-emulator-reconcile: false |
+| pkg: Phone iPhone simulator, arm64 (macos-arm64) [pair-wise] | `make test-device SLOW=6` |
+
+### Rules for what does not run
+
+| Rule | Where | Proof | Why | Cells |
+|---|---|---|---|---|
+| 1 | `phone=android, cpu=arm64\|arm32` | argued | the hosted Mac cannot boot an emulator (no nested virtualization) and no 32-bit system image exists for Android 8 to 17 in any of Google's image lists; the seam has no code that reads the CPU, and the same Dart compiles for each | 4 |
+| 2 | `phone=android, cpu=x64, sdk=floor` | argued | the pinned run on this phone shows the suite on its system; the Dart floor is a language and library floor, which the native floor rows run on Linux, macOS and Windows, and a phone compiles the same Dart | 1 |
+| 3 | `phone=iphone, sdk=floor` | argued | the pinned run on this phone shows the suite on its system; the Dart floor is a language and library floor, which the native floor rows run on Linux, macOS and Windows, and a phone compiles the same Dart | 1 |
+
+### Cannot exist
+
+| Where | Why |
+|---|---|
+| `phone=iphone, system=linux\|windows` | an iOS simulator runs on macOS only |
+| `phone=android, system=macos` | the hosted macOS runner is Apple silicon, which cannot run the x86_64 emulator (no nested virtualization) |
+| `phone=android, system=windows` | no Android phone has run on a Windows runner |
+| `phone=iphone, cpu=x64\|arm32` | an iPhone or an iPad is arm64 |
+
+<details>
+<summary>All 8 cells of phones</summary>
+
+| Cell | Verdict | From |
+|---|---|---|
+| `phones/test-device/linux/android/x64/pinned` | 🟩 run | pkg: Phone Android emulator (ubuntu-x64) |
+| `phones/test-device/linux/android/x64/floor` | 🟨 argued | rule 2 |
+| `phones/test-device/linux/android/arm64/pinned` | 🟨 argued | rule 1 |
+| `phones/test-device/linux/android/arm64/floor` | 🟨 argued | rule 1 |
+| `phones/test-device/linux/android/arm32/pinned` | 🟨 argued | rule 1 |
+| `phones/test-device/linux/android/arm32/floor` | 🟨 argued | rule 1 |
+| `phones/test-device/macos/iphone/arm64/pinned` | 🟩 run | pkg: Phone iPhone simulator, arm64 (macos-arm64) [pair-wise] |
+| `phones/test-device/macos/iphone/arm64/floor` | 🟨 argued | rule 3 |
 
 </details>
 

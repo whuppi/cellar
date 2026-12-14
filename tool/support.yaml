@@ -97,6 +97,7 @@ checks:
   test-example:   { kind: int, label: CLI example, world: native, timeout: 15, inner_limit: 60, hung: test-hung }
   verify-example: { kind: verify, label: Compile exe, world: native, timeout: 15, inner_limit: 60, hung: test-hung, in_check: "it compiles a release executable; Full Test runs it" }
   test-web:       { kind: pkg, label: Web, world: web, timeout: 30, inner_limit: 60, hung: test-hung }
+  test-device:    { kind: pkg, label: Phone, world: phones, timeout: 30, inner_limit: 60, hung: test-hung, in_check: "it needs a booted phone; Full Test runs it on the emulator and the simulator" }
 
 worlds:
   native:
@@ -117,11 +118,8 @@ worlds:
       - { at: { check: [test-example, verify-example], system: [android, ios] }, why: "the example is a command-line program, and a phone installs none" }
       - { at: { cpu: arm32, system: [linux, macos, windows, ios] }, why: "Flutter builds for 32-bit arm on Android only" }
       - { at: { cpu: x64, system: ios }, why: "an iPhone or an iPad is arm64" }
+      - { at: { check: [test-unit], system: [android, ios] }, why: "a phone has no Dart VM command line; its cells are test-device's" }
     verdicts:
-      - at: { system: [android, ios] }
-        proof: todo
-        roadmap: "cellar's own suite on a phone"
-        why: "cellar_flutter's example runs its journeys through this package on an Android emulator and an iOS simulator, both of the host's CPU; cellar's own suite runs on no phone, and nothing runs on 32-bit arm"
       - at: { system: macos, cpu: x64 }
         proof: argued
         why: "an Intel Mac makes the same calls by the same names as an arm64 Mac, which runs; x64 runs on Linux and Windows; the seam has no code that reads the CPU"
@@ -219,6 +217,42 @@ worlds:
         by: { host: linux }
         why: "a floor build runs on its cheapest host: what an old Chrome or Firefox lacks, it lacks on every system, and the newest build runs on all three"
 
+  phones:
+    view: [system]
+    factors:
+      check:  { from: check }
+      system: { from: runner, values: [linux, macos, windows] }
+      phone:
+        label_base: true
+        values:
+          android: { label: Android emulator, capabilities: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-reconcile: false } }
+          iphone:  { label: iPhone simulator, capabilities: { ios-simulator: true } }
+      cpu:
+        values: [x64, arm64, arm32]
+      sdk:
+        arg: SDK
+        values:
+          pinned: {}
+          floor:  { label: Dart floor, capabilities: { fvm-floor: true } }
+    never:
+      - { at: { phone: iphone, system: [linux, windows] }, why: "an iOS simulator runs on macOS only" }
+      - { at: { phone: android, system: macos }, why: "the hosted macOS runner is Apple silicon, which cannot run the x86_64 emulator (no nested virtualization)" }
+      - { at: { phone: android, system: windows }, why: "no Android phone has run on a Windows runner" }
+      - { at: { phone: iphone, cpu: [x64, arm32] }, why: "an iPhone or an iPad is arm64" }
+    verdicts:
+      - at: { phone: android, cpu: [arm64, arm32] }
+        proof: argued
+        by: { cpu: x64, sdk: pinned }
+        why: "the hosted Mac cannot boot an emulator (no nested virtualization) and no 32-bit system image exists for Android 8 to 17 in any of Google's image lists; the seam has no code that reads the CPU, and the same Dart compiles for each"
+      - at: { phone: android, cpu: x64, sdk: floor }
+        proof: argued
+        by: { phone: android, sdk: pinned }
+        why: "the pinned run on this phone shows the suite on its system; the Dart floor is a language and library floor, which the native floor rows run on Linux, macOS and Windows, and a phone compiles the same Dart"
+      - at: { phone: iphone, sdk: floor }
+        proof: argued
+        by: { phone: iphone, sdk: pinned }
+        why: "the pinned run on this phone shows the suite on its system; the Dart floor is a language and library floor, which the native floor rows run on Linux, macOS and Windows, and a phone compiles the same Dart"
+
 rows:
   - { cell: native/test-unit/linux/x64/pinned,     runner: ubuntu-24.04 }
   - { cell: native/test-unit/macos/arm64/pinned,     runner: macos-15 }
@@ -256,3 +290,5 @@ rows:
   - { cell: native/verify-example/macos/arm64/pinned, runner: macos-15 }
   - { cell: native/verify-example/windows/x64/pinned, runner: windows-2025-vs2026, timeout: 20 }
   - { cell: native/verify-example/linux/x64/floor, runner: ubuntu-24.04 }
+  - { cell: phones/test-device/linux/android/x64/pinned, runner: ubuntu-24.04 }
+  - { cell: phones/test-device/macos/iphone/arm64/pinned, runner: macos-15 }

@@ -53,14 +53,14 @@ jobs:
       matrix:
         include:
           # support:begin fast
-          - { name: "Shell lint", make: lint-shell, timeout: 10 }
-          - { name: "Analyze", make: analyze, timeout: 15 }
-          - { name: "Analyze floor", make: analyze-floor, timeout: 15 }
-          - { name: "Platforms", make: platforms, timeout: 15 }
-          - { name: "Guards", make: test-guards, timeout: 15 }
-          - { name: "Support file", make: support, timeout: 10 }
+          - { name: "Shell lint", make: lint-shell, unread: keep, timeout: 10 }
+          - { name: "Analyze", make: analyze, unread: keep, timeout: 15 }
+          - { name: "Analyze floor", make: analyze-floor, unread: keep, timeout: 15 }
+          - { name: "Platforms", make: platforms, unread: keep, timeout: 15 }
+          - { name: "Guards", make: test-guards, unread: keep, timeout: 15 }
+          - { name: "Support file", make: support, unread: keep, timeout: 10 }
           - { name: "Unit", make: test-unit, args: "SLOW=6", timeout: 26 }
-          - { name: "Tool tests", make: test-tools, timeout: 10 }
+          - { name: "Tool tests", make: test-tools, unread: keep, timeout: 10 }
           - { name: "CLI example", make: test-example, args: "SLOW=6", timeout: 21 }
           - { name: "Web", make: test-web, args: "SLOW=6", chrome: true, headless-display: true, timeout: 36 }
           # support:end fast
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: whuppi/ci/actions/make-target@v9.0.2
+      - uses: whuppi/ci/actions/make-target@v9.0.3
         with:
           row: ${{ toJSON(matrix) }}
 
@@ -82,6 +82,6 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: whuppi/ci/actions/judge-needs@v9.0.2
+      - uses: whuppi/ci/actions/judge-needs@v9.0.3
         with:
           needs: ${{ toJSON(needs) }}

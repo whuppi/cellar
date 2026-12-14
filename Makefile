@@ -25,7 +25,7 @@ VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards \
-        test test-unit test-web test-tools test-example verify-example \
+        test test-unit test-web test-device test-tools test-example verify-example \
         clean
 
 # ═══════════════════════════════════════════════════════════════════
@@ -266,15 +266,15 @@ test-guards:
 	  rel=$${f#test/}; \
 	  case "$$f" in \
 	    test/platform/web/*) \
-	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (web-only battery in native runner)\n"; \
+	      grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (web-only battery in native runner)\n"; \
 	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart && bad="$$bad$$f (web-only battery in native file system runner)\n"; \
 	      grep -q "$$rel" test/runners/web_batteries.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
 	    test/platform/native/*) \
 	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart || bad="$$bad$$f (missing from native file system runner)\n"; \
-	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (vm-only battery in native runner)\n"; \
+	      grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (vm-only battery in native runner)\n"; \
 	      grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; ;; \
 	    *) \
-	      grep -q "$$rel" test/runners/native_runner_test.dart || bad="$$bad$$f (missing from native runner)\n"; \
+	      grep -q "$$rel" test/runners/native_batteries.dart || bad="$$bad$$f (missing from native runner)\n"; \
 	      grep -q "$$rel" test/runners/web_batteries.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
 	  esac; \
 	done; \
@@ -294,7 +294,7 @@ test-guards:
 	for f in $$(find test/stress -name "*_battery.dart"); do \
 	  rel=$${f#test/}; \
 	  grep -q "$$rel" test/runners/native_stress_runner_test.dart || bad="$$bad$$f (missing from native stress runner)\n"; \
-	  grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (stress battery in native runner)\n"; \
+	  grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (stress battery in native runner)\n"; \
 	  grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
 	done; \
 	if [ -n "$$bad" ]; then \
@@ -359,6 +359,19 @@ test-example:
 	@echo "=== Example showcase (pinned output) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
 	@$(DART) test $(TIMEOUT) test/runners/example_runner_test.dart --file-reporter json:$(TEST_RESULTS_DIR)/example.json
+
+# cellar's own suite inside a Flutter app on a phone: test_app/ runs
+# integration_test/suite_test.dart on the one phone that is booted. DEVICE is
+# the iOS simulator's UDID or the Android emulator's serial, the values the
+# ios-simulator and android-emulator capabilities of whuppi/ci export; the
+# target fails when neither is set.
+DEVICE ?= $(or $(IOS_SIMULATOR_UDID),$(ANDROID_EMULATOR_SERIAL))
+
+test-device:
+	@test -n "$(DEVICE)" || { echo "test-device: no phone is booted; boot an iOS simulator or an Android emulator, or pass DEVICE=<id>"; exit 1; }
+	@echo "=== Device: cellar's suite in test_app on $(DEVICE) ==="
+	@mkdir -p $(TEST_RESULTS_DIR)
+	@cd test_app && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json
 
 verify-example:
 	@mkdir -p build
