@@ -194,6 +194,7 @@ test-guards:
 	@./tool/check_migration.sh
 	@bad=$$(grep -rln "package:web/\|dart:js_interop" test/ --include="*.dart" \
 	  | grep -v "^test/runners/web_runner_test.dart" \
+	  | grep -v "^test/runners/web_no_writable_runner_test.dart" \
 	  | grep -v "^test/platform/web/" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "browser-only import outside test/platform/web/ or the web"; \
@@ -267,14 +268,14 @@ test-guards:
 	    test/platform/web/*) \
 	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (web-only battery in native runner)\n"; \
 	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart && bad="$$bad$$f (web-only battery in native file system runner)\n"; \
-	      grep -q "$$rel" test/runners/web_runner_test.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
+	      grep -q "$$rel" test/runners/web_batteries.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
 	    test/platform/native/*) \
 	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart || bad="$$bad$$f (missing from native file system runner)\n"; \
 	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (vm-only battery in native runner)\n"; \
-	      grep -q "$$rel" test/runners/web_runner_test.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; ;; \
+	      grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; ;; \
 	    *) \
 	      grep -q "$$rel" test/runners/native_runner_test.dart || bad="$$bad$$f (missing from native runner)\n"; \
-	      grep -q "$$rel" test/runners/web_runner_test.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
+	      grep -q "$$rel" test/runners/web_batteries.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
 	  esac; \
 	done; \
 	if [ -n "$$bad" ]; then \
@@ -284,7 +285,7 @@ test-guards:
 	for f in $$(find test/example -name "*_battery.dart"); do \
 	  rel=$${f#test/}; \
 	  grep -q "$$rel" test/runners/example_runner_test.dart || bad="$$bad$$f (missing from example runner)\n"; \
-	  grep -q "$$rel" test/runners/web_runner_test.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
+	  grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
 	done; \
 	if [ -n "$$bad" ]; then \
 	  echo "example battery/runner violation:"; \
@@ -294,7 +295,7 @@ test-guards:
 	  rel=$${f#test/}; \
 	  grep -q "$$rel" test/runners/native_stress_runner_test.dart || bad="$$bad$$f (missing from native stress runner)\n"; \
 	  grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (stress battery in native runner)\n"; \
-	  grep -q "$$rel" test/runners/web_runner_test.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
+	  grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
 	done; \
 	if [ -n "$$bad" ]; then \
 	  echo "stress battery/runner violation:"; \
@@ -373,8 +374,20 @@ verify-example:
 # on) is set up by the row's `firefox: true` or `safari: true`, never here.
 BROWSER ?= chrome
 
+# VARIANT picks the runner: `normal` is every battery as it is; `no-writable-files`
+# runs them in a page whose file handles have no `createWritable`, the path
+# Safari before 26 takes. Its rows of the support file pass it as VARIANT.
+VARIANT ?= normal
+ifeq ($(VARIANT),normal)
+WEB_RUNNER := test/runners/web_runner_test.dart
+else ifeq ($(VARIANT),no-writable-files)
+WEB_RUNNER := test/runners/web_no_writable_runner_test.dart
+else
+$(error VARIANT must be normal or no-writable-files, not $(VARIANT))
+endif
+
 test-web:
-	@echo "=== Web: batteries + IndexedDB + Blob in real $(BROWSER) (dart test) ==="
+	@echo "=== Web: batteries + IndexedDB + Blob in real $(BROWSER), variant $(VARIANT) (dart test) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
 	@if [ "$(BROWSER)" = "chrome" ] && [ "$$(uname -s)" = "Linux" ] && [ -n "$$CI" ]; then \
 	  base="$${CHROME_EXECUTABLE:-$$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)}"; \
@@ -383,7 +396,7 @@ test-web:
 	  export CHROME_EXECUTABLE="$$PWD/$(TEST_RESULTS_DIR)/chrome-ci"; \
 	fi; \
 	rm -f $(TEST_RESULTS_DIR)/web.json; \
-	PATH="$$PWD/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
+	PATH="$$PWD/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
 	$(DART) tool/web_report_check.dart $(TEST_RESULTS_DIR)/web.json $(BROWSER)
 
 # Names every test that started in a run and never finished, from the json

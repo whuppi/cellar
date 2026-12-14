@@ -142,7 +142,7 @@ worlds:
           firefox:        { label: Firefox, capabilities: { firefox: true } }
           safari:         { label: Safari,  capabilities: { safari: true } }
           iphone-safari:  { label: iPhone Safari, capabilities: { ios-simulator: true }, slow: 2 }
-          android-chrome: { label: Android Chrome, slow: 2 }
+          android-chrome: { label: Android Chrome, capabilities: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: google_apis, android-emulator-reconcile: false }, slow: 2 }
       host:
         from: runner
         values:
@@ -163,7 +163,9 @@ worlds:
                 safari:         {}
                 iphone-safari:  { ios-simulator-runtime: "{floor}", ios-simulator-model: iPhone 13 }
                 android-chrome: {}
-      variant: { values: [normal, no-writable-files] }
+      variant:
+        arg: VARIANT
+        values: [normal, no-writable-files]
       compiler: { values: [js, wasm] }
       sdk:
         arg: SDK
@@ -174,15 +176,36 @@ worlds:
       - { factors: [host, sdk], why: "a Dart SDK compiles the same JavaScript on every system, and the browser runs that, so the system the compiler ran on is not in the result" }
     never:
       - { at: { browser: [safari, iphone-safari], host: [linux, windows] }, why: "Safari and the iOS simulator exist on macOS only" }
+      - { at: { browser: android-chrome, host: [macos, windows] }, why: "the hosted Mac is Apple silicon and the Windows emulator path installs no browser; the emulator runs on the Linux runner" }
     verdicts:
-      - at: { browser: android-chrome }
-        proof: todo
-        roadmap: "Chrome on Android"
-        why: "the emulator images of the shared CI carry no Chrome, so nothing opens the suite's page in it yet"
+      - at: { browser: android-chrome, variant: no-writable-files, version: floor }
+        proof: argued
+        by: { variant: normal, browser: chrome }
+        why: "the emulator's Chrome is desktop Chrome's engine at one version, and the floor's removal of `createWritable` is the same in both, so the normal floor run of desktop Chrome on Linux stands for it"
+      - at: { variant: no-writable-files, version: floor, host: windows }
+        proof: argued
+        by: { variant: normal, host: linux, sdk: pinned }
+        why: "a floor build runs on its cheapest host: the removal of `createWritable` is one call made the same way on every system, so the normal floor run on Linux stands for it"
+      - at: { variant: no-writable-files, browser: safari, version: floor }
+        proof: argued
+        by: { variant: normal, browser: iphone-safari, sdk: pinned }
+        why: "Safari on a Mac and in the iPhone simulator are one engine at one iOS version, and the normal floor run of the simulator stands for the removal in both"
+      - at: { variant: no-writable-files, sdk: floor }
+        proof: argued
+        by: { variant: normal, sdk: pinned }
+        why: "the Dart floor compiles the same JavaScript as the pinned SDK, and the runner removes `createWritable` in its first line, before any backend is built, so the pinned run of the same browser and host, with the normal suite, is the same test"
       - at: { variant: no-writable-files }
-        proof: todo
-        roadmap: "A row with an optional browser API removed"
-        why: "the path without `createWritable` is cellar's own code; the suite reaches it only in a browser that lacks the call, and no row removes it"
+        proof: argued
+        by: { variant: normal }
+        why: "the path a browser without `createWritable` takes is cellar's own Dart code, which the no-writable-files rows run in the newest Chrome, Firefox, Safari and iPhone Safari; what this browser, version or host does beyond that call, its normal run shows"
+      - at: { browser: android-chrome, sdk: floor }
+        proof: argued
+        by: { browser: chrome, sdk: pinned }
+        why: "the Dart floor compiles the same JavaScript as the pinned SDK, and the emulator's Chrome is desktop Chrome's engine, so the pinned desktop run stands for it"
+      - at: { browser: android-chrome, version: floor }
+        proof: argued
+        by: { browser: chrome }
+        why: "Chrome on Android and Chrome on a desktop are one engine (Blink and V8) at one version number; the floor runs in desktop Chrome on Linux, and an emulator image's Chrome is fixed by its Android level"
       - at: { compiler: wasm }
         proof: todo
         roadmap: "The suite compiled to WebAssembly"
@@ -215,6 +238,11 @@ rows:
   - { cell: web/test-web/firefox/linux/floor/normal/js/pinned, runner: ubuntu-24.04 }
   - { cell: web/test-web/iphone-safari/macos/newest/normal/js/pinned, runner: macos-15, timeout: 45 }
   - { cell: web/test-web/iphone-safari/macos/floor/normal/js/pinned, runner: macos-15, timeout: 60 }
+  - { cell: web/test-web/android-chrome/linux/newest/normal/js/pinned, runner: ubuntu-24.04, timeout: 45 }
+  - { cell: web/test-web/chrome/linux/newest/no-writable-files/js/pinned, runner: ubuntu-24.04 }
+  - { cell: web/test-web/firefox/linux/newest/no-writable-files/js/pinned, runner: ubuntu-24.04 }
+  - { cell: web/test-web/safari/macos/newest/no-writable-files/js/pinned, runner: macos-15 }
+  - { cell: web/test-web/iphone-safari/macos/newest/no-writable-files/js/pinned, runner: macos-15, timeout: 45 }
   - { cell: web/test-web/chrome/linux/newest/normal/js/floor, runner: ubuntu-24.04 }
   - { cell: web/test-web/firefox/linux/newest/normal/js/floor, runner: ubuntu-24.04 }
   - { cell: web/test-web/safari/macos/newest/normal/js/floor, runner: macos-15 }
