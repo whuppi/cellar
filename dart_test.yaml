@@ -20,10 +20,13 @@ tags:
   stress:
 
 # Every test is bounded: one with no bound of its own gets five seconds at a
-# desk (0.1666 of the runner's 30), and thirty times that on CI, which passes
-# --timeout=30x. A test that needs longer says `timeout: t(N)`; see
-# test/harness/timeouts.dart, which holds the same five.
+# desk, and CI multiplies that by its row's SLOW. A test that needs longer says
+# `timeout: t(N)`; see test/harness/timeouts.dart, which holds the same five.
 timeout: 0.1666x
+
+# A suite that never loads gives up after this long on every row. It is an
+# exact time, not multiplied by SLOW: the runner's default is no limit.
+suite_load_timeout: 3m
 
 # On CI (Chrome for Testing), --no-sandbox is required because the SUID
 # sandbox binary isn't included. Locally this flag is harmless.
@@ -33,7 +36,7 @@ override_platforms:
       arguments: --no-sandbox --disable-gpu
 
 # A phone's browser. `dart test` starts a browser as a program of this
-# machine; tool/phone_browser.sh stands in for one and opens the page in the
+# machine; phone_browser.sh (whuppi/ci's tool, found on PATH) stands in for one and opens the page in the
 # browser of the booted simulator (`make test-web BROWSER=iphone-safari`).
 # `extends: chrome` only borrows how the program is started.
 define_platforms:
@@ -43,3 +46,9 @@ define_platforms:
     settings:
       executable: phone_browser.sh
       arguments: --phone=iphone-safari
+  android-chrome:
+    name: Chrome on an Android emulator
+    extends: chrome
+    settings:
+      executable: phone_browser.sh
+      arguments: --phone=android-chrome

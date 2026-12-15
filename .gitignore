@@ -305,3 +305,6 @@ pip-wheel-*
 *.temp
 *.orig
 .sass-cache/
+
+# whuppi/ci's tools, fetched by tool/ci_tool.sh at the tag the workflows pin
+.ci-tool/

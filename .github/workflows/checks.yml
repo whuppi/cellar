@@ -1,0 +1,274 @@
+# cellar's checks: one workflow, the shape of a package's (whuppi/ci docs/ARCHITECTURE.md).
+# The plan decides once what the run takes: the static jobs always run, the rows
+# run when the plan lists them, and the gate is the one required check. The
+# pull request's title, promotion chain, changelog versions and workflow lint run
+# through the reusable pr-checks.yml of whuppi/ci at the pinned tag.
+name: Checks
+
+on:
+  # labeled: a test label (test-pairwise, test-ahead, test-all) adds its row
+  # classes; any other label starts a run that takes the same classes and
+  # cancels nothing (see concurrency). edited: a title or body change takes no
+  # class, so only the static jobs run.
+  pull_request:
+    branches: [prod, dev]
+    types: [opened, synchronize, reopened, labeled, edited]
+  # Weekly: the same checks on the runner images of the week, also on the
+  # development branch with nobody waiting (unattended-failures.yml keeps an issue
+  # open while it is red). Monthly: also every Android level and every iOS runtime.
+  schedule:
+    - cron: '0 3 * * 1'
+    - cron: '17 3 1 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# A label that is not a test label, and an edit, change no row class, so their run
+# takes its own group (the run id): it neither cancels the run in progress nor is
+# replaced by a push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && (github.event.action == 'edited' || (github.event.action == 'labeled' && !startsWith(github.event.label.name, 'test-'))) && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+jobs:
+  # Decides what the run takes: the row classes, the plan table's jobs of those
+  # classes, and the machine each hosted runner label means.
+  plan:
+    name: "plan: The run"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      jobs: ${{ steps.decide.outputs.jobs }}
+      runners: ${{ steps.decide.outputs.runners }}
+      unread: ${{ steps.decide.outputs.unread }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: decide
+        uses: whuppi/ci/actions/plan@v11.0.1
+        with:
+          event: ${{ github.event_name }}
+          action: ${{ github.event.action }}
+          schedule: ${{ github.event.schedule }}
+          base-ref: ${{ github.base_ref }}
+          labels: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          pull-number: ${{ github.event.pull_request.number }}
+          variables: ${{ toJSON(vars) }}
+          # support:begin runner-labels
+          runner-labels: 'macos-15 ubuntu-24.04 ubuntu-24.04-arm windows-2025-vs2026'
+          # support:end runner-labels
+          # support:begin unread
+          unread: |
+            *.md
+            docs/
+            LICENSE
+          # support:end unread
+
+  # The static jobs: each runs on the plentiful Linux runner, boots nothing, and
+  # needs no Flutter, browser or system: the rows below are the checks that do.
+  shell-lint:
+    name: "static: Shell lint"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Shell lint
+        shell: bash
+        run: make lint-shell
+
+  tool-tests:
+    name: "static: Tool tests"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tool tests
+        shell: bash
+        run: make test-tools
+
+  # The reusable pr-checks of whuppi/ci: the title, the promotion chain, the
+  # changelog versions and the workflow lint of this repository's pull requests.
+  pull-request-checks:
+    name: "static: Pull request checks"
+    permissions:
+      contents: read
+    uses: whuppi/ci/.github/workflows/pr-checks.yml@v11.0.1
+
+  # Every row of tool/support.yaml: each check on each system it serves, the way
+  # a package runs a row. The jobs between the markers are generated whole by
+  # `make support-write`, one per class, grant and stage; each runs only when the
+  # plan lists it. Their steps are in `.github/row-steps.yml`.
+# support:begin rows
+  rows-base:
+    name: ${{ matrix.name }}
+    needs: [plan]
+    if: always() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-base')
+    permissions:
+      contents: read  # reads the checkout the row runs in
+    # The contexts reference, "Context availability", has the row
+    # `jobs.<job_id>.strategy | github, needs, vars, inputs`, so the matrix
+    # reads the plan's runners, at each row's own label as a literal index.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "pkg: Analyze (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: analyze, timeout_minutes: 15, class: base }
+          - { name: "pkg: Analyze floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: analyze-floor, timeout_minutes: 15, class: base }
+          - { name: "pkg: Platforms (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: platforms, timeout_minutes: 15, class: base }
+          - { name: "pkg: Guards (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-guards, timeout_minutes: 15, class: base }
+          - { name: "pkg: Support file (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: support, timeout_minutes: 10, class: base }
+          - { name: "pkg: Unit (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: base }
+          - { name: "pkg: Unit Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 26, hung: test-hung, class: base }
+          - { name: "pkg: Web (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SLOWDOWN=6", chrome: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Firefox (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox SLOWDOWN=6", firefox: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Safari (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=safari SLOWDOWN=6", safari: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web 92 (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SLOWDOWN=6", chrome: "92", timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Firefox, 126 (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox SLOWDOWN=6", firefox: "126", timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web iPhone Safari (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari SLOWDOWN=12", ios-simulator: true, timeout_minutes: 57, hung: test-hung, class: base }
+          - { name: "pkg: Web iPhone Safari, 15.4 (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari SLOWDOWN=12", ios-simulator: true, ios-simulator-runtime: "15.4", ios-simulator-model: "iPhone 13", timeout_minutes: 72, hung: test-hung, class: base }
+          - { name: "pkg: Web Android Chrome (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=android-chrome SLOWDOWN=12", android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: "google_apis", android-emulator-reconcile: false, timeout_minutes: 57, hung: test-hung, class: base }
+          - { name: "pkg: Web Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SDK=floor SLOWDOWN=6", chrome: true, fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Firefox, Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox SDK=floor SLOWDOWN=6", firefox: true, fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Safari, Dart floor (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=safari SDK=floor SLOWDOWN=6", safari: true, fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web iPhone Safari, Dart floor (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari SDK=floor SLOWDOWN=12", ios-simulator: true, fvm-floor: true, timeout_minutes: 57, hung: test-hung, class: base }
+          - { name: "int: CLI example (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-example, args: "SLOWDOWN=6", timeout_minutes: 21, hung: test-hung, class: base }
+          - { name: "int: CLI example Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-example, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 21, hung: test-hung, class: base }
+          - { name: "verify: Compile exe (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: verify-example, args: "SLOWDOWN=6", timeout_minutes: 21, hung: test-hung, class: base }
+          - { name: "verify: Compile exe Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: verify-example, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 21, hung: test-hung, class: base }
+          - { name: "pkg: Phone Android emulator (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-device, args: "SLOWDOWN=6", android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-reconcile: false, timeout_minutes: 36, hung: test-hung, class: base }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    steps:
+      # The steps of every generated rows job of checks.yml, written into each job
+      # unchanged by `make support-write` (`row_steps` in tool/support.yaml names this file).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the row
+        uses: whuppi/ci/actions/row@v11.0.1
+        with:
+          row: ${{ toJSON(matrix) }}
+  rows-pairwise:
+    name: ${{ matrix.name }}
+    needs: [plan, rows-base]
+    if: always() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-pairwise') && (github.event_name == 'pull_request' && needs.rows-base.result == 'success' || github.event_name != 'pull_request' && needs.rows-base.result != 'cancelled')
+    permissions:
+      contents: read  # reads the checkout the row runs in
+    # The contexts reference, "Context availability", has the row
+    # `jobs.<job_id>.strategy | github, needs, vars, inputs`, so the matrix
+    # reads the plan's runners, at each row's own label as a literal index.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "pkg: Web 92, Dart floor (ubuntu-x64) [pairwise]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SDK=floor SLOWDOWN=6", chrome: "92", fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: pairwise }
+          - { name: "pkg: Phone iPhone simulator, arm64 (macos-arm64) [pairwise]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-device, args: "SLOWDOWN=6", ios-simulator: true, timeout_minutes: 36, hung: test-hung, class: pairwise }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    steps:
+      # The steps of every generated rows job of checks.yml, written into each job
+      # unchanged by `make support-write` (`row_steps` in tool/support.yaml names this file).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the row
+        uses: whuppi/ci/actions/row@v11.0.1
+        with:
+          row: ${{ toJSON(matrix) }}
+  rows-portability:
+    name: ${{ matrix.name }}
+    needs: [plan]
+    if: always() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-portability')
+    permissions:
+      contents: read  # reads the checkout the row runs in
+    # The contexts reference, "Context availability", has the row
+    # `jobs.<job_id>.strategy | github, needs, vars, inputs`, so the matrix
+    # reads the plan's runners, at each row's own label as a literal index.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "pkg: Unit (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: portability }
+          - { name: "pkg: Unit (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 41, hung: test-hung, class: portability }
+          - { name: "pkg: Unit (ubuntu-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04-arm'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: portability }
+          - { name: "pkg: Unit Dart floor (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 26, hung: test-hung, class: portability }
+          - { name: "pkg: Unit Dart floor (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 41, hung: test-hung, class: portability }
+          - { name: "pkg: Web (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "SLOWDOWN=6", chrome: true, timeout_minutes: 36, hung: test-hung, class: portability }
+          - { name: "pkg: Web (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: test-web, args: "SLOWDOWN=6", chrome: true, timeout_minutes: 46, hung: test-hung, class: portability }
+          - { name: "pkg: Web Firefox (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=firefox SLOWDOWN=6", firefox: true, timeout_minutes: 36, hung: test-hung, class: portability }
+          - { name: "pkg: Web Firefox (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: test-web, args: "BROWSER=firefox SLOWDOWN=6", firefox: true, timeout_minutes: 46, hung: test-hung, class: portability }
+          - { name: "int: CLI example (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-example, args: "SLOWDOWN=6", timeout_minutes: 21, hung: test-hung, class: portability }
+          - { name: "int: CLI example (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: test-example, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: portability }
+          - { name: "verify: Compile exe (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: verify-example, args: "SLOWDOWN=6", timeout_minutes: 21, hung: test-hung, class: portability }
+          - { name: "verify: Compile exe (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: verify-example, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: portability }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    steps:
+      # The steps of every generated rows job of checks.yml, written into each job
+      # unchanged by `make support-write` (`row_steps` in tool/support.yaml names this file).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the row
+        uses: whuppi/ci/actions/row@v11.0.1
+        with:
+          row: ${{ toJSON(matrix) }}
+  rows-sample:
+    name: ${{ matrix.name }}
+    needs: [plan, rows-base]
+    if: always() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-sample') && (github.event_name == 'pull_request' && needs.rows-base.result == 'success' || github.event_name != 'pull_request' && needs.rows-base.result != 'cancelled')
+    permissions:
+      contents: read  # reads the checkout the row runs in
+    # The contexts reference, "Context availability", has the row
+    # `jobs.<job_id>.strategy | github, needs, vars, inputs`, so the matrix
+    # reads the plan's runners, at each row's own label as a literal index.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "pkg: Web no-writable-files (ubuntu-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "VARIANT=no-writable-files SLOWDOWN=6", chrome: true, timeout_minutes: 36, hung: test-hung, class: sample }
+          - { name: "pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox VARIANT=no-writable-files SLOWDOWN=6", firefox: true, timeout_minutes: 36, hung: test-hung, class: sample }
+          - { name: "pkg: Web Safari, no-writable-files (macos-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=safari VARIANT=no-writable-files SLOWDOWN=6", safari: true, timeout_minutes: 36, hung: test-hung, class: sample }
+          - { name: "pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari VARIANT=no-writable-files SLOWDOWN=12", ios-simulator: true, timeout_minutes: 57, hung: test-hung, class: sample }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    steps:
+      # The steps of every generated rows job of checks.yml, written into each job
+      # unchanged by `make support-write` (`row_steps` in tool/support.yaml names this file).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the row
+        uses: whuppi/ci/actions/row@v11.0.1
+        with:
+          row: ${{ toJSON(matrix) }}
+# support:end rows
+
+  # The gate is the one required check: it judges every job it needs, and the
+  # workflow lint refuses a gate that misses one.
+  gate:
+    name: "gate: Checks"
+    # support:begin gate-needs
+    needs: [plan, pull-request-checks, rows-base, rows-pairwise, rows-portability, rows-sample, shell-lint, tool-tests]
+    # support:end gate-needs
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Judge the needed jobs
+        uses: whuppi/ci/actions/gate@v11.0.1
+        with:
+          needs: ${{ toJSON(needs) }}
+          jobs: ${{ needs.plan.outputs.jobs }}

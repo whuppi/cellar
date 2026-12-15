@@ -18,12 +18,14 @@ endif
 DART := $(FVM_FLOOR_DART)
 endif
 TEST_RESULTS_DIR ?= test-results
-TIMEOUT := $(if $(CI),--timeout=30x,)
+# The row's machine factor, passed by the row as SLOWDOWN=<n>: 1 at a desk.
+SLOWDOWN ?= 1
+TIMEOUT := --timeout=$(SLOWDOWN)x
 VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards \
-        test test-unit test-web test-tools test-example verify-example \
+        test test-unit test-web test-device test-tools test-example verify-example \
         clean
 
 # ═══════════════════════════════════════════════════════════════════
@@ -47,20 +49,16 @@ check: lint-shell analyze analyze-floor platforms test-guards support test-unit 
 # of the seam folders. Run it after a pin moves or a seam file changes.
 support:
 	@$(DART) pub get > /dev/null
-	@$(DART) pub get --directory=tool/support_matrix > /dev/null
-	@$(DART) run tool/support_matrix/bin/support_matrix.dart check
+	@DART="$(DART)" bash tool/ci_tool.sh tool/support_matrix/support.sh check
 support-write:
 	@$(DART) pub get > /dev/null
-	@$(DART) pub get --directory=tool/support_matrix > /dev/null
-	@$(DART) run tool/support_matrix/bin/support_matrix.dart write
+	@DART="$(DART)" bash tool/ci_tool.sh tool/support_matrix/support.sh write
 support-lock:
 	@$(DART) pub get > /dev/null
-	@$(DART) pub get --directory=tool/support_matrix > /dev/null
-	@DART="$(DART)" bash tool/support_matrix/lock.sh
+	@DART="$(DART)" bash tool/ci_tool.sh tool/support_matrix/lock.sh
 
 hooks:
-	@git config core.hooksPath .githooks
-	@echo "✓ git hooks active (core.hooksPath → .githooks)"
+	@bash tool/ci_tool.sh tool/ci/install_hooks.sh
 
 # ═══════════════════════════════════════════════════════════════════
 # § 2 — Analyze
@@ -112,7 +110,7 @@ analyze:
 	  $(DART) format $(FORMAT_DIRS); \
 	fi
 	@echo "=== Dart: analyze (shared core) ==="
-	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="$(FORMAT_DIRS)" EXAMPLE_DIR="" bash tool/analyze_core.sh
+	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="$(FORMAT_DIRS)" EXAMPLE_DIR="" bash tool/ci_tool.sh tool/analyze_core.sh
 
 analyze-floor:
 	@$(DART) pub get >/dev/null
@@ -124,10 +122,10 @@ analyze-floor:
 	exit $$rc
 
 platforms:
-	@DART="$(DART)" EXPECTED_PLATFORMS="android ios linux macos windows web" bash tool/platforms_gate.sh
+	@DART="$(DART)" bash tool/ci_tool.sh tool/platforms_gate.sh
 
 lint-shell:
-	@bash tool/lint_shell.sh
+	@bash tool/ci_tool.sh tool/lint_shell.sh
 
 # ═══════════════════════════════════════════════════════════════════
 # § 2b — Test-suite guards
@@ -188,10 +186,11 @@ lint-shell:
 
 test-guards:
 	@$(DART) test $(TIMEOUT) test/guards -p vm --concurrency=1
-	@./tool/check_changelog_shape.sh
+	@bash tool/ci_tool.sh tool/check_changelog_shape.sh
 	@./tool/check_migration.sh
 	@bad=$$(grep -rln "package:web/\|dart:js_interop" test/ --include="*.dart" \
 	  | grep -v "^test/runners/web_runner_test.dart" \
+	  | grep -v "^test/runners/web_no_writable_runner_test.dart" \
 	  | grep -v "^test/platform/web/" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "browser-only import outside test/platform/web/ or the web"; \
@@ -263,16 +262,16 @@ test-guards:
 	  rel=$${f#test/}; \
 	  case "$$f" in \
 	    test/platform/web/*) \
-	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (web-only battery in native runner)\n"; \
+	      grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (web-only battery in native runner)\n"; \
 	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart && bad="$$bad$$f (web-only battery in native file system runner)\n"; \
-	      grep -q "$$rel" test/runners/web_runner_test.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
+	      grep -q "$$rel" test/runners/web_batteries.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
 	    test/platform/native/*) \
 	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart || bad="$$bad$$f (missing from native file system runner)\n"; \
-	      grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (vm-only battery in native runner)\n"; \
-	      grep -q "$$rel" test/runners/web_runner_test.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; ;; \
+	      grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (vm-only battery in native runner)\n"; \
+	      grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; ;; \
 	    *) \
-	      grep -q "$$rel" test/runners/native_runner_test.dart || bad="$$bad$$f (missing from native runner)\n"; \
-	      grep -q "$$rel" test/runners/web_runner_test.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
+	      grep -q "$$rel" test/runners/native_batteries.dart || bad="$$bad$$f (missing from native runner)\n"; \
+	      grep -q "$$rel" test/runners/web_batteries.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
 	  esac; \
 	done; \
 	if [ -n "$$bad" ]; then \
@@ -282,7 +281,7 @@ test-guards:
 	for f in $$(find test/example -name "*_battery.dart"); do \
 	  rel=$${f#test/}; \
 	  grep -q "$$rel" test/runners/example_runner_test.dart || bad="$$bad$$f (missing from example runner)\n"; \
-	  grep -q "$$rel" test/runners/web_runner_test.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
+	  grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
 	done; \
 	if [ -n "$$bad" ]; then \
 	  echo "example battery/runner violation:"; \
@@ -291,8 +290,8 @@ test-guards:
 	for f in $$(find test/stress -name "*_battery.dart"); do \
 	  rel=$${f#test/}; \
 	  grep -q "$$rel" test/runners/native_stress_runner_test.dart || bad="$$bad$$f (missing from native stress runner)\n"; \
-	  grep -q "$$rel" test/runners/native_runner_test.dart && bad="$$bad$$f (stress battery in native runner)\n"; \
-	  grep -q "$$rel" test/runners/web_runner_test.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
+	  grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (stress battery in native runner)\n"; \
+	  grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
 	done; \
 	if [ -n "$$bad" ]; then \
 	  echo "stress battery/runner violation:"; \
@@ -357,6 +356,20 @@ test-example:
 	@mkdir -p $(TEST_RESULTS_DIR)
 	@$(DART) test $(TIMEOUT) test/runners/example_runner_test.dart --file-reporter json:$(TEST_RESULTS_DIR)/example.json
 
+# cellar's own suite inside a Flutter app on a phone: test_app/ runs
+# integration_test/suite_test.dart on the one phone that is booted. DEVICE is
+# the iOS simulator's UDID, which whuppi/ci's ios-simulator capability exports,
+# or else the serial of the Android emulator that adb lists as ready (the
+# android-emulator capability exports none, and puts adb on the target's path);
+# the target fails when neither is found.
+DEVICE ?= $(or $(IOS_SIMULATOR_UDID),$(shell adb devices 2>/dev/null | awk 'NR > 1 && $$2 == "device" { print $$1; exit }'))
+
+test-device:
+	@test -n "$(DEVICE)" || { echo "test-device: no phone is booted; boot an iOS simulator or an Android emulator, or pass DEVICE=<id>"; exit 1; }
+	@echo "=== Device: cellar's suite in test_app on $(DEVICE) ==="
+	@mkdir -p $(TEST_RESULTS_DIR)
+	@cd test_app && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json
+
 verify-example:
 	@mkdir -p build
 	@case "$$(uname -s)" in MINGW*|MSYS*|CYGWIN*) out=build/example_cli.exe ;; *) out=build/example_cli ;; esac; \
@@ -365,14 +378,26 @@ verify-example:
 
 # The browser is a variable: `make test-web BROWSER=firefox` (or safari, on a
 # Mac; or iphone-safari, with an iOS simulator booted: dart_test.yaml names
-# tool/phone_browser.sh as that browser's program, found on PATH). Chrome is the default and what `make check` runs. A row of the support
+# phone_browser.sh as that browser's program, found on PATH). Chrome is the default and what `make check` runs. A row of the support
 # file passes BROWSER as its make argument. What each browser needs on a CI
 # machine (Firefox's persistence prompt answered, Safari's automation switched
 # on) is set up by the row's `firefox: true` or `safari: true`, never here.
 BROWSER ?= chrome
 
+# VARIANT picks the runner: `normal` is every battery as it is; `no-writable-files`
+# runs them in a page whose file handles have no `createWritable`, the path
+# Safari before 26 takes. Its rows of the support file pass it as VARIANT.
+VARIANT ?= normal
+ifeq ($(VARIANT),normal)
+WEB_RUNNER := test/runners/web_runner_test.dart
+else ifeq ($(VARIANT),no-writable-files)
+WEB_RUNNER := test/runners/web_no_writable_runner_test.dart
+else
+$(error VARIANT must be normal or no-writable-files, not $(VARIANT))
+endif
+
 test-web:
-	@echo "=== Web: batteries + IndexedDB + Blob in real $(BROWSER) (dart test) ==="
+	@echo "=== Web: batteries + IndexedDB + Blob in real $(BROWSER), variant $(VARIANT) (dart test) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
 	@if [ "$(BROWSER)" = "chrome" ] && [ "$$(uname -s)" = "Linux" ] && [ -n "$$CI" ]; then \
 	  base="$${CHROME_EXECUTABLE:-$$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)}"; \
@@ -380,9 +405,17 @@ test-web:
 	  chmod +x $(TEST_RESULTS_DIR)/chrome-ci; \
 	  export CHROME_EXECUTABLE="$$PWD/$(TEST_RESULTS_DIR)/chrome-ci"; \
 	fi; \
+	CI_ROOT=$$(bash tool/ci_tool.sh --root); \
 	rm -f $(TEST_RESULTS_DIR)/web.json; \
-	PATH="$$PWD/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
-	$(DART) tool/web_report_check.dart $(TEST_RESULTS_DIR)/web.json $(BROWSER)
+	PATH="$$CI_ROOT/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
+	$(DART) "$$CI_ROOT/tool/web_report_check.dart" $(TEST_RESULTS_DIR)/web.json $(BROWSER)
+
+# Names every test that started in a run and never finished, from the json
+# reporter files of the test targets: a bound that could not fire (a blocked
+# isolate, a browser that died) still leaves its name. Exits 0 always; it names
+# the hang and does not judge it.
+test-hung:
+	@$(DART) run tool/hung_tests.dart $(TEST_RESULTS_DIR)
 
 # ═══════════════════════════════════════════════════════════════════
 # § 4 — Clean

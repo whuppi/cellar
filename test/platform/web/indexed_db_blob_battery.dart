@@ -115,8 +115,8 @@ void runIndexedDbBlobBattery() {
           await backend.delete('media/large');
         }
       },
-      // The test writes 600 MiB twice, so its time follows the disk: 6.8 to 21.7 s over eight runs on one machine, the slow ones beside another suite or right after another run of this test. The bound is three times the slowest.
-      timeout: t(65),
+      // The test writes 600 MiB twice, so its time follows the disk: 6.8 to 21.7 s over eight runs on one machine, the slow ones beside another suite or right after another run of this test. The bound is 60, the longest a test may state: 2.8 times the slowest run.
+      timeout: t(60),
     );
 
     test('the handle is a blob URL of a file, with the content type', () async {

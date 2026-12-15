@@ -2695,7 +2695,7 @@ test/
   stress/       batteries tagged `stress`: two processes or isolates on one
                 real folder for thousands of commits
   runners/
-    native_runner_test.dart         every platform-blind battery on the VM
+    native_runner_test.dart         every platform-blind battery on the VM (the list is native_batteries.dart)
     native_file_system_runner_test.dart
                                     every battery of platform/native/
     native_model_<mode>_runner_test.dart

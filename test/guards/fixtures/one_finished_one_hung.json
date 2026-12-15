@@ -1,0 +1,7 @@
+{"protocolVersion":"0.1.1","runnerVersion":"1.33.0","pid":1,"type":"start","time":0}
+{"type":"testStart","test":{"id":1,"name":"loading test/a_test.dart","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null,"root_line":null,"root_column":null,"root_url":null},"time":1}
+{"type":"testDone","testID":1,"result":"success","skipped":false,"hidden":true,"time":5}
+{"type":"testStart","test":{"id":2,"name":"finished test","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null,"root_line":null,"root_column":null,"root_url":null},"time":6}
+{"type":"testDone","testID":2,"result":"success","skipped":false,"hidden":false,"time":9}
+{"type":"testStart","test":{"id":3,"name":"blocked isolate: a busy loop","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null,"root_line":null,"root_column":null,"root_url":null},"time":10}
+{"type":"testStart","test":{"id":4,"na

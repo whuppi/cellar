@@ -1499,5 +1499,1711 @@
         "safari_ios": "7"
       }
     }
-  ]
+  ],
+  "engines": {
+    "chrome": {
+      "1": {
+        "engine": "WebKit",
+        "engine_version": "528"
+      },
+      "10": {
+        "engine": "WebKit",
+        "engine_version": "534.16"
+      },
+      "100": {
+        "engine": "Blink",
+        "engine_version": "100"
+      },
+      "101": {
+        "engine": "Blink",
+        "engine_version": "101"
+      },
+      "102": {
+        "engine": "Blink",
+        "engine_version": "102"
+      },
+      "103": {
+        "engine": "Blink",
+        "engine_version": "103"
+      },
+      "104": {
+        "engine": "Blink",
+        "engine_version": "104"
+      },
+      "105": {
+        "engine": "Blink",
+        "engine_version": "105"
+      },
+      "106": {
+        "engine": "Blink",
+        "engine_version": "106"
+      },
+      "107": {
+        "engine": "Blink",
+        "engine_version": "107"
+      },
+      "108": {
+        "engine": "Blink",
+        "engine_version": "108"
+      },
+      "109": {
+        "engine": "Blink",
+        "engine_version": "109"
+      },
+      "11": {
+        "engine": "WebKit",
+        "engine_version": "534.24"
+      },
+      "110": {
+        "engine": "Blink",
+        "engine_version": "110"
+      },
+      "111": {
+        "engine": "Blink",
+        "engine_version": "111"
+      },
+      "112": {
+        "engine": "Blink",
+        "engine_version": "112"
+      },
+      "113": {
+        "engine": "Blink",
+        "engine_version": "113"
+      },
+      "114": {
+        "engine": "Blink",
+        "engine_version": "114"
+      },
+      "115": {
+        "engine": "Blink",
+        "engine_version": "115"
+      },
+      "116": {
+        "engine": "Blink",
+        "engine_version": "116"
+      },
+      "117": {
+        "engine": "Blink",
+        "engine_version": "117"
+      },
+      "118": {
+        "engine": "Blink",
+        "engine_version": "118"
+      },
+      "119": {
+        "engine": "Blink",
+        "engine_version": "119"
+      },
+      "12": {
+        "engine": "WebKit",
+        "engine_version": "534.30"
+      },
+      "120": {
+        "engine": "Blink",
+        "engine_version": "120"
+      },
+      "121": {
+        "engine": "Blink",
+        "engine_version": "121"
+      },
+      "122": {
+        "engine": "Blink",
+        "engine_version": "122"
+      },
+      "123": {
+        "engine": "Blink",
+        "engine_version": "123"
+      },
+      "124": {
+        "engine": "Blink",
+        "engine_version": "124"
+      },
+      "125": {
+        "engine": "Blink",
+        "engine_version": "125"
+      },
+      "126": {
+        "engine": "Blink",
+        "engine_version": "126"
+      },
+      "127": {
+        "engine": "Blink",
+        "engine_version": "127"
+      },
+      "128": {
+        "engine": "Blink",
+        "engine_version": "128"
+      },
+      "129": {
+        "engine": "Blink",
+        "engine_version": "129"
+      },
+      "13": {
+        "engine": "WebKit",
+        "engine_version": "535.1"
+      },
+      "130": {
+        "engine": "Blink",
+        "engine_version": "130"
+      },
+      "131": {
+        "engine": "Blink",
+        "engine_version": "131"
+      },
+      "132": {
+        "engine": "Blink",
+        "engine_version": "132"
+      },
+      "133": {
+        "engine": "Blink",
+        "engine_version": "133"
+      },
+      "134": {
+        "engine": "Blink",
+        "engine_version": "134"
+      },
+      "135": {
+        "engine": "Blink",
+        "engine_version": "135"
+      },
+      "136": {
+        "engine": "Blink",
+        "engine_version": "136"
+      },
+      "137": {
+        "engine": "Blink",
+        "engine_version": "137"
+      },
+      "138": {
+        "engine": "Blink",
+        "engine_version": "138"
+      },
+      "139": {
+        "engine": "Blink",
+        "engine_version": "139"
+      },
+      "14": {
+        "engine": "WebKit",
+        "engine_version": "535.1"
+      },
+      "140": {
+        "engine": "Blink",
+        "engine_version": "140"
+      },
+      "141": {
+        "engine": "Blink",
+        "engine_version": "141"
+      },
+      "142": {
+        "engine": "Blink",
+        "engine_version": "142"
+      },
+      "143": {
+        "engine": "Blink",
+        "engine_version": "143"
+      },
+      "144": {
+        "engine": "Blink",
+        "engine_version": "144"
+      },
+      "145": {
+        "engine": "Blink",
+        "engine_version": "145"
+      },
+      "146": {
+        "engine": "Blink",
+        "engine_version": "146"
+      },
+      "147": {
+        "engine": "Blink",
+        "engine_version": "147"
+      },
+      "148": {
+        "engine": "Blink",
+        "engine_version": "148"
+      },
+      "149": {
+        "engine": "Blink",
+        "engine_version": "149"
+      },
+      "15": {
+        "engine": "WebKit",
+        "engine_version": "535.2"
+      },
+      "150": {
+        "engine": "Blink",
+        "engine_version": "150"
+      },
+      "151": {
+        "engine": "Blink",
+        "engine_version": "151"
+      },
+      "152": {
+        "engine": "Blink",
+        "engine_version": "152"
+      },
+      "153": {
+        "engine": "Blink",
+        "engine_version": "153"
+      },
+      "154": {
+        "engine": "Blink",
+        "engine_version": "154"
+      },
+      "155": {
+        "engine": "Blink",
+        "engine_version": "155"
+      },
+      "156": {
+        "engine": "Blink",
+        "engine_version": "156"
+      },
+      "157": {
+        "engine": "Blink",
+        "engine_version": "157"
+      },
+      "158": {
+        "engine": "Blink",
+        "engine_version": "158"
+      },
+      "159": {
+        "engine": "Blink",
+        "engine_version": "159"
+      },
+      "16": {
+        "engine": "WebKit",
+        "engine_version": "535.7"
+      },
+      "160": {
+        "engine": "Blink",
+        "engine_version": "160"
+      },
+      "161": {
+        "engine": "Blink",
+        "engine_version": "161"
+      },
+      "162": {
+        "engine": "Blink",
+        "engine_version": "162"
+      },
+      "17": {
+        "engine": "WebKit",
+        "engine_version": "535.11"
+      },
+      "18": {
+        "engine": "WebKit",
+        "engine_version": "535.19"
+      },
+      "19": {
+        "engine": "WebKit",
+        "engine_version": "536.5"
+      },
+      "2": {
+        "engine": "WebKit",
+        "engine_version": "530"
+      },
+      "20": {
+        "engine": "WebKit",
+        "engine_version": "536.10"
+      },
+      "21": {
+        "engine": "WebKit",
+        "engine_version": "537.1"
+      },
+      "22": {
+        "engine": "WebKit",
+        "engine_version": "537.4"
+      },
+      "23": {
+        "engine": "WebKit",
+        "engine_version": "537.11"
+      },
+      "24": {
+        "engine": "WebKit",
+        "engine_version": "537.17"
+      },
+      "25": {
+        "engine": "WebKit",
+        "engine_version": "537.22"
+      },
+      "26": {
+        "engine": "WebKit",
+        "engine_version": "537.31"
+      },
+      "27": {
+        "engine": "WebKit",
+        "engine_version": "537.36"
+      },
+      "28": {
+        "engine": "Blink",
+        "engine_version": "28"
+      },
+      "29": {
+        "engine": "Blink",
+        "engine_version": "29"
+      },
+      "3": {
+        "engine": "WebKit",
+        "engine_version": "532"
+      },
+      "30": {
+        "engine": "Blink",
+        "engine_version": "30"
+      },
+      "31": {
+        "engine": "Blink",
+        "engine_version": "31"
+      },
+      "32": {
+        "engine": "Blink",
+        "engine_version": "32"
+      },
+      "33": {
+        "engine": "Blink",
+        "engine_version": "33"
+      },
+      "34": {
+        "engine": "Blink",
+        "engine_version": "34"
+      },
+      "35": {
+        "engine": "Blink",
+        "engine_version": "35"
+      },
+      "36": {
+        "engine": "Blink",
+        "engine_version": "36"
+      },
+      "37": {
+        "engine": "Blink",
+        "engine_version": "37"
+      },
+      "38": {
+        "engine": "Blink",
+        "engine_version": "38"
+      },
+      "39": {
+        "engine": "Blink",
+        "engine_version": "39"
+      },
+      "4": {
+        "engine": "WebKit",
+        "engine_version": "532.5"
+      },
+      "40": {
+        "engine": "Blink",
+        "engine_version": "40"
+      },
+      "41": {
+        "engine": "Blink",
+        "engine_version": "41"
+      },
+      "42": {
+        "engine": "Blink",
+        "engine_version": "42"
+      },
+      "43": {
+        "engine": "Blink",
+        "engine_version": "43"
+      },
+      "44": {
+        "engine": "Blink",
+        "engine_version": "44"
+      },
+      "45": {
+        "engine": "Blink",
+        "engine_version": "45"
+      },
+      "46": {
+        "engine": "Blink",
+        "engine_version": "46"
+      },
+      "47": {
+        "engine": "Blink",
+        "engine_version": "47"
+      },
+      "48": {
+        "engine": "Blink",
+        "engine_version": "48"
+      },
+      "49": {
+        "engine": "Blink",
+        "engine_version": "49"
+      },
+      "5": {
+        "engine": "WebKit",
+        "engine_version": "533"
+      },
+      "50": {
+        "engine": "Blink",
+        "engine_version": "50"
+      },
+      "51": {
+        "engine": "Blink",
+        "engine_version": "51"
+      },
+      "52": {
+        "engine": "Blink",
+        "engine_version": "52"
+      },
+      "53": {
+        "engine": "Blink",
+        "engine_version": "53"
+      },
+      "54": {
+        "engine": "Blink",
+        "engine_version": "54"
+      },
+      "55": {
+        "engine": "Blink",
+        "engine_version": "55"
+      },
+      "56": {
+        "engine": "Blink",
+        "engine_version": "56"
+      },
+      "57": {
+        "engine": "Blink",
+        "engine_version": "57"
+      },
+      "58": {
+        "engine": "Blink",
+        "engine_version": "58"
+      },
+      "59": {
+        "engine": "Blink",
+        "engine_version": "59"
+      },
+      "6": {
+        "engine": "WebKit",
+        "engine_version": "534.3"
+      },
+      "60": {
+        "engine": "Blink",
+        "engine_version": "60"
+      },
+      "61": {
+        "engine": "Blink",
+        "engine_version": "61"
+      },
+      "62": {
+        "engine": "Blink",
+        "engine_version": "62"
+      },
+      "63": {
+        "engine": "Blink",
+        "engine_version": "63"
+      },
+      "64": {
+        "engine": "Blink",
+        "engine_version": "64"
+      },
+      "65": {
+        "engine": "Blink",
+        "engine_version": "65"
+      },
+      "66": {
+        "engine": "Blink",
+        "engine_version": "66"
+      },
+      "67": {
+        "engine": "Blink",
+        "engine_version": "67"
+      },
+      "68": {
+        "engine": "Blink",
+        "engine_version": "68"
+      },
+      "69": {
+        "engine": "Blink",
+        "engine_version": "69"
+      },
+      "7": {
+        "engine": "WebKit",
+        "engine_version": "534.7"
+      },
+      "70": {
+        "engine": "Blink",
+        "engine_version": "70"
+      },
+      "71": {
+        "engine": "Blink",
+        "engine_version": "71"
+      },
+      "72": {
+        "engine": "Blink",
+        "engine_version": "72"
+      },
+      "73": {
+        "engine": "Blink",
+        "engine_version": "73"
+      },
+      "74": {
+        "engine": "Blink",
+        "engine_version": "74"
+      },
+      "75": {
+        "engine": "Blink",
+        "engine_version": "75"
+      },
+      "76": {
+        "engine": "Blink",
+        "engine_version": "76"
+      },
+      "77": {
+        "engine": "Blink",
+        "engine_version": "77"
+      },
+      "78": {
+        "engine": "Blink",
+        "engine_version": "78"
+      },
+      "79": {
+        "engine": "Blink",
+        "engine_version": "79"
+      },
+      "8": {
+        "engine": "WebKit",
+        "engine_version": "534.10"
+      },
+      "80": {
+        "engine": "Blink",
+        "engine_version": "80"
+      },
+      "81": {
+        "engine": "Blink",
+        "engine_version": "81"
+      },
+      "83": {
+        "engine": "Blink",
+        "engine_version": "83"
+      },
+      "84": {
+        "engine": "Blink",
+        "engine_version": "84"
+      },
+      "85": {
+        "engine": "Blink",
+        "engine_version": "85"
+      },
+      "86": {
+        "engine": "Blink",
+        "engine_version": "86"
+      },
+      "87": {
+        "engine": "Blink",
+        "engine_version": "87"
+      },
+      "88": {
+        "engine": "Blink",
+        "engine_version": "88"
+      },
+      "89": {
+        "engine": "Blink",
+        "engine_version": "89"
+      },
+      "9": {
+        "engine": "WebKit",
+        "engine_version": "534.13"
+      },
+      "90": {
+        "engine": "Blink",
+        "engine_version": "90"
+      },
+      "91": {
+        "engine": "Blink",
+        "engine_version": "91"
+      },
+      "92": {
+        "engine": "Blink",
+        "engine_version": "92"
+      },
+      "93": {
+        "engine": "Blink",
+        "engine_version": "93"
+      },
+      "94": {
+        "engine": "Blink",
+        "engine_version": "94"
+      },
+      "95": {
+        "engine": "Blink",
+        "engine_version": "95"
+      },
+      "96": {
+        "engine": "Blink",
+        "engine_version": "96"
+      },
+      "97": {
+        "engine": "Blink",
+        "engine_version": "97"
+      },
+      "98": {
+        "engine": "Blink",
+        "engine_version": "98"
+      },
+      "99": {
+        "engine": "Blink",
+        "engine_version": "99"
+      }
+    },
+    "chrome_android": {
+      "100": {
+        "engine": "Blink",
+        "engine_version": "100"
+      },
+      "101": {
+        "engine": "Blink",
+        "engine_version": "101"
+      },
+      "102": {
+        "engine": "Blink",
+        "engine_version": "102"
+      },
+      "103": {
+        "engine": "Blink",
+        "engine_version": "103"
+      },
+      "104": {
+        "engine": "Blink",
+        "engine_version": "104"
+      },
+      "105": {
+        "engine": "Blink",
+        "engine_version": "105"
+      },
+      "106": {
+        "engine": "Blink",
+        "engine_version": "106"
+      },
+      "107": {
+        "engine": "Blink",
+        "engine_version": "107"
+      },
+      "108": {
+        "engine": "Blink",
+        "engine_version": "108"
+      },
+      "109": {
+        "engine": "Blink",
+        "engine_version": "109"
+      },
+      "110": {
+        "engine": "Blink",
+        "engine_version": "110"
+      },
+      "111": {
+        "engine": "Blink",
+        "engine_version": "111"
+      },
+      "112": {
+        "engine": "Blink",
+        "engine_version": "112"
+      },
+      "113": {
+        "engine": "Blink",
+        "engine_version": "113"
+      },
+      "114": {
+        "engine": "Blink",
+        "engine_version": "114"
+      },
+      "115": {
+        "engine": "Blink",
+        "engine_version": "115"
+      },
+      "116": {
+        "engine": "Blink",
+        "engine_version": "116"
+      },
+      "117": {
+        "engine": "Blink",
+        "engine_version": "117"
+      },
+      "118": {
+        "engine": "Blink",
+        "engine_version": "118"
+      },
+      "119": {
+        "engine": "Blink",
+        "engine_version": "119"
+      },
+      "120": {
+        "engine": "Blink",
+        "engine_version": "120"
+      },
+      "121": {
+        "engine": "Blink",
+        "engine_version": "121"
+      },
+      "122": {
+        "engine": "Blink",
+        "engine_version": "122"
+      },
+      "123": {
+        "engine": "Blink",
+        "engine_version": "123"
+      },
+      "124": {
+        "engine": "Blink",
+        "engine_version": "124"
+      },
+      "125": {
+        "engine": "Blink",
+        "engine_version": "125"
+      },
+      "126": {
+        "engine": "Blink",
+        "engine_version": "126"
+      },
+      "127": {
+        "engine": "Blink",
+        "engine_version": "127"
+      },
+      "128": {
+        "engine": "Blink",
+        "engine_version": "128"
+      },
+      "129": {
+        "engine": "Blink",
+        "engine_version": "129"
+      },
+      "130": {
+        "engine": "Blink",
+        "engine_version": "130"
+      },
+      "131": {
+        "engine": "Blink",
+        "engine_version": "131"
+      },
+      "132": {
+        "engine": "Blink",
+        "engine_version": "132"
+      },
+      "133": {
+        "engine": "Blink",
+        "engine_version": "133"
+      },
+      "134": {
+        "engine": "Blink",
+        "engine_version": "134"
+      },
+      "135": {
+        "engine": "Blink",
+        "engine_version": "135"
+      },
+      "136": {
+        "engine": "Blink",
+        "engine_version": "136"
+      },
+      "137": {
+        "engine": "Blink",
+        "engine_version": "137"
+      },
+      "138": {
+        "engine": "Blink",
+        "engine_version": "138"
+      },
+      "139": {
+        "engine": "Blink",
+        "engine_version": "139"
+      },
+      "140": {
+        "engine": "Blink",
+        "engine_version": "140"
+      },
+      "141": {
+        "engine": "Blink",
+        "engine_version": "141"
+      },
+      "142": {
+        "engine": "Blink",
+        "engine_version": "142"
+      },
+      "143": {
+        "engine": "Blink",
+        "engine_version": "143"
+      },
+      "144": {
+        "engine": "Blink",
+        "engine_version": "144"
+      },
+      "145": {
+        "engine": "Blink",
+        "engine_version": "145"
+      },
+      "146": {
+        "engine": "Blink",
+        "engine_version": "146"
+      },
+      "147": {
+        "engine": "Blink",
+        "engine_version": "147"
+      },
+      "148": {
+        "engine": "Blink",
+        "engine_version": "148"
+      },
+      "149": {
+        "engine": "Blink",
+        "engine_version": "149"
+      },
+      "150": {
+        "engine": "Blink",
+        "engine_version": "150"
+      },
+      "151": {
+        "engine": "Blink",
+        "engine_version": "151"
+      },
+      "152": {
+        "engine": "Blink",
+        "engine_version": "152"
+      },
+      "153": {
+        "engine": "Blink",
+        "engine_version": "153"
+      },
+      "154": {
+        "engine": "Blink",
+        "engine_version": "154"
+      },
+      "155": {
+        "engine": "Blink",
+        "engine_version": "155"
+      },
+      "156": {
+        "engine": "Blink",
+        "engine_version": "156"
+      },
+      "157": {
+        "engine": "Blink",
+        "engine_version": "157"
+      },
+      "158": {
+        "engine": "Blink",
+        "engine_version": "158"
+      },
+      "159": {
+        "engine": "Blink",
+        "engine_version": "159"
+      },
+      "160": {
+        "engine": "Blink",
+        "engine_version": "160"
+      },
+      "161": {
+        "engine": "Blink",
+        "engine_version": "161"
+      },
+      "162": {
+        "engine": "Blink",
+        "engine_version": "162"
+      },
+      "18": {
+        "engine": "WebKit",
+        "engine_version": "535.19"
+      },
+      "25": {
+        "engine": "WebKit",
+        "engine_version": "537.22"
+      },
+      "26": {
+        "engine": "WebKit",
+        "engine_version": "537.31"
+      },
+      "27": {
+        "engine": "WebKit",
+        "engine_version": "537.36"
+      },
+      "28": {
+        "engine": "Blink",
+        "engine_version": "28"
+      },
+      "29": {
+        "engine": "Blink",
+        "engine_version": "29"
+      },
+      "30": {
+        "engine": "Blink",
+        "engine_version": "30"
+      },
+      "31": {
+        "engine": "Blink",
+        "engine_version": "31"
+      },
+      "32": {
+        "engine": "Blink",
+        "engine_version": "32"
+      },
+      "33": {
+        "engine": "Blink",
+        "engine_version": "33"
+      },
+      "34": {
+        "engine": "Blink",
+        "engine_version": "34"
+      },
+      "35": {
+        "engine": "Blink",
+        "engine_version": "35"
+      },
+      "36": {
+        "engine": "Blink",
+        "engine_version": "36"
+      },
+      "37": {
+        "engine": "Blink",
+        "engine_version": "37"
+      },
+      "38": {
+        "engine": "Blink",
+        "engine_version": "38"
+      },
+      "39": {
+        "engine": "Blink",
+        "engine_version": "39"
+      },
+      "40": {
+        "engine": "Blink",
+        "engine_version": "40"
+      },
+      "41": {
+        "engine": "Blink",
+        "engine_version": "41"
+      },
+      "42": {
+        "engine": "Blink",
+        "engine_version": "42"
+      },
+      "43": {
+        "engine": "Blink",
+        "engine_version": "43"
+      },
+      "44": {
+        "engine": "Blink",
+        "engine_version": "44"
+      },
+      "45": {
+        "engine": "Blink",
+        "engine_version": "45"
+      },
+      "46": {
+        "engine": "Blink",
+        "engine_version": "46"
+      },
+      "47": {
+        "engine": "Blink",
+        "engine_version": "47"
+      },
+      "48": {
+        "engine": "Blink",
+        "engine_version": "48"
+      },
+      "49": {
+        "engine": "Blink",
+        "engine_version": "49"
+      },
+      "50": {
+        "engine": "Blink",
+        "engine_version": "50"
+      },
+      "51": {
+        "engine": "Blink",
+        "engine_version": "51"
+      },
+      "52": {
+        "engine": "Blink",
+        "engine_version": "52"
+      },
+      "53": {
+        "engine": "Blink",
+        "engine_version": "53"
+      },
+      "54": {
+        "engine": "Blink",
+        "engine_version": "54"
+      },
+      "55": {
+        "engine": "Blink",
+        "engine_version": "55"
+      },
+      "56": {
+        "engine": "Blink",
+        "engine_version": "56"
+      },
+      "57": {
+        "engine": "Blink",
+        "engine_version": "57"
+      },
+      "58": {
+        "engine": "Blink",
+        "engine_version": "58"
+      },
+      "59": {
+        "engine": "Blink",
+        "engine_version": "59"
+      },
+      "60": {
+        "engine": "Blink",
+        "engine_version": "60"
+      },
+      "61": {
+        "engine": "Blink",
+        "engine_version": "61"
+      },
+      "62": {
+        "engine": "Blink",
+        "engine_version": "62"
+      },
+      "63": {
+        "engine": "Blink",
+        "engine_version": "63"
+      },
+      "64": {
+        "engine": "Blink",
+        "engine_version": "64"
+      },
+      "65": {
+        "engine": "Blink",
+        "engine_version": "65"
+      },
+      "66": {
+        "engine": "Blink",
+        "engine_version": "66"
+      },
+      "67": {
+        "engine": "Blink",
+        "engine_version": "67"
+      },
+      "68": {
+        "engine": "Blink",
+        "engine_version": "68"
+      },
+      "69": {
+        "engine": "Blink",
+        "engine_version": "69"
+      },
+      "70": {
+        "engine": "Blink",
+        "engine_version": "70"
+      },
+      "71": {
+        "engine": "Blink",
+        "engine_version": "71"
+      },
+      "72": {
+        "engine": "Blink",
+        "engine_version": "72"
+      },
+      "73": {
+        "engine": "Blink",
+        "engine_version": "73"
+      },
+      "74": {
+        "engine": "Blink",
+        "engine_version": "74"
+      },
+      "75": {
+        "engine": "Blink",
+        "engine_version": "75"
+      },
+      "76": {
+        "engine": "Blink",
+        "engine_version": "76"
+      },
+      "77": {
+        "engine": "Blink",
+        "engine_version": "77"
+      },
+      "78": {
+        "engine": "Blink",
+        "engine_version": "78"
+      },
+      "79": {
+        "engine": "Blink",
+        "engine_version": "79"
+      },
+      "80": {
+        "engine": "Blink",
+        "engine_version": "80"
+      },
+      "81": {
+        "engine": "Blink",
+        "engine_version": "81"
+      },
+      "83": {
+        "engine": "Blink",
+        "engine_version": "83"
+      },
+      "84": {
+        "engine": "Blink",
+        "engine_version": "84"
+      },
+      "85": {
+        "engine": "Blink",
+        "engine_version": "85"
+      },
+      "86": {
+        "engine": "Blink",
+        "engine_version": "86"
+      },
+      "87": {
+        "engine": "Blink",
+        "engine_version": "87"
+      },
+      "88": {
+        "engine": "Blink",
+        "engine_version": "88"
+      },
+      "89": {
+        "engine": "Blink",
+        "engine_version": "89"
+      },
+      "90": {
+        "engine": "Blink",
+        "engine_version": "90"
+      },
+      "91": {
+        "engine": "Blink",
+        "engine_version": "91"
+      },
+      "92": {
+        "engine": "Blink",
+        "engine_version": "92"
+      },
+      "93": {
+        "engine": "Blink",
+        "engine_version": "93"
+      },
+      "94": {
+        "engine": "Blink",
+        "engine_version": "94"
+      },
+      "95": {
+        "engine": "Blink",
+        "engine_version": "95"
+      },
+      "96": {
+        "engine": "Blink",
+        "engine_version": "96"
+      },
+      "97": {
+        "engine": "Blink",
+        "engine_version": "97"
+      },
+      "98": {
+        "engine": "Blink",
+        "engine_version": "98"
+      },
+      "99": {
+        "engine": "Blink",
+        "engine_version": "99"
+      }
+    },
+    "safari": {
+      "1": {
+        "engine": "WebKit",
+        "engine_version": "85"
+      },
+      "1.1": {
+        "engine": "WebKit",
+        "engine_version": "100"
+      },
+      "1.2": {
+        "engine": "WebKit",
+        "engine_version": "125"
+      },
+      "1.3": {
+        "engine": "WebKit",
+        "engine_version": "312"
+      },
+      "10": {
+        "engine": "WebKit",
+        "engine_version": "602.1.50"
+      },
+      "10.1": {
+        "engine": "WebKit",
+        "engine_version": "603.2.1"
+      },
+      "11": {
+        "engine": "WebKit",
+        "engine_version": "604.2.4"
+      },
+      "11.1": {
+        "engine": "WebKit",
+        "engine_version": "605.1.33"
+      },
+      "12": {
+        "engine": "WebKit",
+        "engine_version": "606.1.36"
+      },
+      "12.1": {
+        "engine": "WebKit",
+        "engine_version": "607.1.40"
+      },
+      "13": {
+        "engine": "WebKit",
+        "engine_version": "608.2.11"
+      },
+      "13.1": {
+        "engine": "WebKit",
+        "engine_version": "609.1.20"
+      },
+      "14": {
+        "engine": "WebKit",
+        "engine_version": "610.1.28"
+      },
+      "14.1": {
+        "engine": "WebKit",
+        "engine_version": "611.1.21"
+      },
+      "15": {
+        "engine": "WebKit",
+        "engine_version": "612.1.27"
+      },
+      "15.1": {
+        "engine": "WebKit",
+        "engine_version": "612.2.9"
+      },
+      "15.2": {
+        "engine": "WebKit",
+        "engine_version": "612.3.6"
+      },
+      "15.3": {
+        "engine": "WebKit",
+        "engine_version": "612.4.9"
+      },
+      "15.4": {
+        "engine": "WebKit",
+        "engine_version": "613.1.17"
+      },
+      "15.5": {
+        "engine": "WebKit",
+        "engine_version": "613.2.7"
+      },
+      "15.6": {
+        "engine": "WebKit",
+        "engine_version": "613.3.9"
+      },
+      "16": {
+        "engine": "WebKit",
+        "engine_version": "614.1.25"
+      },
+      "16.1": {
+        "engine": "WebKit",
+        "engine_version": "614.2.9"
+      },
+      "16.2": {
+        "engine": "WebKit",
+        "engine_version": "614.3.7"
+      },
+      "16.3": {
+        "engine": "WebKit",
+        "engine_version": "614.4.6"
+      },
+      "16.4": {
+        "engine": "WebKit",
+        "engine_version": "615.1.26"
+      },
+      "16.5": {
+        "engine": "WebKit",
+        "engine_version": "615.2.9"
+      },
+      "16.6": {
+        "engine": "WebKit",
+        "engine_version": "615.3.12"
+      },
+      "17": {
+        "engine": "WebKit",
+        "engine_version": "616.1.27"
+      },
+      "17.1": {
+        "engine": "WebKit",
+        "engine_version": "616.2.9"
+      },
+      "17.2": {
+        "engine": "WebKit",
+        "engine_version": "617.1.17"
+      },
+      "17.3": {
+        "engine": "WebKit",
+        "engine_version": "617.2.4"
+      },
+      "17.4": {
+        "engine": "WebKit",
+        "engine_version": "618.1.15"
+      },
+      "17.5": {
+        "engine": "WebKit",
+        "engine_version": "618.2.12"
+      },
+      "17.6": {
+        "engine": "WebKit",
+        "engine_version": "618.3.11"
+      },
+      "18": {
+        "engine": "WebKit",
+        "engine_version": "619.1.26"
+      },
+      "18.1": {
+        "engine": "WebKit",
+        "engine_version": "619.2.8"
+      },
+      "18.2": {
+        "engine": "WebKit",
+        "engine_version": "620.1.16"
+      },
+      "18.3": {
+        "engine": "WebKit",
+        "engine_version": "620.2.4"
+      },
+      "18.4": {
+        "engine": "WebKit",
+        "engine_version": "621.1.15"
+      },
+      "18.5": {
+        "engine": "WebKit",
+        "engine_version": "621.2.5"
+      },
+      "18.6": {
+        "engine": "WebKit",
+        "engine_version": "621.3.11"
+      },
+      "2": {
+        "engine": "WebKit",
+        "engine_version": "412"
+      },
+      "26": {
+        "engine": "WebKit",
+        "engine_version": "622.1.22"
+      },
+      "26.1": {
+        "engine": "WebKit",
+        "engine_version": "622.2.11"
+      },
+      "26.2": {
+        "engine": "WebKit",
+        "engine_version": "623.1.14"
+      },
+      "26.3": {
+        "engine": "WebKit",
+        "engine_version": "623.2.7"
+      },
+      "26.4": {
+        "engine": "WebKit",
+        "engine_version": "624.1.16"
+      },
+      "26.5": {
+        "engine": "WebKit",
+        "engine_version": "624.2.5"
+      },
+      "26.6": {
+        "engine": "WebKit",
+        "engine_version": "624.4.5"
+      },
+      "27": {
+        "engine": "WebKit",
+        "engine_version": "625.1.29"
+      },
+      "27.1": {
+        "engine": "WebKit",
+        "engine_version": "625.1.29"
+      },
+      "27.2": {
+        "engine": "WebKit",
+        "engine_version": "625.2.8"
+      },
+      "27.3": {
+        "engine": "WebKit",
+        "engine_version": "626.1.29"
+      },
+      "3": {
+        "engine": "WebKit",
+        "engine_version": "523.10"
+      },
+      "3.1": {
+        "engine": "WebKit",
+        "engine_version": "525.13"
+      },
+      "4": {
+        "engine": "WebKit",
+        "engine_version": "530.17"
+      },
+      "5": {
+        "engine": "WebKit",
+        "engine_version": "533.16"
+      },
+      "5.1": {
+        "engine": "WebKit",
+        "engine_version": "534.48"
+      },
+      "6": {
+        "engine": "WebKit",
+        "engine_version": "536.25"
+      },
+      "7": {
+        "engine": "WebKit",
+        "engine_version": "537.71"
+      },
+      "8": {
+        "engine": "WebKit",
+        "engine_version": "538.35"
+      },
+      "9": {
+        "engine": "WebKit",
+        "engine_version": "601.1.56"
+      },
+      "9.1": {
+        "engine": "WebKit",
+        "engine_version": "601.5.17"
+      }
+    },
+    "safari_ios": {
+      "1": {
+        "engine": "WebKit",
+        "engine_version": "522.11"
+      },
+      "10": {
+        "engine": "WebKit",
+        "engine_version": "602.1.50"
+      },
+      "10.3": {
+        "engine": "WebKit",
+        "engine_version": "603.2.1"
+      },
+      "11": {
+        "engine": "WebKit",
+        "engine_version": "604.2.4"
+      },
+      "11.3": {
+        "engine": "WebKit",
+        "engine_version": "605.1.33"
+      },
+      "12": {
+        "engine": "WebKit",
+        "engine_version": "606.1.36"
+      },
+      "12.2": {
+        "engine": "WebKit",
+        "engine_version": "607.1.40"
+      },
+      "13": {
+        "engine": "WebKit",
+        "engine_version": "608.2.11"
+      },
+      "13.4": {
+        "engine": "WebKit",
+        "engine_version": "609.1.20"
+      },
+      "14": {
+        "engine": "WebKit",
+        "engine_version": "610.1.28"
+      },
+      "14.5": {
+        "engine": "WebKit",
+        "engine_version": "611.1.21"
+      },
+      "15": {
+        "engine": "WebKit",
+        "engine_version": "612.1.27"
+      },
+      "15.1": {
+        "engine": "WebKit",
+        "engine_version": "612.2.9"
+      },
+      "15.2": {
+        "engine": "WebKit",
+        "engine_version": "612.3.6"
+      },
+      "15.3": {
+        "engine": "WebKit",
+        "engine_version": "612.4.9"
+      },
+      "15.4": {
+        "engine": "WebKit",
+        "engine_version": "613.1.17"
+      },
+      "15.5": {
+        "engine": "WebKit",
+        "engine_version": "613.2.7"
+      },
+      "15.6": {
+        "engine": "WebKit",
+        "engine_version": "613.3.9"
+      },
+      "16": {
+        "engine": "WebKit",
+        "engine_version": "614.1.25"
+      },
+      "16.1": {
+        "engine": "WebKit",
+        "engine_version": "614.2.9"
+      },
+      "16.2": {
+        "engine": "WebKit",
+        "engine_version": "614.3.7"
+      },
+      "16.3": {
+        "engine": "WebKit",
+        "engine_version": "614.4.6"
+      },
+      "16.4": {
+        "engine": "WebKit",
+        "engine_version": "615.1.26"
+      },
+      "16.5": {
+        "engine": "WebKit",
+        "engine_version": "615.2.9"
+      },
+      "16.6": {
+        "engine": "WebKit",
+        "engine_version": "615.3.12"
+      },
+      "17": {
+        "engine": "WebKit",
+        "engine_version": "616.1.27"
+      },
+      "17.1": {
+        "engine": "WebKit",
+        "engine_version": "616.2.9"
+      },
+      "17.2": {
+        "engine": "WebKit",
+        "engine_version": "617.1.17"
+      },
+      "17.3": {
+        "engine": "WebKit",
+        "engine_version": "617.2.4"
+      },
+      "17.4": {
+        "engine": "WebKit",
+        "engine_version": "618.1.15"
+      },
+      "17.5": {
+        "engine": "WebKit",
+        "engine_version": "618.2.12"
+      },
+      "17.6": {
+        "engine": "WebKit",
+        "engine_version": "618.3.11"
+      },
+      "18": {
+        "engine": "WebKit",
+        "engine_version": "619.1.26"
+      },
+      "18.1": {
+        "engine": "WebKit",
+        "engine_version": "619.2.8"
+      },
+      "18.2": {
+        "engine": "WebKit",
+        "engine_version": "620.1.16"
+      },
+      "18.3": {
+        "engine": "WebKit",
+        "engine_version": "620.2.4"
+      },
+      "18.4": {
+        "engine": "WebKit",
+        "engine_version": "621.1.15"
+      },
+      "18.5": {
+        "engine": "WebKit",
+        "engine_version": "621.2.5"
+      },
+      "18.6": {
+        "engine": "WebKit",
+        "engine_version": "621.3.11"
+      },
+      "2": {
+        "engine": "WebKit",
+        "engine_version": "525.18"
+      },
+      "26": {
+        "engine": "WebKit",
+        "engine_version": "622.1.22"
+      },
+      "26.1": {
+        "engine": "WebKit",
+        "engine_version": "622.2.11"
+      },
+      "26.2": {
+        "engine": "WebKit",
+        "engine_version": "623.1.14"
+      },
+      "26.3": {
+        "engine": "WebKit",
+        "engine_version": "623.2.7"
+      },
+      "26.4": {
+        "engine": "WebKit",
+        "engine_version": "624.1.16"
+      },
+      "26.5": {
+        "engine": "WebKit",
+        "engine_version": "624.2.5"
+      },
+      "26.6": {
+        "engine": "WebKit",
+        "engine_version": "624.4.5"
+      },
+      "27": {
+        "engine": "WebKit",
+        "engine_version": "625.1.29"
+      },
+      "27.1": {
+        "engine": "WebKit",
+        "engine_version": "625.1.29"
+      },
+      "27.2": {
+        "engine": "WebKit",
+        "engine_version": "625.2.8"
+      },
+      "27.3": {
+        "engine": "WebKit",
+        "engine_version": "626.1.29"
+      },
+      "3": {
+        "engine": "WebKit",
+        "engine_version": "528.18"
+      },
+      "3.2": {
+        "engine": "WebKit",
+        "engine_version": "531.21"
+      },
+      "4": {
+        "engine": "WebKit",
+        "engine_version": "532.9"
+      },
+      "4.2": {
+        "engine": "WebKit",
+        "engine_version": "533.17"
+      },
+      "5": {
+        "engine": "WebKit",
+        "engine_version": "534.46"
+      },
+      "6": {
+        "engine": "WebKit",
+        "engine_version": "536.26"
+      },
+      "7": {
+        "engine": "WebKit",
+        "engine_version": "537.51"
+      },
+      "8": {
+        "engine": "WebKit",
+        "engine_version": "600.1.4"
+      },
+      "9": {
+        "engine": "WebKit",
+        "engine_version": "601.1.56"
+      },
+      "9.3": {
+        "engine": "WebKit",
+        "engine_version": "601.5.17"
+      }
+    }
+  }
 }
