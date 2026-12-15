@@ -4,6 +4,6 @@
   with:
     persist-credentials: false
 - name: Run the row
-  uses: whuppi/ci/actions/row@v11.0.1
+  uses: whuppi/ci/actions/row@v11.0.2
   with:
     row: ${{ toJSON(matrix) }}

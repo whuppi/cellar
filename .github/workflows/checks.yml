@@ -48,7 +48,7 @@ jobs:
         with:
           persist-credentials: false
       - id: decide
-        uses: whuppi/ci/actions/plan@v11.0.1
+        uses: whuppi/ci/actions/plan@v11.0.2
         with:
           event: ${{ github.event_name }}
           action: ${{ github.event.action }}
@@ -103,7 +103,7 @@ jobs:
     name: "static: Pull request checks"
     permissions:
       contents: read
-    uses: whuppi/ci/.github/workflows/pr-checks.yml@v11.0.1
+    uses: whuppi/ci/.github/workflows/pr-checks.yml@v11.0.2
 
   # Every row of tool/support.yaml: each check on each system it serves, the way
   # a package runs a row. The jobs between the markers are generated whole by
@@ -156,7 +156,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run the row
-        uses: whuppi/ci/actions/row@v11.0.1
+        uses: whuppi/ci/actions/row@v11.0.2
         with:
           row: ${{ toJSON(matrix) }}
   rows-pairwise:
@@ -183,7 +183,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run the row
-        uses: whuppi/ci/actions/row@v11.0.1
+        uses: whuppi/ci/actions/row@v11.0.2
         with:
           row: ${{ toJSON(matrix) }}
   rows-portability:
@@ -221,7 +221,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run the row
-        uses: whuppi/ci/actions/row@v11.0.1
+        uses: whuppi/ci/actions/row@v11.0.2
         with:
           row: ${{ toJSON(matrix) }}
   rows-sample:
@@ -250,7 +250,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run the row
-        uses: whuppi/ci/actions/row@v11.0.1
+        uses: whuppi/ci/actions/row@v11.0.2
         with:
           row: ${{ toJSON(matrix) }}
 # support:end rows
@@ -268,7 +268,7 @@ jobs:
     permissions: {}
     steps:
       - name: Judge the needed jobs
-        uses: whuppi/ci/actions/gate@v11.0.1
+        uses: whuppi/ci/actions/gate@v11.0.2
         with:
           needs: ${{ toJSON(needs) }}
           jobs: ${{ needs.plan.outputs.jobs }}
