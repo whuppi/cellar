@@ -25,7 +25,7 @@ Timeout t(int seconds) {
 }
 
 /// The longest bound a test may state, in seconds at a desk. The row guard
-/// adds it, times the row's `SLOW`, to each test row's limit (`inner_limit`
+/// adds it, times the row's `SLOWDOWN`, to each test row's limit (`inner_limit_seconds`
 /// in tool/support.yaml); `make test-guards` checks the two agree.
 const int longestSeconds = 60;
 

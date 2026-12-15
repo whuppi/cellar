@@ -18,9 +18,9 @@ endif
 DART := $(FVM_FLOOR_DART)
 endif
 TEST_RESULTS_DIR ?= test-results
-# The row's machine factor, passed by the row as SLOW=<n>: 1 at a desk.
-SLOW ?= 1
-TIMEOUT := --timeout=$(SLOW)x
+# The row's machine factor, passed by the row as SLOWDOWN=<n>: 1 at a desk.
+SLOWDOWN ?= 1
+TIMEOUT := --timeout=$(SLOWDOWN)x
 VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
@@ -49,20 +49,16 @@ check: lint-shell analyze analyze-floor platforms test-guards support test-unit 
 # of the seam folders. Run it after a pin moves or a seam file changes.
 support:
 	@$(DART) pub get > /dev/null
-	@$(DART) pub get --directory=tool/support_matrix > /dev/null
-	@$(DART) run tool/support_matrix/bin/support_matrix.dart check
+	@DART="$(DART)" bash tool/ci_tool.sh tool/support_matrix/support.sh check
 support-write:
 	@$(DART) pub get > /dev/null
-	@$(DART) pub get --directory=tool/support_matrix > /dev/null
-	@$(DART) run tool/support_matrix/bin/support_matrix.dart write
+	@DART="$(DART)" bash tool/ci_tool.sh tool/support_matrix/support.sh write
 support-lock:
 	@$(DART) pub get > /dev/null
-	@$(DART) pub get --directory=tool/support_matrix > /dev/null
-	@DART="$(DART)" bash tool/support_matrix/lock.sh
+	@DART="$(DART)" bash tool/ci_tool.sh tool/support_matrix/lock.sh
 
 hooks:
-	@git config core.hooksPath .githooks
-	@echo "✓ git hooks active (core.hooksPath → .githooks)"
+	@bash tool/ci_tool.sh tool/ci/install_hooks.sh
 
 # ═══════════════════════════════════════════════════════════════════
 # § 2 — Analyze
@@ -114,7 +110,7 @@ analyze:
 	  $(DART) format $(FORMAT_DIRS); \
 	fi
 	@echo "=== Dart: analyze (shared core) ==="
-	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="$(FORMAT_DIRS)" EXAMPLE_DIR="" bash tool/analyze_core.sh
+	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="$(FORMAT_DIRS)" EXAMPLE_DIR="" bash tool/ci_tool.sh tool/analyze_core.sh
 
 analyze-floor:
 	@$(DART) pub get >/dev/null
@@ -126,10 +122,10 @@ analyze-floor:
 	exit $$rc
 
 platforms:
-	@DART="$(DART)" bash tool/platforms_gate.sh
+	@DART="$(DART)" bash tool/ci_tool.sh tool/platforms_gate.sh
 
 lint-shell:
-	@bash tool/lint_shell.sh
+	@bash tool/ci_tool.sh tool/lint_shell.sh
 
 # ═══════════════════════════════════════════════════════════════════
 # § 2b — Test-suite guards
@@ -190,7 +186,7 @@ lint-shell:
 
 test-guards:
 	@$(DART) test $(TIMEOUT) test/guards -p vm --concurrency=1
-	@./tool/check_changelog_shape.sh
+	@bash tool/ci_tool.sh tool/check_changelog_shape.sh
 	@./tool/check_migration.sh
 	@bad=$$(grep -rln "package:web/\|dart:js_interop" test/ --include="*.dart" \
 	  | grep -v "^test/runners/web_runner_test.dart" \
@@ -382,7 +378,7 @@ verify-example:
 
 # The browser is a variable: `make test-web BROWSER=firefox` (or safari, on a
 # Mac; or iphone-safari, with an iOS simulator booted: dart_test.yaml names
-# tool/phone_browser.sh as that browser's program, found on PATH). Chrome is the default and what `make check` runs. A row of the support
+# phone_browser.sh as that browser's program, found on PATH). Chrome is the default and what `make check` runs. A row of the support
 # file passes BROWSER as its make argument. What each browser needs on a CI
 # machine (Firefox's persistence prompt answered, Safari's automation switched
 # on) is set up by the row's `firefox: true` or `safari: true`, never here.
@@ -409,9 +405,10 @@ test-web:
 	  chmod +x $(TEST_RESULTS_DIR)/chrome-ci; \
 	  export CHROME_EXECUTABLE="$$PWD/$(TEST_RESULTS_DIR)/chrome-ci"; \
 	fi; \
+	CI_ROOT=$$(bash tool/ci_tool.sh --root); \
 	rm -f $(TEST_RESULTS_DIR)/web.json; \
-	PATH="$$PWD/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
-	$(DART) tool/web_report_check.dart $(TEST_RESULTS_DIR)/web.json $(BROWSER)
+	PATH="$$CI_ROOT/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
+	$(DART) "$$CI_ROOT/tool/web_report_check.dart" $(TEST_RESULTS_DIR)/web.json $(BROWSER)
 
 # Names every test that started in a run and never finished, from the json
 # reporter files of the test targets: a bound that could not fire (a blocked

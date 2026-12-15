@@ -53,17 +53,20 @@ All PRs target `dev`. That's the only branch contributors touch.
 
 ```
 your fork / feature branch ──PR──► dev
-                                    ↓ CI: make targets via the make-target action
+                                    ↓ CI: .github/workflows/checks.yml (the rows of tool/support.yaml)
                                     ↓ PR title: Conventional Commits (feat: / fix: / etc.)
                                     ↓ squash-merge when green
-                                    ↓ Full test suite via "test-full" label
-                                      (batteries × OS matrix, real Chrome, real Windows)
+                                    ↓ rarer row classes via the test-pairwise, test-ahead
+                                      or test-all label (batteries × OS matrix, real Chrome, real Windows)
 ```
 
 CI calls Makefile targets — same commands locally and in CI.
 
 You don't write changelog entries, bump versions, or touch `prod`.
 The maintainer handles releases.
+
+No AI co-author lines in commits: the maintainer is the author. Never force-push
+`dev`, `prod` or `main`, and never skip the git hooks.
 
 ---
 
@@ -96,6 +99,21 @@ The maintainer handles releases.
 - A string cellar persists (a suffix, a directory name, an IndexedDB
   name, a metadata key) never changes with an identifier — held by
   `test/platform/native/frozen_strings_battery.dart`.
+- A comment explains only what the code cannot say: an invariant, a
+  constraint, a surprising choice, a foot-gun. Never history, dates,
+  section numbers, or the code restated in English.
+- A rename sweeps every reference in one pass: code, docs, comments,
+  tests and configs, until a search for the old name finds nothing.
+- No `TODO` in place of a fix, no empty method, no placeholder comment.
+  A problem found in passing is fixed in the same change or raised with the
+  maintainer.
+- No refactoring for cleanliness without a stated reason; suggest it first.
+- No backwards-compatibility shims for code that has not shipped. Code
+  assumes the latest schema and contracts; a migration handles old data once.
+- Secrets never enter the repository. `.gitignore` covers `.env` files (only
+  `.env.example`, `.env.template` and `.env.sample` are committed), `data/auth/`,
+  `data/db/`, cookie and token files, and keys. It is a second line, not the
+  only check: a sensitive file found tracked is reported to the maintainer.
 
 ---
 

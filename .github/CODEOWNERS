@@ -17,7 +17,6 @@
 
 # CI and config: repo owner only
 /.github/                  @chaudharydeepanshu
-/.githooks/                @chaudharydeepanshu
 
 # Build + supply-chain machinery: repo owner only. Holds the commit-types list
 # the hooks + PR lint key off, and the platform gate. A non-owner edit here is a

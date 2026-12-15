@@ -36,7 +36,7 @@ override_platforms:
       arguments: --no-sandbox --disable-gpu
 
 # A phone's browser. `dart test` starts a browser as a program of this
-# machine; tool/phone_browser.sh stands in for one and opens the page in the
+# machine; phone_browser.sh (whuppi/ci's tool, found on PATH) stands in for one and opens the page in the
 # browser of the booted simulator (`make test-web BROWSER=iphone-safari`).
 # `extends: chrome` only borrows how the program is started.
 define_platforms:

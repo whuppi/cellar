@@ -5,9 +5,9 @@
 //   - no `ignore-timeouts` marker; no tag or preset in dart_test.yaml states a
 //     timeout; the Makefile has one `--timeout` and `CI` chooses none;
 //   - the default bound in dart_test.yaml and `defaultSeconds` are one number;
-//   - `longestSeconds` is at most the `inner_limit` of each test check in
-//     tool/support.yaml, and `suite_load_timeout` fits in `inner_limit` times
-//     the smallest `slow` of a runner, since a suite load is not multiplied.
+//   - `longestSeconds` is at most the `inner_limit_seconds` of each test check in
+//     tool/support.yaml, and `suite_load_timeout` fits in `inner_limit_seconds` times
+//     the smallest `slowdown` of a runner, since a suite load is not multiplied.
 //
 // io-exempt: reads test sources, tool/support.yaml and dart_test.yaml from disk.
 
@@ -153,18 +153,19 @@ void main() {
     for (final line in _block(support, 'checks:')) {
       final name = RegExp(r'^  ([a-z][a-z0-9-]*):').firstMatch(line)?.group(1);
       if (name == null || !_testChecks.contains(name)) continue;
-      final limit = RegExp(r'inner_limit: (\d+)').firstMatch(line);
+      final limit = RegExp(r'inner_limit_seconds: (\d+)').firstMatch(line);
       expect(
         limit,
         isNotNull,
-        reason: 'tool/support.yaml: $name runs tests and states no inner_limit',
+        reason:
+            'tool/support.yaml: $name runs tests and states no inner_limit_seconds',
       );
       final value = int.parse(limit!.group(1)!);
       expect(
         value,
         greaterThanOrEqualTo(longestSeconds),
         reason:
-            '$name: inner_limit $value is under longestSeconds '
+            '$name: inner_limit_seconds $value is under longestSeconds '
             '$longestSeconds',
       );
       limits.add(value);
@@ -174,8 +175,8 @@ void main() {
     final slows = <int>[];
     for (final line in _block(support, 'runners:')) {
       if (!RegExp(r'^  [a-z0-9.-]+:').hasMatch(line)) continue;
-      final slow = RegExp(r'slow: (\d+)').firstMatch(line);
-      expect(slow, isNotNull, reason: 'a runner states no slow: $line');
+      final slow = RegExp(r'slowdown: (\d+)').firstMatch(line);
+      expect(slow, isNotNull, reason: 'a runner states no slowdown: $line');
       slows.add(int.parse(slow!.group(1)!));
     }
     expect(slows, isNotEmpty, reason: 'no runner in tool/support.yaml');
@@ -194,7 +195,7 @@ void main() {
       lessThanOrEqualTo(room),
       reason:
           'suite_load_timeout ${loadSeconds}s does not fit in the '
-          'smallest inner_limit times the smallest slow ($room s)',
+          'smallest inner_limit_seconds times the smallest slowdown ($room s)',
     );
   });
 }
