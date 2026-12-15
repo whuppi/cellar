@@ -98,9 +98,9 @@ checks:
   support:        { group: pkg, title: Support file, world: native, at: { system: linux, cpu: x64, sdk: pinned }, timeout_minutes: 10 }
   test-unit:      { group: pkg, title: Unit, world: native, timeout_minutes: 20, inner_limit_seconds: 60, hung: test-hung }
   test-example:   { group: int, title: CLI example, world: native, timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung }
-  verify-example: { group: verify, title: Compile exe, world: native, timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it compiles a release executable; Full Test runs it" }
+  verify-example: { group: verify, title: Compile exe, world: native, timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it compiles a release executable; the Checks run runs it" }
   test-web:       { group: pkg, title: Web, world: web, timeout_minutes: 30, inner_limit_seconds: 60, hung: test-hung }
-  test-device:    { group: pkg, title: Phone, world: phones, timeout_minutes: 30, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it needs a booted phone; Full Test runs it on the emulator and the simulator" }
+  test-device:    { group: pkg, title: Phone, world: phones, timeout_minutes: 30, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it needs a booted phone; the Checks run runs it on the emulator and the simulator" }
 
 worlds:
   native:

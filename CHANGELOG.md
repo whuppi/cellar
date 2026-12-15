@@ -1,6 +1,6 @@
 # Changelog
 
-The standard for this file: https://github.com/whuppi/ci/blob/v11.0.2/docs/CHANGELOG_STANDARD.md
+The standard for this file: https://github.com/whuppi/ci/blob/v11.0.3/docs/CHANGELOG_STANDARD.md
 
 <!-- Add new versions below, newest first. -->
 
