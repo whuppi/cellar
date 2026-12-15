@@ -41,8 +41,8 @@ VERBOSE := $(if $(CI),--verbose,)
 check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-example test-web
 # support:end make-check
 
-# The support file against what was written from it: the lists of ci.yml and
-# full-test.yml, the `check:` line above and docs/SUPPORT.md. `make
+# The support file against what was written from it: the jobs of checks.yml,
+# the `check:` line above and docs/SUPPORT.md. `make
 # support-write` writes them again after a change of tool/support.yaml.
 # `make support-lock` writes tool/support.lock.json again: the makers' tables
 # at the pins of tool/versions.env (it downloads them) and the outside calls

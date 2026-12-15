@@ -1,6 +1,6 @@
-# Triage — on a new issue or PR: auto-label + assign; on PR push: revoke a
-# stale `test-full`; on a dependabot push: post a recreate notice. Delegates
-# to the shared reusable workflow.
+# Triage — on a new issue or PR: auto-label + assign; on PR push: take the
+# request labels (every `test-` label) off; on a dependabot push: post a
+# recreate notice. Delegates to the shared reusable workflow.
 #
 # PRIVILEGED. pull_request_target is GitHub's only way to write to fork PRs on a
 # public repo, so the reusable workflow hardens every job to the workflow-
@@ -28,7 +28,7 @@ jobs:
     permissions:
       contents: read        # labeler reads .github/labeler.yml + the PR file list
       issues: write         # assign maintainer on issue-opened events
-      pull-requests: write  # apply labels, revoke test-full, post notices
-    uses: whuppi/ci/.github/workflows/triage.yml@v11.0.2
+      pull-requests: write  # apply labels, take the request labels off, post notices
+    uses: whuppi/ci/.github/workflows/triage.yml@v11.0.3
     with:
       assignee: ${{ vars.DEFAULT_ASSIGNEE }}
