@@ -994,10 +994,23 @@ class VolatileFileSystem implements FileSystemOs {
   /// The folders whose backup exclusion was taken over, in order.
   final List<String> backupTakeOvers = [];
 
+  /// When set, [takeOverBackupExclusion] throws it; tests use it to make a
+  /// failed takeover.
+  FileSystemException? backupTakeOverFailure;
+
+  /// When set, [removeOwnExclusion] throws it; tests use it to make a failed
+  /// removal.
+  FileSystemException? backupRemovalFailure;
+
+  /// How many times [removeOwnExclusion] was called.
+  int backupRemovals = 0;
+
   @override
   Future<void> takeOverBackupExclusion(String directoryPath) async {
     await eventLoopTurn();
     _alive();
+    final failure = backupTakeOverFailure;
+    if (failure != null) throw failure;
     backupTakeOvers.add(directoryPath);
   }
 
@@ -1005,6 +1018,9 @@ class VolatileFileSystem implements FileSystemOs {
   Future<void> removeOwnExclusion(String directoryPath) async {
     await eventLoopTurn();
     _alive();
+    backupRemovals++;
+    final failure = backupRemovalFailure;
+    if (failure != null) throw failure;
   }
 
   // ── Internals ──

@@ -950,7 +950,7 @@ try {
 
 <br>
 
-Recoverable situations recover silently instead of throwing: an unparseable metadata sidecar (the body is truth) is rebuilt on the next write; a failed backup-exclusion attribute degrades to the safe backed-up state.
+Recoverable situations recover silently instead of throwing: an unparseable metadata sidecar (the body is truth) is rebuilt on the next write; a failed backup-exclusion change is named to `onNotice`, is retried at the next open, and never fails a write — the bucket stays backed up when the exclusion could not be set and stays excluded when cellar's own exclusion could not be deleted.
 
 Plain `throw`s are reserved for programmer error — `StateError` for using a disposed cellar, `ArgumentError` for invalid configuration, and `CapabilityMissingError` for a call that needs an ability the backend does not offer (`capabilities.conditions`, `volumes`, `storedBytes`, `verifier` or `materializer`); it carries `capability`, `backend` and `needed`, and nothing was changed.
 

@@ -10,6 +10,7 @@ import 'dart:isolate';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/os/apple_backup_exclusion.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
@@ -60,7 +61,41 @@ final class _RecordingWindowsFlush implements WindowsFlushCalls {
   }
 }
 
+void registerAppleBackupEncodingTest() {
+  final apple = Platform.isMacOS || Platform.isIOS;
+  test(
+    'Apple backup exclusion encoding: the property layer writes cellar\'s raw '
+    'bytes and reads them back',
+    () async {
+      final dir = await makeTempDir('os_seam_encoding_');
+      addTearDown(() => dir.delete(recursive: true));
+      final os =
+          (Platform.isIOS ? IosFileSystemOs() : MacosFileSystemOs())
+              as AppleBackupExclusion;
+      const attribute = 'com.apple.metadata:com_apple_backup_excludeItem';
+      final expected = Platform.isIOS
+          ? AppleBackupExclusion.iosExclusionValue
+          : AppleBackupExclusion.macosExclusionValue;
+
+      final other = await Directory('${dir.path}/other').create();
+      expect(os.setExclusion(other.path), isTrue);
+      expect(os.readRawAttribute(other.path, attribute), equals(expected));
+      expect(await os.isExcludedFromBackup(other.path), isTrue);
+
+      final mine = await Directory('${dir.path}/cellar').create();
+      expect(await os.excludeFromBackup(mine.path), isTrue);
+      expect(os.readRawAttribute(mine.path, attribute), equals(expected));
+      expect(await os.isExcludedFromBackup(mine.path), isTrue);
+      await os.removeOwnExclusion(mine.path);
+      expect(os.readRawAttribute(mine.path, attribute), isNull);
+      expect(await os.isExcludedFromBackup(mine.path), isFalse);
+    },
+    skip: !apple ? 'needs an Apple host' : false,
+  );
+}
+
 void registerFileSystemOsTests() {
+  registerAppleBackupEncodingTest();
   group('retryWhileShared', () {
     FileSystemException refusal(int code) =>
         FileSystemException('open', 'f', OSError('refused', code));
@@ -399,10 +434,13 @@ void registerFileSystemOsTests() {
         // Before: the system reports not-excluded.
         expect(await os.isExcludedFromBackup(dir.path), isFalse);
 
-        // Set through CFURLSetResourcePropertyForKey (the modern
-        // NSURLIsExcludedFromBackupKey face — the deprecated raw
-        // com.apple.MobileBackup xattr must never come back)...
+        // Set through CFURLSetResourcePropertyForKey, the modern
+        // NSURLIsExcludedFromBackupKey face. The deprecated raw attribute
+        // *name* com.apple.MobileBackup must never come back; iOS's exclusion
+        // value is the string "com.apple.MobileBackup", stored under the
+        // attribute named com.apple.metadata:com_apple_backup_excludeItem.
         expect(await os.excludeFromBackup(dir.path), isTrue);
+        expect(os.readRawAttribute(dir.path, 'com.apple.MobileBackup'), isNull);
 
         // ...and the system's own resource layer reports it back.
         expect(await os.isExcludedFromBackup(dir.path), isTrue);

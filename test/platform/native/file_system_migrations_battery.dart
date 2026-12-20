@@ -285,5 +285,81 @@ void registerFileSystemMigrationsTests() {
       expect(await backend.read('k'), _bytes(4));
       await backend.dispose();
     });
+
+    test('a failed removal of cellar\'s own exclusion is named and retried '
+        'by the next operation and open', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      disk.backupRemovalFailure = FileSystemException(
+        'removexattr refused',
+        '/store',
+      );
+      final notices = <String>[];
+      final first = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        onNotice: notices.add,
+      );
+      await first.exists('probe');
+      expect(notices, hasLength(1));
+      expect(notices.single, contains('could not return the bucket at /store'));
+      expect(notices.single, contains('removexattr refused'));
+      expect(disk.backupRemovals, 1);
+      expect(await disk.fileExists(_mark), isFalse);
+
+      // The same instance retries and succeeds on its next operation.
+      disk.backupRemovalFailure = null;
+      await first.write('k', _bytes(3));
+      expect(disk.backupRemovals, 2);
+      expect(notices, hasLength(1));
+      expect(await disk.fileExists(_mark), isTrue);
+      await first.dispose();
+
+      final second = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        onNotice: notices.add,
+      );
+      await second.exists('k');
+      expect(disk.backupRemovals, 3);
+      expect(notices, hasLength(1));
+      await second.dispose();
+    });
+
+    test('a failed takeover is named, leaves the store unmarked, and the '
+        'next open retries it', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      disk.backupTakeOverFailure = FileSystemException(
+        'setxattr refused',
+        '/store',
+      );
+      final notices = <String>[];
+      final first = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        onNotice: notices.add,
+      );
+      await first.write('k', _bytes(3));
+      expect(notices, hasLength(1));
+      expect(
+        notices.single,
+        contains('could not take over the backup exclusion at /store'),
+      );
+      expect(disk.backupTakeOvers, isEmpty);
+      expect(await disk.fileExists(_mark), isFalse);
+      await first.dispose();
+
+      disk.backupTakeOverFailure = null;
+      final second = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        onNotice: notices.add,
+      );
+      await second.exists('k');
+      expect(disk.backupTakeOvers, ['/store']);
+      expect(notices, hasLength(1));
+      await second.dispose();
+    });
   });
 }

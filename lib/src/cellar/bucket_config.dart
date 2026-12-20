@@ -52,6 +52,11 @@ class BucketConfig {
   /// the store moves to its current format mark, and the setting above then
   /// decides it. The bucket's folder is cellar's: the only other party that
   /// could exclude it is the app, and it does that through this flag.
+  ///
+  /// When the system refuses a change, `onNotice` names it once per failed
+  /// attempt and the next open tries again. A failed exclusion leaves the
+  /// bucket backed up; a failed removal leaves it excluded. A backup flag
+  /// never fails a write.
   final bool excludeFromBackup;
 
   /// What a power cut may take back from this bucket's writes.

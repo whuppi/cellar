@@ -110,12 +110,21 @@ import 'package:meta/meta.dart';
 /// ## iCloud / Time Machine backup exclusion
 ///
 /// Passing `excludeFromBackup: true` excludes `_baseDir` from the platform
-/// backup: `kCFURLIsExcludedFromBackupKey` via CFURL on iOS and macOS,
-/// which on macOS writes the attribute Time Machine reads. On Android / Linux /
-/// Windows the flag is a no-op. The folder carries the setting at the bucket's
+/// backup: on iOS and macOS the raw attribute
+/// `com.apple.metadata:com_apple_backup_excludeItem`, with the value the
+/// system's own property layer writes, read back through
+/// `kCFURLIsExcludedFromBackupKey`. On Android / Linux / Windows the flag is a
+/// no-op. The folder carries the setting at the bucket's
 /// opening step and again on its first write, so a changed
 /// setting holds from the next open: `excludeFromBackup: false` takes off the exclusion
 /// cellar set, and no other. An exclusion the app or the user set stays.
+/// When the setting changes, the open or first write makes it hold: `true`
+/// excludes the folder, and `false` removes cellar's own exclusion and its
+/// mark. When cellar cannot apply the setting, `onNotice` names the failure and
+/// the next open tries again; a backup flag never fails a write. A failed
+/// removal leaves the bucket excluded until then, and a failed exclusion leaves
+/// it backed up. On Linux, Android and Windows there is no backup exclusion to
+/// apply, and `true` tells `onNotice` once.
 class FileSystemBackend
     with DisposeGuard
     implements
@@ -132,8 +141,10 @@ class FileSystemBackend
   /// `excludeFromBackup` (default `false`) keeps the directory out of OS backup
   /// (iCloud on iOS, Time Machine on macOS). Pass `true` for buckets whose
   /// contents are regenerable (cache, scratch) so they don't waste the user's
-  /// backup quota. Where the system has no way to exclude a folder, `onNotice`
-  /// says so once.
+  /// backup quota. Changing it holds at the next open or first write: `false`
+  /// takes off only an exclusion cellar set, and `true` sets one. Where the
+  /// system has no way to exclude a folder, or a change cannot be applied,
+  /// `onNotice` says so; the next open retries, and a write still goes on.
   /// [durability] is what a power cut may take back from a write; see
   /// [Durability].
   /// [checksum] stores the CRC-32 of every body with the object: every commit
@@ -264,6 +275,10 @@ class FileSystemBackend
   /// Whether this instance has written or read the current format mark.
   bool _formatMarked = false;
 
+  /// Whether the opening's schema rungs failed, so the first write must leave
+  /// the store at its old version and the next open retries them.
+  bool _rungsFailed = false;
+
   /// The format the store was born at, once its opening read the mark.
   int? _storeBorn;
 
@@ -311,8 +326,13 @@ class FileSystemBackend
       _storeBorn = rungs.born;
       _storeExtra = rungs.extra;
       _noteWriter(rungs.writer);
-    } on FileSystemException {
-      // A mark that cannot be read leaves the store at its old version.
+    } on FileSystemException catch (error) {
+      _rungsFailed = true;
+      _onNotice?.call(
+        'cellar: could not take over the backup exclusion at $_baseDir: $error',
+      );
+      // A mark that cannot be read, or a takeover that failed, leaves the
+      // store at its old version for the next open to try again.
     }
   }
 
@@ -341,6 +361,7 @@ class FileSystemBackend
   /// Writes the current format mark on a folder the first write created, and
   /// updates its writer record when this build is newer than the mark's.
   Future<void> _ensureFormatMark() async {
+    if (_rungsFailed) return;
     if (_formatMarked && !_writerOutdated) return;
     if (!await _os.folderExists(_baseDir)) return;
     try {
@@ -860,35 +881,48 @@ class FileSystemBackend
     }
   }
 
-  /// Apply the backup setting to the folder, once per instance: excluded when
-  /// `excludeFromBackup` is true, and cellar's exclusion taken off when it is
-  /// false. Called from the first write, which creates the folder when the
-  /// setting excludes it, and from the opening step. Idempotent.
+  /// Apply the backup setting to the folder, once the setting has run: excluded
+  /// when `excludeFromBackup` is true, and only cellar's own exclusion taken off
+  /// when it is false. Called from the opening step and from the first write,
+  /// which creates the folder when the setting excludes it. Idempotent.
   ///
-  /// Where the OS cannot exclude a folder, `onNotice` says so once, because the
-  /// system backs the bucket up anyway.
+  /// The backup flag never fails a write: a failed exclusion or removal is
+  /// told through `onNotice`, and a failed removal leaves the flag unset so
+  /// the next operation and the next open try again. When a folder cannot be
+  /// kept out of backup, `onNotice` says so once, because the system backs the
+  /// bucket up anyway; when cellar's own exclusion cannot be taken off, the
+  /// notice names the failure and the folder stays excluded.
   Future<void> _ensureBackupAttribute() async {
     if (_backupSettingApplied) return;
-    _backupSettingApplied = true;
 
     var created = const <String>[];
-    var excluded = false;
-    try {
-      if (_excludeFromBackup) {
+    if (_excludeFromBackup) {
+      var excluded = false;
+      // An OS with no backup exclusion has nothing to retry; the notice below
+      // tells the caller once.
+      _backupSettingApplied = true;
+      try {
         created = await _os.createFolder(_baseDir);
         excluded = await _os.excludeFromBackup(_baseDir);
-      } else {
-        await _os.removeOwnExclusion(_baseDir);
+      } catch (_) {
+        excluded = false;
       }
-    } catch (_) {
-      // A failure to set the backup flag is ignored: the write goes on, and
-      // the folder keeps the safe (backed-up) outcome.
-    }
-    if (_excludeFromBackup && !excluded) {
-      _onNotice?.call(
-        'cellar: this system cannot keep the bucket at $_baseDir out of its '
-        'backup, so the system may back it up',
-      );
+      if (!excluded) {
+        _onNotice?.call(
+          'cellar: this system cannot keep the bucket at $_baseDir out of its '
+          'backup, so the system may back it up',
+        );
+      }
+    } else {
+      try {
+        await _os.removeOwnExclusion(_baseDir);
+        _backupSettingApplied = true;
+      } catch (error) {
+        _onNotice?.call(
+          'cellar: could not return the bucket at $_baseDir to the system\'s '
+          'backup: $error',
+        );
+      }
     }
     await _flushCreated(created);
   }
