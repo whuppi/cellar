@@ -2502,16 +2502,12 @@ class FileSystemBackend
     final source = _file(sourceKey);
     final (sourceFacts, entry, extra) = await _reading(
       sourceKey,
-      () => _readingPair(
-        sourceKey,
-        () async {
-          final sourceFacts = await _os.statFile(source);
-          if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
-          final read = await _readEntry(source, sourceFacts);
-          return (sourceFacts, read.entry, read.extra);
-        },
-        ifAbsent: () => throw ObjectNotFoundError(sourceKey),
-      ),
+      () => _readingPair(sourceKey, () async {
+        final sourceFacts = await _os.statFile(source);
+        if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
+        final read = await _readEntry(source, sourceFacts);
+        return (sourceFacts, read.entry, read.extra);
+      }, ifAbsent: () => throw ObjectNotFoundError(sourceKey)),
     );
     final sourceCrc = _crcIfSame(entry, sourceFacts);
     await _writing(destKey, () async {

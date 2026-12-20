@@ -268,10 +268,7 @@ final class _ReplacingBodyDisk extends VolatileFileSystem {
 
   @override
   Future<FileFacts?> statFile(String path) async {
-    if (_armed &&
-        path == bodyPath &&
-        _sidecarRead &&
-        replaced < replacements) {
+    if (_armed && path == bodyPath && _sidecarRead && replaced < replacements) {
       _sidecarRead = false;
       replaced++;
       // Longer than the body it replaces: a shorter overwrite keeps the old
@@ -319,7 +316,10 @@ final class _ReplacingSidecarDisk extends VolatileFileSystem {
         replaced++;
         await overwriteFile(
           sidecarPath,
-          Uint8List.fromList([...bytes, for (var i = 0; i < replaced; i++) 0x20]),
+          Uint8List.fromList([
+            ...bytes,
+            for (var i = 0; i < replaced; i++) 0x20,
+          ]),
         );
       }
     }
@@ -549,20 +549,23 @@ void registerFileSystemSidecarTests() {
       expect(disk.lockCalls.where(_isStripeLock), isNotEmpty);
     });
 
-    test('a listing of an entry whose sidecar a writer keeps replacing reads '
-        'the entry under the key lock, and lists it with its information', () async {
-      final disk = _ReplacingSidecarDisk('/store/$_key.meta.json', 3);
-      final backend = fileSystemBackendWithSeams('/store', os: disk);
-      await backend.write(_key, oldBody);
-      await writeLegacySidecar(disk, _key);
-      disk.arm();
-      final page = await backend.listPage('', limit: 10, withInfo: true);
-      final entry = page.entries.single;
-      expect(disk.replaced, 3);
-      expect(entry.info?.contentType, oldType);
-      expect(entry.info?.metadata, oldMeta);
-      expect(disk.lockCalls.where(_isStripeLock), isNotEmpty);
-    });
+    test(
+      'a listing of an entry whose sidecar a writer keeps replacing reads '
+      'the entry under the key lock, and lists it with its information',
+      () async {
+        final disk = _ReplacingSidecarDisk('/store/$_key.meta.json', 3);
+        final backend = fileSystemBackendWithSeams('/store', os: disk);
+        await backend.write(_key, oldBody);
+        await writeLegacySidecar(disk, _key);
+        disk.arm();
+        final page = await backend.listPage('', limit: 10, withInfo: true);
+        final entry = page.entries.single;
+        expect(disk.replaced, 3);
+        expect(entry.info?.contentType, oldType);
+        expect(entry.info?.metadata, oldMeta);
+        expect(disk.lockCalls.where(_isStripeLock), isNotEmpty);
+      },
+    );
 
     test('a verify that a writer keeps replacing the body answers under the '
         'key lock', () async {
