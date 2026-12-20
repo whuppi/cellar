@@ -101,6 +101,7 @@ void registerFileSystemQuirksTests() {
           final b = FileSystemBackend(
             tempDir.path,
           ); // excludeFromBackup defaults to false
+          addTearDown(b.dispose);
           await b.write('a', Uint8List.fromList([1, 2, 3]));
           expect(await b.read('a'), Uint8List.fromList([1, 2, 3]));
         },
@@ -115,6 +116,7 @@ void registerFileSystemQuirksTests() {
             '${tempDir.path}/no_backup',
             excludeFromBackup: true,
           );
+          addTearDown(b.dispose);
           await b.write('a', Uint8List.fromList([1, 2, 3]));
           expect(await b.read('a'), Uint8List.fromList([1, 2, 3]));
         },
@@ -126,6 +128,7 @@ void registerFileSystemQuirksTests() {
 
         final dir = '${tempDir.path}/no_backup_mac';
         final b = FileSystemBackend(dir, excludeFromBackup: true);
+        addTearDown(b.dispose);
         // First write applies the exclusion lazily.
         await b.write('a', Uint8List.fromList([1]));
 
@@ -154,6 +157,7 @@ void registerFileSystemQuirksTests() {
 
           final dir = '${tempDir.path}/with_backup_mac';
           final b = FileSystemBackend(dir); // default excludeFromBackup: false
+          addTearDown(b.dispose);
           await b.write('a', Uint8List.fromList([1]));
 
           final result = await Process.run('xattr', [
@@ -181,11 +185,11 @@ void registerFileSystemQuirksTests() {
 
       test('a changed setting writes and reads back on every system', () async {
         final root = '${tempDir.path}/both_ways';
-        await FileSystemBackend(
-          root,
-          excludeFromBackup: true,
-        ).write('a', bytes);
+        final first = FileSystemBackend(root, excludeFromBackup: true);
+        addTearDown(first.dispose);
+        await first.write('a', bytes);
         final reopened = FileSystemBackend(root);
+        addTearDown(reopened.dispose);
         await reopened.exists('a');
         await reopened.write('b', bytes);
         expect(await reopened.read('a'), bytes);
@@ -204,6 +208,7 @@ void registerFileSystemQuirksTests() {
             excludeFromBackup: true,
             roots: roots,
           );
+          addTearDown(off.dispose);
           await off.write('a', bytes);
           expect(await appleOs().isExcludedFromBackup(folder), isTrue);
 
@@ -213,6 +218,7 @@ void registerFileSystemQuirksTests() {
             purgeable: false,
             roots: roots,
           );
+          addTearDown(restored.dispose);
           await restored.exists('a');
           expect(await appleOs().isExcludedFromBackup(folder), isFalse);
           expect(await restored.read('a'), bytes);
@@ -232,6 +238,7 @@ void registerFileSystemQuirksTests() {
           purgeable: false,
           roots: roots,
         );
+        addTearDown(first.dispose);
         await first.exists('a');
         os.setExclusion(folder);
         expect(await os.isExcludedFromBackup(folder), isTrue);
@@ -242,6 +249,7 @@ void registerFileSystemQuirksTests() {
           purgeable: false,
           roots: roots,
         );
+        addTearDown(second.dispose);
         await second.exists('a');
         expect(await os.isExcludedFromBackup(folder), isTrue);
       }, skip: skipUnlessApple);
@@ -261,6 +269,7 @@ void registerFileSystemQuirksTests() {
           purgeable: false,
           roots: roots,
         );
+        addTearDown(opened.dispose);
         await opened.exists('a');
         expect(await os.isExcludedFromBackup(folder), isFalse);
 
@@ -271,6 +280,7 @@ void registerFileSystemQuirksTests() {
           purgeable: false,
           roots: roots,
         );
+        addTearDown(again.dispose);
         await again.exists('a');
         expect(await os.isExcludedFromBackup(folder), isTrue);
       }, skip: skipUnlessApple);
@@ -279,6 +289,7 @@ void registerFileSystemQuirksTests() {
         final root = '${tempDir.path}/late';
         final os = appleOs();
         final off = FileSystemBackend(root, excludeFromBackup: true);
+        addTearDown(off.dispose);
         await off.exists('a');
         expect(Directory(root).existsSync(), isFalse);
 

@@ -351,7 +351,7 @@ void registerFileSystemForeignFilesTests() {
 
           await disk.backend.capabilities.leftovers!.sweep();
 
-          expect(disk.disk.calls['readFile'], 2);
+          expect(disk.disk.calls['readFile'], 4);
           expect(await disk.files(), ['kept', 'kept.meta.json']);
         },
       );

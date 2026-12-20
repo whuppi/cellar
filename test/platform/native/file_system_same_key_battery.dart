@@ -99,6 +99,7 @@ void registerFileSystemSameKeyTests() {
     }) {
       final base = '${tempRoot.path}/${counter++}';
       final files = FileSystemBackend(base, checksum: checksum);
+      addTearDown(files.dispose);
       final faulty = FaultyBackend(files);
       final encryptedBackend = encrypted
           ? EncryptedBackend(

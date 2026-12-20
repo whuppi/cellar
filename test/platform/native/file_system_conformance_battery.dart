@@ -33,14 +33,18 @@ void registerFileSystemConformanceTests() {
       }
     });
 
+    FileSystemBackend tracked(FileSystemBackend backend) {
+      addTearDown(backend.dispose);
+      return backend;
+    }
+
     // Once per level: each runs its own flush calls against the real disk,
     // which on this OS is the FFI path of `FileSystemOs.flush`.
     for (final level in Durability.values) {
       runStorageBackendConformance(
         'FileSystemBackend at $level',
-        create: () => FileSystemBackend(
-          '${tempRoot.path}/${counter++}',
-          durability: level,
+        create: () => tracked(
+          FileSystemBackend('${tempRoot.path}/${counter++}', durability: level),
         ),
         supportsMaterialize: true,
       );

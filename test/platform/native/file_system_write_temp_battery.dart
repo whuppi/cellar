@@ -11,6 +11,23 @@ import '../../harness/volatile_file_system.dart';
 
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
+/// A disk that records whether a stripe lock was held while a watched file
+/// was deleted.
+final class _DeleteProbeDisk extends VolatileFileSystem {
+  String? watching;
+  bool? stripeHeldAtDelete;
+
+  @override
+  Future<void> deleteFile(String path) async {
+    if (path == watching) {
+      stripeHeldAtDelete = heldLockPaths.any(
+        (held) => held.contains('/.cellar/locks/'),
+      );
+    }
+    await super.deleteFile(path);
+  }
+}
+
 void registerFileSystemWriteTempTests() {
   group('the write temp sweep', () {
     test('a write temp of a dead owner goes, one of a live owner and a user '
@@ -53,6 +70,25 @@ void registerFileSystemWriteTempTests() {
         isTrue,
       );
       expect(await disk.fileExists('/store/user'), isTrue);
+    });
+
+    test('a legacy write temp is deleted while the key\'s stripe lock is '
+        'held', () async {
+      final disk = _DeleteProbeDisk();
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      const temp = '/store/x.cellar_write.0123456789abcdef';
+      await disk.createFolder('/store');
+      await disk.writeFile(temp, bytes('half'));
+      disk.watching = temp;
+
+      await backend.capabilities.leftovers!.sweep();
+
+      expect(await disk.fileExists(temp), isFalse);
+      expect(
+        disk.stripeHeldAtDelete,
+        isTrue,
+        reason: 'the sweep holds the key\'s stripe lock while deleting',
+      );
     });
 
     test('sweeping a store that does not exist yet does nothing', () async {

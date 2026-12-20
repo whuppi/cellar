@@ -33,10 +33,13 @@ void registerFileSystemStateTests() {
 
     String folder() => '${tempRoot.path}/${counter++}';
 
-    runStateScopeBattery(
-      'FileSystemBackend on a real folder',
-      () => FileSystemBackend(folder()),
-    );
+    FileSystemBackend trackedScope() {
+      final backend = FileSystemBackend(folder());
+      addTearDown(backend.dispose);
+      return backend;
+    }
+
+    runStateScopeBattery('FileSystemBackend on a real folder', trackedScope);
     runStateRecordBattery('FileSystemBackend on a real folder', () {
       final path = folder();
       return () => FileSystemBackend(path);

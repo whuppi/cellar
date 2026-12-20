@@ -72,8 +72,15 @@ void registerFileSystemStoredBytesTests() {
       }
     });
 
-    FileSystemBackend realFolder({bool checksum = false}) =>
-        FileSystemBackend('${tempRoot.path}/${counter++}', checksum: checksum);
+    FileSystemBackend realFolder({bool checksum = false}) {
+      final backend = FileSystemBackend(
+        '${tempRoot.path}/${counter++}',
+        checksum: checksum,
+      );
+      addTearDown(backend.dispose);
+      return backend;
+    }
+
     FileSystemBackend volatileDisk({bool checksum = false}) =>
         fileSystemBackendWithSeams(
           '/volatile/${counter++}',

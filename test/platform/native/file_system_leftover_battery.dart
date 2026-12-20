@@ -5,12 +5,15 @@
 /// way.
 library;
 
+import 'dart:async';
 import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
     show KeyConflictError, WriteError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
+    show FolderEntry;
 import 'package:cellar/src/backends/file_system/sidecar.dart';
 import 'package:cellar/src/core/key_hash.dart';
 import 'package:test/test.dart';
@@ -28,6 +31,38 @@ final sidecarContent = Uint8List.fromList(
   ).encode(),
 );
 const writeTemp = 'x${FileSystemBackend.writeTempSuffix}0123456789abcdef';
+
+/// A disk that pauses one folder listing after yielding its entries, so a
+/// test can land another operation between the listing and what follows.
+final class _ListingPauseDisk extends VolatileFileSystem {
+  _ListingPauseDisk({required this.pausePath, required this.pauseRecursive});
+
+  final String pausePath;
+  final bool pauseRecursive;
+  bool _paused = false;
+  final listed = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Stream<FolderEntry> listFolder(
+    String path, {
+    required bool recursive,
+  }) async* {
+    if (!_paused && path == pausePath && recursive == pauseRecursive) {
+      _paused = true;
+      final entries = await super
+          .listFolder(path, recursive: recursive)
+          .toList();
+      for (final entry in entries) {
+        yield entry;
+      }
+      listed.complete();
+      await release.future;
+      return;
+    }
+    yield* super.listFolder(path, recursive: recursive);
+  }
+}
 
 void registerFileSystemLeftoverTests() {
   group('leftovers of a crash on the filesystem', () {
@@ -141,6 +176,39 @@ void registerFileSystemLeftoverTests() {
 
         expect(await files(), ['/s/kept', '/s/kept.meta.json']);
         expect((await backend.head('kept'))!.metadata, {'m': '1'});
+      });
+
+      test('a commit landing after the sweep listed a lone sidecar keeps its '
+          'metadata', () async {
+        final pausing = _ListingPauseDisk(
+          pausePath: '/s/soak',
+          pauseRecursive: true,
+        );
+        final writer = fileSystemBackendWithSeams('/s', os: pausing);
+        addTearDown(writer.dispose);
+        await writer.exists('warm');
+        final body = Uint8List.fromList(List.filled(91, 8));
+        const options = WriteOptions(
+          contentType: 'type/8',
+          metadata: {'sig': '8', 'len': '91'},
+        );
+        await writer.write('soak/k1', body, options);
+        // Leave the sidecar alone, as a crash between the two files can.
+        await pausing.deleteFile('/s/soak/k1');
+
+        final sweeper = fileSystemBackendWithSeams('/s', os: pausing);
+        addTearDown(sweeper.dispose);
+        final sweep = sweeper.capabilities.leftovers!.sweep();
+        await pausing.listed.future;
+        await writer.write('soak/k1', body, options);
+        pausing.release.complete();
+        await sweep;
+
+        expect(await pausing.fileExists('/s/soak/k1.meta.json'), isTrue);
+        final head = await writer.head('soak/k1');
+        expect(head!.contentType, 'type/8');
+        expect(head.metadata, {'sig': '8', 'len': '91'});
+        expect(await writer.read('soak/k1'), body);
       });
 
       test('with locks unsupported, a run sweep removes no temp, and the '

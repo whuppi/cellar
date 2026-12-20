@@ -408,19 +408,13 @@ class FileSystemBackend
       [for (final s in sorted) _stripePath(s)],
       () async {
         final held = <StoreLock>[];
-        final stripesHeld = <int>[];
         try {
           for (final stripe in sorted) {
             held.add(await _os.lockFile(_stripePath(stripe), wait: _lockWait));
-            stripesHeld.add(stripe);
-            _heldStripes.add(stripe);
           }
           _noticeMissingLocks();
           return await body();
         } finally {
-          for (final stripe in stripesHeld) {
-            _heldStripes.remove(stripe);
-          }
           for (final lock in held.reversed) {
             await lock.release();
           }
@@ -595,14 +589,26 @@ class FileSystemBackend
   /// kind (a temp another writer is filling, a metadata file a move has just
   /// prepared) stops it where it is, unless it is a leftover of a crash that a
   /// lock proves dead: [_removeLeftover] removes that.
-  Future<String?> _removeEmptyFolders(String folder) async {
+  Future<String?> _removeEmptyFolders(
+    String folder, {
+    int? lockedStripe,
+  }) async {
     final entries = await _os.listFolder(folder, recursive: false).toList();
     for (final entry in entries) {
       if (entry.isFile) {
-        if (await _removeLeftover(entry.path, atOpen: false)) continue;
+        if (await _removeLeftover(
+          entry.path,
+          atOpen: false,
+          lockedStripe: lockedStripe,
+        )) {
+          continue;
+        }
         return entry.path;
       }
-      final stopped = await _removeEmptyFolders(entry.path);
+      final stopped = await _removeEmptyFolders(
+        entry.path,
+        lockedStripe: lockedStripe,
+      );
       if (stopped != null) return stopped;
     }
     try {
@@ -617,7 +623,11 @@ class FileSystemBackend
   /// with no object beside it and a lock proves its owner gone. Answers
   /// whether the file is gone. A file cellar cannot tell is its own is never
   /// removed; see [_removeIfOld].
-  Future<bool> _removeLeftover(String path, {required bool atOpen}) async {
+  Future<bool> _removeLeftover(
+    String path, {
+    required bool atOpen,
+    int? lockedStripe,
+  }) async {
     final isTemp = _isWriteTemp(path);
     final isOrphanMetadata =
         !isTemp &&
@@ -626,7 +636,12 @@ class FileSystemBackend
           path.substring(0, path.length - keys.sidecarSuffix.length),
         );
     if (!isTemp && !isOrphanMetadata) return false;
-    return _removeIfOld(path, isMetadata: isOrphanMetadata, atOpen: atOpen);
+    return _removeIfOld(
+      path,
+      isMetadata: isOrphanMetadata,
+      atOpen: atOpen,
+      lockedStripe: lockedStripe,
+    );
   }
 
   /// Removes the file at [path], a write temp or a metadata file with no
@@ -638,40 +653,115 @@ class FileSystemBackend
     String path, {
     required bool isMetadata,
     required bool atOpen,
+    int? lockedStripe,
   }) async {
     final facts = await _os.statFile(path);
     if (facts == null) return true;
-    if (!await _leftoverGone(path, isMetadata: isMetadata, atOpen: atOpen)) {
-      return false;
+    if (!isMetadata) {
+      return _removeTempIfOld(
+        path,
+        facts,
+        atOpen: atOpen,
+        lockedStripe: lockedStripe,
+      );
     }
-    if (isMetadata && !isCellarOwnedSidecar(await _os.readFile(path))) {
-      return false;
+    final body = path.substring(0, path.length - keys.sidecarSuffix.length);
+    if (!_keyForm(body).startsWith('${_keyForm(_baseDir)}/')) return false;
+    if (!_os.lockSupported) {
+      if (!atOpen) return false;
+      if (await _os.fileExists(body)) return false;
+      final bytes = await _readFileIfPresent(path);
+      if (bytes == null) return true;
+      if (!isCellarOwnedSidecar(bytes)) return false;
+      await _os.deleteFile(path);
+      return true;
     }
-    await _os.deleteFile(path);
-    return true;
+    final seen = await _readFileIfPresent(path);
+    if (seen == null) return true;
+    if (!isCellarOwnedSidecar(seen)) return false;
+    final release = await _holdStripeIfFree(
+      _keyOfPath(body),
+      alreadyHeld: lockedStripe,
+    );
+    if (release == null) return false;
+    try {
+      // Every commit and every delete of the key holds the same stripe lock
+      // while it moves body and sidecar; under it they are a pair or leftover.
+      if (await _os.fileExists(body)) return false;
+      final again = await _readFileIfPresent(path);
+      if (again == null) return true;
+      if (!_sameBytes(seen, again)) return false;
+      await _os.deleteFile(path);
+      return true;
+    } finally {
+      await release();
+    }
   }
 
-  /// Whether the leftover at [path] is gone: an owner's leftover whose owner's
-  /// lock is free, never this instance's own, or one whose key's stripe lock is
-  /// free. On a store with no file locks, no lock can prove anything: at the
-  /// opening step every other instance's leftovers go whatever their age, and
-  /// during a run none do.
-  Future<bool> _leftoverGone(
-    String path, {
-    required bool isMetadata,
+  /// Removes a write temp when its owner is gone, or, for a temp with no
+  /// owner, while holding the key's stripe lock and seeing the same file.
+  Future<bool> _removeTempIfOld(
+    String path,
+    FileFacts facts, {
     required bool atOpen,
+    int? lockedStripe,
   }) async {
-    if (!_os.lockSupported) return atOpen;
-    if (isMetadata) {
-      final body = path.substring(0, path.length - keys.sidecarSuffix.length);
-      if (!_keyForm(body).startsWith('${_keyForm(_baseDir)}/')) return false;
-      return _stripeLockIsFree(_keyOfPath(body));
+    if (!_os.lockSupported) {
+      if (!atOpen) return false;
+      await _os.deleteFile(path);
+      return true;
     }
     final owner = _ownerOf(path);
-    if (owner != null) return owner != _ownerId && await _ownerIsDead(owner);
+    if (owner != null) {
+      if (owner == _ownerId) return false;
+      if (!await _ownerIsDead(owner)) return false;
+      final again = await _os.statFile(path);
+      if (again == null) return true;
+      if (!_sameBody(facts, again)) return false;
+      await _os.deleteFile(path);
+      return true;
+    }
     final key = _keyOfWriteTemp(path);
     if (key == null) return false;
-    return _stripeLockIsFree(key);
+    final release = await _holdStripeIfFree(key, alreadyHeld: lockedStripe);
+    if (release == null) return false;
+    try {
+      final again = await _os.statFile(path);
+      if (again == null) return true;
+      if (!_sameBody(facts, again)) return false;
+      await _os.deleteFile(path);
+      return true;
+    } finally {
+      await release();
+    }
+  }
+
+  /// The bytes of [path], or null when it is gone.
+  Future<Uint8List?> _readFileIfPresent(String path) async {
+    try {
+      return await _os.readFile(path);
+    } on FileSystemException catch (error, stack) {
+      if (await _os.fileExists(path)) Error.throwWithStackTrace(error, stack);
+      return null;
+    }
+  }
+
+  /// Takes the stripe lock of [key] without waiting and answers its release,
+  /// or null when a writer holds the lock. The caller already holding the
+  /// stripe (a commit cleaning its own folder) passes [alreadyHeld].
+  Future<Future<void> Function()?> _holdStripeIfFree(
+    String key, {
+    int? alreadyHeld,
+  }) async {
+    final stripe = _stripeOf(key);
+    if (alreadyHeld == stripe) return () async {};
+    final StoreLock lock;
+    try {
+      lock = await _os.lockFile(_stripePath(stripe), wait: Duration.zero);
+    } on FileSystemException {
+      return null;
+    }
+    return lock.release;
   }
 
   /// The key of the write temp at [path], or null when the path is not one
@@ -683,24 +773,6 @@ class FileSystemBackend
     final base = _keyForm(_baseDir);
     if (!before.startsWith('$base/')) return null;
     return before.substring(base.length + 1);
-  }
-
-  /// The stripe numbers whose lock files this instance holds now.
-  final Set<int> _heldStripes = {};
-
-  /// Whether no other commit of [key] is in flight: its stripe lock is free,
-  /// or this instance holds it.
-  Future<bool> _stripeLockIsFree(String key) async {
-    final stripe = _stripeOf(key);
-    if (_heldStripes.contains(stripe)) return true;
-    final StoreLock lock;
-    try {
-      lock = await _os.lockFile(_stripePath(stripe), wait: Duration.zero);
-    } on FileSystemException {
-      return false;
-    }
-    await lock.release();
-    return true;
   }
 
   /// The folder that holds [path]: everything before its last separator
@@ -1217,7 +1289,10 @@ class FileSystemBackend
           }
           throw KeyConflictError(key, conflictsWith: below);
         }
-        final stopped = await _removeEmptyFolders(path);
+        final stopped = await _removeEmptyFolders(
+          path,
+          lockedStripe: _stripeOf(_keyOfPath(path)),
+        );
         if (stopped != null) {
           // The body is not in place, so the sidecar this commit wrote for it
           // is removed, as the conflict above removes it.

@@ -11,6 +11,7 @@ import 'package:cellar/backend.dart'
         EncryptedBackend,
         ObjectNotFoundError,
         KeyConflictError,
+        StorageBackend,
         StorageScope,
         WriteError,
         WriteOptions;
@@ -27,6 +28,11 @@ Future<List<String>> filesOf(VolatileFileSystem disk) async => [
   await for (final entry in disk.listFolder('/s', recursive: true))
     if (entry.isFile && !entry.path.startsWith('/s/.cellar/')) entry.path,
 ]..sort();
+
+T tracked<T extends StorageBackend>(T backend) {
+  addTearDown(backend.dispose);
+  return backend;
+}
 
 void registerFileSystemKeyNamespaceTests() {
   group('key namespace on the filesystem', () {
@@ -49,6 +55,7 @@ void registerFileSystemKeyNamespaceTests() {
       setUp(() {
         disk = VolatileFileSystem();
         backend = fileSystemBackendWithSeams('/s', os: disk);
+        addTearDown(() => backend.dispose());
       });
 
       test('a write at depth 4 asks the disk for nothing the rule needs', () async {
@@ -88,6 +95,7 @@ void registerFileSystemKeyNamespaceTests() {
 
       test('a folder that holds a file a writer may still be filling is not '
           'removed, and the write fails as a write', () async {
+        await backend.dispose();
         disk = VolatileFileSystem(now: DateTime.now);
         backend = fileSystemBackendWithSeams('/s', os: disk);
         await disk.createFolder('/s/a');
@@ -195,37 +203,45 @@ void registerFileSystemKeyNamespaceTests() {
 
     runKeyNamespaceBattery(
       'FileSystemBackend',
-      () => FileSystemBackend('${tempRoot.path}/${counter++}'),
+      () => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
     );
     runKeyNamespaceBattery(
       'FileSystemBackend over VolatileFileSystem',
-      () => fileSystemBackendWithSeams(
-        '/volatile/${counter++}',
-        os: VolatileFileSystem(),
+      () => tracked(
+        fileSystemBackendWithSeams(
+          '/volatile/${counter++}',
+          os: VolatileFileSystem(),
+        ),
       ),
     );
     runKeyNamespaceBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => EncryptedBackend(
-        inner: fileSystemBackendWithSeams(
-          '/volatile/${counter++}',
-          os: VolatileFileSystem(),
+      () => tracked(
+        EncryptedBackend(
+          inner: tracked(
+            fileSystemBackendWithSeams(
+              '/volatile/${counter++}',
+              os: VolatileFileSystem(),
+            ),
+          ),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('namespace-key'),
         ),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('namespace-key'),
       ),
     );
 
     runMoveBucketBattery(
       'FileSystemBackend',
-      () => FileSystemBackend('${tempRoot.path}/${counter++}'),
+      () => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
     );
     runMoveBucketBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => EncryptedBackend(
-        inner: FileSystemBackend('${tempRoot.path}/${counter++}'),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('namespace-key'),
+      () => tracked(
+        EncryptedBackend(
+          inner: tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('namespace-key'),
+        ),
       ),
     );
   });

@@ -82,6 +82,7 @@ void registerFileSystemMoveTests() {
       backend = FileSystemBackend(root.path);
     });
     tearDown(() async {
+      await backend.dispose();
       try {
         await root.delete(recursive: true);
       } on FileSystemException {
