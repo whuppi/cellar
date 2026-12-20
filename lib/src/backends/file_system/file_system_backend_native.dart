@@ -3210,8 +3210,9 @@ class FileSystemBackend
   // a lock that is taken means the owner lives, and its leftovers stay however
   // old they look; a free lock means the owner is gone, so its file goes and
   // its leftovers go with it. Where the system has no file locks an owner
-  // cannot be told from a gone one, so the age rule decides, with the notice
-  // the first commit gives.
+  // cannot be told from a gone one, so no sweep of another instance removes
+  // its leftovers: the opening step removes them, and no sweep reads an age.
+  // The first commit on such a system gives the notice that says so.
 
   static const String _ownersFolderName = 'owners';
 

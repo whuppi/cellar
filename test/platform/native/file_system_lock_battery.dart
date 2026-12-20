@@ -117,13 +117,14 @@ void registerFileSystemLockTests() {
     test('is refused to another process, and dropped when its holder is '
         'killed', () async {
       final config = await Isolate.packageConfig;
-      final process = await Process.start(Platform.resolvedExecutable, [
+      Process? child;
+      addTearDown(() => child?.kill(ProcessSignal.sigkill));
+      final process = child = await Process.start(Platform.resolvedExecutable, [
         '--packages=${config!.toFilePath()}',
         '${Directory.current.path}/test/harness/soak_worker.dart',
         'lock',
         lock,
       ]);
-      addTearDown(() => process.kill(ProcessSignal.sigkill));
       final lines = process.stdout
           .transform(const SystemEncoding().decoder)
           .transform(const LineSplitter());

@@ -31,7 +31,9 @@ Future<List<String>> _processArguments(List<String> arguments) async {
 /// A process of the worker program; completes with its output when it exits
 /// with 0, and fails with its error output otherwise.
 Future<String> _process(List<String> arguments) async {
-  final process = await Process.start(
+  Process? child;
+  addTearDown(() => child?.kill(ProcessSignal.sigkill));
+  final process = child = await Process.start(
     Platform.resolvedExecutable,
     await _processArguments(arguments),
   );

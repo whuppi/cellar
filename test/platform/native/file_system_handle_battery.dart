@@ -7,7 +7,6 @@ library;
 import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -36,25 +35,6 @@ List<String> _names(Directory folder) => folder.existsSync()
       ]..sort())
     : const [];
 
-/// A PowerShell process that holds [path] open for reading with no delete
-/// sharing. It prints `open` once it has the handle; when the file [release]
-/// appears it prints the first byte it reads through the handle, closes it
-/// and exits.
-Future<Process> _holdWithoutDeleteSharing(
-  String path, {
-  required String release,
-}) => Process.start('powershell', [
-  '-NoProfile',
-  '-Command',
-  [
-    "\$f = [IO.File]::Open('$path', 'Open', 'Read', 'ReadWrite')",
-    "[Console]::Out.WriteLine('open')",
-    "while (-not (Test-Path '$release')) { Start-Sleep -Milliseconds 20 }",
-    r'[Console]::Out.WriteLine($f.ReadByte())',
-    r'$f.Close()',
-  ].join('; '),
-]);
-
 /// The real disk of the machine, on which every hard link is refused as a
 /// filesystem that has none refuses it.
 mixin _RefusesLinks on FileSystemOs {
@@ -71,6 +51,20 @@ final class _NoLinksWindowsOs extends WindowsFileSystemOs with _RefusesLinks {}
 /// The port of this system, refusing links.
 FileSystemOs _noLinksOs() =>
     Platform.isWindows ? _NoLinksWindowsOs() : _NoLinksPosixOs();
+
+/// The real disk with its clock a year ahead: what a sweep reads as old.
+mixin _YearAhead on FileSystemOs {
+  @override
+  DateTime now() => super.now().add(const Duration(days: 365));
+}
+
+final class _YearAheadPosixOs extends PosixFileSystemOs with _YearAhead {}
+
+final class _YearAheadWindowsOs extends WindowsFileSystemOs with _YearAhead {}
+
+/// The port of this system, its clock a year ahead.
+FileSystemOs _yearAheadOs() =>
+    Platform.isWindows ? _YearAheadWindowsOs() : _YearAheadPosixOs();
 
 void registerFileSystemHandleTests() {
   group('a filesystem handle', () {
@@ -336,16 +330,16 @@ void registerFileSystemHandleTests() {
       test('removes a gone instance folder whatever its age', () async {
         final link = await plant('0000000000000003', live: false);
         final instance = link.parent.parent;
-        final touched = Platform.isWindows
-            ? await Process.run('powershell', [
-                '-NoProfile',
-                '-Command',
-                "(Get-Item '${instance.path}').LastWriteTime = '2020-01-01'",
-              ])
-            : await Process.run('touch', ['-t', '202001010000', instance.path]);
-        expect(touched.exitCode, 0, reason: '${touched.stderr}');
+        await link.setLastModified(
+          DateTime.now().subtract(const Duration(days: 365)),
+        );
+        final sweeper = fileSystemBackendWithSeams(
+          dir.path,
+          os: _yearAheadOs(),
+        );
+        addTearDown(sweeper.dispose);
 
-        await backend.capabilities.leftovers!.sweep();
+        await sweeper.capabilities.leftovers!.sweep();
 
         expect(instance.existsSync(), isFalse);
       });
@@ -354,21 +348,16 @@ void registerFileSystemHandleTests() {
         'keeps the folder of a live instance, however old it looks',
         () async {
           final link = await plant('0000000000000004', live: true);
-          final instance = link.parent.parent;
-          final touched = Platform.isWindows
-              ? await Process.run('powershell', [
-                  '-NoProfile',
-                  '-Command',
-                  "(Get-Item '${instance.path}').LastWriteTime = '2020-01-01'",
-                ])
-              : await Process.run('touch', [
-                  '-t',
-                  '202001010000',
-                  instance.path,
-                ]);
-          expect(touched.exitCode, 0, reason: '${touched.stderr}');
+          await link.setLastModified(
+            DateTime.now().subtract(const Duration(days: 365)),
+          );
+          final sweeper = fileSystemBackendWithSeams(
+            dir.path,
+            os: _yearAheadOs(),
+          );
+          addTearDown(sweeper.dispose);
 
-          await backend.capabilities.leftovers!.sweep();
+          await sweeper.capabilities.leftovers!.sweep();
 
           expect(link.existsSync(), isTrue);
         },
@@ -409,32 +398,27 @@ void registerFileSystemHandleTests() {
     });
 
     test(
-      'a program that holds the handle without delete sharing stops neither '
+      'another handle without delete sharing stops neither '
       'a write nor a delete of the key, nor the release',
       () async {
         await backend.write('k', bytes('first'));
         final handle = await backend.materialize('k');
-        final release = '${dir.path}\\release';
-        final holder = await _holdWithoutDeleteSharing(
-          handle.path,
-          release: release,
-        );
-        addTearDown(holder.kill);
-        final said = StreamIterator(
-          holder.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-        );
-        expect(await said.moveNext(), isTrue);
-        expect(said.current, 'open');
+        // A handle of this process opened as dart:io opens every file: with no
+        // delete sharing, the same as a program that holds it.
+        RandomAccessFile? opened;
+        addTearDown(() => opened?.close());
+        final holder = opened = await File(handle.path).open();
 
         await backend.write('k', bytes('second'));
         await backend.delete('k');
         expect(await backend.head('k'), isNull);
         await handle.dispose();
 
-        await File(release).writeAsBytes([]);
-        expect(await said.moveNext(), isTrue);
-        expect(said.current, '102', reason: 'the holder reads "first"');
-        expect(await holder.exitCode, 0);
+        expect(
+          await holder.readByte(),
+          102,
+          reason: 'the holder reads "first"',
+        );
       },
       testOn: 'windows',
       timeout: t(30),
