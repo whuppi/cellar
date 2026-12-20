@@ -28,6 +28,7 @@ import 'package:meta/meta.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/posix_flush.dart'
     show posixErrno, posixFailure;
+import 'package:cellar/src/backends/file_system/os/native_io.dart' as io;
 
 typedef _CFURLCreateC = Pointer<Void> Function(
   Pointer<Void> allocator,
@@ -278,52 +279,15 @@ mixin AppleBackupExclusion on FileSystemOs {
     0x70,
   ];
 
-  List<int> get _exclusionValue =>
-      Platform.isIOS ? iosExclusionValue : macosExclusionValue;
-
-  /// Run [body] with a CFURL for [directoryPath], releasing it after.
-  /// Returns null (callers degrade to the safe backed-up state) when
-  /// the URL can't be created.
-  T? _withUrl<T>(String directoryPath, T Function(Pointer<Void> url) body) {
-    final pathPtr = directoryPath.toNativeUtf8();
-    try {
-      final url = _cfUrlCreate(nullptr, pathPtr, pathPtr.length, 1);
-      if (url == nullptr) return null;
-      try {
-        return body(url);
-      } finally {
-        _cfRelease(url);
-      }
-    } finally {
-      calloc.free(pathPtr);
-    }
-  }
-
-  /// Run [body] with the C strings of [path] and of the attribute [name].
-  T _withPathAndName<T>(
-    String path,
-    String name,
-    T Function(Pointer<Utf8> path, Pointer<Utf8> name) body,
-  ) {
-    final pathPtr = path.toNativeUtf8();
-    final namePtr = name.toNativeUtf8();
-    try {
-      return body(pathPtr, namePtr);
-    } finally {
-      calloc.free(pathPtr);
-      calloc.free(namePtr);
-    }
-  }
-
   @override
   Future<bool> excludeFromBackup(String directoryPath) async {
     final excluded = await isExcludedFromBackup(directoryPath);
     if (excluded) return true;
     // The mark goes on first: an exclusion without a mark could never be taken
     // off, and a mark without an exclusion does nothing.
-    if (!_setAttribute(directoryPath, ownMark)) return false;
-    if (_setExclusionFailure(directoryPath) == null) return true;
-    _removeAttributeFailure(directoryPath, ownMark);
+    if (!await _setAttribute(directoryPath, ownMark)) return false;
+    if (await _setExclusionFailure(directoryPath) == null) return true;
+    await _removeAttributeFailure(directoryPath, ownMark);
     return false;
   }
 
@@ -335,32 +299,21 @@ mixin AppleBackupExclusion on FileSystemOs {
   /// next open.
   @override
   Future<void> takeOverBackupExclusion(String directoryPath) async {
-    if (_hasAttribute(directoryPath, _openedAttribute)) return;
-    if (!_hasAttribute(directoryPath, ownMark) &&
+    if (await _hasAttribute(directoryPath, _openedAttribute)) return;
+    if (!await _hasAttribute(directoryPath, ownMark) &&
         await isExcludedFromBackup(directoryPath)) {
-      final failure = _setAttributeFailure(directoryPath, ownMark);
+      final failure = await _setAttributeFailure(directoryPath, ownMark);
       if (failure != null) throw failure;
     }
-    final failure = _setAttributeFailure(directoryPath, _openedAttribute);
+    final failure = await _setAttributeFailure(directoryPath, _openedAttribute);
     if (failure != null) throw failure;
   }
 
   /// Sets the exclusion through the property layer, as another app does. Cellar
   /// never calls this for its own exclusion ([excludeFromBackup] writes the raw
   /// attribute), and never takes an unmarked exclusion off.
-  bool setExclusion(String directoryPath) =>
-      _withUrl(
-        directoryPath,
-        (url) =>
-            _cfUrlSetProperty(
-              url,
-              _kIsExcludedFromBackupKey,
-              _kCFBooleanTrue,
-              nullptr,
-            ) !=
-            0,
-      ) ??
-      false;
+  Future<bool> setExclusion(String directoryPath) =>
+      io.nativeIo.run(() => _setExclusionNative(directoryPath));
 
   /// Takes off the exclusion cellar set on a folder, and the mark with it.
   /// A folder without the mark is left as it is, so an exclusion set by the
@@ -378,132 +331,244 @@ mixin AppleBackupExclusion on FileSystemOs {
   /// writes; a write through the property layer is never cellar's own.
   @override
   Future<void> removeOwnExclusion(String directoryPath) async {
-    if (!_hasAttribute(directoryPath, ownMark)) return;
+    if (!await _hasAttribute(directoryPath, ownMark)) return;
     // The exclusion goes first: a crash between the two leaves a mark on a
     // folder that is backed up, which the next open takes off. The other order
     // would leave an exclusion that nothing marks.
-    final exclusionFailure = _removeAttributeFailure(
+    final exclusionFailure = await _removeAttributeFailure(
       directoryPath,
       _exclusionAttribute,
     );
     if (exclusionFailure != null) throw exclusionFailure;
-    final markFailure = _removeAttributeFailure(directoryPath, ownMark);
+    final markFailure = await _removeAttributeFailure(directoryPath, ownMark);
     if (markFailure != null) throw markFailure;
   }
 
   /// The raw bytes of [name] on [directoryPath], or null when it is absent;
   /// for tests that pin the system's encoding and read cellar's mark.
   @visibleForTesting
-  Uint8List? readRawAttribute(String directoryPath, String name) =>
-      _withPathAndName(directoryPath, name, (path, attribute) {
-        final size = _getXattr(path, attribute, nullptr, 0, 0, 0);
-        if (size < 0) return null;
-        final buf = calloc<Uint8>(size == 0 ? 1 : size);
-        try {
-          final got = _getXattr(path, attribute, buf.cast(), size, 0, 0);
-          if (got < 0) return null;
-          return Uint8List.fromList(buf.asTypedList(got));
-        } finally {
-          calloc.free(buf);
-        }
-      });
+  Future<Uint8List?> readRawAttribute(String directoryPath, String name) =>
+      io.nativeIo.run(() => _readRawAttributeNative(directoryPath, name));
 
   /// Sets [name] on [directoryPath] to [bytes]; for tests that plant a folder's
   /// exclusion as cellar 1.x left it or as another app sets it.
   @visibleForTesting
-  bool writeRawAttribute(String directoryPath, String name, List<int> bytes) =>
-      _withPathAndName(directoryPath, name, (path, attribute) {
-        final buf = calloc<Uint8>(bytes.isEmpty ? 1 : bytes.length);
-        try {
-          buf.asTypedList(bytes.length).setAll(0, bytes);
-          return _setXattr(path, attribute, buf.cast(), bytes.length, 0, 0) ==
-              0;
-        } finally {
-          calloc.free(buf);
-        }
-      });
+  Future<bool> writeRawAttribute(
+    String directoryPath,
+    String name,
+    List<int> bytes,
+  ) => io.nativeIo.run(
+    () => _writeRawAttributeNative(directoryPath, name, bytes),
+  );
 
   /// Read the exclusion state back through the system's own resource
   /// layer — the observation half of the mechanism. It reads cellar's raw
   /// attribute as excluded on both systems (20,000 of 20,000 on macOS, 5,000
   /// of 5,000 on the iOS 27.2 simulator).
-  Future<bool> isExcludedFromBackup(String directoryPath) async =>
-      _withUrl(directoryPath, (url) {
-        final valueOut = calloc<Pointer<Void>>();
-        try {
-          final ok = _cfUrlCopyProperty(
-            url,
-            _kIsExcludedFromBackupKey,
-            valueOut,
-            nullptr,
-          );
-          final value = valueOut.value;
-          if (ok == 0 || value == nullptr) return false;
-          final excluded = _cfBooleanGetValue(value) != 0;
-          _cfRelease(value);
-          return excluded;
-        } finally {
-          calloc.free(valueOut);
-        }
-      }) ??
-      false;
+  Future<bool> isExcludedFromBackup(String directoryPath) =>
+      io.nativeIo.run(() => _isExcludedNative(directoryPath));
 
   /// Whether the attribute [name] is on [directoryPath].
-  bool _hasAttribute(String directoryPath, String name) => _withPathAndName(
-    directoryPath,
-    name,
-    (path, attribute) => _getXattr(path, attribute, nullptr, 0, 0, 0) >= 0,
-  );
+  Future<bool> _hasAttribute(String directoryPath, String name) =>
+      io.nativeIo.run(() => _hasAttributeNative(directoryPath, name));
 
   /// Sets the attribute [name] on [directoryPath]; false when it could not be
   /// set.
-  bool _setAttribute(String directoryPath, String name) =>
-      _setAttributeFailure(directoryPath, name) == null;
+  Future<bool> _setAttribute(String directoryPath, String name) async =>
+      await _setAttributeFailure(directoryPath, name) == null;
 
   /// The failure of setting [name] on [directoryPath], or null when it was set.
-  FileSystemException? _setAttributeFailure(
+  Future<FileSystemException?> _setAttributeFailure(
     String directoryPath,
     String name,
-  ) => _withPathAndName(directoryPath, name, (path, attribute) {
-    if (_setXattr(path, attribute, nullptr, 0, 0, 0) == 0) return null;
-    return posixFailure('setxattr($name) failed', directoryPath, posixErrno());
-  });
+  ) => io.nativeIo.run(() => _setAttributeFailureNative(directoryPath, name));
 
   /// Writes [_exclusionAttribute] with this system's property-layer value;
   /// null on success, else the failure. Never through the property layer: see
   /// [removeOwnExclusion] for the measured race.
-  FileSystemException? _setExclusionFailure(String directoryPath) {
-    final value = _exclusionValue;
-    return _withPathAndName(directoryPath, _exclusionAttribute, (path, name) {
-      final buf = calloc<Uint8>(value.length);
-      try {
-        buf.asTypedList(value.length).setAll(0, value);
-        if (_setXattr(path, name, buf.cast(), value.length, 0, 0) == 0) {
-          return null;
-        }
-        return posixFailure(
-          'setxattr($_exclusionAttribute) failed',
-          directoryPath,
-          posixErrno(),
-        );
-      } finally {
-        calloc.free(buf);
-      }
-    });
-  }
+  Future<FileSystemException?> _setExclusionFailure(String directoryPath) =>
+      io.nativeIo.run(
+        () => _setExclusionFailureNative(directoryPath, _appleExclusionValue),
+      );
 
   /// The failure of removing [name] from [directoryPath], or null when it was
   /// removed or was not there.
-  FileSystemException? _removeAttributeFailure(
+  Future<FileSystemException?> _removeAttributeFailure(
     String directoryPath,
     String name,
-  ) => _withPathAndName(directoryPath, name, (path, attribute) {
-    if (_removeXattr(path, attribute, 0) == 0) return null;
+  ) =>
+      io.nativeIo.run(() => _removeAttributeFailureNative(directoryPath, name));
+}
+
+final List<int> _appleExclusionValue = Platform.isIOS
+    ? AppleBackupExclusion.iosExclusionValue
+    : AppleBackupExclusion.macosExclusionValue;
+
+bool _hasAttributeNative(String path, String name) {
+  final pathPtr = path.toNativeUtf8();
+  final namePtr = name.toNativeUtf8();
+  try {
+    return _getXattr(pathPtr.cast(), namePtr.cast(), nullptr, 0, 0, 0) >= 0;
+  } finally {
+    calloc
+      ..free(pathPtr)
+      ..free(namePtr);
+  }
+}
+
+FileSystemException? _setAttributeFailureNative(String path, String name) {
+  final pathPtr = path.toNativeUtf8();
+  final namePtr = name.toNativeUtf8();
+  try {
+    if (_setXattr(pathPtr.cast(), namePtr.cast(), nullptr, 0, 0, 0) == 0) {
+      return null;
+    }
+    return posixFailure('setxattr($name) failed', path, posixErrno());
+  } finally {
+    calloc
+      ..free(pathPtr)
+      ..free(namePtr);
+  }
+}
+
+FileSystemException? _setExclusionFailureNative(String path, List<int> value) {
+  final pathPtr = path.toNativeUtf8();
+  final namePtr = AppleBackupExclusion._exclusionAttribute.toNativeUtf8();
+  final buf = calloc<Uint8>(value.isEmpty ? 1 : value.length);
+  try {
+    buf.asTypedList(value.length).setAll(0, value);
+    if (_setXattr(
+          pathPtr.cast(),
+          namePtr.cast(),
+          buf.cast(),
+          value.length,
+          0,
+          0,
+        ) ==
+        0) {
+      return null;
+    }
+    return posixFailure(
+      'setxattr(${AppleBackupExclusion._exclusionAttribute}) failed',
+      path,
+      posixErrno(),
+    );
+  } finally {
+    calloc
+      ..free(pathPtr)
+      ..free(namePtr)
+      ..free(buf);
+  }
+}
+
+FileSystemException? _removeAttributeFailureNative(String path, String name) {
+  final pathPtr = path.toNativeUtf8();
+  final namePtr = name.toNativeUtf8();
+  try {
+    if (_removeXattr(pathPtr.cast(), namePtr.cast(), 0) == 0) return null;
     final code = posixErrno();
-    // xnu bsd/sys/errno.h ENOATTR: there was nothing to remove.
     if (code == _enoattr) return null;
-    return posixFailure('removexattr($name) failed', directoryPath, code);
-  });
+    return posixFailure('removexattr($name) failed', path, code);
+  } finally {
+    calloc
+      ..free(pathPtr)
+      ..free(namePtr);
+  }
+}
+
+Uint8List? _readRawAttributeNative(String path, String name) {
+  final pathPtr = path.toNativeUtf8();
+  final namePtr = name.toNativeUtf8();
+  try {
+    final size = _getXattr(pathPtr.cast(), namePtr.cast(), nullptr, 0, 0, 0);
+    if (size < 0) return null;
+    final buf = calloc<Uint8>(size == 0 ? 1 : size);
+    try {
+      final got = _getXattr(
+        pathPtr.cast(),
+        namePtr.cast(),
+        buf.cast(),
+        size,
+        0,
+        0,
+      );
+      return got < 0 ? null : Uint8List.fromList(buf.asTypedList(got));
+    } finally {
+      calloc.free(buf);
+    }
+  } finally {
+    calloc
+      ..free(pathPtr)
+      ..free(namePtr);
+  }
+}
+
+bool _writeRawAttributeNative(String path, String name, List<int> bytes) {
+  final pathPtr = path.toNativeUtf8();
+  final namePtr = name.toNativeUtf8();
+  final buf = calloc<Uint8>(bytes.isEmpty ? 1 : bytes.length);
+  try {
+    buf.asTypedList(bytes.length).setAll(0, bytes);
+    return _setXattr(
+          pathPtr.cast(),
+          namePtr.cast(),
+          buf.cast(),
+          bytes.length,
+          0,
+          0,
+        ) ==
+        0;
+  } finally {
+    calloc
+      ..free(pathPtr)
+      ..free(namePtr)
+      ..free(buf);
+  }
+}
+
+bool _setExclusionNative(String path) {
+  final pathPtr = path.toNativeUtf8();
+  try {
+    final url = _cfUrlCreate(nullptr, pathPtr, pathPtr.length, 1);
+    if (url == nullptr) return false;
+    try {
+      return _cfUrlSetProperty(
+            url,
+            _kIsExcludedFromBackupKey,
+            _kCFBooleanTrue,
+            nullptr,
+          ) !=
+          0;
+    } finally {
+      _cfRelease(url);
+    }
+  } finally {
+    calloc.free(pathPtr);
+  }
+}
+
+bool _isExcludedNative(String path) {
+  final pathPtr = path.toNativeUtf8();
+  final url = _cfUrlCreate(nullptr, pathPtr, pathPtr.length, 1);
+  calloc.free(pathPtr);
+  if (url == nullptr) return false;
+  final valueOut = calloc<Pointer<Void>>();
+  try {
+    final ok = _cfUrlCopyProperty(
+      url,
+      _kIsExcludedFromBackupKey,
+      valueOut,
+      nullptr,
+    );
+    final value = valueOut.value;
+    if (ok == 0 || value == nullptr) return false;
+    final excluded = _cfBooleanGetValue(value) != 0;
+    _cfRelease(value);
+    return excluded;
+  } finally {
+    calloc.free(valueOut);
+    _cfRelease(url);
+  }
 }
 
 /// `ENOATTR` in xnu's `bsd/sys/errno.h`, the errno of removing an absent

@@ -36,8 +36,8 @@ final class _ReapplyingExclusionOs extends MacosFileSystemOs {
   bool _reapply = false;
 
   @override
-  bool setExclusion(String directoryPath) {
-    final ok = super.setExclusion(directoryPath);
+  Future<bool> setExclusion(String directoryPath) async {
+    final ok = await super.setExclusion(directoryPath);
     if (ok) _reapply = true;
     return ok;
   }
@@ -47,7 +47,7 @@ final class _ReapplyingExclusionOs extends MacosFileSystemOs {
     await super.removeOwnExclusion(directoryPath);
     if (_reapply) {
       _reapply = false;
-      super.setExclusion(directoryPath);
+      await super.setExclusion(directoryPath);
     }
   }
 }
@@ -278,7 +278,7 @@ void registerFileSystemQuirksTests() {
         );
         addTearDown(first.dispose);
         await first.exists('a');
-        os.setExclusion(folder);
+        await os.setExclusion(folder);
         expect(await os.isExcludedFromBackup(folder), isTrue);
 
         final second = await initBackendForBucket(
@@ -300,7 +300,7 @@ void registerFileSystemQuirksTests() {
         // As cellar 1.x left it: the raw attribute bytes on disk, not a live
         // property-layer write racing this open.
         expect(
-          os.writeRawAttribute(
+          await os.writeRawAttribute(
             folder,
             'com.apple.metadata:com_apple_backup_excludeItem',
             Platform.isIOS
@@ -321,7 +321,7 @@ void registerFileSystemQuirksTests() {
         await opened.exists('a');
         expect(await os.isExcludedFromBackup(folder), isFalse);
 
-        os.setExclusion(folder);
+        await os.setExclusion(folder);
         final again = await initBackendForBucket(
           name: 'app',
           bucket: 'main',
@@ -372,7 +372,7 @@ void registerFileSystemQuirksTests() {
         final folder = '${roots.persistent}/app/main';
         await Directory(folder).create(recursive: true);
         final os = _RemovalFailOs();
-        os.setExclusion(folder);
+        await os.setExclusion(folder);
         final notices = <String>[];
         final first = fileSystemBackendWithSeams(
           folder,
@@ -429,7 +429,7 @@ void registerFileSystemQuirksTests() {
         expect(notices, isEmpty);
         expect(await os.isExcludedFromBackup(folder), isFalse);
         expect(
-          os.readRawAttribute(folder, AppleBackupExclusion.ownMark),
+          await os.readRawAttribute(folder, AppleBackupExclusion.ownMark),
           isNull,
         );
       }, skip: skipUnlessApple);
@@ -439,7 +439,7 @@ void registerFileSystemQuirksTests() {
         final folder = '${roots.persistent}/app/main';
         await Directory(folder).create(recursive: true);
         final os = appleOs();
-        os.setExclusion(folder);
+        await os.setExclusion(folder);
         final notices = <String>[];
         final first = fileSystemBackendWithSeams(
           folder,
@@ -473,7 +473,7 @@ void registerFileSystemQuirksTests() {
         addTearDown(before.dispose);
         await before.exists('a');
 
-        os.setExclusion(folder);
+        await os.setExclusion(folder);
         final on = fileSystemBackendWithSeams(
           folder,
           os: os,

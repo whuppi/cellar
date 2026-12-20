@@ -13,9 +13,9 @@ library;
 
 import 'dart:ffi';
 import 'dart:io' show FileSystemException, OSError;
-import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
+import 'package:cellar/src/backends/file_system/os/native_io.dart' as io;
 
 /// Which call makes a descriptor's data and entries reach the disk.
 enum PosixSync {
@@ -43,9 +43,10 @@ Future<void> flushPosix({
   required List<String> files,
   required List<String> folders,
   required PosixSync how,
+  io.NativeIo? nativeIo,
 }) {
   if (files.isEmpty && folders.isEmpty) return Future<void>.value();
-  return Isolate.run(() => _flushNow(files, folders, how));
+  return (nativeIo ?? io.nativeIo).run(() => _flushNow(files, folders, how));
 }
 
 void _flushNow(List<String> files, List<String> folders, PosixSync how) {

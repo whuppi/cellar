@@ -4,13 +4,14 @@
 /// swept later. The rename to a tombstone is allowed only while every open
 /// handle shares delete access, and a handle `dart:io` opens does not: a
 /// file that a `dart:io` handle holds refuses the tombstone too, so each
-/// delete and rename is tried again for a bounded time ([retryWhileShared]),
-/// and a handle held longer than that fails the change.
+/// delete and rename is tried again for a bounded time ([retryWhileShared])
+/// when a handle from another program does not share delete access, and a
+/// handle held longer than that fails the change.
 ///
 /// A rename over a file always replaces it in one step, so its name is never
-/// absent: the SDK's rename first, and while a handle that shares delete
-/// access holds the destination, a rename with POSIX semantics
-/// ([_replaceWithPosixSemantics]).
+/// absent: a rename with POSIX semantics
+/// ([_replaceWithPosixSemantics]) first, and the SDK's rename only when the
+/// volume refuses that operation.
 ///
 /// Flushing: a file's data is written from the cache by
 /// `NtFlushBuffersFileEx(..., FLUSH_FLAGS_NO_SYNC)`, and the device cache is
@@ -23,16 +24,17 @@ library;
 
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/native_io.dart';
 import 'package:cellar/src/core/clock.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/random_hex.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
-import 'package:cellar/src/event_loop/event_loop.dart';
 
 /// `ERROR_SHARING_VIOLATION`, "The process cannot access the file because
 /// it is being used by another process." (Win32 system error code 32, 0x20,
@@ -47,11 +49,11 @@ const int windowsAccessDenied = 5;
 /// Runs [open], and runs it again while it fails with one of [codes], a
 /// sharing violation unless given.
 ///
-/// Windows refuses to open a file for the instant another handle has it
-/// without sharing: a commit of another process that is replacing the file, a
-/// virus scanner. The refusal says nothing about the file, so the open is
-/// tried again after a pause that grows from one millisecond to twenty. After
-/// [wait] the last refusal is rethrown. Every other error is thrown at once.
+/// Windows refuses to open a file for the instant a handle from another
+/// program has it without sharing, for example a virus scanner. The refusal
+/// says nothing about the file, so the open is tried again after a pause that
+/// grows from one millisecond to twenty. After [wait] the last refusal is
+/// rethrown. Every other error is thrown at once.
 Future<T> retryWhileShared<T>(
   Future<T> Function() open, {
   Duration wait = const Duration(seconds: 1),
@@ -90,10 +92,12 @@ abstract interface class WindowsFlushCalls {
 class WindowsFileSystemOs extends DefaultFileSystemOs {
   /// Creates the Windows port; [flushCalls] replaces the ntdll calls in a
   /// test.
-  WindowsFileSystemOs({WindowsFlushCalls? flushCalls})
-    : _flushCalls = flushCalls ?? _defaultFlushCalls();
+  WindowsFileSystemOs({WindowsFlushCalls? flushCalls, NativeIo? nativeIoPort})
+    : _nativeIo = nativeIoPort ?? nativeIo,
+      _flushCalls = flushCalls ?? _defaultFlushCalls(nativeIoPort ?? nativeIo);
 
   final WindowsFlushCalls _flushCalls;
+  final NativeIo _nativeIo;
 
   /// Marker injected into a tombstoned file's name, followed by a
   /// microsecond timestamp so leftovers never collide with each other.
@@ -183,29 +187,38 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     return '$filePath$tombstoneSuffix$stamp';
   }
 
-  // A read opens the file, and another process that commits the same key
-  // has it without sharing for an instant: the open is tried again. A
-  // streamed read holds its file for as long as its listener takes, so it
-  // opens with delete sharing ([_readSharingDelete]) and stops no write.
-  // A copy needs no such handle: a write of the source goes through while
-  // the SDK's copy runs, and the copy holds the file it opened (measured on
-  // Windows 11).
+  // Every cellar read opens through [_readSharingDelete], so a cellar writer
+  // can replace the name while the read is in progress. A handle from another
+  // program that does not share delete access still uses [retryWhileShared].
 
   @override
   Future<Uint8List> readFile(String path) =>
-      retryWhileShared(() => super.readFile(path));
+      retryWhileShared(() => _readBytes(path));
 
   @override
-  Stream<List<int>> openRead(String path) => _readSharingDelete(path);
+  Future<Uint8List> readFilePrefix(String path, {required int max}) =>
+      retryWhileShared(() => _readBytes(path, length: max));
+
+  @override
+  Stream<List<int>> openRead(String path) =>
+      _readSharingDelete(path, _nativeIo);
 
   @override
   Future<Uint8List> readFileRange(
     String path, {
     required int start,
     required int length,
-  }) => retryWhileShared(
-    () => super.readFileRange(path, start: start, length: length),
-  );
+  }) => retryWhileShared(() => _readBytes(path, start: start, length: length));
+
+  Future<Uint8List> _readBytes(String path, {int start = 0, int? length}) {
+    if (!Platform.isWindows) {
+      if (length == null && start == 0) return _defaultReadFile(path);
+      return _defaultReadFileRange(path, start: start, length: length);
+    }
+    return _nativeIo.run(
+      () => _readSharingDeleteBytesNative(path, start: start, length: length),
+    );
+  }
 
   // A delete and a rename over a file are refused while another handle has
   // the file without delete sharing, which is every handle `dart:io` opens:
@@ -244,15 +257,14 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   );
 
   Future<void> _renameOverOnce(String fromPath, String toPath) async {
-    // The SDK renames with MOVEFILE_REPLACE_EXISTING, so an existing
-    // destination is replaced in one step and the key is never absent. That
-    // is refused with access denied while any other handle holds the
-    // destination open. A holder that shares delete access (a virus scanner,
-    // an indexer) lets a rename with POSIX semantics through, still in one
-    // step; a holder that does not (every handle `dart:io` opens) refuses
-    // both, and the caller tries again until that handle closes. The
-    // destination is never moved aside first: a reader that looked between
-    // the two steps saw no object where there is one.
+    // POSIX semantics replace the destination in one step, so its name is
+    // never absent. The SDK path is only for volumes that refuse the POSIX
+    // flag.
+    if (await _nativeIo.run(
+      () => _replaceWithPosixSemantics(fromPath, toPath),
+    )) {
+      return;
+    }
     try {
       await File(fromPath).rename(toPath);
     } on FileSystemException catch (error, stack) {
@@ -260,9 +272,7 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
       if (code != windowsAccessDenied && code != windowsSharingViolation) {
         Error.throwWithStackTrace(error, stack);
       }
-      if (!_replaceWithPosixSemantics(fromPath, toPath)) {
-        Error.throwWithStackTrace(error, stack);
-      }
+      Error.throwWithStackTrace(error, stack);
     }
   }
 
@@ -271,12 +281,9 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   /// there tells the one failure a caller treats differently.
   @override
   Future<void> hardLink(String existingPath, String linkPath) async {
-    final existing = existingPath.toNativeUtf16();
-    final link = linkPath.toNativeUtf16();
-    final made = _createHardLink(link, existing, nullptr) != 0;
-    calloc
-      ..free(existing)
-      ..free(link);
+    final made = await _nativeIo.run(
+      () => _createHardLinkNative(existingPath, linkPath),
+    );
     if (made) return;
     if (!await File(existingPath).exists()) {
       throw PathNotFoundException(
@@ -326,8 +333,8 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   }
 }
 
-WindowsFlushCalls _defaultFlushCalls() =>
-    Platform.isWindows ? const _NtFlushCalls() : const _DartIoFlushCalls();
+WindowsFlushCalls _defaultFlushCalls(NativeIo nativeIo) =>
+    Platform.isWindows ? _NtFlushCalls(nativeIo) : const _DartIoFlushCalls();
 
 final class _DartIoFlushCalls implements WindowsFlushCalls {
   const _DartIoFlushCalls();
@@ -355,41 +362,57 @@ Future<void> _flushWithIo(String path) async {
 }
 
 final class _NtFlushCalls implements WindowsFlushCalls {
-  const _NtFlushCalls();
+  const _NtFlushCalls(this._nativeIo);
+
+  final NativeIo _nativeIo;
 
   @override
   Future<void> flushNoSync(String path) async {
-    final handle = await _openFlushHandle(path);
-    final statusBlock = calloc<UintPtr>(2);
-    try {
-      final status = _ntFlushBuffersFileEx(
-        handle,
-        _flushFlagsNoSync,
-        nullptr,
-        0,
-        statusBlock.cast(),
-      );
-      if (status != 0) throw FileSystemException('flush failed', path);
-    } finally {
-      calloc.free(statusBlock);
-      _closeHandle(handle);
+    if (!await File(path).exists()) {
+      throw FileSystemException('flush failed: no such file', path);
     }
+    await _nativeIo.run(() => _flushNoSyncNative(path));
   }
 
   @override
   Future<void> flushSync(String path) async {
-    final handle = await _openFlushHandle(path);
-    try {
-      if (_flushFileBuffers(handle) == 0) {
-        throw FileSystemException('flush failed', path);
-      }
-    } finally {
-      _closeHandle(handle);
+    if (!await File(path).exists()) {
+      throw FileSystemException('flush failed: no such file', path);
     }
+    await _nativeIo.run(() => _flushSyncNative(path));
   }
 }
 
-Future<int> _openFlushHandle(String path) async {
+void _flushNoSyncNative(String path) {
+  final handle = _openFlushHandleNative(path);
+  final statusBlock = calloc<UintPtr>(2);
+  try {
+    final status = _ntFlushBuffersFileEx(
+      handle,
+      _flushFlagsNoSync,
+      nullptr,
+      0,
+      statusBlock.cast(),
+    );
+    if (status != 0) throw FileSystemException('flush failed', path);
+  } finally {
+    calloc.free(statusBlock);
+    _closeHandle(handle);
+  }
+}
+
+void _flushSyncNative(String path) {
+  final handle = _openFlushHandleNative(path);
+  try {
+    if (_flushFileBuffers(handle) == 0) {
+      throw FileSystemException('flush failed', path);
+    }
+  } finally {
+    _closeHandle(handle);
+  }
+}
+
+int _openFlushHandleNative(String path) {
   final name = path.toNativeUtf16();
   final handle = _createFile(
     name,
@@ -402,9 +425,6 @@ Future<int> _openFlushHandle(String path) async {
   );
   calloc.free(name);
   if (handle == _invalidHandle) {
-    if (!await File(path).exists()) {
-      throw FileSystemException('flush failed: no such file', path);
-    }
     throw FileSystemException('flush failed', path);
   }
   return handle;
@@ -452,9 +472,87 @@ final class _WindowsLock implements StoreLock {
 ///
 /// A handle `dart:io` opens shares no delete access. When this open is
 /// refused the read goes to `dart:io`, which reports why in its own types.
-/// Each chunk is read on the calling isolate's thread, and the event loop
-/// runs between two chunks.
-Stream<List<int>> _readSharingDelete(String path) async* {
+/// The handle stays in the helper isolate, and one chunk is requested at a
+/// time. The helper remains acquired until the stream closes.
+Stream<List<int>> _readSharingDelete(String path, NativeIo nativeIo) async* {
+  if (!Platform.isWindows) {
+    yield* File(path).openRead();
+    return;
+  }
+  nativeIo.acquire();
+  int? handle;
+  try {
+    handle = await nativeIo.run(() => _openReadHandleNative(path));
+    if (handle == null) {
+      yield* File(path).openRead();
+      return;
+    }
+    while (true) {
+      final chunk = await nativeIo.run(
+        () => _readReadHandleNative(handle!, path),
+      );
+      if (chunk == null) return;
+      yield chunk;
+    }
+  } finally {
+    if (handle != null) {
+      await nativeIo.run(() => _closeReadHandleNative(handle!));
+    }
+    await nativeIo.release();
+  }
+}
+
+final _readHandles = <int, Pointer<Void>>{};
+int _nextReadHandle = 1;
+
+int? _openReadHandleNative(String path) {
+  final name = path.toNativeUtf16();
+  final handle = _createFile(
+    name,
+    _genericRead,
+    _shareRead | _shareWrite | _shareDelete,
+    nullptr,
+    _openExisting,
+    _attributeNormal | _sequentialScan,
+    0,
+  );
+  calloc.free(name);
+  if (handle == _invalidHandle) return null;
+  final id = _nextReadHandle++;
+  _readHandles[id] = Pointer<Void>.fromAddress(handle);
+  return id;
+}
+
+Uint8List? _readReadHandleNative(int id, String path) {
+  final pointer = _readHandles[id];
+  if (pointer == null) {
+    throw StateError('native read handle $id is not open');
+  }
+  final buffer = calloc<Uint8>(_readChunk);
+  final count = calloc<Uint32>();
+  try {
+    if (_readFile(pointer.address, buffer, _readChunk, count, nullptr) == 0) {
+      throw FileSystemException('read failed', path);
+    }
+    if (count.value == 0) return null;
+    return Uint8List.fromList(buffer.asTypedList(count.value));
+  } finally {
+    calloc
+      ..free(buffer)
+      ..free(count);
+  }
+}
+
+void _closeReadHandleNative(int id) {
+  final pointer = _readHandles.remove(id);
+  if (pointer != null) _closeHandle(pointer.address);
+}
+
+Uint8List _readSharingDeleteBytesNative(
+  String path, {
+  int start = 0,
+  int? length,
+}) {
   final name = path.toNativeUtf16();
   final handle = _createFile(
     name,
@@ -467,30 +565,64 @@ Stream<List<int>> _readSharingDelete(String path) async* {
   );
   calloc.free(name);
   if (handle == _invalidHandle) {
-    yield* File(path).openRead();
-    return;
+    throw FileSystemException('open failed', path);
   }
+
   final buffer = calloc<Uint8>(_readChunk);
   final count = calloc<Uint32>();
+  final size = calloc<Int64>();
+  final position = calloc<Int64>();
   try {
-    while (true) {
+    if (_getFileSizeEx(handle, size) == 0) {
+      throw FileSystemException('could not get file size', path);
+    }
+    final available = max(0, size.value - start);
+    final wanted = length == null ? available : min(length, available);
+    if (_setFilePointerEx(handle, start, position, _fileBegin) == 0) {
+      throw FileSystemException('could not seek', path);
+    }
+    final bytes = Uint8List(wanted);
+    var offset = 0;
+    while (offset < wanted) {
       if (_readFile(handle, buffer, _readChunk, count, nullptr) == 0) {
         throw FileSystemException('read failed', path);
       }
-      if (count.value == 0) return;
-      yield Uint8List.fromList(buffer.asTypedList(count.value));
-      await eventLoopTurn();
+      if (count.value == 0) break;
+      final read = min(count.value, wanted - offset);
+      bytes.setRange(offset, offset + read, buffer.asTypedList(read));
+      offset += read;
     }
+    return offset == wanted ? bytes : bytes.sublist(0, offset);
   } finally {
     calloc
       ..free(buffer)
-      ..free(count);
+      ..free(count)
+      ..free(size)
+      ..free(position);
     _closeHandle(handle);
+  }
+}
+
+Future<Uint8List> _defaultReadFile(String path) => File(path).readAsBytes();
+
+Future<Uint8List> _defaultReadFileRange(
+  String path, {
+  required int start,
+  required int? length,
+}) async {
+  final raf = await File(path).open(mode: FileMode.read);
+  try {
+    await raf.setPosition(start);
+    final count = length ?? max(0, await raf.length() - start);
+    return await raf.read(count);
+  } finally {
+    await raf.close();
   }
 }
 
 /// The bytes one `ReadFile` call asks for, the size `dart:io` reads by.
 const int _readChunk = 65536;
+const int _fileBegin = 0;
 
 // ── A rename with POSIX semantics ──
 
@@ -504,6 +636,7 @@ const int _readChunk = 65536;
 /// once. NTFS takes the flag from Windows 10 version 1709; a filesystem
 /// that does not take it refuses the call.
 bool _replaceWithPosixSemantics(String fromPath, String toPath) {
+  if (!Platform.isWindows) return false;
   final from = fromPath.toNativeUtf16();
   final handle = _createFile(
     from,
@@ -606,12 +739,34 @@ _readFile = _kernel32
       int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)
     >('ReadFile');
 
+final int Function(int, int, Pointer<Int64>, int) _setFilePointerEx = _kernel32
+    .lookupFunction<
+      Int32 Function(IntPtr, Int64, Pointer<Int64>, Uint32),
+      int Function(int, int, Pointer<Int64>, int)
+    >('SetFilePointerEx');
+
+final int Function(int, Pointer<Int64>) _getFileSizeEx = _kernel32
+    .lookupFunction<
+      Int32 Function(IntPtr, Pointer<Int64>),
+      int Function(int, Pointer<Int64>)
+    >('GetFileSizeEx');
+
 final int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>)
 _createHardLink = _kernel32
     .lookupFunction<
       Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>),
       int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>)
     >('CreateHardLinkW');
+
+bool _createHardLinkNative(String existingPath, String linkPath) {
+  final existing = existingPath.toNativeUtf16();
+  final link = linkPath.toNativeUtf16();
+  final made = _createHardLink(link, existing, nullptr) != 0;
+  calloc
+    ..free(existing)
+    ..free(link);
+  return made;
+}
 
 final int Function(int) _flushFileBuffers = _kernel32
     .lookupFunction<Int32 Function(IntPtr), int Function(int)>(

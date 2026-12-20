@@ -21,6 +21,9 @@ import 'package:cellar/src/core/durability.dart';
 /// See library doc — the backup-exclusion and flush overrides.
 class MacosFileSystemOs extends PosixFileSystemOs
     with AppleStoreFull, AppleBackupExclusion {
+  /// Creates a macOS port using [nativeIo] for synchronous native calls.
+  MacosFileSystemOs({super.nativeIo});
+
   @override
   PosixLockNumbers get lockNumbers => PosixLockNumbers.apple;
 
@@ -35,5 +38,6 @@ class MacosFileSystemOs extends PosixFileSystemOs
     how: level == Durability.strict
         ? PosixSync.fullFsync
         : PosixSync.barrierFsync,
+    nativeIo: nativeIoPort,
   );
 }

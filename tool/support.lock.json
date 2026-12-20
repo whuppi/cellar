@@ -223,6 +223,15 @@
       ]
     },
     {
+      "call": "native symbol GetFileSizeEx",
+      "since": {
+        "windows": "5.1"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
       "call": "native symbol NtFlushBuffersFileEx",
       "since": {
         "windows": "6.2"
@@ -244,6 +253,15 @@
       "call": "native symbol SetFileInformationByHandle",
       "since": {
         "windows": "6.0"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
+      "call": "native symbol SetFilePointerEx",
+      "since": {
+        "windows": "5.1"
       },
       "on": [
         "windows"

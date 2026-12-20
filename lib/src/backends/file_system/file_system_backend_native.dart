@@ -8,6 +8,7 @@ import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
 import 'package:cellar/src/backends/file_system/format/file_system_steps.dart'
     show isCellarOwnedSidecar, runFileSystemSchemaRungs;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/native_io.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
 import 'package:cellar/src/core/age_stamper.dart';
 import 'package:cellar/src/core/cellar_version.dart';
@@ -194,7 +195,9 @@ class FileSystemBackend
     this._onNotice,
   }) : _os = os ?? FileSystemOs.current(),
        _nonce = tempName ?? _randomTempName,
-       _ownerId = ownerId ?? _randomTempName();
+       _ownerId = ownerId ?? _randomTempName() {
+    nativeIo.acquire();
+  }
 
   final bool _purgeable;
 
@@ -3799,6 +3802,7 @@ class FileSystemBackend
     // A handle outlives this backend: the owner stays while one is live, and
     // the last handle's release gives it up (see _uncountHandle).
     if (_liveHandles == 0) await _giveUpOwner();
+    await nativeIo.release();
   }
 
   /// Gives the owner lock up and removes the owner file: no sweep can judge

@@ -5,6 +5,7 @@ import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
 import 'package:cellar/src/backends/file_system/os/posix_hold.dart';
 import 'package:cellar/src/backends/file_system/os/posix_link.dart';
 import 'package:cellar/src/backends/file_system/os/posix_lock.dart';
+import 'package:cellar/src/backends/file_system/os/native_io.dart' as io;
 import 'package:cellar/src/core/durability.dart';
 
 /// The POSIX file operations: `flock` locks, hard links, a held descriptor and
@@ -12,6 +13,15 @@ import 'package:cellar/src/core/durability.dart';
 /// override the lock numbers and the flush. A system cellar does not claim gets
 /// no file system at all (`FileSystemOs.current`).
 class PosixFileSystemOs extends DefaultFileSystemOs {
+  /// Creates a POSIX port using [nativeIo] for synchronous native calls.
+  PosixFileSystemOs({io.NativeIo? nativeIo})
+    : _nativeIo = nativeIo ?? io.nativeIo;
+
+  final io.NativeIo _nativeIo;
+
+  /// The native-I/O seam used by platform subclasses.
+  io.NativeIo get nativeIoPort => _nativeIo;
+
   /// The numbers `flock` and `open` use on this OS; Linux's by default.
   PosixLockNumbers get lockNumbers => PosixLockNumbers.linux;
 
@@ -54,7 +64,7 @@ class PosixFileSystemOs extends DefaultFileSystemOs {
 
   @override
   Future<void> hardLink(String existingPath, String linkPath) =>
-      linkPosix(existingPath, linkPath);
+      linkPosix(existingPath, linkPath, nativeIo: _nativeIo);
 
   @override
   Future<HeldFile?> holdOpen(String path) async =>
@@ -69,5 +79,10 @@ class PosixFileSystemOs extends DefaultFileSystemOs {
     required Durability level,
   }) =>
       // Linux and Android have one flush, `fsync`, for both levels.
-      flushPosix(files: files, folders: folders, how: PosixSync.fsync);
+      flushPosix(
+        files: files,
+        folders: folders,
+        how: PosixSync.fsync,
+        nativeIo: _nativeIo,
+      );
 }

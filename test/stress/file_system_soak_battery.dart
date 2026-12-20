@@ -61,14 +61,16 @@ Future<void> _soak(List<Future<void>> workers, FileSystemBackend reader) async {
   });
   try {
     await Future.wait(workers);
+    sampler.cancel();
+    await pending;
+    final last = await sampleSoak(reader);
+    problems.addAll(last.problems);
+    expect(problems, isEmpty);
+    expect(looks, greaterThanOrEqualTo(20), reason: 'looks at a whole object');
   } finally {
     sampler.cancel();
+    await reader.dispose();
   }
-  await pending;
-  final last = await sampleSoak(reader);
-  problems.addAll(last.problems);
-  expect(problems, isEmpty);
-  expect(looks, greaterThanOrEqualTo(20), reason: 'looks at a whole object');
 }
 
 Future<void> _expectNoTemp(String root) async {
@@ -126,9 +128,14 @@ void registerFileSystemSoakTests() {
     const counterRounds = 500;
     const counterAttempts = 100000;
 
-    Future<int> counterValue(String path) async => int.parse(
-      String.fromCharCodes(await FileSystemBackend(path).read(counterKey)),
-    );
+    Future<int> counterValue(String path) async {
+      final backend = FileSystemBackend(path);
+      try {
+        return int.parse(String.fromCharCodes(await backend.read(counterKey)));
+      } finally {
+        await backend.dispose();
+      }
+    }
 
     test(
       'two processes adding one to a counter with ifMatch lose no increment, '
@@ -208,10 +215,12 @@ void registerFileSystemSoakTests() {
           all.addAll(revs);
         }
         expect(all, hasLength(10000));
-        expect(
-          await fileSystemBackendReadClock(FileSystemBackend(path)),
-          10000,
-        );
+        final backend = FileSystemBackend(path);
+        try {
+          expect(await fileSystemBackendReadClock(backend), 10000);
+        } finally {
+          await backend.dispose();
+        }
       },
       timeout: t(25),
     );

@@ -32,12 +32,93 @@ import '../../harness/timeouts.dart';
 const _bound = Duration(seconds: 10);
 
 var _databases = 0;
+final _knownDatabases = <String>{};
 
 web.IDBFactory get _factory => web.window.self.indexedDB;
 
 Future<List<String>> _databaseNames() async {
-  final infos = await _factory.databases().toDart;
-  return [for (final info in infos.toDart) info.name];
+  final names = <String>{..._knownDatabases};
+  for (final database in [..._knownDatabases]) {
+    names.addAll(await _reservedDatabaseNames(database));
+  }
+  final existing = <String>[];
+  for (final name in names) {
+    if (await _databaseExists(name)) {
+      existing.add(name);
+    }
+  }
+  return existing;
+}
+
+Future<bool> _databaseExists(String name) async {
+  final opened = Completer<bool>();
+  final request = _factory.open(name);
+  var missing = false;
+  request.onupgradeneeded = ((web.Event event) {
+    missing = true;
+    request.transaction?.abort();
+  }).toJS;
+  request.onsuccess = ((web.Event event) {
+    (request.result as web.IDBDatabase).close();
+    if (!opened.isCompleted) opened.complete(!missing);
+  }).toJS;
+  request.onerror = ((web.Event event) {
+    if (!opened.isCompleted) opened.complete(!missing);
+  }).toJS;
+  return opened.future.boundedStep(_bound, 'the database lookup completes');
+}
+
+Future<List<String>> _reservedDatabaseNames(String name) async {
+  // A database that is gone is never created by looking: the upgrade a
+  // missing name would run is aborted, and it holds no names.
+  final opened = Completer<web.IDBDatabase?>();
+  final request = _factory.open(name);
+  var missing = false;
+  request.onupgradeneeded = ((web.Event event) {
+    missing = true;
+    request.transaction?.abort();
+  }).toJS;
+  request.onsuccess = ((web.Event event) {
+    opened.complete(request.result as web.IDBDatabase);
+  }).toJS;
+  request.onerror = ((web.Event event) {
+    if (opened.isCompleted) return;
+    if (missing) {
+      opened.complete(null);
+    } else {
+      opened.completeError('the database could not open');
+    }
+  }).toJS;
+  final db = await opened.future.boundedStep(_bound, 'the database opens');
+  if (db == null) return const [];
+  if (!db.objectStoreNames.contains('reserved')) {
+    db.close();
+    return const [];
+  }
+  try {
+    final request = db
+        .transaction('reserved'.toJS)
+        .objectStore('reserved')
+        .getAll();
+    final done = Completer<List<String>>();
+    request.onsuccess = ((web.Event event) {
+      final names = <String>[];
+      for (final value in (request.result! as JSArray<JSAny?>).toDart) {
+        final record = value.dartify();
+        if (record is Map<Object?, Object?> &&
+            record['databaseName'] is String) {
+          names.add(record['databaseName'] as String);
+        }
+      }
+      done.complete(names);
+    }).toJS;
+    request.onerror = ((web.Event event) {
+      done.completeError('the database records could not be read');
+    }).toJS;
+    return await done.future.boundedStep(_bound, 'the records read');
+  } finally {
+    db.close();
+  }
 }
 
 /// The records the engine still reads through its open connection [db]. A
@@ -61,6 +142,7 @@ Future<int> _engineCounts(web.IDBDatabase db) async {
 /// The connection does not close on a version change, so a delete of the
 /// database waits for it.
 Future<web.IDBDatabase> _engineOpens(String name, {int bytes = 10}) async {
+  _knownDatabases.add(name);
   final opened = Completer<web.IDBDatabase>();
   final request = _factory.open(name, 1);
   request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
@@ -317,6 +399,7 @@ void runVolumesBattery() {
     final held = <web.IDBDatabase>[];
 
     IndexedDbBackend open(String name) {
+      _knownDatabases.add(name);
       final made = IndexedDbBackend(databaseName: name);
       addTearDown(made.dispose);
       return made;
@@ -383,6 +466,7 @@ void runVolumesBattery() {
             'this browser has no FileSystemFileHandle.createSyncAccessHandle '
             'in a worker, so no engine can hold a synchronous handle open here',
           );
+          return;
         }
         final first = await volumes.create(
           'f/b',

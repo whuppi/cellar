@@ -78,16 +78,19 @@ void registerAppleBackupEncodingTest() {
           : AppleBackupExclusion.macosExclusionValue;
 
       final other = await Directory('${dir.path}/other').create();
-      expect(os.setExclusion(other.path), isTrue);
-      expect(os.readRawAttribute(other.path, attribute), equals(expected));
+      expect(await os.setExclusion(other.path), isTrue);
+      expect(
+        await os.readRawAttribute(other.path, attribute),
+        equals(expected),
+      );
       expect(await os.isExcludedFromBackup(other.path), isTrue);
 
       final mine = await Directory('${dir.path}/cellar').create();
       expect(await os.excludeFromBackup(mine.path), isTrue);
-      expect(os.readRawAttribute(mine.path, attribute), equals(expected));
+      expect(await os.readRawAttribute(mine.path, attribute), equals(expected));
       expect(await os.isExcludedFromBackup(mine.path), isTrue);
       await os.removeOwnExclusion(mine.path);
-      expect(os.readRawAttribute(mine.path, attribute), isNull);
+      expect(await os.readRawAttribute(mine.path, attribute), isNull);
       expect(await os.isExcludedFromBackup(mine.path), isFalse);
     },
     skip: !apple ? 'needs an Apple host' : false,
@@ -384,45 +387,73 @@ void registerFileSystemOsTests() {
       skip: !Platform.isWindows ? 'a Windows handle' : false,
     );
 
-    test('a file replaced over and over is never absent to a reader that opens '
-        'it all along', () async {
-      final dir = await makeTempDir('os_seam_replace_');
-      addTearDown(() => dir.delete(recursive: true));
-      final sep = Platform.pathSeparator;
-      final path = '${dir.path}${sep}object';
-      await File(path).writeAsBytes([0]);
+    test(
+      'a file replaced over and over is never absent to a cellar reader '
+      'that opens it all along',
+      () async {
+        final dir = await makeTempDir('os_seam_replace_');
+        addTearDown(() => dir.delete(recursive: true));
+        final sep = Platform.pathSeparator;
+        final path = '${dir.path}${sep}object';
+        await File(path).writeAsBytes([0]);
 
-      var replacing = true;
-      final replaced = Isolate.run(() async {
-        final os = FileSystemOs.current();
-        for (var round = 1; round <= 400; round++) {
-          final temp = '$path.next';
-          await File(temp).writeAsBytes([round & 0xff]);
-          await os.renameOver(temp, path);
-        }
-      }).whenComplete(() => replacing = false);
+        var replacing = true;
+        final replaced = Isolate.run(() async {
+          final os = FileSystemOs.current();
+          for (var round = 1; round <= 400; round++) {
+            final temp = '$path.next';
+            await File(temp).writeAsBytes([round & 0xff]);
+            await os.renameOver(temp, path);
+          }
+        }).whenComplete(() => replacing = false);
 
-      var reads = 0;
-      final absent = <String>[];
-      while (replacing) {
-        try {
-          await File(path).readAsBytes();
-          reads++;
-        } on PathNotFoundException catch (error) {
-          absent.add('$error');
-        } on FileSystemException catch (error, stack) {
-          // Windows refuses an open for the instant of the rename.
-          if (error.osError?.errorCode != windowsSharingViolation &&
-              error.osError?.errorCode != windowsAccessDenied) {
-            Error.throwWithStackTrace(error, stack);
+        var reads = 0;
+        final absent = <String>[];
+        final os = WindowsFileSystemOs();
+        while (replacing) {
+          try {
+            await os.readFilePrefix(path, max: 1);
+            reads++;
+          } on PathNotFoundException catch (error) {
+            absent.add('$error');
           }
         }
-      }
-      await replaced;
+        await replaced;
 
-      expect(absent, isEmpty);
-      expect(reads, greaterThan(0));
-    }, timeout: t(15));
+        expect(absent, isEmpty);
+        expect(reads, greaterThan(0));
+      },
+      timeout: t(15),
+      skip: !Platform.isWindows ? 'Windows read sharing' : false,
+    );
+
+    test(
+      'readFile reads a whole file, prefix, and a range near its end',
+      () async {
+        final dir = await makeTempDir('os_seam_read_');
+        addTearDown(() => dir.delete(recursive: true));
+        final path = '${dir.path}${Platform.pathSeparator}object';
+        final written = Uint8List.fromList(
+          List<int>.generate(4 * 1024 * 1024 + 123, (i) => i % 251),
+        );
+        await File(path).writeAsBytes(written);
+        final os = WindowsFileSystemOs();
+
+        expect(await os.readFile(path), written);
+        expect(
+          await os.readFilePrefix(path, max: 4096),
+          written.sublist(0, 4096),
+        );
+        expect(
+          await os.readFileRange(
+            path,
+            start: written.length - 8192,
+            length: 8192,
+          ),
+          written.sublist(written.length - 8192),
+        );
+      },
+    );
 
     test(
       'iOS exclusion round-trips through the CFURL resource layer',
@@ -440,7 +471,10 @@ void registerFileSystemOsTests() {
         // value is the string "com.apple.MobileBackup", stored under the
         // attribute named com.apple.metadata:com_apple_backup_excludeItem.
         expect(await os.excludeFromBackup(dir.path), isTrue);
-        expect(os.readRawAttribute(dir.path, 'com.apple.MobileBackup'), isNull);
+        expect(
+          await os.readRawAttribute(dir.path, 'com.apple.MobileBackup'),
+          isNull,
+        );
 
         // ...and the system's own resource layer reports it back.
         expect(await os.isExcludedFromBackup(dir.path), isTrue);

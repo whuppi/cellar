@@ -52,7 +52,7 @@ void runIndexedDbBlobBattery() {
       final buffer = await response.arrayBuffer().toDart;
       expect(buffer.toDart.asUint8List(), equals(data));
 
-      // The small object keeps the Range path, which browsers answer here.
+      final supportsRange = await _blobUrlSupportsRange();
       final ranged = await web.window
           .fetch(
             handle.uri.toString().toJS,
@@ -65,12 +65,17 @@ void runIndexedDbBlobBattery() {
             ),
           )
           .toDart;
-      expect(ranged.status, 206);
       final rangedBuffer = await ranged.arrayBuffer().toDart;
-      expect(
-        rangedBuffer.toDart.asUint8List(),
-        equals(data.sublist(data.length - 16)),
-      );
+      if (supportsRange) {
+        expect(ranged.status, 206);
+        expect(
+          rangedBuffer.toDart.asUint8List(),
+          equals(data.sublist(data.length - 16)),
+        );
+      } else {
+        expect(ranged.status, 200);
+        expect(rangedBuffer.toDart.asUint8List(), equals(data));
+      }
 
       await handle.dispose();
     });
@@ -446,6 +451,28 @@ void runIndexedDbBlobBattery() {
       );
     });
   });
+}
+
+Future<bool> _blobUrlSupportsRange() async {
+  final url = web.URL.createObjectURL(
+    web.Blob(
+      [
+        Uint8List.fromList([1, 2, 3]).toJS,
+      ].toJS,
+    ),
+  );
+  try {
+    final response = await web.window
+        .fetch(
+          url.toJS,
+          web.RequestInit(headers: web.Headers()..append('Range', 'bytes=1-1')),
+        )
+        .toDart;
+    final body = (await response.arrayBuffer().toDart).toDart.asUint8List();
+    return response.status == 206 && body.length == 1 && body[0] == 2;
+  } finally {
+    web.URL.revokeObjectURL(url);
+  }
 }
 
 /// Whether `navigator.storage.estimate` is available, without naming the user

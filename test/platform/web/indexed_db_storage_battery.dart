@@ -28,8 +28,13 @@ const int _mib = 1024 * 1024;
 const int _partSize = 4 * _mib;
 
 var _databases = 0;
+final _knownDatabases = <String>{};
 
-String _name(String label) => 'cellar_parts_${label}_${_databases++}';
+String _name(String label) {
+  final name = 'cellar_parts_${label}_${_databases++}';
+  _knownDatabases.add(name);
+  return name;
+}
 
 Uint8List _bytes(int length, [int salt = 1]) =>
     Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
@@ -74,8 +79,27 @@ Future<List<String>> _storeNames(String name) => _withDb(name, (db) async {
 
 /// The database names the browser lists for this origin.
 Future<List<String>> _databaseNames() async {
-  final infos = await web.window.indexedDB.databases().toDart;
-  return [for (final info in infos.toDart) info.name];
+  final names = <String>[];
+  for (final name in _knownDatabases) {
+    final opened = Completer<bool>();
+    final request = web.window.indexedDB.open(name);
+    var missing = false;
+    request.onupgradeneeded = ((web.Event event) {
+      if (request.result != null && request.transaction != null) {
+        missing = true;
+        request.transaction!.abort();
+      }
+    }).toJS;
+    request.onsuccess = ((web.Event event) {
+      (request.result as web.IDBDatabase).close();
+      if (!opened.isCompleted) opened.complete(!missing);
+    }).toJS;
+    request.onerror = ((web.Event event) {
+      if (!opened.isCompleted) opened.complete(!missing);
+    }).toJS;
+    if (await opened.future) names.add(name);
+  }
+  return names;
 }
 
 /// Plants a database [name] at [version] with one row in a `future` store,

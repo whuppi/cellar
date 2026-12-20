@@ -108,6 +108,14 @@ ReadFile:
   since: { windows: "5.1" }
   source:
     windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-readfile", quote: "Minimum supported client | Windows XP [desktop apps | UWP apps]" }
+SetFilePointerEx:
+  since: { windows: "5.1" }
+  source:
+    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfilepointerex", quote: "Minimum supported client | Windows XP [desktop apps | UWP apps]" }
+GetFileSizeEx:
+  since: { windows: "5.1" }
+  source:
+    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfilesizeex", quote: "Minimum supported client | Windows XP [desktop apps | UWP apps]" }
 FlushFileBuffers:
   since: { windows: "5.1" }
   source:
