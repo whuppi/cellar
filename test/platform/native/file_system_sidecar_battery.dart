@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';
@@ -312,7 +313,7 @@ void registerFileSystemSidecarTests() {
     test('replaceMetadata of a missing key throws ObjectNotFoundError and '
         'writes nothing', () async {
       final disk = VolatileFileSystem();
-      final backend = FileSystemBackend('/store', os: disk);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
       await backend.write('other', oldBody);
       await expectLater(
         backend.replaceMetadata(
@@ -327,13 +328,15 @@ void registerFileSystemSidecarTests() {
         await for (final entry in disk.listFolder('/store', recursive: true))
           if (!entry.path.startsWith('/store/.cellar')) entry.path,
       ];
-      expect(names, ['/store/other']);
+      // `other` holds its body and its sidecar; the refused change to `missing`
+      // writes nothing.
+      expect(names, ['/store/other', '/store/other.meta.json']);
     });
 
     test('a body changed from outside still reads the metadata last '
         'written', () async {
       final disk = VolatileFileSystem();
-      final backend = FileSystemBackend('/store', os: disk);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
       await backend.write(
         _key,
         oldBody,
@@ -482,6 +485,96 @@ void registerFileSystemSidecarTests() {
       ),
       old: first,
       next: Stored(first.body, 'b/b', const {'who': 'second'}),
+    );
+  });
+
+  group('F3: a sidecar field this build does not know', () {
+    final when = DateTime.utc(2026, 1, 1, 12);
+    late VolatileFileSystem disk;
+    late FileSystemBackend backend;
+
+    setUp(() {
+      disk = VolatileFileSystem(now: () => when);
+      backend = fileSystemBackendWithSeams('/store', os: disk);
+    });
+
+    Future<Map<String, Object?>> sidecarJson(String key) async {
+      final bytes = await disk.readFile('/store/$key.meta.json');
+      return (jsonDecode(utf8.decode(bytes)) as Map).cast<String, Object?>();
+    }
+
+    Future<void> plantFuture(String key) async {
+      final json = await sidecarJson(key);
+      json['futureField'] = 'kept';
+      await disk.writeFile(
+        '/store/$key.meta.json',
+        Uint8List.fromList(utf8.encode(jsonEncode(json))),
+      );
+    }
+
+    test('stays at the top level through replaceMetadata, stamp and '
+        'write', () async {
+      await backend.write(
+        'k',
+        oldBody,
+        const WriteOptions(contentType: oldType, metadata: oldMeta),
+      );
+      await plantFuture('k');
+
+      await backend.replaceMetadata(
+        'k',
+        contentType: newType,
+        metadata: newMeta,
+      );
+      expect((await sidecarJson('k'))['futureField'], 'kept');
+
+      await backend.stamp(
+        'k',
+        agedFrom: DateTime.utc(2025, 6, 1),
+        ifMatch: (await backend.head('k'))!.etag!,
+      );
+      expect((await sidecarJson('k'))['futureField'], 'kept');
+
+      await backend.write(
+        'k',
+        newBody,
+        const WriteOptions(contentType: newType, metadata: newMeta),
+      );
+      expect((await sidecarJson('k'))['futureField'], 'kept');
+      expect((await backend.head('k'))!.metadata, newMeta);
+    });
+
+    test('follows the object through copy and move', () async {
+      await backend.write(
+        'src',
+        oldBody,
+        const WriteOptions(contentType: oldType, metadata: oldMeta),
+      );
+      await plantFuture('src');
+
+      await backend.copy('src', 'copied');
+      expect((await sidecarJson('copied'))['futureField'], 'kept');
+
+      await backend.move('copied', 'moved');
+      expect((await sidecarJson('moved'))['futureField'], 'kept');
+      expect(await disk.fileExists('/store/copied.meta.json'), isFalse);
+    });
+
+    test(
+      'an orphaned sidecar with the field is still cellar\'s and is swept',
+      () async {
+        await backend.write(
+          'gone',
+          oldBody,
+          const WriteOptions(contentType: oldType, metadata: oldMeta),
+        );
+        await plantFuture('gone');
+        await disk.deleteFile('/store/gone');
+
+        await backend.capabilities.leftovers!.sweep();
+
+        expect(await disk.fileExists('/store/gone.meta.json'), isFalse);
+      },
     );
   });
 }

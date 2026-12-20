@@ -7,14 +7,19 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/cellar/bucket_state.dart';
+import 'package:cellar/src/cellar/cellar.dart' show cellarOpenPassesIdle;
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
+import 'package:cellar/src/core/clock.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
+import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/step_log.dart';
+import '../harness/timeouts.dart';
 
 /// The store of a test, as many backends as it asks for over one place: a
 /// restart is a new backend over what the last one left.
@@ -33,6 +38,26 @@ final class _Spy extends CapabilityWrapper {
 
   /// Writes of the record that were tried.
   int get stateWrites => stateCalls.where((c) => c == 'write').length;
+
+  int _stateWritesDone = 0;
+  Completer<void>? _stateWriteWaiter;
+  int _stateWriteTarget = 0;
+
+  /// Completes once [count] writes of the record have returned.
+  Future<void> stateWritesDoneAt(int count) {
+    if (_stateWritesDone >= count) return Future<void>.value();
+    _stateWriteTarget = count;
+    return (_stateWriteWaiter ??= Completer<void>()).future;
+  }
+
+  void _stateWritten() {
+    _stateWritesDone++;
+    final waiter = _stateWriteWaiter;
+    if (waiter != null && _stateWritesDone >= _stateWriteTarget) {
+      _stateWriteWaiter = null;
+      if (!waiter.isCompleted) waiter.complete();
+    }
+  }
 
   /// Set once the cellar's close has returned.
   bool closed = false;
@@ -60,7 +85,9 @@ final class _Spy extends CapabilityWrapper {
     if (failStateWrite && _isState(key)) {
       return Future<void>.error(StateError('the record cannot be written'));
     }
-    return super.write(key, bytes, options);
+    final done = super.write(key, bytes, options);
+    if (!_isState(key)) return done;
+    return done.then((_) => _stateWritten());
   }
 
   @override
@@ -94,21 +121,10 @@ final class _Spy extends CapabilityWrapper {
   }
 
   @override
-  Future<List<ObjectInfo>> list(String prefix) {
-    _note('list');
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
+    _note('walk');
     walks++;
-    return super.list(prefix);
-  }
-
-  @override
-  Future<ListPage> listPage(
-    String prefix, {
-    String? cursor,
-    required int limit,
-  }) {
-    _note('listPage');
-    if (cursor == null) walks++;
-    return super.listPage(prefix, cursor: cursor, limit: limit);
+    return super.walk(prefix, withInfo: withInfo);
   }
 }
 
@@ -149,7 +165,11 @@ Cellar _cellar(_Spy spy, Lifecycle lifecycle, {List<String?>? errors}) {
 /// it answers the function that builds a backend over that store, called again
 /// for each restart, and every backend it builds is disposed when the test
 /// ends.
-void runStateRecordBattery(String label, StoreFactory Function() newStore) {
+void runStateRecordBattery(
+  String label,
+  StoreFactory Function() newStore, {
+  bool fakeTime = false,
+}) {
   group('state record: $label', () {
     late StoreFactory make;
     setUp(() => make = newStore());
@@ -195,12 +215,12 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
         await first.write(_key(i), _bytes(10));
       }
       await first.read(_key(0));
-      // The record is removed with everything else by a bucket wipe, and the
+      // The record is removed with everything else by a bucket clear, and the
       // objects are written again.
       await first.dispose();
-      final wipe = makeSpy();
-      await wipe.deletePrefix('');
-      final second = await _openWith(wipe, read);
+      final clear = makeSpy();
+      await clear.deletePrefix('');
+      final second = await _openWith(clear, read);
       for (var i = 0; i < 20; i++) {
         await second.write(_key(i), _bytes(10));
       }
@@ -224,8 +244,9 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
       for (var i = 5; i < 8; i++) {
         await second.write(_key(i), _bytes(10));
       }
-      await pumpEventQueue();
-      expect(spy.walks, 0, reason: 'writes under the limit list nothing');
+      await cellarOpenPassesIdle(second);
+      // The open pass (P1) walks once; the writes under the limit list nothing.
+      expect(spy.walks, 1, reason: 'writes under the limit list nothing');
 
       for (var i = 8; i < 11; i++) {
         await second.write(_key(i), _bytes(10));
@@ -245,7 +266,10 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
 
       final spy = makeSpy();
       final second = await _openWith(spy, enforcing);
-      expect(spy.walks, 0);
+      // The open pass (P1) walks once, and that walk counts the bytes. The pass
+      // is serialised behind open, so its walk starts after open has returned.
+      await cellarOpenPassesIdle(second);
+      expect(spy.walks, 1);
       expect(await second.storedBytes(), 50);
       final counted = spy.walks;
       expect(counted, 1);
@@ -327,31 +351,123 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
       }
     });
 
-    test('close saves and then disposes: no call reaches the store after it '
-        'returns', () async {
+    test('G8: a record of another version or garbage is dropped, never '
+        'parsed: the bucket is counted again and nothing throws', () async {
+      final good = BucketState(
+        bits: 1024,
+        current: Uint8List(128),
+        previous: Uint8List(128),
+        turnBytes: 9000,
+        estimate: 9000,
+        objects: 9000,
+      );
+      final records = <String, Uint8List>{
+        'another version': Uint8List.fromList(
+          String.fromCharCodes(good.toBytes())
+              .replaceFirst('"v":1', '"v":2')
+              .codeUnits,
+        ),
+        'garbage': Uint8List.fromList('not a record'.codeUnits),
+      };
+      for (final MapEntry(key: name, value: record) in records.entries) {
+        expect(BucketState.parse(record), isNull, reason: '$name is dropped');
+        make = newStore();
+        final spy = makeSpy();
+        await spy.write(keys.stateKey, record);
+        final errors = <String?>[];
+        final cellar = _cellar(spy, enforcing, errors: errors);
+        await cellar.open();
+        for (var i = 0; i < 3; i++) {
+          await cellar.write(_key(i), _bytes(10));
+        }
+        expect(errors, isEmpty, reason: name);
+        expect(await cellar.storedBytes(), 30, reason: name);
+        await cellar.dispose();
+      }
+    });
+
+    test('close saves a pending record, then disposes: no call reaches the '
+        'store after it returns', () async {
+      if (fakeTime) {
+        await runFakeTime((time) async {
+          final spy = _Spy(make());
+          final cellar = Cellar.withBackends(
+            {'cache': spy},
+            defaultBucket: 'cache',
+            lifecycles: {'cache': read},
+          );
+          try {
+            await cellar.open();
+            await cellar.write('a', _bytes(5));
+            // The open pass's save runs in the bucket's queue; wait for it, so
+            // the mark below is the only change still pending at close.
+            await spy.stateWritesDoneAt(1);
+            await cellar.read('a');
+            final before = spy.stateWrites;
+
+            await cellar.dispose();
+            spy.closed = true;
+            expect(time.pendingTimers, isEmpty);
+            await time.elapse(const Duration(days: 60));
+
+            expect(
+              spy.stateWrites,
+              before + 1,
+              reason: 'close saved the pending mark',
+            );
+            expect(spy.callsAfterClose, isEmpty);
+          } finally {
+            await spy.dispose();
+          }
+        });
+        return;
+      }
       final spy = makeSpy();
       final cellar = await _openWith(spy, read);
       await cellar.write('a', _bytes(5));
+      // The open pass's save runs in the bucket's queue; wait for it, so the
+      // mark below is the only change still pending at close.
+      await spy
+          .stateWritesDoneAt(1)
+          .boundedStep(const Duration(seconds: 5), 'the open pass saves');
       await cellar.read('a');
       final before = spy.stateWrites;
 
       await cellar.dispose();
       spy.closed = true;
-      await Future<void>.delayed(const Duration(milliseconds: 50));
 
-      expect(spy.stateWrites, before + 1, reason: 'close saved the record');
+      expect(
+        spy.stateWrites,
+        before + 1,
+        reason: 'close saved the pending mark',
+      );
       expect(spy.callsAfterClose, isEmpty);
-    });
+    }, timeout: t(10));
 
-    test('a bucket that wipes on open loads and saves nothing, and one with '
+    test('close with nothing pending saves nothing', () async {
+      final spy = makeSpy();
+      final cellar = await _openWith(spy, read);
+      // The open pass's save is the only one: wait for it, so no change is
+      // pending when the cellar closes.
+      await spy
+          .stateWritesDoneAt(1)
+          .boundedStep(const Duration(seconds: 5), 'the open pass saves');
+      final before = spy.stateWrites;
+
+      await cellar.dispose();
+
+      expect(spy.stateWrites, before, reason: 'nothing changed since the save');
+    }, timeout: t(10));
+
+    test('a bucket that clears on open loads and saves nothing, and one with '
         'neither order nor enforceOnWrite never touches the key', () async {
-      final wiping = makeSpy();
+      final clearing = makeSpy();
       final cellar = await _openWith(
-        wiping,
+        clearing,
         const Lifecycle(
           maxBytes: 100,
           enforceOnWrite: true,
-          wipeOnOpen: true,
+          clearOnOpen: true,
           order: EvictionOrder.unreadFirst,
           runInterval: Duration(days: 30),
         ),
@@ -359,7 +475,7 @@ void runStateRecordBattery(String label, StoreFactory Function() newStore) {
       await cellar.write('a', _bytes(5));
       await cellar.read('a');
       await cellar.dispose();
-      expect(wiping.stateCalls, isEmpty);
+      expect(clearing.stateCalls, isEmpty);
 
       final plain = makeSpy();
       final other = await _openWith(
@@ -401,21 +517,11 @@ Future<Cellar> _openWith(_Spy spy, Lifecycle lifecycle) async {
 /// The timer that saves the record, over an in-memory store.
 void runStateTimerBattery() {
   group('state record: the save timer', () {
-    Future<void> until(bool Function() done, String what) async {
-      for (var i = 0; i < 500; i++) {
-        if (done()) return;
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      fail('after 5 s: $what');
-    }
-
-    Future<void> still(int milliseconds) =>
-        Future<void>.delayed(Duration(milliseconds: milliseconds));
-
-    (_Spy, LifecycleRunner, List<Object>) rig() {
+    (_Spy, LifecycleRunner, List<Object>) rig({Clock? clock}) {
       final spy = _Spy(InMemoryBackend());
       final errors = <Object>[];
       final runner = LifecycleRunner(
+        clock: clock,
         stateInterval: const Duration(milliseconds: 50),
         onEvictionError: (bucket, key, error) => errors.add(error),
       );
@@ -434,42 +540,58 @@ void runStateTimerBattery() {
 
     test('one save follows a change after the interval, and none follows '
         'without a change', () async {
-      final (spy, runner, _) = rig();
-      await still(150);
-      expect(spy.stateWrites, 0, reason: 'an idle bucket saves nothing');
+      await runFakeTime((time) async {
+        final (spy, runner, _) = rig(clock: time.clock(DateTime.utc(2026)));
+        await time.elapse(const Duration(milliseconds: 150));
+        expect(spy.stateWrites, 0, reason: 'an idle bucket saves nothing');
 
-      runner.noteRead('b', 'a');
-      expect(spy.stateWrites, 0, reason: 'not before the interval');
-      await until(() => spy.stateWrites == 1, 'the first save');
-      await still(200);
-      expect(spy.stateWrites, 1);
+        runner.noteRead('b', 'a');
+        expect(spy.stateWrites, 0, reason: 'not before the interval');
+        await time.elapse(const Duration(milliseconds: 49));
+        expect(spy.stateWrites, 0, reason: 'not before the interval');
+        await time.elapse(const Duration(milliseconds: 1));
+        expect(spy.stateWrites, 1);
+        await time.elapse(const Duration(milliseconds: 200));
+        expect(spy.stateWrites, 1);
 
-      runner.noteRead('b', 'a');
-      await still(200);
-      expect(spy.stateWrites, 1, reason: 'the same bit changes nothing');
+        runner.noteRead('b', 'a');
+        await time.elapse(const Duration(milliseconds: 200));
+        expect(spy.stateWrites, 1, reason: 'the same bit changes nothing');
 
-      runner.noteRead('b', 'another');
-      await until(() => spy.stateWrites == 2, 'the second save');
-      await still(200);
-      expect(spy.stateWrites, 2);
+        runner.noteRead('b', 'another');
+        await time.elapse(const Duration(milliseconds: 49));
+        expect(spy.stateWrites, 1, reason: 'not before the second interval');
+        await time.elapse(const Duration(milliseconds: 1));
+        expect(spy.stateWrites, 2);
+        await time.elapse(const Duration(milliseconds: 200));
+        expect(spy.stateWrites, 2);
+      });
     });
 
     test('a failed save reaches onEvictionError, and the next change saves '
         'again', () async {
-      final (spy, runner, errors) = rig();
-      spy.failStateWrite = true;
-      runner.noteRead('b', 'a');
-      await until(() => errors.isNotEmpty, 'the error of the save');
-      expect(errors.single, isA<StateError>());
-      await still(200);
-      expect(spy.stateWrites, 1, reason: 'no retry without a change');
+      await runFakeTime((time) async {
+        final (spy, runner, errors) = rig(
+          clock: time.clock(DateTime.utc(2026)),
+        );
+        spy.failStateWrite = true;
+        runner.noteRead('b', 'a');
+        await time.elapse(const Duration(milliseconds: 50));
+        expect(errors.single, isA<StateError>());
+        expect(spy.stateWrites, 1, reason: 'no retry without a change');
+        await time.elapse(const Duration(milliseconds: 200));
+        expect(spy.stateWrites, 1, reason: 'no retry without a change');
 
-      spy.failStateWrite = false;
-      runner.noteRead('b', 'second');
-      await until(() => spy.stateWrites == 2, 'the save after the change');
-      await still(100);
-      expect(spy.stateWrites, 2);
-      expect(await StorageScope(spy).readState(), isNotNull);
+        spy.failStateWrite = false;
+        runner.noteRead('b', 'second');
+        await time.elapse(const Duration(milliseconds: 49));
+        expect(spy.stateWrites, 1, reason: 'not before the interval');
+        await time.elapse(const Duration(milliseconds: 1));
+        expect(spy.stateWrites, 2);
+        await time.elapse(const Duration(milliseconds: 100));
+        expect(spy.stateWrites, 2);
+        expect(await StorageScope(spy).readState(), isNotNull);
+      });
     });
   });
 }

@@ -8,13 +8,17 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
+import '../../harness/real_time.dart';
+import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 
@@ -91,7 +95,10 @@ void registerFileSystemOsTests() {
         'residue when nothing holds the file', () async {
       final dir = await makeTempDir('os_seam_');
       addTearDown(() => dir.delete(recursive: true));
-      final backend = FileSystemBackend(dir.path, os: WindowsFileSystemOs());
+      final backend = fileSystemBackendWithSeams(
+        dir.path,
+        os: WindowsFileSystemOs(),
+      );
 
       await backend.write('doc', Uint8List.fromList([1, 2, 3]));
       await backend.delete('doc');
@@ -108,7 +115,10 @@ void registerFileSystemOsTests() {
     test('Windows renameOver replaces an existing object on write', () async {
       final dir = await makeTempDir('os_seam_');
       addTearDown(() => dir.delete(recursive: true));
-      final backend = FileSystemBackend(dir.path, os: WindowsFileSystemOs());
+      final backend = fileSystemBackendWithSeams(
+        dir.path,
+        os: WindowsFileSystemOs(),
+      );
 
       await backend.write('k', Uint8List.fromList([1]));
       await backend.writeStream('k', Stream.value(Uint8List.fromList([9, 9])));
@@ -157,8 +167,10 @@ void registerFileSystemOsTests() {
         // Every change of a name in the folder, as Windows reports it: a
         // destination moved aside first shows as a change of a tombstone.
         final changes = <String>[];
+        final firstChange = Completer<void>();
         final watch = dir.watch().listen((event) {
           changes.add('$event');
+          if (!firstChange.isCompleted) firstChange.complete();
         });
         addTearDown(watch.cancel);
 
@@ -166,12 +178,14 @@ void registerFileSystemOsTests() {
 
         expect(await to.readAsBytes(), Uint8List.fromList([9, 9]));
         expect(await from.exists(), isFalse);
-        final arrived = Stopwatch()..start();
-        while (changes.isEmpty &&
-            arrived.elapsed < const Duration(seconds: 5)) {
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 200));
+        await firstChange.future.boundedStep(
+          const Duration(seconds: 5),
+          'the watch sees the rename',
+        );
+        await givenTime(
+          const Duration(milliseconds: 200),
+          stays: 'the watch sees no tombstone rename',
+        );
         expect(changes, isNotEmpty, reason: 'the watch saw the rename');
         expect(
           changes.where(
@@ -215,11 +229,12 @@ void registerFileSystemOsTests() {
         final rename = WindowsFileSystemOs()
             .renameOver(from.path, to.path)
             .whenComplete(() => through = true);
-        for (var look = 0; look < 10; look++) {
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-          expect(through, isFalse);
-          expect(to.existsSync(), isTrue);
-        }
+        await givenTime(
+          const Duration(milliseconds: 50),
+          stays: 'the rename waits while the handle is open',
+        );
+        expect(through, isFalse);
+        expect(to.existsSync(), isTrue);
         held = false;
         await holder.close();
         await rename;
@@ -291,11 +306,11 @@ void registerFileSystemOsTests() {
           reads++;
         } on PathNotFoundException catch (error) {
           absent.add('$error');
-        } on FileSystemException catch (error) {
+        } on FileSystemException catch (error, stack) {
           // Windows refuses an open for the instant of the rename.
           if (error.osError?.errorCode != windowsSharingViolation &&
               error.osError?.errorCode != windowsAccessDenied) {
-            rethrow;
+            Error.throwWithStackTrace(error, stack);
           }
         }
       }
@@ -349,25 +364,29 @@ void registerFileSystemOsTests() {
     }, skip: !Platform.isMacOS ? 'a macOS attribute' : false);
 
     test(
-      'backup exclusion survives a full-prefix wipe (the wipeBucket '
+      'backup exclusion survives a full-prefix clear (the clearBucket '
       'path) — the bucket root keeps its attribute',
       () async {
-        final dir = await makeTempDir('os_seam_wipe_');
+        final dir = await makeTempDir('os_seam_clear_');
         addTearDown(() => dir.delete(recursive: true));
         final os = IosFileSystemOs();
-        final backend = FileSystemBackend(dir.path, osBackup: false, os: os);
+        final backend = fileSystemBackendWithSeams(
+          dir.path,
+          excludeFromBackup: true,
+          os: os,
+        );
 
         // First write applies the exclusion lazily.
         await backend.write('a/b', Uint8List.fromList([1]));
         expect(await os.isExcludedFromBackup(dir.path), isTrue);
 
-        // Wiping everything must NOT delete the attributed root itself.
+        // Clearing everything must NOT delete the attributed root itself.
         await backend.deletePrefix('');
         expect(await backend.list(''), isEmpty);
         expect(
           await os.isExcludedFromBackup(dir.path),
           isTrue,
-          reason: 'wipe must never cost the bucket its backup exclusion',
+          reason: 'clear must never cost the bucket its backup exclusion',
         );
 
         // And the store still works after.
@@ -518,10 +537,30 @@ void registerFileSystemOsTests() {
       }, testOn: 'mac-os || windows');
     });
 
-    test('current() returns the default on Linux-like fallthrough', () {
-      // On the machine running this suite, current() must return SOME
-      // implementation without throwing.
+    test('current() returns the implementation of this system', () {
       expect(FileSystemOs.current(), isA<FileSystemOs>());
     });
+
+    test('an unclaimed system throws UnsupportedError at open and creates no '
+        'file under the roots', () async {
+      final base = await makeTempDir('cellar_unclaimed_');
+      addTearDown(() => base.delete(recursive: true));
+      final before = base.listSync();
+      final cellar = Cellar(
+        name: 'app',
+        roots: StorageRoots(
+          persistent: '${base.path}/support',
+          purgeable: '${base.path}/cache',
+        ),
+        buckets: {'main': const BucketConfig()},
+        defaultBucket: 'main',
+      );
+
+      await expectLater(
+        onOperatingSystem('fuchsia', () => cellar.open()),
+        throwsA(isA<UnsupportedError>()),
+      );
+      expect(base.listSync(), before);
+    }, timeout: t(10));
   });
 }

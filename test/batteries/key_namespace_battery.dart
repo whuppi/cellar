@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/core/key_validation.dart' show isStateKey;
 
 /// The parts of a key cellar keeps for itself on the filesystem, each with
 /// keys that carry it in some segment.
@@ -33,6 +35,13 @@ const List<String> _lookAlikes = [
 ];
 
 final Uint8List _bytes = Uint8List.fromList([1, 2, 3]);
+
+/// The objects of [backend] as its listing shows them, without the bucket's
+/// state record, which is not an object of the caller's.
+Future<List<ObjectInfo>> _objectsOf(StorageBackend backend) async => [
+  for (final info in await backend.list(''))
+    if (!isStateKey(info.key)) info,
+];
 
 /// What a key may and may not be, whatever the stack: the rules of the key
 /// namespace through the `Cellar` facade over the backend [create] builds.
@@ -71,7 +80,11 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
                 throwsA(refused),
               );
               expect(await cellar.exists(key), isFalse);
-              expect(await backend.list(''), isEmpty);
+              // The bucket's state record is no object of the caller's.
+              expect(
+                (await backend.list('')).where((o) => !isStateKey(o.key)),
+                isEmpty,
+              );
             });
 
             test('is refused as the destination of copy and move', () async {
@@ -106,7 +119,7 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
                   throwsA(refused),
                 );
                 expect(await cellar.read('src'), _bytes);
-                expect(await other.list(''), isEmpty);
+                expect(await _objectsOf(other), isEmpty);
               },
             );
 
@@ -117,22 +130,19 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
         }
       }
 
-      test(
-        'is refused as the destination of copyPrefixAcrossBuckets',
-        () async {
-          await cellar.write('src/ok', _bytes);
-          await expectLater(
-            cellar.copyPrefixAcrossBuckets(
-              fromBucket: 'main',
-              fromPrefix: 'src/',
-              toBucket: 'other',
-              toPrefix: 'dst/x.meta.json/',
-            ),
-            throwsA(isA<InvalidKeyError>()),
-          );
-          expect(await other.list(''), isEmpty);
-        },
-      );
+      test('is refused as the destination of copyPrefix', () async {
+        await cellar.write('src/ok', _bytes);
+        await expectLater(
+          cellar.copyPrefix(
+            'src/',
+            'dst/x.meta.json/',
+            bucket: 'main',
+            toBucket: 'other',
+          ),
+          throwsA(isA<InvalidKeyError>()),
+        );
+        expect(await _objectsOf(other), isEmpty);
+      });
 
       test('is refused as the destination of copyToScope and '
           'copyVolumeToScope', () async {
@@ -147,7 +157,7 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
           () => scope.copyVolumeToScope('src', target, 'x.meta.json'),
           throwsA(isA<InvalidKeyError>()),
         );
-        expect(await other.list(''), isEmpty);
+        expect(await _objectsOf(other), isEmpty);
       });
 
       test('still reads, heads, exists and deletes when an object is stored '

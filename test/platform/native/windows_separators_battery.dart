@@ -2,6 +2,7 @@
 library;
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/timeouts.dart';
@@ -25,7 +26,7 @@ void registerWindowsSeparatorsTests() {
 
     test('a path of this system is left alone by systemPath on every system '
         'but Windows', () {
-      expect(DefaultFileSystemOs().systemPath('/a/b'), '/a/b');
+      expect(PosixFileSystemOs().systemPath('/a/b'), '/a/b');
     }, timeout: t(10));
   });
 }

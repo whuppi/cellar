@@ -1,6 +1,6 @@
 # Default test target is the VM. Web tests run explicitly with -p <browser>.
 #
-#   dart test                                            # VM batteries + native runners
+#   dart test                                            # VM batteries + native suite
 #   dart test -p chrome test/runners/web_runner_test.dart  # every battery in real Chrome
 #
 # Or use the Makefile:
@@ -8,7 +8,7 @@
 #   make test-web   # Chrome; BROWSER=firefox or BROWSER=safari for another
 #   make check      # the full gate
 #
-# The web runner is pure js-interop against real IndexedDB — no Flutter,
+# The web suite is pure js-interop against real IndexedDB — no Flutter,
 # no dart:ui — so plain `dart test` runs it in any browser the test package
 # can start.
 
@@ -30,10 +30,13 @@ suite_load_timeout: 3m
 
 # On CI (Chrome for Testing), --no-sandbox is required because the SUID
 # sandbox binary isn't included. Locally this flag is harmless.
+# --expose-gc makes `gc` a function of the page, so a test that measures the
+# heap can collect garbage before it samples (the folder copy's heap law). A
+# browser without it runs that test as not applicable.
 override_platforms:
   chrome:
     settings:
-      arguments: --no-sandbox --disable-gpu
+      arguments: --no-sandbox --disable-gpu --js-flags=--expose-gc
 
 # A phone's browser. `dart test` starts a browser as a program of this
 # machine; phone_browser.sh (whuppi/ci's tool, found on PATH) stands in for one and opens the page in the
@@ -52,3 +55,9 @@ define_platforms:
     settings:
       executable: phone_browser.sh
       arguments: --phone=android-chrome
+  android-firefox:
+    name: Firefox on an Android emulator
+    extends: chrome
+    settings:
+      executable: phone_browser.sh
+      arguments: --phone=android-firefox

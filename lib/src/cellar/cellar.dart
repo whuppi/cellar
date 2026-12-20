@@ -3,7 +3,6 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/default_backend/default_backend.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend.dart';
 import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart';
@@ -23,6 +22,7 @@ import 'package:cellar/src/cellar/lifecycle_runner.dart';
 import 'package:cellar/src/cellar/persistence_notice.dart';
 import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/volumes.dart';
+import 'package:meta/meta.dart';
 
 /// Cross-platform object storage.
 ///
@@ -33,8 +33,8 @@ import 'package:cellar/src/cellar/volumes.dart';
 /// 1. **Construct** — `Cellar(...)`. Synchronous. Validates args, stores
 ///    configuration. No IO.
 /// 2. **Open** — `await cellar.open()`. Asynchronous. Sets up the
-///    backend stack, creates bucket directories, applies OS-level
-///    hints (iCloud exclusion), runs `wipeOnOpen` lifecycle rules,
+///    backend stack, creates bucket directories, applies backup exclusion
+///    where the bucket asks for it, runs `clearOnOpen` lifecycle rules,
 ///    starts the lifecycle timer.
 /// 3. **Use** — `cellar.write()`, `cellar.read()`, etc. All async.
 ///    Operations on an unopened cellar throw [StateError].
@@ -44,7 +44,7 @@ import 'package:cellar/src/cellar/volumes.dart';
 /// ## Three constructors — one lifecycle
 ///
 /// ```dart
-/// // Standard: platform-default storage (filesystem on native, IndexedDB on web).
+/// // Standard: the store this platform opens by default.
 /// final cellar = Cellar(
 ///   name: 'my_app',
 ///   buckets: {
@@ -57,14 +57,6 @@ import 'package:cellar/src/cellar/volumes.dart';
 /// );
 /// await cellar.open();
 ///
-/// // Custom native path (Downloads, external storage, iOS Library, …).
-/// // Native only; throws on web.
-/// final cellar = Cellar.atPath(
-///   '/Users/alice/Downloads',
-///   name: 'exports',
-/// );
-/// await cellar.open();
-///
 /// // Pre-built backends (tests, DynamoDB, any substrate).
 /// final cellar = Cellar.withBackends(
 ///   {'main': InMemoryBackend()},
@@ -73,14 +65,14 @@ import 'package:cellar/src/cellar/volumes.dart';
 /// await cellar.open();
 /// ```
 ///
-/// All three variants run the same [open] sequence — same lifecycle
-/// initialization, same tombstone sweep, same xattr application. No
+/// Both variants run the same [open] sequence — same lifecycle
+/// initialization, same opening sweep, same xattr application. No
 /// variant "skips" init.
 ///
 /// ## Two structural concepts
 ///
 /// - **Bucket** — named data category. Each bucket is a logically
-///   separated storage area that can be wiped independently and may have
+///   separated storage area that can be cleared independently and may have
 ///   its own [Lifecycle] policy.
 /// - **keyPrefix** — string stamped onto every key inside the cellar.
 ///   Most commonly used for tenant scoping (`'user/$uid'`), but the
@@ -91,12 +83,12 @@ import 'package:cellar/src/cellar/volumes.dart';
 ///
 /// See `docs/architecture.md` for the full model.
 class Cellar {
-  /// Standard constructor — platform-default storage.
+  /// Standard constructor — the store this platform opens by default.
   ///
-  /// Filesystem on native (`getApplicationSupportDirectory()` by default,
-  /// `getApplicationCacheDirectory()` for buckets with
-  /// `lifecycle.inCacheRoot: true`). IndexedDB on web (one database per
-  /// bucket, named `${name}__${bucket}`).
+  /// For example, a folder under the application's support folder on a
+  /// phone or desktop (or its cache folder for buckets with
+  /// `lifecycle.purgeable: true`), and one database per bucket named
+  /// `${name}__${bucket}` in a browser.
   Cellar({
     required this.name,
     Map<String, BucketConfig>? buckets,
@@ -105,42 +97,12 @@ class Cellar {
     this._encryption,
     this.onEvictionError,
     this.onNotice,
+    this.trustedNow,
     this._roots,
   }) : _buckets = _resolveBuckets(buckets, defaultBucket),
        _defaultBucket = defaultBucket,
        _origin = _Origin.platform,
-       _providedBackends = null,
-       _atPath = null;
-
-  /// Open at a dev-supplied native filesystem path.
-  ///
-  /// Use when you need a path that the standard [Cellar] constructor
-  /// doesn't cover — Downloads, external storage, iOS Library, Photos
-  /// directories, anything you got from the platform yourself.
-  ///
-  /// [path] is treated as the root; buckets become subdirectories
-  /// (`$path/$bucket`). With encryption, `$path/.cellar-plaintext/$bucket`
-  /// holds the decrypted copies that [materialize] hands out; it is inside
-  /// the folder you chose, so a backup the system does not ask cellar about
-  /// may take it.
-  ///
-  /// Native-only by design. Throws [UnsupportedError] at [open] time
-  /// on web (web has no filesystem concept).
-  Cellar.atPath(
-    String path, {
-    required this.name,
-    Map<String, BucketConfig>? buckets,
-    String defaultBucket = defaultBucketName,
-    this.keyPrefix,
-    this._encryption,
-    this.onEvictionError,
-    this.onNotice,
-  }) : _buckets = _resolveBuckets(buckets, defaultBucket),
-       _defaultBucket = defaultBucket,
-       _origin = _Origin.atPath,
-       _providedBackends = null,
-       _roots = null,
-       _atPath = path;
+       _providedBackends = null;
 
   /// Open over a map of pre-built backends.
   ///
@@ -151,9 +113,13 @@ class Cellar {
   /// Encryption and lifecycle are wrapped around your backends the same
   /// way the standard constructor does, except that the encryption layer gets
   /// no store for decrypted copies: a caller who passes an `EncryptedBackend`
-  /// gives it a `decryptCache` of their own. Without one, [materialize]
-  /// writes the decrypted copy into the bucket's own backend, under a key
-  /// hidden from `list`.
+  /// gives it a `plaintextMaterializer` of their own. Without one, [materialize]
+  /// makes the decrypted copy a handle of the bucket's own backend, in its
+  /// handles folder, outside the bucket's objects.
+  ///
+  /// [onNotice] is the cellar's own notice callback, as in the standard
+  /// constructor. A notice a backend sends goes to the backend's own
+  /// `onNotice`, given when you build it.
   Cellar.withBackends(
     Map<String, StorageBackend> backends, {
     required String defaultBucket,
@@ -161,25 +127,24 @@ class Cellar {
     this._encryption,
     Map<String, Lifecycle>? lifecycles,
     this.onEvictionError,
+    this.onNotice,
+    this.trustedNow,
   }) : name = null,
-       onNotice = null,
        _buckets = _bucketConfigsFor(backends, lifecycles),
        _defaultBucket = defaultBucket,
        _origin = _Origin.withBackends,
        _providedBackends = _validateBackends(backends, defaultBucket),
-       _roots = null,
-       _atPath = null;
+       _roots = null;
   // ══════════════════════════════════════════════════════════════════════
   // CONSTRUCTION (sync)
   // ══════════════════════════════════════════════════════════════════════
 
-  /// The cellar's storage area name. Used to derive bucket directories
-  /// on native and IndexedDB database names on web. Null for
-  /// [Cellar.withBackends] — caller-supplied backends have no platform
-  /// storage area to name.
+  /// The cellar's storage area name, from which the default store derives
+  /// each bucket's folder or database name. Null for [Cellar.withBackends] —
+  /// caller-supplied backends have no default storage area to name.
   final String? name;
 
-  /// Per-bucket configuration (lifecycle, osBackup, …).
+  /// Per-bucket configuration (lifecycle, excludeFromBackup, …).
   final Map<String, BucketConfig> _buckets;
 
   /// Bucket used when a method is called without `bucket:`.
@@ -196,15 +161,27 @@ class Cellar {
   final EvictionErrorCallback? onEvictionError;
 
   /// Hears, once for each bucket, that the store cannot coordinate with other
-  /// instances on it: the filesystem has no file locks (native), or the page has
-  /// no Web Locks (web). Two instances on such a store can then remove what
-  /// the other is reading or filling, and a total the lifecycle runner keeps
-  /// is not exact. It also hears, once for each open, that the browser may
-  /// delete the origin's storage without asking (see [requestPersistence]). A
-  /// callback that throws never fails an open or a write.
-  /// A cellar built over backends of your own ([Cellar.withBackends]) has
-  /// none: give the notice callback to the backend you build.
+  /// instances on it: it has no file locks, or its page has no lock manager.
+  /// Two instances on such a store can then delete what the other is reading
+  /// or filling, and a total the lifecycle runner keeps is not exact. It also
+  /// hears, once for each open, that the system may delete the store without
+  /// asking (see [requestPersistence]). A callback that throws never fails an
+  /// open or a write.
   final void Function(String message)? onNotice;
+
+  /// The current time from a source the application trusts more than the
+  /// device's clock, or null when it has none right now; null here leaves age
+  /// deletions to the device's clock. With one, every age deletion — `maxAge`
+  /// and the retention of a volume copy in flight — believes that source and
+  /// never the device's clock: when it cannot answer, nothing new is deleted
+  /// by age until it can, and a size limit still holds. The dates of your
+  /// objects, the timers and the order of size eviction stay as they are.
+  ///
+  /// It protects against a clock that is wrong when cellar looks; it does not
+  /// correct an object that was written while the clock was wrong, which
+  /// carries the date it was given. Cellar never contacts a time service
+  /// itself.
+  final Future<DateTime?> Function()? trustedNow;
 
   /// Internal variant — which origin this cellar was constructed with.
   final _Origin _origin;
@@ -212,20 +189,17 @@ class Cellar {
   /// Pre-built backends, for [Cellar.withBackends]. Null otherwise.
   final Map<String, StorageBackend>? _providedBackends;
 
-  /// Native filesystem root, for [Cellar.atPath]. Null otherwise.
-  final String? _atPath;
-
-  /// Caller-supplied native storage roots for the default constructor.
-  /// Required on native at open() — the core never guesses locations.
-  /// Web ignores roots (IndexedDB). Flutter apps use cellar_flutter's
-  /// openCellar, which supplies them.
+  /// Where a store that keeps files may put them: the caller's roots for the
+  /// default constructor. A store that keeps no files ignores them. Flutter
+  /// apps get them resolved by `package:cellar_flutter`'s `openCellar`;
+  /// servers and CLIs pass their configured directories.
   final StorageRoots? _roots;
 
   /// Bucket scopes built by [open]. Null before open, non-null after.
   Map<String, StorageScope>? _scopes;
 
   /// Raw backends (pre-encryption), built by [open]. Needed for
-  /// `wipeBucket` which bypasses `keyPrefix`.
+  /// `clearBucket` which bypasses `keyPrefix`.
   Map<String, StorageBackend>? _rawBackends;
 
   /// The stores encrypted buckets decrypt into for `materialize`, built by
@@ -257,11 +231,11 @@ class Cellar {
   /// True once [open] has completed and before [dispose] has run.
   bool get isOpen => _opened && !_disposed;
 
-  /// Set up backends, apply OS hints, run `wipeOnOpen` lifecycle rules,
+  /// Set up backends, apply backup exclusion, run `clearOnOpen` lifecycle rules,
   /// load the saved record of each bucket that keeps one (see
   /// `Lifecycle.order`), and start the lifecycle timer.
   ///
-  /// Idempotent — calling `open()` on an already-open cellar is a no-op.
+  /// Idempotent — calling `open()` on an already-open cellar returns at once.
   /// Calling `open()` after [dispose] throws [StateError].
   ///
   /// An open that fails throws its error and leaves nothing behind: the
@@ -296,6 +270,7 @@ class Cellar {
     final plaintextBackends = <StorageBackend>[];
     final scopes = <String, StorageScope>{};
     final runner = LifecycleRunner(
+      trustedNow: trustedNow,
       onEvictionError: onEvictionError,
       onEvicted: (bucket, entry, reason) =>
           _announce(KeyChanged(bucket, entry.key)),
@@ -305,12 +280,14 @@ class Cellar {
       for (final entry in _buckets.entries) {
         final bucketName = entry.key;
         final cfg = entry.value;
-        final inCacheRoot = cfg.lifecycle?.inCacheRoot ?? false;
+        final purgeable = cfg.lifecycle?.purgeable ?? false;
+        final placedInCacheRoot =
+            _origin == _Origin.platform && _roots != null && purgeable;
 
         final raw = await _buildRawBackend(
           bucket: bucketName,
-          inCacheRoot: inCacheRoot,
-          osBackup: cfg.osBackup,
+          purgeable: purgeable,
+          excludeFromBackup: cfg.excludeFromBackup,
           durability: cfg.durability,
           checksum: cfg.checksum,
           verifyReads: cfg.verifyReads,
@@ -319,25 +296,28 @@ class Cellar {
 
         var backend = raw;
         final enc = _encryption;
+        StorageBackend? plaintext;
         if (enc != null) {
-          final plaintext = await _buildPlaintextBackend(bucketName);
+          plaintext = await _buildPlaintextBackend(bucketName);
           if (plaintext != null) plaintextBackends.add(plaintext);
-          final encrypted = EncryptedBackend(
+          backend = EncryptedBackend(
             inner: backend,
             encryptor: enc.encryptor,
             keyResolver: enc.keyResolver,
             encryptByDefault: enc.encryptByDefault,
-            decryptCache: plaintext,
+            plaintextMaterializer: plaintext,
           );
-          // What a process that died left there, before any caller can
-          // materialize.
-          await encrypted.sweepDecryptCache();
-          backend = encrypted;
         }
         final scope = scopes[bucketName] = StorageScope(
           backend,
           keyPrefix: keyPrefix,
+          cacheRootBucket: placedInCacheRoot ? bucketName : null,
         );
+        // The encryption layer's opening step runs its rung and writes its
+        // own mark before the bucket is handed out.
+        if (backend case final EncryptedBackend encrypted) {
+          await encrypted.openingDone;
+        }
 
         if ((cfg.lifecycle?.enforceOnWrite ?? false) &&
             scope.storedBytes == null) {
@@ -353,12 +333,12 @@ class Cellar {
         runner.register(bucketName, scope, cfg.lifecycle);
       }
 
-      // Scratch buckets wipe before we hand out the cellar.
-      await runner.runWipeOnOpen();
+      // Scratch buckets clear before we hand out the cellar.
+      await runner.runClearOnOpen();
       await runner.loadStates();
-    } catch (_) {
+    } catch (error, stack) {
       await _abandonOpen(runner, [...rawBackends.values, ...plaintextBackends]);
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
 
     _rawBackends = rawBackends;
@@ -379,7 +359,7 @@ class Cellar {
     final buckets = [
       for (final entry in _scopes!.entries)
         (
-          inCacheRoot: _buckets[entry.key]!.lifecycle?.inCacheRoot ?? false,
+          purgeable: _buckets[entry.key]!.lifecycle?.purgeable ?? false,
           permission: entry.value.persistence,
         ),
     ];
@@ -429,13 +409,25 @@ class Cellar {
   /// returned. Calling
   /// dispose again while it runs waits for the same dispose.
   ///
+  /// The [changes] stream ends, and a listener gets its done event when it
+  /// next runs; a listener that is paused does not hold dispose.
+  ///
   /// Ownership rule: backends passed to [Cellar.withBackends] belong to
   /// the caller and are NOT disposed here — dispose them yourself when
   /// you're done with them.
   Future<void> dispose() => _disposing ??= _disposeOnce();
 
   Future<void> _disposeOnce() async {
-    await _lifecycleRunner?.dispose();
+    // A runner that cannot stop its pass throws after the backends below are
+    // disposed: the cellar's own resources are released either way.
+    Object? runnerError;
+    StackTrace? runnerStack;
+    try {
+      await _lifecycleRunner?.dispose();
+    } catch (error, stack) {
+      runnerError = error;
+      runnerStack = stack;
+    }
     if (_origin != _Origin.withBackends) {
       for (final backend in _rawBackends?.values ?? const <StorageBackend>[]) {
         await backend.dispose();
@@ -448,7 +440,10 @@ class Cellar {
     _rawBackends = null;
     _plaintextBackends = const [];
     _disposed = true;
-    await _changes.close();
+    unawaited(_changes.close());
+    if (runnerError != null) {
+      Error.throwWithStackTrace(runnerError, runnerStack!);
+    }
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -472,10 +467,14 @@ class Cellar {
   /// prefixes are unprefixed (as the caller spelled them) and the bucket
   /// is the resolved one — match with [CellarChange.touches].
   ///
+  /// Events reach a listener in the order their calls returned, and a call
+  /// that throws announces nothing, except a volume refusal on [deletePrefix]
+  /// or [clearBucket], which announces its prefix before throwing.
+  ///
   /// What an engine keeps in a volume belongs to the engine that holds it
   /// open, and a volume is no object, so nothing this cellar does to one
   /// is announced here. A prefix delete that carried volumes announces its
-  /// prefix. The stream ends at [dispose].
+  /// prefix. The stream ends at [dispose], when a listener next runs.
   Stream<CellarChange> get changes => _changes.stream;
 
   // ══════════════════════════════════════════════════════════════════════
@@ -491,10 +490,13 @@ class Cellar {
   /// [ifAbsent] writes only when [key] holds no object ("create once").
   /// [ifMatch] writes only when the object has that `ObjectInfo.etag`
   /// ("write if nobody changed it since I looked"). A condition that does
-  /// not hold throws `PreconditionFailedError`, changes nothing and
-  /// announces nothing on [changes]. Both together is an [ArgumentError], and
-  /// a bucket whose backend has no `capabilities.conditions` throws
+  /// not hold throws `PreconditionFailedError`, leaves the object as it was
+  /// and announces nothing on [changes]. Both together is an [ArgumentError],
+  /// and a bucket whose backend has no `capabilities.conditions` throws
   /// `CapabilityMissingError`.
+  ///
+  /// Not for: a large body or a source that is a stream; use writeStream.
+  /// Not for: several keys as one step (no API; a README pattern).
   Future<void> write(
     String key,
     Uint8List bytes, {
@@ -529,6 +531,10 @@ class Cellar {
   /// [ifAbsent] and [ifMatch] are as in [write]; a condition that already
   /// does not hold when the call starts fails before [byteStream] is read, and
   /// the one that counts is checked at the commit.
+  ///
+  /// Not for: a write that must survive the app's restart; use createWriteSession.
+  /// Not for: a large file already on disk without passing its bytes through Dart (no call in 2.0.0; this call serves it at the cost of a read of the file).
+  /// Not for: several keys as one step (no API; a README pattern).
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, {
@@ -561,15 +567,22 @@ class Cellar {
   // ══════════════════════════════════════════════════════════════════════
 
   /// Read the full body at [key]. Throws `ObjectNotFoundError` if absent.
+  ///
+  /// Not for: anything large, read in order; use readStream.
+  /// Not for: anything large, read in several ranges; use openReader.
   Future<Uint8List> read(String key, {String? bucket}) =>
       _scopeForRead(bucket, key).read(key);
 
   /// Stream the body at [key]. Constant memory; throws on missing key.
+  ///
+  /// Not for: seeking; use openReader.
   Stream<List<int>> readStream(String key, {String? bucket}) =>
       _scopeForRead(bucket, key).readStream(key);
 
   /// Read a byte range from [key]. For chunked or encrypted objects,
   /// only the chunks overlapping the range are touched.
+  ///
+  /// Not for: several ranges that must agree; use openReader.
   Future<Uint8List> readRange(
     String key, {
     required int start,
@@ -582,10 +595,15 @@ class Cellar {
   // ══════════════════════════════════════════════════════════════════════
 
   /// Metadata for [key]. Returns null if the key is absent.
+  ///
+  /// Not for: many objects collected at once; use list.
+  /// Not for: many objects one by one; use walk.
   Future<ObjectInfo?> head(String key, {String? bucket}) =>
       _scopeFor(bucket).head(key);
 
   /// True if [key] exists in this bucket.
+  ///
+  /// Not for: the facts of the object; use head.
   Future<bool> exists(String key, {String? bucket}) =>
       _scopeFor(bucket).exists(key);
 
@@ -626,6 +644,10 @@ class Cellar {
   /// With [ifMatch] the change is made only when the object has that
   /// `ObjectInfo.etag`; a missing object or another etag throws
   /// `PreconditionFailedError` and announces nothing.
+  ///
+  /// Not for: new bytes in memory; use write.
+  /// Not for: new bytes from a stream; use writeStream.
+  /// Not for: several keys as one step (no API; a README pattern).
   Future<void> replaceMetadata(
     String key, {
     String? contentType,
@@ -656,10 +678,15 @@ class Cellar {
   /// it is one attempt on that etag: a missing object or another etag
   /// throws `PreconditionFailedError`. On a backend without conditions it is
   /// a read and a write, and a change made between them is lost.
+  ///
+  /// Not for: new bytes in memory; use write.
+  /// Not for: new bytes from a stream; use writeStream.
+  /// Not for: several keys as one step (no API; a README pattern).
   Future<void> patchMetadata(
     String key, {
     Map<String, String> set = const {},
-    Iterable<String> remove = const {},
+    Iterable<String> remove =
+        const {}, // words-ok: Map.remove names the entry a patch deletes
     String? bucket,
     String? ifMatch,
   }) async {
@@ -672,11 +699,13 @@ class Cellar {
   // DELETE
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Delete [key]. No-op if absent.
+  /// Delete [key]; a key that is not there is not an error.
   ///
   /// With [ifMatch] the object is deleted only when it has that
   /// `ObjectInfo.etag`; a missing object or another etag throws
   /// `PreconditionFailedError` and announces nothing.
+  ///
+  /// Not for: several keys as one step (no API; a README pattern).
   Future<void> delete(String key, {String? bucket, String? ifMatch}) async {
     await _scopeFor(bucket).delete(key, ifMatch: ifMatch);
     _announce(KeyChanged(bucket ?? _defaultBucket, key));
@@ -685,14 +714,16 @@ class Cellar {
   /// Delete every object whose key starts with [prefix] within the
   /// chosen bucket (honors [keyPrefix]), and then every volume under the same
   /// prefix. A volume that refuses (see [VolumeInUseError]) does not stop the
-  /// rest: everything else is removed, and then one error names the volumes
-  /// that stayed.
+  /// rest: everything else is deleted, the prefix is announced, and then one
+  /// error names the volumes that stayed.
+  ///
+  /// Not for: everything of a bucket; use clearBucket.
   Future<void> deletePrefix(String prefix, {String? bucket}) async {
     try {
       await _scopeFor(bucket).deletePrefix(prefix);
-    } on VolumeInUseError {
+    } on VolumeInUseError catch (error, stack) {
       _announce(PrefixChanged(bucket ?? _defaultBucket, prefix));
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
     _announce(PrefixChanged(bucket ?? _defaultBucket, prefix));
   }
@@ -701,32 +732,63 @@ class Cellar {
   // LIST
   // ══════════════════════════════════════════════════════════════════════
 
-  /// All objects in this bucket whose key starts with [prefix],
-  /// with metadata.
-  Future<List<ObjectInfo>> list(String prefix, {String? bucket}) =>
-      _scopeFor(bucket).list(prefix);
+  /// All objects in this bucket whose key starts with [prefix], with metadata,
+  /// sorted by key (by UTF-16 code unit, as `String.compareTo` orders them) on
+  /// every platform.
+  ///
+  /// Not for: a large bucket; use walk.
+  Future<List<ObjectInfo>> list(String prefix, {String? bucket}) async {
+    final infos = await _scopeFor(bucket).list(prefix);
+    infos.sort((a, b) => a.key.compareTo(b.key));
+    return infos;
+  }
 
   /// One page of at most [limit] objects whose key starts with [prefix], and
   /// a cursor for the rest: pass the cursor back, with the same [prefix] and
   /// [bucket], to continue; a null cursor means the walk is complete.
   ///
-  /// Use it instead of [list] to walk a bucket that is large, or whose
-  /// metadata you do not need: nothing holds the whole bucket, and a page
-  /// reads no object's metadata. An object that exists for the whole walk is
-  /// returned exactly once; one written or deleted during it may be seen or
-  /// missed. No order is promised, a page may hold fewer than [limit] entries,
-  /// and an entry's size is the bytes the object occupies in the store (for
-  /// an encrypted object, as stored): [head] gives the logical size.
+  /// Use it instead of [list] to walk a bucket that is large: nothing holds the
+  /// whole bucket. With [withInfo] false, a page reads no object's metadata;
+  /// with [withInfo] true, each entry's `info` is what [head] answers for it,
+  /// in the same pass. An object that exists for the whole walk is returned
+  /// exactly once; one written, replaced or deleted during it may be seen or
+  /// missed, and an entry for one that is replaced may carry either version's
+  /// facts, or none of its metadata. The order is the store's own, fixed for
+  /// each platform and not always key order; a page may hold fewer than
+  /// [limit] entries, and an entry's size is the bytes the object occupies in
+  /// the store (for an encrypted object, as stored): `info.size` gives the
+  /// logical size.
+  ///
+  /// Not for: going through everything; use walk.
   Future<ListPage> listPage(
     String prefix, {
     String? cursor,
     required int limit,
     String? bucket,
-  }) => _scopeFor(bucket).listPage(prefix, cursor: cursor, limit: limit);
+    bool withInfo = false,
+  }) =>
+      _scopeFor(bucket)
+          .listPage(prefix, cursor: cursor, limit: limit, withInfo: withInfo);
 
-  /// Same as [list] but returns just the keys.
-  Future<List<String>> listKeys(String prefix, {String? bucket}) =>
-      _scopeFor(bucket).listKeys(prefix);
+  /// The objects of this bucket under [prefix], in one pass in no promised
+  /// order: see [StorageBackend.walk]. Use it instead of [list] when the
+  /// caller can take the objects one by one.
+  ///
+  /// Not for: a sorted result; use list.
+  Stream<ObjectEntry> walk(
+    String prefix, {
+    bool withInfo = false,
+    String? bucket,
+  }) => _scopeFor(bucket).walk(prefix, withInfo: withInfo);
+
+  /// Same as [list] but returns just the keys, sorted by UTF-16 code unit.
+  ///
+  /// Not for: a large bucket; use walk.
+  Future<List<String>> listKeys(String prefix, {String? bucket}) async {
+    final keys = await _scopeFor(bucket).listKeys(prefix);
+    keys.sort((a, b) => a.compareTo(b));
+    return keys;
+  }
 
   // ══════════════════════════════════════════════════════════════════════
   // COPY / MOVE
@@ -737,16 +799,27 @@ class Cellar {
   ///
   /// A null [toBucket], or the bucket the object is in, copies within one
   /// bucket. Another bucket is another backend, so the object's bytes are read
-  /// and written again.
+  /// and written again. Such a copy reads one version of the source, by its
+  /// etag: it reads again when the source moves between the head and the end
+  /// of the body, at most three times, and then throws
+  /// [PreconditionFailedError] naming the key.
+  ///
+  /// With [ifAbsent] the copy lands only when [toKey] holds no object: an
+  /// object already there, or one that appears before the copy commits,
+  /// throws [PreconditionFailedError] naming [toKey] and leaves the
+  /// destination and the source as they were.
+  ///
+  /// Not for: several keys as one step (no API; a README pattern).
   Future<void> copy(
     String fromKey,
     String toKey, {
     String? bucket,
     String? toBucket,
+    bool ifAbsent = false,
   }) async {
     final from = bucket ?? _defaultBucket;
     final to = toBucket ?? from;
-    if (to == from) {
+    if (to == from && !ifAbsent) {
       await _scopeFor(from).copy(fromKey, toKey);
     } else {
       await _copyAcrossBuckets(
@@ -754,6 +827,7 @@ class Cellar {
         fromKey: fromKey,
         toBucket: to,
         toKey: toKey,
+        ifAbsent: ifAbsent,
       );
     }
     _announce(KeyChanged(to, toKey));
@@ -769,59 +843,124 @@ class Cellar {
   /// source is deleted afterwards, whatever the backends are; a crash between
   /// the two leaves the object in both buckets.
   ///
+  /// With [ifAbsent] the move happens only when [toKey] holds no object: an
+  /// object already there, or one that appears before the copy commits,
+  /// throws [PreconditionFailedError] naming [toKey] and leaves the
+  /// destination and the source as they were.
+  ///
   /// A move onto the same key in the same bucket leaves the object as it is
   /// and announces nothing on [changes]; a missing object still throws
   /// `ObjectNotFoundError`.
+  ///
+  /// Not for: several keys as one step (no API; a README pattern).
   Future<void> move(
     String fromKey,
     String toKey, {
     String? bucket,
     String? toBucket,
+    bool ifAbsent = false,
   }) async {
     final from = bucket ?? _defaultBucket;
     final to = toBucket ?? from;
     if (to == from) {
-      await _scopeFor(from).move(fromKey, toKey);
-      if (fromKey == toKey) return;
+      if (!ifAbsent) {
+        await _scopeFor(from).move(fromKey, toKey);
+        if (fromKey == toKey) return;
+      } else {
+        final etag = await _copyAcrossBuckets(
+          fromBucket: from,
+          fromKey: fromKey,
+          toBucket: to,
+          toKey: toKey,
+          ifAbsent: true,
+        );
+        await _scopeFor(from).delete(fromKey, ifMatch: etag);
+      }
     } else {
-      await _copyAcrossBuckets(
+      final etag = await _copyAcrossBuckets(
         fromBucket: from,
         fromKey: fromKey,
         toBucket: to,
         toKey: toKey,
+        ifAbsent: ifAbsent,
       );
-      await _scopeFor(from).delete(fromKey);
+      await _scopeFor(from).delete(fromKey, ifMatch: etag);
     }
     _announce(KeyChanged(from, fromKey));
     _announce(KeyChanged(to, toKey));
   }
 
+  /// How many times a cross-bucket copy reads again when the source moves
+  /// between the head that named its version and the end of its body.
+  static const int _copyAcrossBucketsAttempts = 3;
+
   /// The copy itself, without announcing it. Bulk callers announce one
-  /// prefix change for the whole run instead of one event per key.
-  Future<void> _copyAcrossBuckets({
+  /// prefix change for the whole run instead of one event per key. Answers
+  /// the etag of the version it read, or null on a backend that keeps none.
+  ///
+  /// The body and the metadata come from one version of the source: the head
+  /// that names the metadata carries the etag the body is checked against at
+  /// its end. A source that changed meanwhile is read again, at most
+  /// [_copyAcrossBucketsAttempts] times, and then fails with
+  /// [PreconditionFailedError] naming the key. With [ifAbsent] the
+  /// destination is written only when [toKey] holds no object: one that is
+  /// there, or that appears before the commit, fails with
+  /// [PreconditionFailedError] naming [toKey].
+  Future<String?> _copyAcrossBuckets({
     required String fromBucket,
     required String fromKey,
     required String toBucket,
     required String toKey,
+    bool ifAbsent = false,
   }) async {
     final src = _scopeFor(fromBucket);
     final dst = _scopeFor(toBucket);
-    final stream = src.readStream(fromKey);
-    final head = await src.head(fromKey);
-    await dst.writeStream(
-      toKey,
-      stream,
-      WriteOptions(
-        contentType: head?.contentType,
-        metadata: head?.metadata ?? const {},
-      ),
-    );
+    if (ifAbsent && !dst.backend.capabilities.conditions) {
+      throw conditionsMissing(toKey, dst.backend.runtimeType.toString());
+    }
+    String? expected;
+    String? actual;
+    String? destEtag;
+    for (var attempt = 0; attempt < _copyAcrossBucketsAttempts; attempt++) {
+      final head = await src.head(fromKey);
+      if (head == null) throw ObjectNotFoundError(fromKey);
+      if (ifAbsent && attempt == 0) {
+        final existing = await dst.head(toKey);
+        if (existing != null) {
+          throw PreconditionFailedError(
+            toKey,
+            expected: null,
+            actual: existing.etag,
+          );
+        }
+      }
+      final etag = head.etag;
+      await dst.writeStream(
+        toKey,
+        src.readStream(fromKey),
+        WriteOptions(
+          contentType: head.contentType,
+          metadata: head.metadata,
+          ifAbsent: ifAbsent && attempt == 0,
+          ifMatch: ifAbsent && attempt > 0 ? destEtag : null,
+        ),
+      );
+      if (etag == null) return null;
+      final after = await src.head(fromKey);
+      if (after != null && after.etag == etag) return etag;
+      expected = etag;
+      actual = after?.etag;
+      if (ifAbsent) destEtag = (await dst.head(toKey))?.etag;
+    }
+    throw PreconditionFailedError(fromKey, expected: expected, actual: actual);
   }
 
-  /// Copy every object under [fromPrefix] in [fromBucket] to [toPrefix]
-  /// in [toBucket], each landing at `toPrefix + rest` where `rest` is
-  /// the key past [fromPrefix], and then every volume under the same prefix
-  /// the same way. Raw string-prefix semantics, like [list].
+  /// Copy every object under [fromPrefix] in [bucket] to [toPrefix] in
+  /// [toBucket], each landing at `toPrefix + rest` where `rest` is the key
+  /// past [fromPrefix], and then every volume under the same prefix the same
+  /// way. Raw string-prefix semantics, like [list]. A null [toBucket], or
+  /// the bucket the objects are in, copies inside one bucket; another bucket
+  /// is another backend, so the bytes and the metadata are written again.
   ///
   /// Objects already under [toPrefix] are left as they are, or replaced when
   /// the same key is copied — a caller that wants a clean target calls
@@ -829,23 +968,31 @@ class Cellar {
   /// destination key throws `KeyConflictError`. A volume that is written
   /// meanwhile and refuses the copy (see [VolumeInUseError]) does not stop
   /// the rest, and one error names those that were not copied.
-  Future<void> copyPrefixAcrossBuckets({
-    required String fromBucket,
-    required String fromPrefix,
-    required String toBucket,
-    required String toPrefix,
+  Future<void> copyPrefix(
+    String fromPrefix,
+    String toPrefix, {
+    String? bucket,
+    String? toBucket,
   }) async {
-    final src = _scopeFor(fromBucket);
+    final from = bucket ?? _defaultBucket;
+    final to = toBucket ?? from;
+    final src = _scopeFor(from);
+    final dst = _scopeFor(to);
+    await _refuseVolumesInto(src, dst, fromPrefix);
     final keys = await src.listKeys(fromPrefix);
     for (final key in keys) {
-      await _copyAcrossBuckets(
-        fromBucket: fromBucket,
-        fromKey: key,
-        toBucket: toBucket,
-        toKey: '$toPrefix${key.substring(fromPrefix.length)}',
-      );
+      final target = '$toPrefix${key.substring(fromPrefix.length)}';
+      if (to == from) {
+        await src.copy(key, target);
+      } else {
+        await _copyAcrossBuckets(
+          fromBucket: from,
+          fromKey: key,
+          toBucket: to,
+          toKey: target,
+        );
+      }
     }
-    final dst = _scopeFor(toBucket);
     final refused = <String>[];
     if (src.backend.capabilities.volumes != null) {
       for (final key in await src.volumeKeys(fromPrefix)) {
@@ -860,7 +1007,81 @@ class Cellar {
         }
       }
     }
-    _announce(PrefixChanged(toBucket, toPrefix));
+    _announce(PrefixChanged(to, toPrefix));
+    if (refused.isNotEmpty) throw VolumeInUseError(refused);
+  }
+
+  /// Move every object under [fromPrefix] in [bucket] to [toPrefix] in
+  /// [toBucket], each landing at `toPrefix + rest` where `rest` is the key
+  /// past [fromPrefix], and then every volume under the same prefix the same
+  /// way. A null [toBucket], or the bucket the objects are in, moves inside
+  /// one bucket.
+  ///
+  /// Inside one bucket, where the bucket's backend offers its mover
+  /// (`BackendCapabilities.mover`), each object is moved by the store in one
+  /// step and costs no copy of its bytes. Anywhere else — another bucket, or
+  /// a backend without a mover — each object is copied and its source is
+  /// deleted with `ifMatch` on the etag the copy read, so a write that lands
+  /// on the source meanwhile is never lost: that object stays at its source
+  /// with the new version and the copy holds the version before it. A volume
+  /// that refuses (see [VolumeInUseError]) does not stop the rest, and one
+  /// error names those that were not moved.
+  ///
+  /// A move that fails or is interrupted partway leaves every object either
+  /// at its source or at its destination, never in neither: one object is
+  /// done whole before the next is started, and an object already at both
+  /// places stays at both.
+  Future<void> movePrefix(
+    String fromPrefix,
+    String toPrefix, {
+    String? bucket,
+    String? toBucket,
+  }) async {
+    final from = bucket ?? _defaultBucket;
+    final to = toBucket ?? from;
+    final src = _scopeFor(from);
+    final dst = _scopeFor(to);
+    await _refuseVolumesInto(src, dst, fromPrefix);
+    final keys = await src.listKeys(fromPrefix);
+    final sameBucket = to == from;
+    if (sameBucket && fromPrefix == toPrefix) return;
+    final mover = src.backend.capabilities.mover;
+    for (final key in keys) {
+      final target = '$toPrefix${key.substring(fromPrefix.length)}';
+      if (sameBucket) {
+        if (mover != null) {
+          await src.move(key, target);
+          continue;
+        }
+        final etag = (await src.head(key))?.etag;
+        await src.copy(key, target);
+        await src.delete(key, ifMatch: etag);
+      } else {
+        final etag = await _copyAcrossBuckets(
+          fromBucket: from,
+          fromKey: key,
+          toBucket: to,
+          toKey: target,
+        );
+        await src.delete(key, ifMatch: etag);
+      }
+    }
+    final refused = <String>[];
+    if (src.backend.capabilities.volumes != null) {
+      for (final key in await src.volumeKeys(fromPrefix)) {
+        try {
+          await src.moveVolumeToScope(
+            key,
+            dst,
+            '$toPrefix${key.substring(fromPrefix.length)}',
+          );
+        } on VolumeInUseError catch (error) {
+          refused.addAll(error.keys);
+        }
+      }
+    }
+    _announce(PrefixChanged(from, fromPrefix));
+    _announce(PrefixChanged(to, toPrefix));
     if (refused.isNotEmpty) throw VolumeInUseError(refused);
   }
 
@@ -868,22 +1089,27 @@ class Cellar {
   // BUCKET OPERATIONS
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Wipe the entire bucket (every key, ignores [keyPrefix]).
+  /// Clear the entire bucket (every key, ignores [keyPrefix]), and the whole
+  /// reserved space with it when the backend offers `capabilities.clearer`.
   ///
-  /// For per-tenant cleanup, use [deletePrefix] with the empty prefix
+  /// For per-tenant deletion, use [deletePrefix] with the empty prefix
   /// instead (that honors keyPrefix).
   ///
   /// The volumes of the bucket go with its objects. A volume that refuses (see
-  /// [VolumeInUseError]) does not stop the rest: everything else is removed,
-  /// and then one error names the volumes that stayed.
-  Future<void> wipeBucket(String bucket) async {
+  /// [VolumeInUseError]) does not stop the rest: everything else is deleted,
+  /// the bucket is announced, and then one error names the volumes that
+  /// stayed.
+  ///
+  /// A backend without `capabilities.clearer` deletes its objects and the
+  /// volumes it knows, and leaves anything else in its reserved space as it
+  /// is: a declared answer to the capability's absence.
+  Future<void> clearBucket(String bucket) async {
     final raw = _requireBucket(bucket);
-    await raw.deletePrefix('');
     try {
-      await StorageScope(raw).deleteVolumesUnder('');
-    } on VolumeInUseError {
+      await clearStore(raw);
+    } on VolumeInUseError catch (error, stack) {
       _announce(PrefixChanged(bucket, ''));
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
     _announce(PrefixChanged(bucket, ''));
   }
@@ -920,6 +1146,7 @@ class Cellar {
       );
     }
     final src = _scopeFor(fromBucket);
+    await _refuseVolumesInto(src, _scopeFor(toBucket), '');
     // A page's keys are scope-relative already: the keys the caller wrote.
     // Deleting the keys a page returned never costs the walk an object that
     // stays, since a page promises every object that exists for the whole
@@ -967,8 +1194,7 @@ class Cellar {
 
   /// The volumes of this cellar: spaces an engine keeps open and rewrites in
   /// place (a database, an index, a model), made by key and handed to the
-  /// engine in the form its substrate has: a folder on native, an IndexedDB
-  /// database on web. See [Volumes] for the contract.
+  /// engine in the form its store can host. See [Volumes] for the contract.
   ///
   /// Throws [CapabilityMissingError] from every call on a bucket whose
   /// backend has no substrate an engine can open in place (an in-memory
@@ -979,23 +1205,26 @@ class Cellar {
   // MATERIALIZE
   // ══════════════════════════════════════════════════════════════════════
 
-  /// Make [key] available as a platform-local handle: a filesystem path
-  /// on native, a Blob URL on web. Pass it to FFI, native plugins, or
-  /// browser APIs — anything outside Dart streams.
+  /// Make [key] available as a platform-local handle: a file path of this
+  /// device, or a `blob:` URL. Pass it to FFI, platform plugins, or page APIs
+  /// — anything outside Dart streams.
   ///
   /// See `ObjectMaterializer.materialize` for the full per-backend behavior
-  /// matrix and the meaning of [decrypt] / [exclusive]. Always call
+  /// matrix and the meaning of [decrypt] / [privateCopy]. Always call
   /// [MaterializedObject.dispose] when done. A bucket whose backend hands out
   /// no handle throws [CapabilityMissingError].
+  ///
+  /// Not for: a player, or anything that reads ranges from a URL; use serve.
+  /// Not for: anything that can call Dart; use openReader.
   Future<MaterializedObject> materialize(
     String key, {
     String? bucket,
     bool decrypt = true,
-    bool exclusive = false,
+    bool privateCopy = false,
   }) => _scopeForRead(
     bucket,
     key,
-  ).materialize(key, decrypt: decrypt, exclusive: exclusive);
+  ).materialize(key, decrypt: decrypt, privateCopy: privateCopy);
 
   // ══════════════════════════════════════════════════════════════════════
   // LIFECYCLE
@@ -1006,7 +1235,7 @@ class Cellar {
   /// pass has ended, and throws what made it fail.
   ///
   /// With no [bucket], runs a pass for every bucket that has a `maxAge` or
-  /// `maxBytes`, one after another, and does nothing when none has. A bucket
+  /// `maxBytes`, one after another, and returns at once when none has. A bucket
   /// runs one pass at a time: a pass asked for while one is running waits for
   /// one extra pass, shared by every caller that asks meanwhile.
   ///
@@ -1075,6 +1304,8 @@ class Cellar {
   /// sum of the plain sizes of those objects is the sum over `list(prefix)`.
   ///
   /// Throws [ArgumentError] when [bucket] is unknown or [prefix] is invalid.
+  ///
+  /// Not for: free space on the device (not cellar's).
   Future<int> storedBytes({String? bucket, String? prefix}) async {
     _assertOpen();
     if (prefix != null) return _scopeFor(bucket).storedBytesUnder(prefix);
@@ -1086,24 +1317,22 @@ class Cellar {
   /// Whether the system may delete the bytes of [bucket] (the default bucket
   /// when null) on its own.
   ///
-  /// A browser may delete everything an origin stored, every bucket and every
-  /// volume together, when the device is short of space, and Safari does it
-  /// after seven days of use without a visit, until the origin is granted
-  /// persistence; the answer is the browser's, asked afresh each time. On
-  /// native, a cellar that placed the bucket answers
-  /// [StoragePersistence.bestEffort] for a bucket in the cache root
-  /// (`Lifecycle.inCacheRoot`), where the system deletes files when it is
-  /// short of space, and [StoragePersistence.persistent] for any other. A
-  /// bucket whose backend does not say, and every bucket of [Cellar.atPath]
-  /// and [Cellar.withBackends], answers [StoragePersistence.unknown].
+  /// The backend that holds the bucket's bytes answers what it knows: site
+  /// storage may be deleted whole when space is short, or after a period
+  /// without a visit, until the origin is granted persistence, and the
+  /// answer is asked afresh each time; a bucket placed where the system
+  /// may free space answers [StoragePersistence.bestEffort] where the
+  /// system cleans that place file by file, and [StoragePersistence.persistent]
+  /// otherwise. A bucket whose backend does not say answers
+  /// [StoragePersistence.unknown].
   ///
   /// Works on every backend and never throws `CapabilityMissingError`. Throws
   /// [ArgumentError] when [bucket] is unknown.
   Future<StoragePersistence> persistence({String? bucket}) {
     final scope = _scopeFor(bucket);
     final permission = scope.persistence;
-    if (permission != null) return permission.state();
-    return Future.value(_placedPersistence(bucket ?? _defaultBucket));
+    if (permission == null) return Future.value(StoragePersistence.unknown);
+    return permission.state();
   }
 
   /// Asks the system to make the storage of [bucket] (the default bucket when
@@ -1111,12 +1340,12 @@ class Cellar {
   /// does. A refusal answers [StoragePersistence.bestEffort]; it never throws.
   ///
   /// Call it from a user's action, at the moment the user saves something
-  /// they would not want to lose: a browser may show a prompt, and grants more
-  /// readily inside a user gesture, so cellar never asks on its own. On the web
-  /// the grant covers the whole origin, so every bucket and volume. Chromium
-  /// decides without a prompt; Firefox prompts, and the future completes when
-  /// the user has answered, so never wait for it before showing the app. A
-  /// storage the cellar placed natively has nothing to request: the answer is
+  /// they would not want to lose: a system may show a prompt, and grants
+  /// more readily inside a user gesture, so cellar never asks on its own. A
+  /// grant covers the whole origin, so every bucket and volume. Some systems
+  /// decide without a prompt; some prompt, and the future completes when the
+  /// user has answered, so never wait for it before showing the app. A
+  /// storage the cellar placed itself has nothing to request: the answer is
   /// the one [persistence] gives.
   ///
   /// Works on every backend and never throws `CapabilityMissingError`. Throws
@@ -1124,18 +1353,19 @@ class Cellar {
   Future<StoragePersistence> requestPersistence({String? bucket}) {
     final scope = _scopeFor(bucket);
     final permission = scope.persistence;
-    if (permission != null) return permission.request();
-    return Future.value(_placedPersistence(bucket ?? _defaultBucket));
+    if (permission == null) return Future.value(StoragePersistence.unknown);
+    return permission.request();
   }
 
-  /// The persistence of a bucket whose backend says nothing: known only for a
-  /// bucket this cellar placed itself, where the cache root is the one place
-  /// the system empties.
-  StoragePersistence _placedPersistence(String bucket) {
-    if (_origin != _Origin.platform) return StoragePersistence.unknown;
-    return _buckets[bucket]!.lifecycle?.inCacheRoot ?? false
-        ? StoragePersistence.bestEffort
-        : StoragePersistence.persistent;
+  /// Refuses a copy or a move that would bring volumes from [src] into [dst]
+  /// before any object moves: a bucket under the cache root takes no volume.
+  Future<void> _refuseVolumesInto(
+    StorageScope src,
+    StorageScope dst,
+    String prefix,
+  ) async {
+    if (src.backend.capabilities.volumes == null) return;
+    if ((await src.volumeKeys(prefix)).isNotEmpty) dst.refuseVolume();
   }
 
   /// Throws [ArgumentError] when [lifecycle] asks for a size rule it has no
@@ -1241,11 +1471,11 @@ class Cellar {
   }
 
   /// Build the raw (pre-encryption) backend for a bucket, dispatched
-  /// on origin: platform-default, custom path, or caller-supplied.
+  /// on origin: platform-default or caller-supplied.
   Future<StorageBackend> _buildRawBackend({
     required String bucket,
-    required bool inCacheRoot,
-    required bool osBackup,
+    required bool purgeable,
+    required bool excludeFromBackup,
     required Durability durability,
     required bool checksum,
     required bool verifyReads,
@@ -1257,44 +1487,30 @@ class Cellar {
           // requires a name.
           name: name!,
           bucket: bucket,
-          inCacheRoot: inCacheRoot,
-          osBackup: osBackup,
+          purgeable: purgeable,
+          excludeFromBackup: excludeFromBackup,
           durability: durability,
           checksum: checksum,
           verifyReads: verifyReads,
           roots: _roots,
           onNotice: onNotice,
         );
-      case _Origin.atPath:
-        final local = FileSystemBackend(
-          '$_atPath/$bucket',
-          osBackup: osBackup,
-          durability: durability,
-          checksum: checksum,
-          verifyReads: verifyReads,
-          onNotice: onNotice,
-        );
-        await local.sweepTombstones();
-        return local;
       case _Origin.withBackends:
         return _providedBackends![bucket]!;
     }
   }
 
   /// Build the store an encrypted bucket decrypts into for `materialize`,
-  /// outside the bucket: under the cache root for the platform origin, beside
-  /// the buckets for [Cellar.atPath]. Null for [Cellar.withBackends], where
-  /// the caller builds the encryption layer's cache, and where the platform
-  /// has no such store.
+  /// outside the bucket: under the purgeable root for the platform origin.
+  /// Null for [Cellar.withBackends], where the caller builds the encryption
+  /// layer's cache, and where the platform has no such store.
   Future<StorageBackend?> _buildPlaintextBackend(String bucket) {
     final String root;
     switch (_origin) {
       case _Origin.platform:
         final roots = _roots;
         if (roots == null) return Future.value();
-        root = '${roots.cache}/$name';
-      case _Origin.atPath:
-        root = _atPath!;
+        root = '${roots.purgeable}/$name';
       case _Origin.withBackends:
         return Future.value();
     }
@@ -1355,5 +1571,15 @@ class Cellar {
   }
 }
 
+/// Completes when the passes [Cellar.open] started have ended. Only the
+/// tests call it, through this library's src path.
+@visibleForTesting
+Future<void> cellarOpenPassesIdle(Cellar cellar) {
+  final runner = cellar._lifecycleRunner;
+  return runner == null
+      ? Future<void>.value()
+      : lifecycleRunnerOpenPassesIdle(runner);
+}
+
 /// Internal — which constructor a [Cellar] was made with.
-enum _Origin { platform, atPath, withBackends }
+enum _Origin { platform, withBackends }

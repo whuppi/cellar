@@ -35,8 +35,11 @@ class _Running {
 /// check at a time; the checks of [collectChecks] each run on a suite of
 /// their own.
 final class Suite {
-  /// Creates an empty suite.
-  Suite();
+  /// Creates an empty suite whose checks each run under [bound].
+  Suite({this.bound = defaultCheckBound});
+
+  /// How long each check may run; see [ContractCheck.timeout].
+  final Duration bound;
 
   final _Group _root = _Group(null, '');
   late _Group _current = _root;
@@ -85,8 +88,8 @@ final class Suite {
   /// groups around it, however the check ended.
   void tearDown(FutureOr<void> Function() fn) => _current.tearDowns.add(fn);
 
-  /// Declares one check. [seconds] bounds a run over a healthy store.
-  void check(String name, FutureOr<void> Function() body, {int? seconds}) {
+  /// Declares one check.
+  void check(String name, FutureOr<void> Function() body) {
     final groups = <_Group>[];
     for (_Group? at = _current; at != null; at = at.parent) {
       groups.insert(0, at);
@@ -99,7 +102,7 @@ final class Suite {
     _checks.add(
       ContractCheck(
         name: fullName,
-        timeout: seconds == null ? null : Duration(seconds: seconds),
+        timeout: bound,
         tag: _tag,
         runner: () => _execute(groups, body),
       ),
@@ -222,16 +225,19 @@ final class Suite {
 ///
 /// Throws a [StateError], when a check runs, if the names [declare] makes
 /// differ between two calls.
-List<ContractCheck> collectChecks(void Function(Suite suite) declare) {
-  final first = Suite();
+List<ContractCheck> collectChecks(
+  void Function(Suite suite) declare, {
+  Duration bound = defaultCheckBound,
+}) {
+  final first = Suite(bound: bound);
   declare(first);
   return [
     for (final (index, check) in first._checks.indexed)
       ContractCheck(
         name: check.name,
-        timeout: check.timeout,
+        timeout: bound,
         tag: check.tag,
-        runner: () => _runOnFreshSuite(declare, index, check.name),
+        runner: () => _runOnFreshSuite(declare, index, check.name, bound),
       ),
   ];
 }
@@ -240,8 +246,9 @@ Future<(CheckOutcome, String?)> _runOnFreshSuite(
   void Function(Suite suite) declare,
   int index,
   String name,
+  Duration bound,
 ) async {
-  final suite = Suite();
+  final suite = Suite(bound: bound);
   declare(suite);
   final checks = suite._checks;
   if (index >= checks.length || checks[index].name != name) {
@@ -250,7 +257,7 @@ Future<(CheckOutcome, String?)> _runOnFreshSuite(
       'not the check at index $index.',
     );
   }
-  return checks[index].runWithReason();
+  return checks[index].runUnbounded();
 }
 
 /// The tag a check was declared under with [Suite.tagged], or null.

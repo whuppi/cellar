@@ -1,10 +1,15 @@
 /// The file-system port of `FileSystemBackend`.
 ///
+/// A system cellar does not claim gets [unsupportedSystem]'s refusal: the
+/// selector names every system the support model claims and throws
+/// `UnsupportedError` for any other, at open, before anything is written.
+///
 /// Every file operation the backend performs goes through this interface,
 /// and it speaks paths and the small value types below, never a `dart:io`
 /// type, so an implementation needs no real file. The backend body is
-/// OS-blind: [DefaultFileSystemOs] carries the common (POSIX) behavior;
-/// each OS class extends it and overrides ONLY its own quirk.
+/// OS-blind: [DefaultFileSystemOs] carries the common behavior,
+/// [PosixFileSystemOs] the POSIX calls; each OS class extends one and
+/// overrides ONLY its own quirk.
 /// [FileSystemOs.current] is the single runtime platform branch in the
 /// entire package.
 ///
@@ -19,17 +24,20 @@
 /// `dart:io` only — imported solely by the native implementation.
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
+import 'package:cellar/src/backends/file_system/os/android_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
-import 'package:cellar/src/backends/file_system/os/posix_hold.dart';
-import 'package:cellar/src/backends/file_system/os/posix_link.dart';
-import 'package:cellar/src/backends/file_system/os/posix_lock.dart';
+import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/file_system_os_stub.dart';
+import 'package:cellar/src/core/clock.dart';
 import 'package:cellar/src/core/durability.dart';
 
 export 'package:cellar/src/backends/file_system/os/store_lock.dart'
@@ -76,14 +84,54 @@ abstract interface class FileWriter {
 /// A file the port keeps open, and the path that names it meanwhile.
 typedef HeldFile = ({String path, Future<void> Function() close});
 
+/// The system name or port a test models with [onOperatingSystem] or
+/// [withFileSystemOs], or null to read the process's own.
+final Object _operatingSystemKey = Object();
+
+/// The file-system port for [system], the name `Platform.operatingSystem`
+/// spells (for example `'linux'`), or the refusal of [unsupportedSystem]
+/// when cellar does not claim it.
+FileSystemOs _fileSystemOsFor(String system) {
+  switch (system) {
+    case 'windows':
+      return WindowsFileSystemOs();
+    case 'macos':
+      return MacosFileSystemOs();
+    case 'ios':
+      return IosFileSystemOs();
+    case 'android':
+      return AndroidFileSystemOs();
+    case 'linux':
+      return PosixFileSystemOs();
+    default:
+      unsupportedSystem(system);
+  }
+}
+
+/// Runs [body] as a process on [system], the name `Platform.operatingSystem`
+/// spells (for example `'fuchsia'`): inside it [FileSystemOs.current] selects
+/// for [system], and a system cellar does not claim gets
+/// [unsupportedSystem]'s refusal. Only the VM tests call it: it models a
+/// system this machine is not.
+@visibleForTesting
+T onOperatingSystem<T>(String system, T Function() body) =>
+    runZoned(body, zoneValues: {_operatingSystemKey: system});
+
+/// Runs [body] with [os] as [FileSystemOs.current]: a test models the port
+/// itself, as `fileSystemBackendWithSeams` does for one backend. Only the VM
+/// tests call it.
+@visibleForTesting
+T withFileSystemOs<T>(FileSystemOs os, T Function() body) =>
+    runZoned(body, zoneValues: {_operatingSystemKey: os});
+
 /// Every file operation of `FileSystemBackend`, by path.
 abstract interface class FileSystemOs {
-  /// The implementation for the OS this process is running on.
+  /// The implementation for the system this process is running on, or the
+  /// refusal of [unsupportedSystem] for a system cellar does not claim.
   static FileSystemOs current() {
-    if (Platform.isWindows) return WindowsFileSystemOs();
-    if (Platform.isMacOS) return MacosFileSystemOs();
-    if (Platform.isIOS) return IosFileSystemOs();
-    return DefaultFileSystemOs();
+    final chosen = Zone.current[_operatingSystemKey];
+    if (chosen is FileSystemOs) return chosen;
+    return _fileSystemOsFor(chosen as String? ?? Platform.operatingSystem);
   }
 
   /// The path as this system writes it. Cellar joins with `/` inside; every
@@ -134,6 +182,17 @@ abstract interface class FileSystemOs {
   /// false when this OS has no such concept.
   Future<bool> excludeFromBackup(String directoryPath);
 
+  /// Take over an exclusion already on [directoryPath]: when the folder is
+  /// excluded and carries no mark of cellar's, mark it as cellar's so
+  /// [removeOwnExclusion] can take it off. A no-op where the OS has no backup
+  /// exclusion.
+  Future<void> takeOverBackupExclusion(String directoryPath);
+
+  /// Take off the exclusion [excludeFromBackup] set on [directoryPath], but only
+  /// when cellar set it: a folder excluded by someone else keeps its exclusion.
+  /// A no-op where the OS has no backup exclusion.
+  Future<void> removeOwnExclusion(String directoryPath);
+
   /// Create the folder at [path] and any missing parents; no-op when it
   /// exists. Returns the folders it created, outermost first; empty when
   /// the folder existed. The caller flushes the parent of each one.
@@ -156,6 +215,11 @@ abstract interface class FileSystemOs {
 
   /// The whole content of the file at [path].
   Future<Uint8List> readFile(String path);
+
+  /// The first [max] bytes of the file at [path], or fewer when the file ends
+  /// first. One open, one read and one close, with no length: a shorter answer
+  /// than [max] is the whole file.
+  Future<Uint8List> readFilePrefix(String path, {required int max});
 
   /// The content of the file at [path] as a stream.
   Stream<List<int>> openRead(String path);
@@ -243,17 +307,26 @@ abstract interface class FileSystemOs {
   /// False once [lockFile] found that the system has no file locks here.
   bool get lockSupported;
 
+  /// Whether the system may delete files in its cache root one at a time when
+  /// space runs low. A volume cannot survive a partial delete; a storage
+  /// deleted whole is not such a place.
+  bool get cacheRootIsCleanedFileByFile;
+
   /// Sets the modification time of the file at [path] to [time].
   Future<void> setModified(String path, DateTime time);
 
-  /// The time now, by the clock that stamps commits.
+  /// The device's current time.
   DateTime now();
+
+  /// The time elapsed since the operating system's clock started: it never
+  /// goes back, so a wait is measured with it.
+  Duration monotonic();
 }
 
-/// The common behavior — POSIX semantics, no backup concept. Linux and
-/// Android use it as-is; other OS classes extend it and override only
-/// what their OS does differently.
-class DefaultFileSystemOs implements FileSystemOs {
+/// The behavior every file system class shares: the file operations that use
+/// `dart:io` alone. A system's class extends it and supplies the ones that need
+/// its own calls (locks, links, the flush); there is no default for those.
+abstract class DefaultFileSystemOs implements FileSystemOs {
   /// `ENOSPC`, "No space left on device", on Linux and Android
   /// (`asm-generic/errno-base.h`: `#define ENOSPC 28`).
   static const int linuxNoSpace = 28;
@@ -271,50 +344,8 @@ class DefaultFileSystemOs implements FileSystemOs {
     return code == linuxNoSpace || code == linuxOverQuota;
   }
 
-  /// The numbers `flock` and `open` use on this OS; Linux's by default.
-  PosixLockNumbers get lockNumbers => PosixLockNumbers.linux;
-
-  bool _locksSupported = true;
-
   @override
-  bool get lockSupported => _locksSupported;
-
-  @override
-  Future<StoreLock> lockFile(
-    String path, {
-    Duration wait = storeLockWait,
-  }) async {
-    // The file is opened first. A file that is not there is created through
-    // `dart:io` and opened once more: `open` is variadic in C, and the lock
-    // call opens the existing file with two arguments.
-    if (!_locksSupported) {
-      await createLockFile(path);
-      return const NoStoreLock();
-    }
-    var created = false;
-    try {
-      return await retryLock(path, wait, () async {
-        try {
-          return tryFlock(path, lockNumbers);
-        } on LockOpenFailed catch (failed) {
-          if (created) throw failed.error;
-          created = true;
-          await createLockFile(path);
-          return tryFlock(path, lockNumbers);
-        }
-      });
-    } on LockOpenFailed catch (failed) {
-      throw failed.error;
-    } on LockUnsupported {
-      _locksSupported = false;
-      return const NoStoreLock();
-    }
-  }
-
-  /// Creates the lock file at [path] with the folders above it; called by
-  /// [lockFile] only when opening the file failed.
-  Future<void> createLockFile(String path) =>
-      File(path).create(recursive: true);
+  bool get cacheRootIsCleanedFileByFile => false;
 
   @override
   Future<void> overwriteFile(String path, Uint8List bytes) async {
@@ -328,21 +359,17 @@ class DefaultFileSystemOs implements FileSystemOs {
   }
 
   @override
-  Future<void> hardLink(String existingPath, String linkPath) =>
-      linkPosix(existingPath, linkPath);
-
-  @override
-  Future<HeldFile?> holdOpen(String path) async =>
-      Platform.isLinux || Platform.isAndroid
-      ? holdOpenPosix(path, PosixLockNumbers.linux)
-      : null;
+  Future<HeldFile?> holdOpen(String path) async => null;
 
   @override
   Future<void> setModified(String path, DateTime time) =>
       File(path).setLastModified(time);
 
   @override
-  DateTime now() => DateTime.now();
+  DateTime now() => systemClock.now();
+
+  @override
+  Duration monotonic() => systemClock.monotonic();
 
   @override
   Future<void> deleteFile(String path) async {
@@ -384,6 +411,12 @@ class DefaultFileSystemOs implements FileSystemOs {
   Future<bool> excludeFromBackup(String directoryPath) async => false;
 
   @override
+  Future<void> takeOverBackupExclusion(String directoryPath) async {}
+
+  @override
+  Future<void> removeOwnExclusion(String directoryPath) async {}
+
+  @override
   Future<List<String>> createFolder(String path) async {
     final missing = <String>[];
     var folder = Directory(path);
@@ -423,6 +456,16 @@ class DefaultFileSystemOs implements FileSystemOs {
 
   @override
   Future<Uint8List> readFile(String path) => File(path).readAsBytes();
+
+  @override
+  Future<Uint8List> readFilePrefix(String path, {required int max}) async {
+    final raf = await File(path).open(mode: FileMode.read);
+    try {
+      return await raf.read(max);
+    } finally {
+      await raf.close();
+    }
+  }
 
   @override
   Stream<List<int>> openRead(String path) => File(path).openRead();
@@ -481,14 +524,14 @@ class DefaultFileSystemOs implements FileSystemOs {
   Future<String> createTempFolder(String prefix) async =>
       (await Directory.systemTemp.createTemp(prefix)).path;
 
+  /// Creates the lock file at [path] with the folders above it; the lock
+  /// classes call it only when opening the file failed.
+  Future<void> createLockFile(String path) =>
+      File(path).create(recursive: true);
+
+  /// Locks are supported unless a POSIX class finds `flock` missing.
   @override
-  Future<void> flush({
-    required List<String> files,
-    required List<String> folders,
-    required Durability level,
-  }) =>
-      // Linux and Android have one flush, `fsync`, for both levels.
-      flushPosix(files: files, folders: folders, how: PosixSync.fsync);
+  bool get lockSupported => true;
 }
 
 /// The error numbers of a full disk on Apple platforms, which number them

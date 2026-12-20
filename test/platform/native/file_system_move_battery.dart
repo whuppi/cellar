@@ -5,12 +5,13 @@ library;
 import 'dart:io' show Directory, File, FileSystemException;
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart'
+import 'package:cellar/backend.dart'
     show ObjectNotFoundError, KeyConflictError, StorageScope, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:test/test.dart';
 
+import '../../harness/real_time.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -84,7 +85,7 @@ void registerFileSystemMoveTests() {
       try {
         await root.delete(recursive: true);
       } on FileSystemException {
-        // Best-effort cleanup of a temp folder.
+        // A failed delete is ignored: the folder is left in the temp area.
       }
     });
 
@@ -111,7 +112,10 @@ void registerFileSystemMoveTests() {
     test('keeps the time the object was written', () async {
       await backend.write('src', bytes('payload'), opts);
       final written = (await backend.head('src'))!.lastModified;
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await clockMovesOn(
+        const Duration(milliseconds: 25),
+        so: 'the move sees a later modification time',
+      );
       await backend.move('src', 'dst');
       expect((await backend.head('dst'))!.lastModified, written);
     });
@@ -140,7 +144,9 @@ void registerFileSystemMoveTests() {
         final info = (await backend.head('dst'))!;
         expect(info.contentType, isNull);
         expect(info.metadata, isEmpty);
-        expect(files(), ['dst']);
+        // The destination keeps its own sidecar, written by the move's commit
+        // (every object has one); the source's sidecar went with the source.
+        expect(files(), ['dst', 'dst.meta.json']);
       },
     );
 
@@ -161,7 +167,16 @@ void registerFileSystemMoveTests() {
       final info = (await backend.head('src'))!;
       expect(info.contentType, 'c/t');
       expect(info.metadata, {'m': '1'});
-      expect(files(), ['dir/z', 'src', 'src.meta.json', 'x']);
+      // Every object holds its sidecar: `dir/z`, `x` and `src` each have one.
+      // The refused move adds nothing.
+      expect(files(), [
+        'dir/z',
+        'dir/z.meta.json',
+        'src',
+        'src.meta.json',
+        'x',
+        'x.meta.json',
+      ]);
     });
 
     test('a missing source throws ObjectNotFoundError and writes nothing', () {
@@ -176,8 +191,8 @@ void registerFileSystemMoveTests() {
     test('right after the rename survives with its metadata, and is not '
         'taken for the moved file', () async {
       final disk = PlantingDisk();
-      final backend = FileSystemBackend('/store', os: disk);
-      final other = FileSystemBackend('/store', os: disk);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      final other = fileSystemBackendWithSeams('/store', os: disk);
       await backend.write(
         'src',
         bytes('moved'),
@@ -216,7 +231,7 @@ void registerFileSystemMoveTests() {
     late StorageScope scope;
     setUp(() {
       disk = CountingDisk();
-      scope = StorageScope(FileSystemBackend('/store', os: disk));
+      scope = StorageScope(fileSystemBackendWithSeams('/store', os: disk));
     });
 
     test('an object with metadata reads, copies and flushes no body, and '
@@ -236,11 +251,14 @@ void registerFileSystemMoveTests() {
       // second read of a file is the bucket's clock, and the second look at a
       // folder is the bucket's, before its lock files are taken. The source's
       // metadata file is looked at by its facts, which give its time to the
-      // etag, not by whether it exists.
+      // etag, not by whether it exists. The source's sidecar is read in one
+      // prefix read (`readFilePrefix`), with no stat of it (its rev describes
+      // the body), and the destination's whole (`readFile`).
       expect(disk.calls, {
-        'statFile': 3,
+        'statFile': 2,
         'fileExists': 3,
-        'readFile': 2,
+        'readFile': 1,
+        'readFilePrefix': 1,
         'folderExists': 2,
       });
       expect(disk.calls['openRead'] ?? 0, 0, reason: 'openRead');
@@ -257,32 +275,50 @@ void registerFileSystemMoveTests() {
       );
     });
 
-    test('an object with no metadata onto a free key is the rename and the '
-        'flush of the folder, and nothing else', () async {
+    test('a move is the two-file commit: the sidecar\'s temp, flush and rename, '
+        'the body\'s rename, and the folders\' flushes, and nothing else', () async {
       await scope.write('src', bytes('payload'));
       disk.resetRecords();
       final before = disk.mutations;
 
       await scope.move('src', 'dst');
 
-      // The one read of a file is the bucket's clock, and the one look at a
-      // folder is the bucket's, before its lock files are taken.
+      // Derived from the calls the move makes. The reads: the bucket's clock
+      // (1), and the source's sidecar, which the move reads for the entry it
+      // carries (1, new: the source has a sidecar now). The looks at a folder:
+      // the bucket's, before its lock files are taken (1), and the sidecar's
+      // folder, which the flush checks before it flushes (1, new).
       expect(disk.calls, {
-        'statFile': 3,
+        'statFile': 2,
         'fileExists': 3,
         'readFile': 1,
-        'folderExists': 1,
+        'readFilePrefix': 1,
+        'folderExists': 2,
       });
+      // Derived from the two-file commit, one mutation per call the fake counts
+      // (a write is two: the truncate or create, then the data):
+      //   5 as before: the destination's lock file, the folder check, the clock
+      //     write, the body's rename, the commit's folder flush;
+      //   +2 the sidecar's temp written; +1 its flush; +1 its rename over the
+      //     sidecar; +1 its folder flushed; +1 the source's sidecar removed.
+      // 5 + 6 = 11.
       expect(
         disk.mutations - before,
-        5,
+        11,
         reason:
-            'the lock file of the destination, the clock write, the '
-            'folder is made sure of, the body is renamed, and the folder is '
-            'flushed',
+            'the two-file commit: the lock, the clock write, the folder check, '
+            'the sidecar temp written, flushed, renamed and its folder flushed, '
+            'the body renamed, the folders flushed, and the source sidecar '
+            'removed',
       );
-      expect(disk.renames, [(from: '/store/src', to: '/store/dst')]);
-      expect(disk.flushedFiles, isEmpty);
+      // The sidecar's temp (its name is random) over the destination's sidecar,
+      // then the body over the destination.
+      expect(disk.renames, hasLength(2));
+      expect(disk.renames.first.to, '/store/dst.meta.json');
+      expect(disk.renames.first.from, contains('dst.meta.json.cellar_write.'));
+      expect(disk.renames.last, (from: '/store/src', to: '/store/dst'));
+      expect(disk.flushedFiles, hasLength(1));
+      expect(disk.flushedFiles.single, contains('dst.meta.json'));
       expect(disk.copies, 0);
     });
   });

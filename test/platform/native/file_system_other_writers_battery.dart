@@ -9,18 +9,17 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart' show Lifecycle;
-import 'package:cellar/cellar_lowlevel.dart' show StorageScope;
+import 'package:cellar/backend.dart' show StorageScope;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
+import 'package:cellar/src/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../harness/holding_disk.dart';
 import '../../harness/volatile_file_system.dart';
+import '../../harness/step_log.dart';
 
 const _bound = Duration(seconds: 10);
-
-/// Long enough for a waiting instance to show that it has not gone on.
-const _settle = Duration(milliseconds: 150);
 
 bool _bodyTempRename(String from, String to) =>
     from.contains(FileSystemBackend.writeTempSuffix) &&
@@ -55,8 +54,8 @@ void registerFileSystemOtherWritersTests() {
 
     setUp(() {
       disk = HoldingDisk();
-      a = FileSystemBackend('/store', os: disk);
-      b = FileSystemBackend('/store', os: disk);
+      a = fileSystemBackendWithSeams('/store', os: disk);
+      b = fileSystemBackendWithSeams('/store', os: disk);
       scopeA = StorageScope(a);
       scopeB = StorageScope(b);
       runner = LifecycleRunner();
@@ -77,7 +76,9 @@ void registerFileSystemOtherWritersTests() {
       test('countBytes equals a fresh walk after every change of the other '
           'instance', () async {
         await scopeA.write('a1', _bytes(100));
-        await runner.evaluate('m').timeout(_bound);
+        await runner
+            .evaluate('m')
+            .boundedStep(_bound, 'the evaluation finishes');
         expect(runner.knownBytes('m'), await _walk(scopeA));
 
         await b.write('b1', _bytes(50));
@@ -96,15 +97,19 @@ void registerFileSystemOtherWritersTests() {
           'and countBytes then equals a fresh walk', () async {
         final held = disk.holdNextRename(_bodyTempRename);
         final write = b.write('k', _bytes(300));
-        await held.reached.timeout(_bound);
+        await held.reached.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
         final markHeld = await a.mark();
 
         var ended = false;
         final walk = runner.evaluate('m').then((_) => ended = true);
-        await Future<void>.delayed(_settle);
+        await eventLoopTurn();
         final endedBeforeRelease = ended;
         held.release();
-        await Future.wait([write, walk]).timeout(_bound);
+        await Future.wait([write, walk])
+            .boundedStep(_bound, 'every concurrent call finishes');
         final markAfter = await a.mark();
 
         final truth = await _walk(scopeA);
@@ -123,10 +128,14 @@ void registerFileSystemOtherWritersTests() {
         'a walk beside this instance\'s own overwrites ends known',
         () async {
           await scopeA.write('k', _bytes(40));
-          await runner.evaluate('m').timeout(_bound);
+          await runner
+              .evaluate('m')
+              .boundedStep(_bound, 'the evaluation finishes');
           await scopeA.write('k', _bytes(90));
           await scopeA.write('j', _bytes(10));
-          await runner.evaluate('m').timeout(_bound);
+          await runner
+              .evaluate('m')
+              .boundedStep(_bound, 'the evaluation finishes');
           expect(runner.knownBytes('m'), 100);
         },
       );
@@ -134,8 +143,13 @@ void registerFileSystemOtherWritersTests() {
       test('the state record of the other instance does not make the bucket '
           'unknown', () async {
         await scopeA.write('k', _bytes(40));
-        await runner.evaluate('m').timeout(_bound);
+        await runner
+            .evaluate('m')
+            .boundedStep(_bound, 'the evaluation finishes');
         expect(runner.knownBytes('m'), 40);
+        // The second scope's opening step is its own; the record is counted
+        // after it.
+        await scopeB.exists('probe');
         disk.resetCounts();
 
         await scopeB.writeState(_bytes(12));
@@ -175,7 +189,7 @@ void registerFileSystemOtherWritersTests() {
                     ),
               // Marks taken while commits are in flight, or have failed.
               a.mark().then<void>(answers.add),
-            ]).timeout(_bound);
+            ]).boundedStep(_bound, 'every concurrent call finishes');
           }
           expect(failed, greaterThan(0), reason: 'some commits failed');
           expect(answers.toSet(), {before}, reason: 'no mark moved');
@@ -199,7 +213,7 @@ void registerFileSystemOtherWritersTests() {
       test(
         'a bucket folder that does not exist answers 0 and is not created',
         () async {
-          final fresh = FileSystemBackend('/nothing', os: disk);
+          final fresh = fileSystemBackendWithSeams('/nothing', os: disk);
           expect(await fresh.mark(), 0);
           await fresh.settle();
           expect(await disk.folderExists('/nothing'), isFalse);
@@ -209,8 +223,8 @@ void registerFileSystemOtherWritersTests() {
 
       test('the clock of a bucket without file locks still counts', () async {
         final bare = VolatileFileSystem()..lockSupported = false;
-        final one = FileSystemBackend('/store', os: bare);
-        final two = FileSystemBackend('/store', os: bare);
+        final one = fileSystemBackendWithSeams('/store', os: bare);
+        final two = fileSystemBackendWithSeams('/store', os: bare);
         final before = await one.mark();
         await one.write('k', _bytes(1));
         expect(await one.mark(), before);

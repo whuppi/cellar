@@ -2,25 +2,66 @@ import 'dart:convert';
 
 import 'package:cellar/src/core/crc32.dart';
 
-/// The etag of an object whose body was last modified at [bodyModified] and
-/// whose metadata file was last modified at [sidecarModified], both in
-/// microseconds since the epoch; [sidecarModified] is null for an object that
-/// has no metadata file.
+/// The etag of an object: an opaque token that a commit changes, and that
+/// `ifMatch` compares for equality only.
 ///
-/// Every commit of a bucket stamps the body or the metadata file it writes
-/// with a time that no other commit of the bucket has, so two commits never
-/// give one pair of times. The text is the body's time and the metadata
-/// file's, each in base 36, joined by `-`, with `0` for no metadata file.
-String objectEtag(int bodyModified, int? sidecarModified) =>
-    '${bodyModified.toRadixString(36)}-'
-    '${(sidecarModified ?? 0).toRadixString(36)}';
+/// When the sidecar's entry describes the body, the etag is that entry's
+/// [rev]: a random token every commit of the body or of its metadata writes.
+/// Otherwise (a body with no sidecar or a sidecar with no rev, or a body
+/// replaced from outside) the etag is the weak form: the body's time, the
+/// sidecar's time (`0` for none) and the size, each in base 36, joined by `-`.
+/// The weak form is the quick check's hole: a body replaced from outside with
+/// the same size and inside the disk's time step keeps it. The two forms cannot
+/// collide: the weak form holds two `-`, and a rev holds none.
+String objectEtag({
+  required int bodyModified,
+  required int? sidecarModified,
+  required int size,
+  required String? rev,
+}) {
+  if (rev != null) return rev;
+  return '${bodyModified.toRadixString(36)}-'
+      '${(sidecarModified ?? 0).toRadixString(36)}-'
+      '${size.toRadixString(36)}';
+}
+
+/// The etag of the body [size] bytes modified at [bodyModified] with [entry]
+/// as its sidecar entry: the entry's rev when its body identity describes that
+/// body, otherwise the weak time form.
+String fileSystemEtag({
+  required int bodyModified,
+  required int? sidecarModified,
+  required int size,
+  required SidecarEntry entry,
+}) {
+  final describes = entry.body?.matches(size, bodyModified) ?? false;
+  return objectEtag(
+    bodyModified: bodyModified,
+    sidecarModified: sidecarModified,
+    size: size,
+    rev: describes ? entry.rev : null,
+  );
+}
+
+/// The field every sidecar this code writes carries, and the value it writes
+/// in it: the fixed mark that tells cellar's own sidecar from a caller's JSON
+/// file whatever other fields a later build adds to the record.
+const String sidecarMarkField = 'v';
+
+/// The version [sidecarMarkField] holds in a sidecar this code writes.
+const int sidecarMarkVersion = 1;
 
 /// The identity of one body: the size and modification time the filesystem
 /// reported for it, and the CRC-32 of its bytes when they passed through
 /// Dart. The modification time is in microseconds since the epoch, UTC.
 final class BodyIdentity {
   /// An identity of [size] bytes last modified at [modified].
-  const BodyIdentity({required this.size, required this.modified, this.crc32});
+  const BodyIdentity({
+    required this.size,
+    required this.modified,
+    this.crc32,
+    this.extra = const {},
+  });
 
   /// Length in bytes.
   final int size;
@@ -32,6 +73,10 @@ final class BodyIdentity {
   /// system copied them, or the write kept no checksum.
   final int? crc32;
 
+  /// Fields of this identity that this build does not know, kept so a rewrite
+  /// writes them back.
+  final Map<String, Object?> extra;
+
   /// Whether a body of [size] bytes last modified at [modified] is this one.
   bool matches(int size, int modified) =>
       this.size == size && this.modified == modified;
@@ -41,17 +86,22 @@ final class BodyIdentity {
     'size': size,
     'modified': modified,
     if (crc32 case final crc?) 'crc32': Crc32.text(crc),
+    ...extra,
   };
 
   static final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
 
   /// Whether [raw] is null or an identity as [toJson] writes it: `size` and
   /// `modified` integers, and `crc32` absent or eight lower-case hex digits.
-  static bool _isWritten(Object? raw) {
+  /// An identity inside a marked sidecar may carry fields this build does not
+  /// know.
+  static bool _isWritten(Object? raw, {bool marked = false}) {
     if (raw == null) return true;
     if (raw is! Map) return false;
-    for (final key in raw.keys) {
-      if (key != 'size' && key != 'modified' && key != 'crc32') return false;
+    if (!marked) {
+      for (final key in raw.keys) {
+        if (key != 'size' && key != 'modified' && key != 'crc32') return false;
+      }
     }
     final crc = raw['crc32'];
     return raw['size'] is int &&
@@ -65,22 +115,36 @@ final class BodyIdentity {
     final modified = raw['modified'];
     if (size is! int || modified is! int) return null;
     final crc = raw['crc32'];
+    final extra = <String, Object?>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      if (key is String &&
+          key != 'size' &&
+          key != 'modified' &&
+          key != 'crc32') {
+        extra[key] = entry.value;
+      }
+    }
     return BodyIdentity(
       size: size,
       modified: modified,
       crc32: crc is String ? int.tryParse(crc, radix: 16) : null,
+      extra: extra,
     );
   }
 }
 
 /// A content type and metadata, with the identity of the body they were
-/// written with when the sidecar knows it.
+/// written with and the rev of the commit that wrote them.
 final class SidecarEntry {
   /// An entry.
   const SidecarEntry({
     required this.contentType,
     required this.metadata,
     this.body,
+    this.rev,
+    this.agedFrom,
+    this.extra = const {},
   });
 
   /// What a key without a sidecar has.
@@ -95,39 +159,51 @@ final class SidecarEntry {
   /// The custom metadata.
   final Map<String, String> metadata;
 
-  /// The body these were written with; null in a sidecar from version 1.0.0
+  /// The body these were written with; null in a sidecar that carries none
   /// and for the previous object of a key that held none.
   final BodyIdentity? body;
+
+  /// The rev of the commit that wrote this entry: an opaque token, compared for
+  /// equality only. Null in a sidecar written before revs.
+  final String? rev;
+
+  /// The time cellar counts the object's age from, or null when it has no
+  /// stamp. Written by a write or by an `AgeStamper.stamp`, which keeps every
+  /// other field of the entry as it was.
+  final DateTime? agedFrom;
+
+  /// Fields of this entry (or of the sidecar at its top level) that this build
+  /// does not know, kept so a rewrite writes them back.
+  final Map<String, Object?> extra;
 
   /// Whether this entry says nothing: no content type and no metadata.
   bool get isEmpty => contentType == null && metadata.isEmpty;
 
-  /// Whether this entry has exactly [otherContentType] and [otherMetadata].
-  bool hasContentOf(
-    String? otherContentType,
-    Map<String, String> otherMetadata,
-  ) =>
-      contentType == otherContentType &&
-      metadata.length == otherMetadata.length &&
-      metadata.entries.every((e) => otherMetadata[e.key] == e.value);
-
   Map<String, Object?> _toJson() => {
+    sidecarMarkField: sidecarMarkVersion,
     'contentType': contentType,
     'metadata': metadata,
     'body': body?.toJson(),
+    if (rev case final rev?) 'rev': rev,
+    if (agedFrom case final agedFrom?)
+      'agedFrom': agedFrom.toUtc().microsecondsSinceEpoch,
+    ...extra,
   };
 
   /// Whether [raw] is an entry as cellar writes one: `contentType` and
   /// `metadata` present and typed, `body` null or absent or a [BodyIdentity]
-  /// as it writes one, and no key but those and [extra].
-  static bool _isWritten(Object? raw, {String? extra}) {
+  /// as it writes one, `rev` absent or a string, `agedFrom` absent or an
+  /// integer. A marked record may carry any other field; one without the mark
+  /// may carry no key but `contentType` and `metadata`.
+  static bool _isWritten(Object? raw) {
     if (raw is! Map) return false;
-    for (final key in raw.keys) {
-      if (key != 'contentType' &&
-          key != 'metadata' &&
-          key != 'body' &&
-          key != extra) {
-        return false;
+    final isMarked = raw.containsKey(sidecarMarkField);
+    if (isMarked) {
+      final mark = raw[sidecarMarkField];
+      if (mark is! int || mark < 1) return false;
+    } else {
+      for (final key in raw.keys) {
+        if (key != 'contentType' && key != 'metadata') return false;
       }
     }
     final contentType = raw['contentType'];
@@ -136,12 +212,33 @@ final class SidecarEntry {
         (contentType == null || contentType is String) &&
         metadata is Map &&
         metadata.entries.every((e) => e.key is String && e.value is String) &&
-        BodyIdentity._isWritten(raw['body']);
+        BodyIdentity._isWritten(raw['body'], marked: isMarked) &&
+        (!raw.containsKey('rev') || raw['rev'] is String) &&
+        (!raw.containsKey('agedFrom') || raw['agedFrom'] is int);
   }
 
-  static SidecarEntry _parse(Map<Object?, Object?> raw) {
+  static SidecarEntry _parse(
+    Map<Object?, Object?> raw, {
+    Set<String> skip = const {},
+  }) {
     final contentType = raw['contentType'];
     final metadata = raw['metadata'];
+    final rev = raw['rev'];
+    final agedFrom = raw['agedFrom'];
+    final extra = <String, Object?>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      if (key is String &&
+          key != sidecarMarkField &&
+          key != 'contentType' &&
+          key != 'metadata' &&
+          key != 'body' &&
+          key != 'rev' &&
+          key != 'agedFrom' &&
+          !skip.contains(key)) {
+        extra[key] = entry.value;
+      }
+    }
     return SidecarEntry(
       contentType: contentType is String ? contentType : null,
       // Entries that are not strings are dropped one by one, so a corrupt
@@ -154,6 +251,11 @@ final class SidecarEntry {
             }
           : const {},
       body: BodyIdentity._parse(raw['body']),
+      rev: rev is String ? rev : null,
+      agedFrom: agedFrom is int
+          ? DateTime.fromMicrosecondsSinceEpoch(agedFrom, isUtc: true)
+          : null,
+      extra: extra,
     );
   }
 }
@@ -161,8 +263,8 @@ final class SidecarEntry {
 /// The content of a `<key>.meta.json` file: the current object's entry,
 /// and, when a replace was prepared, the entry of the object it replaced.
 ///
-/// The top-level `contentType` and `metadata` are the fields version 1.0.0
-/// wrote, and an older build still reads the current entry from them.
+/// The top-level `contentType` and `metadata` repeat the current entry's
+/// fields, so a reader that reads only those fields finds the current entry.
 final class Sidecar {
   /// A sidecar for [current], remembering [previous] when given.
   const Sidecar({required this.current, this.previous});
@@ -183,19 +285,35 @@ final class Sidecar {
       return null;
     }
     if (decoded is! Map) return null;
+    final marked =
+        decoded[sidecarMarkField] is int &&
+        (decoded[sidecarMarkField]! as int) >= 1;
+    if (!marked) {
+      for (final key in decoded.keys) {
+        if (key == 'body' ||
+            key == 'rev' ||
+            key == 'agedFrom' ||
+            key == 'previous') {
+          return null;
+        }
+      }
+    }
     final previous = decoded['previous'];
     return Sidecar(
-      current: SidecarEntry._parse(decoded),
+      current: SidecarEntry._parse(decoded, skip: const {'previous'}),
       previous: previous is Map ? SidecarEntry._parse(previous) : null,
     );
   }
 
-  /// Whether [bytes] are, as a whole, a sidecar as cellar writes one, in
-  /// version 1.0.0 or since: a JSON object with `contentType` (a string or
-  /// null) and `metadata` (an object of strings), and nothing else but a
-  /// `body` and a `previous` entry of the same shape, at either level. It is
-  /// stricter than [parse], which accepts what an older or damaged file holds:
-  /// a file that fails it is not known to be cellar's own, and cellar never
+  /// Whether [bytes] are, as a whole, a sidecar as cellar writes one: a JSON
+  /// object carrying cellar's mark and `contentType` (a string or null) and
+  /// `metadata` (an object of strings), with an optional `body`, `rev` and
+  /// `agedFrom`, and an optional marked `previous` entry of the same shape; or
+  /// a sidecar without the mark carrying only `contentType` and `metadata`
+  /// (the shape version 1.0.0 wrote). A marked record may carry further fields
+  /// a later build wrote.
+  /// It is stricter than [parse], which accepts what a damaged file holds: a
+  /// file that fails it is not known to be cellar's own, and cellar never
   /// removes it.
   static bool isWrittenByCellar(List<int> bytes) {
     final Object? decoded;
@@ -204,10 +322,13 @@ final class Sidecar {
     } on FormatException {
       return false;
     }
-    if (!SidecarEntry._isWritten(decoded, extra: 'previous')) return false;
+    if (!SidecarEntry._isWritten(decoded)) return false;
     final whole = decoded as Map;
-    return !whole.containsKey('previous') ||
-        SidecarEntry._isWritten(whole['previous']);
+    if (!whole.containsKey('previous')) return true;
+    final previous = whole['previous'];
+    return previous is Map &&
+        previous.containsKey(sidecarMarkField) &&
+        SidecarEntry._isWritten(previous);
   }
 
   /// The sidecar as the bytes of its file.
@@ -219,31 +340,13 @@ final class Sidecar {
   );
 
   /// The entry that belongs to the body of [size] bytes last modified at
-  /// [modified].
-  ///
-  /// [bodyCrc32] computes the CRC-32 of that body; it is called only when
-  /// the two generations cannot be told apart by size and time and differ
-  /// in what they say.
-  Future<SidecarEntry> resolve({
-    required int size,
-    required int modified,
-    required Future<int> Function() bodyCrc32,
-  }) async {
+  /// [modified]. A body that matches both generations reads as current: a
+  /// commit never leaves its two generations with the same size and time.
+  SidecarEntry resolve({required int size, required int modified}) {
     final previous = this.previous;
-    final previousBody = previous?.body;
-    final isPrevious = previousBody?.matches(size, modified) ?? false;
+    final isPrevious = previous?.body?.matches(size, modified) ?? false;
     final isCurrent = current.body?.matches(size, modified) ?? false;
     if (isPrevious && !isCurrent) return previous!;
-    if (isPrevious &&
-        isCurrent &&
-        !current.hasContentOf(previous!.contentType, previous.metadata)) {
-      final previousCrc = previousBody!.crc32;
-      final currentCrc = current.body!.crc32;
-      if (previousCrc != null && currentCrc != null) {
-        final actual = await bodyCrc32();
-        if (actual != currentCrc && actual == previousCrc) return previous;
-      }
-    }
     return current;
   }
 }

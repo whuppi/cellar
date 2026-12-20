@@ -2,12 +2,44 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/core/durability.dart';
 
 import 'soak.dart';
 
+/// The system's port with the flush left out: the clock test counts the revs
+/// of commits and what the clock file holds, not what a power cut keeps, and
+/// each flush is an isolate of its own.
+mixin _SkipsFlush on FileSystemOs {
+  @override
+  Future<void> flush({
+    required List<String> files,
+    required List<String> folders,
+    required Durability level,
+  }) async {}
+}
+
+final class _NoFlushMacOs extends MacosFileSystemOs with _SkipsFlush {}
+
+final class _NoFlushPosixOs extends PosixFileSystemOs with _SkipsFlush {}
+
+final class _NoFlushWindowsOs extends WindowsFileSystemOs with _SkipsFlush {}
+
+FileSystemBackend _noFlushBackend(String root) => fileSystemBackendWithSeams(
+  root,
+  os: Platform.isWindows
+      ? _NoFlushWindowsOs()
+      : Platform.isMacOS
+      ? _NoFlushMacOs()
+      : _NoFlushPosixOs(),
+);
+
 /// `soak <root> <writer> <rounds> <seed>` runs one writer of the soak;
-/// `clock <root> <writer> <count>` runs one clock writer and prints the time
+/// `clock <root> <writer> <count>` runs one clock writer and prints the rev
 /// of each commit, one per line; `counter <root> <rounds> <attempts> <mode>`
 /// runs one counter writer (mode `conditional` or `plain`) and prints how many
 /// of its conditions failed; `lock <path>` takes the lock on a file,
@@ -22,12 +54,13 @@ Future<void> main(List<String> args) async {
         seed: int.parse(args[4]),
       );
     case 'clock':
-      final times = await runClockWriter(
+      final revs = await runClockWriter(
         root: args[1],
         writer: int.parse(args[2]),
         count: int.parse(args[3]),
+        open: _noFlushBackend,
       );
-      stdout.writeln(times.join('\n'));
+      stdout.writeln(revs.join('\n'));
     case 'counter':
       stdout.writeln(
         await runCounterWriter(

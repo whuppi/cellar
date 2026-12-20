@@ -1,0 +1,45 @@
+{
+  "form": "sidecar",
+  "shape": "current marked",
+  "source": "FileSystemBackend.write('doc', [1,2,3], text/plain, {k:v}) on this tree, sidecar doc.meta.json",
+  "record": {
+    "v": 1,
+    "contentType": "text/plain",
+    "metadata": {"k": "v"},
+    "body": {
+      "size": 3,
+      "modified": 1797726449473698,
+      "crc32": "55bc801d"
+    },
+    "rev": "r1bbda8655665d6434d2f8b50071eb39f",
+    "previous": {
+      "v": 1,
+      "contentType": null,
+      "metadata": {},
+      "body": null
+    }
+  },
+  "expect": {
+    "current": {
+      "contentType": "text/plain",
+      "metadata": {"k": "v"},
+      "body": {
+        "size": 3,
+        "modified": 1797726449473698,
+        "crc32": "55bc801d",
+        "extra": {}
+      },
+      "rev": "r1bbda8655665d6434d2f8b50071eb39f",
+      "agedFrom": null,
+      "extra": {}
+    },
+    "previous": {
+      "contentType": null,
+      "metadata": {},
+      "body": null,
+      "rev": null,
+      "agedFrom": null,
+      "extra": {}
+    }
+  }
+}

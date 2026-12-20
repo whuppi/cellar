@@ -1,5 +1,5 @@
 // vm-only: extends VolatileFileSystem, whose port file imports dart:io.
-import 'package:cellar/cellar_lowlevel.dart' show Durability;
+import 'package:cellar/backend.dart' show Durability;
 
 import 'hold.dart';
 import 'volatile_file_system.dart';

@@ -1,0 +1,23 @@
+{
+  "form": "encryption_geometry",
+  "shape": "streamed empty write (metadata names size 0)",
+  "source": "test/fixtures/stores/chunked/format_1/at_1.0.0/encrypted-fs-streamed/empty__manifest.meta.json and fixture.dart's FixtureEncryptor header layout; plain object size 0",
+  "record": {
+    "header": {"originalSize": 0, "chunkSize": 64, "chunkCount": 0},
+    "headerSize": 32,
+    "macSize": 4,
+    "storedSize": 36,
+    "metadata": {
+      "encrypted": "true",
+      "originalSize": "0"
+    }
+  },
+  "expect": {
+    "namedSize": 0,
+    "resolved": {
+      "originalSize": 0,
+      "chunkCount": 1,
+      "source": "framed"
+    }
+  }
+}

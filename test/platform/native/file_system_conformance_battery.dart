@@ -7,14 +7,14 @@ library;
 
 import 'dart:io';
 
-import 'package:cellar/cellar_lowlevel.dart'
-    show ChunkedBackend, EncryptedBackend;
+import 'package:cellar/backend.dart' show EncryptedBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/capability_law_battery.dart';
 import '../../batteries/conformance_battery.dart';
+import '../../batteries/jump_battery.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
@@ -28,7 +28,7 @@ void registerFileSystemConformanceTests() {
       try {
         await tempRoot.delete(recursive: true);
       } on FileSystemException {
-        // Best-effort cleanup; a leaked temp dir is the OS's problem, not
+        // A failed delete is ignored: a leaked temp dir is the OS's problem, not
         // a test failure.
       }
     });
@@ -48,8 +48,10 @@ void registerFileSystemConformanceTests() {
 
     runStorageBackendConformance(
       'FileSystemBackend over VolatileFileSystem',
-      create: () =>
-          FileSystemBackend('/volatile/${counter++}', os: VolatileFileSystem()),
+      create: () => fileSystemBackendWithSeams(
+        '/volatile/${counter++}',
+        os: VolatileFileSystem(),
+      ),
       supportsMaterialize: true,
     );
 
@@ -57,28 +59,19 @@ void registerFileSystemConformanceTests() {
     // instance does, and no write fails because a lock is missing.
     runStorageBackendConformance(
       'FileSystemBackend over a disk without file locks',
-      create: () => FileSystemBackend(
+      create: () => fileSystemBackendWithSeams(
         '/volatile/${counter++}',
         os: VolatileFileSystem()..lockSupported = false,
       ),
       supportsMaterialize: true,
     );
 
-    // The stacks a filesystem bucket is built into: records of the chunk layer
-    // in files, and the encryption layer over the files.
-    runStorageBackendConformance(
-      'ChunkedBackend over FileSystemBackend',
-      create: () => ChunkedBackend(
-        inner: FileSystemBackend(
-          '/volatile/${counter++}',
-          os: VolatileFileSystem(),
-        ),
-      ),
-    );
+    // The stack a filesystem bucket is built into: the encryption layer over
+    // the files.
     runStorageBackendConformance(
       'EncryptedBackend over FileSystemBackend',
       create: () => EncryptedBackend(
-        inner: FileSystemBackend(
+        inner: fileSystemBackendWithSeams(
           '/volatile/${counter++}',
           os: VolatileFileSystem(),
         ),
@@ -98,26 +91,16 @@ void registerFileSystemConformanceTests() {
         'conditions',
         'verifier',
         'materializer',
+        'persistence',
+        'ageStamps',
+        'clearer',
       },
-    );
-    late FileSystemBackend chunkedFiles;
-    runCapabilityLaw(
-      'ChunkedBackend over FileSystemBackend',
-      () {
-        chunkedFiles = FileSystemBackend(
-          '/volatile/${counter++}',
-          os: VolatileFileSystem(),
-        );
-        return ChunkedBackend(inner: chunkedFiles);
-      },
-      closeInner: () => chunkedFiles.dispose(),
-      offers: {'volumes', 'storedBytes', 'conditions', 'verifier'},
     );
     late FileSystemBackend encryptedFiles;
     runCapabilityLaw(
       'EncryptedBackend over FileSystemBackend',
       () {
-        encryptedFiles = FileSystemBackend(
+        encryptedFiles = fileSystemBackendWithSeams(
           '/volatile/${counter++}',
           os: VolatileFileSystem(),
         );
@@ -135,7 +118,29 @@ void registerFileSystemConformanceTests() {
         'conditions',
         'verifier',
         'materializer',
+        'persistence',
+        'ageStamps',
+        'clearer',
       },
     );
+
+    // The jump battery over each filesystem stack: a real folder, then the
+    // chunk and encryption layers over the volatile disk.
+    runJumpBattery(
+      'FileSystemBackend',
+      () => FileSystemBackend('${tempRoot.path}/jump${counter++}'),
+    );
+    late FileSystemBackend jumpEncryptedFiles;
+    runJumpBattery('EncryptedBackend over FileSystemBackend', () {
+      jumpEncryptedFiles = fileSystemBackendWithSeams(
+        '/volatile/jump${counter++}',
+        os: VolatileFileSystem(),
+      );
+      return EncryptedBackend(
+        inner: jumpEncryptedFiles,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('conformance-key'),
+      );
+    }, closeInner: () => jumpEncryptedFiles.dispose());
   });
 }

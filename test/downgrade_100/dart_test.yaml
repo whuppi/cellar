@@ -1,0 +1,7 @@
+# The browser law runs in Chrome; --no-sandbox for CI's Chrome for Testing.
+platforms: [vm]
+
+override_platforms:
+  chrome:
+    settings:
+      arguments: --no-sandbox --disable-gpu

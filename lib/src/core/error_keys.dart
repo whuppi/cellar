@@ -43,6 +43,17 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
   StorageFullError() => StorageFullError(key, cause: error.cause ?? error),
   WriteError() => WriteError(key, cause: error.cause ?? error),
   ReadError() => ReadError(key, cause: error.cause ?? error),
+  StoreOpenError() => StoreOpenError(
+    key: key,
+    causeName: error.causeName,
+    causeMessage: error.causeMessage,
+  ),
+  IncompatibleStoreError() => IncompatibleStoreError(
+    key: key,
+    found: error.found,
+    opensOldest: error.opensOldest,
+    opensNewest: error.opensNewest,
+  ),
   PreconditionFailedError() => PreconditionFailedError(
     key,
     expected: error.expected,
@@ -52,4 +63,6 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
     key,
     ...error.keys.where((other) => other != error.key),
   ]),
+  // A lifecycle stop names a bucket, not a key: there is no key to rename.
+  LifecycleStopTimeoutError() => error,
 };

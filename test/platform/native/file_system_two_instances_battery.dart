@@ -6,18 +6,18 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart' show WriteError, WriteOptions;
+import 'package:cellar/backend.dart' show WriteError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/core/key_hash.dart';
+import 'package:cellar/src/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../harness/holding_disk.dart';
+import '../../harness/real_time.dart';
 import '../../harness/volatile_file_system.dart';
+import '../../harness/step_log.dart';
 
 const _bound = Duration(seconds: 10);
-
-/// Long enough for a waiting instance to show that it has not gone on.
-const _settle = Duration(milliseconds: 150);
 
 bool _bodyTempRename(String from, String to) =>
     from.contains(FileSystemBackend.writeTempSuffix) &&
@@ -52,8 +52,8 @@ void registerFileSystemTwoInstancesTests() {
 
     setUp(() {
       disk = HoldingDisk();
-      a = FileSystemBackend('/store', os: disk);
-      b = FileSystemBackend('/store', os: disk);
+      a = fileSystemBackendWithSeams('/store', os: disk);
+      b = fileSystemBackendWithSeams('/store', os: disk);
     });
 
     group('two instances on one disk', () {
@@ -61,15 +61,19 @@ void registerFileSystemTwoInstancesTests() {
           'other, each whole', () async {
         final held = disk.holdNextRename(_bodyTempRename);
         final writeA = a.write('k', _bytes(40, 1), _by('a'));
-        await held.reached.timeout(_bound);
+        await held.reached.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
         var bDone = false;
         final writeB = b
             .write('k', _bytes(70, 2), _by('b'))
             .then((_) => bDone = true);
-        await Future<void>.delayed(_settle);
+        await eventLoopTurn();
         expect(bDone, isFalse, reason: 'B waits for the stripe A holds');
         held.release();
-        await Future.wait([writeA, writeB]).timeout(_bound);
+        await Future.wait([writeA, writeB])
+            .boundedStep(_bound, 'every concurrent call finishes');
 
         await _expectObject(a, 'k', _bytes(70, 2), 'b');
         await _expectObject(b, 'k', _bytes(70, 2), 'b');
@@ -79,13 +83,17 @@ void registerFileSystemTwoInstancesTests() {
           'sidecar and the rename of a commit, waits for it', () async {
         final held = disk.holdNextRename(_bodyTempRename);
         final write = a.write('k', _bytes(40, 1), _by('a'));
-        await held.reached.timeout(_bound);
+        await held.reached.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
         var deleted = false;
         final delete = b.deletePrefix('k').then((_) => deleted = true);
-        await Future<void>.delayed(_settle);
+        await eventLoopTurn();
         expect(deleted, isFalse, reason: 'the delete waits for the commit');
         held.release();
-        await Future.wait([write, delete]).timeout(_bound);
+        await Future.wait([write, delete])
+            .boundedStep(_bound, 'every concurrent call finishes');
 
         expect(await a.exists('k'), isFalse);
         expect(await disk.fileExists('/store/k.meta.json'), isFalse);
@@ -96,15 +104,19 @@ void registerFileSystemTwoInstancesTests() {
         await a.write('a', _bytes(40, 1), _by('a'));
         final held = disk.holdNextRename((from, to) => from == '/store/a');
         final move = a.move('a', 'b');
-        await held.reached.timeout(_bound);
+        await held.reached.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
         var written = false;
         final write = b
             .write('a', _bytes(70, 2), _by('b'))
             .then((_) => written = true);
-        await Future<void>.delayed(_settle);
+        await eventLoopTurn();
         expect(written, isFalse, reason: 'the move holds its source');
         held.release();
-        await Future.wait([move, write]).timeout(_bound);
+        await Future.wait([move, write])
+            .boundedStep(_bound, 'every concurrent call finishes');
 
         await _expectObject(a, 'b', _bytes(40, 1), 'a');
         await _expectObject(a, 'a', _bytes(70, 2), 'b');
@@ -119,15 +131,19 @@ void registerFileSystemTwoInstancesTests() {
           contentType: 'type/c',
           metadata: const {'writer': 'c'},
         );
-        await held.reached.timeout(_bound);
+        await held.reached.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
         var written = false;
         final write = b
             .write('k', _bytes(70, 2), _by('b'))
             .then((_) => written = true);
-        await Future<void>.delayed(_settle);
+        await eventLoopTurn();
         expect(written, isFalse, reason: 'the change holds the key');
         held.release();
-        await Future.wait([change, write]).timeout(_bound);
+        await Future.wait([change, write])
+            .boundedStep(_bound, 'every concurrent call finishes');
 
         await _expectObject(a, 'k', _bytes(70, 2), 'b');
       });
@@ -137,7 +153,10 @@ void registerFileSystemTwoInstancesTests() {
         await a.write('k', _bytes(40, 1), _by('a'));
         final held = disk.holdNextRename(_bodyTempRename);
         final write = a.write('k', _bytes(70, 2), _by('b'));
-        await held.reached.timeout(_bound);
+        await held.reached.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
         var changed = false;
         final change = b
             .replaceMetadata(
@@ -146,10 +165,11 @@ void registerFileSystemTwoInstancesTests() {
               metadata: const {'writer': 'c'},
             )
             .then((_) => changed = true);
-        await Future<void>.delayed(_settle);
+        await eventLoopTurn();
         expect(changed, isFalse, reason: 'the change waits for the commit');
         held.release();
-        await Future.wait([write, change]).timeout(_bound);
+        await Future.wait([write, change])
+            .boundedStep(_bound, 'every concurrent call finishes');
 
         await _expectObject(a, 'k', _bytes(70, 2), 'c');
       });
@@ -157,16 +177,21 @@ void registerFileSystemTwoInstancesTests() {
       test('a commit on another stripe does not wait', () async {
         final held = disk.holdNextRename(_bodyTempRename);
         final writeA = a.write('k0', _bytes(40, 1), _by('a'));
-        await held.reached.timeout(_bound);
+        await held.reached.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
         // Of the keys tried, the first whose stripe is not k0's goes through.
         var other = 'k1';
         for (var i = 1; i < 64; i++) {
           other = 'other$i';
           if (!_sameStripe('k0', other)) break;
         }
-        await b.write(other, _bytes(10, 3), _by('b')).timeout(_bound);
+        await b
+            .write(other, _bytes(10, 3), _by('b'))
+            .boundedStep(_bound, 'the write finishes');
         held.release();
-        await writeA.timeout(_bound);
+        await writeA.boundedStep(_bound, 'the write finishes');
         await _expectObject(a, other, _bytes(10, 3), 'b');
       });
 
@@ -174,36 +199,46 @@ void registerFileSystemTwoInstancesTests() {
           'other instance goes on', () async {
         final held = disk.holdNextRename(_bodyTempRename);
         final writeA = a.write('k', _bytes(40, 1), _by('a'));
-        await held.reached.timeout(_bound);
+        await held.reached.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
         expect(disk.locksHeld, greaterThan(0));
 
         final left = disk.afterKill();
         expect(left.locksHeld, 0, reason: 'every lock dies with its process');
-        final survivor = FileSystemBackend('/store', os: left);
-        await survivor.write('k', _bytes(70, 2), _by('b')).timeout(_bound);
+        final survivor = fileSystemBackendWithSeams('/store', os: left);
+        await survivor
+            .write('k', _bytes(70, 2), _by('b'))
+            .boundedStep(_bound, 'the surviving write finishes');
         await _expectObject(survivor, 'k', _bytes(70, 2), 'b');
 
         held.release();
-        await writeA.timeout(_bound);
+        await writeA.boundedStep(_bound, 'the write finishes');
       });
 
       test('a stripe held for longer than the wait fails the commit with a '
           'WriteError and leaves the key as it was', () async {
-        final impatient = FileSystemBackend(
+        final impatient = fileSystemBackendWithSeams(
           '/store',
           os: disk,
           lockWait: const Duration(milliseconds: 200),
         );
         final held = disk.holdNextRename(_bodyTempRename);
         final writeA = a.write('k', _bytes(40, 1), _by('a'));
-        await held.reached.timeout(_bound);
+        await held.reached.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
 
         await expectLater(
-          impatient.write('k', _bytes(70, 2), _by('b')).timeout(_bound),
+          impatient
+              .write('k', _bytes(70, 2), _by('b'))
+              .boundedStep(_bound, 'the impatient write finishes'),
           throwsA(isA<WriteError>()),
         );
         held.release();
-        await writeA.timeout(_bound);
+        await writeA.boundedStep(_bound, 'the write finishes');
 
         await _expectObject(a, 'k', _bytes(40, 1), 'a');
         final leftovers = [
@@ -217,18 +252,25 @@ void registerFileSystemTwoInstancesTests() {
       test(
         'a wait that ends in time delays a commit and does not fail it',
         () async {
-          final patient = FileSystemBackend(
+          final patient = fileSystemBackendWithSeams(
             '/store',
             os: disk,
             lockWait: const Duration(seconds: 5),
           );
           final held = disk.holdNextRename(_bodyTempRename);
           final writeA = a.write('k', _bytes(40, 1), _by('a'));
-          await held.reached.timeout(_bound);
+          await held.reached.boundedStep(
+            _bound,
+            'the held call reaches its hold',
+          );
           final writeB = patient.write('k', _bytes(70, 2), _by('b'));
-          await Future<void>.delayed(const Duration(milliseconds: 300));
+          await givenTime(
+            const Duration(milliseconds: 300),
+            stays: 'the patient lock waits while the commit is held',
+          );
           held.release();
-          await Future.wait([writeA, writeB]).timeout(_bound);
+          await Future.wait([writeA, writeB])
+              .boundedStep(_bound, 'every concurrent call finishes');
           await _expectObject(a, 'k', _bytes(70, 2), 'b');
         },
       );
@@ -238,7 +280,7 @@ void registerFileSystemTwoInstancesTests() {
       test('commits go on and the notice arrives once', () async {
         final bare = VolatileFileSystem()..lockSupported = false;
         final notices = <String>[];
-        final backend = FileSystemBackend(
+        final backend = fileSystemBackendWithSeams(
           '/store',
           os: bare,
           onNotice: notices.add,
@@ -259,20 +301,16 @@ void registerFileSystemTwoInstancesTests() {
       });
 
       test(
-        'the clock still runs in one instance, one commit at a time',
+        'the commit counter counts every commit of one instance, one commit at '
+        'a time, without file locks',
         () async {
           final bare = VolatileFileSystem(now: () => DateTime.utc(2026, 1, 1))
             ..lockSupported = false;
-          final backend = FileSystemBackend('/store', os: bare);
+          final backend = fileSystemBackendWithSeams('/store', os: bare);
           await Future.wait([
             for (var i = 0; i < 20; i++) backend.write('k$i', _bytes(10, i)),
           ]);
-          final times = {
-            for (final info in await backend.list(''))
-              info.lastModified.microsecondsSinceEpoch,
-          };
-          expect(times, hasLength(20), reason: 'no two commits share a time');
-          expect((await backend.readClock()).commits, 20);
+          expect(await fileSystemBackendReadClock(backend), 20);
         },
       );
     });

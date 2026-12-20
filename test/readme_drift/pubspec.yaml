@@ -1,0 +1,15 @@
+name: readme_drift
+description: >-
+  The drift code the README quotes for each volume form, compiled so it
+  cannot rot. Not published; cellar is the path dependency below.
+publish_to: none
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+
+dependencies:
+  cellar:
+    path: ../..
+  drift: ^2.36.0
+  sqlite3: ^3.9.3
+  web: ^1.1.0

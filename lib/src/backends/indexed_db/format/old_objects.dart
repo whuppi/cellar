@@ -1,0 +1,120 @@
+/// The seam between an old-object reader and the engine that serves it.
+///
+/// A reader reads one old layout and answers about it; it never writes the
+/// current layout. This file is add-only: a member is never changed or
+/// removed, and wall 9 keeps its member list in a locked snapshot. It holds
+/// no current-layout word (wall 10).
+library;
+
+import 'dart:js_interop';
+import 'dart:typed_data';
+
+import 'package:web/web.dart' as web;
+
+/// A transaction of the engine's, limited to one reader's spaces.
+abstract interface class OldTx {
+  /// The object store [name] of this transaction.
+  web.IDBObjectStore store(String name);
+
+  /// Places [request] and calls [then] with its result; a throw fails the
+  /// transaction.
+  void read(web.IDBRequest request, void Function(JSAny? value) then);
+
+  /// Aborts the transaction with [error].
+  void fail(Object error);
+}
+
+/// One object as an old layout holds it. No current word.
+final class OldObject {
+  /// Builds one old object with its reader's proof and opaque lease name.
+  const OldObject({
+    required this.key,
+    required this.size,
+    required this.contentType,
+    required this.metadata,
+    required this.writtenAt,
+    required this.etag,
+    required this.proof,
+    required this.lease,
+  });
+
+  /// The object's key.
+  final String key;
+
+  /// The object's body size in bytes.
+  final int size;
+
+  /// The MIME type the object was written with, or null.
+  final String? contentType;
+
+  /// Every metadata name the old layer did not own.
+  final Map<String, String> metadata;
+
+  /// The time the object was written.
+  final DateTime writtenAt;
+
+  /// The etag the old layout gave the object.
+  final String etag;
+
+  /// What the reader compares before it removes the record.
+  final String proof;
+
+  /// The opaque name of the lock that guards this record while it is read
+  /// or moved.
+  final String lease;
+}
+
+/// Frozen code that reads one old layout and never writes the current one.
+abstract interface class OldObjectReader {
+  /// The old format number this reader reads.
+  int get format;
+
+  /// The spaces this layout owns; the engine opens no other for it.
+  List<String> get spaces;
+
+  /// Whether the database holds any record of this format.
+  Future<bool> holdsAny(web.IDBDatabase db);
+
+  /// The record held for [key], placed in [tx].
+  void findIn(OldTx tx, String key, void Function(OldObject? object) then);
+
+  /// Places a search for the first object below [prefix] in [tx]; [then]
+  /// gets its key, or null.
+  void firstUnderIn(OldTx tx, String prefix, void Function(String? key) then);
+
+  /// Up to [limit] objects below [prefix], after the cursor [after], and the
+  /// cursor to continue from, or null when done.
+  Future<({List<OldObject> objects, String? next})> listUnder(
+    web.IDBDatabase db,
+    String prefix, {
+    String? after,
+    required int limit,
+  });
+
+  /// The bytes `[start, end)` of [object], or the whole object when [end] is
+  /// null.
+  Stream<Uint8List> body(
+    web.IDBDatabase db,
+    OldObject object, {
+    int start = 0,
+    int? end,
+  });
+
+  /// Removes the record in [tx] only when its proof still matches
+  /// [object]'s, and answers whether it was removed.
+  void removeIn(OldTx tx, OldObject object, void Function(bool removed) then);
+
+  /// Removes what [object] pointed at, by exact key, in [tx], right after
+  /// [removeIn] reported it removed the record.
+  void reclaim(OldTx tx, OldObject object);
+
+  /// Removes records under [key] that no manifest names, in [tx].
+  void reapIn(OldTx tx, String key);
+
+  /// Removes every record below [prefix], in [tx].
+  void removeUnderIn(OldTx tx, String prefix);
+
+  /// The raw keys in this reader's spaces that are not an object of this
+  /// format and not part of one.
+  Future<List<String>> unknownKeys(web.IDBDatabase db);
+}

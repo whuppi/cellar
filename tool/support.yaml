@@ -33,6 +33,13 @@ ranges:
   firefox:    { tracks: bcd/firefox, arch: JavaScript }
   safari:     { tracks: bcd/safari, arch: JavaScript }
   safari-ios: { tracks: bcd/safari_ios, arch: JavaScript, engine_of: safari }
+  # Browsers with no runner of their own: each runs the engine of a browser the
+  # rows test, and the tool reads that engine from the compat data at the floor.
+  edge:            { tracks: bcd/edge, arch: JavaScript, engine_of: chrome }
+  opera:           { tracks: bcd/opera, arch: JavaScript, engine_of: chrome }
+  samsung-internet: { tracks: bcd/samsunginternet_android, arch: JavaScript, engine_of: chrome }
+  webview-android: { tracks: bcd/webview_android, arch: JavaScript, engine_of: chrome }
+  firefox-android: { tracks: bcd/firefox_android, arch: JavaScript }
 
 claims:
   - { target: Android, range: android }
@@ -46,10 +53,20 @@ claims:
   - { target: Firefox, range: firefox }
   - { target: Safari, range: safari }
   - { target: "Safari on iPhone and iPad", range: safari-ios }
+  - { target: Edge, range: edge }
+  - { target: Opera, range: opera }
+  - { target: "Samsung Internet", range: samsung-internet }
+  - { target: "Android WebView", range: webview-android }
 
 seams:
-  web:    [lib/src/backends/indexed_db]
+  web:    [lib/src/backends/indexed_db, lib/src/event_loop]
   native: [lib/src/backends/file_system/os]
+  runs_on:
+    - { files: [lib/src/backends/file_system/os/windows_file_system_os.dart], systems: [windows] }
+    - { files: [lib/src/backends/file_system/os/apple_backup_exclusion.dart], systems: [ios, macos] }
+    - { files: [lib/src/backends/file_system/os/macos_file_system_os.dart], systems: [macos] }
+    - { files: [lib/src/backends/file_system/os/ios_file_system_os.dart], systems: [ios] }
+    - { files: ["lib/src/backends/file_system/os/posix_*.dart"], systems: [android, ios, linux, macos] }
 
 names:
   navigator: Navigator
@@ -62,6 +79,9 @@ names:
   FileSystemFileHandle: FileSystemFileHandle
   createWritable: FileSystemFileHandle.createWritable
   keys: FileSystemDirectoryHandle.keys
+  values: FileSystemDirectoryHandle.values
+  name: FileSystemHandle.name
+  kind: FileSystemHandle.kind
   prototype: builtin
   next: builtin
   done: builtin
@@ -73,6 +93,9 @@ extra_calls:
     why: "the JavaScript that Dart compiles calls it where an async function rethrows; in a browser without it such a function never completes"
 
 exceptions:
+  - call: [native.__error, native.__errno, native.__errno_location]
+    how: ignored
+    why: "looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor"
   - call: [FileSystemFileHandle.createWritable, "FileSystemWritableFileStream.*"]
     how: detected
     variant: no-writable-files
@@ -81,15 +104,17 @@ exceptions:
 runners:
   ubuntu-24.04:        { title: ubuntu-x64,   at: { system: linux,   cpu: x64,   host: linux },   versions: { ubuntu: "24.04" }, slowdown: 6 }
   macos-15:            { title: macos-arm64,  at: { system: macos,   cpu: arm64, host: macos },   versions: { macos: "15" },     slowdown: 6 }
+  macos-15-intel:      { title: macos-x64,    at: { system: macos,   cpu: x64,   host: macos },   versions: { macos: "15" },     slowdown: 6 }
   windows-2025-vs2026: { title: windows-x64,  at: { system: windows, cpu: x64,   host: windows }, versions: { windows: "11" },   slowdown: 6 }
+  windows-11-arm:      { title: windows-arm64, at: { system: windows, cpu: arm64, host: windows }, versions: { windows: "11" },   slowdown: 6 }
   ubuntu-24.04-arm:    { title: ubuntu-arm64, at: { system: linux,   cpu: arm64, host: linux },   versions: { ubuntu: "24.04" }, slowdown: 6 }
 
 unread: ['*.md', 'docs/', 'LICENSE']
 
 # Each check runs on a runner of its world's cells. A check with no world is
 # hand-written in checks.yml as a static job (the Linux runner alone, no Flutter,
-# no browser, no phone): `shell-lint` and `tool-tests` below are those and are
-# not listed here.
+# no browser, no phone): `shell-lint`, `tool-tests` and `words-guard` below are
+# those and are not listed here.
 checks:
   analyze:        { group: pkg, title: Analyze, world: native, at: { system: linux, cpu: x64, sdk: pinned }, timeout_minutes: 15 }
   analyze-floor:  { group: pkg, title: Analyze floor, world: native, at: { system: linux, cpu: x64, sdk: pinned }, timeout_minutes: 15 }
@@ -146,11 +171,12 @@ worlds:
           safari:         { title: Safari,  capabilities: { safari: true } }
           iphone-safari:  { title: iPhone Safari, capabilities: { ios-simulator: true }, slowdown: 2 }
           android-chrome: { title: Android Chrome, capabilities: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: google_apis, android-emulator-reconcile: false }, slowdown: 2 }
+          android-firefox: { title: Android Firefox, capabilities: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: google_apis, android-emulator-firefox: true, android-emulator-reconcile: false }, slowdown: 2 }
       host:
         from: runner
         values: [linux, macos, windows]
       version:
-        range: { by: browser, of: { chrome: chrome, firefox: firefox, safari: safari, iphone-safari: safari-ios, android-chrome: chrome-android } }
+        range: { by: browser, of: { chrome: chrome, firefox: firefox, safari: safari, iphone-safari: safari-ios, android-chrome: chrome-android, android-firefox: firefox-android } }
         values:
           newest: {}
           floor:
@@ -163,10 +189,13 @@ worlds:
                 safari:         {}
                 iphone-safari:  { ios-simulator-runtime: "{floor}", ios-simulator-model: iPhone 13 }
                 android-chrome: {}
+                android-firefox: {}
       variant:
         arg: VARIANT
         values: [normal, no-writable-files]
-      compiler: { values: [js, wasm] }
+      compiler:
+        arg: COMPILER
+        values: [js, dart2wasm]
       sdk:
         arg: SDK
         values:
@@ -176,12 +205,20 @@ worlds:
       - { factors: [host, sdk], why: "a Dart SDK compiles the same JavaScript on every system, and the browser runs that, so the system the compiler ran on is not in the result" }
     never:
       - { at: { browser: [safari, iphone-safari], host: [linux, windows] }, why: "Safari and the iOS simulator exist on macOS only" }
-      - { at: { browser: android-chrome, host: [macos, windows] }, why: "the hosted Mac is Apple silicon and the Windows emulator path installs no browser; the emulator runs on the Linux runner" }
+      - { at: { browser: [android-chrome, android-firefox], host: [macos, windows] }, why: "the hosted Mac is Apple silicon and the Windows emulator path installs no browser; the emulator runs on the Linux runner" }
     verdicts:
-      - at: { compiler: wasm }
+      - at: { compiler: dart2wasm }
         verdict: todo
         roadmap: "The suite compiled to WebAssembly"
-        why: "the rows compile the suite to JavaScript; `dart2wasm` is another compiler with its own number types, and no row runs its output"
+        why: "dart2wasm needs WasmGC, JS String Builtins and Phase 4 exception handling, so a WebAssembly cell is not the JavaScript cell's run; the floor of each browser from those features is not computed yet, and only the newest run of each engine is"
+      - at: { browser: android-firefox, version: floor }
+        verdict: todo
+        roadmap: "Firefox on Android at its floor"
+        why: "the emulator installs one pinned Firefox for Android, so no older release runs on it, and Firefox's compat data carries no engine, so the floor cannot be argued from desktop Firefox"
+      - at: { browser: android-firefox, sdk: floor }
+        verdict: argued
+        rests_on: { sdk: pinned, variant: normal }
+        why: "the Dart floor compiles the same JavaScript as the pinned SDK, so the pinned run of Firefox on Android on the emulator, with the normal suite, is the same test"
       - at: { browser: android-chrome, variant: no-writable-files, version: floor }
         verdict: argued
         rests_on: { variant: normal, browser: chrome }
@@ -279,6 +316,9 @@ rows:
   - { cell: web/test-web/iphone-safari/macos/newest/normal/js/pinned, runner: macos-15, timeout_minutes: 45 }
   - { cell: web/test-web/iphone-safari/macos/floor/normal/js/pinned, runner: macos-15, timeout_minutes: 60 }
   - { cell: web/test-web/android-chrome/linux/newest/normal/js/pinned, runner: ubuntu-24.04, timeout_minutes: 45 }
+  - { cell: web/test-web/android-firefox/linux/newest/normal/js/pinned, runner: ubuntu-24.04, timeout_minutes: 45 }
+  - { cell: web/test-web/chrome/linux/newest/normal/dart2wasm/pinned, runner: ubuntu-24.04 }
+  - { cell: web/test-web/firefox/linux/newest/normal/dart2wasm/pinned, runner: ubuntu-24.04 }
   - { cell: web/test-web/chrome/linux/newest/no-writable-files/js/pinned,  runner: ubuntu-24.04 }
   - { cell: web/test-web/firefox/linux/newest/no-writable-files/js/pinned, runner: ubuntu-24.04 }
   - { cell: web/test-web/safari/macos/newest/no-writable-files/js/pinned,  runner: macos-15 }
@@ -298,3 +338,11 @@ rows:
   - { cell: native/verify-example/linux/x64/floor,  runner: ubuntu-24.04 }
   - { cell: phones/test-device/linux/android/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: phones/test-device/macos/iphone/arm64/pinned,  runner: macos-15 }
+  - { cell: native/test-unit/macos/x64/pinned,     runner: macos-15-intel }
+  - { cell: native/test-unit/macos/x64/floor,      runner: macos-15-intel }
+  - { cell: native/test-unit/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 35 }
+  - { cell: native/test-unit/windows/arm64/floor,  runner: windows-11-arm, timeout_minutes: 35 }
+  - { cell: native/test-example/macos/x64/pinned,   runner: macos-15-intel }
+  - { cell: native/test-example/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 20 }
+  - { cell: native/verify-example/macos/x64/pinned, runner: macos-15-intel }
+  - { cell: native/verify-example/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 20 }

@@ -1,6 +1,6 @@
 /// What an IndexedDB store knows of other instances on its database: the
 /// count of commits, the order of it among an instance's own commits, and the
-/// reserved record that holds it. Invoked ONLY by the web runner.
+/// reserved record that holds it. Invoked ONLY by the web suite.
 library;
 
 import 'dart:async';
@@ -8,11 +8,13 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart' show Lifecycle;
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
-import '../../harness/planted_objects.dart';
+import '../../harness/step_log.dart';
+import 'indexed_db_helpers.dart';
 
 var _databases = 0;
 
@@ -37,15 +39,17 @@ Future<int> _walk(StorageScope scope) async {
 }
 
 /// Two `IndexedDbBackend`s on one database, as two tabs are.
-({IndexedDbBackend a, IndexedDbBackend b}) _twoTabs([String? database]) {
+({String name, IndexedDbBackend a, IndexedDbBackend b}) _twoTabs([
+  String? database,
+]) {
   final name = database ?? 'cellar_other_writers_${_databases++}';
-  final a = IndexedDbBackend(databaseName: name, chunkSize: 64);
-  final b = IndexedDbBackend(databaseName: name, chunkSize: 64);
+  final a = IndexedDbBackend(databaseName: name);
+  final b = IndexedDbBackend(databaseName: name);
   addTearDown(() async {
     await a.dispose();
     await b.dispose();
   });
-  return (a: a, b: b);
+  return (name: name, a: a, b: b);
 }
 
 OtherWriters _writers(IndexedDbBackend backend) =>
@@ -56,7 +60,9 @@ void runIndexedDbOtherWritersBattery() {
   group('IndexedDbBackend beside another instance', () {
     test('countBytes equals a fresh walk after every change of the other '
         'instance', () async {
-      final (:a, :b) = _twoTabs();
+      final tabs = _twoTabs();
+      final a = tabs.a;
+      final b = tabs.b;
       final runner = LifecycleRunner();
       addTearDown(runner.dispose);
       final scopeA = StorageScope(a);
@@ -66,7 +72,7 @@ void runIndexedDbOtherWritersBattery() {
         const Lifecycle(maxBytes: 1 << 30, runInterval: Duration(days: 30)),
       );
       await scopeA.write('a1', _bytes(100));
-      await runner.evaluate('m').timeout(_bound);
+      await runner.evaluate('m').boundedStep(_bound, 'the evaluation finishes');
       expect(runner.knownBytes('m'), await _walk(scopeA));
 
       await b.write('b1', _bytes(50));
@@ -82,7 +88,7 @@ void runIndexedDbOtherWritersBattery() {
     });
 
     test('a walk beside this instance\'s own overwrites ends known', () async {
-      final (:a, b: _) = _twoTabs();
+      final a = _twoTabs().a;
       final runner = LifecycleRunner();
       addTearDown(runner.dispose);
       final scope = StorageScope(a);
@@ -92,10 +98,10 @@ void runIndexedDbOtherWritersBattery() {
         const Lifecycle(maxBytes: 1 << 30, runInterval: Duration(days: 30)),
       );
       await scope.write('k', _bytes(40));
-      await runner.evaluate('m').timeout(_bound);
+      await runner.evaluate('m').boundedStep(_bound, 'the evaluation finishes');
       await scope.write('k', _bytes(90));
       await scope.write('j', _bytes(10));
-      await runner.evaluate('m').timeout(_bound);
+      await runner.evaluate('m').boundedStep(_bound, 'the evaluation finishes');
       expect(runner.knownBytes('m'), await _walk(scope));
       expect(runner.knownBytes('m'), isNotNull);
     });
@@ -105,25 +111,24 @@ void runIndexedDbOtherWritersBattery() {
     test(
       'own commits move no mark, however many are in flight or fail',
       () async {
-        final (:a, :b) = _twoTabs();
+        final tabs = _twoTabs();
+        final a = tabs.a;
+        final b = tabs.b;
         final writers = _writers(a);
-        final raw = a.inner.capabilities.chunkStore!;
         await a.write('seed', _bytes(10));
         final before = await writers.mark();
         final random = Random(7);
         var failed = 0;
         final answers = <int>[];
-        Future<void> failing() => raw
-            .applyAtomically(
-              puts: {
-                'dropped': (bytes: _bytes(3), options: const WriteOptions()),
-              },
-              deletes: const [],
-              present: const ['not-there'],
+        Future<void> failing() => a
+            .write(
+              'seed',
+              _bytes(3),
+              const WriteOptions(ifMatch: 'r00000000000000000000000000000000'),
             )
             .then<void>((_) {}, onError: (Object _) => failed++);
         for (var batch = 0; batch < 25; batch++) {
-          await Future.wait([
+          await Future.wait<void>([
             for (var i = 0; i < 8; i++)
               switch (random.nextInt(4)) {
                 0 => failing(),
@@ -133,7 +138,7 @@ void runIndexedDbOtherWritersBattery() {
             // Marks taken while commits are in flight, or have failed.
             writers.mark().then<void>(answers.add),
             writers.mark().then<void>(answers.add),
-          ]).timeout(_bound);
+          ]).boundedStep(_bound, 'every concurrent call finishes');
         }
         expect(failed, greaterThan(0), reason: 'some commits failed');
         expect(answers, hasLength(50));
@@ -147,7 +152,9 @@ void runIndexedDbOtherWritersBattery() {
     );
 
     test('the state record does not count', () async {
-      final (:a, :b) = _twoTabs();
+      final tabs = _twoTabs();
+      final a = tabs.a;
+      final b = tabs.b;
       await a.write('k', _bytes(5));
       final mark = await _writers(a).mark();
       await StorageScope(b).writeState(_bytes(12));
@@ -158,17 +165,18 @@ void runIndexedDbOtherWritersBattery() {
     });
 
     test('the record that holds the count is in no listing and hides no other '
-        'record, and a wipe keeps it', () async {
-      final (:a, :b) = _twoTabs();
+        'record, and a clear keeps it', () async {
+      final tabs = _twoTabs();
+      final name = tabs.name;
+      final a = tabs.a;
+      final b = tabs.b;
       for (var i = 0; i < 5; i++) {
         await a.write('o$i', _bytes(100 + i));
       }
-      // The record of the lifecycle runner at the root: its records sort
-      // before every object's, as the count's key must not hide.
+      // The record of the lifecycle runner at the root: its key sorts before
+      // every object's, as the count's key must not hide.
       await StorageScope(a).writeState(_bytes(40));
-      const stateManifest = '.cellar-state__manifest';
-      final raw = a.inner;
-      final store = raw.capabilities.chunkStore!;
+      const stateKey = '.cellar-state';
 
       Future<void> pagesOf(
         Future<ListPage> Function(String? cursor) page,
@@ -189,51 +197,54 @@ void runIndexedDbOtherWritersBattery() {
         // scope hides the state record.
         expect(await a.list(''), hasLength(6));
         expect(await StorageScope(a).list(''), hasLength(5));
-        // The count's key is the empty string: in no listing of the raw store.
-        expect([
-          for (final info in await raw.list('')) info.key,
-        ], allOf(isNot(contains('')), contains(stateManifest)));
+        // The count's row lives in the reserved store, and in no listing.
+        expect(await rawStringKeys(name, 'objects'), isNot(contains('')));
+        expect(await rawStringKeys(name, 'reserved'), contains('commits'));
+        expect(await rawObjectKeys(name), contains(stateKey));
         final paged = <String>[];
         await pagesOf(
-          (cursor) => raw.listPage('', cursor: cursor, limit: 3),
+          (cursor) => a.listPage('', cursor: cursor, limit: 3),
           paged,
         );
-        expect(paged, allOf(isNot(contains('')), contains(stateManifest)));
-        final keys = await store.listKeys('');
-        expect(keys, allOf(isNot(contains('')), contains(stateManifest)));
-        // A page of keys is never one short: a hidden record costs no slot.
-        expect(await store.listKeys('', limit: 2), [keys[0], keys[1]]);
+        expect(paged, allOf(isNot(contains('')), contains(stateKey)));
         final listed = <String>[];
         await pagesOf(
           (cursor) => a.listPage('', cursor: cursor, limit: 2),
           listed,
         );
         expect(listed, hasLength(6));
+        // A page of keys is never one short: a hidden record costs no slot.
+        final firstPage = await a.listPage('', limit: 2);
+        expect([
+          for (final entry in firstPage.entries) entry.key,
+        ], listed.take(2).toList());
       }
 
       await expectListings();
 
-      // A chunk record under the state key that no manifest names is garbage
-      // like any other, and the sweep, which walks the raw listing, finds it.
-      final garbage = a.chunkKeyFor('.cellar-state', 999999999999999, 0);
-      await raw.write(garbage, _bytes(8));
-      expect(await store.listKeys(''), contains(garbage));
-      final stop = DateTime.now().add(_bound);
-      while ((await store.listKeys('')).contains(garbage)) {
-        if (DateTime.now().isAfter(stop)) fail('the sweep never removed it');
-        await a.sweep();
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      // A part row under the state key that no record names is garbage like
+      // any other, and the sweep, which walks the part rows, finds it.
+      const orphan = 'orphanstate0000';
+      await rawPutPart(name, stateKey, orphan, 0, _bytes(8));
+      Future<bool> hasOrphan() async => (await rawPartRows(name))
+          .any((row) => row[0] == stateKey && row[1] == orphan && row[2] == 0);
+      expect(await hasOrphan(), isTrue);
+      await a.capabilities.leftovers!.sweep().boundedStep(
+        const Duration(seconds: 20),
+        'the sweep removes the garbage',
+      );
+      expect(await hasOrphan(), isFalse);
       await expectListings();
 
       final before = await _writers(b).mark();
       await a.deletePrefix('');
       expect(await a.list(''), isEmpty);
-      expect(await store.listKeys(''), isEmpty);
+      expect(await rawObjectKeys(name), isEmpty);
+      expect(await rawPartRows(name), isEmpty);
       expect(
         await _writers(b).mark(),
         before + 1,
-        reason: 'a wipe counts as one commit and never resets the count',
+        reason: 'a clear counts as one commit and never resets the count',
       );
       await a.write('after', _bytes(3));
       expect(await _writers(b).mark(), before + 2);
@@ -242,12 +253,13 @@ void runIndexedDbOtherWritersBattery() {
     test('a store written before the count existed opens and counts from '
         'zero', () async {
       final name = 'cellar_other_writers_old_${_databases++}';
-      final planter = IndexedDbBackend(databaseName: name, chunkSize: 64);
-      await plantChunkedObject(planter.inner, 'old', _bytes(30));
-      await planter.dispose();
+      await ensureStoreSchema(name);
+      await plantOldChunkedObject(name, 'old', _bytes(30));
 
-      final backend = IndexedDbBackend(databaseName: name, chunkSize: 64);
+      final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
+      expect(await backend.exists('absent'), isFalse);
+      await waitForOldStoreDrained(name, backend);
       expect(await _writers(backend).mark(), 0);
       expect([for (final info in await backend.list('')) info.key], ['old']);
       await backend.write('new', _bytes(5));

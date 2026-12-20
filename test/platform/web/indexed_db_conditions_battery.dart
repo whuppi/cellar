@@ -1,150 +1,21 @@
-/// Etags and conditions of IndexedDB and of the chunk layer over it, in a
-/// real browser: two instances on one database, a store written before
-/// etags existed, and the etag of every record. Invoked ONLY by the web
-/// runner.
+/// Etags and conditions of IndexedDB, in a real browser: a store written
+/// before etags existed, and the etag of every record. Invoked ONLY by the
+/// web suite.
 library;
 
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
-import 'package:cellar/src/core/reserved_metadata.dart';
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../batteries/chunked_swap_battery.dart';
-import '../../harness/hold.dart';
 import '../../harness/timeouts.dart';
+import 'indexed_db_helpers.dart';
 
 var _databases = 0;
-
-/// The raw store of an [IndexedDbBackend], with a hold before its steps and a
-/// hook after a read of a manifest.
-final class _HeldStore extends ForwardingBackend implements ChunkStore {
-  _HeldStore(super.inner) : _store = inner.capabilities.chunkStore!;
-
-  final ChunkStore _store;
-
-  Hold? _hold;
-  Future<void> Function()? _afterManifestHead;
-  bool failEveryCheck = false;
-  int failedChecks = 0;
-
-  Hold holdNextApply() => _hold = Hold();
-
-  void afterNextManifestHead(Future<void> Function() action) =>
-      _afterManifestHead = action;
-
-  @override
-  BackendCapabilities get capabilities => BackendCapabilities(
-    volumes: null,
-    chunkStore: this,
-    mover: null,
-    storedBytes: null,
-    conditions: true,
-    otherWriters: null,
-    verifier: null,
-    materializer: null,
-    persistence: null,
-  );
-
-  @override
-  Future<ObjectInfo?> head(String key) async {
-    final info = await super.head(key);
-    final hook = _afterManifestHead;
-    if (hook != null && key.endsWith(ChunkedBackend.manifestSuffix)) {
-      _afterManifestHead = null;
-      await hook();
-    }
-    return info;
-  }
-
-  @override
-  Future<List<String>> listKeys(String prefix, {String? after, int? limit}) =>
-      _store.listKeys(prefix, after: after, limit: limit);
-
-  @override
-  Future<void> applyAtomically({
-    required Map<String, ({Uint8List bytes, WriteOptions options})> puts,
-    required List<String> deletes,
-    List<String> absent = const [],
-    String? noManifestUnder,
-    String? unlessExists,
-    Map<String, DateTime> writtenAt = const {},
-    Map<String, String?> unchanged = const {},
-    List<String> present = const [],
-  }) async {
-    final hold = _hold;
-    if (hold != null) {
-      _hold = null;
-      await hold.arrive();
-    }
-    if (failEveryCheck && unchanged.isNotEmpty) {
-      failedChecks++;
-      throw PreconditionFailedError(
-        unchanged.keys.first,
-        expected: unchanged.values.first,
-        actual: 'changed-by-another',
-      );
-    }
-    await _store.applyAtomically(
-      puts: puts,
-      deletes: deletes,
-      absent: absent,
-      noManifestUnder: noManifestUnder,
-      unlessExists: unlessExists,
-      writtenAt: writtenAt,
-      unchanged: unchanged,
-      present: present,
-    );
-  }
-
-  @override
-  Future<void> changeMetadata(
-    String key,
-    ({String? contentType, Map<String, String> metadata}) Function(
-      String? contentType,
-      Map<String, String> metadata,
-    )
-    change, {
-    String? ifMatch,
-  }) => _store.changeMetadata(key, change, ifMatch: ifMatch);
-}
-
-/// Two layers on one database: the first is a chunk layer over the raw store
-/// of an `IndexedDbBackend` with holds in front of its steps, the second an
-/// `IndexedDbBackend` of its own on the same database name.
-SwapStack _indexedDbSwapStack() {
-  final name = 'cellar_swap_${_databases++}';
-  final owner = IndexedDbBackend(databaseName: name, chunkSize: 64);
-  final store = _HeldStore(owner.inner);
-  final a = ChunkedBackend(
-    inner: store,
-    chunkSize: 64,
-    coordination: owner.coordination,
-  );
-  final b = IndexedDbBackend(databaseName: name, chunkSize: 64);
-  return (
-    a: a,
-    b: b,
-    records: () async =>
-        (await owner.inner.capabilities.chunkStore!.listKeys('')).toSet(),
-    close: () async {
-      await a.dispose();
-      await b.dispose();
-      await owner.dispose();
-    },
-    holdNextWrite: store.holdNextApply,
-    plant: (recordKey) => owner.inner.write(recordKey, _bytes(8, 5)),
-    holdNextDelete: store.holdNextApply,
-    holdNextMetadata: null,
-    failEveryCheck: () => store.failEveryCheck = true,
-    failedChecks: () => store.failedChecks,
-    afterNextManifestRead: store.afterNextManifestHead,
-    moves: true,
-  );
-}
 
 /// Puts [record] at [key] of the object store of the database [name], with
 /// no layer of this package in between: the way a release before etags
@@ -189,34 +60,39 @@ JSObject _withoutEtag(
 Uint8List _bytes(int length, int salt) =>
     Uint8List.fromList(List.generate(length, (i) => (i * 7 + salt) % 256));
 
-/// Etags and conditions in IndexedDB, and two instances on one database.
-void runIndexedDbConditionsBattery() {
-  runChunkedSwapStacks({'over IndexedDbBackend': _indexedDbSwapStack});
+/// Opens a store named [name] that is created empty first, disposes of that
+/// first backend, so old-layout records can be planted before the store is
+/// opened again and its rung built.
+Future<String> _emptyStore(String name) async {
+  final warm = IndexedDbBackend(databaseName: name);
+  await warm.head('absent');
+  await warm.dispose();
+  return name;
+}
 
+/// Etags and conditions in IndexedDB.
+void runIndexedDbConditionsBattery() {
   group('IndexedDB etags', () {
     test('a store written before etags reads with an etag that starts '
         'with t, and takes an ifMatch write that gives it an r etag', () async {
-      final name = 'cellar_without_etag_${_databases++}';
-      final idb = IndexedDbBackend(databaseName: name, chunkSize: 64);
-      addTearDown(idb.dispose);
-      expect(await idb.head('absent'), isNull);
+      final name = await _emptyStore('cellar_without_etag_${_databases++}');
       final body = _bytes(50, 3);
       final writtenAt = DateTime.utc(2024, 5, 6, 7, 8, 9);
+      await _rawPut(name, 'k__g0__c0', _withoutEtag(body, const {}, writtenAt));
       await _rawPut(
         name,
-        'k${ChunkedBackend.generationPrefix}0${ChunkedBackend.chunkPrefix}0',
-        _withoutEtag(body, const {}, writtenAt),
-      );
-      await _rawPut(
-        name,
-        'k${ChunkedBackend.manifestSuffix}',
+        'k__manifest',
         _withoutEtag(Uint8List(0), {
-          metaGeneration: '0',
-          metaChunkCount: '1',
-          metaTotalSize: '${body.length}',
+          'generation': '0',
+          'chunkCount': '1',
+          'totalSize': '${body.length}',
         }, writtenAt),
       );
 
+      final idb = IndexedDbBackend(databaseName: name);
+      addTearDown(idb.dispose);
+      expect(await idb.exists('absent'), isFalse);
+      await waitForOldStoreDrained(name, idb);
       final old = (await idb.head('k'))!;
       expect(old.etag, 't${writtenAt.millisecondsSinceEpoch}');
       expect(await idb.read('k'), body);
@@ -229,7 +105,7 @@ void runIndexedDbConditionsBattery() {
       await idb.write('k', _bytes(70, 4), WriteOptions(ifMatch: old.etag));
 
       final now = (await idb.head('k'))!;
-      expect(now.etag, matches(RegExp(r'^r[0-9a-f]{24}$')));
+      expect(now.etag, matches(RegExp(r'^r[0-9a-f]{32}$')));
       expect(await idb.read('k'), _bytes(70, 4));
       await expectLater(
         idb.write('k', _bytes(10, 5), WriteOptions(ifMatch: old.etag)),
@@ -239,32 +115,33 @@ void runIndexedDbConditionsBattery() {
               .having((e) => e.actual, 'actual', now.etag),
         ),
       );
-    });
+    }, timeout: t(10));
 
     test('a store without etags takes a metadata change under its t etag, '
         'and a delete under it', () async {
-      final name = 'cellar_without_etag_${_databases++}';
-      final idb = IndexedDbBackend(databaseName: name, chunkSize: 64);
-      addTearDown(idb.dispose);
-      expect(await idb.head('absent'), isNull);
+      final name = await _emptyStore('cellar_without_etag_${_databases++}');
       final writtenAt = DateTime.utc(2024, 5, 6, 7, 8, 9);
       for (final key in ['m', 'd']) {
         await _rawPut(
           name,
-          '$key${ChunkedBackend.generationPrefix}0${ChunkedBackend.chunkPrefix}0',
+          '${key}__g0__c0',
           _withoutEtag(_bytes(10, 1), const {}, writtenAt),
         );
         await _rawPut(
           name,
-          '$key${ChunkedBackend.manifestSuffix}',
+          '${key}__manifest',
           _withoutEtag(Uint8List(0), {
-            metaGeneration: '0',
-            metaChunkCount: '1',
-            metaTotalSize: '10',
+            'generation': '0',
+            'chunkCount': '1',
+            'totalSize': '10',
           }, writtenAt),
         );
       }
 
+      final idb = IndexedDbBackend(databaseName: name);
+      addTearDown(idb.dispose);
+      expect(await idb.exists('absent'), isFalse);
+      await waitForOldStoreDrained(name, idb);
       final changed = (await idb.head('m'))!.etag;
       await idb.replaceMetadata('m', metadata: {'x': '1'}, ifMatch: changed);
       expect((await idb.head('m'))!.metadata, {'x': '1'});
@@ -272,7 +149,7 @@ void runIndexedDbConditionsBattery() {
 
       await idb.delete('d', ifMatch: (await idb.head('d'))!.etag);
       expect(await idb.head('d'), isNull);
-    });
+    }, timeout: t(10));
 
     test('the etag of a raw record changes on every put and every '
         'metadata change, over a thousand puts of one key', () async {
@@ -280,7 +157,7 @@ void runIndexedDbConditionsBattery() {
         databaseName: 'cellar_versions_${_databases++}',
       );
       addTearDown(idb.dispose);
-      final raw = idb.inner;
+      final raw = idb;
       final seen = <String>{};
       for (var i = 0; i < 1000; i++) {
         await raw.write('k', _bytes(8, i));
@@ -290,7 +167,7 @@ void runIndexedDbConditionsBattery() {
       }
       expect(seen, hasLength(2000));
       for (final etag in seen) {
-        expect(etag, matches(RegExp(r'^r[0-9a-f]{24}$')));
+        expect(etag, matches(RegExp(r'^r[0-9a-f]{32}$')));
       }
     }, timeout: t(10));
 
@@ -300,7 +177,7 @@ void runIndexedDbConditionsBattery() {
         databaseName: 'cellar_raw_conditions_${_databases++}',
       );
       addTearDown(idb.dispose);
-      final raw = idb.inner;
+      final raw = idb;
 
       await raw.write('k', _bytes(4, 1), const WriteOptions(ifAbsent: true));
       await expectLater(

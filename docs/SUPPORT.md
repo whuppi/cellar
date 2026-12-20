@@ -21,137 +21,166 @@ None.
 | Firefox | JavaScript | 126 and newer | 126 |  | the package's own calls |
 | Safari | JavaScript | 15.4 and newer | 15.4 |  | the package's own calls |
 | Safari on iPhone and iPad | JavaScript | 15.4 and newer | 15.4 |  | the package's own calls; WebKit 613.1.17 at its floor, the engine of Safari, whose rows run from WebKit 613.1.17 |
+| Edge | JavaScript | 92 and newer | 92 |  | the package's own calls; Blink 92 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Opera | JavaScript | 78 and newer | 78 |  | the package's own calls; Blink 92 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Samsung Internet | JavaScript | 21.0 and newer | 21.0 |  | the package's own calls; Blink 110 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Android WebView | JavaScript | 109 and newer | 109 |  | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
 
 ## Browser calls
 
-Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`.
+Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`, `lib/src/event_loop`.
 
-| Call | Data | chrome | chrome_android | firefox | safari | safari_ios | Note |
-|---|---|---|---|---|---|---|---|
-| `argument BlobPropertyBag.type -` |  |  |  |  |  |  | an options object, no data of its own |
-| `argument FileSystemGetDirectoryOptions.create FileSystemDirectoryHandle.getDirectoryHandle` | `api.FileSystemDirectoryHandle.getDirectoryHandle` | 86 | 109 | 111 | 15.2 | 15.2 | no data of its own; takes the version of FileSystemDirectoryHandle.getDirectoryHandle |
-| `argument FileSystemGetFileOptions.create FileSystemDirectoryHandle.getFileHandle` | `api.FileSystemDirectoryHandle.getFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 | no data of its own; takes the version of FileSystemDirectoryHandle.getFileHandle |
-| `argument FileSystemRemoveOptions.recursive FileSystemDirectoryHandle.removeEntry` | `api.FileSystemDirectoryHandle.removeEntry` | 86 | 109 | 111 | 15.2 | 15.2 | no data of its own; takes the version of FileSystemDirectoryHandle.removeEntry |
-| `argument IDBIndexParameters.multiEntry IDBObjectStore.createIndex` | `api.IDBObjectStore.createIndex` | 23 | 25 | 10 | 8 | 8 | no data of its own; takes the version of IDBObjectStore.createIndex |
-| `argument IDBIndexParameters.unique IDBObjectStore.createIndex` | `api.IDBObjectStore.createIndex` | 23 | 25 | 10 | 8 | 8 | no data of its own; takes the version of IDBObjectStore.createIndex |
-| `argument IDBObjectStoreParameters.autoIncrement IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | no data of its own; takes the version of IDBDatabase.createObjectStore |
-| `argument IDBObjectStoreParameters.keyPath IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | no data of its own; takes the version of IDBDatabase.createObjectStore |
-| `argument IDBTransactionOptions.durability IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 | no data of its own; takes the version of IDBDatabase.transaction |
-| `argument LockOptions.ifAvailable LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | no data of its own; takes the version of LockManager.request |
-| `argument LockOptions.mode LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | no data of its own; takes the version of LockManager.request |
-| `construct Blob` | `api.Blob.Blob` | 20 | 25 | 13 | 6 | 6 |  |
-| `construct BlobPropertyBag` |  |  |  |  |  |  | an options object, no data of its own |
-| `construct FileSystemGetDirectoryOptions` |  |  |  |  |  |  | an options object, no data of its own |
-| `construct FileSystemGetFileOptions` |  |  |  |  |  |  | an options object, no data of its own |
-| `construct FileSystemRemoveOptions` |  |  |  |  |  |  | an options object, no data of its own |
-| `construct IDBIndexParameters` |  |  |  |  |  |  | an options object, no data of its own |
-| `construct IDBObjectStoreParameters` |  |  |  |  |  |  | an options object, no data of its own |
-| `construct IDBTransactionOptions` |  |  |  |  |  |  | an options object, no data of its own |
-| `construct LockOptions` |  |  |  |  |  |  | an options object, no data of its own |
-| `member Blob.size` | `api.Blob.size` | 5 | 18 | 4 | 6 | 6 |  |
-| `member Blob.slice` | `api.Blob.slice` | 21 | 25 | 13 | 7 | 7 |  |
-| `member DOMStringList.contains` | `api.DOMStringList.contains` | 1 | 18 | 1.5 | 5.1 | 5 |  |
-| `member DOMStringList.item` | `api.DOMStringList.item` | 1 | 18 | 1 | 5.1 | 5 |  |
-| `member DOMStringList.length` | `api.DOMStringList.length` | 1 | 18 | 1 | 5.1 | 5 |  |
-| `member Event.target` | `api.Event.target` | 1 | 18 | 1 | 1 | 1 |  |
-| `member FileSystemDirectoryHandle.getDirectoryHandle` | `api.FileSystemDirectoryHandle.getDirectoryHandle` | 86 | 109 | 111 | 15.2 | 15.2 |  |
-| `member FileSystemDirectoryHandle.getFileHandle` | `api.FileSystemDirectoryHandle.getFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 |  |
-| `member FileSystemDirectoryHandle.removeEntry` | `api.FileSystemDirectoryHandle.removeEntry` | 86 | 109 | 111 | 15.2 | 15.2 |  |
-| `member FileSystemFileHandle.createWritable` | `api.FileSystemFileHandle.createWritable` | 86 | 109 | 111 | 26 | 26 | detected: Safari writes a file of the origin private file system only from 26; without it a materialized object is a Blob in memory, and the backend's notice says so |
-| `member FileSystemFileHandle.getFile` | `api.FileSystemFileHandle.getFile` | 86 | 109 | 111 | 15.2 | 15.2 |  |
-| `member FileSystemWritableFileStream.write` | `api.FileSystemWritableFileStream.write` | 86 | 109 | 111 | 26 | 26 | detected: Safari writes a file of the origin private file system only from 26; without it a materialized object is a Blob in memory, and the backend's notice says so |
-| `member IDBCursor.continue_` | `api.IDBCursor.continue` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBCursor.key` | `api.IDBCursor.key` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBCursorWithValue.value` | `api.IDBCursorWithValue.value` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBDatabase.close` | `api.IDBDatabase.close` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBDatabase.deleteObjectStore` | `api.IDBDatabase.deleteObjectStore` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBDatabase.objectStoreNames` | `api.IDBDatabase.objectStoreNames` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBDatabase.version` | `api.IDBDatabase.version` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBDatabaseInfo.name` |  |  |  |  |  |  | a member of an object with no data of its own |
-| `member IDBFactory.databases` | `api.IDBFactory.databases` | 72 | 72 | 126 | 14 | 14 |  |
-| `member IDBFactory.deleteDatabase` | `api.IDBFactory.deleteDatabase` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBFactory.open` | `api.IDBFactory.open` | 23 | 25 | 10 | 15 | 15 |  |
-| `member IDBIndex.keyPath` | `api.IDBIndex.keyPath` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBIndex.multiEntry` | `api.IDBIndex.multiEntry` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBIndex.unique` | `api.IDBIndex.unique` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBObjectStore.autoIncrement` | `api.IDBObjectStore.autoIncrement` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBObjectStore.count` | `api.IDBObjectStore.count` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBObjectStore.createIndex` | `api.IDBObjectStore.createIndex` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBObjectStore.delete` | `api.IDBObjectStore.delete` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBObjectStore.get` | `api.IDBObjectStore.get` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBObjectStore.getAll` | `api.IDBObjectStore.getAll` | 48 | 48 | 44 | 10.1 | 10.3 |  |
-| `member IDBObjectStore.getAllKeys` | `api.IDBObjectStore.getAllKeys` | 48 | 48 | 44 | 10.1 | 10.3 |  |
-| `member IDBObjectStore.index` | `api.IDBObjectStore.index` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBObjectStore.indexNames` | `api.IDBObjectStore.indexNames` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBObjectStore.keyPath` | `api.IDBObjectStore.keyPath` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBObjectStore.openCursor` | `api.IDBObjectStore.openCursor` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBObjectStore.openKeyCursor` | `api.IDBObjectStore.openKeyCursor` | 23 | 25 | 44 | 10.1 | 10.3 |  |
-| `member IDBObjectStore.put` | `api.IDBObjectStore.put` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBRequest.error` | `api.IDBRequest.error` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBRequest.result` | `api.IDBRequest.result` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBRequest.transaction` | `api.IDBRequest.transaction` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBTransaction.abort` | `api.IDBTransaction.abort` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBTransaction.error` | `api.IDBTransaction.error` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBTransaction.objectStore` | `api.IDBTransaction.objectStore` | 23 | 25 | 10 | 8 | 8 |  |
-| `member IDBVersionChangeEvent.oldVersion` | `api.IDBVersionChangeEvent.oldVersion` | 23 | 25 | 10 | 8 | 8 |  |
-| `member LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 |  |
-| `member StorageManager.getDirectory` | `api.StorageManager.getDirectory` | 86 | 109 | 111 | 15.2 | 15.2 |  |
-| `member WritableStream.abort` | `api.WritableStream.abort` | 59 | 59 | 100 | 14.1 | 14.5 |  |
-| `member WritableStream.close` | `api.WritableStream.close` | 81 | 81 | 100 | 14.1 | 14.5 |  |
-| `name FileSystemFileHandle` | `api.FileSystemFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 |  |
-| `name createWritable` | `api.FileSystemFileHandle.createWritable` | 86 | 109 | 111 | 26 | 26 | detected: Safari writes a file of the origin private file system only from 26; without it a materialized object is a Blob in memory, and the backend's notice says so |
-| `name done` |  |  |  |  |  |  | a name of the language |
-| `name getDirectory` | `api.StorageManager.getDirectory` | 86 | 109 | 111 | 15.2 | 15.2 |  |
-| `name indexedDB` | `api.indexedDB` | 24 | 25 | 16 | 8 | 8 |  |
-| `name keys` | `api.FileSystemDirectoryHandle.keys` | 86 | 109 | 111 | 15.2 | 15.2 |  |
-| `name locks` | `api.Navigator.locks` | 69 | 69 | 96 | 15.4 | 15.4 |  |
-| `name navigator` | `api.Navigator` | 1 | 18 | 1 | 1 | 1 |  |
-| `name next` |  |  |  |  |  |  | a name of the language |
-| `name persist` | `api.StorageManager.persist` | 55 | 55 | 57 | 15.2 | 15.2 |  |
-| `name persisted` | `api.StorageManager.persisted` | 55 | 55 | 57 | 15.2 | 15.2 |  |
-| `name prototype` |  |  |  |  |  |  | a name of the language |
-| `name storage` | `api.Navigator.storage` | 55 | 55 | 57 | 15.2 | 15.2 |  |
-| `name value` |  |  |  |  |  |  | a name of the language |
-| `need javascript.builtins.Array.at` | `javascript.builtins.Array.at` | 92 | 92 | 90 | 15.4 | 15.4 | the JavaScript that Dart compiles calls it where an async function rethrows; in a browser without it such a function never completes |
-| `setter IDBDatabase.onversionchange` | `api.IDBDatabase.versionchange_event` | 23 | 25 | 10 | 8 | 8 |  |
-| `setter IDBOpenDBRequest.onblocked` | `api.IDBOpenDBRequest.blocked_event` | 23 | 25 | 10 | 8 | 8 |  |
-| `setter IDBOpenDBRequest.onupgradeneeded` | `api.IDBOpenDBRequest.upgradeneeded_event` | 23 | 25 | 10 | 8 | 8 |  |
-| `setter IDBRequest.onerror` | `api.IDBRequest.error_event` | 23 | 25 | 10 | 8 | 8 |  |
-| `setter IDBRequest.onsuccess` | `api.IDBRequest.success_event` | 23 | 25 | 10 | 8 | 8 |  |
-| `setter IDBTransaction.onabort` | `api.IDBTransaction.abort_event` | 23 | 25 | 10 | 8 | 8 |  |
-| `setter IDBTransaction.oncomplete` | `api.IDBTransaction.complete_event` | 23 | 25 | 10 | 8 | 8 |  |
-| `setter IDBTransaction.onerror` | `api.IDBTransaction.error_event` | 23 | 25 | 10 | 8 | 8 |  |
-| `static IDBKeyRange.bound` | `api.IDBKeyRange.bound_static` | 23 | 25 | 10 | 8 | 8 |  |
-| `static URL.createObjectURL` | `api.URL.createObjectURL_static` | 19 | 25 | 19 | 6 | 6 |  |
-| `static URL.revokeObjectURL` | `api.URL.revokeObjectURL_static` | 19 | 25 | 19 | 6 | 6 |  |
-| `type Blob` | `api.Blob` | 5 | 18 | 4 | 6 | 6 |  |
-| `type BlobPropertyBag` |  |  |  |  |  |  | an options object, no data of its own |
-| `type DOMException` | `api.DOMException` | 1 | 18 | 1 | 1 | 1 |  |
-| `type DOMStringList` | `api.DOMStringList` | 1 | 18 | 1 | 5.1 | 5 |  |
-| `type Event` | `api.Event` | 1 | 18 | 1 | 1 | 1 |  |
-| `type FileSystemDirectoryHandle` | `api.FileSystemDirectoryHandle` | 86 | 109 | 111 | 15.2 | 15.2 |  |
-| `type FileSystemGetDirectoryOptions` |  |  |  |  |  |  | an options object, no data of its own |
-| `type FileSystemGetFileOptions` |  |  |  |  |  |  | an options object, no data of its own |
-| `type FileSystemRemoveOptions` |  |  |  |  |  |  | an options object, no data of its own |
-| `type IDBCursor` | `api.IDBCursor` | 24 | 25 | 16 | 8 | 8 |  |
-| `type IDBCursorWithValue` | `api.IDBCursorWithValue` | 24 | 25 | 16 | 8 | 8 |  |
-| `type IDBDatabase` | `api.IDBDatabase` | 24 | 25 | 16 | 8 | 8 |  |
-| `type IDBFactory` | `api.IDBFactory` | 24 | 25 | 16 | 8 | 8 |  |
-| `type IDBIndexParameters` |  |  |  |  |  |  | an options object, no data of its own |
-| `type IDBKeyRange` | `api.IDBKeyRange` | 24 | 25 | 16 | 8 | 8 |  |
-| `type IDBObjectStore` | `api.IDBObjectStore` | 24 | 25 | 16 | 8 | 8 |  |
-| `type IDBObjectStoreParameters` |  |  |  |  |  |  | an options object, no data of its own |
-| `type IDBOpenDBRequest` | `api.IDBOpenDBRequest` | 24 | 25 | 16 | 8 | 8 |  |
-| `type IDBRequest` | `api.IDBRequest` | 24 | 25 | 16 | 8 | 8 |  |
-| `type IDBTransaction` | `api.IDBTransaction` | 24 | 25 | 16 | 8 | 8 |  |
-| `type IDBTransactionOptions` |  |  |  |  |  |  | an options object, no data of its own |
-| `type IDBVersionChangeEvent` | `api.IDBVersionChangeEvent` | 24 | 25 | 16 | 8 | 8 |  |
-| `type LockManager` | `api.LockManager` | 69 | 69 | 96 | 15.4 | 15.4 |  |
-| `type LockOptions` |  |  |  |  |  |  | an options object, no data of its own |
-| `type StorageManager` | `api.StorageManager` | 55 | 55 | 57 | 15.2 | 15.2 |  |
-| `type URL` | `api.URL` | 32 | 32 | 19 | 7 | 7 |  |
+| Call | Data | chrome | chrome_android | firefox | safari | safari_ios | edge | opera | samsunginternet_android | webview_android | firefox_android | Note |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `argument BlobPropertyBag.type -` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `argument FileSystemGetDirectoryOptions.create FileSystemDirectoryHandle.getDirectoryHandle` | `api.FileSystemDirectoryHandle.getDirectoryHandle` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 | no data of its own; takes the version of FileSystemDirectoryHandle.getDirectoryHandle |
+| `argument FileSystemGetFileOptions.create FileSystemDirectoryHandle.getFileHandle` | `api.FileSystemDirectoryHandle.getFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 | no data of its own; takes the version of FileSystemDirectoryHandle.getFileHandle |
+| `argument FileSystemRemoveOptions.recursive FileSystemDirectoryHandle.removeEntry` | `api.FileSystemDirectoryHandle.removeEntry` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 | no data of its own; takes the version of FileSystemDirectoryHandle.removeEntry |
+| `argument IDBIndexParameters.multiEntry IDBObjectStore.createIndex` | `api.IDBObjectStore.createIndex` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBObjectStore.createIndex |
+| `argument IDBIndexParameters.unique IDBObjectStore.createIndex` | `api.IDBObjectStore.createIndex` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBObjectStore.createIndex |
+| `argument IDBObjectStoreParameters.autoIncrement IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBDatabase.createObjectStore |
+| `argument IDBObjectStoreParameters.keyPath IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBDatabase.createObjectStore |
+| `argument IDBTransactionOptions.durability IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBDatabase.transaction |
+| `argument LockOptions.ifAvailable LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 | no data of its own; takes the version of LockManager.request |
+| `argument LockOptions.mode LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 | no data of its own; takes the version of LockManager.request |
+| `argument StreamPipeOptions.preventAbort ReadableStream.pipeTo` | `api.ReadableStream.pipeTo` | 59 | 59 | 100 | 10.1 | 10.3 | 79 | 46 | 7.0 | 59 | 100 | no data of its own; takes the version of ReadableStream.pipeTo |
+| `construct Blob` | `api.Blob.Blob` | 20 | 25 | 13 | 6 | 6 | 12 | 12 | 1.5 | 4.4 | 14 |  |
+| `construct BlobPropertyBag` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `construct FileSystemGetDirectoryOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `construct FileSystemGetFileOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `construct FileSystemRemoveOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `construct IDBIndexParameters` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `construct IDBObjectStoreParameters` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `construct IDBTransactionOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `construct LockOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `construct MessageChannel` | `api.MessageChannel.MessageChannel` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
+| `construct StreamPipeOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `member Blob.arrayBuffer` | `api.Blob.arrayBuffer` | 76 | 76 | 69 | 14 | 14.5 | 79 | 63 | 12.0 | 76 | 79 |  |
+| `member Blob.size` | `api.Blob.size` | 5 | 18 | 4 | 6 | 6 | 12 | 11 | 1.0 | 4.4 | 4 |  |
+| `member Blob.slice` | `api.Blob.slice` | 21 | 25 | 13 | 7 | 7 | 12 | 12 | 1.5 | 4.4 | 14 |  |
+| `member Blob.stream` | `api.Blob.stream` | 76 | 76 | 69 | 14.1 | 14.5 | 79 | 63 | 12.0 | 76 | 79 |  |
+| `member DOMStringList.item` | `api.DOMStringList.item` | 1 | 18 | 1 | 5.1 | 5 | 12 | 12.1 | 1.0 | 3 | 4 |  |
+| `member DOMStringList.length` | `api.DOMStringList.length` | 1 | 18 | 1 | 5.1 | 5 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |
+| `member Event.target` | `api.Event.target` | 1 | 18 | 1 | 1 | 1 | 12 | 7 | 1.0 | 4.4 | 4 |  |
+| `member File.lastModified` | `api.File.lastModified` | 13 | 18 | 15 | 10 | 10 | 18 | 15 | 1.0 | 4.4 | 15 |  |
+| `member FileSystemDirectoryHandle.getDirectoryHandle` | `api.FileSystemDirectoryHandle.getDirectoryHandle` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `member FileSystemDirectoryHandle.getFileHandle` | `api.FileSystemDirectoryHandle.getFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `member FileSystemDirectoryHandle.removeEntry` | `api.FileSystemDirectoryHandle.removeEntry` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `member FileSystemFileHandle.createWritable` | `api.FileSystemFileHandle.createWritable` | 86 | 109 | 111 | 26 | 26 | 86 | 72 | 21.0 | 109 | 111 | detected: Safari writes a file of the origin private file system only from 26; without it a materialized object is a Blob in memory, and the backend's notice says so |
+| `member FileSystemFileHandle.getFile` | `api.FileSystemFileHandle.getFile` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `member FileSystemWritableFileStream.write` | `api.FileSystemWritableFileStream.write` | 86 | 109 | 111 | 26 | 26 | 86 | 72 | 21.0 | 109 | 111 | detected: Safari writes a file of the origin private file system only from 26; without it a materialized object is a Blob in memory, and the backend's notice says so |
+| `member IDBCursor.continue_` | `api.IDBCursor.continue` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBCursor.delete` | `api.IDBCursor.delete` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBCursor.key` | `api.IDBCursor.key` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBCursorWithValue.value` | `api.IDBCursorWithValue.value` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBDatabase.close` | `api.IDBDatabase.close` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBDatabase.objectStoreNames` | `api.IDBDatabase.objectStoreNames` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBDatabase.version` | `api.IDBDatabase.version` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBDatabaseInfo.name` |  |  |  |  |  |  |  |  |  |  |  | a member of an object with no data of its own |
+| `member IDBDatabaseInfo.version` |  |  |  |  |  |  |  |  |  |  |  | a member of an object with no data of its own |
+| `member IDBFactory.databases` | `api.IDBFactory.databases` | 72 | 72 | 126 | 14 | 14 | 79 | 60 | 11.0 | 72 | 126 |  |
+| `member IDBFactory.deleteDatabase` | `api.IDBFactory.deleteDatabase` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBFactory.open` | `api.IDBFactory.open` | 23 | 25 | 10 | 15 | 15 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBIndex.keyPath` | `api.IDBIndex.keyPath` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBIndex.multiEntry` | `api.IDBIndex.multiEntry` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBIndex.unique` | `api.IDBIndex.unique` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBObjectStore.autoIncrement` | `api.IDBObjectStore.autoIncrement` | 23 | 25 | 10 | 8 | 8 | 79 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBObjectStore.clear` | `api.IDBObjectStore.clear` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBObjectStore.count` | `api.IDBObjectStore.count` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBObjectStore.createIndex` | `api.IDBObjectStore.createIndex` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBObjectStore.delete` | `api.IDBObjectStore.delete` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBObjectStore.get` | `api.IDBObjectStore.get` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBObjectStore.getAll` | `api.IDBObjectStore.getAll` | 48 | 48 | 44 | 10.1 | 10.3 | 79 | 35 | 5.0 | 48 | 48 |  |
+| `member IDBObjectStore.getAllKeys` | `api.IDBObjectStore.getAllKeys` | 48 | 48 | 44 | 10.1 | 10.3 | 79 | 35 | 5.0 | 48 | 48 |  |
+| `member IDBObjectStore.index` | `api.IDBObjectStore.index` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBObjectStore.indexNames` | `api.IDBObjectStore.indexNames` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBObjectStore.keyPath` | `api.IDBObjectStore.keyPath` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBObjectStore.openCursor` | `api.IDBObjectStore.openCursor` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBObjectStore.openKeyCursor` | `api.IDBObjectStore.openKeyCursor` | 23 | 25 | 44 | 10.1 | 10.3 | 79 | 15 | 1.5 | 4.4 | 44 |  |
+| `member IDBObjectStore.put` | `api.IDBObjectStore.put` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBRequest.error` | `api.IDBRequest.error` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBRequest.result` | `api.IDBRequest.result` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBRequest.transaction` | `api.IDBRequest.transaction` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBTransaction.abort` | `api.IDBTransaction.abort` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBTransaction.error` | `api.IDBTransaction.error` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBTransaction.objectStore` | `api.IDBTransaction.objectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBVersionChangeEvent.oldVersion` | `api.IDBVersionChangeEvent.oldVersion` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 |  |
+| `member MessageChannel.port1` | `api.MessageChannel.port1` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
+| `member MessageChannel.port2` | `api.MessageChannel.port2` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
+| `member MessagePort.postMessage` | `api.MessagePort.postMessage` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
+| `member ReadableStream.getReader` | `api.ReadableStream.getReader` | 43 | 43 | 65 | 10.1 | 10.3 | 14 | 30 | 4.0 | 43 | 65 |  |
+| `member ReadableStream.pipeTo` | `api.ReadableStream.pipeTo` | 59 | 59 | 100 | 10.1 | 10.3 | 79 | 46 | 7.0 | 59 | 100 |  |
+| `member ReadableStreamDefaultReader.read` | `api.ReadableStreamDefaultReader.read` | 43 | 43 | 65 | 10 | 10 | 79 | 30 | 4.0 | 43 | 65 |  |
+| `member ReadableStreamReadResult.done` |  |  |  |  |  |  |  |  |  |  |  | a member of an object with no data of its own |
+| `member ReadableStreamReadResult.value` |  |  |  |  |  |  |  |  |  |  |  | a member of an object with no data of its own |
+| `member StorageManager.getDirectory` | `api.StorageManager.getDirectory` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `member WritableStream.abort` | `api.WritableStream.abort` | 59 | 59 | 100 | 14.1 | 14.5 | 16 | 47 | 7.0 | 59 | 100 |  |
+| `member WritableStream.close` | `api.WritableStream.close` | 81 | 81 | 100 | 14.1 | 14.5 | 81 | 68 | 13.0 | 81 | 100 |  |
+| `name FileSystemFileHandle` | `api.FileSystemFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `name createWritable` | `api.FileSystemFileHandle.createWritable` | 86 | 109 | 111 | 26 | 26 | 86 | 72 | 21.0 | 109 | 111 | detected: Safari writes a file of the origin private file system only from 26; without it a materialized object is a Blob in memory, and the backend's notice says so |
+| `name done` |  |  |  |  |  |  |  |  |  |  |  | a name of the language |
+| `name getDirectory` | `api.StorageManager.getDirectory` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `name indexedDB` | `api.indexedDB` | 24 | 25 | 16 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `name keys` | `api.FileSystemDirectoryHandle.keys` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `name kind` | `api.FileSystemHandle.kind` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `name locks` | `api.Navigator.locks` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 |  |
+| `name name` | `api.FileSystemHandle.name` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `name navigator` | `api.Navigator` | 1 | 18 | 1 | 1 | 1 | 12 | 3 | 1.0 | 4.4 | 4 |  |
+| `name next` |  |  |  |  |  |  |  |  |  |  |  | a name of the language |
+| `name persist` | `api.StorageManager.persist` | 55 | 55 | 57 | 15.2 | 15.2 | 79 | 42 | 6.0 | 55 | 57 |  |
+| `name persisted` | `api.StorageManager.persisted` | 55 | 55 | 57 | 15.2 | 15.2 | 79 | 42 | 6.0 | 55 | 57 |  |
+| `name prototype` |  |  |  |  |  |  |  |  |  |  |  | a name of the language |
+| `name storage` | `api.Navigator.storage` | 55 | 55 | 57 | 15.2 | 15.2 | 79 | 42 | 6.0 | 55 | 57 |  |
+| `name value` |  |  |  |  |  |  |  |  |  |  |  | a name of the language |
+| `name values` | `api.FileSystemDirectoryHandle.values` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `need javascript.builtins.Array.at` | `javascript.builtins.Array.at` | 92 | 92 | 90 | 15.4 | 15.4 | 92 | 78 | 16.0 | 92 | 90 | the JavaScript that Dart compiles calls it where an async function rethrows; in a browser without it such a function never completes |
+| `setter IDBDatabase.onversionchange` | `api.IDBDatabase.versionchange_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `setter IDBOpenDBRequest.onblocked` | `api.IDBOpenDBRequest.blocked_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `setter IDBOpenDBRequest.onupgradeneeded` | `api.IDBOpenDBRequest.upgradeneeded_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `setter IDBRequest.onerror` | `api.IDBRequest.error_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `setter IDBRequest.onsuccess` | `api.IDBRequest.success_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `setter IDBTransaction.onabort` | `api.IDBTransaction.abort_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `setter IDBTransaction.oncomplete` | `api.IDBTransaction.complete_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `setter IDBTransaction.onerror` | `api.IDBTransaction.error_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `setter MessagePort.onmessage` | `api.MessagePort.message_event` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
+| `static IDBKeyRange.bound` | `api.IDBKeyRange.bound_static` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `static URL.createObjectURL` | `api.URL.createObjectURL_static` | 19 | 25 | 19 | 6 | 6 | 12 | 15 | 1.5 | 4.4 | 19 |  |
+| `static URL.revokeObjectURL` | `api.URL.revokeObjectURL_static` | 19 | 25 | 19 | 6 | 6 | 12 | 15 | 1.5 | 4.4 | 19 |  |
+| `type Blob` | `api.Blob` | 5 | 18 | 4 | 6 | 6 | 12 | 11 | 1.0 | 4.4 | 4 |  |
+| `type BlobPropertyBag` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `type DOMException` | `api.DOMException` | 1 | 18 | 1 | 1 | 1 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |
+| `type DOMStringList` | `api.DOMStringList` | 1 | 18 | 1 | 5.1 | 5 | 12 | 12.1 | 1.0 | 3 | 4 |  |
+| `type Event` | `api.Event` | 1 | 18 | 1 | 1 | 1 | 12 | 4 | 1.0 | 1 | 4 |  |
+| `type File` | `api.File` | 13 | 18 | 7 | 4 | 3.2 | 12 | 11.5 | 1.0 | 4.4 | 7 |  |
+| `type FileSystemDirectoryHandle` | `api.FileSystemDirectoryHandle` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `type FileSystemFileHandle` | `api.FileSystemFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
+| `type FileSystemGetDirectoryOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `type FileSystemGetFileOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `type FileSystemRemoveOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `type IDBCursor` | `api.IDBCursor` | 24 | 25 | 16 | 8 | 8 | 12 | 44 | 1.5 | 4.4 | 22 |  |
+| `type IDBCursorWithValue` | `api.IDBCursorWithValue` | 24 | 25 | 16 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `type IDBDatabase` | `api.IDBDatabase` | 24 | 25 | 16 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `type IDBFactory` | `api.IDBFactory` | 24 | 25 | 16 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `type IDBIndexParameters` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `type IDBKeyRange` | `api.IDBKeyRange` | 24 | 25 | 16 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `type IDBObjectStore` | `api.IDBObjectStore` | 24 | 25 | 16 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `type IDBObjectStoreParameters` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `type IDBOpenDBRequest` | `api.IDBOpenDBRequest` | 24 | 25 | 16 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `type IDBRequest` | `api.IDBRequest` | 24 | 25 | 16 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `type IDBTransaction` | `api.IDBTransaction` | 24 | 25 | 16 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `type IDBTransactionOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `type IDBVersionChangeEvent` | `api.IDBVersionChangeEvent` | 24 | 25 | 16 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `type LockManager` | `api.LockManager` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 |  |
+| `type LockOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `type MessageChannel` | `api.MessageChannel` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
+| `type MessageEvent` | `api.MessageEvent` | 2 | 18 | 3 | 4 | 3.2 | 12 | 10.6 | 1.0 | 4.4 | 4 |  |
+| `type ReadableStreamDefaultReader` | `api.ReadableStreamDefaultReader` | 43 | 43 | 65 | 10 | 10 | 79 | 30 | 4.0 | 43 | 65 |  |
+| `type StorageManager` | `api.StorageManager` | 55 | 55 | 57 | 15.2 | 15.2 | 79 | 42 | 6.0 | 55 | 57 |  |
+| `type StreamPipeOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `type URL` | `api.URL` | 32 | 32 | 19 | 7 | 7 | 12 | 19 | 2.0 | 4.4 | 19 |  |
 
 ## System calls
 
@@ -170,22 +199,25 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol FlushFileBuffers` |  |  |  |  | 5.1 |  |  |
 | `symbol ReadFile` |  |  |  |  | 5.1 |  |  |
 | `symbol SetFileInformationByHandle` |  |  |  |  | 6.0 |  |  |
-| `symbol __errno` |  | 9 |  |  |  |  |  |
-| `symbol __errno_location` |  |  |  |  |  | 2.17 |  |
-| `symbol __error` |  |  | 15.0 | 12.0 |  |  |  |
+| `symbol __errno` |  | 9 |  |  |  |  | ignored: looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor |
+| `symbol __errno_location` |  |  |  |  |  | 2.17 | ignored: looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor |
+| `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor |
 | `symbol close` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol fcntl` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol flock` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol fsync` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol getxattr` |  | 9 | 15.0 | 10.4 |  | 2.17 |  |
 | `symbol kCFBooleanTrue` |  |  | 15.0 | 12.0 |  |  |  |
 | `symbol kCFURLIsExcludedFromBackupKey` |  |  | 5.1 | 10.8 |  |  |  |
 | `symbol link` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol open` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol removexattr` |  | 9 | 15.0 | 10.4 |  | 2.17 |  |
+| `symbol setxattr` |  | 9 | 15.0 | 10.4 |  | 2.17 |  |
 | `symbol strerror` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 
 ## World: native
 
-240 combinations, 41 exist: tested 20, covered 9, argued 12.
+240 combinations, 41 exist: tested 28, covered 13.
 
 ### `make analyze`: each target, normal and with one thing changed
 
@@ -223,10 +255,10 @@ Every call the code makes outside the package, and the first version that has it
 |---|---|---|
 | linux / x64 | 🟩 run | 🟩 run |
 | linux / arm64 | 🟩 run | 🟦 pairs |
-| macos / x64 | 🟨 argued | 🟨 argued |
+| macos / x64 | 🟩 run | 🟩 run |
 | macos / arm64 | 🟩 run | 🟩 run |
 | windows / x64 | 🟩 run | 🟩 run |
-| windows / arm64 | 🟨 argued | 🟨 argued |
+| windows / arm64 | 🟩 run | 🟩 run |
 
 ### `make test-example`: each target, normal and with one thing changed
 
@@ -234,10 +266,10 @@ Every call the code makes outside the package, and the first version that has it
 |---|---|---|
 | linux / x64 | 🟩 run | 🟩 run |
 | linux / arm64 | 🟦 pairs | 🟦 pairs |
-| macos / x64 | 🟨 argued | 🟨 argued |
+| macos / x64 | 🟩 run | 🟦 pairs |
 | macos / arm64 | 🟩 run | 🟦 pairs |
 | windows / x64 | 🟩 run | 🟦 pairs |
-| windows / arm64 | 🟨 argued | 🟨 argued |
+| windows / arm64 | 🟩 run | 🟦 pairs |
 
 ### `make verify-example`: each target, normal and with one thing changed
 
@@ -245,10 +277,10 @@ Every call the code makes outside the package, and the first version that has it
 |---|---|---|
 | linux / x64 | 🟩 run | 🟩 run |
 | linux / arm64 | 🟦 pairs | 🟦 pairs |
-| macos / x64 | 🟨 argued | 🟨 argued |
+| macos / x64 | 🟩 run | 🟦 pairs |
 | macos / arm64 | 🟩 run | 🟦 pairs |
 | windows / x64 | 🟩 run | 🟦 pairs |
-| windows / arm64 | 🟨 argued | 🟨 argued |
+| windows / arm64 | 🟩 run | 🟦 pairs |
 
 ### Rows that run
 
@@ -274,18 +306,26 @@ Every call the code makes outside the package, and the first version that has it
 | verify: Compile exe (macos-arm64) [portability] | `make verify-example SLOWDOWN=6` |
 | verify: Compile exe (windows-x64) [portability] | `make verify-example SLOWDOWN=6` |
 | verify: Compile exe Dart floor (ubuntu-x64) | `make verify-example SDK=floor SLOWDOWN=6` |
+| pkg: Unit (macos-x64) [sample] | `make test-unit SLOWDOWN=6` |
+| pkg: Unit Dart floor (macos-x64) [sample] | `make test-unit SDK=floor SLOWDOWN=6` |
+| pkg: Unit (windows-arm64) [sample] | `make test-unit SLOWDOWN=6` |
+| pkg: Unit Dart floor (windows-arm64) [sample] | `make test-unit SDK=floor SLOWDOWN=6` |
+| int: CLI example (macos-x64) [sample] | `make test-example SLOWDOWN=6` |
+| int: CLI example (windows-arm64) [sample] | `make test-example SLOWDOWN=6` |
+| verify: Compile exe (macos-x64) [sample] | `make verify-example SLOWDOWN=6` |
+| verify: Compile exe (windows-arm64) [sample] | `make verify-example SLOWDOWN=6` |
 
 ### Rules for what does not run
 
 | Rule | Where | Verdict | Why | Cells |
 |---|---|---|---|---|
-| 1 | `system=macos, cpu=x64` | argued | an Intel Mac makes the same calls by the same names as an arm64 Mac, which runs; x64 runs on Linux and Windows; the seam has no code that reads the CPU | 6 |
-| 2 | `system=windows, cpu=arm64` | argued | Windows on arm64 makes the same six calls of kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU | 6 |
+| 1 | `system=macos, cpu=x64` | argued | an Intel Mac makes the same calls by the same names as an arm64 Mac, which runs; x64 runs on Linux and Windows; the seam has no code that reads the CPU | 0 |
+| 2 | `system=windows, cpu=arm64` | argued | Windows on arm64 makes the same six calls of kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU | 0 |
 
 
-Rule 1 is argued by its `by` cell and assumes these pairs do not interact: system=macos with cpu=x64.
+Rule 1 is argued by its `rests_on` cell; every pair of its cells is shown by a run cell.
 
-Rule 2 is argued by its `by` cell and assumes these pairs do not interact: system=windows with cpu=arm64.
+Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a run cell.
 ### Cannot exist
 
 | Where | Why |
@@ -309,58 +349,59 @@ Rule 2 is argued by its `by` cell and assumes these pairs do not interact: syste
 | `native/test-unit/linux/x64/floor` | 🟩 run | pkg: Unit Dart floor (ubuntu-x64) |
 | `native/test-unit/linux/arm64/pinned` | 🟩 run | pkg: Unit (ubuntu-arm64) [portability] |
 | `native/test-unit/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-unit/macos/x64/pinned` | 🟨 argued | rule 1 |
-| `native/test-unit/macos/x64/floor` | 🟨 argued | rule 1 |
+| `native/test-unit/macos/x64/pinned` | 🟩 run | argued, sampled by pkg: Unit (macos-x64) [sample] |
+| `native/test-unit/macos/x64/floor` | 🟩 run | argued, sampled by pkg: Unit Dart floor (macos-x64) [sample] |
 | `native/test-unit/macos/arm64/pinned` | 🟩 run | pkg: Unit (macos-arm64) [portability] |
 | `native/test-unit/macos/arm64/floor` | 🟩 run | pkg: Unit Dart floor (macos-arm64) [portability] |
 | `native/test-unit/windows/x64/pinned` | 🟩 run | pkg: Unit (windows-x64) [portability] |
 | `native/test-unit/windows/x64/floor` | 🟩 run | pkg: Unit Dart floor (windows-x64) [portability] |
-| `native/test-unit/windows/arm64/pinned` | 🟨 argued | rule 2 |
-| `native/test-unit/windows/arm64/floor` | 🟨 argued | rule 2 |
+| `native/test-unit/windows/arm64/pinned` | 🟩 run | argued, sampled by pkg: Unit (windows-arm64) [sample] |
+| `native/test-unit/windows/arm64/floor` | 🟩 run | argued, sampled by pkg: Unit Dart floor (windows-arm64) [sample] |
 | `native/test-example/linux/x64/pinned` | 🟩 run | int: CLI example (ubuntu-x64) |
 | `native/test-example/linux/x64/floor` | 🟩 run | int: CLI example Dart floor (ubuntu-x64) |
 | `native/test-example/linux/arm64/pinned` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-example/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-example/macos/x64/pinned` | 🟨 argued | rule 1 |
-| `native/test-example/macos/x64/floor` | 🟨 argued | rule 1 |
+| `native/test-example/macos/x64/pinned` | 🟩 run | argued, sampled by int: CLI example (macos-x64) [sample] |
+| `native/test-example/macos/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-example/macos/arm64/pinned` | 🟩 run | int: CLI example (macos-arm64) [portability] |
 | `native/test-example/macos/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-example/windows/x64/pinned` | 🟩 run | int: CLI example (windows-x64) [portability] |
 | `native/test-example/windows/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-example/windows/arm64/pinned` | 🟨 argued | rule 2 |
-| `native/test-example/windows/arm64/floor` | 🟨 argued | rule 2 |
+| `native/test-example/windows/arm64/pinned` | 🟩 run | argued, sampled by int: CLI example (windows-arm64) [sample] |
+| `native/test-example/windows/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/linux/x64/pinned` | 🟩 run | verify: Compile exe (ubuntu-x64) |
 | `native/verify-example/linux/x64/floor` | 🟩 run | verify: Compile exe Dart floor (ubuntu-x64) |
 | `native/verify-example/linux/arm64/pinned` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/macos/x64/pinned` | 🟨 argued | rule 1 |
-| `native/verify-example/macos/x64/floor` | 🟨 argued | rule 1 |
+| `native/verify-example/macos/x64/pinned` | 🟩 run | argued, sampled by verify: Compile exe (macos-x64) [sample] |
+| `native/verify-example/macos/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/macos/arm64/pinned` | 🟩 run | verify: Compile exe (macos-arm64) [portability] |
 | `native/verify-example/macos/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/windows/x64/pinned` | 🟩 run | verify: Compile exe (windows-x64) [portability] |
 | `native/verify-example/windows/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/windows/arm64/pinned` | 🟨 argued | rule 2 |
-| `native/verify-example/windows/arm64/floor` | 🟨 argued | rule 2 |
+| `native/verify-example/windows/arm64/pinned` | 🟩 run | argued, sampled by verify: Compile exe (windows-arm64) [sample] |
+| `native/verify-example/windows/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 
 </details>
 
 ## World: web
 
-240 combinations, 144 exist: tested 21, covered 12, argued 39, todo 72.
+288 combinations, 160 exist: tested 24, covered 12, argued 42, todo 82.
 
 ### `make test-web`: each target, normal and with one thing changed
 
-| browser / host | normal | floor | no-writable-files | wasm | Dart floor |
+| browser / host | normal | floor | no-writable-files | dart2wasm | Dart floor |
 |---|---|---|---|---|---|
-| chrome / linux | 🟩 run | 🟩 run | 🟩 run | 🟧 todo | 🟩 run |
+| chrome / linux | 🟩 run | 🟩 run | 🟩 run | 🟩 run | 🟩 run |
 | chrome / macos | 🟩 run | 🟦 pairs | 🟦 pairs | 🟧 todo | 🟦 pairs |
 | chrome / windows | 🟩 run | 🟨 argued | 🟨 argued | 🟧 todo | 🟦 pairs |
-| firefox / linux | 🟩 run | 🟩 run | 🟩 run | 🟧 todo | 🟩 run |
+| firefox / linux | 🟩 run | 🟩 run | 🟩 run | 🟩 run | 🟩 run |
 | firefox / macos | 🟩 run | 🟦 pairs | 🟦 pairs | 🟧 todo | 🟦 pairs |
 | firefox / windows | 🟩 run | 🟨 argued | 🟨 argued | 🟧 todo | 🟦 pairs |
 | safari / macos | 🟩 run | 🟨 argued | 🟩 run | 🟧 todo | 🟩 run |
 | iphone-safari / macos | 🟩 run | 🟩 run | 🟩 run | 🟧 todo | 🟩 run |
 | android-chrome / linux | 🟩 run | 🟨 argued | 🟨 argued | 🟧 todo | 🟨 argued |
+| android-firefox / linux | 🟩 run | 🟧 todo | 🟨 argued | 🟧 todo | 🟨 argued |
 
 ### Rows that run
 
@@ -378,6 +419,9 @@ Rule 2 is argued by its `by` cell and assumes these pairs do not interact: syste
 | pkg: Web iPhone Safari (macos-arm64) | `make test-web BROWSER=iphone-safari SLOWDOWN=12` |
 | pkg: Web iPhone Safari, 15.4 (macos-arm64) | `make test-web BROWSER=iphone-safari SLOWDOWN=12` with ios-simulator-runtime: 15.4, ios-simulator-model: iPhone 13 |
 | pkg: Web Android Chrome (ubuntu-x64) | `make test-web BROWSER=android-chrome SLOWDOWN=12` with api-level: 37.0, android-emulator-image: google_apis, android-emulator-reconcile: false |
+| pkg: Web Android Firefox (ubuntu-x64) | `make test-web BROWSER=android-firefox SLOWDOWN=12` with api-level: 37.0, android-emulator-image: google_apis, android-emulator-reconcile: false |
+| pkg: Web dart2wasm (ubuntu-x64) | `make test-web COMPILER=dart2wasm SLOWDOWN=6` |
+| pkg: Web Firefox, dart2wasm (ubuntu-x64) | `make test-web BROWSER=firefox COMPILER=dart2wasm SLOWDOWN=6` |
 | pkg: Web no-writable-files (ubuntu-x64) [sample] | `make test-web VARIANT=no-writable-files SLOWDOWN=6` |
 | pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample] | `make test-web BROWSER=firefox VARIANT=no-writable-files SLOWDOWN=6` |
 | pkg: Web Safari, no-writable-files (macos-arm64) [sample] | `make test-web BROWSER=safari VARIANT=no-writable-files SLOWDOWN=6` |
@@ -392,35 +436,39 @@ Rule 2 is argued by its `by` cell and assumes these pairs do not interact: syste
 
 | Rule | Where | Verdict | Why | Cells |
 |---|---|---|---|---|
-| 1 | `compiler=wasm` | todo | the rows compile the suite to JavaScript; `dart2wasm` is another compiler with its own number types, and no row runs its output | 72 |
-| 2 | `browser=android-chrome, variant=no-writable-files, version=floor` | argued | the emulator's Chrome is desktop Chrome's engine at one version, and the floor's removal of `createWritable` is the same in both, so the normal floor run of desktop Chrome on Linux stands for it | 2 |
-| 3 | `variant=no-writable-files, version=floor, host=windows` | argued | a floor build runs on its cheapest host: the removal of `createWritable` is one call made the same way on every system, so the normal floor run on Linux stands for it | 4 |
-| 4 | `variant=no-writable-files, browser=safari, version=floor` | argued | Safari on a Mac and in the iPhone simulator are one engine at one iOS version, and the normal floor run of the simulator stands for the removal in both | 2 |
-| 5 | `variant=no-writable-files, sdk=floor` | argued | the Dart floor compiles the same JavaScript as the pinned SDK, and the runner removes `createWritable` in its first line, before any backend is built, so the pinned run of the same browser and host, with the normal suite, is the same test | 14 |
-| 6 | `variant=no-writable-files` | argued | the path a browser without `createWritable` takes is cellar's own Dart code, which the no-writable-files rows run in the newest Chrome, Firefox, Safari and iPhone Safari; what this browser, version or host does beyond that call, its normal run shows | 8 |
-| 7 | `browser=android-chrome, sdk=floor` | argued | the Dart floor compiles the same JavaScript as the pinned SDK, and the emulator's Chrome is desktop Chrome's engine, so the pinned desktop run stands for it | 2 |
-| 8 | `browser=android-chrome, version=floor` | argued | Chrome on Android and Chrome on a desktop are one engine (Blink and V8) at one version number; the floor runs in desktop Chrome on Linux, and an emulator image's Chrome is fixed by its Android level | 1 |
-| 9 | `browser=safari, version=floor` | argued | a Mac runs only its own Safari, so no machine has an old one; Safari on a Mac and on an iPhone are one engine, and the floor runs in the iPhone simulator of that iOS version | 2 |
-| 10 | `browser=chrome\|firefox, version=floor, host=macos\|windows` | argued | a floor build runs on its cheapest host: what an old Chrome or Firefox lacks, it lacks on every system, and the newest build runs on all three | 4 |
+| 1 | `compiler=dart2wasm` | todo | dart2wasm needs WasmGC, JS String Builtins and Phase 4 exception handling, so a WebAssembly cell is not the JavaScript cell's run; the floor of each browser from those features is not computed yet, and only the newest run of each engine is | 78 |
+| 2 | `browser=android-firefox, version=floor` | todo | the emulator installs one pinned Firefox for Android, so no older release runs on it, and Firefox's compat data carries no engine, so the floor cannot be argued from desktop Firefox | 4 |
+| 3 | `browser=android-firefox, sdk=floor` | argued | the Dart floor compiles the same JavaScript as the pinned SDK, so the pinned run of Firefox on Android on the emulator, with the normal suite, is the same test | 2 |
+| 4 | `browser=android-chrome, variant=no-writable-files, version=floor` | argued | the emulator's Chrome is desktop Chrome's engine at one version, and the floor's removal of `createWritable` is the same in both, so the normal floor run of desktop Chrome on Linux stands for it | 2 |
+| 5 | `variant=no-writable-files, version=floor, host=windows` | argued | a floor build runs on its cheapest host: the removal of `createWritable` is one call made the same way on every system, so the normal floor run on Linux stands for it | 4 |
+| 6 | `variant=no-writable-files, browser=safari, version=floor` | argued | Safari on a Mac and in the iPhone simulator are one engine at one iOS version, and the normal floor run of the simulator stands for the removal in both | 2 |
+| 7 | `variant=no-writable-files, sdk=floor` | argued | the Dart floor compiles the same JavaScript as the pinned SDK, and the runner removes `createWritable` in its first line, before any backend is built, so the pinned run of the same browser and host, with the normal suite, is the same test | 14 |
+| 8 | `variant=no-writable-files` | argued | the path a browser without `createWritable` takes is cellar's own Dart code, which the no-writable-files rows run in the newest Chrome, Firefox, Safari and iPhone Safari; what this browser, version or host does beyond that call, its normal run shows | 9 |
+| 9 | `browser=android-chrome, sdk=floor` | argued | the Dart floor compiles the same JavaScript as the pinned SDK, and the emulator's Chrome is desktop Chrome's engine, so the pinned desktop run stands for it | 2 |
+| 10 | `browser=android-chrome, version=floor` | argued | Chrome on Android and Chrome on a desktop are one engine (Blink and V8) at one version number; the floor runs in desktop Chrome on Linux, and an emulator image's Chrome is fixed by its Android level | 1 |
+| 11 | `browser=safari, version=floor` | argued | a Mac runs only its own Safari, so no machine has an old one; Safari on a Mac and on an iPhone are one engine, and the floor runs in the iPhone simulator of that iOS version | 2 |
+| 12 | `browser=chrome\|firefox, version=floor, host=macos\|windows` | argued | a floor build runs on its cheapest host: what an old Chrome or Firefox lacks, it lacks on every system, and the newest build runs on all three | 4 |
 
 
-Rule 2 is argued by its `by` cell and assumes these pairs do not interact: browser=android-chrome with version=floor; browser=android-chrome with variant=no-writable-files; version=floor with variant=no-writable-files; browser=android-chrome with sdk=floor; variant=no-writable-files with sdk=floor.
+Rule 3 is argued by its `rests_on` cell and assumes these pairs do not interact: browser=android-firefox with sdk=floor; browser=android-firefox with variant=no-writable-files; variant=no-writable-files with sdk=floor.
 
-Rule 3 is argued by its `by` cell and assumes these pairs do not interact: host=windows with version=floor; host=windows with variant=no-writable-files; version=floor with variant=no-writable-files; variant=no-writable-files with sdk=floor.
+Rule 4 is argued by its `rests_on` cell and assumes these pairs do not interact: browser=android-chrome with version=floor; browser=android-chrome with variant=no-writable-files; version=floor with variant=no-writable-files; browser=android-chrome with sdk=floor; variant=no-writable-files with sdk=floor.
 
-Rule 4 is argued by its `by` cell and assumes these pairs do not interact: browser=safari with version=floor; version=floor with variant=no-writable-files; variant=no-writable-files with sdk=floor.
+Rule 5 is argued by its `rests_on` cell and assumes these pairs do not interact: host=windows with version=floor; host=windows with variant=no-writable-files; version=floor with variant=no-writable-files; variant=no-writable-files with sdk=floor.
 
-Rule 5 is argued by its `by` cell and assumes these pairs do not interact: variant=no-writable-files with sdk=floor; version=floor with variant=no-writable-files; host=windows with variant=no-writable-files; browser=android-chrome with variant=no-writable-files; browser=android-chrome with sdk=floor.
+Rule 6 is argued by its `rests_on` cell and assumes these pairs do not interact: browser=safari with version=floor; version=floor with variant=no-writable-files; variant=no-writable-files with sdk=floor.
 
-Rule 6 is argued by its `by` cell and assumes these pairs do not interact: version=floor with variant=no-writable-files; host=windows with variant=no-writable-files; browser=android-chrome with variant=no-writable-files.
+Rule 7 is argued by its `rests_on` cell and assumes these pairs do not interact: variant=no-writable-files with sdk=floor; version=floor with variant=no-writable-files; host=windows with variant=no-writable-files; browser=android-chrome with variant=no-writable-files; browser=android-chrome with sdk=floor.
 
-Rule 7 is argued by its `by` cell and assumes these pairs do not interact: browser=android-chrome with sdk=floor; browser=android-chrome with version=floor.
+Rule 8 is argued by its `rests_on` cell and assumes these pairs do not interact: version=floor with variant=no-writable-files; host=windows with variant=no-writable-files; browser=android-chrome with variant=no-writable-files; browser=android-firefox with variant=no-writable-files.
 
-Rule 8 is argued by its `by` cell and assumes these pairs do not interact: browser=android-chrome with version=floor.
+Rule 9 is argued by its `rests_on` cell and assumes these pairs do not interact: browser=android-chrome with sdk=floor; browser=android-chrome with version=floor.
 
-Rule 9 is argued by its `by` cell and assumes these pairs do not interact: browser=safari with version=floor.
+Rule 10 is argued by its `rests_on` cell and assumes these pairs do not interact: browser=android-chrome with version=floor.
 
-Rule 10 is argued by its `by` cell and assumes these pairs do not interact: host=windows with version=floor.
+Rule 11 is argued by its `rests_on` cell and assumes these pairs do not interact: browser=safari with version=floor.
+
+Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact: host=windows with version=floor.
 ### Independent claims
 
 | Factors | Why | Cells | Cells it turns covered |
@@ -432,157 +480,173 @@ Rule 10 is argued by its `by` cell and assumes these pairs do not interact: host
 | Where | Why |
 |---|---|
 | `browser=safari\|iphone-safari, host=linux\|windows` | Safari and the iOS simulator exist on macOS only |
-| `browser=android-chrome, host=macos\|windows` | the hosted Mac is Apple silicon and the Windows emulator path installs no browser; the emulator runs on the Linux runner |
+| `browser=android-chrome\|android-firefox, host=macos\|windows` | the hosted Mac is Apple silicon and the Windows emulator path installs no browser; the emulator runs on the Linux runner |
 
 <details>
-<summary>All 144 cells of web</summary>
+<summary>All 160 cells of web</summary>
 
 | Cell | CellVerdict | From |
 |---|---|---|
 | `web/test-web/chrome/linux/newest/normal/js/pinned` | 🟩 run | pkg: Web (ubuntu-x64) |
 | `web/test-web/chrome/linux/newest/normal/js/floor` | 🟩 run | pkg: Web Dart floor (ubuntu-x64) |
-| `web/test-web/chrome/linux/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/linux/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/linux/newest/normal/dart2wasm/pinned` | 🟩 run | pkg: Web dart2wasm (ubuntu-x64) |
+| `web/test-web/chrome/linux/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/linux/newest/no-writable-files/js/pinned` | 🟩 run | argued, sampled by pkg: Web no-writable-files (ubuntu-x64) [sample] |
-| `web/test-web/chrome/linux/newest/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/chrome/linux/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/linux/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/linux/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/chrome/linux/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/linux/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/linux/floor/normal/js/pinned` | 🟩 run | pkg: Web 92 (ubuntu-x64) |
 | `web/test-web/chrome/linux/floor/normal/js/floor` | 🟩 run | pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] |
-| `web/test-web/chrome/linux/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/linux/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/linux/floor/no-writable-files/js/pinned` | 🟨 argued | rule 6 |
-| `web/test-web/chrome/linux/floor/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/chrome/linux/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/linux/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/linux/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/linux/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/linux/floor/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
+| `web/test-web/chrome/linux/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/chrome/linux/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/linux/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web (macos-arm64) [portability] |
 | `web/test-web/chrome/macos/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/chrome/macos/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/macos/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/macos/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/macos/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/macos/newest/no-writable-files/js/pinned` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/chrome/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/chrome/macos/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/macos/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/chrome/macos/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/macos/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/macos/floor/normal/js/pinned` | 🟦 pairs | every pair of its values meets in a run row |
 | `web/test-web/chrome/macos/floor/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/chrome/macos/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/macos/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/macos/floor/no-writable-files/js/pinned` | 🟨 argued | rule 6 |
-| `web/test-web/chrome/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/chrome/macos/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/macos/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/macos/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/macos/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/macos/floor/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
+| `web/test-web/chrome/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/chrome/macos/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/macos/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/windows/newest/normal/js/pinned` | 🟩 run | pkg: Web (windows-x64) [portability] |
 | `web/test-web/chrome/windows/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/chrome/windows/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/windows/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/windows/newest/no-writable-files/js/pinned` | 🟨 argued | rule 6 |
-| `web/test-web/chrome/windows/newest/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/chrome/windows/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/windows/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/windows/floor/normal/js/pinned` | 🟨 argued | rule 10 |
-| `web/test-web/chrome/windows/floor/normal/js/floor` | 🟨 argued | rule 10 |
-| `web/test-web/chrome/windows/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/windows/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/windows/floor/no-writable-files/js/pinned` | 🟨 argued | rule 3 |
-| `web/test-web/chrome/windows/floor/no-writable-files/js/floor` | 🟨 argued | rule 3 |
-| `web/test-web/chrome/windows/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/windows/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/windows/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/windows/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/windows/newest/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
+| `web/test-web/chrome/windows/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/chrome/windows/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/windows/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/windows/floor/normal/js/pinned` | 🟨 argued | rule 12 |
+| `web/test-web/chrome/windows/floor/normal/js/floor` | 🟨 argued | rule 12 |
+| `web/test-web/chrome/windows/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/windows/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/windows/floor/no-writable-files/js/pinned` | 🟨 argued | rule 5 |
+| `web/test-web/chrome/windows/floor/no-writable-files/js/floor` | 🟨 argued | rule 5 |
+| `web/test-web/chrome/windows/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/chrome/windows/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/linux/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (ubuntu-x64) |
 | `web/test-web/firefox/linux/newest/normal/js/floor` | 🟩 run | pkg: Web Firefox, Dart floor (ubuntu-x64) |
-| `web/test-web/firefox/linux/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/linux/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/linux/newest/normal/dart2wasm/pinned` | 🟩 run | pkg: Web Firefox, dart2wasm (ubuntu-x64) |
+| `web/test-web/firefox/linux/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/linux/newest/no-writable-files/js/pinned` | 🟩 run | argued, sampled by pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample] |
-| `web/test-web/firefox/linux/newest/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/firefox/linux/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/linux/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/linux/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/firefox/linux/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/linux/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/linux/floor/normal/js/pinned` | 🟩 run | pkg: Web Firefox, 126 (ubuntu-x64) |
 | `web/test-web/firefox/linux/floor/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/firefox/linux/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/linux/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/linux/floor/no-writable-files/js/pinned` | 🟨 argued | rule 6 |
-| `web/test-web/firefox/linux/floor/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/firefox/linux/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/linux/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/linux/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/linux/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/linux/floor/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
+| `web/test-web/firefox/linux/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/firefox/linux/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/linux/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (macos-arm64) [portability] |
 | `web/test-web/firefox/macos/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/firefox/macos/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/macos/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/macos/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/macos/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/macos/newest/no-writable-files/js/pinned` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/firefox/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/firefox/macos/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/macos/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/firefox/macos/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/macos/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/macos/floor/normal/js/pinned` | 🟦 pairs | every pair of its values meets in a run row |
 | `web/test-web/firefox/macos/floor/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/firefox/macos/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/macos/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/macos/floor/no-writable-files/js/pinned` | 🟨 argued | rule 6 |
-| `web/test-web/firefox/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/firefox/macos/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/macos/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/macos/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/macos/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/macos/floor/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
+| `web/test-web/firefox/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/firefox/macos/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/macos/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/windows/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (windows-x64) [portability] |
 | `web/test-web/firefox/windows/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/firefox/windows/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/windows/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/windows/newest/no-writable-files/js/pinned` | 🟨 argued | rule 6 |
-| `web/test-web/firefox/windows/newest/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/firefox/windows/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/windows/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/windows/floor/normal/js/pinned` | 🟨 argued | rule 10 |
-| `web/test-web/firefox/windows/floor/normal/js/floor` | 🟨 argued | rule 10 |
-| `web/test-web/firefox/windows/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/windows/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/windows/floor/no-writable-files/js/pinned` | 🟨 argued | rule 3 |
-| `web/test-web/firefox/windows/floor/no-writable-files/js/floor` | 🟨 argued | rule 3 |
-| `web/test-web/firefox/windows/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/windows/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/windows/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/windows/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/windows/newest/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
+| `web/test-web/firefox/windows/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/firefox/windows/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/windows/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/windows/floor/normal/js/pinned` | 🟨 argued | rule 12 |
+| `web/test-web/firefox/windows/floor/normal/js/floor` | 🟨 argued | rule 12 |
+| `web/test-web/firefox/windows/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/windows/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/windows/floor/no-writable-files/js/pinned` | 🟨 argued | rule 5 |
+| `web/test-web/firefox/windows/floor/no-writable-files/js/floor` | 🟨 argued | rule 5 |
+| `web/test-web/firefox/windows/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/firefox/windows/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/safari/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web Safari (macos-arm64) |
 | `web/test-web/safari/macos/newest/normal/js/floor` | 🟩 run | pkg: Web Safari, Dart floor (macos-arm64) |
-| `web/test-web/safari/macos/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/safari/macos/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/macos/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/macos/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/safari/macos/newest/no-writable-files/js/pinned` | 🟩 run | argued, sampled by pkg: Web Safari, no-writable-files (macos-arm64) [sample] |
-| `web/test-web/safari/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/safari/macos/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/safari/macos/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/safari/macos/floor/normal/js/pinned` | 🟨 argued | rule 9 |
-| `web/test-web/safari/macos/floor/normal/js/floor` | 🟨 argued | rule 9 |
-| `web/test-web/safari/macos/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/safari/macos/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/safari/macos/floor/no-writable-files/js/pinned` | 🟨 argued | rule 4 |
-| `web/test-web/safari/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 4 |
-| `web/test-web/safari/macos/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/safari/macos/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/safari/macos/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/macos/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/macos/floor/normal/js/pinned` | 🟨 argued | rule 11 |
+| `web/test-web/safari/macos/floor/normal/js/floor` | 🟨 argued | rule 11 |
+| `web/test-web/safari/macos/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/macos/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/safari/macos/floor/no-writable-files/js/pinned` | 🟨 argued | rule 6 |
+| `web/test-web/safari/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 6 |
+| `web/test-web/safari/macos/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/safari/macos/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/iphone-safari/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web iPhone Safari (macos-arm64) |
 | `web/test-web/iphone-safari/macos/newest/normal/js/floor` | 🟩 run | pkg: Web iPhone Safari, Dart floor (macos-arm64) |
-| `web/test-web/iphone-safari/macos/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/iphone-safari/macos/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/iphone-safari/macos/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/iphone-safari/macos/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/iphone-safari/macos/newest/no-writable-files/js/pinned` | 🟩 run | argued, sampled by pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample] |
-| `web/test-web/iphone-safari/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/iphone-safari/macos/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/iphone-safari/macos/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/iphone-safari/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/iphone-safari/macos/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/iphone-safari/macos/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/iphone-safari/macos/floor/normal/js/pinned` | 🟩 run | pkg: Web iPhone Safari, 15.4 (macos-arm64) |
 | `web/test-web/iphone-safari/macos/floor/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/iphone-safari/macos/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/iphone-safari/macos/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/iphone-safari/macos/floor/no-writable-files/js/pinned` | 🟨 argued | rule 6 |
-| `web/test-web/iphone-safari/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/iphone-safari/macos/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/iphone-safari/macos/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/iphone-safari/macos/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/iphone-safari/macos/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/iphone-safari/macos/floor/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
+| `web/test-web/iphone-safari/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/iphone-safari/macos/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/iphone-safari/macos/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/android-chrome/linux/newest/normal/js/pinned` | 🟩 run | pkg: Web Android Chrome (ubuntu-x64) |
-| `web/test-web/android-chrome/linux/newest/normal/js/floor` | 🟨 argued | rule 7 |
-| `web/test-web/android-chrome/linux/newest/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/android-chrome/linux/newest/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/android-chrome/linux/newest/no-writable-files/js/pinned` | 🟨 argued | rule 6 |
-| `web/test-web/android-chrome/linux/newest/no-writable-files/js/floor` | 🟨 argued | rule 5 |
-| `web/test-web/android-chrome/linux/newest/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/android-chrome/linux/newest/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/android-chrome/linux/floor/normal/js/pinned` | 🟨 argued | rule 8 |
-| `web/test-web/android-chrome/linux/floor/normal/js/floor` | 🟨 argued | rule 7 |
-| `web/test-web/android-chrome/linux/floor/normal/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/android-chrome/linux/floor/normal/wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/android-chrome/linux/floor/no-writable-files/js/pinned` | 🟨 argued | rule 2 |
-| `web/test-web/android-chrome/linux/floor/no-writable-files/js/floor` | 🟨 argued | rule 2 |
-| `web/test-web/android-chrome/linux/floor/no-writable-files/wasm/pinned` | 🟧 todo | rule 1 |
-| `web/test-web/android-chrome/linux/floor/no-writable-files/wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/android-chrome/linux/newest/normal/js/floor` | 🟨 argued | rule 9 |
+| `web/test-web/android-chrome/linux/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/android-chrome/linux/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/android-chrome/linux/newest/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
+| `web/test-web/android-chrome/linux/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
+| `web/test-web/android-chrome/linux/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/android-chrome/linux/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/android-chrome/linux/floor/normal/js/pinned` | 🟨 argued | rule 10 |
+| `web/test-web/android-chrome/linux/floor/normal/js/floor` | 🟨 argued | rule 9 |
+| `web/test-web/android-chrome/linux/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/android-chrome/linux/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/android-chrome/linux/floor/no-writable-files/js/pinned` | 🟨 argued | rule 4 |
+| `web/test-web/android-chrome/linux/floor/no-writable-files/js/floor` | 🟨 argued | rule 4 |
+| `web/test-web/android-chrome/linux/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/android-chrome/linux/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/android-firefox/linux/newest/normal/js/pinned` | 🟩 run | pkg: Web Android Firefox (ubuntu-x64) |
+| `web/test-web/android-firefox/linux/newest/normal/js/floor` | 🟨 argued | rule 3 |
+| `web/test-web/android-firefox/linux/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/android-firefox/linux/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/android-firefox/linux/newest/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
+| `web/test-web/android-firefox/linux/newest/no-writable-files/js/floor` | 🟨 argued | rule 3 |
+| `web/test-web/android-firefox/linux/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/android-firefox/linux/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/android-firefox/linux/floor/normal/js/pinned` | 🟧 todo | rule 2 |
+| `web/test-web/android-firefox/linux/floor/normal/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/android-firefox/linux/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/android-firefox/linux/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
+| `web/test-web/android-firefox/linux/floor/no-writable-files/js/pinned` | 🟧 todo | rule 2 |
+| `web/test-web/android-firefox/linux/floor/no-writable-files/js/floor` | 🟧 todo | rule 2 |
+| `web/test-web/android-firefox/linux/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
+| `web/test-web/android-firefox/linux/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
 
 </details>
 
@@ -612,11 +676,11 @@ Rule 10 is argued by its `by` cell and assumes these pairs do not interact: host
 | 3 | `phone=iphone, sdk=floor` | argued | the pinned run on this phone shows the suite on its system; the Dart floor is a language and library floor, which the native floor rows run on Linux, macOS and Windows, and a phone compiles the same Dart | 1 |
 
 
-Rule 1 is argued by its `by` cell and assumes these pairs do not interact: system=linux with cpu=arm64; phone=android with cpu=arm64; check=test-device with sdk=floor; system=linux with sdk=floor; phone=android with sdk=floor; cpu=arm64 with sdk=floor; check=test-device with cpu=arm32; system=linux with cpu=arm32; phone=android with cpu=arm32; cpu=arm32 with sdk=pinned; cpu=arm32 with sdk=floor.
+Rule 1 is argued by its `rests_on` cell and assumes these pairs do not interact: system=linux with cpu=arm64; phone=android with cpu=arm64; check=test-device with sdk=floor; system=linux with sdk=floor; phone=android with sdk=floor; cpu=arm64 with sdk=floor; check=test-device with cpu=arm32; system=linux with cpu=arm32; phone=android with cpu=arm32; cpu=arm32 with sdk=pinned; cpu=arm32 with sdk=floor.
 
-Rule 2 is argued by its `by` cell and assumes these pairs do not interact: check=test-device with sdk=floor; system=linux with sdk=floor; phone=android with sdk=floor; cpu=x64 with sdk=floor.
+Rule 2 is argued by its `rests_on` cell and assumes these pairs do not interact: check=test-device with sdk=floor; system=linux with sdk=floor; phone=android with sdk=floor; cpu=x64 with sdk=floor.
 
-Rule 3 is argued by its `by` cell and assumes these pairs do not interact: check=test-device with sdk=floor; system=macos with sdk=floor; phone=iphone with sdk=floor; cpu=arm64 with sdk=floor.
+Rule 3 is argued by its `rests_on` cell and assumes these pairs do not interact: check=test-device with sdk=floor; system=macos with sdk=floor; phone=iphone with sdk=floor; cpu=arm64 with sdk=floor.
 ### Cannot exist
 
 | Where | Why |

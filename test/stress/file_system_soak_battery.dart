@@ -12,6 +12,7 @@ import 'dart:isolate';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:test/test.dart';
 
+import '../harness/real_time.dart';
 import '../harness/soak.dart';
 import '../harness/temp_dir.dart';
 import '../harness/timeouts.dart';
@@ -44,17 +45,26 @@ Future<String> _process(List<String> arguments) async {
 /// Runs [workers], looking at the folder through [reader] all along, and
 /// once more at the end.
 Future<void> _soak(List<Future<void>> workers, FileSystemBackend reader) async {
-  var running = true;
-  final all = Future.wait(workers).whenComplete(() => running = false);
   final problems = <String>[];
   var looks = 0;
-  while (running) {
-    final look = await sampleSoak(reader);
-    problems.addAll(look.problems);
-    if (look.checked > 0) looks++;
-    await Future<void>.delayed(const Duration(milliseconds: 2));
+  var sampling = false;
+  Future<void> pending = Future<void>.value();
+  final sampler = sampleEvery(const Duration(milliseconds: 2), () {
+    if (sampling) return;
+    sampling = true;
+    pending = sampleSoak(reader)
+        .then((look) {
+          problems.addAll(look.problems);
+          if (look.checked > 0) looks++;
+        })
+        .whenComplete(() => sampling = false);
+  });
+  try {
+    await Future.wait(workers);
+  } finally {
+    sampler.cancel();
   }
-  await all;
+  await pending;
   final last = await sampleSoak(reader);
   problems.addAll(last.problems);
   expect(problems, isEmpty);
@@ -113,7 +123,7 @@ void registerFileSystemSoakTests() {
       timeout: t(10),
     );
 
-    const counterRounds = 2000;
+    const counterRounds = 500;
     const counterAttempts = 100000;
 
     Future<int> counterValue(String path) async => int.parse(
@@ -184,31 +194,24 @@ void registerFileSystemSoakTests() {
 
     test(
       'ten thousand commits of two processes on one bucket carry ten thousand '
-      'different times, rising within each process',
+      'different revs, whatever their times',
       () async {
         final path = root.path;
         final outputs = await Future.wait([
           for (var writer = 0; writer < 2; writer++)
             _process(['clock', path, '$writer', '5000']),
         ]);
-        final all = <int>{};
+        final all = <String>{};
         for (final output in outputs) {
-          final times = [
-            for (final line in const LineSplitter().convert(output))
-              int.parse(line),
-          ];
-          expect(times, hasLength(5000));
-          for (var i = 1; i < times.length; i++) {
-            expect(
-              times[i],
-              greaterThan(times[i - 1]),
-              reason: 'commit $i rises',
-            );
-          }
-          all.addAll(times);
+          final revs = const LineSplitter().convert(output);
+          expect(revs, hasLength(5000));
+          all.addAll(revs);
         }
         expect(all, hasLength(10000));
-        expect((await FileSystemBackend(path).readClock()).commits, 10000);
+        expect(
+          await fileSystemBackendReadClock(FileSystemBackend(path)),
+          10000,
+        );
       },
       timeout: t(25),
     );

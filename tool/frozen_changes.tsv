@@ -1,0 +1,3 @@
+# Allowed changes to frozen readers: path<TAB>sha256<TAB>reason.
+# A file under lib/**/from_N/ whose hash differs from tool/frozen.lock needs a
+# row here with its current hash and a non-empty reason (wall 6).

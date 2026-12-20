@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
@@ -30,7 +31,7 @@ void registerFileSystemReservedFolderTests() {
 
     setUp(() {
       disk = VolatileFileSystem();
-      backend = FileSystemBackend('/store', os: disk);
+      backend = fileSystemBackendWithSeams('/store', os: disk);
     });
 
     test(
@@ -67,7 +68,9 @@ void registerFileSystemReservedFolderTests() {
       // The delete took every stripe, so every lock file is there now.
       final after = await _filesUnder(disk, '/store/.cellar');
       expect(after, containsAll(before));
-      expect(after, hasLength(17));
+      // 16 lock files, the clock, the owner's file (plan A8, group 2) and the
+      // store's format mark: 16 + 1 + 1 + 1 = 19.
+      expect(after, hasLength(19));
       await backend.write('a', _bytes(5));
       expect(await backend.exists('a'), isTrue);
     });
@@ -76,7 +79,7 @@ void registerFileSystemReservedFolderTests() {
       await backend.write('a', _bytes(5));
       final before = await _filesUnder(disk, '/store/.cellar');
       // The default clock of the fake dates every file to 1970.
-      await backend.sweepTombstones();
+      await backend.capabilities.leftovers!.sweep();
       expect(await _filesUnder(disk, '/store/.cellar'), before);
     });
 
@@ -111,7 +114,15 @@ void registerFileSystemReservedFolderTests() {
         'main': backend,
       }, defaultBucket: 'main');
       await cellar.open();
-      for (final key in ['.cellar/clock', '.cellar/locks/0', '.cellar']) {
+      for (final key in [
+        '.cellar',
+        '.cellar/clock',
+        '.cellar/locks/0',
+        '.cellar/format',
+        '.cellar/volumes/db/a',
+        '.cellar-state',
+        'a/.cellar/b',
+      ]) {
         await expectLater(
           cellar.write(key, _bytes(5)),
           throwsA(isA<InvalidKeyError>()),
@@ -119,6 +130,59 @@ void registerFileSystemReservedFolderTests() {
         );
       }
       await cellar.dispose();
+    });
+
+    test('S1: every cellar-owned thing lives inside it: clock, lock files, '
+        'the format mark and the volumes', () async {
+      await backend.write('a', _bytes(5));
+      await backend.capabilities.volumes!.create('db/a');
+
+      final files = await _filesUnder(disk, '/store');
+      expect(files, contains('/store/.cellar/clock'));
+      expect(files, contains('/store/.cellar/format'));
+      expect(
+        files.where((f) => f.startsWith('/store/.cellar/locks/')),
+        isNotEmpty,
+      );
+      expect(await disk.folderExists('/store/.cellar/volumes/db/a'), isTrue);
+      for (final path in files) {
+        if (path == '/store/a' || path == '/store/a.meta.json') continue;
+        expect(
+          path.startsWith('/store/.cellar/'),
+          isTrue,
+          reason: '$path is outside the reserved folder',
+        );
+      }
+    });
+
+    test('S2/S4: an unknown file and folder inside it are skipped whole by '
+        'list, page, an empty and a prefix delete, and the sweep, and stay '
+        'byte for byte', () async {
+      final stranger = Uint8List.fromList(List.generate(300, (i) => i % 251));
+      await disk.createFolder('/store/.cellar');
+      await disk.createFolder('/store/.cellar/stranger-folder');
+      await disk.writeFile('/store/.cellar/stranger', stranger);
+      await disk.writeFile('/store/.cellar/stranger-folder/child', stranger);
+      await backend.write('a/x', _bytes(5));
+      await backend.write('b', _bytes(5));
+      await backend.capabilities.volumes!.create('db/a');
+
+      expect([for (final i in await backend.list('')) i.key], ['a/x', 'b']);
+      final page = await backend.listPage('', limit: 100);
+      expect([for (final e in page.entries) e.key], ['a/x', 'b']);
+
+      await backend.deletePrefix('a/');
+      expect(await backend.capabilities.volumes!.keys(''), ['db/a']);
+      await backend.deletePrefix('');
+      await backend.capabilities.leftovers!.sweep();
+
+      expect(await backend.capabilities.volumes!.keys(''), ['db/a']);
+      expect(await disk.readFile('/store/.cellar/stranger'), stranger);
+      expect(
+        await disk.readFile('/store/.cellar/stranger-folder/child'),
+        stranger,
+      );
+      expect(await backend.list(''), isEmpty);
     });
   });
 

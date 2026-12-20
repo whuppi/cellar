@@ -2,6 +2,8 @@
 /// on, and on the fake disk.
 library;
 
+import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -11,8 +13,10 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:test/test.dart';
 
+import '../../harness/real_time.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
+import '../../harness/step_log.dart';
 
 const _bound = Duration(seconds: 10);
 
@@ -32,7 +36,7 @@ Future<bool> _refusedElsewhere(String path, Duration wait) =>
 List<int> _sixteen(int value) => List.filled(16, value);
 
 /// The operating system's port, counting the files its lock creates.
-final class _CountingOs extends DefaultFileSystemOs {
+final class _CountingOs extends PosixFileSystemOs {
   final List<String> created = [];
 
   @override
@@ -88,10 +92,16 @@ void registerFileSystemLockTests() {
         granted = true;
         return l;
       });
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await givenTime(
+        const Duration(milliseconds: 100),
+        stays: 'the waiting lock is not granted while the file lock is held',
+      );
       expect(granted, isFalse, reason: 'it waits while the lock is held');
       await held.release();
-      await (await waiting.timeout(_bound)).release();
+      await (await waiting.boundedStep(
+        _bound,
+        'the lock request is granted',
+      )).release();
     });
 
     test('is refused to another isolate until it is released', () async {
@@ -117,7 +127,10 @@ void registerFileSystemLockTests() {
       final lines = process.stdout
           .transform(const SystemEncoding().decoder)
           .transform(const LineSplitter());
-      expect(await lines.first.timeout(_bound), 'held');
+      expect(
+        await lines.first.boundedStep(_bound, 'the first line arrives'),
+        'held',
+      );
 
       await expectLater(
         os.lockFile(lock, wait: const Duration(milliseconds: 200)),
@@ -131,9 +144,9 @@ void registerFileSystemLockTests() {
     test('does not block the isolate while it waits', () async {
       final held = await os.lockFile(lock);
       var ticks = 0;
-      final timer = Timer.periodic(
+      final timer = sampleEvery(
         const Duration(milliseconds: 10),
-        (_) => ticks++,
+        () => ticks++,
       );
       await expectLater(
         FileSystemOs.current().lockFile(

@@ -7,8 +7,9 @@ import 'dart:io' show FileSystemException, OSError;
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart' show StorageBackend;
+import 'package:cellar/backend.dart' show StorageBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
@@ -45,8 +46,8 @@ void registerFileSystemVolumeBulkTests() {
     setUp(() {
       disk = _RefusingDisk();
       backends = {
-        'one': FileSystemBackend('/one', os: disk),
-        'two': FileSystemBackend('/two', os: disk),
+        'one': fileSystemBackendWithSeams('/one', os: disk),
+        'two': fileSystemBackendWithSeams('/two', os: disk),
       };
     });
 
@@ -86,31 +87,44 @@ void registerFileSystemVolumeBulkTests() {
       group('with ${prefix == null ? 'no key prefix' : 'a key prefix'}', () {
         final scoped = prefix == null ? '' : '$prefix/';
 
-        test('deletePrefix removes the volumes under the prefix with the '
-            'objects, and names the one that refused', () async {
+        test('deletePrefix deletes the objects under the prefix and leaves '
+            'the volumes alone', () async {
           final cellar = await open(keyPrefix: prefix);
-          disk.refused.add('/volumes/${scoped}p/b/');
 
-          final error = await refusal(cellar.deletePrefix('p/'));
+          await cellar.deletePrefix('p/');
 
-          expect(error.keys, ['p/b']);
           expect(await cellar.listKeys(''), ['q/o2']);
-          expect(await cellar.volumes.list(), ['p/b', 'q/v']);
+          expect(await cellar.volumes.list(), _volumeKeys);
         });
 
-        test('wipeBucket removes every volume of the bucket, and names the one '
-            'that refused', () async {
+        test('deletePrefix(\'\') deletes every object and leaves every volume '
+            'alone', () async {
           final cellar = await open(keyPrefix: prefix);
-          disk.refused.add('/volumes/${scoped}p/b/');
 
-          final error = await refusal(cellar.wipeBucket('one'));
+          await cellar.deletePrefix('');
 
-          expect(error.keys, ['${scoped}p/b']);
           expect(await cellar.listKeys(''), isEmpty);
-          expect(await cellar.volumes.list(), ['p/b']);
+          expect(await cellar.volumes.list(), _volumeKeys);
+          final volume = await cellar.volumes.create('p/a') as VolumeDirectory;
+          expect(await disk.readFile('${volume.path}/f'), _bytes(3));
         });
 
-        test('wipeOnOpen removes the volumes of the bucket, and the open '
+        test(
+          'clearBucket removes every volume of the bucket, and names the one '
+          'that refused',
+          () async {
+            final cellar = await open(keyPrefix: prefix);
+            disk.refused.add('/volumes/${scoped}p/b/');
+
+            final error = await refusal(cellar.clearBucket('one'));
+
+            expect(error.keys, ['${scoped}p/b']);
+            expect(await cellar.listKeys(''), isEmpty);
+            expect(await cellar.volumes.list(), ['p/b']);
+          },
+        );
+
+        test('clearOnOpen removes the volumes of the bucket, and the open '
             'throws one error naming the one that refused', () async {
           final first = await open(keyPrefix: prefix);
           await first.dispose();
@@ -161,7 +175,7 @@ void registerFileSystemVolumeBulkTests() {
           );
         });
 
-        test('copyPrefixAcrossBuckets copies the volumes under the prefix, and '
+        test('copyPrefix copies the volumes under the prefix, and '
             'names the one that changed while it was copied', () async {
           final cellar = await open(keyPrefix: prefix);
           final changing =
@@ -173,12 +187,7 @@ void registerFileSystemVolumeBulkTests() {
           };
 
           final error = await refusal(
-            cellar.copyPrefixAcrossBuckets(
-              fromBucket: 'one',
-              fromPrefix: 'p/',
-              toBucket: 'two',
-              toPrefix: 'copy/',
-            ),
+            cellar.copyPrefix('p/', 'copy/', bucket: 'one', toBucket: 'two'),
           );
 
           expect(error.keys, ['p/b']);

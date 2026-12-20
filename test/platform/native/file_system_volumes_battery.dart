@@ -7,7 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart' show VolumeHost;
+import 'package:cellar/backend.dart' show VolumeHost;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:test/test.dart';
 
@@ -15,6 +15,8 @@ import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
+import '../../harness/step_log.dart';
+import 'cellar_at_path.dart';
 
 const _bound = Duration(seconds: 20);
 
@@ -85,7 +87,7 @@ void registerFileSystemVolumesTests() {
 
         VolumeInUseError? refused;
         try {
-          await host.delete('db/a').timeout(_bound);
+          await host.delete('db/a').boundedStep(_bound, 'the delete finishes');
         } on VolumeInUseError catch (error) {
           refused = error;
         }
@@ -141,7 +143,7 @@ void registerFileSystemVolumesTests() {
             final answers = await Future.wait([
               hostOf(a).create(key),
               hostOf(b).create(key),
-            ]).timeout(_bound);
+            ]).boundedStep(_bound, 'every concurrent call finishes');
             expect(answers[0], answers[1], reason: 'round $i made two volumes');
           }
           expect((await hostOf(a).keys('')).length, 50);
@@ -180,7 +182,7 @@ void registerFileSystemVolumesTests() {
       test('listings, reads, counts and the lifecycle pass are as without '
           'volumes', () async {
         Future<Cellar> open(String root) async {
-          final cellar = Cellar.atPath(
+          final cellar = cellarAtPath(
             root,
             name: 'objects',
             buckets: {
@@ -267,7 +269,7 @@ void registerFileSystemVolumesTests() {
       late Cellar cellar;
 
       setUp(() async {
-        cellar = Cellar.atPath(
+        cellar = cellarAtPath(
           tempDir.path,
           name: 'ops',
           buckets: {'one': const BucketConfig(), 'two': const BucketConfig()},
@@ -286,6 +288,37 @@ void registerFileSystemVolumesTests() {
         expect(await cellar.volumes.list(prefix: 'a/'), ['a/b']);
         expect(await cellar.volumes.list(prefix: 'zz'), isEmpty);
         expect(await cellar.volumes.list(bucket: 'two'), isEmpty);
+      });
+
+      test('forms answers the directory form on the filesystem', () async {
+        expect(await cellar.volumes.forms(), {VolumeForm.directory});
+        expect(await cellar.volumes.forms(bucket: 'two'), {
+          VolumeForm.directory,
+        });
+      });
+
+      test('create takes the directory form or null, and refuses a form the '
+          'store cannot host', () async {
+        final byDefault = await cellar.volumes.create('form/a');
+        final asFolder = await cellar.volumes.create(
+          'form/b',
+          form: VolumeForm.directory,
+        );
+
+        expect(byDefault, isA<VolumeDirectory>());
+        expect(asFolder, isA<VolumeDirectory>());
+        expect(
+          Directory((asFolder as VolumeDirectory).path).existsSync(),
+          isTrue,
+        );
+        await expectLater(
+          cellar.volumes.create('form/c', form: VolumeForm.indexedDb),
+          throwsA(isA<CapabilityMissingError>()),
+        );
+        expect(await cellar.volumes.list(prefix: 'form/'), [
+          'form/a',
+          'form/b',
+        ]);
       });
 
       test('size is 0 for a key with none, and counts the files an engine '
@@ -473,7 +506,7 @@ void registerFileSystemVolumesTests() {
       test(
         'keys of a scope are the caller\'s, and so are the errors',
         () async {
-          final scoped = Cellar.atPath(
+          final scoped = cellarAtPath(
             tempDir.path,
             name: 'scoped',
             keyPrefix: 'user/u1',
@@ -505,7 +538,7 @@ void registerFileSystemVolumesTests() {
 
       test('a bucket setting that is not a volume\'s does not apply: a size '
           'limit leaves the volume alone', () async {
-        final capped = Cellar.atPath(
+        final capped = cellarAtPath(
           tempDir.path,
           name: 'capped',
           buckets: {
@@ -531,7 +564,7 @@ void registerFileSystemVolumesTests() {
       test('a file that changed during a copy fails it with VolumeInUseError '
           'and leaves no staging folder', () async {
         final disk = VolatileFileSystem();
-        final backend = FileSystemBackend('/store', os: disk);
+        final backend = fileSystemBackendWithSeams('/store', os: disk);
         final volume = await hostOf(backend).create('db') as VolumeDirectory;
         await disk.writeFile('${volume.path}/data', _bytes(10));
         await disk.writeFile('${volume.path}/other', _bytes(10));
@@ -560,12 +593,159 @@ void registerFileSystemVolumesTests() {
 
       test('a copy of files that did not change commits', () async {
         final disk = VolatileFileSystem();
-        final backend = FileSystemBackend('/store', os: disk);
+        final backend = fileSystemBackendWithSeams('/store', os: disk);
         final volume = await hostOf(backend).create('db') as VolumeDirectory;
         await disk.writeFile('${volume.path}/data', _bytes(10));
         await hostOf(backend).copyTo('db', hostOf(backend), 'copy');
         expect(await hostOf(backend).size('copy'), 10);
       });
+    });
+
+    group('the cache root refuses a volume', () {
+      late Directory support;
+      late Directory cache;
+
+      setUp(() async {
+        support = await makeTempDir('cellar_support_');
+        cache = await makeTempDir('cellar_cache_');
+      });
+      tearDown(() async {
+        await support.delete(recursive: true);
+        await cache.delete(recursive: true);
+      });
+
+      Future<Cellar> openPlaced(BucketConfig thumbs) async {
+        final cellar = Cellar(
+          name: 'app',
+          roots: StorageRoots(persistent: support.path, purgeable: cache.path),
+          buckets: {'main': const BucketConfig(), 'thumbs': thumbs},
+          defaultBucket: 'main',
+        );
+        await cellar.open();
+        addTearDown(cellar.dispose);
+        return cellar;
+      }
+
+      final inCache = BucketConfig(
+        lifecycle: const Lifecycle.cache(maxBytes: 1024),
+      );
+
+      test('create in a bucket under the cache root throws, names the bucket, '
+          'and leaves no folder and no record', () async {
+        final cellar = await openPlaced(inCache);
+
+        await expectLater(
+          cellar.volumes.create('db/a', bucket: 'thumbs'),
+          throwsA(
+            isA<ArgumentError>().having(
+              (error) => error.invalidValue,
+              'invalidValue',
+              'thumbs',
+            ),
+          ),
+        );
+        expect(await cellar.volumes.list(bucket: 'thumbs'), isEmpty);
+        expect(
+          cache
+              .listSync(recursive: true)
+              .where((entity) => entity.path.contains('volumes')),
+          isEmpty,
+          reason: 'no volumes folder was made under the cache root',
+        );
+      }, timeout: t(10));
+
+      test('the same bucket outside the cache root makes the volume', () async {
+        final cellar = await openPlaced(
+          BucketConfig(
+            lifecycle: const Lifecycle.cache(maxBytes: 1024, purgeable: false),
+          ),
+        );
+
+        final volume = await cellar.volumes.create('db/a', bucket: 'thumbs');
+
+        expect(volume, isA<VolumeDirectory>());
+        expect(
+          Directory((volume as VolumeDirectory).path).existsSync(),
+          isTrue,
+        );
+        expect(await cellar.volumes.list(bucket: 'thumbs'), ['db/a']);
+      }, timeout: t(10));
+
+      test('a copy and a move into a bucket under the cache root throw and '
+          'change nothing at the source', () async {
+        final cellar = await openPlaced(inCache);
+        final source = await cellar.volumes.create('src') as VolumeDirectory;
+
+        await expectLater(
+          cellar.volumes.copy('src', 'dst', toBucket: 'thumbs'),
+          throwsA(isA<ArgumentError>()),
+        );
+        await expectLater(
+          cellar.volumes.move('src', 'dst', toBucket: 'thumbs'),
+          throwsA(isA<ArgumentError>()),
+        );
+
+        expect(await cellar.volumes.list(), ['src']);
+        expect(await cellar.volumes.list(bucket: 'thumbs'), isEmpty);
+        expect(Directory(source.path).existsSync(), isTrue);
+      }, timeout: t(10));
+
+      test(
+        'a bucket move or prefix copy that would bring a volume into a bucket '
+        'under the cache root refuses before any object moves',
+        () async {
+          final cellar = await openPlaced(inCache);
+          await cellar.volumes.create('src');
+          await cellar.write('o1', Uint8List.fromList([1]));
+
+          await expectLater(
+            cellar.moveBucket(fromBucket: 'main', toBucket: 'thumbs'),
+            throwsA(isA<ArgumentError>()),
+          );
+          await expectLater(
+            cellar.copyPrefix('', '', bucket: 'main', toBucket: 'thumbs'),
+            throwsA(isA<ArgumentError>()),
+          );
+
+          expect(await cellar.listKeys(''), ['o1']);
+          expect(await cellar.volumes.list(), ['src']);
+          expect(await cellar.volumes.list(bucket: 'thumbs'), isEmpty);
+        },
+        timeout: t(10),
+      );
+
+      test(
+        'keys, size and delete answer in a bucket under the cache root',
+        () async {
+          final cellar = await openPlaced(inCache);
+
+          expect(await cellar.volumes.list(bucket: 'thumbs'), isEmpty);
+          expect(await cellar.volumes.size('db/a', bucket: 'thumbs'), 0);
+          await cellar.volumes.delete('db/a', bucket: 'thumbs');
+        },
+        timeout: t(10),
+      );
+
+      test(
+        'a cellar over a path it was given makes a volume in any bucket',
+        () async {
+          final folder = await makeTempDir('cellar_at_path_volumes_');
+          addTearDown(() => folder.delete(recursive: true));
+          final cellar = cellarAtPath(
+            folder.path,
+            name: 'app',
+            buckets: {'main': const BucketConfig(), 'thumbs': inCache},
+            defaultBucket: 'main',
+          );
+          await cellar.open();
+          addTearDown(cellar.dispose);
+
+          final volume = await cellar.volumes.create('db/a', bucket: 'thumbs');
+
+          expect(volume, isA<VolumeDirectory>());
+        },
+        timeout: t(10),
+      );
     });
   });
 }
@@ -573,8 +753,11 @@ void registerFileSystemVolumesTests() {
 /// A host of another substrate than the filesystem.
 final class _OtherHost implements VolumeHost {
   @override
-  Future<Volume> create(String key) =>
+  Future<Volume> create(String key, {VolumeForm? form}) =>
       Future.value(const VolumeIndexedDb(key: 'k', databaseName: 'n'));
+
+  @override
+  Future<Set<VolumeForm>> forms() async => const {};
 
   @override
   Future<List<String>> keys(String prefix) async => const [];

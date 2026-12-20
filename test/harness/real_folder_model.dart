@@ -1,7 +1,7 @@
 // vm-only: builds FileSystemBackends over a real folder.
 import 'dart:io';
 
-import 'package:cellar/cellar_lowlevel.dart' hide FileSystemBackend;
+import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:test/test.dart';
 
@@ -36,7 +36,7 @@ void runRealFolderModel({
     try {
       await tempRoot.delete(recursive: true);
     } on FileSystemException {
-      // Best-effort cleanup of a scratch folder.
+      // A failed delete is ignored: the folder is left in the temp area.
     }
   });
 

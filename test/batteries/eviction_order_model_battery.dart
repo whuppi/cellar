@@ -8,13 +8,14 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart' show EvictionOrder, Lifecycle;
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
 import 'package:cellar/src/core/key_hash.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
-import '../harness/atomic_backend.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/step_log.dart';
 
 const _bound = Duration(seconds: 10);
 
@@ -104,14 +105,11 @@ void runEvictionOrderModelBattery({required int seeds, int steps = 150}) {
       final memory = InMemoryBackend();
       return (backend: memory, restamp: memory.setLastModified);
     },
-    'ChunkedBackend over a chunk store': () {
-      final memory = InMemoryBackend();
+    'PartStoreBackend over MemoryPartStore': () {
+      final store = MemoryPartStore(maxValueBytes: 64 * 1024);
       return (
-        backend: ChunkedBackend(inner: AtomicBackend(memory), chunkSize: 64),
-        restamp: (String key, DateTime when) => memory.setLastModified(
-          '$key${ChunkedBackend.manifestSuffix}',
-          when,
-        ),
+        backend: PartStoreBackend(store: store, partSize: 64),
+        restamp: store.restampRecord,
       );
     },
   };
@@ -143,7 +141,6 @@ Future<int> _run(_Stack stack, int seed, int steps) async {
   final turnover = evictTo ?? _limit;
   final evicted = <String>[];
   final runner = LifecycleRunner(
-    pageSize: 5,
     onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
   );
   runner.register(
@@ -189,13 +186,15 @@ Future<int> _run(_Stack stack, int seed, int steps) async {
       final key = _keys[random.nextInt(_keys.length)];
       if (pick < 40) {
         final size = 5 + random.nextInt(36);
-        await scope.write(key, Uint8List(size)).timeout(_bound);
+        await scope
+            .write(key, Uint8List(size))
+            .boundedStep(_bound, 'the write finishes');
         final time = ++clock;
         stack.restamp(key, DateTime.utc(2020).add(Duration(minutes: time)));
         model.objects[key] = (size: await storedSize(key), time: time);
         log.add('write $key $size');
       } else if (pick < 50) {
-        await scope.delete(key).timeout(_bound);
+        await scope.delete(key).boundedStep(_bound, 'the delete finishes');
         model.objects.remove(key);
         log.add('delete $key');
       } else if (pick < 75) {
@@ -204,7 +203,9 @@ Future<int> _run(_Stack stack, int seed, int steps) async {
         log.add('read $key');
       } else if (pick < 92) {
         evicted.clear();
-        await runner.evaluate('m').timeout(_bound);
+        await runner
+            .evaluate('m')
+            .boundedStep(_bound, 'the evaluation finishes');
         final expected = model.pass(_limit, turnover, turnover);
         evictions += evicted.length;
         log.add('pass => ${evicted.join(' ')}');
@@ -212,7 +213,9 @@ Future<int> _run(_Stack stack, int seed, int steps) async {
       } else {
         final bytes = random.nextInt(_limit + 1);
         evicted.clear();
-        await runner.shrinkTo('m', bytes).timeout(_bound);
+        await runner
+            .shrinkTo('m', bytes)
+            .boundedStep(_bound, 'the shrink to the limit finishes');
         final expected = model.pass(bytes, bytes, turnover);
         evictions += evicted.length;
         log.add('shrinkTo $bytes => ${evicted.join(' ')}');

@@ -5,8 +5,9 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart' show WriteOptions;
+import 'package:cellar/backend.dart' show WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';
@@ -217,7 +218,7 @@ void registerFileSystemKillTests() {
         'and the key holds one body whole', () async {
       final disk = VolatileFileSystem();
       var names = 0;
-      final backend = FileSystemBackend(
+      final backend = fileSystemBackendWithSeams(
         '/store',
         os: disk,
         tempName: () => (names++).toRadixString(16).padLeft(16, '0'),
@@ -238,7 +239,9 @@ void registerFileSystemKillTests() {
       final read = String.fromCharCodes(await backend.read('k'));
       expect(read, anyOf('aaaaaaaa', 'bbbbbbbb'));
       expect([for (final info in await backend.list('')) info.key], ['k']);
-      expect(names, 2);
+      // Derived: each commit names two temps, its body's and its sidecar's, and
+      // the two writes commit once each: 2 × 2 = 4.
+      expect(names, 4);
     });
 
     group('copy', () {

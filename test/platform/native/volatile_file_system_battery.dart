@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:test/test.dart';
 
+import '../../harness/step_log.dart';
 import '../../harness/volatile_file_system.dart';
 
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
@@ -52,6 +53,27 @@ Future<Set<String>> describe(List<VolatileFileSystem> states) async => {
 };
 
 void registerVolatileFileSystemTests() {
+  group('a loop on the volatile file system', () {
+    test('reaches a timer of its own, so a bound names it', () async {
+      final disk = VolatileFileSystem();
+      var stop = false;
+      Future<void> spin() async {
+        while (!stop) {
+          await disk.fileExists('x');
+        }
+      }
+
+      await expectLater(
+        spin().boundedStep(
+          const Duration(milliseconds: 200),
+          'a bound names the spinning loop',
+        ),
+        throwsA(isA<TestFailure>()),
+      );
+      stop = true;
+    });
+  });
+
   group('what every call sees', () {
     test('pending work is visible at once', () async {
       final fs = await diskWithFolder();

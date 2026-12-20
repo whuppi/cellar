@@ -3,9 +3,17 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/sidecar.dart'
+    show sidecarMarkField, sidecarMarkVersion;
 import 'package:cellar/src/core/key_validation.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
+    show decryptTempMarker;
+import 'package:cellar/src/backends/part_store/part_store_backend.dart'
+    show partStoreFormatMarkKey;
+import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
@@ -49,14 +57,23 @@ void registerFrozenStringsTests() {
       },
     );
 
-    test('chunk record markers', () {
-      expect(ChunkedBackend.manifestSuffix, '__manifest');
-      expect(ChunkedBackend.generationPrefix, '__g');
-      expect(ChunkedBackend.chunkPrefix, '__c');
+    test('the part-store format mark key', () {
+      expect(partStoreFormatMarkKey, '.cellar/format');
     });
 
-    test('encrypted temp marker', () {
-      expect(EncryptedBackend.decryptTempMarker, '.__decrypted.');
+    test('the old chunk record markers are frozen in the upgrade', () {
+      final source = _read(
+        'lib/src/decorators/chunked_upgrade/from_1/chunked_from_1_reader.dart',
+      );
+      expect(source, contains("'__manifest'"));
+      expect(source, contains("'__g'"));
+      expect(source, contains("'__c'"));
+    });
+
+    test('encrypted temp marker and its hidden mark key', () {
+      expect(decryptTempMarker, '.__decrypted.');
+      expect(encryptedStateKey, '.cellar-state-encrypted');
+      expect(stateKey, '.cellar-state');
     });
 
     test('the default bucket name', () {
@@ -109,9 +126,22 @@ void registerFrozenStringsTests() {
 
       await backend.write('k', Uint8List.fromList([1, 2, 3]), options);
       var written = sidecar();
-      expect(keysOf(written), {'contentType', 'metadata', 'body', 'previous'});
+      expect(keysOf(written), {
+        sidecarMarkField,
+        'contentType',
+        'metadata',
+        'body',
+        'rev',
+        'previous',
+      });
+      expect(written[sidecarMarkField], sidecarMarkVersion);
       expect(keysOf(written['body']), {'size', 'modified', 'crc32'});
-      expect(keysOf(written['previous']), {'contentType', 'metadata', 'body'});
+      expect(keysOf(written['previous']), {
+        sidecarMarkField,
+        'contentType',
+        'metadata',
+        'body',
+      });
       expect((written['previous']! as Map)['body'], isNull);
 
       await backend.write('k', Uint8List.fromList([4, 5]), options);
@@ -145,45 +175,37 @@ void registerFrozenStringsTests() {
       expect((await backend.list('')).single.metadata, {'album': 'trip'});
     });
 
-    test('chunk records are "<key>__g<gen>__c<index>" beside '
-        '"<key>__manifest"', () async {
-      final backing = InMemoryBackend();
-      final chunked = ChunkedBackend(inner: backing, chunkSize: 4);
-      addTearDown(chunked.dispose);
+    test('a part-store record is a map of named fields at the object key, '
+        'with a format mark record', () async {
+      final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+      final engine = PartStoreBackend(store: store, partSize: 4);
+      addTearDown(engine.dispose);
 
-      await chunked.write('doc', Uint8List.fromList(List.filled(10, 7)));
+      await engine.write('doc', Uint8List.fromList(List.filled(10, 7)));
 
-      final keys = (await backing.list('')).map((o) => o.key).toSet();
-      final generation = (await chunked.manifestFor('doc'))!.generation;
-      expect(keys, {
-        'doc__g${generation}__c0',
-        'doc__g${generation}__c1',
-        'doc__g${generation}__c2',
-        'doc__manifest',
-      });
-    });
-
-    test('the chunk manifest carries generation, chunkCount, '
-        'totalSize', () async {
-      final backing = InMemoryBackend();
-      final chunked = ChunkedBackend(inner: backing, chunkSize: 4);
-      addTearDown(chunked.dispose);
-
-      await chunked.write('doc', Uint8List.fromList(List.filled(10, 7)));
-
-      final manifest = await backing.head('doc__manifest');
-      expect(manifest!.metadata.keys.toSet(), {
-        'generation',
-        'chunkCount',
-        'totalSize',
-      });
-      expect(
-        manifest.metadata['generation'],
-        matches(RegExp(r'^[1-9][0-9]{9,14}$')),
-        reason: 'a random generation: at least 10^9, at most 15 digits',
+      final mark = jsonDecode(
+        utf8.decode((await store.readRecord(partStoreFormatMarkKey))!.value),
       );
-      expect(manifest.metadata['chunkCount'], '3');
-      expect(manifest.metadata['totalSize'], '10');
+      expect(mark, {'v': 1, 'born': 1});
+      final record = jsonDecode(
+        utf8.decode((await store.readRecord('doc'))!.value),
+      ) as Map;
+      expect(record.keys.toSet(), {
+        'v',
+        'rev',
+        'generation',
+        'partCount',
+        'partSize',
+        'size',
+        'contentType',
+        'metadata',
+        'writtenAt',
+      });
+      expect(record['partCount'], 3);
+      expect(record['partSize'], 4);
+      expect(record['size'], 10);
+      expect(store.partGenerations, {record['generation']});
+      expect(store.partIndices(record['generation']! as String), [0, 1, 2]);
     });
 
     test('the encrypted sidecar carries encrypted and originalSize', () async {
@@ -210,7 +232,10 @@ void registerFrozenStringsTests() {
         name: 'frozen_app',
         buckets: {'main': const BucketConfig()},
         defaultBucket: 'main',
-        roots: StorageRoots(support: dir.path, cache: '${dir.path}/cache'),
+        roots: StorageRoots(
+          persistent: dir.path,
+          purgeable: '${dir.path}/cache',
+        ),
       );
       await cellar.open();
       addTearDown(cellar.dispose);
@@ -225,23 +250,61 @@ void registerFrozenStringsTests() {
     // The VM cannot construct an IndexedDB backend, so these are pinned as
     // source text. Every fragment is free of renamed identifiers.
     test('the IndexedDB object stores and the volume name shape', () {
-      final source = _read(
+      final backend = _read(
         'lib/src/backends/indexed_db/indexed_db_backend_web.dart',
       );
-      expect(source, contains("static const _storeName = 'files';"));
-      expect(source, contains("static const _volumesStore = 'volumes';"));
-      expect(
-        source,
-        contains("static const _tombstonePrefix = '.tombstone/';"),
+      final store = _read('lib/src/backends/indexed_db/indexed_db_store.dart');
+      final schema = _read(
+        'lib/src/backends/indexed_db/format/indexed_db_schema.dart',
       );
-      expect(source, contains('static const _dbVersion = 3;'));
-      expect(
-        source,
-        contains("static const _legacyRegistryStore = 'engines';"),
+      final format = _read(
+        'lib/src/backends/indexed_db/format/indexed_db_format.dart',
       );
-      expect('__volume__'.allMatches(source).length, 1);
-      expect(source, contains("db.createObjectStore(_storeName)"));
-      expect(source, contains("db.createObjectStore(_volumesStore)"));
+      final names = _read(
+        'lib/src/backends/indexed_db/layout/indexed_db_names.dart',
+      );
+      expect(
+        names,
+        contains("const String indexedDbObjectsStore = 'objects';"),
+      );
+      expect(names, contains("const String indexedDbPartsStore = 'parts';"));
+      expect(
+        names,
+        contains("const String indexedDbReservedStore = 'reserved';"),
+      );
+      expect(
+        names,
+        contains("const String indexedDbVolumesKind = 'volumes/';"),
+      );
+      expect(
+        names,
+        contains("const String indexedDbTombstonePrefix = '.tombstone/';"),
+      );
+      expect(names, contains("const String indexedDbCommitsKey = 'commits';"));
+      expect(names, contains("const String indexedDbFormatKey = 'format';"));
+      expect(schema, contains('const int indexedDbSchemaVersion = 2;'));
+      expect(format, contains('const int indexedDbFormatVersion = 2;'));
+      expect(backend, isNot(contains("'engines'")));
+      expect(store, isNot(contains("'engines'")));
+      expect('__volume__'.allMatches(backend).length, 1);
+      expect(
+        _read(
+          'lib/src/decorators/encrypted/format/from_1/'
+          'encrypted_from_1_leftovers.dart',
+        ),
+        contains("const String decryptTempMarker = '.__decrypted.';"),
+      );
+      expect(
+        _read('lib/src/backends/file_system/format/file_system_format.dart'),
+        contains("const String formatMarkName = 'format';"),
+      );
+      expect(
+        schema,
+        contains('db.createObjectStore(indexedDbFrom1FilesStore)'),
+      );
+      expect(schema, contains('db.createObjectStore(indexedDbObjectsStore)'));
+      expect(schema, contains('db.createObjectStore(indexedDbPartsStore)'));
+      expect(schema, contains('db.createObjectStore(indexedDbReservedStore)'));
     });
 
     test('a web bucket is one IndexedDB database named '

@@ -1,0 +1,23 @@
+{
+  "form": "encryption_geometry",
+  "shape": "buffered write (header carries originalSize)",
+  "source": "test/fixtures/stores/chunked/format_1/at_1.0.0/encrypted-fs/plain__manifest.meta.json and fixture.dart's FixtureEncryptor header layout; plain object size 150",
+  "record": {
+    "header": {"originalSize": 150, "chunkSize": 64, "chunkCount": 3},
+    "headerSize": 32,
+    "macSize": 4,
+    "storedSize": 194,
+    "metadata": {
+      "encrypted": "true",
+      "originalSize": "150"
+    }
+  },
+  "expect": {
+    "namedSize": 150,
+    "resolved": {
+      "originalSize": 150,
+      "chunkCount": 3,
+      "source": "header"
+    }
+  }
+}

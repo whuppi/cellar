@@ -24,8 +24,16 @@ import 'package:cellar/src/core/volume.dart';
 abstract interface class VolumeHost {
   /// Creates the volume at [key] when there is none; nothing is done when it
   /// exists. Never touches what an engine keeps in it; asking twice answers
-  /// the same volume, also when two instances ask at once.
-  Future<Volume> create(String key);
+  /// the same volume, also when two instances ask at once. [form] is the form
+  /// a new volume takes; null asks for the host's default. A key that has a
+  /// volume keeps its form. Throws `CapabilityMissingError` when this host
+  /// cannot host [form].
+  Future<Volume> create(String key, {VolumeForm? form});
+
+  /// The forms this host can host now, asked of the store itself. It says
+  /// what this host can make, never what an engine can open. Never empty
+  /// where the host offers volumes.
+  Future<Set<VolumeForm>> forms();
 
   /// The keys that have a volume and begin with [prefix] (a raw string
   /// prefix), sorted.

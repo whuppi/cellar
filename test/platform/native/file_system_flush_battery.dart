@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
@@ -32,8 +33,8 @@ void registerFileSystemFlushTests() {
             runs: true,
             flushesFolders: !Platform.isWindows,
           ),
-          'DefaultFileSystemOs': (
-            os: DefaultFileSystemOs(),
+          'PosixFileSystemOs': (
+            os: PosixFileSystemOs(),
             runs: !Platform.isWindows,
             flushesFolders: true,
           ),
@@ -71,6 +72,12 @@ void registerFileSystemFlushTests() {
           test('flushes nothing when given nothing at $level', () async {
             await kind.os.flush(files: [], folders: [], level: level);
           }, skip: kind.runs ? false : 'needs another host OS');
+
+          test('a folder flush is a no-op at $level where the OS has none: a '
+              'folder that is not there is not an error', () async {
+            final missing = '${dir.path}/missing';
+            await kind.os.flush(files: [], folders: [missing], level: level);
+          }, skip: kind.flushesFolders ? 'this OS flushes folders' : false);
         }
 
         test('throws for a file that is not there, and names it', () async {
@@ -106,7 +113,7 @@ void registerFileSystemFlushTests() {
     test('a POSIX failure names the call and the path', () async {
       final missing = '${dir.path}/missing';
       await expectLater(
-        DefaultFileSystemOs().flush(
+        PosixFileSystemOs().flush(
           files: [missing],
           folders: [],
           level: Durability.relaxed,
@@ -122,7 +129,7 @@ void registerFileSystemFlushTests() {
     test(
       'createFolder reports the folders it created, outermost first',
       () async {
-        final os = DefaultFileSystemOs();
+        final os = PosixFileSystemOs();
         final deep = '${dir.path}/a/b/c';
         expect(await os.createFolder(deep), [
           '${dir.path}/a',

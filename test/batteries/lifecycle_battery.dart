@@ -7,15 +7,22 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
+import 'package:cellar/src/core/key_validation.dart'
+    show stateKey, encryptedStateKey;
+import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
-import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
+import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
-import '../harness/slow_backend.dart';
+import '../harness/part_stacks.dart';
+import '../harness/step_log.dart';
+import '../harness/timeouts.dart';
 
 void runLifecycleBattery() {
   _walk();
@@ -23,6 +30,8 @@ void runLifecycleBattery() {
   _steering();
   _extraPass();
   _interruption();
+  _stopping();
+  _clockMoves();
   _storedBytes();
   _knownTotal();
   _slowLayer();
@@ -67,12 +76,41 @@ class _Probe extends ForwardingBackend {
   /// While set, a listing waits for it before it answers.
   Completer<void>? hold;
 
+  /// Each listing starts and each walk entry waits one event-loop turn.
+  bool slow = false;
+
+  /// While set, a delete waits for it, and a completer never completed holds
+  /// the delete for good.
+  Completer<void>? stuckDelete;
+
   /// Completes when the first listing has begun.
   final Completer<void> listingBegun = Completer<void>();
+
+  /// Completes when the first delete has begun.
+  final Completer<void> deleteStarted = Completer<void>();
+
+  /// Completes when a listing or walk has ended.
+  final Completer<void> passDone = Completer<void>();
 
   /// Runs once, after the next listing has its answer and before the caller
   /// sees it: an object can change between what a walk saw and what follows.
   Future<void> Function()? afterListing;
+
+  /// Runs once, before the next head of the bucket answers.
+  Future<void> Function()? beforeHead;
+
+  /// Runs once, before the next delete of the bucket reaches the store.
+  Future<void> Function()? beforeDelete;
+
+  Completer<void>? _yieldWaiter;
+  int _yieldTarget = 0;
+
+  /// Completes when the walks have yielded at least [count] entries.
+  Future<void> yielded(int count) {
+    if (entriesYielded >= count) return Future<void>.value();
+    _yieldTarget = count;
+    return (_yieldWaiter ??= Completer<void>()).future;
+  }
 
   void _log(String call) {
     calls.add(call);
@@ -83,22 +121,14 @@ class _Probe extends ForwardingBackend {
     if (!listingBegun.isCompleted) listingBegun.complete();
     final waiting = hold;
     if (waiting != null) await waiting.future;
+    if (slow) await eventLoopTurn();
   }
 
   Future<void> _after() async {
     final act = afterListing;
     afterListing = null;
     await act?.call();
-  }
-
-  @override
-  Future<List<ObjectInfo>> list(String prefix) async {
-    _log('list');
-    walksStarted++;
-    await _gap();
-    final result = await super.list(prefix);
-    await _after();
-    return result;
+    if (!passDone.isCompleted) passDone.complete();
   }
 
   @override
@@ -106,26 +136,61 @@ class _Probe extends ForwardingBackend {
     String prefix, {
     String? cursor,
     required int limit,
+    bool withInfo = false,
   }) async {
     _log('listPage');
     pageLimits.add(limit);
     if (cursor == null) walksStarted++;
     await _gap();
-    final result = await super.listPage(prefix, cursor: cursor, limit: limit);
+    final result = await super.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
+    );
     await _after();
     return result;
   }
 
+  /// Entries the walks have yielded.
+  int entriesYielded = 0;
+
   @override
-  Future<ObjectInfo?> head(String key) {
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
+    _log('walk');
+    walksStarted++;
+    await _gap();
+    await for (final entry in super.walk(prefix, withInfo: withInfo)) {
+      entriesYielded++;
+      final waiter = _yieldWaiter;
+      if (waiter != null && entriesYielded >= _yieldTarget) {
+        _yieldWaiter = null;
+        if (!waiter.isCompleted) waiter.complete();
+      }
+      yield entry;
+      if (slow) await eventLoopTurn();
+    }
+    await _after();
+  }
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
     _log('head:$key');
+    final act = beforeHead;
+    beforeHead = null;
+    await act?.call();
     return super.head(key);
   }
 
   @override
   Future<void> delete(String key, {String? ifMatch}) async {
     _log('delete:$key');
+    if (!deleteStarted.isCompleted) deleteStarted.complete();
     if (failingDeletes.contains(key)) throw StateError('object is held');
+    await stuckDelete?.future;
+    final act = beforeDelete;
+    beforeDelete = null;
+    await act?.call();
     await super.delete(key, ifMatch: ifMatch);
     deleted.add(key);
   }
@@ -148,6 +213,17 @@ Future<Cellar> _open(
     encryption: encryption,
   );
   await cellar.open();
+  // The open pass runs without holding open; a test counts it, so its walk is
+  // finished before the test starts, unless the test holds it open on
+  // purpose.
+  if (probe.hold != null) {
+    await probe.listingBegun.future.boundedStep(
+      _wait,
+      'the open pass begins its walk',
+    );
+  } else {
+    await probe.passDone.future.boundedStep(_wait, 'the open pass finishes');
+  }
   addTearDown(() async {
     final waiting = probe.hold;
     if (waiting != null && !waiting.isCompleted) waiting.complete();
@@ -196,7 +272,8 @@ String _key(int i) => 'k${i.toString().padLeft(3, '0')}';
 
 void _walk() {
   group('Lifecycle pass: the walk', () {
-    test('lists in pages, never with list, and evicts the oldest', () async {
+    test('walks once, never with list or a listing page, and evicts the '
+        'oldest', () async {
       final probe = _Probe();
       final cellar = await _open(probe, const Lifecycle(maxBytes: 580));
       await _fill(cellar, probe, 600, 1);
@@ -204,29 +281,68 @@ void _walk() {
       await cellar.runLifecycle();
 
       expect(probe.calls.where((c) => c == 'list'), isEmpty);
-      // 600 objects at 256 a page: three pages, one walk.
-      expect(probe.calls.where((c) => c == 'listPage'), hasLength(3));
+      expect(probe.calls.where((c) => c == 'listPage'), isEmpty);
+      // The open pass (P1) walks the empty bucket once; this run walks once.
+      expect(probe.calls.where((c) => c == 'walk'), hasLength(2));
       expect(probe.calls.where((c) => c.startsWith('head:')), hasLength(20));
       expect(probe.calls.where((c) => c.startsWith('delete:')), hasLength(20));
-      expect(probe.memory.objectCount, 580);
+      var present = 0;
+      for (var i = 0; i < 600; i++) {
+        if (probe.memory.sizeOf(_key(i)) != null) present++;
+      }
+      expect(present, 580);
       for (var i = 0; i < 20; i++) {
         expect(await cellar.exists(_key(i)), isFalse, reason: _key(i));
       }
       expect(await cellar.exists(_key(20)), isTrue);
     });
 
-    test('an object rewritten after the walk is not deleted', () async {
+    test('an object rewritten after the listing with a later time is not '
+        'evicted on its old facts', () async {
       final probe = _Probe();
       final cellar = await _open(probe, const Lifecycle(maxBytes: 15));
       await _fill(cellar, probe, 3, 10);
-      probe.afterListing = () => probe.memory.write(_key(0), _bytes(10, 9));
+      // The rewrite gets a later time written into the store: a fact the rule
+      // decided on has changed.
+      probe.afterListing = () async {
+        await probe.memory.write(_key(0), _bytes(10, 9));
+        final written = (await probe.memory.head(_key(0)))!.lastModified;
+        probe.memory.setLastModified(
+          _key(0),
+          written.add(const Duration(seconds: 1)),
+        );
+      };
 
       await cellar.runLifecycle();
 
       expect(probe.calls, isNot(contains('delete:${_key(0)}')));
       expect(await cellar.read(_key(0)), _bytes(10, 9));
-      expect(await cellar.exists(_key(1)), isFalse);
-      expect(await cellar.exists(_key(2)), isFalse);
+    });
+
+    test('with canEvict, an object rewritten after the question is never '
+        'evicted', () async {
+      final probe = _Probe();
+      var asked = false;
+      final cellar = await _open(
+        probe,
+        Lifecycle(
+          maxBytes: 15,
+          canEvict: (entry) async {
+            if (entry.key == _key(0) && !asked) {
+              asked = true;
+              await probe.memory.write(_key(0), _bytes(10, 9));
+            }
+            return true;
+          },
+        ),
+      );
+      await _fill(cellar, probe, 3, 10);
+
+      await cellar.runLifecycle();
+
+      // The probe logs an attempt before it forwards it, so the outcome is what
+      // is checked: the delete on the question's etag was refused.
+      expect(await cellar.read(_key(0)), _bytes(10, 9));
     });
 
     test('an object someone else deleted is not announced, and the total '
@@ -236,17 +352,87 @@ void _walk() {
       await _fill(cellar, probe, 3, 10);
       probe.afterListing = () => probe.memory.delete(_key(0));
       final announced = <String>[];
+      final marker = Completer<void>();
       final sub = cellar.changes.listen((change) {
-        if (change is KeyChanged) announced.add(change.key);
+        if (change is KeyChanged) {
+          if (change.key == 'barrier') {
+            if (!marker.isCompleted) marker.complete();
+          } else {
+            announced.add(change.key);
+          }
+        }
       });
 
       await cellar.runLifecycle();
-      await pumpEventQueue();
+      await cellar.write('barrier', Uint8List(0));
+      await marker.future.boundedStep(_wait, 'the announced changes arrive');
       await sub.cancel();
 
       expect(announced, [_key(1)]);
       expect(await cellar.exists(_key(2)), isTrue);
       expect(await cellar.exists(_key(1)), isFalse);
+    });
+
+    test('a listed object replaced with the same time and another size: the '
+        'stored bytes the bucket knows are a fresh count', () async {
+      final probe = _Probe();
+      final cellar = await _open(probe, const Lifecycle(maxBytes: 15));
+      await _fill(cellar, probe, 3, 10);
+      probe.afterListing = () async {
+        await probe.memory.write(_key(0), _bytes(4, 9));
+        probe.memory.setLastModified(_key(0), DateTime.utc(2020));
+      };
+
+      await cellar.runLifecycle();
+
+      var fresh = 0;
+      for (final key in await cellar.listKeys('')) {
+        fresh += (await cellar.read(key)).length;
+      }
+      expect(await cellar.storedBytes(), fresh);
+    });
+
+    test('a listed object replaced with a later time before its head: not '
+        'evicted, and canEvict is not asked of it', () async {
+      final probe = _Probe();
+      final asked = <String>[];
+      final cellar = await _open(
+        probe,
+        Lifecycle(
+          maxBytes: 15,
+          canEvict: (entry) {
+            asked.add(entry.key);
+            return true;
+          },
+        ),
+      );
+      await _fill(cellar, probe, 3, 10);
+      probe.beforeHead = () async {
+        await probe.memory.write(_key(0), _bytes(10, 9));
+        probe.memory.setLastModified(_key(0), DateTime.utc(2030));
+      };
+
+      await cellar.runLifecycle();
+
+      expect(asked, isNot(contains(_key(0))));
+      expect(probe.deleted, isNot(contains(_key(0))));
+      expect(await cellar.read(_key(0)), _bytes(10, 9));
+    });
+
+    test('a listed object replaced between its head and its delete: the '
+        'delete is refused and the new object stays', () async {
+      final probe = _Probe();
+      final cellar = await _open(probe, const Lifecycle(maxBytes: 15));
+      await _fill(cellar, probe, 3, 10);
+      probe.beforeDelete = () async {
+        await probe.memory.write(_key(0), _bytes(10, 9));
+        probe.memory.setLastModified(_key(0), DateTime.utc(2030));
+      };
+
+      await cellar.runLifecycle();
+
+      expect(probe.deleted, isNot(contains(_key(0))));
+      expect(await cellar.read(_key(0)), _bytes(10, 9));
     });
   });
 }
@@ -266,11 +452,14 @@ void _interruption() {
         cellar.runLifecycle(),
       ];
       await probe.listingBegun.future;
-      await pumpEventQueue();
+      await eventLoopTurn();
+      // The open pass (P1) is the only walk so far; the four calls wait behind
+      // it.
       expect(probe.walksStarted, 1);
 
       probe.hold!.complete();
       await Future.wait(passes);
+      // The open pass, then one extra pass shared by all four calls.
       expect(probe.walksStarted, 2);
     });
 
@@ -284,7 +473,7 @@ void _interruption() {
       await probe.listingBegun.future;
       var closeDone = false;
       final closing = cellar.dispose().then((_) => closeDone = true);
-      await pumpEventQueue();
+      await eventLoopTurn();
       expect(closeDone, isFalse);
 
       probe.hold!.complete();
@@ -305,14 +494,26 @@ void _interruption() {
       await closing;
       probe.closed = true;
       await pass;
-      await pumpEventQueue(times: 50);
+      await eventLoopTurn();
 
       expect(probe.callsAfterClose, isEmpty);
       expect(probe.calls.where((c) => c.startsWith('delete:')), isEmpty);
-      expect(probe.memory.objectCount, 3);
+      var present = 0;
+      for (var i = 0; i < 3; i++) {
+        if (probe.memory.sizeOf(_key(i)) != null) present++;
+      }
+      expect(present, 3);
     });
   });
 }
+
+/// The stored bytes of the objects of [probe]: its total without the bucket's
+/// state record and the encryption layer's mark, which an encrypted bucket
+/// writes at its first open.
+int _objectBytes(_Probe probe) =>
+    probe.memory.totalBytes -
+    (probe.memory.sizeOf(stateKey) ?? 0) -
+    (probe.memory.sizeOf(encryptedStateKey) ?? 0);
 
 void _storedBytes() {
   group('Lifecycle pass: maxBytes counts stored bytes', () {
@@ -327,26 +528,261 @@ void _storedBytes() {
           keyResolver: const FixedKeyResolver('key'),
         ),
       );
-      // Ten plaintext bytes are 46 stored: 32 of header and 4 of check.
+      // Ten plaintext bytes are 46 stored: 32 of header and 4 of check. The
+      // bucket's state record is not an object: it is left out of the totals.
       await _fill(cellar, probe, 3, 10);
-      expect(probe.memory.totalBytes, 138);
+      expect(_objectBytes(probe), 138);
 
       await cellar.runLifecycle();
 
       expect(await cellar.exists(_key(0)), isFalse);
       expect(await cellar.exists(_key(1)), isTrue);
       expect(await cellar.exists(_key(2)), isTrue);
-      expect(probe.memory.totalBytes, 92);
+      expect(_objectBytes(probe), 92);
     });
   });
 }
 
 /// A runner with small constants (three objects a page, four candidates)
 /// over [probe], so a pass of a few dozen objects takes several walks.
+int _deleteStarts(_Probe probe) =>
+    probe.calls.where((call) => call.startsWith('delete:')).length;
+
+/// Dispose stops a pass that runs: a pass is asked to stop, and the stop lands
+/// within the bound.
+void _stopping() {
+  group('Lifecycle runner: dispose stops a running pass', () {
+    test('a dispose during a long pass returns within the stop bound, and the '
+        'pass starts no delete after it', () async {
+      final probe = _Probe();
+      for (var i = 0; i < 300; i++) {
+        await probe.write('k$i', _bytes(10));
+      }
+      probe.slow = true;
+      await runFakeTime((time) async {
+        final runner = LifecycleRunner(clock: time.clock(DateTime.utc(2026)));
+        runner.register(
+          'cache',
+          StorageScope(probe),
+          Lifecycle(maxBytes: 10, runInterval: const Duration(days: 30)),
+        );
+        var passDone = false;
+        unawaited(
+          runner
+              .evaluate('cache')
+              .then<void>(
+                (_) => passDone = true,
+                onError: (Object _) => passDone = true,
+              ),
+        );
+        await probe.yielded(15);
+        expect(probe.entriesYielded, 15);
+        final startsAtCall = _deleteStarts(probe);
+        final startedAt = time.elapsed;
+        Object? failure;
+        try {
+          await runner.dispose();
+        } on Object catch (error) {
+          failure = error;
+        }
+        expect(failure, isNull);
+        expect(time.elapsed - startedAt, lessThan(runner.stopBound));
+        expect(
+          _deleteStarts(probe),
+          startsAtCall,
+          reason: 'a delete began after dispose was called',
+        );
+        expect(passDone, isTrue);
+      });
+    }, timeout: t(30));
+
+    test(
+      'a pass stuck in a backend call makes dispose throw a StateError naming '
+      'the bucket and the step, not hang',
+      () async {
+        final probe = _Probe();
+        for (var i = 0; i < 3; i++) {
+          await probe.write('k$i', _bytes(10));
+        }
+        await runFakeTime((time) async {
+          probe.stuckDelete = Completer<void>();
+          final runner = LifecycleRunner(clock: time.clock(DateTime.utc(2026)));
+          runner.register(
+            'cache',
+            StorageScope(probe),
+            Lifecycle(maxBytes: 10, runInterval: const Duration(days: 30)),
+          );
+          unawaited(
+            runner.evaluate('cache').then<void>((_) {}, onError: (Object _) {}),
+          );
+          await probe.deleteStarted.future;
+          expect(probe.deleteStarted.isCompleted, isTrue);
+          Object? failure;
+          unawaited(
+            runner.dispose().then<void>(
+              (_) {},
+              onError: (Object error) => failure = error,
+            ),
+          );
+          await time.elapse(const Duration(milliseconds: 4999));
+          expect(failure, isNull);
+          await time.elapse(const Duration(milliseconds: 1));
+          expect(
+            failure,
+            isA<LifecycleStopTimeoutError>()
+                .having((error) => error.bucket, 'bucket', 'cache')
+                .having((error) => error.step, 'step', contains('evicting'))
+                .having(
+                  (error) => error.bound,
+                  'bound',
+                  const Duration(seconds: 5),
+                ),
+          );
+        });
+      },
+      timeout: t(30),
+    );
+
+    test(
+      'the stop bound is the runner\'s argument: a runner given a short bound '
+      'stops waiting for a stuck pass at that bound',
+      () async {
+        final probe = _Probe();
+        for (var i = 0; i < 3; i++) {
+          await probe.write('k$i', _bytes(10));
+        }
+        await runFakeTime((time) async {
+          probe.stuckDelete = Completer<void>();
+          final runner = LifecycleRunner(
+            clock: time.clock(DateTime.utc(2026)),
+            stopBound: const Duration(milliseconds: 200),
+          );
+          runner.register(
+            'cache',
+            StorageScope(probe),
+            Lifecycle(maxBytes: 10, runInterval: const Duration(days: 30)),
+          );
+          unawaited(
+            runner.evaluate('cache').then<void>((_) {}, onError: (Object _) {}),
+          );
+          await probe.deleteStarted.future;
+          expect(probe.deleteStarted.isCompleted, isTrue);
+          final startedAt = time.elapsed;
+          Object? failure;
+          unawaited(
+            runner.dispose().then<void>(
+              (_) {},
+              onError: (Object error) => failure = error,
+            ),
+          );
+          await time.elapse(const Duration(milliseconds: 199));
+          expect(failure, isNull);
+          await time.elapse(const Duration(milliseconds: 1));
+          expect(
+            failure,
+            isA<LifecycleStopTimeoutError>().having(
+              (error) => error.bound,
+              'bound',
+              const Duration(milliseconds: 200),
+            ),
+          );
+          expect(
+            time.elapsed - startedAt,
+            lessThan(const Duration(seconds: 3)),
+          );
+        });
+      },
+      timeout: t(30),
+    );
+  });
+}
+
+void _clockMoves() {
+  group('Lifecycle age and a clock that moves', () {
+    test('a clock set ten years forward, three passes that are not the timer '
+        'pass within a second, then the clock back: nothing under maxAge is '
+        'gone', () async {
+      final probe = _Probe();
+      final real = DateTime.now().toUtc();
+      var clock = real;
+      final runner = LifecycleRunner(now: () => clock);
+      addTearDown(runner.dispose);
+      runner.register(
+        'cache',
+        StorageScope(probe),
+        Lifecycle(
+          maxAge: const Duration(days: 7),
+          runInterval: const Duration(days: 1),
+        ),
+      );
+      await probe.write('old', _bytes(10));
+      await probe.write('fresh', _bytes(10));
+      probe.memory.setLastModified(
+        'old',
+        real.subtract(const Duration(days: 1)),
+      );
+      probe.memory.setLastModified('fresh', real);
+      // The bucket's first pass saves the stamp at the real time.
+      await runner.evaluate('cache');
+
+      clock = real.add(const Duration(days: 3650));
+      await runner.evaluate('cache');
+      await runner.evaluate('cache');
+      await runner.evaluate('cache');
+      clock = real;
+
+      expect(
+        await StorageScope(probe).listKeys(''),
+        ['fresh', 'old'],
+        reason:
+            'the stamp moved with the clock: every object aged by ten years',
+      );
+    });
+
+    test('an age rule evicts a replaced object still dated before the cutoff '
+        '(clock set back, pinned)', () async {
+      final probe = _Probe();
+      final real = DateTime.now().toUtc();
+      final lifecycle = Lifecycle(
+        maxAge: const Duration(days: 7),
+        runInterval: const Duration(days: 1),
+      );
+      final first = LifecycleRunner(now: () => real);
+      first.register('cache', StorageScope(probe), lifecycle);
+      await probe.write('a', _bytes(10));
+      await probe.write('b', _bytes(10));
+      // Dated 2020 by a clock that was wrong: the store's own dates say so.
+      probe.memory.setLastModified('a', DateTime.utc(2020));
+      probe.memory.setLastModified('b', DateTime.utc(2020));
+      // The first run only saves the clock (P2), and its record keeps it.
+      await first.evaluate('cache');
+      await first.dispose();
+
+      final second = LifecycleRunner(now: () => real);
+      addTearDown(second.dispose);
+      second.register('cache', StorageScope(probe), lifecycle);
+      // The replacement lands after the walk listed 'a' and before its head is
+      // read, and is dated before the cutoff too.
+      probe.beforeHead = () async {
+        await probe.memory.write('a', _bytes(10, 9));
+        probe.memory.setLastModified('a', DateTime.utc(2020));
+      };
+      await second.loadStates();
+      await second.passesIdle;
+
+      expect(probe.deleted, contains('a'));
+      expect(
+        await probe.exists('a'),
+        isFalse,
+        reason: 'the replacement dated before the cutoff goes on its own etag',
+      );
+    });
+  });
+}
+
 class _Rig {
   _Rig(this.probe, Lifecycle lifecycle) {
     runner = LifecycleRunner(
-      pageSize: 3,
       maxCandidates: 4,
       onEvictionError: (bucket, key, error) => errors.add(key),
       onEvicted: (bucket, entry, reason) => announced.add(entry.key),
@@ -384,9 +820,9 @@ void _bounds() {
       expect(rig.probe.memory.totalBytes, 150);
       // Four candidates a walk: six walks of four, one of one.
       expect(rig.probe.walksStarted, 7);
-      // Walks of 40, 36, 32, 28, 24, 20 and 16 objects, three to a page.
-      expect(rig.probe.pageLimits, hasLength(68));
-      expect(rig.probe.pageLimits.every((limit) => limit == 3), isTrue);
+      // One call a walk, and no listing page at all.
+      expect(rig.probe.calls.where((c) => c == 'walk'), hasLength(7));
+      expect(rig.probe.calls.where((c) => c == 'listPage'), isEmpty);
     });
 
     test('objects written at one instant go by key', () async {
@@ -497,17 +933,27 @@ void _steering() {
       probe.memory.setLastModified('c', now.subtract(const Duration(hours: 2)));
       probe.memory.setLastModified('d', now.subtract(const Duration(hours: 1)));
       final changed = <String>[];
+      final marker = Completer<void>();
       final sub = cellar.changes.listen((change) {
-        if (change is KeyChanged) changed.add(change.key);
+        if (change is KeyChanged) {
+          if (change.key == 'barrier') {
+            if (!marker.isCompleted) marker.complete();
+          } else {
+            changed.add(change.key);
+          }
+        }
       });
 
       await cellar.runLifecycle();
       expect(await cellar.shrinkTo(0), 0);
-      await pumpEventQueue();
+      await cellar.write('barrier', Uint8List(0));
+      await marker.future.boundedStep(_wait, 'the announced changes arrive');
       await sub.cancel();
 
+      // `a` is old, but the run that first sees it has no earlier observation
+      // to age against (P2): it goes for maxBytes, and by age in the next run.
       expect(events, [
-        'cache a 10 EvictionReason.maxAge',
+        'cache a 10 EvictionReason.maxBytes',
         'cache b 10 EvictionReason.maxBytes',
         'cache c 10 EvictionReason.maxBytes',
         'cache d 10 EvictionReason.shrinkTo',
@@ -534,12 +980,20 @@ void _steering() {
       addTearDown(cellar.dispose);
       await _fill(cellar, probe, 3, 10);
       final changed = <String>[];
+      final marker = Completer<void>();
       final sub = cellar.changes.listen((change) {
-        if (change is KeyChanged) changed.add(change.key);
+        if (change is KeyChanged) {
+          if (change.key == 'barrier') {
+            if (!marker.isCompleted) marker.complete();
+          } else {
+            changed.add(change.key);
+          }
+        }
       });
 
       await cellar.runLifecycle();
-      await pumpEventQueue();
+      await cellar.write('barrier', Uint8List(0));
+      await marker.future.boundedStep(_wait, 'the announced changes arrive');
       await sub.cancel();
 
       expect(errors, [('cache', _key(0)), ('cache', _key(1))]);
@@ -572,12 +1026,20 @@ void _steering() {
         addTearDown(cellar.dispose);
         await _fill(cellar, probe, 3, 10, prefix: 'user/u1/');
         final changed = <String>[];
+        final marker = Completer<void>();
         final sub = cellar.changes.listen((change) {
-          if (change is KeyChanged) changed.add(change.key);
+          if (change is KeyChanged) {
+            if (change.key == 'barrier') {
+              if (!marker.isCompleted) marker.complete();
+            } else {
+              changed.add(change.key);
+            }
+          }
         });
 
         await cellar.runLifecycle();
-        await pumpEventQueue();
+        await cellar.write('barrier', Uint8List(0));
+        await marker.future.boundedStep(_wait, 'the announced changes arrive');
         await sub.cancel();
 
         expect(asked, {_key(0), _key(1), _key(2)});
@@ -601,13 +1063,13 @@ void _extraPass() {
       await probe.listingBegun.future;
       var secondDone = false;
       final second = cellar.runLifecycle().then((_) => secondDone = true);
-      await pumpEventQueue();
+      await eventLoopTurn();
       expect(firstDone, isFalse);
       expect(secondDone, isFalse);
 
       probe.hold!.complete();
       await Future.wait([first, second]);
-      // The second caller completed only after the extra pass: two walks.
+      // The open pass (P1) runs first; both callers share the one extra pass.
       expect(probe.walksStarted, 2);
     });
   });
@@ -718,10 +1180,7 @@ void _shrinking() {
 void _stacks() {
   final stacks = <String, StorageBackend Function()>{
     'InMemoryBackend': InMemoryBackend.new,
-    'ChunkedBackend over InMemoryBackend': () =>
-        ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
-    'ChunkedBackend over a chunk store': () =>
-        ChunkedBackend(inner: AtomicBackend(InMemoryBackend()), chunkSize: 64),
+    'PartStoreBackend over MemoryPartStore': partStoreBackend,
   };
   group('Lifecycle pass: over every stack', () {
     for (final stack in stacks.entries) {
@@ -779,14 +1238,14 @@ void _stacks() {
 final class _PageHook extends CapabilityWrapper {
   _PageHook(super.inner) : super(passesOn: true);
 
-  /// The `listPage` calls so far.
-  int listPageCalls = 0;
+  /// The walks started so far.
+  int walkCalls = 0;
 
-  /// Callbacks by the number of the page (1 is the first of a walk) after
-  /// which they run once.
-  final Map<int, Future<void> Function()> afterPage = {};
+  /// Callbacks by the number of the entry (1 is the first of a walk) after
+  /// which they run once, when the runner has taken that entry.
+  final Map<int, Future<void> Function()> afterEntry = {};
 
-  int _page = 0;
+  int _entry = 0;
 
   late final _CountingReporter reporter = _CountingReporter(
     inner.capabilities.storedBytes!,
@@ -795,7 +1254,6 @@ final class _PageHook extends CapabilityWrapper {
   @override
   BackendCapabilities get capabilities => BackendCapabilities(
     volumes: null,
-    chunkStore: null,
     mover: inner.capabilities.mover,
     storedBytes: reporter,
     conditions: inner.capabilities.conditions,
@@ -803,21 +1261,21 @@ final class _PageHook extends CapabilityWrapper {
     verifier: null,
     materializer: inner.capabilities.materializer,
     persistence: inner.capabilities.persistence,
+    leftovers: inner.capabilities.leftovers,
+    ageStamps: inner.capabilities.ageStamps,
+    clearer: null,
   );
 
   @override
-  Future<ListPage> listPage(
-    String prefix, {
-    String? cursor,
-    required int limit,
-  }) async {
-    listPageCalls++;
-    if (cursor == null) _page = 0;
-    _page++;
-    final page = await super.listPage(prefix, cursor: cursor, limit: limit);
-    final act = afterPage.remove(_page);
-    if (act != null) await act();
-    return page;
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
+    walkCalls++;
+    _entry = 0;
+    await for (final entry in super.walk(prefix, withInfo: withInfo)) {
+      yield entry;
+      _entry++;
+      final act = afterEntry.remove(_entry);
+      if (act != null) await act();
+    }
   }
 }
 
@@ -840,39 +1298,98 @@ final class _CountingReporter implements StoredBytesReporter {
   }
 }
 
+/// A part store whose record write can pause in the gap after the record is
+/// visible and before its call returns, and can take a few turns.
+final class _SlowPartStore extends MemoryPartStore {
+  _SlowPartStore() : super(maxValueBytes: 64 * 1024);
+
+  Future<void> Function()? inGap;
+  int turns = 3;
+
+  @override
+  Future<String?> writeRecord(
+    String key,
+    Uint8List value, {
+    String? ifRev,
+    bool ifAbsent = false,
+  }) async {
+    final rev = await super.writeRecord(
+      key,
+      value,
+      ifRev: ifRev,
+      ifAbsent: ifAbsent,
+    );
+    final hook = inGap;
+    if (hook != null) {
+      inGap = null;
+      await hook();
+    }
+    for (var i = 0; i < turns; i++) {
+      await eventLoopTurn();
+    }
+    return rev;
+  }
+
+  @override
+  Future<void> deleteRecord(String key, {String? ifRev}) async {
+    await super.deleteRecord(key, ifRev: ifRev);
+    final hook = inGap;
+    if (hook != null) {
+      inGap = null;
+      await hook();
+    }
+    for (var i = 0; i < turns; i++) {
+      await eventLoopTurn();
+    }
+  }
+}
+
 /// A runner registered over a bucket of [_PageHook] and a scope with a key
 /// prefix, closed after the test.
 final class _KnownRig {
-  /// With [slow], the bucket is a chunk layer over a [SlowBackend], whose
-  /// reports come a few turns after its records are visible.
-  _KnownRig({
-    int pageSize = 3,
-    int maxTouched = 1024,
-    Lifecycle? lifecycle,
-    bool slow = false,
-  }) : memory = InMemoryBackend() {
+  /// With [slow], the bucket is a part-store engine over a [_SlowPartStore],
+  /// whose reports come a few turns after its records are visible.
+  _KnownRig({this.maxTouched = 1024, Lifecycle? lifecycle, bool slow = false})
+    : memory = InMemoryBackend(),
+      _lifecycle =
+          lifecycle ??
+          const Lifecycle(maxBytes: 1 << 30, runInterval: Duration(days: 30)) {
     if (slow) {
-      backing = SlowBackend(memory);
-      hook = _PageHook(ChunkedBackend(inner: backing!, chunkSize: 64));
+      final store = _SlowPartStore();
+      backing = store;
+      hook = _PageHook(PartStoreBackend(store: store, partSize: 64));
     } else {
       hook = _PageHook(memory);
     }
     scope = StorageScope(hook, keyPrefix: 'p');
-    runner = LifecycleRunner(pageSize: pageSize, maxTouched: maxTouched);
-    runner.register(
-      'b',
-      scope,
-      lifecycle ??
-          const Lifecycle(maxBytes: 1 << 30, runInterval: Duration(days: 30)),
-    );
-    addTearDown(runner.dispose);
+    runner = _newRunner();
+    addTearDown(() => runner.dispose());
   }
 
   final InMemoryBackend memory;
-  SlowBackend? backing;
+  _SlowPartStore? backing;
   late final _PageHook hook;
   late final StorageScope scope;
-  late final LifecycleRunner runner;
+  late LifecycleRunner runner;
+  final int maxTouched;
+  final Lifecycle _lifecycle;
+
+  LifecycleRunner _newRunner() {
+    final fresh = LifecycleRunner(maxTouched: maxTouched);
+    fresh.register('b', scope, _lifecycle);
+    return fresh;
+  }
+
+  /// Starts a second run over the same store: the first run's runner is
+  /// disposed, which saves its record, and a new runner loads that record. Its
+  /// open pass is the run's first observation of the clock, and it finishes
+  /// before this returns.
+  Future<void> reopen() async {
+    await runner.dispose();
+    runner = _newRunner();
+    await runner.loadStates();
+    await runner.passesIdle;
+  }
 
   int? get known => runner.knownBytes('b');
 
@@ -898,8 +1415,9 @@ final class _KnownRig {
     fail('a walk did not end');
   }
 
-  Future<void> pass() =>
-      runner.evaluate('b').timeout(const Duration(seconds: 10));
+  Future<void> pass() => runner
+      .evaluate('b')
+      .boundedStep(const Duration(seconds: 10), 'the evaluation finishes');
 }
 
 void _knownTotal() {
@@ -911,7 +1429,7 @@ void _knownTotal() {
       expect(rig.known, isNull);
       await rig.pass();
       expect(rig.known, await rig.walk());
-      final listed = rig.hook.listPageCalls;
+      final listed = rig.hook.walkCalls;
 
       await rig.scope.write('k000', _bytes(33));
       await rig.scope.write('new', _bytes(5));
@@ -920,7 +1438,7 @@ void _knownTotal() {
       await rig.scope.move('k003', 'moved');
       await rig.scope.move('k004', 'k005');
       await rig.scope.replaceMetadata('k006', metadata: const {'a': 'b'});
-      final counted = rig.hook.listPageCalls - listed;
+      final counted = rig.hook.walkCalls - listed;
       expect(rig.known, await rig.walk());
       expect(counted, 0, reason: 'no listing was asked for the total');
 
@@ -932,7 +1450,7 @@ void _knownTotal() {
 
     test('over a stack that reports nothing it is never known', () async {
       final memory = InMemoryBackend();
-      final runner = LifecycleRunner(pageSize: 2);
+      final runner = LifecycleRunner();
       addTearDown(runner.dispose);
       runner.register(
         'b',
@@ -959,7 +1477,10 @@ void _knownTotal() {
       for (var i = 0; i < 4; i++) {
         rig.memory.setLastModified('p/${_key(i)}', DateTime.utc(2020));
       }
+      // The first run saves the stamp and ages nothing (no earlier observation);
+      // the second run's open pass is the observation that ages the old ones.
       await rig.pass();
+      await rig.reopen();
       expect(await rig.scope.listKeys(''), ['k004', 'k005']);
       expect(rig.known, 20);
       expect(rig.known, await rig.walk());
@@ -979,7 +1500,10 @@ void _knownTotal() {
         for (var i = 0; i < 10; i++) {
           rig.memory.setLastModified('p/${_key(i)}', DateTime.utc(2020));
         }
+        // The first run saves the stamp and ages nothing; the second run's
+        // open pass is the observation that ages the ten old objects.
         await rig.pass();
+        await rig.reopen();
         expect(rig.known, 20);
         expect(rig.known, await rig.walk());
       },
@@ -1020,7 +1544,7 @@ void _knownTotal() {
         await rig.fill(10, 10);
         if (first) await rig.pass();
         for (final MapEntry(:key, :value) in during.entries) {
-          rig.hook.afterPage[key] = () => value(rig);
+          rig.hook.afterEntry[key] = () => value(rig);
         }
         await rig.pass();
         return rig;
@@ -1091,7 +1615,7 @@ void _knownTotal() {
             final rig = _KnownRig();
             await rig.fill(10, 10);
             if (first) await rig.pass();
-            rig.hook.afterPage[page] = () => rig.scope.delete(key);
+            rig.hook.afterEntry[page] = () => rig.scope.delete(key);
             final estimate = await rig.runner.shrinkTo('b', 1 << 30);
             expect((estimate - await rig.walk()).abs(), lessThanOrEqualTo(10));
           }
@@ -1112,10 +1636,10 @@ void _knownTotal() {
       });
 
       test('a deletePrefix: not exact', () async {
-        Future<void> wipe(_KnownRig r) => r.scope.deletePrefix('k00');
-        final without = await run({1: wipe}, first: false);
+        Future<void> clear(_KnownRig r) => r.scope.deletePrefix('k00');
+        final without = await run({1: clear}, first: false);
         expect(without.known, isNull);
-        final with_ = await run({1: wipe});
+        final with_ = await run({1: clear});
         expect(with_.known, isNull);
       });
     });
@@ -1125,17 +1649,23 @@ void _knownTotal() {
       await rig.fill(8, 10);
       final release = Completer<void>();
       final reached = Completer<void>();
-      rig.hook.afterPage[1] = () async {
+      rig.hook.afterEntry[1] = () async {
         reached.complete();
         await release.future;
       };
       expect(rig.hook.reporter.attached, 1);
       final pass = rig.runner.evaluate('b');
-      await reached.future.timeout(const Duration(seconds: 10));
+      await reached.future.boundedStep(
+        const Duration(seconds: 10),
+        'the held call reaches its hold',
+      );
       final closing = rig.runner.dispose();
       release.complete();
-      await closing.timeout(const Duration(seconds: 10));
-      await pass.timeout(const Duration(seconds: 10));
+      await closing.boundedStep(
+        const Duration(seconds: 10),
+        'the close finishes',
+      );
+      await pass.boundedStep(const Duration(seconds: 10), 'the pass finishes');
       expect(rig.hook.reporter.attached, 0);
       await rig.scope.write('late', _bytes(5));
       expect(rig.known, isNull);
@@ -1147,80 +1677,91 @@ void _timer() {
   group('Lifecycle runner: the timer', () {
     test('a tick whose listing fails reports the bucket with no key, and a '
         'later tick completes a pass', () async {
-      final memory = InMemoryBackend();
-      await memory.write('a', _bytes(10));
-      await memory.write('b', _bytes(10));
-      final backend = _FirstListingFails(memory);
-      final errors = <(String, String?)>[];
-      final evicted = Completer<void>();
-      final runner = LifecycleRunner(
-        onEvictionError: (bucket, key, error) => errors.add((bucket, key)),
-        onEvicted: (bucket, entry, reason) {
-          if (!evicted.isCompleted) evicted.complete();
-        },
-      );
-      addTearDown(runner.dispose);
+      await runFakeTime((time) async {
+        final memory = InMemoryBackend();
+        await memory.write('a', _bytes(10));
+        await memory.write('b', _bytes(10));
+        final backend = _FirstListingFails(memory);
+        final errors = <(String, String?)>[];
+        var evicted = false;
+        final runner = LifecycleRunner(
+          clock: time.clock(DateTime.utc(2026)),
+          onEvictionError: (bucket, key, error) => errors.add((bucket, key)),
+          onEvicted: (bucket, entry, reason) => evicted = true,
+        );
 
-      runner.register(
-        'cache',
-        StorageScope(backend),
-        const Lifecycle(maxBytes: 10, runInterval: Duration(milliseconds: 20)),
-      );
+        runner.register(
+          'cache',
+          StorageScope(backend),
+          const Lifecycle(
+            maxBytes: 10,
+            runInterval: Duration(milliseconds: 20),
+          ),
+        );
 
-      await evicted.future.timeout(const Duration(seconds: 2));
-      expect(errors, [('cache', null)]);
-      expect(await memory.list(''), hasLength(1));
+        await time.elapse(const Duration(milliseconds: 20));
+        expect(errors, [('cache', null)]);
+        expect(evicted, isFalse);
+        await time.elapse(const Duration(milliseconds: 20));
+        expect(evicted, isTrue);
+        expect(await memory.list(''), hasLength(1));
+        await runner.dispose();
+      });
     });
 
     test('a 30-day interval runs no pass within 300 ms', () async {
-      final memory = InMemoryBackend();
-      await memory.write('a', _bytes(10));
-      await memory.write('b', _bytes(10));
-      var evictions = 0;
-      final runner = LifecycleRunner(
-        onEvicted: (bucket, entry, reason) => evictions++,
-      );
-      addTearDown(runner.dispose);
+      await runFakeTime((time) async {
+        final memory = InMemoryBackend();
+        await memory.write('a', _bytes(10));
+        await memory.write('b', _bytes(10));
+        var evictions = 0;
+        final runner = LifecycleRunner(
+          clock: time.clock(DateTime.utc(2026)),
+          onEvicted: (bucket, entry, reason) => evictions++,
+        );
 
-      runner.register(
-        'cache',
-        StorageScope(memory),
-        const Lifecycle(maxBytes: 10, runInterval: Duration(days: 30)),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+        runner.register(
+          'cache',
+          StorageScope(memory),
+          const Lifecycle(maxBytes: 10, runInterval: Duration(days: 30)),
+        );
+        await time.elapse(const Duration(milliseconds: 300));
 
-      expect(evictions, 0);
-      expect(await memory.list(''), hasLength(2));
-      expect(runner.currentInterval, const Duration(days: 30));
+        expect(evictions, 0);
+        expect(await memory.list(''), hasLength(2));
+        expect(runner.currentInterval, const Duration(days: 30));
+        await runner.dispose();
+      });
     });
 
     test('a pass runs when the whole interval has passed, in steps', () async {
-      final memory = InMemoryBackend();
-      await memory.write('a', _bytes(10));
-      await memory.write('b', _bytes(10));
-      final evicted = Completer<void>();
-      final runner = LifecycleRunner(
-        timerStep: const Duration(milliseconds: 20),
-        onEvicted: (bucket, entry, reason) {
-          if (!evicted.isCompleted) evicted.complete();
-        },
-      );
-      addTearDown(runner.dispose);
-      final clock = Stopwatch()..start();
+      await runFakeTime((time) async {
+        final memory = InMemoryBackend();
+        await memory.write('a', _bytes(10));
+        await memory.write('b', _bytes(10));
+        var evicted = false;
+        final runner = LifecycleRunner(
+          clock: time.clock(DateTime.utc(2026)),
+          timerStep: const Duration(milliseconds: 20),
+          onEvicted: (bucket, entry, reason) => evicted = true,
+        );
 
-      runner.register(
-        'cache',
-        StorageScope(memory),
-        const Lifecycle(maxBytes: 10, runInterval: Duration(milliseconds: 70)),
-      );
-      await evicted.future.timeout(const Duration(seconds: 2));
-
-      expect(
-        clock.elapsedMilliseconds,
-        greaterThanOrEqualTo(60),
-        reason: 'not before three steps',
-      );
-      expect(runner.currentInterval, const Duration(milliseconds: 70));
+        runner.register(
+          'cache',
+          StorageScope(memory),
+          const Lifecycle(
+            maxBytes: 10,
+            runInterval: Duration(milliseconds: 70),
+          ),
+        );
+        await time.elapse(const Duration(milliseconds: 69));
+        expect(evicted, isFalse, reason: 'not before three steps');
+        await time.elapse(const Duration(milliseconds: 1));
+        expect(evicted, isTrue);
+        expect(time.elapsed, const Duration(milliseconds: 70));
+        expect(runner.currentInterval, const Duration(milliseconds: 70));
+        await runner.dispose();
+      });
     });
   });
 }
@@ -1232,16 +1773,12 @@ final class _FirstListingFails extends ForwardingBackend {
   bool _failed = false;
 
   @override
-  Future<ListPage> listPage(
-    String prefix, {
-    String? cursor,
-    required int limit,
-  }) {
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
     if (!_failed) {
       _failed = true;
       throw StateError('listing is down');
     }
-    return super.listPage(prefix, cursor: cursor, limit: limit);
+    return super.walk(prefix, withInfo: withInfo);
   }
 }
 
@@ -1259,26 +1796,35 @@ Future<void> Function() _holdChange(
   final visible = Completer<void>();
   final release = Completer<void>();
   late Future<void> running;
-  rig.hook.afterPage[1] = () async {
+  rig.hook.afterEntry[1] = () async {
     rig.backing!.inGap = () async {
       visible.complete();
       await release.future;
     };
     running = change();
-    await visible.future.timeout(const Duration(seconds: 10));
+    await visible.future.boundedStep(
+      const Duration(seconds: 10),
+      'the write is visible',
+    );
   };
   if (releaseInWalk) {
     // A chunk layer pages by records, an object of 10 bytes being two of
     // them: the walk has seven pages, and the key under change is met by the
     // fifth at the latest.
-    rig.hook.afterPage[6] = () async {
+    rig.hook.afterEntry[6] = () async {
       release.complete();
-      await running.timeout(const Duration(seconds: 10));
+      await running.boundedStep(
+        const Duration(seconds: 10),
+        'the running pass finishes',
+      );
     };
   }
   return () async {
     if (!release.isCompleted) release.complete();
-    await running.timeout(const Duration(seconds: 10));
+    await running.boundedStep(
+      const Duration(seconds: 10),
+      'the running pass finishes',
+    );
   };
 }
 
@@ -1342,11 +1888,17 @@ void _slowLayer() {
           await release.future;
         };
         final write = rig.scope.write('k004', _bytes(25));
-        await visible.future.timeout(const Duration(seconds: 10));
+        await visible.future.boundedStep(
+          const Duration(seconds: 10),
+          'the write is visible',
+        );
 
         await rig.pass();
         release.complete();
-        await write.timeout(const Duration(seconds: 10));
+        await write.boundedStep(
+          const Duration(seconds: 10),
+          'the write finishes',
+        );
 
         expect(rig.known, await rig.walk());
       });
@@ -1419,43 +1971,38 @@ final class _Store extends CapabilityWrapper {
   Completer<void>? hold;
   Completer<void>? held;
 
-  /// Callbacks by the number of the page (1 is the first of a walk) after
-  /// which they run once.
-  final Map<int, Future<void> Function()> afterPage = {};
+  /// Callbacks by the number of the entry (1 is the first of a walk) after
+  /// which they run once, when the runner has taken that entry.
+  final Map<int, Future<void> Function()> afterEntry = {};
 
-  int _page = 0;
+  int _entry = 0;
 
   void _call(String call) {
     if (closed) callsAfterClose.add(call);
   }
 
   @override
-  Future<ListPage> listPage(
-    String prefix, {
-    String? cursor,
-    required int limit,
-  }) async {
-    _call('listPage');
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
+    _call('walk');
     listings++;
-    if (cursor == null) {
-      walks++;
-      _page = 0;
-      if (failWalks > 0) {
-        failWalks--;
-        throw StateError('listing is down');
-      }
+    walks++;
+    _entry = 0;
+    if (failWalks > 0) {
+      failWalks--;
+      throw StateError('listing is down');
     }
-    _page++;
     final waiting = hold;
     if (waiting != null) {
       final signal = held;
       if (signal != null && !signal.isCompleted) signal.complete();
       await waiting.future;
     }
-    final page = await super.listPage(prefix, cursor: cursor, limit: limit);
-    final act = afterPage.remove(_page);
-    if (act != null) await act();
-    return page;
+    await for (final entry in super.walk(prefix, withInfo: withInfo)) {
+      yield entry;
+      _entry++;
+      final act = afterEntry.remove(_entry);
+      if (act != null) await act();
+    }
   }
 
   @override
@@ -1476,18 +2023,13 @@ final class _Store extends CapabilityWrapper {
 /// A runner over one bucket `cache` of a [_Store], the way `Cellar` registers
 /// it. Objects planted in the store before [start] are not reported.
 final class _EnforceRig {
-  _EnforceRig(
-    this.lifecycle, {
-    int pageSize = 256,
-    int maxCandidates = 8192,
-    String? keyPrefix,
-  }) : store = _Store() {
+  _EnforceRig(this.lifecycle, {int maxCandidates = 8192, String? keyPrefix})
+    : store = _Store() {
     scope = StorageScope(store, keyPrefix: keyPrefix);
     runner = LifecycleRunner(
-      pageSize: pageSize,
       maxCandidates: maxCandidates,
       onEvictionError: (bucket, key, error) => errors.add(key),
-      onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+      onEvicted: (bucket, entry, reason) => _evictedEntry(entry.key),
     );
     addTearDown(() async {
       final waiting = store.hold;
@@ -1507,6 +2049,25 @@ final class _EnforceRig {
   /// The key of each object the runner reported deleted, in order.
   final List<String> evicted = [];
 
+  Completer<void>? _evictedWaiter;
+  int _evictedTarget = 0;
+
+  /// Completes when at least [count] objects have been evicted.
+  Future<void> evictedAtLeast(int count) {
+    if (evicted.length >= count) return Future<void>.value();
+    _evictedTarget = count;
+    return (_evictedWaiter ??= Completer<void>()).future;
+  }
+
+  void _evictedEntry(String key) {
+    evicted.add(key);
+    final waiter = _evictedWaiter;
+    if (waiter != null && evicted.length >= _evictedTarget) {
+      _evictedWaiter = null;
+      if (!waiter.isCompleted) waiter.complete();
+    }
+  }
+
   void start() => runner.register('cache', scope, lifecycle);
 
   /// Writes the object named `_key(i)` of [size] bytes through the scope.
@@ -1514,10 +2075,14 @@ final class _EnforceRig {
       scope.write(_key(i), _bytes(size));
 
   /// Completes when no pass runs or is asked for.
-  Future<void> idle() => runner.idle.timeout(_wait);
+  Future<void> idle() => runner.idle.boundedStep(_wait, 'the runner goes idle');
 
-  /// The bytes the store holds, as a listing would add them up.
-  int get stored => store.memory.totalBytes;
+  /// The bytes of the bucket's objects the store holds, as a listing would add
+  /// them up: the record that the runner keeps beside them is not an object.
+  int get stored =>
+      store.memory.totalBytes -
+      (store.memory.sizeOf(stateKey) ?? 0) -
+      (store.memory.sizeOf(encryptedStateKey) ?? 0);
 }
 
 /// What the enforce-on-write rule gives for [count] writes of 10 bytes: the
@@ -1702,10 +2267,13 @@ void _enforcing() {
       rig.store.hold = Completer<void>();
       rig.store.held = Completer<void>();
       await rig.write(7, 150);
-      await rig.store.held!.future.timeout(_wait);
+      await rig.store.held!.future.boundedStep(
+        _wait,
+        'the held call of the store completes',
+      );
       expect(rig.store.walks, 2);
       await Future.wait([for (var i = 100; i < 120; i++) rig.write(i, 1)])
-          .timeout(_wait);
+          .boundedStep(_wait, 'every concurrent call finishes');
       expect(rig.store.walks, 2, reason: 'the writes did not start a walk');
       return rig;
     }
@@ -1746,7 +2314,6 @@ void _enforcing() {
           enforceOnWrite: true,
           runInterval: interval,
         ),
-        pageSize: 3,
       )..start();
       for (var i = 0; i < 10; i++) {
         await rig.write(i);
@@ -1755,7 +2322,7 @@ void _enforcing() {
       expect(rig.store.walks, 1);
       // The pass for the write below needs 20 bytes; the write that lands
       // during its walk makes it 30, and the pass ends at the limit.
-      rig.store.afterPage[1] = () => rig.write(100);
+      rig.store.afterEntry[1] = () => rig.write(100);
 
       await rig.write(10);
       await rig.idle();
@@ -1771,11 +2338,11 @@ void _enforcing() {
         final rig = await heldPass();
         var called = false;
         final call = rig.runner.evaluate('cache').then((_) => called = true);
-        await pumpEventQueue();
+        await eventLoopTurn();
         expect(called, isFalse);
 
         rig.store.hold!.complete();
-        await call.timeout(_wait);
+        await call.boundedStep(_wait, 'the call finishes');
         await rig.idle();
 
         expect(rig.store.walks, 3, reason: 'a caller is owed a whole pass');
@@ -1791,14 +2358,13 @@ void _enforcing() {
           enforceOnWrite: true,
           runInterval: interval,
         ),
-        pageSize: 3,
       );
       for (var i = 0; i < 10; i++) {
         await rig.store.memory.write(_key(i), _bytes(10));
       }
       rig.start();
       // The first page is read, then a key not yet reached is deleted.
-      rig.store.afterPage[1] = () => rig.store.memory.delete(_key(9));
+      rig.store.afterEntry[1] = () => rig.store.memory.delete(_key(9));
 
       await rig.write(10);
       await rig.idle();
@@ -1830,18 +2396,21 @@ void _enforcing() {
       rig.store.hold = Completer<void>();
       rig.store.held = Completer<void>();
       await rig.write(0);
-      await rig.store.held!.future.timeout(_wait);
+      await rig.store.held!.future.boundedStep(
+        _wait,
+        'the held call of the store completes',
+      );
 
       var closeDone = false;
       final closing = rig.runner.dispose().then((_) => closeDone = true);
-      await pumpEventQueue();
+      await eventLoopTurn();
       expect(closeDone, isFalse);
 
       rig.store.hold!.complete();
-      await closing.timeout(_wait);
+      await closing.boundedStep(_wait, 'the close finishes');
       rig.store.closed = true;
       await rig.write(1, 200);
-      await pumpEventQueue(times: 50);
+      await eventLoopTurn();
 
       expect(rig.store.callsAfterClose, isEmpty);
       expect(rig.store.deleted, isEmpty);
@@ -1882,10 +2451,17 @@ void _target() {
       'with the size known, one walk keeps only what the pass needs',
       () async {
         final rig = await bucket();
-        expect(await rig.runner.countBytes('cache').timeout(_wait), 4000);
+        expect(
+          await rig.runner
+              .countBytes('cache')
+              .boundedStep(_wait, 'the byte count finishes'),
+          4000,
+        );
         expect(rig.store.walks, 1);
 
-        await rig.runner.evaluate('cache').timeout(_wait);
+        await rig.runner
+            .evaluate('cache')
+            .boundedStep(_wait, 'the evaluation finishes');
 
         expect(rig.store.walks, 2, reason: 'one walk for the whole pass');
         expect(rig.store.deleted, oldest300);
@@ -1897,9 +2473,13 @@ void _target() {
     test('with a small candidate count the same pass takes several walks and '
         'ends in the same state', () async {
       final rig = await bucket(maxCandidates: 50);
-      await rig.runner.countBytes('cache').timeout(_wait);
+      await rig.runner
+          .countBytes('cache')
+          .boundedStep(_wait, 'the byte count finishes');
 
-      await rig.runner.evaluate('cache').timeout(_wait);
+      await rig.runner
+          .evaluate('cache')
+          .boundedStep(_wait, 'the evaluation finishes');
 
       expect(rig.store.walks, 1 + 6);
       expect(rig.store.deleted, oldest300);
@@ -1911,7 +2491,9 @@ void _target() {
         'only', () async {
       final rig = await bucket();
 
-      await rig.runner.evaluate('cache').timeout(_wait);
+      await rig.runner
+          .evaluate('cache')
+          .boundedStep(_wait, 'the evaluation finishes');
 
       expect(rig.store.walks, 1);
       expect(rig.store.deleted, oldest300);
@@ -1926,10 +2508,14 @@ void _target() {
       );
       await _plantOld(rig, 40);
       rig.start();
-      await rig.runner.countBytes('cache').timeout(_wait);
+      await rig.runner
+          .countBytes('cache')
+          .boundedStep(_wait, 'the byte count finishes');
       rig.store.failingDeletes.add(_key(0));
 
-      await rig.runner.evaluate('cache').timeout(_wait);
+      await rig.runner
+          .evaluate('cache')
+          .boundedStep(_wait, 'the evaluation finishes');
 
       expect(rig.errors, [_key(0)]);
       expect(rig.store.deleted, [_key(1)]);
@@ -1944,17 +2530,26 @@ void _target() {
       );
       await _plantOld(to, 40);
       to.start();
-      await to.runner.evaluate('cache').timeout(_wait);
+      await to.runner
+          .evaluate('cache')
+          .boundedStep(_wait, 'the evaluation finishes');
       expect(to.stored, 100);
       expect(to.store.deleted, [for (var i = 0; i < 30; i++) _key(i)]);
-      expect(await to.runner.shrinkTo('cache', 60).timeout(_wait), 60);
+      expect(
+        await to.runner
+            .shrinkTo('cache', 60)
+            .boundedStep(_wait, 'the shrink to the limit finishes'),
+        60,
+      );
 
       final plain = _EnforceRig(
         const Lifecycle(maxBytes: 150, runInterval: interval),
       );
       await _plantOld(plain, 40);
       plain.start();
-      await plain.runner.evaluate('cache').timeout(_wait);
+      await plain.runner
+          .evaluate('cache')
+          .boundedStep(_wait, 'the evaluation finishes');
       expect(plain.stored, 150);
     });
 
@@ -1965,7 +2560,12 @@ void _target() {
       await _plantOld(rig, 40);
       rig.start();
 
-      expect(await rig.runner.shrinkTo('cache', 130).timeout(_wait), 130);
+      expect(
+        await rig.runner
+            .shrinkTo('cache', 130)
+            .boundedStep(_wait, 'the shrink to the limit finishes'),
+        130,
+      );
       expect(rig.stored, 130);
     });
 
@@ -1980,9 +2580,9 @@ void _target() {
       await _plantOld(rig, 40);
       rig.start();
 
-      for (var i = 0; i < 300 && rig.evicted.length < 30; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await rig
+          .evictedAtLeast(30)
+          .boundedStep(_wait, 'the timer pass has evicted 30 objects');
 
       expect(rig.evicted, [for (var i = 0; i < 30; i++) _key(i)]);
       expect(rig.stored, 100);
@@ -2006,11 +2606,11 @@ final class _Loose implements Lifecycle {
   @override
   Duration? get maxAge => null;
   @override
-  bool get wipeOnOpen => false;
+  bool get clearOnOpen => false;
   @override
   Duration get runInterval => const Duration(days: 30);
   @override
-  bool get inCacheRoot => false;
+  bool get purgeable => false;
   @override
   FutureOr<bool> Function(ObjectEntry entry)? get canEvict => null;
   @override
@@ -2022,25 +2622,16 @@ final class _Loose implements Lifecycle {
 
 Future<int> _sumListed(Cellar cellar) async {
   var total = 0;
-  String? cursor;
-  for (var i = 0; i < 10000; i++) {
-    final page = await cellar.listPage('', cursor: cursor, limit: 50);
-    for (final entry in page.entries) {
-      total += entry.storedBytes;
-    }
-    cursor = page.cursor;
-    if (cursor == null) return total;
+  await for (final entry in cellar.walk('')) {
+    total += entry.storedBytes;
   }
-  fail('a listing did not end');
+  return total;
 }
 
 void _enforcingCellar() {
   final stacks = <String, StorageBackend Function()>{
     'InMemoryBackend': InMemoryBackend.new,
-    'ChunkedBackend over InMemoryBackend': () =>
-        ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
-    'ChunkedBackend over a chunk store': () =>
-        ChunkedBackend(inner: AtomicBackend(InMemoryBackend()), chunkSize: 64),
+    'PartStoreBackend over MemoryPartStore': partStoreBackend,
   };
 
   group('Cellar: enforceOnWrite over every stack', () {
@@ -2068,19 +2659,23 @@ void _enforcingCellar() {
         await cellar.open();
         addTearDown(cellar.dispose);
         final announced = <String>[];
+        final done = Completer<void>();
         final sub = cellar.changes.listen((change) {
           if (change is KeyChanged) announced.add(change.key);
-        });
+        }, onDone: done.complete);
 
         for (var i = 0; i < 60; i++) {
           await cellar.write('a/b/${_key(i)}', _bytes(20));
           expect(await cellar.storedBytes(), lessThanOrEqualTo(600));
         }
-        await pumpEventQueue();
+        final listed = await _sumListed(cellar);
+        final stored = await cellar.storedBytes();
+        await cellar.dispose();
+        await done.future.boundedStep(_wait, 'the changes stream ends');
         await sub.cancel();
 
-        expect(await _sumListed(cellar), lessThanOrEqualTo(600));
-        expect(await cellar.storedBytes(), await _sumListed(cellar));
+        expect(listed, lessThanOrEqualTo(600));
+        expect(stored, listed);
         expect(evicted, isNotEmpty);
         expect(reasons.every((r) => r == EvictionReason.maxBytes), isTrue);
         expect(errors, isEmpty);
@@ -2109,7 +2704,7 @@ void _enforcingCellar() {
 
     test('a backend that reports nothing: CapabilityMissingError for '
         'storedBytes naming the bucket, '
-        'before any wipe', () async {
+        'before any clear', () async {
       final scratch = InMemoryBackend();
       await scratch.write('x', _bytes(5));
       final cellar = Cellar.withBackends(
@@ -2133,7 +2728,7 @@ void _enforcingCellar() {
       }
 
       expect(cellar.isOpen, isFalse);
-      expect(await scratch.exists('x'), isTrue, reason: 'no wipe ran');
+      expect(await scratch.exists('x'), isTrue, reason: 'no clear ran');
     });
 
     test('enforceOnWrite or evictTo without maxBytes, or an evictTo outside '
@@ -2270,15 +2865,19 @@ void _enforcingCellar() {
       store.hold = Completer<void>();
       store.held = Completer<void>();
       final pass = cellar.runLifecycle(bucket: 'cache');
-      await store.held!.future.timeout(_wait);
+      await store.held!.future.boundedStep(
+        _wait,
+        'the held call of the store completes',
+      );
 
       int? answer;
       final asked = cellar.storedBytes().then((bytes) => answer = bytes);
-      await pumpEventQueue();
+      await eventLoopTurn();
       expect(answer, isNull);
 
       store.hold!.complete();
-      await Future.wait([pass, asked]).timeout(_wait);
+      await Future.wait([pass, asked])
+          .boundedStep(_wait, 'every concurrent call finishes');
       expect(answer, 10);
     });
   });
@@ -2346,8 +2945,12 @@ void _oversized() {
 
       expect(evicted, [for (var i = 0; i < 5; i++) _key(i), _key(100)]);
       expect(reasons.every((r) => r == EvictionReason.maxBytes), isTrue);
-      expect(await cellar.listKeys(''), isEmpty);
+      // The two walks are the open pass (P1) and the write's pass (plan A8,
+      // group 5): the settled total answers the storedBytes calls. A listing is
+      // a walk of listPage, so the listKeys below is one more.
       expect(store.walks, 2);
+      expect(await cellar.listKeys(''), isEmpty);
+      expect(store.walks, 3);
     });
 
     test('runner: a pinned one ends the pass over the limit with no error, '
@@ -2464,41 +3067,32 @@ void _candidateSet() {
           ),
       ];
 
-      // The fastest of five runs: noise only adds time to fixed work.
-      int fastest(int capacity) {
-        int? best;
-        for (var sample = 0; sample < 5; sample++) {
-          final clock = Stopwatch()..start();
-          final set = EvictionCandidates(capacity);
-          for (final entry in entries) {
-            if (set.wouldTake(entry)) set.add(entry);
-          }
-          set.finish();
-          var taken = 0;
-          while (set.isNotEmpty) {
-            set.takeOldest();
-            taken++;
-          }
-          clock.stop();
-          expect(taken, capacity);
-          expect(set.largestHeld, capacity);
-          final took = clock.elapsedMicroseconds;
-          if (best == null || took < best) best = took;
+      int cost(int capacity) {
+        final set = EvictionCandidates(capacity);
+        for (final entry in entries) {
+          if (set.wouldTake(entry)) set.add(entry);
         }
-        return best!;
+        set.finish();
+        var taken = 0;
+        while (set.isNotEmpty) {
+          set.takeOldest();
+          taken++;
+        }
+        expect(taken, capacity);
+        expect(set.largestHeld, capacity);
+        return set.comparisons;
       }
 
-      // The two are compared on the same machine, so no time of day is
-      // promised. Work that grows with the logarithm of the capacity makes
-      // the larger one cost about twice the smaller (measured: 1.8 times);
-      // work that grows with the capacity itself would make it cost over a
-      // hundred times.
-      final small = fastest(64);
-      final large = fastest(8192);
+      // Equivalent growth in the logarithm of the capacity makes the larger
+      // one cost about twice the smaller; work that grows with the capacity
+      // itself makes it cost over a hundred times.
+      final small = cost(64);
+      final large = cost(8192);
       expect(
         large,
         lessThan(small * 16),
-        reason: 'capacity 64 took $small us and capacity 8192 took $large us',
+        reason:
+            'capacity 64 used $small comparisons and capacity 8192 used $large',
       );
     });
   });

@@ -8,6 +8,13 @@
 /// `tmutil addexclusion` writes; `tmutil isexcluded` reports the folder
 /// excluded after it. The call takes milliseconds, where starting `tmutil`
 /// took one to eleven seconds.
+///
+/// The property names no owner, so cellar also marks each folder it excludes
+/// with an attribute of its own ([AppleBackupExclusion.ownMark]). Taking the
+/// exclusion off is done only for a folder that carries the mark, and the mark
+/// goes with it. An exclusion found on a folder without the mark is taken over
+/// once per folder by the filesystem store's schema rung
+/// ([AppleBackupExclusion.takeOverBackupExclusion]).
 library;
 
 import 'dart:ffi';
@@ -98,8 +105,78 @@ final Pointer<Void> _kCFBooleanTrue = _process
     .lookup<Pointer<Void>>('kCFBooleanTrue')
     .value;
 
-/// Sets and reads the backup exclusion of a folder through CoreFoundation.
+typedef _SetXattrC = Int32 Function(
+  Pointer<Utf8> path,
+  Pointer<Utf8> name,
+  Pointer<Void> value,
+  Size size,
+  Uint32 position,
+  Int32 options,
+);
+typedef _SetXattrDart = int Function(
+  Pointer<Utf8> path,
+  Pointer<Utf8> name,
+  Pointer<Void> value,
+  int size,
+  int position,
+  int options,
+);
+
+typedef _GetXattrC = IntPtr Function(
+  Pointer<Utf8> path,
+  Pointer<Utf8> name,
+  Pointer<Void> value,
+  Size size,
+  Uint32 position,
+  Int32 options,
+);
+typedef _GetXattrDart = int Function(
+  Pointer<Utf8> path,
+  Pointer<Utf8> name,
+  Pointer<Void> value,
+  int size,
+  int position,
+  int options,
+);
+
+typedef _RemoveXattrC = Int32 Function(
+  Pointer<Utf8> path,
+  Pointer<Utf8> name,
+  Int32 options,
+);
+typedef _RemoveXattrDart = int Function(
+  Pointer<Utf8> path,
+  Pointer<Utf8> name,
+  int options,
+);
+
+/// The extended-attribute calls of libc, which every Apple platform exports.
+final _SetXattrDart _setXattr = _process
+    .lookupFunction<_SetXattrC, _SetXattrDart>('setxattr');
+
+final _GetXattrDart _getXattr = _process
+    .lookupFunction<_GetXattrC, _GetXattrDart>('getxattr');
+
+final _RemoveXattrDart _removeXattr = _process
+    .lookupFunction<_RemoveXattrC, _RemoveXattrDart>('removexattr');
+
+/// Sets, reads and takes off the backup exclusion of a folder through
+/// CoreFoundation, and keeps the attributes that say what cellar did to it.
 mixin AppleBackupExclusion on FileSystemOs {
+  /// The attribute a folder carries when cellar set its exclusion. A folder
+  /// without it was excluded by someone else, and cellar leaves it so, unless
+  /// the store's schema rung took it over (see [takeOverBackupExclusion]).
+  static const String ownMark = 'cellar.excluded_from_backup';
+
+  /// The attribute a folder carries from its first open, so the takeover runs
+  /// once per folder.
+  static const String _openedAttribute = 'cellar.opened';
+
+  /// The attribute the exclusion is stored in, as `tmutil addexclusion` writes
+  /// it.
+  static const String _exclusionAttribute =
+      'com.apple.metadata:com_apple_backup_excludeItem';
+
   /// Run [body] with a CFURL for [directoryPath], releasing it after.
   /// Returns null (callers degrade to the safe backed-up state) when
   /// the URL can't be created.
@@ -118,8 +195,52 @@ mixin AppleBackupExclusion on FileSystemOs {
     }
   }
 
+  /// Run [body] with the C strings of [path] and of the attribute [name].
+  T _withPathAndName<T>(
+    String path,
+    String name,
+    T Function(Pointer<Utf8> path, Pointer<Utf8> name) body,
+  ) {
+    final pathPtr = path.toNativeUtf8();
+    final namePtr = name.toNativeUtf8();
+    try {
+      return body(pathPtr, namePtr);
+    } finally {
+      calloc.free(pathPtr);
+      calloc.free(namePtr);
+    }
+  }
+
   @override
-  Future<bool> excludeFromBackup(String directoryPath) async =>
+  Future<bool> excludeFromBackup(String directoryPath) async {
+    final excluded = await isExcludedFromBackup(directoryPath);
+    if (excluded) return true;
+    // The mark goes on first: an exclusion without a mark could never be taken
+    // off, and a mark without an exclusion does nothing.
+    if (!_setAttribute(directoryPath, ownMark)) return false;
+    if (setExclusion(directoryPath)) return true;
+    _removeAttribute(directoryPath, ownMark);
+    return false;
+  }
+
+  /// Marks an exclusion already on [directoryPath] as cellar's, once per
+  /// folder: a folder without the opened attribute is opened for the first
+  /// time, and an exclusion with no mark is taken over and marked. Run by the
+  /// filesystem schema rung on open.
+  @override
+  Future<void> takeOverBackupExclusion(String directoryPath) async {
+    if (_hasAttribute(directoryPath, _openedAttribute)) return;
+    if (!_hasAttribute(directoryPath, ownMark) &&
+        await isExcludedFromBackup(directoryPath)) {
+      _setAttribute(directoryPath, ownMark);
+    }
+    _setAttribute(directoryPath, _openedAttribute);
+  }
+
+  /// Sets the exclusion without cellar's mark, as an app sets its own. Cellar
+  /// never takes such an exclusion off; [excludeFromBackup] is cellar's call,
+  /// which marks it.
+  bool setExclusion(String directoryPath) =>
       _withUrl(
         directoryPath,
         (url) =>
@@ -132,6 +253,26 @@ mixin AppleBackupExclusion on FileSystemOs {
             0,
       ) ??
       false;
+
+  /// Takes off the exclusion cellar set on a folder, and the mark with it.
+  /// A folder without the mark is left as it is, so an exclusion set by the
+  /// app or the user stays.
+  ///
+  /// The attribute is removed, never set to false: the property set to false
+  /// took effect a moment after the call returned (about once in 400 on macOS),
+  /// so a folder excluded again in that moment ended up backed up. Undone in
+  /// the same instant as it was excluded, the system excluded a folder again
+  /// about once in 8,000 times (never with 20 ms between). Once the mark is
+  /// gone that exclusion is not cellar's to take off, so it stays.
+  @override
+  Future<void> removeOwnExclusion(String directoryPath) async {
+    if (!_hasAttribute(directoryPath, ownMark)) return;
+    // The exclusion goes first: a crash between the two leaves a mark on a
+    // folder that is backed up, which the next open takes off. The other order
+    // would leave an exclusion that nothing marks.
+    _removeAttribute(directoryPath, _exclusionAttribute);
+    _removeAttribute(directoryPath, ownMark);
+  }
 
   /// Read the exclusion state back through the system's own resource
   /// layer — the observation half of the mechanism.
@@ -155,4 +296,27 @@ mixin AppleBackupExclusion on FileSystemOs {
         }
       }) ??
       false;
+
+  /// Whether the attribute [name] is on [directoryPath].
+  bool _hasAttribute(String directoryPath, String name) => _withPathAndName(
+    directoryPath,
+    name,
+    (path, attribute) => _getXattr(path, attribute, nullptr, 0, 0, 0) >= 0,
+  );
+
+  /// Sets the attribute [name] on [directoryPath]; false when it could not be
+  /// set.
+  bool _setAttribute(String directoryPath, String name) => _withPathAndName(
+    directoryPath,
+    name,
+    (path, attribute) => _setXattr(path, attribute, nullptr, 0, 0, 0) == 0,
+  );
+
+  void _removeAttribute(String directoryPath, String name) {
+    _withPathAndName(
+      directoryPath,
+      name,
+      (path, attribute) => _removeXattr(path, attribute, 0),
+    );
+  }
 }

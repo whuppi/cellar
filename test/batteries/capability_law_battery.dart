@@ -1,11 +1,11 @@
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
 import '../harness/timeouts.dart';
 
-/// The seven abilities a scope asks of a backend, by the name of their
+/// The eight abilities a scope asks of a backend, by the name of their
 /// `BackendCapabilities` field.
 const List<String> _abilities = [
   'volumes',
@@ -15,6 +15,8 @@ const List<String> _abilities = [
   'verifier',
   'materializer',
   'persistence',
+  'ageStamps',
+  'clearer',
 ];
 
 bool _declares(BackendCapabilities capabilities, String name) => switch (name) {
@@ -25,6 +27,8 @@ bool _declares(BackendCapabilities capabilities, String name) => switch (name) {
   'verifier' => capabilities.verifier != null,
   'materializer' => capabilities.materializer != null,
   'persistence' => capabilities.persistence != null,
+  'ageStamps' => capabilities.ageStamps != null,
+  'clearer' => capabilities.clearer != null,
   _ => throw ArgumentError.value(name, 'name', 'not an ability'),
 };
 
@@ -178,6 +182,105 @@ void runCapabilityLaw(
       }
       expect(StoragePersistence.values, contains(await persistence!.state()));
     }, timeout: t(10));
+
+    test(
+      'ageStamps: the stamp changes none of the object it is written on',
+      () async {
+        final stamper = scope.ageStamps;
+        if (!offers.contains('ageStamps')) {
+          expect(stamper, isNull);
+          return;
+        }
+        expect(stamper, isNotNull);
+        final before = (await scope.head('held'))!;
+        final etag = before.etag;
+        expect(etag, isNotNull);
+        final reports = <StoredBytesReport>[];
+        final reporter = scope.storedBytes;
+        final stop = reporter?.listen(reports.add);
+        final agedFrom = DateTime.utc(2026, 12, 16, 12);
+        await stamper!.stamp('held', agedFrom: agedFrom, ifMatch: etag!);
+        stop?.call();
+        final after = (await scope.head('held'))!;
+        expect(after.etag, etag, reason: 'the etag and the rev are unchanged');
+        expect(
+          after.lastModified,
+          before.lastModified,
+          reason: 'lastModified is unchanged',
+        );
+        expect(
+          await scope.read('held'),
+          _held,
+          reason: 'the bytes are unchanged',
+        );
+        expect(after.contentType, before.contentType);
+        expect(after.metadata, before.metadata);
+        expect(
+          after.agedFrom,
+          agedFrom,
+          reason: 'the stamp is stored and read',
+        );
+        expect(after.size, before.size);
+        expect(reports, isEmpty, reason: 'no stored-bytes report is made');
+        // A walk with information sees the same stamp.
+        final entries = await scope.walk('', withInfo: true).toList();
+        expect(entries.single.info?.agedFrom, agedFrom);
+        // Another etag, or a missing key, is refused and changes nothing.
+        await expectLater(
+          stamper.stamp(
+            'held',
+            agedFrom: agedFrom.add(const Duration(hours: 1)),
+            ifMatch: 'not-the-etag',
+          ),
+          throwsA(isA<PreconditionFailedError>()),
+        );
+        await expectLater(
+          stamper.stamp('missing', agedFrom: agedFrom, ifMatch: etag),
+          throwsA(isA<PreconditionFailedError>()),
+        );
+        final still = (await scope.head('held'))!;
+        expect(still.etag, etag);
+        expect(still.agedFrom, agedFrom);
+        expect(await scope.exists('missing'), isFalse);
+        // Law 8: a move keeps the age stamp, on a stack with a mover and on
+        // one that copies and deletes.
+        await scope.move('held', 'moved');
+        expect(await scope.exists('held'), isFalse);
+        expect(
+          (await scope.head('moved'))!.agedFrom,
+          agedFrom,
+          reason: 'a move keeps the age stamp',
+        );
+        // A copy is a new object: no stamp from its source travels with it
+        // here, where the scope has no write stamp behind it.
+        await scope.copy('moved', 'copied');
+        expect((await scope.head('copied'))!.agedFrom, isNull);
+        expect(
+          (await scope.head('moved'))!.agedFrom,
+          agedFrom,
+          reason: 'the source keeps its own stamp',
+        );
+      },
+      timeout: t(10),
+    );
+
+    test(
+      'clearer: clears every object and the reserved space of the store',
+      () async {
+        final clearer = backend.capabilities.clearer;
+        if (!offers.contains('clearer')) {
+          expect(clearer, isNull);
+          return;
+        }
+        expect(clearer, isNotNull);
+        await scope.write('more', _held);
+        await clearer!.clear();
+        expect(await StorageScope(backend).listKeys(''), isEmpty);
+        await scope.write('after', _held);
+        expect(await scope.read('after'), _held);
+      },
+      timeout: t(10),
+    );
 
     test('a handle is a file or a URI, with an absolute uri', () async {
       if (!offers.contains('materializer')) return;

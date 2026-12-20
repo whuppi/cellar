@@ -1,0 +1,37 @@
+# Confessions of a half feature, and platform words, in the public docs of cellar.
+# Read by the words guard of whuppi/ci (tool/words_guard.sh --table tool/doc_words.tsv
+# <files>), one row per pattern: pattern and say, separated by a tab. A line with
+# words-ok: and a reason is skipped, as in every words table.
+# test/guards/doc_words_guard_test.dart runs it on the files lib/cellar.dart exports
+# and lib/cellar.dart itself, and on README.md. The platform row is dropped for the
+# README by that test: a setup step may name a system. In a lib doc a platform word
+# is allowed only in a paragraph that begins "For example" or "Example:", which the
+# test drops too.
+\bno-?op\b	what the caller gets on every platform, or a capability
+\b(is|are) ignored\b	what the caller gets on every platform, or a capability
+\bignores?\b.*\b(on|by)\b	what the caller gets on every platform, or a capability
+\b(native|web|android|ios|macos|windows|linux|browser)\b[- ]+ignores?\b	what the caller gets on every platform, or a capability
+\b(native|web)[- ]only\b	a capability, or move it out of the facade
+\bonly on (native|web|android|ios|macos|windows|linux)\b	a capability, or move it out of the facade
+\b(has|have) no effect\b	what the caller gets on every platform, or a capability
+\bchanges nothing\b	what the caller gets on every platform, or a capability
+\bdoes nothing\b	what the caller gets on every platform, or a capability
+\bthrows .* on (web|native)\b	CapabilityMissingError, by capability
+\b(web|native|ios|android|macos|windows|linux|apple|posix|browser|safari|chrome|firefox|icloud|os)\b	name the need; a platform only in an example
+# One word per concept: the public concepts of lib/cellar.dart and lib/backend.dart
+# and the synonyms they refuse. The guard also checks the public identifiers of
+# both libraries; a line with words-ok: and a reason is skipped, as above.
+\bwipe\w*\b	clear
+\berase\w*\b	delete (one object) or clear (a container)
+\b(empties|emptied|emptying)\b|\bempty\s+(?:the|a|this|its|every)\s+(?:bucket|store|volume)\b	clear
+(?<!\[)\bremove\w*\b(?![:,])	delete
+\bpurge(?!able)\w*\b	evict
+\breclaim(s|ed|ing)?\b	the system frees space (purgeable)
+\bevictable\b|\breclaimable\b|\bsystemMayDelete\b	purgeable
+\bclean-?ups?\b|\bclean up\b	sweep (or delete)
+\bprune[sd]?\b|\bpruning\b|\bgarbage[ -]?collect\w*\b|\bgarbage\b	sweep
+\bextract(s|ed|ing)?\b|\bspill(s|ed|ing)?\b|\bdump(s|ed|ing)?\b|\bhydrat(e|es|ed|ing)\b	materialize
+\bpartition\w*\b|\bcontainer\w*\b	bucket
+\bmount(s|ed|ing)?\b|\bdrive\b	volume
+\btimestamp\w*\b	date
+\brev\b|\brevision\w*\b	etag

@@ -3,6 +3,7 @@
 library;
 
 import 'package:cellar/cellar.dart';
+import 'package:cellar/backend.dart' show fillInfo;
 import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:test/test.dart';
 
@@ -11,34 +12,66 @@ void runCoreBattery() {
   _keyValidation();
   _metadataValidation();
   _objectInfo();
+  _listingEntries();
+}
+
+/// A listing entry describes one version: when its info is read from a head
+/// that answers a replacement, its fields are that replacement's.
+void _listingEntries() {
+  group('fillInfo', () {
+    test(
+      'an entry takes its fields from the head it read, not from the listing '
+      'that found it',
+      () async {
+        final listed = DateTime.utc(2026, 1, 1);
+        final replaced = DateTime.utc(2026, 1, 2);
+        final page = ListPage(
+          entries: [
+            ObjectEntry(key: 'a', storedBytes: 10, lastModified: listed),
+          ],
+          cursor: null,
+        );
+
+        final filled = await fillInfo(
+          page,
+          (key) async => ObjectInfo(
+            key: key,
+            size: 20,
+            storedBytes: 20,
+            lastModified: replaced,
+            encrypted: false,
+            etag: 'r2',
+          ),
+        );
+
+        final entry = filled.entries.single;
+        expect(entry.info!.lastModified, replaced);
+        expect(
+          entry.lastModified,
+          entry.info!.lastModified,
+          reason: 'the time',
+        );
+        expect(entry.storedBytes, entry.info!.storedBytes, reason: 'the bytes');
+      },
+    );
+  });
 }
 
 void _metadataValidation() {
   group('reserved metadata names', () {
     test('the stored names are the frozen strings', () {
-      expect(chunkedMetadataNames, {
-        'generation',
-        'chunkCount',
-        'totalSize',
-        'cellar.crc32',
-      });
       expect(encryptedMetadataNames, {
         'encrypted',
         'originalSize',
         'cellar.encryptionChunkSize',
       });
+      expect(reservedMetadataNames, encryptedMetadataNames);
     });
 
-    test('the union is exactly the two layers\' sets', () {
-      expect(reservedMetadataNames, {
-        ...chunkedMetadataNames,
-        ...encryptedMetadataNames,
-      });
-      expect(
-        reservedMetadataNames.length,
-        chunkedMetadataNames.length + encryptedMetadataNames.length,
-        reason: 'two layers must never share a name',
-      );
+    test('the three names the part-store kit freed are the caller\'s', () {
+      for (final name in ['generation', 'chunkCount', 'totalSize']) {
+        validateMetadata({name: 'x'});
+      }
     });
   });
 
@@ -272,6 +305,7 @@ void _objectInfo() {
       final info = ObjectInfo(
         key: 'photos/sunset',
         size: 1024,
+        storedBytes: 1024,
         contentType: 'image/png',
         metadata: const {'photographer': 'alice'},
         lastModified: now,
@@ -291,6 +325,7 @@ void _objectInfo() {
       final info = ObjectInfo(
         key: 'k',
         size: 0,
+        storedBytes: 0,
         lastModified: now,
         encrypted: false,
       );
@@ -301,6 +336,7 @@ void _objectInfo() {
       final original = ObjectInfo(
         key: 'a',
         size: 10,
+        storedBytes: 10,
         contentType: 'text/plain',
         metadata: const {'k': 'v'},
         lastModified: now,
@@ -324,6 +360,7 @@ void _objectInfo() {
       final original = ObjectInfo(
         key: 'a',
         size: 10,
+        storedBytes: 10,
         lastModified: now,
         encrypted: true,
       );
@@ -338,6 +375,7 @@ void _objectInfo() {
       final a = ObjectInfo(
         key: 'k',
         size: 1,
+        storedBytes: 1,
         contentType: 'text/plain',
         lastModified: now,
         encrypted: false,
@@ -345,6 +383,7 @@ void _objectInfo() {
       final b = ObjectInfo(
         key: 'k',
         size: 1,
+        storedBytes: 1,
         contentType: 'text/plain',
         lastModified: now.add(const Duration(hours: 1)),
         encrypted: false,
@@ -358,12 +397,14 @@ void _objectInfo() {
       final a = ObjectInfo(
         key: 'a',
         size: 1,
+        storedBytes: 1,
         lastModified: now,
         encrypted: false,
       );
       final b = ObjectInfo(
         key: 'b',
         size: 1,
+        storedBytes: 1,
         lastModified: now,
         encrypted: false,
       );
@@ -374,6 +415,7 @@ void _objectInfo() {
       final plain = ObjectInfo(
         key: 'k',
         size: 1,
+        storedBytes: 1,
         lastModified: now,
         encrypted: false,
       );
@@ -386,6 +428,7 @@ void _objectInfo() {
       final info = ObjectInfo(
         key: 'photos/sunset',
         size: 1024,
+        storedBytes: 1024,
         contentType: 'image/png',
         lastModified: now,
         encrypted: false,
@@ -401,6 +444,7 @@ void _objectInfo() {
       final info = ObjectInfo(
         key: 'k',
         size: 1,
+        storedBytes: 1,
         lastModified: now,
         encrypted: true,
       );
@@ -411,6 +455,7 @@ void _objectInfo() {
       final info = ObjectInfo(
         key: 'k',
         size: 0,
+        storedBytes: 0,
         lastModified: now,
         encrypted: false,
       );

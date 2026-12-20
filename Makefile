@@ -20,13 +20,14 @@ endif
 TEST_RESULTS_DIR ?= test-results
 # The row's machine factor, passed by the row as SLOWDOWN=<n>: 1 at a desk.
 SLOWDOWN ?= 1
+export SLOWDOWN
 TIMEOUT := --timeout=$(SLOWDOWN)x
 VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
-        analyze analyze-floor lint-shell platforms format test-guards \
-        test test-unit test-web test-device test-tools test-example verify-example \
-        clean
+        analyze analyze-floor lint-shell platforms format test-guards words-guard \
+        test test-unit test-web test-device test-tools test-example test-byob verify-example \
+        verify-fixture-birth ask-mutation clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -38,7 +39,7 @@ VERBOSE := $(if $(CI),--verbose,)
 # ═══════════════════════════════════════════════════════════════════
 
 # support:begin make-check
-check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-example test-web
+check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-example test-byob test-web
 # support:end make-check
 
 # The support file against what was written from it: the jobs of checks.yml,
@@ -87,6 +88,8 @@ hooks:
 # make lint-shell     Shell portability gate via the shared lint_shell.sh:
 #                     shellcheck + a bash-3.2 + BSD scan over every tracked
 #                     script and workflow run block.
+# make words-guard    Retired words in comments and docs, through the words
+#                     guard of whuppi/ci (tool/words.tsv); a new one fails.
 # ═══════════════════════════════════════════════════════════════════
 
 # cellar's own Dart: what `format` and `analyze` read. The Dart under tool/ is
@@ -103,6 +106,10 @@ format:
 analyze:
 	@echo "=== Dart: pub get ==="
 	@$(DART) pub get
+	@rm -rf test/byob_example/.dart_tool test/readme_drift/.dart_tool test/downgrade_100/.dart_tool
+	@cd test/byob_example && $(DART) pub get >/dev/null
+	@cd test/readme_drift && $(DART) pub get >/dev/null
+	@cd test/downgrade_100 && $(DART) pub get >/dev/null
 	@echo "=== Dart: format ==="
 	@if [ -n "$$CI" ]; then \
 	  $(DART) format --set-exit-if-changed $(FORMAT_DIRS); \
@@ -135,7 +142,7 @@ lint-shell:
 #                      newest breaking entry has its section in
 #                      docs/MIGRATION.md (floor 2.0.0)
 #                    - package:web / dart:js_interop only under
-#                      test/platform/web/ or the web runner (the VM
+#                      test/platform/web/ or the web suite (the VM
 #                      suites must compile without a browser target)
 #                    - no dart:ffi anywhere in test/ — FFI stays behind
 #                      the FileSystemOs seam; tests drive the seam, not
@@ -175,23 +182,26 @@ lint-shell:
 #                    - no *_test.dart outside test/runners/ and
 #                      test/guards/ — suites are batteries, runners are
 #                      the entry points
-#                    - every battery imported by the native runner and
-#                      the web runner; a test/platform/web/ battery is
-#                      web-runner only; a test/platform/native/ battery
+#                    - every battery imported by the native suite and
+#                      the web suite; a test/platform/web/ battery is
+#                      web-suite only; a test/platform/native/ battery
 #                      is native-file-system-runner only; a
 #                      test/example/ battery is
 #                      example-runner only; a test/stress/ battery is
 #                      native-stress-runner only
 # ═══════════════════════════════════════════════════════════════════
 
-test-guards:
+words-guard:
+	@bash tool/ci_tool.sh tool/words_guard.sh
+
+test-guards: words-guard
 	@$(DART) test $(TIMEOUT) test/guards -p vm --concurrency=1
 	@bash tool/ci_tool.sh tool/check_changelog_shape.sh
 	@./tool/check_migration.sh
 	@bad=$$(grep -rln "package:web/\|dart:js_interop" test/ --include="*.dart" \
 	  | grep -v "^test/runners/web_runner_test.dart" \
 	  | grep -v "^test/runners/web_no_writable_runner_test.dart" \
-	  | grep -v "^test/platform/web/" || true); \
+	  | grep -v "^test/platform/web/" | grep -v "^test/readme_drift/" | grep -v "^test/downgrade_100/" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "browser-only import outside test/platform/web/ or the web"; \
 	  echo "runner — everything else must compile without a browser:"; \
@@ -252,7 +262,7 @@ test-guards:
 	  echo "dart:io outside test/platform/native/ without a 'vm-only: <reason>'"; \
 	  echo "marker — a battery must compile for the browser:"; \
 	  echo "$$bad"; exit 1; fi
-	@bad=$$(find test -name "*_test.dart" ! -path "test/runners/*" ! -path "test/guards/*"); \
+	@bad=$$(find test -name "*_test.dart" ! -path "test/runners/*" ! -path "test/guards/*" ! -path "test/downgrade_100/*"); \
 	if [ -n "$$bad" ]; then \
 	  echo "Test entry outside test/runners/ and test/guards/ — suites are"; \
 	  echo "batteries, runners are the only other *_test.dart entry points:"; \
@@ -296,7 +306,7 @@ test-guards:
 	if [ -n "$$bad" ]; then \
 	  echo "stress battery/runner violation:"; \
 	  printf "$$bad"; exit 1; fi
-	@bad=$$(grep -rlE "['\"](generation|chunkCount|totalSize|encrypted|originalSize)['\"]" lib/ --include="*.dart" \
+	@bad=$$(grep -rlE "['\"](encrypted|originalSize)['\"]" lib/ --include="*.dart" \
 	  | grep -v "^lib/src/core/reserved_metadata.dart$$" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "a reserved metadata name written as a string outside"; \
@@ -316,6 +326,8 @@ test-guards:
 	  echo "a type test, cast or pattern naming a capability interface —"; \
 	  echo "read the backend's capabilities value instead:"; \
 	  echo "$$bad"; exit 1; fi
+	@cd test/readme_drift && $(DART) pub get > /dev/null && $(DART) analyze --fatal-infos lib
+	@cd test/readme_drift && $(DART) compile js -O1 -o .dart_tool/volume_worker.dart.js lib/opfs_worker.dart > /dev/null
 	@echo "✓ test guards clean"
 
 # ═══════════════════════════════════════════════════════════════════
@@ -338,23 +350,34 @@ test-tools:
 	@set -e; for t in $$(git ls-files -co --exclude-standard 'tool/*_test.sh' | sort); do [ -f "$$t" ] || continue; echo "── $$t"; bash "$$t"; done
 
 # The folders are derived, never listed: a new test/ folder runs here the
-# day it lands. guards/ runs first, through test-guards.
-UNIT_TEST_DIRS := $(filter-out test/guards/,$(sort $(wildcard test/*/)))
+# day it lands. guards/ runs first, through test-guards. The stress runner
+# runs in a lane of its own, after the parallel suites: two processes or
+# isolates on one real folder slow down beside everything else, and its
+# tests' bounds are hang guards sized for it alone.
+UNIT_TEST_DIRS := $(filter-out test/guards/ test/readme_drift/ test/byob_example/ test/downgrade_100/,$(sort $(wildcard test/*/)))
 
 test-unit:
 	@echo "=== Unit: VM (batteries + conformance + native suites) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	$(DART) test $(TIMEOUT) $(UNIT_TEST_DIRS) -p vm --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
+	$(DART) test $(TIMEOUT) $(UNIT_TEST_DIRS) -p vm --exclude-tags=stress --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
+	@echo "=== Unit: stress (one real folder, two writers) ==="
+	$(DART) test $(TIMEOUT) test/runners/native_stress_runner_test.dart -p vm --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/stress.json
 
 # The example is the integration surface for a pure-Dart package: its
 # output is pinned line by line by the example battery (every claim the
 # pub.dev Example tab makes is proven), and a shipping binary is proven to
-# link against the package (verify tier). CI runs both on Linux, macOS,
+# link against the package (make verify-example compiles example/main.dart to
+# a release executable and runs it). CI runs both on Linux, macOS,
 # and Windows runners.
 test-example:
 	@echo "=== Example showcase (pinned output) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
 	@$(DART) test $(TIMEOUT) test/runners/example_runner_test.dart --file-reporter json:$(TEST_RESULTS_DIR)/example.json
+
+test-byob:
+	@echo "=== Bring-your-own backend: the kit on test/byob_example ==="
+	@cd test/byob_example && $(DART) pub get >/dev/null && $(DART) test test/kit_check.dart
+	@find test -type d -empty -path '*/.dart_tool/*' -exec rmdir {} + 2>/dev/null || true
 
 # cellar's own suite inside a Flutter app on a phone: test_app/ runs
 # integration_test/suite_test.dart on the one phone that is booted. DEVICE is
@@ -376,6 +399,13 @@ verify-example:
 	$(DART) compile exe example/main.dart -o "$$out" && "./$$out" && \
 	echo "✓ compiled release executable runs against cellar ($$out)"
 
+# Wall 8: run this AFTER publishing the release. It pulls the published
+# package from pub.dev and rebuilds each fixture born at that release, then
+# compares hashes (tool/fixture_birth.sh). If it fails, retract the published
+# version within seven days of publication (docs/UPDATING.md).
+verify-fixture-birth:
+	@DART="$(DART)" bash tool/fixture_birth.sh
+
 # The browser is a variable: `make test-web BROWSER=firefox` (or safari, on a
 # Mac; or iphone-safari, with an iOS simulator booted: dart_test.yaml names
 # phone_browser.sh as that browser's program, found on PATH). Chrome is the default and what `make check` runs. A row of the support
@@ -396,6 +426,32 @@ else
 $(error VARIANT must be normal or no-writable-files, not $(VARIANT))
 endif
 
+# COMPILER picks what the suite compiles to: js (the default, what every row ran
+# before) or dart2wasm, which `dart test` builds as WebAssembly (`-c dart2wasm`).
+# Its rows of the support file pass it as COMPILER.
+COMPILER ?= js
+ifeq ($(COMPILER),js)
+COMPILER_FLAG :=
+else ifeq ($(COMPILER),dart2wasm)
+COMPILER_FLAG := -c dart2wasm
+else
+$(error COMPILER must be js or dart2wasm, not $(COMPILER))
+endif
+
+# Host-side deadline on the web row's dart test command, in seconds: twice the
+# measured run of that BROWSER and COMPILER cell, measured on 2026-12-20 on
+# macOS arm64 (Darwin 27.3) at SLOWDOWN=6, the CI row's factor. It guards
+# against a page that stopped, whose own bounds cannot fire. A cell with no
+# measurement gets no host deadline; its CI row's timeout_minutes guards it
+# until a CI run measures it. Unmeasured cells: firefox/js and
+# firefox/dart2wasm (no Firefox in this folder), safari/js, iphone-safari/js,
+# android-chrome/js, android-firefox/js, and any other pair. VARIANT shares
+# the cell's BROWSER and COMPILER column.
+WEB_MEASURED_chrome_js := 146
+WEB_MEASURED_chrome_dart2wasm := 139
+WEB_MEASURED := $(WEB_MEASURED_$(BROWSER)_$(COMPILER))
+WEB_DEADLINE := $(if $(WEB_MEASURED),$(shell echo $$(( $(WEB_MEASURED) * 2 ))))
+
 test-web:
 	@echo "=== Web: batteries + IndexedDB + Blob in real $(BROWSER), variant $(VARIANT) (dart test) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
@@ -407,7 +463,15 @@ test-web:
 	fi; \
 	CI_ROOT=$$(bash tool/ci_tool.sh --root); \
 	rm -f $(TEST_RESULTS_DIR)/web.json; \
-	PATH="$$CI_ROOT/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
+	DEADLINE="$(WEB_DEADLINE)"; \
+	run_web() { \
+	  if [ -n "$$DEADLINE" ]; then \
+	    bash -c '. "$$1/tool/ci/wait_lib.sh"; BOUNDED_SUBJECT="web dart test" bounded "$$2" env PATH="$$1/tool:$$PATH" "$${@:3}"' bash "$$CI_ROOT" "$$DEADLINE" "$$@"; \
+	  else \
+	    env PATH="$$CI_ROOT/tool:$$PATH" "$$@"; \
+	  fi; \
+	}; \
+	run_web $(DART) test $(TIMEOUT) -p $(BROWSER) $(COMPILER_FLAG) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
 	$(DART) "$$CI_ROOT/tool/web_report_check.dart" $(TEST_RESULTS_DIR)/web.json $(BROWSER)
 
 # Names every test that started in a run and never finished, from the json
@@ -416,6 +480,14 @@ test-web:
 # the hang and does not judge it.
 test-hung:
 	@$(DART) run tool/hung_tests.dart $(TEST_RESULTS_DIR)
+
+# make ask-mutation   Runs the ask mutation proof over every ask on a copy of
+#                     the tree: each ask's reads in lib/ are replaced with its
+#                     default (or the test's other value), its test runs, and
+#                     the result is killed or survived. Too slow for every
+#                     commit; it runs before a release.
+ask-mutation:
+	@$(DART) run tool/ask_mutation.dart
 
 # ═══════════════════════════════════════════════════════════════════
 # § 4 — Clean

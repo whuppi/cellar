@@ -25,8 +25,11 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/core/clock.dart';
 import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/random_hex.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
+import 'package:cellar/src/event_loop/event_loop.dart';
 
 /// `ERROR_SHARING_VIOLATION`, "The process cannot access the file because
 /// it is being used by another process." (Win32 system error code 32, 0x20,
@@ -52,14 +55,15 @@ Future<T> retryWhileShared<T>(
   Set<int> codes = const {windowsSharingViolation},
 }) async {
   const longest = Duration(milliseconds: 20);
-  final clock = Stopwatch()..start();
+  final started = systemClock.monotonic();
   var pause = const Duration(milliseconds: 1);
   while (true) {
     try {
       return await open();
-    } on FileSystemException catch (error) {
-      if (!codes.contains(error.osError?.errorCode) || clock.elapsed >= wait) {
-        rethrow;
+    } on FileSystemException catch (error, stack) {
+      if (!codes.contains(error.osError?.errorCode) ||
+          systemClock.monotonic() - started >= wait) {
+        Error.throwWithStackTrace(error, stack);
       }
     }
     await Future<void>.delayed(pause);
@@ -131,25 +135,27 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
       final RandomAccessFile handle;
       try {
         handle = await File(path).open(mode: FileMode.append);
-      } on FileSystemException {
-        if (created) rethrow;
+      } on FileSystemException catch (error, stack) {
+        if (created) Error.throwWithStackTrace(error, stack);
         created = true;
         await createLockFile(path);
         return null;
       }
       try {
         await handle.lock(FileLock.exclusive, _lockedByte, _lockedByte + 1);
-      } on FileSystemException catch (error) {
+      } on FileSystemException catch (error, stack) {
         await handle.close();
         if (error.osError?.errorCode == lockViolation) return null;
-        rethrow;
+        Error.throwWithStackTrace(error, stack);
       }
       return _WindowsLock(handle);
     });
   }
 
-  String _tombstonePath(String filePath) {
-    final stamp = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
+  /// The name a delete renames [filePath] to before it removes it: the path,
+  /// the tombstone marker and a random stamp, so no clock can repeat a name.
+  String tombstonePath(String filePath) {
+    final stamp = randomHex16();
     return '$filePath$tombstoneSuffix$stamp';
   }
 
@@ -192,7 +198,7 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     // Rename to tombstone (allowed even with open handles), then try to
     // delete. If the delete fails (handle held), leave the tombstone
     // for the next sweep.
-    final tombstone = File(_tombstonePath(path));
+    final tombstone = File(tombstonePath(path));
     try {
       await file.rename(tombstone.path);
     } on FileSystemException {
@@ -225,12 +231,14 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     // the two steps saw no object where there is one.
     try {
       await File(fromPath).rename(toPath);
-    } on FileSystemException catch (error) {
+    } on FileSystemException catch (error, stack) {
       final code = error.osError?.errorCode;
       if (code != windowsAccessDenied && code != windowsSharingViolation) {
-        rethrow;
+        Error.throwWithStackTrace(error, stack);
       }
-      if (!_replaceWithPosixSemantics(fromPath, toPath)) rethrow;
+      if (!_replaceWithPosixSemantics(fromPath, toPath)) {
+        Error.throwWithStackTrace(error, stack);
+      }
     }
   }
 
@@ -352,7 +360,7 @@ Stream<List<int>> _readSharingDelete(String path) async* {
       }
       if (count.value == 0) return;
       yield Uint8List.fromList(buffer.asTypedList(count.value));
-      await Future<void>.delayed(Duration.zero);
+      await eventLoopTurn();
     }
   } finally {
     calloc

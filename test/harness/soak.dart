@@ -2,7 +2,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart'
+import 'package:cellar/backend.dart'
     show ObjectNotFoundError, ObjectInfo, PreconditionFailedError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 
@@ -181,20 +181,21 @@ Future<int> runCounterWriter({
 Uint8List _counterBytes(int value) => Uint8List.fromList('$value'.codeUnits);
 
 /// [count] writes of one small object each under keys of its own, from a
-/// backend of its own on [root]; answers the modification time of each, in
-/// microseconds, as `head` reported it right after the write.
-Future<List<int>> runClockWriter({
+/// backend of its own on [root], which [open] builds when given; answers the
+/// rev (the etag) of each, as `head` reported it right after the write.
+Future<List<String>> runClockWriter({
   required String root,
   required int writer,
   required int count,
+  FileSystemBackend Function(String root)? open,
 }) async {
-  final backend = FileSystemBackend(root);
-  final times = <int>[];
+  final backend = open?.call(root) ?? FileSystemBackend(root);
+  final revs = <String>[];
   final body = Uint8List.fromList([1, 2, 3, 4]);
   for (var i = 0; i < count; i++) {
     final key = 'clock/w$writer-$i';
     await backend.write(key, body);
-    times.add((await backend.head(key))!.lastModified.microsecondsSinceEpoch);
+    revs.add((await backend.head(key))!.etag!);
   }
-  return times;
+  return revs;
 }

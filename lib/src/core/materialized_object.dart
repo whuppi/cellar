@@ -1,12 +1,11 @@
 /// A stored object made available to code that is not Dart.
 ///
 /// Returned by `ObjectMaterializer.materialize`. It is exactly one of two types,
-/// by what the platform can give:
+/// by what the store can give:
 ///
-/// - [MaterializedFile] (native: iOS, Android, macOS, Linux, Windows): a file
-///   of this device, with a filesystem path.
-/// - [MaterializedUri] (web): something only a URI names, for any browser API
-///   that takes a URL.
+/// - [MaterializedFile]: a file of this device, with a filesystem path.
+/// - [MaterializedUri]: something only a URI names, for an API that takes a
+///   URL.
 ///
 /// Match it with a `switch` to reach the one that holds a path; [uri] is real
 /// on both.
@@ -26,8 +25,8 @@ sealed class MaterializedObject {
     required this._dispose,
   });
 
-  /// Where the bytes are, on every platform: a `file:` URI on native, a
-  /// `blob:` URL on web. What a player or a fetch takes. Valid until
+  /// Where the bytes are, on every platform: a `file:` URI for a file of this
+  /// device, or a `blob:` URL. What a player or a fetch takes. Valid until
   /// [dispose] is called.
   Uri get uri;
 
@@ -35,7 +34,7 @@ sealed class MaterializedObject {
   /// a later write or delete of [key] does not change and that stays until
   /// [dispose]. When false it is a file the store still owns (the stored
   /// object's own, or a cache entry): a write of the key can change what it
-  /// holds, and a delete or an eviction can remove it.
+  /// holds, and a delete or an eviction can take its stored object away.
   final bool isSnapshot;
 
   /// The storage key this was materialized from.
@@ -44,23 +43,25 @@ sealed class MaterializedObject {
   final Future<void> Function() _dispose;
   Future<void>? _disposed;
 
-  /// Lets go of the file or URI. A second call does nothing more and
-  /// completes with the first.
+  /// Lets go of the file or URI; a second call completes with the first.
   ///
   /// What the first call does depends on how this was made:
-  /// - Local + `exclusive: false` + unencrypted: removes the hard link (the
-  ///   stored file stays); where links are refused on Linux and Android, closes
-  ///   the descriptor the path names; on a filesystem with no links elsewhere,
-  ///   nothing, since the stored file is what was returned.
-  /// - Local + `exclusive: true`: removes the copy.
-  /// - Local + `exclusive: false` + decrypted: the decrypted copy is removed
+  /// - A file + `privateCopy: false` + unencrypted: deletes the hard link (the
+  ///   stored file stays); where the filesystem refuses links and keeps a
+  ///   descriptor open for the path, closes it; where it makes no links at
+  ///   all, the stored file is what was returned and stays.
+  /// - A file + `privateCopy: true`: deletes the copy.
+  /// - A file + `privateCopy: false` + decrypted: the decrypted copy is deleted
   ///   when the last handle of the object is disposed.
-  /// - Web (IndexedDB): revokes the Blob URL and removes the file of the
-  ///   origin private file system that it names.
+  /// - A URI of a stored database: revokes the URL and deletes the stored
+  ///   file that it names.
+  ///
+  /// Not for: a player, or anything that reads ranges from a URL; use serve.
+  /// Not for: anything that can call Dart; use openReader.
   Future<void> dispose() => _disposed ??= _dispose();
 }
 
-/// A file of this device, with its [dispose]. Native.
+/// A file of this device, with its [dispose].
 final class MaterializedFile extends MaterializedObject {
   /// The file at [path] on this device.
   MaterializedFile({
@@ -70,10 +71,10 @@ final class MaterializedFile extends MaterializedObject {
     required super.dispose,
   });
 
-  /// The filesystem path of the file, in the system's own form (backslashes
-  /// on Windows). Give it to code that opens a file (FFI, platform channels,
-  /// native plugins, mmap). Never build a path from [uri], whose text is
-  /// percent-encoded (a space is `%20`).
+  /// The filesystem path of the file, in the filesystem's own form. Give it
+  /// to code that opens a file (FFI, platform channels, plugins, mmap). Never
+  /// build a path from [uri], whose text is percent-encoded (a space is
+  /// `%20`).
   final String path;
 
   /// The same file as a `file:` URI.
@@ -82,9 +83,9 @@ final class MaterializedFile extends MaterializedObject {
 }
 
 /// Something only a URI names, with its [dispose]: no file of this device.
-/// On the web, a Blob URL (`blob:https://app.example.com/uuid`) of a file of
-/// the origin private file system, which a browser reads at any size and
-/// which uses the origin's storage until [dispose].
+/// A Blob URL (`blob:https://app.example.com/uuid`) of a file of the origin
+/// private file system, which a page reads at any size and which uses the
+/// origin's storage until [dispose].
 final class MaterializedUri extends MaterializedObject {
   /// What [uri] names.
   MaterializedUri({

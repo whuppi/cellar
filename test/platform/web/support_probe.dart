@@ -26,6 +26,18 @@ typedef Probe = ({String call, String owner, String property, bool excepted});
 const List<Probe> supportProbes = <Probe>[
   (call: 'web construct Blob', owner: '', property: 'Blob', excepted: false),
   (
+    call: 'web construct MessageChannel',
+    owner: '',
+    property: 'MessageChannel',
+    excepted: false,
+  ),
+  (
+    call: 'web member Blob.arrayBuffer',
+    owner: 'Blob.prototype',
+    property: 'arrayBuffer',
+    excepted: false,
+  ),
+  (
     call: 'web member Blob.size',
     owner: 'Blob.prototype',
     property: 'size',
@@ -38,9 +50,9 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
-    call: 'web member DOMStringList.contains',
-    owner: 'DOMStringList.prototype',
-    property: 'contains',
+    call: 'web member Blob.stream',
+    owner: 'Blob.prototype',
+    property: 'stream',
     excepted: false,
   ),
   (
@@ -59,6 +71,12 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web member Event.target',
     owner: 'Event.prototype',
     property: 'target',
+    excepted: false,
+  ),
+  (
+    call: 'web member File.lastModified',
+    owner: 'File.prototype',
+    property: 'lastModified',
     excepted: false,
   ),
   (
@@ -104,6 +122,12 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web member IDBCursor.delete',
+    owner: 'IDBCursor.prototype',
+    property: 'delete',
+    excepted: false,
+  ),
+  (
     call: 'web member IDBCursor.key',
     owner: 'IDBCursor.prototype',
     property: 'key',
@@ -125,12 +149,6 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web member IDBDatabase.createObjectStore',
     owner: 'IDBDatabase.prototype',
     property: 'createObjectStore',
-    excepted: false,
-  ),
-  (
-    call: 'web member IDBDatabase.deleteObjectStore',
-    owner: 'IDBDatabase.prototype',
-    property: 'deleteObjectStore',
     excepted: false,
   ),
   (
@@ -191,6 +209,12 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web member IDBObjectStore.autoIncrement',
     owner: 'IDBObjectStore.prototype',
     property: 'autoIncrement',
+    excepted: false,
+  ),
+  (
+    call: 'web member IDBObjectStore.clear',
+    owner: 'IDBObjectStore.prototype',
+    property: 'clear',
     excepted: false,
   ),
   (
@@ -314,6 +338,42 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web member MessageChannel.port1',
+    owner: 'MessageChannel.prototype',
+    property: 'port1',
+    excepted: false,
+  ),
+  (
+    call: 'web member MessageChannel.port2',
+    owner: 'MessageChannel.prototype',
+    property: 'port2',
+    excepted: false,
+  ),
+  (
+    call: 'web member MessagePort.postMessage',
+    owner: 'MessagePort.prototype',
+    property: 'postMessage',
+    excepted: false,
+  ),
+  (
+    call: 'web member ReadableStream.getReader',
+    owner: 'ReadableStream.prototype',
+    property: 'getReader',
+    excepted: false,
+  ),
+  (
+    call: 'web member ReadableStream.pipeTo',
+    owner: 'ReadableStream.prototype',
+    property: 'pipeTo',
+    excepted: false,
+  ),
+  (
+    call: 'web member ReadableStreamDefaultReader.read',
+    owner: 'ReadableStreamDefaultReader.prototype',
+    property: 'read',
+    excepted: false,
+  ),
+  (
     call: 'web member StorageManager.getDirectory',
     owner: 'StorageManager.prototype',
     property: 'getDirectory',
@@ -362,9 +422,21 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web name kind',
+    owner: 'FileSystemHandle.prototype',
+    property: 'kind',
+    excepted: false,
+  ),
+  (
     call: 'web name locks',
     owner: 'Navigator.prototype',
     property: 'locks',
+    excepted: false,
+  ),
+  (
+    call: 'web name name',
+    owner: 'FileSystemHandle.prototype',
+    property: 'name',
     excepted: false,
   ),
   (
@@ -389,6 +461,12 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web name storage',
     owner: 'Navigator.prototype',
     property: 'storage',
+    excepted: false,
+  ),
+  (
+    call: 'web name values',
+    owner: 'FileSystemDirectoryHandle.prototype',
+    property: 'values',
     excepted: false,
   ),
   (
@@ -446,6 +524,12 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web setter MessagePort.onmessage',
+    owner: 'MessagePort.prototype',
+    property: 'onmessage',
+    excepted: false,
+  ),
+  (
     call: 'web static IDBKeyRange.bound',
     owner: 'IDBKeyRange',
     property: 'bound',
@@ -477,10 +561,17 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (call: 'web type Event', owner: '', property: 'Event', excepted: false),
+  (call: 'web type File', owner: '', property: 'File', excepted: false),
   (
     call: 'web type FileSystemDirectoryHandle',
     owner: '',
     property: 'FileSystemDirectoryHandle',
+    excepted: false,
+  ),
+  (
+    call: 'web type FileSystemFileHandle',
+    owner: '',
+    property: 'FileSystemFileHandle',
     excepted: false,
   ),
   (
@@ -547,6 +638,24 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web type LockManager',
     owner: '',
     property: 'LockManager',
+    excepted: false,
+  ),
+  (
+    call: 'web type MessageChannel',
+    owner: '',
+    property: 'MessageChannel',
+    excepted: false,
+  ),
+  (
+    call: 'web type MessageEvent',
+    owner: '',
+    property: 'MessageEvent',
+    excepted: false,
+  ),
+  (
+    call: 'web type ReadableStreamDefaultReader',
+    owner: '',
+    property: 'ReadableStreamDefaultReader',
     excepted: false,
   ),
   (

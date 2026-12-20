@@ -1,54 +1,95 @@
 // Stub for FileSystemBackend on platforms without dart:io (web).
 // Conditional imports resolve to the real implementation on native.
 
+import 'package:cellar/src/core/age_stamper.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
+import 'package:cellar/src/core/leftover_sweeper.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/core/store_clearer.dart';
 import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_materializer.dart';
+import 'package:cellar/src/core/object_mover.dart';
+import 'package:cellar/src/core/object_verifier.dart';
+import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 import 'dart:typed_data';
 
 /// Web stub for the native-only filesystem backend — constructor throws.
 ///
-/// Mirrors the io variant's CROSS-PLATFORM public surface (statics
-/// included) so code compiled for both targets analyzes against one
-/// shape — the analyzer resolves conditional exports through this
-/// default branch. The one deliberate gap: the native constructor's
-/// `os:` seam parameter (its types are dart:io-typed and cannot compile
-/// here); white-box tests of the native impl import it directly.
+/// Mirrors the io variant's public surface, with the same parameter forms,
+/// so code compiled for both targets analyzes against one shape. The gaps:
+/// the native constructor's `os:` seam and its `lockWait:` default are typed
+/// and defined through `dart:io`, which this file cannot import; white-box
+/// tests of the native impl import them directly.
 class FileSystemBackend
     with DisposeGuard
-    implements StorageBackend, ObjectMaterializer {
+    implements
+        StorageBackend,
+        ObjectMaterializer,
+        ObjectMover,
+        OtherWriters,
+        ObjectVerifier,
+        LeftoverSweeper,
+        AgeStamper,
+        StoreClearer {
   /// Throws [UnsupportedError]: the filesystem requires `dart:io`.
   FileSystemBackend(
     String baseDir, {
-    bool osBackup = true,
-    this.durability = Durability.relaxed,
-    this.checksum = false,
-    this.verifyReads = false,
+    bool excludeFromBackup = false,
+    Durability durability = Durability.relaxed,
+    bool checksum = false,
+    bool verifyReads = false,
+    bool purgeable = false,
     void Function(String message)? onNotice,
   }) {
     throw UnsupportedError(
-      'FileSystemBackend($baseDir, osBackup: $osBackup, '
+      'FileSystemBackend($baseDir, excludeFromBackup: $excludeFromBackup, durability: $durability, '
+      'checksum: $checksum, verifyReads: $verifyReads, '
+      'purgeable: $purgeable, '
       'onNotice: ${onNotice == null ? 'none' : 'set'}) requires dart:io and is '
       'not available on web.',
     );
   }
 
-  /// Mirrors the io variant's field — see it for semantics.
-  final Durability durability;
+  /// Throws [UnsupportedError] — see the io variant.
+  @override
+  Future<int> mark() => throw UnsupportedError('stub');
+
+  /// Throws [UnsupportedError] — see the io variant.
+  @override
+  Future<void> settle() => throw UnsupportedError('stub');
+
+  /// Throws [UnsupportedError] — see the io variant.
+  @override
+  Future<VerifyOutcome> verify(String key) => throw UnsupportedError('stub');
+
+  /// Throws [UnsupportedError] — see the io variant.
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      throw UnsupportedError('stub');
+
+  /// Throws [UnsupportedError] — see the io variant.
+  @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) => throw UnsupportedError('stub');
 
   /// Mirrors the io variant's field — see it for semantics.
-  final bool checksum;
+  late final Durability durability;
 
   /// Mirrors the io variant's field — see it for semantics.
-  final bool verifyReads;
+  late final bool checksum;
+
+  /// Mirrors the io variant's field — see it for semantics.
+  late final bool verifyReads;
 
   /// Mirrors the io variant's constant — see it for semantics.
   static const String tombstoneSuffix = keys.tombstoneSuffix;
@@ -65,7 +106,8 @@ class FileSystemBackend
   BackendCapabilities get capabilities => const BackendCapabilities.none();
 
   /// Throws [UnsupportedError] — see the io variant.
-  Future<void> sweepTombstones() async {
+  @override
+  Future<void> sweep({DateTime? deletionNow}) async {
     throw UnsupportedError('stub');
   }
 
@@ -101,14 +143,15 @@ class FileSystemBackend
   @override
   Future<void> deletePrefix(String prefix) => throw UnsupportedError('stub');
   @override
-  Future<List<ObjectInfo>> list(String prefix) =>
-      throw UnsupportedError('stub');
-  @override
   Future<ListPage> listPage(
     String prefix, {
     String? cursor,
     required int limit,
+    bool withInfo = false,
   }) => throw UnsupportedError('stub');
+  @override
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) =>
+      throw UnsupportedError('stub');
   @override
   Future<void> copy(String sourceKey, String destKey) =>
       throw UnsupportedError('stub');
@@ -123,8 +166,16 @@ class FileSystemBackend
   Future<MaterializedFile> materialize(
     String key, {
     bool decrypt = true,
-    bool exclusive = false,
+    bool privateCopy = false,
   }) => throw UnsupportedError('stub');
+  @override
+  Future<MaterializedFile> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) => throw UnsupportedError('stub');
+  @override
+  Future<void> clear() => throw UnsupportedError('stub');
+
   @override
   Future<void> dispose() => throw UnsupportedError('stub');
 }

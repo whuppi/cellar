@@ -4,7 +4,7 @@
 //
 // [Cellar.open] uses [initBackendForBucket] to build per-bucket
 // raw backends; [initDefaultBackend] is the lower-level helper exposed
-// via `package:cellar/cellar_lowlevel.dart` for callers composing their
+// via `package:cellar/backend.dart` for callers composing their
 // own backend stacks (e.g. a remote store + local cache).
 
 export 'default_backend_stub.dart'

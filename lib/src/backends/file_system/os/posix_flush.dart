@@ -118,7 +118,7 @@ void _sync(String path, PosixSync how) {
 
 /// The failure [message] on [path], built at once, since `errno` is only
 /// meaningful until the next call. Even so, the number is read after the
-/// call has returned to Dart and is best effort.
+/// call has returned to Dart, so it may belong to a later call.
 FileSystemException _failure(String message, String path) =>
     posixFailure(message, path, _errno());
 

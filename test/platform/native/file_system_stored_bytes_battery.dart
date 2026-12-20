@@ -7,7 +7,7 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart' hide FileSystemBackend;
+import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:test/test.dart';
 
@@ -68,14 +68,14 @@ void registerFileSystemStoredBytesTests() {
       try {
         await tempRoot.delete(recursive: true);
       } on FileSystemException {
-        // Best-effort cleanup of a scratch folder.
+        // A failed delete is ignored: the folder is left in the temp area.
       }
     });
 
     FileSystemBackend realFolder({bool checksum = false}) =>
         FileSystemBackend('${tempRoot.path}/${counter++}', checksum: checksum);
     FileSystemBackend volatileDisk({bool checksum = false}) =>
-        FileSystemBackend(
+        fileSystemBackendWithSeams(
           '/volatile/${counter++}',
           os: VolatileFileSystem(),
           checksum: checksum,
@@ -122,7 +122,7 @@ void registerFileSystemStoredBytesTests() {
     test('a move whose source check fails after the rename closes the source '
         'with unknown', () async {
       final disk = _FailsAfterRename('/store/a');
-      final backend = FileSystemBackend('/store', os: disk);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
       await backend.write('a', _bytes(50));
       final got = <StoredBytesReport>[];
       backend.capabilities.storedBytes!.listen(got.add);

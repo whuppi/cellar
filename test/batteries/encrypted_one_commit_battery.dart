@@ -2,13 +2,15 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart' show validateMetadata;
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
 import '../harness/counting_backend.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/reshaping_encryptor.dart';
 import '../harness/timeouts.dart';
+import '../harness/step_log.dart';
 
 /// A store under test, and how to release it.
 typedef OneCommitStore = ({
@@ -140,13 +142,13 @@ void runEncryptedOneCommitBattery(
       final other = _over(counting, FakeEncryptor());
       final held = counting.holdNextWriteStreamEnd();
       final streamed = enc.writeStream('k', _pieces(_pattern(300, 1)));
-      await held.reached.timeout(_bound);
+      await held.reached.boundedStep(_bound, 'the held call reaches its hold');
       // The first write has stored its bytes and has not returned: another
       // instance, with its own queue, replaces the object.
       final plain = _pattern(123, 9);
       await other.write('k', plain, const WriteOptions(encrypt: false));
       held.release();
-      await streamed.timeout(_bound);
+      await streamed.boundedStep(_bound, 'the streamed write finishes');
       final info = (await enc.head('k'))!;
       final bytes = await enc.read('k');
       expect(bytes, plain);
@@ -370,6 +372,27 @@ void runEncryptedOneCommitBattery(
           final listed = (await small.list('bad')).single;
           expect(listed.size, length, reason: 'a listing never throws');
         }, timeout: _testTimeout);
+
+        test('a page with information keeps it with a null info and walks on '
+            '($length bytes)', () async {
+          await small.write('good', _pattern(10, 1));
+          await made.store.write(
+            'bad',
+            Uint8List(length),
+            const WriteOptions(
+              metadata: {'encrypted': 'true', _chunkName: '64'},
+            ),
+          );
+          // Two objects: 'bad' lists with no information, 'good' with its
+          // plain size of 10.
+          final page = await small.listPage('', limit: 10, withInfo: true);
+          final bad = page.entries.singleWhere((entry) => entry.key == 'bad');
+          final good = page.entries.singleWhere((entry) => entry.key == 'good');
+          expect(bad.info, isNull);
+          expect(bad.storedBytes, length);
+          expect(good.info?.size, 10);
+          expect(page.entries, hasLength(2));
+        }, timeout: _testTimeout);
       }
     });
 
@@ -571,7 +594,7 @@ void runEncryptedOneCommitBattery(
               reading.writeStream('k', feed.stream),
               throwsA(isA<WriteError>().having((e) => e.key, 'key', 'k')),
             );
-            await cancelled.future.timeout(_bound);
+            await cancelled.future.boundedStep(_bound, 'the cancel finishes');
             expect(feed.hasListener, isFalse);
             expect(await made.store.exists('k'), isFalse);
             await feed.close();

@@ -7,7 +7,7 @@
 // Sections, each a function returning `label: value` lines:
 //   store      write, read, head, list, copy, deletePrefix
 //   stream     writeStream and readRange
-//   buckets    lifecycle eviction and wipeBucket
+//   buckets    lifecycle eviction and clearBucket
 //   scope      keyPrefix tenant scoping
 //   watch      the changes stream
 //   encrypt    bring-your-own cipher, transparent to every call
@@ -20,12 +20,15 @@
 // every line, so each one is proven, not aspirational.
 //
 // Run with: dart run example/main.dart
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cellar/testing.dart' show MemoryPartStore;
+
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 
 /// Every section of the tour, as `label: value` lines. The example test
 /// asserts on these — keep labels stable.
@@ -56,7 +59,8 @@ Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
 // ── store — bytes with a content type and metadata ─────────────────────
 
 Future<List<String>> storeShowcase(String path) async {
-  final cellar = Cellar.atPath(path, name: 'store');
+  final backends = {'default': FileSystemBackend('$path/default')};
+  final cellar = Cellar.withBackends(backends, defaultBucket: 'default');
   await cellar.open();
   await cellar.write(
     'docs/report',
@@ -78,13 +82,17 @@ Future<List<String>> storeShowcase(String path) async {
     'store.afterDeletePrefix: ${(await cellar.list('docs/')).length}',
   ];
   await cellar.dispose();
+  for (final backend in backends.values) {
+    await backend.dispose();
+  }
   return lines;
 }
 
 // ── stream — constant memory, byte ranges ──────────────────────────────
 
 Future<List<String>> streamShowcase(String path) async {
-  final cellar = Cellar.atPath(path, name: 'stream');
+  final backends = {'default': FileSystemBackend('$path/default')};
+  final cellar = Cellar.withBackends(backends, defaultBucket: 'default');
   await cellar.open();
   await cellar.writeStream(
     'big/data',
@@ -101,53 +109,71 @@ Future<List<String>> streamShowcase(String path) async {
     'stream.size: ${(await cellar.head('big/data'))?.size}',
   ];
   await cellar.dispose();
+  for (final backend in backends.values) {
+    await backend.dispose();
+  }
   return lines;
 }
 
 // ── buckets — rules per kind of data ───────────────────────────────────
 
 Future<List<String>> bucketsShowcase(String path) async {
-  final cellar = Cellar.atPath(
-    path,
-    name: 'buckets',
-    buckets: {
-      'main': const BucketConfig(),
-      'cache': const BucketConfig(
-        lifecycle: Lifecycle(maxBytes: 1024, runInterval: Duration(hours: 1)),
-      ),
-    },
+  final backends = {
+    'main': FileSystemBackend('$path/main'),
+    'cache': FileSystemBackend('$path/cache'),
+  };
+  final cellar = Cellar.withBackends(
+    backends,
     defaultBucket: 'main',
+    lifecycles: {
+      'cache': const Lifecycle(maxBytes: 1024, runInterval: Duration(hours: 1)),
+    },
   );
   await cellar.open();
   await cellar.write('keep/a', _bytes('kept'));
   await cellar.write('junk/a', Uint8List(2048), bucket: 'cache');
   await cellar.runLifecycle();
   final evicted = !await cellar.exists('junk/a', bucket: 'cache');
-  await cellar.write('junk/b', _bytes('wiped'), bucket: 'cache');
-  await cellar.wipeBucket('cache');
+  await cellar.write('junk/b', _bytes('cleared'), bucket: 'cache');
+  await cellar.clearBucket('cache');
   final lines = [
     'buckets.evicted: $evicted',
-    'buckets.wiped: ${!await cellar.exists('junk/b', bucket: 'cache')}',
+    'buckets.cleared: ${!await cellar.exists('junk/b', bucket: 'cache')}',
     'buckets.mainSurvives: ${await cellar.exists('keep/a')}',
   ];
   await cellar.dispose();
+  for (final backend in backends.values) {
+    await backend.dispose();
+  }
   return lines;
 }
 
 // ── scope — one prefix per tenant ──────────────────────────────────────
 
 Future<List<String>> scopeShowcase(String path) async {
-  final ada = Cellar.atPath(path, name: 'scope', keyPrefix: 'user/ada');
+  final adaBackends = {'default': FileSystemBackend('$path/default')};
+  final ada = Cellar.withBackends(
+    adaBackends,
+    defaultBucket: 'default',
+    keyPrefix: 'user/ada',
+  );
   await ada.open();
   await ada.write('photos/cat', _bytes('meow'));
   final scoped = await ada.listKeys('');
   await ada.dispose();
+  for (final backend in adaBackends.values) {
+    await backend.dispose();
+  }
 
   // The same directory without the prefix sees the key where it rests.
-  final whole = Cellar.atPath(path, name: 'scope');
+  final wholeBackends = {'default': FileSystemBackend('$path/default')};
+  final whole = Cellar.withBackends(wholeBackends, defaultBucket: 'default');
   await whole.open();
   final stored = await whole.listKeys('');
   await whole.dispose();
+  for (final backend in wholeBackends.values) {
+    await backend.dispose();
+  }
   return [
     'scope.scoped: ${scoped.join(',')}',
     'scope.stored: ${stored.join(',')}',
@@ -157,13 +183,18 @@ Future<List<String>> scopeShowcase(String path) async {
 // ── watch — every write, as it lands ───────────────────────────────────
 
 Future<List<String>> watchShowcase(String path) async {
-  final cellar = Cellar.atPath(path, name: 'watch');
+  final backends = {'default': FileSystemBackend('$path/default')};
+  final cellar = Cellar.withBackends(backends, defaultBucket: 'default');
   await cellar.open();
   final events = <CellarChange>[];
-  final subscription = cellar.changes.listen(events.add);
+  final heard = Completer<void>();
+  final subscription = cellar.changes.listen((change) {
+    events.add(change);
+    if (events.length == 2 && !heard.isCompleted) heard.complete();
+  });
   await cellar.write('avatars/ada', _bytes('v1'));
   await cellar.deletePrefix('avatars/');
-  await Future<void>.delayed(Duration.zero);
+  await heard.future;
   await subscription.cancel();
   final key = events.whereType<KeyChanged>().first;
   final prefix = events.whereType<PrefixChanged>().first;
@@ -174,6 +205,9 @@ Future<List<String>> watchShowcase(String path) async {
     'watch.prefix: ${prefix.prefix}',
   ];
   await cellar.dispose();
+  for (final backend in backends.values) {
+    await backend.dispose();
+  }
   return lines;
 }
 
@@ -181,14 +215,17 @@ Future<List<String>> watchShowcase(String path) async {
 
 Future<List<String>> encryptShowcase(String path) async {
   final encryptor = _XorEncryptor();
-  final cellar = Cellar.atPath(
-    path,
-    name: 'encrypt',
-    encryption: CellarEncryption(
+  final inner = FileSystemBackend('$path/default');
+  final plaintext = FileSystemBackend('$path/.cellar-plaintext/default');
+  final backends = {
+    'default': EncryptedBackend(
+      inner: inner,
       encryptor: encryptor,
       keyResolver: const _FixedKey('diary-key'),
+      plaintextMaterializer: plaintext,
     ),
-  );
+  };
+  final cellar = Cellar.withBackends(backends, defaultBucket: 'default');
   await cellar.open();
   await cellar.write('diary/today', _bytes('Dear diary'));
   await cellar.write('plain/note', _bytes('Dear diary'), encrypt: false);
@@ -203,6 +240,11 @@ Future<List<String>> encryptShowcase(String path) async {
     'encrypt.plainStored: ${(await cellar.head('plain/note'))?.size}',
   ];
   await cellar.dispose();
+  for (final backend in backends.values) {
+    await backend.dispose();
+  }
+  await inner.dispose();
+  await plaintext.dispose();
   return lines;
 }
 
@@ -216,7 +258,8 @@ String _fileOf(MaterializedObject handle) => switch (handle) {
 };
 
 Future<List<String>> materializeShowcase(String path) async {
-  final cellar = Cellar.atPath(path, name: 'materialize');
+  final backends = {'default': FileSystemBackend('$path/default')};
+  final cellar = Cellar.withBackends(backends, defaultBucket: 'default');
   await cellar.open();
   await cellar.write('models/tiny.bin', _bytes('weights'));
   final handle = await cellar.materialize('models/tiny.bin');
@@ -227,18 +270,25 @@ Future<List<String>> materializeShowcase(String path) async {
   ];
   await handle.dispose();
   await cellar.dispose();
+  for (final backend in backends.values) {
+    await backend.dispose();
+  }
   return lines;
 }
 
 // ── volume — a space an engine rewrites in place ───────────────────────
 
 Future<List<String>> volumeShowcase(String path) async {
-  final cellar = Cellar.atPath(path, name: 'volume');
+  final backends = {'default': FileSystemBackend('$path/default')};
+  final cellar = Cellar.withBackends(backends, defaultBucket: 'default');
   await cellar.open();
   final volume = await cellar.volumes.create('profiles/ada');
   final folder = switch (volume) {
     VolumeDirectory(:final path) => path,
     VolumeIndexedDb(:final databaseName) => databaseName,
+    VolumeOpfsDirectory() => throw UnsupportedError(
+      'this example runs on the native file system, where a volume is a folder',
+    ),
   };
   // An engine owns what it keeps here; cellar only gives it a place.
   File('$folder/profile.db')
@@ -250,17 +300,21 @@ Future<List<String>> volumeShowcase(String path) async {
     'volume.size: ${await cellar.volumes.size('profiles/ada')}',
     'volume.objects: ${(await cellar.listKeys('')).length}',
   ];
-  await cellar.deletePrefix('profiles/ada');
+  await cellar.volumes.delete('profiles/ada');
   lines.add('volume.deleted: ${!Directory(folder).existsSync()}');
   await cellar.dispose();
+  for (final backend in backends.values) {
+    await backend.dispose();
+  }
   return lines;
 }
 
 // ── backend — hand-built stacks ────────────────────────────────────────
 
 Future<List<String>> backendShowcase(String path) async {
+  final store = MemoryPartStore(maxValueBytes: 64 * 1024);
   final cellar = Cellar.withBackends(
-    {'main': ChunkedBackend(inner: FileSystemBackend(path), chunkSize: 1024)},
+    {'main': PartStoreBackend(store: store, partSize: 1024)},
     defaultBucket: 'main',
     keyPrefix: 'user/alice',
   );
@@ -277,7 +331,8 @@ Future<List<String>> backendShowcase(String path) async {
 // ── errors — typed, sealed ─────────────────────────────────────────────
 
 Future<List<String>> errorShowcase(String path) async {
-  final cellar = Cellar.atPath(path, name: 'errors');
+  final backends = {'default': FileSystemBackend('$path/default')};
+  final cellar = Cellar.withBackends(backends, defaultBucket: 'default');
   await cellar.open();
   var caught = 'none';
   try {
@@ -292,6 +347,9 @@ Future<List<String>> errorShowcase(String path) async {
     rejected = e.runtimeType.toString();
   }
   await cellar.dispose();
+  for (final backend in backends.values) {
+    await backend.dispose();
+  }
   return ['errors.missing: $caught', 'errors.badKey: $rejected'];
 }
 

@@ -1,0 +1,28 @@
+# The words a public name of lib/cellar.dart may not carry: a platform, or a means
+# (how a thing is kept) instead of a need. Read by test/guards/api_names_guard_test.dart.
+# Columns: word, kind, say. A kind is `platform` (a system or a browser) or `means`
+# (a folder, a path, a cache, a store layout). A name that must carry one is in
+# tool/api_words_allowed.tsv with its reason.
+web	platform	name the need, not the browser that has it
+native	platform	name the need, not the system that has it
+ios	platform	name the need, not the system that has it
+android	platform	name the need, not the system that has it
+macos	platform	name the need, not the system that has it
+windows	platform	name the need, not the system that has it
+linux	platform	name the need, not the system that has it
+apple	platform	name the need, not the vendor that has it
+posix	platform	name the need, not the system that has it
+browser	platform	name the need, not the browser that has it
+safari	platform	name the need, not the browser that has it
+chrome	platform	name the need, not the browser that has it
+firefox	platform	name the need, not the browser that has it
+icloud	platform	name the need, not the vendor that has it
+os	platform	name the need, not the system that has it
+path	means	name what the caller gets, not where it is kept
+folder	means	name what the caller gets, not where it is kept
+file	means	name what the caller gets, not where it is kept
+root	means	name what the caller gets, not where it is kept
+cache	means	name what the caller gets, not where it is kept
+opfs	means	name what the caller gets, not where it is kept
+tab	means	name what the caller gets, not where it is kept
+isolate	means	name what the caller gets, not where it is kept

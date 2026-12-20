@@ -16,15 +16,19 @@ library;
 
 import 'package:cellar/src/backends/file_system/os/apple_backup_exclusion.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
 import 'package:cellar/src/backends/file_system/os/posix_lock.dart';
 import 'package:cellar/src/core/durability.dart';
 
 /// See library doc — the backup-exclusion override.
-class IosFileSystemOs extends DefaultFileSystemOs
+class IosFileSystemOs extends PosixFileSystemOs
     with AppleStoreFull, AppleBackupExclusion {
   @override
   PosixLockNumbers get lockNumbers => PosixLockNumbers.apple;
+
+  @override
+  bool get cacheRootIsCleanedFileByFile => true;
 
   @override
   Future<void> flush({

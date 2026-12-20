@@ -1,0 +1,34 @@
+{
+  "form": "sidecar",
+  "shape": "unmarked 1.0.0 (contentType and metadata only)",
+  "source": "test/fixtures/stores/chunked/format_1/at_1.0.0/encrypted-fs/plain__manifest.meta.json",
+  "record": {
+    "contentType": "text/plain",
+    "metadata": {
+      "generation": "0",
+      "chunkCount": "4",
+      "totalSize": "194",
+      "k": "v",
+      "encrypted": "true",
+      "originalSize": "150"
+    }
+  },
+  "expect": {
+    "current": {
+      "contentType": "text/plain",
+      "metadata": {
+        "generation": "0",
+        "chunkCount": "4",
+        "totalSize": "194",
+        "k": "v",
+        "encrypted": "true",
+        "originalSize": "150"
+      },
+      "body": null,
+      "rev": null,
+      "agedFrom": null,
+      "extra": {}
+    },
+    "previous": null
+  }
+}

@@ -8,7 +8,7 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart' show WriteError, WriteOptions;
+import 'package:cellar/backend.dart' show WriteError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
 import 'package:test/test.dart';
@@ -36,7 +36,7 @@ abstract class Disk {
 class FakeDisk implements Disk {
   FakeDisk() {
     disk = VolatileFileSystem(now: () => clock);
-    backend = FileSystemBackend('/s', os: disk);
+    backend = fileSystemBackendWithSeams('/s', os: disk);
   }
 
   DateTime clock = DateTime.now();
@@ -97,7 +97,7 @@ void registerFileSystemForeignFilesTests() {
       try {
         await tempRoot.delete(recursive: true);
       } on FileSystemException {
-        // Best-effort cleanup of a temp folder.
+        // A failed delete is ignored: the folder is left in the temp area.
       }
     });
 
@@ -125,6 +125,14 @@ void registerFileSystemForeignFilesTests() {
       'a metadata-named file with a key cellar does not write': (
         'song.meta.json',
         bytes('{"contentType":"c/t","metadata":{},"body":null,"extra":1}'),
+      ),
+      'a metadata-named file of the unmarked shape only an unreleased 2.0 '
+          'dev build wrote': (
+        'song.meta.json',
+        bytes(
+          '{"contentType":"a/b","metadata":{},"body":null,'
+          '"previous":{"contentType":null,"metadata":{"k":"v"}}}',
+        ),
       ),
       'a metadata-named file holding an empty JSON object': (
         'song.meta.json',
@@ -173,7 +181,7 @@ void registerFileSystemForeignFilesTests() {
               await disk.plant(name, content, old);
 
               expect(await disk.backend.read(name), content);
-              await disk.backend.sweepTombstones();
+              await disk.backend.capabilities.leftovers!.sweep();
 
               expect(await disk.files(), [name]);
               expect(await disk.backend.read(name), content);
@@ -195,7 +203,7 @@ void registerFileSystemForeignFilesTests() {
         }
 
         test('a file cellar wrote as a metadata file, whose object is gone, '
-            'is removed once it is a day old', () async {
+            'is removed', () async {
           final sidecar = Sidecar(
             current: const SidecarEntry(
               contentType: 'c/t',
@@ -220,19 +228,19 @@ void registerFileSystemForeignFilesTests() {
             old,
           );
 
-          await disk.backend.sweepTombstones();
+          await disk.backend.capabilities.leftovers!.sweep();
 
-          expect(await disk.files(), ['young.meta.json']);
+          expect(await disk.files(), isEmpty);
         });
 
         test('a metadata file cellar wrote with no content, whose object is '
-            'gone, is removed once it is a day old', () async {
+            'gone, is removed', () async {
           final empty = Uint8List.fromList(
             const Sidecar(current: SidecarEntry.none).encode(),
           );
           await disk.plant('gone.meta.json', empty, old);
 
-          await disk.backend.sweepTombstones();
+          await disk.backend.capabilities.leftovers!.sweep();
 
           expect(await disk.files(), isEmpty);
         });
@@ -243,36 +251,34 @@ void registerFileSystemForeignFilesTests() {
             'version 1.0.0 wrote with no content type',
             '{"contentType":null,"metadata":{}}',
           ),
-          (
-            'holds a previous entry without a body',
-            '{"contentType":"a/b","metadata":{},"body":null,'
-                '"previous":{"contentType":null,"metadata":{"k":"v"}}}',
-          ),
         ]) {
           test('a metadata file of the shape $label, whose object is gone, is '
-              'removed once it is a day old', () async {
+              'removed', () async {
             await disk.plant('gone.meta.json', bytes(json), old);
             await disk.plant('young.meta.json', bytes(json), young);
 
-            await disk.backend.sweepTombstones();
+            await disk.backend.capabilities.leftovers!.sweep();
 
-            expect(await disk.files(), ['young.meta.json']);
+            expect(await disk.files(), isEmpty);
           });
         }
 
-        test('a temp of a dead write is removed once it is a day old, by '
-            'the sweep and by a write of its folder\'s key', () async {
+        test('a temp of a dead write goes by the sweep and by a write of its '
+            'folder\'s key', () async {
           const temp = 'x${FileSystemBackend.writeTempSuffix}0123456789abcdef';
           await disk.plant(temp, bytes('half'), old);
           await disk.plant('a/$temp', bytes('half'), old);
           await disk.plant('young$temp', bytes('half'), young);
 
-          await disk.backend.sweepTombstones();
-          expect(await disk.files(), ['young$temp']);
+          await disk.backend.capabilities.leftovers!.sweep();
+          expect(await disk.files(), isEmpty);
 
           await disk.plant('b/$temp', bytes('half'), old);
           await disk.backend.write('b', bytes('object'));
-          expect(await disk.files(), ['b', 'young$temp']);
+          // The write makes the body and its sidecar, every commit's pair
+          // (every object has a sidecar); the dead temp under `b` goes with the
+          // folder.
+          expect(await disk.files(), ['b', 'b.meta.json']);
         });
       });
     }
@@ -281,23 +287,25 @@ void registerFileSystemForeignFilesTests() {
       late FakeDisk disk;
       setUp(() => disk = FakeDisk());
 
-      test('a metadata file cellar wrote, whose object is gone and whose '
-          'age is over a day, is removed', () async {
-        final now = DateTime.now();
-        disk.clock = now.subtract(old);
-        await disk.backend.write(
-          'doomed',
-          bytes('object'),
-          const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
-        );
-        disk.clock = now;
-        await disk.disk.deleteFile('/s/doomed');
-        expect(await disk.files(), ['doomed.meta.json']);
+      test(
+        'a metadata file cellar wrote, whose object is gone, is removed',
+        () async {
+          final now = DateTime.now();
+          disk.clock = now.subtract(old);
+          await disk.backend.write(
+            'doomed',
+            bytes('object'),
+            const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+          );
+          disk.clock = now;
+          await disk.disk.deleteFile('/s/doomed');
+          expect(await disk.files(), ['doomed.meta.json']);
 
-        await disk.backend.sweepTombstones();
+          await disk.backend.capabilities.leftovers!.sweep();
 
-        expect(await disk.files(), isEmpty);
-      });
+          expect(await disk.files(), isEmpty);
+        },
+      );
 
       test(
         'a sweep over objects with metadata reads no metadata file',
@@ -311,7 +319,7 @@ void registerFileSystemForeignFilesTests() {
           }
           disk.disk.resetCounts();
 
-          await disk.backend.sweepTombstones();
+          await disk.backend.capabilities.leftovers!.sweep();
 
           expect(disk.disk.calls['readFile'], isNull);
           expect(disk.disk.calls['readFileRange'], isNull);
@@ -319,26 +327,24 @@ void registerFileSystemForeignFilesTests() {
         },
       );
 
-      test('a sweep reads a metadata file only when no object is beside it '
-          'and it is over a day old', () async {
-        final content = Uint8List.fromList(
-          const Sidecar(current: SidecarEntry.none).encode(),
-        );
-        await disk.plant('old.meta.json', content, old);
-        await disk.plant('young.meta.json', content, young);
-        await disk.plant('kept', bytes('object'), old);
-        await disk.plant('kept.meta.json', content, old);
-        disk.disk.resetCounts();
+      test(
+        'a sweep reads a metadata file only when no object is beside it',
+        () async {
+          final content = Uint8List.fromList(
+            const Sidecar(current: SidecarEntry.none).encode(),
+          );
+          await disk.plant('old.meta.json', content, old);
+          await disk.plant('young.meta.json', content, young);
+          await disk.plant('kept', bytes('object'), old);
+          await disk.plant('kept.meta.json', content, old);
+          disk.disk.resetCounts();
 
-        await disk.backend.sweepTombstones();
+          await disk.backend.capabilities.leftovers!.sweep();
 
-        expect(disk.disk.calls['readFile'], 1);
-        expect(await disk.files(), [
-          'kept',
-          'kept.meta.json',
-          'young.meta.json',
-        ]);
-      });
+          expect(disk.disk.calls['readFile'], 2);
+          expect(await disk.files(), ['kept', 'kept.meta.json']);
+        },
+      );
     });
   });
 }

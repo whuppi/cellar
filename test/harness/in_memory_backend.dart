@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/list_page.dart';
@@ -16,7 +16,9 @@ import 'package:cellar/src/core/list_page.dart';
 /// checked as the filesystem checks them. Without it the store keeps no
 /// etags and refuses a conditional call, as a backing without conditions
 /// does.
-class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
+class InMemoryBackend
+    with DisposeGuard
+    implements StorageBackend, ObjectMover, AgeStamper {
   /// A store that answers [conditions] in its capabilities.
   InMemoryBackend({this.conditions = true});
 
@@ -27,6 +29,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   final Map<String, Map<String, String>> _metadata = {};
   final Map<String, String?> _contentType = {};
   final Map<String, DateTime> _lastModified = {};
+  final Map<String, DateTime> _agedFrom = {};
   final Map<String, String> _etags = {};
   int _etagCounter = 0;
 
@@ -36,7 +39,6 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: null,
-    chunkStore: null,
     mover: this,
     storedBytes: _reports,
     conditions: conditions,
@@ -44,6 +46,9 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     verifier: null,
     materializer: null,
     persistence: null,
+    leftovers: null,
+    ageStamps: this,
+    clearer: null,
   );
 
   /// An etag no record has had before.
@@ -68,14 +73,45 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   /// Test hook: number of objects currently stored.
   int get objectCount => _data.length;
 
-  /// Test hook: set the lastModified timestamp for an existing key.
-  /// Used to simulate aged objects in lifecycle tests.
+  /// Test hook: the stored size of [key], or null when it is not stored.
+  int? sizeOf(String key) => _data[key]?.length;
+
+  /// Test hook: set the lastModified timestamp for an existing key, and, when
+  /// the object has an age stamp, move the stamp with it. Used to simulate
+  /// aged objects in lifecycle tests; a test about the stamp and lastModified
+  /// differing sets each with [setAgedFrom] and this hook, or leaves an
+  /// object unstamped with [plant].
   void setLastModified(String key, DateTime when) {
+    if (!_data.containsKey(key)) return;
+    _lastModified[key] = when.toUtc();
+    if (_agedFrom.containsKey(key)) _agedFrom[key] = when.toUtc();
+  }
+
+  /// Test hook: set the store's own date for [key] alone, leaving its age
+  /// stamp as it is. A test about the stamp and lastModified differing sets
+  /// the two with this and [setAgedFrom], never [setLastModified].
+  void setStoreDate(String key, DateTime when) {
     if (_data.containsKey(key)) _lastModified[key] = when.toUtc();
   }
 
+  /// Test hook: set the age stamp of the object at [key], or clear it when
+  /// [when] is null. A null stamp with an old [setLastModified] is an object a
+  /// 1.0.0 store wrote.
+  void setAgedFrom(String key, DateTime? when) {
+    if (!_data.containsKey(key)) return;
+    if (when == null) {
+      _agedFrom.remove(key);
+    } else {
+      _agedFrom[key] = when.toUtc();
+    }
+  }
+
+  /// Test hook: the age stamp stored for [key], or null.
+  DateTime? agedFromOf(String key) => _agedFrom[key];
+
   /// Stores [bytes] at [key] without the key rule, as a store written by an
-  /// older version (which allowed both `a` and `a/x`) holds them.
+  /// older version (which allowed both `a` and `a/x`) holds them. The object
+  /// has no age stamp.
   void plant(String key, Uint8List bytes) {
     final before = _data[key]?.length ?? 0;
     _reports.changing(key, before: before);
@@ -83,6 +119,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _contentType[key] = null;
     _metadata[key] = {};
     _lastModified[key] = DateTime.now().toUtc();
+    _agedFrom.remove(key);
     _stamp(key);
     _reports.changed(key, before: before, after: bytes.length);
   }
@@ -124,6 +161,11 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _contentType[key] = options.contentType;
     _metadata[key] = Map.of(options.metadata);
     _lastModified[key] = DateTime.now().toUtc();
+    if (options.agedFrom case final agedFrom?) {
+      _agedFrom[key] = agedFrom.toUtc();
+    } else {
+      _agedFrom.remove(key);
+    }
     _stamp(key);
     _reports.changed(key, before: before, after: bytes.length);
   }
@@ -182,11 +224,13 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     return ObjectInfo(
       key: key,
       size: data.length,
+      storedBytes: data.length,
       contentType: _contentType[key],
       metadata: _metadata[key] ?? const {},
       lastModified: _lastModified[key]!,
       encrypted: false,
       etag: _etags[key],
+      agedFrom: _agedFrom[key],
     );
   }
 
@@ -216,6 +260,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _metadata.remove(key);
     _contentType.remove(key);
     _lastModified.remove(key);
+    _agedFrom.remove(key);
     _etags.remove(key);
     return before;
   }
@@ -231,26 +276,13 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _reports.unknown(prefix);
   }
 
-  @override
-  Future<List<ObjectInfo>> list(String prefix) async {
-    checkNotDisposed();
-    final results = <ObjectInfo>[];
-    // A snapshot of the keys: another operation may change the map while a
-    // head is awaited.
-    for (final key in _data.keys.toList()) {
-      if (!key.startsWith(prefix)) continue;
-      final info = await head(key);
-      if (info != null) results.add(info);
-    }
-    return results;
-  }
-
   /// Pages in key order; the cursor is `m` and the last key returned.
   @override
   Future<ListPage> listPage(
     String prefix, {
     String? cursor,
     required int limit,
+    bool withInfo = false,
   }) async {
     checkNotDisposed();
     validatePageLimit(limit);
@@ -262,7 +294,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
           key,
     ]..sort();
     final page = keys.take(limit).toList();
-    return ListPage(
+    final listed = ListPage(
       entries: [
         for (final key in page)
           ObjectEntry(
@@ -273,9 +305,33 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
       ],
       cursor: keys.length > page.length ? 'm${page.last}' : null,
     );
+    return withInfo ? fillInfo(listed, head) : listed;
   }
 
-  /// Renames the object: its bytes, content type, metadata and
+  @override
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
+    checkNotDisposed();
+    final keys = [
+      for (final key in _data.keys)
+        if (key.startsWith(prefix)) key,
+    ]..sort();
+    return _entriesOf(keys, withInfo);
+  }
+
+  Stream<ObjectEntry> _entriesOf(List<String> keys, bool withInfo) async* {
+    for (final key in keys) {
+      final bytes = _data[key];
+      if (bytes == null) continue;
+      yield ObjectEntry(
+        key: key,
+        storedBytes: bytes.length,
+        lastModified: _lastModified[key]!,
+        info: withInfo ? await head(key) : null,
+      );
+    }
+  }
+
+  /// Renames the object: its bytes, content type, metadata, age stamp and
   /// last-modified time go to [destKey].
   @override
   Future<void> move(String sourceKey, String destKey) async {
@@ -290,12 +346,20 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _contentType[destKey] = _contentType.remove(sourceKey);
     _metadata[destKey] = _metadata.remove(sourceKey) ?? {};
     _lastModified[destKey] = _lastModified.remove(sourceKey)!;
+    final agedFrom = _agedFrom.remove(sourceKey);
+    if (agedFrom == null) {
+      _agedFrom.remove(destKey);
+    } else {
+      _agedFrom[destKey] = agedFrom;
+    }
     _etags.remove(sourceKey);
     _stamp(destKey);
     _reports.changed(sourceKey, before: moved.length, after: 0);
     _reports.changed(destKey, before: before, after: moved.length);
   }
 
+  /// A copy is a new object: it takes no age stamp here (a scope that copies
+  /// stamps it, as it stamps a write).
   @override
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
@@ -308,6 +372,7 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
     _contentType[destKey] = _contentType[sourceKey];
     _metadata[destKey] = Map.of(_metadata[sourceKey] ?? const {});
     _lastModified[destKey] = DateTime.now().toUtc();
+    _agedFrom.remove(destKey);
     _stamp(destKey);
     _reports.changed(destKey, before: before, after: src.length);
   }
@@ -334,12 +399,30 @@ class InMemoryBackend with DisposeGuard implements StorageBackend, ObjectMover {
   }
 
   @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) async {
+    checkNotDisposed();
+    if (!_data.containsKey(key)) {
+      throw PreconditionFailedError(key, expected: ifMatch);
+    }
+    final actual = _etags[key];
+    if (actual != ifMatch) {
+      throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
+    }
+    _agedFrom[key] = agedFrom.toUtc();
+  }
+
+  @override
   Future<void> dispose() async {
     markDisposed();
     _data.clear();
     _metadata.clear();
     _contentType.clear();
     _lastModified.clear();
+    _agedFrom.clear();
     _etags.clear();
   }
 }

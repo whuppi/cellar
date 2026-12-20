@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
@@ -9,14 +7,19 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 ///
 /// Each bucket gets its own IndexedDB database named `{name}__{bucket}`,
 /// so the browser tracks buckets as separate storage units. (Note:
-/// `Cellar.wipeBucket` currently clears records via `deletePrefix('')`
+/// `Cellar.clearBucket` currently clears records via `deletePrefix('')`
 /// rather than `indexedDB.deleteDatabase` — same end state, done through
 /// the backend interface.)
 ///
-/// `inCacheRoot` is accepted for API uniformity with native but is a no-op
+/// `purgeable` is accepted for API uniformity with native but is a no-op
 /// on web — IndexedDB quota is origin-wide, not per-DB.
-/// `osBackup` is also a no-op on web — there's no iCloud/Time Machine
-/// equivalent for IndexedDB.
+/// `excludeFromBackup` cannot be honoured on web: no call a page makes keeps a
+/// site's storage out of the device backup. Apple does not say whether website
+/// storage is in it: its iCloud Backup page says "Any data on your device that
+/// isn't synced regularly will be stored in your iCloud Backup"
+/// (support.apple.com/en-in/108770) and lists app data for the apps you have
+/// downloaded, without naming a site's storage either way. So `onNotice` says,
+/// once when the bucket asks for it, that the system may back it up.
 /// `durability` is the durability hint of every write transaction.
 /// `checksum` and `verifyReads` are as in `BucketConfig`.
 /// `onNotice` hears, once, that the page has no Web Locks, so other tabs on
@@ -24,22 +27,26 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 Future<StorageBackend> initBackendForBucket({
   required String name,
   required String bucket,
-  required bool inCacheRoot,
-  bool osBackup = true,
+  required bool purgeable,
+  bool excludeFromBackup = false,
   Durability durability = Durability.relaxed,
   bool checksum = false,
   bool verifyReads = false,
   StorageRoots? roots,
   void Function(String message)? onNotice,
 }) async {
-  return _sweeping(
-    IndexedDbBackend(
-      databaseName: '${name}__$bucket',
-      durability: durability,
-      checksum: checksum,
-      verifyReads: verifyReads,
-      onNotice: onNotice,
-    ),
+  if (excludeFromBackup) {
+    onNotice?.call(
+      'cellar: a browser cannot keep the bucket ${name}__$bucket out of the '
+      'device backup, so the system may back it up',
+    );
+  }
+  return IndexedDbBackend(
+    databaseName: '${name}__$bucket',
+    durability: durability,
+    checksum: checksum,
+    verifyReads: verifyReads,
+    onNotice: onNotice,
   );
 }
 
@@ -63,21 +70,5 @@ Future<StorageBackend> initDefaultBackend({
   StorageRoots? roots,
   void Function(String message)? onNotice,
 }) async {
-  return _sweeping(IndexedDbBackend(databaseName: name, onNotice: onNotice));
-}
-
-/// Starts [backend]'s sweep without waiting for it, and ignores its failure:
-/// the next commit or delete of a key removes what a sweep would have. It
-/// starts only when the backend's locks reach every tab, since a sweep that
-/// does not see another tab's writers could remove what they are filling.
-IndexedDbBackend _sweeping(IndexedDbBackend backend) {
-  // The tombstones of deleted volumes need no coordination: a database that
-  // is asked to go goes for every tab, and an open never waits for it.
-  unawaited(
-    backend.sweepTombstones().then<void>((_) {}, onError: (Object _) {}),
-  );
-  if (backend.coordination.acrossInstances) {
-    unawaited(backend.sweep().then<void>((_) {}, onError: (Object _) {}));
-  }
-  return backend;
+  return IndexedDbBackend(databaseName: name, onNotice: onNotice);
 }

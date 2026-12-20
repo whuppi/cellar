@@ -8,37 +8,34 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart' show Lifecycle;
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
 import 'stored_bytes_battery.dart';
 import '../harness/timeouts.dart';
+import '../harness/step_log.dart';
 
 const _bound = Duration(seconds: 10);
 
-/// A backend that runs the callback filed under `n` in `afterPage` once, after
-/// the nth page of a walk has been returned by the store and before the runner
-/// receives it.
+/// A backend that runs the callback filed under `n` in `afterEntry` once, after
+/// the nth entry of a walk has been taken by the runner.
 final class _BetweenPages extends CapabilityWrapper {
   _BetweenPages(super.inner) : super(passesOn: true);
 
-  final Map<int, Future<void> Function()> afterPage = {};
-  int _page = 0;
+  final Map<int, Future<void> Function()> afterEntry = {};
+  int _entry = 0;
 
   @override
-  Future<ListPage> listPage(
-    String prefix, {
-    String? cursor,
-    required int limit,
-  }) async {
-    if (cursor == null) _page = 0;
-    _page++;
-    final page = await super.listPage(prefix, cursor: cursor, limit: limit);
-    final act = afterPage.remove(_page);
-    if (act != null) await act();
-    return page;
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
+    _entry = 0;
+    await for (final entry in super.walk(prefix, withInfo: withInfo)) {
+      yield entry;
+      _entry++;
+      final act = afterEntry.remove(_entry);
+      if (act != null) await act();
+    }
   }
 }
 
@@ -61,8 +58,8 @@ final class _Counts {
 /// Runs the model test over every backend that needs no platform, with
 /// [seeds] seeds each, and [slowSeeds] for the stacks over a slow backing
 /// when given. A turn of the slow backing is a timer, which a browser holds
-/// for milliseconds, so the web runner gives those stacks fewer seeds; the
-/// native runner runs them all.
+/// for milliseconds, so the web suite gives those stacks fewer seeds; the
+/// native suite runs them all.
 void runPureStoredTotalModelBatteries({required int seeds, int? slowSeeds}) {
   for (final (name, make) in pureStoredBytesBackends()) {
     runStoredTotalModelBattery(
@@ -145,7 +142,6 @@ Future<void> _run(
   final scope = StorageScope(hook, keyPrefix: 'model');
   final errors = <String?>[];
   final runner = LifecycleRunner(
-    pageSize: 3,
     maxTouched: maxTouched,
     onEvictionError: (bucket, key, error) => errors.add(key),
   );
@@ -185,7 +181,7 @@ Future<void> _run(
   }
 
   Future<void> check({required bool mustBeKnown, required String after}) async {
-    await runner.idle.timeout(_bound);
+    await runner.idle.boundedStep(_bound, 'the runner goes idle');
     if (errors.isNotEmpty) failWith('eviction errors $errors after $after');
     final known = runner.knownBytes('m');
     final estimate = runner.estimatedBytes('m');
@@ -241,7 +237,9 @@ Future<void> _run(
     final size = random.nextInt(401);
     try {
       if (pick < 30) {
-        await scope.write(a, _bytes(size, seed)).timeout(_bound);
+        await scope
+            .write(a, _bytes(size, seed))
+            .boundedStep(_bound, 'the write finishes');
         return 'write $a $size';
       } else if (pick < 45) {
         final parts = 1 + random.nextInt(3);
@@ -252,27 +250,29 @@ Future<void> _run(
               a,
               Stream.fromIterable([bytes.sublist(0, cut), bytes.sublist(cut)]),
             )
-            .timeout(_bound);
+            .boundedStep(_bound, 'the streamed write finishes');
         return 'writeStream $a $size';
       } else if (pick < 60) {
         slack += await storedSize(a);
-        await scope.delete(a).timeout(_bound);
+        await scope.delete(a).boundedStep(_bound, 'the delete finishes');
         return 'delete $a';
       } else if (pick < 72) {
-        await scope.copy(a, b).timeout(_bound);
+        await scope.copy(a, b).boundedStep(_bound, 'the copy finishes');
         return 'copy $a $b';
       } else if (pick < 86) {
         slack += await storedSize(a) + await storedSize(b);
-        await scope.move(a, b).timeout(_bound);
+        await scope.move(a, b).boundedStep(_bound, 'the move finishes');
         return 'move $a $b';
       } else if (pick < 97) {
         await scope
             .replaceMetadata(a, metadata: {'m': '$size'})
-            .timeout(_bound);
+            .boundedStep(_bound, 'the metadata replace finishes');
         return 'replaceMetadata $a';
       }
       final folder = _folders[random.nextInt(_folders.length)];
-      await scope.deletePrefix('$folder/').timeout(_bound);
+      await scope
+          .deletePrefix('$folder/')
+          .boundedStep(_bound, 'the prefix delete finishes');
       return 'deletePrefix $folder/';
     } on ObjectNotFoundError {
       return 'refused: missing $a';
@@ -286,15 +286,17 @@ Future<void> _run(
   Future<void> during(int count) async {
     onlyWrites = true;
     for (var i = 0; i < count; i++) {
-      final page = 1 + random.nextInt(3);
-      final previous = hook.afterPage[page];
-      hook.afterPage[page] = () async {
+      final entry = 1 + random.nextInt(3);
+      final previous = hook.afterEntry[entry];
+      hook.afterEntry[entry] = () async {
         await previous?.call();
         final pick = random.nextInt(10);
         if (pick < 4) {
           final target = key();
           final size = random.nextInt(401);
-          await scope.write(target, _bytes(size, seed + 2)).timeout(_bound);
+          await scope
+              .write(target, _bytes(size, seed + 2))
+              .boundedStep(_bound, 'the write finishes');
           log.add('  between pages: write $target $size');
         } else {
           onlyWrites = false;
@@ -315,19 +317,25 @@ Future<void> _run(
         await check(mustBeKnown: false, after: done);
       } else if (pick < 72) {
         log.add('pass');
-        await runner.evaluate('m').timeout(_bound);
+        await runner
+            .evaluate('m')
+            .boundedStep(_bound, 'the evaluation finishes');
         await check(mustBeKnown: true, after: 'a pass with nothing beside it');
       } else if (pick < 80) {
         final limit = random.nextInt(enforce ? _maxBytes : 1200);
         log.add('shrinkTo $limit');
-        await runner.shrinkTo('m', limit).timeout(_bound);
+        await runner
+            .shrinkTo('m', limit)
+            .boundedStep(_bound, 'the shrink to the limit finishes');
         await check(mustBeKnown: true, after: 'shrinkTo $limit');
       } else {
         final count = 1 + random.nextInt(3);
         log.add('pass with $count operations between pages');
         await during(count);
-        await runner.evaluate('m').timeout(_bound);
-        hook.afterPage.clear();
+        await runner
+            .evaluate('m')
+            .boundedStep(_bound, 'the evaluation finishes');
+        hook.afterEntry.clear();
         await check(
           mustBeKnown: onlyWrites && maxTouched == 1024,
           after: 'a pass with $count operations between pages',
@@ -335,7 +343,7 @@ Future<void> _run(
       }
     }
   } finally {
-    hook.afterPage.clear();
+    hook.afterEntry.clear();
     await runner.dispose();
   }
 }

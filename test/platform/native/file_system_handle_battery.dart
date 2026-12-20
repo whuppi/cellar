@@ -4,16 +4,19 @@
 /// folder from the sweep of another instance.
 library;
 
+import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart' hide FileSystemBackend;
+import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/file_of.dart';
@@ -21,20 +24,9 @@ import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
+import 'cellar_at_path.dart';
 
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
-
-/// How long a poll waits for its condition.
-const Duration _bound = Duration(seconds: 4);
-
-/// Polls until [condition] holds, for at most [_bound].
-Future<void> _until(Future<bool> Function() condition, String what) async {
-  final stop = DateTime.now().add(_bound);
-  while (!await condition()) {
-    if (DateTime.now().isAfter(stop)) fail('timed out waiting until $what');
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-}
 
 /// The names in [folder], sorted; empty when it does not exist.
 List<String> _names(Directory folder) => folder.existsSync()
@@ -72,7 +64,7 @@ mixin _RefusesLinks on FileSystemOs {
   );
 }
 
-final class _NoLinksPosixOs extends DefaultFileSystemOs with _RefusesLinks {}
+final class _NoLinksPosixOs extends PosixFileSystemOs with _RefusesLinks {}
 
 final class _NoLinksWindowsOs extends WindowsFileSystemOs with _RefusesLinks {}
 
@@ -134,7 +126,7 @@ void registerFileSystemHandleTests() {
     });
 
     test('stays readable when a lifecycle pass evicts the key', () async {
-      final cellar = Cellar.atPath(
+      final cellar = cellarAtPath(
         dir.path,
         name: 'handles',
         buckets: {
@@ -164,7 +156,9 @@ void registerFileSystemHandleTests() {
       final handle = await backend.materialize('k');
       final folder = File(handle.path).parent;
       final instance = folder.parent;
-      expect(_names(instance), unorderedEquals(['lease', '0']));
+      // The lease is gone (plan A8, group 2): the instance folder holds only
+      // the handle's folder, named 0.
+      expect(_names(instance), unorderedEquals(['0']));
 
       await handle.dispose();
 
@@ -201,7 +195,7 @@ void registerFileSystemHandleTests() {
         throwsA(isA<ObjectNotFoundError>()),
       );
       await expectLater(
-        backend.materialize('none', exclusive: true),
+        backend.materialize('none', privateCopy: true),
         throwsA(isA<ObjectNotFoundError>()),
       );
       expect(handles().existsSync(), isFalse);
@@ -246,10 +240,10 @@ void registerFileSystemHandleTests() {
       },
     );
 
-    test('exclusive copies into the handles folder, the copy changes alone, '
+    test('privateCopy copies into the handles folder, the copy changes alone, '
         'release removes it', () async {
       await backend.write('k', bytes('object'));
-      final copy = await backend.materialize('k', exclusive: true);
+      final copy = await backend.materialize('k', privateCopy: true);
 
       expect(copy.path, startsWith(systemPath('${dir.path}/.cellar/handles/')));
       expect(copy.isSnapshot, isTrue);
@@ -268,7 +262,7 @@ void registerFileSystemHandleTests() {
         'and no folder is left', () async {
       final disk = VolatileFileSystem()..refuseHardLinks = true;
       final notices = <String>[];
-      final plain = FileSystemBackend(
+      final plain = fileSystemBackendWithSeams(
         '/store',
         os: disk,
         onNotice: notices.add,
@@ -298,40 +292,40 @@ void registerFileSystemHandleTests() {
     });
 
     group('the sweep', () {
-      final old = DateTime.now().subtract(const Duration(days: 2));
-
-      /// Makes the instance folder [name] with one handle in it and, with
-      /// [lease], a lease whose time is [leaseTime].
-      File plant(String name, {bool lease = true, DateTime? leaseTime}) {
+      /// Makes the instance folder [name] with one handle in it. Its owner is
+      /// alive when [live]: the owner's lock is held here, as a running instance
+      /// holds it; otherwise the owner is gone and its file does not exist.
+      Future<File> plant(String name, {required bool live}) async {
         final instance = Directory('${dir.path}/.cellar/handles/$name')
           ..createSync(recursive: true);
         final link = File('${instance.path}/0/f')
           ..createSync(recursive: true)
           ..writeAsBytesSync(bytes('planted'));
-        if (lease) {
-          File('${instance.path}/lease')
-            ..writeAsBytesSync(const [])
-            ..setLastModifiedSync(leaseTime ?? DateTime.now());
+        if (live) {
+          final owners = Directory('${dir.path}/.cellar/owners')
+            ..createSync(recursive: true);
+          final lock = await FileSystemOs.current().lockFile(
+            '${owners.path}/$name',
+          );
+          addTearDown(lock.release);
         }
         return link;
       }
 
-      test('removes an old instance with its links, keeps a fresh one and '
-          'its own', () async {
+      test('removes a gone instance with its links, keeps a live one and its '
+          'own', () async {
         await backend.write('k', bytes('object'));
         final other = FileSystemBackend(dir.path);
         addTearDown(other.dispose);
         final own = await other.materialize('k');
         addTearDown(own.dispose);
-        File('${instanceOf(other, own).path}/lease').setLastModifiedSync(old);
-        final stale = plant('0000000000000001', leaseTime: old);
-        final fresh = plant('0000000000000002');
+        final gone = await plant('0000000000000001', live: false);
+        final live = await plant('0000000000000002', live: true);
 
-        await other.sweepTombstones();
+        await other.capabilities.leftovers!.sweep();
 
-        expect(stale.existsSync(), isFalse);
-        expect(stale.parent.parent.existsSync(), isFalse);
-        expect(fresh.existsSync(), isTrue);
+        expect(gone.parent.parent.existsSync(), isFalse);
+        expect(live.existsSync(), isTrue);
         expect(
           await File(own.path).readAsBytes(),
           bytes('object'),
@@ -339,8 +333,8 @@ void registerFileSystemHandleTests() {
         );
       });
 
-      test('removes an old instance folder that has no lease', () async {
-        final link = plant('0000000000000003', lease: false);
+      test('removes a gone instance folder whatever its age', () async {
+        final link = await plant('0000000000000003', live: false);
         final instance = link.parent.parent;
         final touched = Platform.isWindows
             ? await Process.run('powershell', [
@@ -351,54 +345,44 @@ void registerFileSystemHandleTests() {
             : await Process.run('touch', ['-t', '202001010000', instance.path]);
         expect(touched.exitCode, 0, reason: '${touched.stderr}');
 
-        await backend.sweepTombstones();
+        await backend.capabilities.leftovers!.sweep();
 
         expect(instance.existsSync(), isFalse);
       });
 
-      test('leaves an instance folder that has no lease and is new', () async {
-        final link = plant('0000000000000004', lease: false);
+      test(
+        'keeps the folder of a live instance, however old it looks',
+        () async {
+          final link = await plant('0000000000000004', live: true);
+          final instance = link.parent.parent;
+          final touched = Platform.isWindows
+              ? await Process.run('powershell', [
+                  '-NoProfile',
+                  '-Command',
+                  "(Get-Item '${instance.path}').LastWriteTime = '2020-01-01'",
+                ])
+              : await Process.run('touch', [
+                  '-t',
+                  '202001010000',
+                  instance.path,
+                ]);
+          expect(touched.exitCode, 0, reason: '${touched.stderr}');
 
-        await backend.sweepTombstones();
+          await backend.capabilities.leftovers!.sweep();
 
-        expect(link.existsSync(), isTrue);
-      });
-    });
-
-    test('the lease is touched while a handle is held', () async {
-      final period = FileSystemBackend.handleLeasePeriod;
-      FileSystemBackend.handleLeasePeriod = const Duration(milliseconds: 20);
-      addTearDown(() => FileSystemBackend.handleLeasePeriod = period);
-      await backend.write('k', bytes('object'));
-      final handle = await backend.materialize('k');
-      final lease = File('${instanceOf(backend, handle).path}/lease');
-      final hourAgo = DateTime.now().subtract(const Duration(hours: 1));
-      lease.setLastModifiedSync(hourAgo);
-
-      await _until(
-        () async => lease.lastModifiedSync().isAfter(hourAgo),
-        'the lease is touched',
+          expect(link.existsSync(), isTrue);
+        },
       );
-
-      await handle.dispose();
-      expect(lease.existsSync(), isFalse);
     });
 
-    test('dispose leaves a held handle readable and stops the lease', () async {
-      final period = FileSystemBackend.handleLeasePeriod;
-      FileSystemBackend.handleLeasePeriod = const Duration(milliseconds: 20);
-      addTearDown(() => FileSystemBackend.handleLeasePeriod = period);
+    test('dispose leaves a held handle readable, and the handle folder goes '
+        'with the last release', () async {
       await backend.write('k', bytes('object'));
       final handle = await backend.materialize('k');
-      final lease = File('${instanceOf(backend, handle).path}/lease');
-      final hourAgo = DateTime.now().subtract(const Duration(hours: 1));
-      lease.setLastModifiedSync(hourAgo);
 
       await backend.dispose();
-      await Future<void>.delayed(const Duration(milliseconds: 200));
 
       expect(await File(handle.path).readAsBytes(), bytes('object'));
-      expect(lease.lastModifiedSync().isAfter(hourAgo), isFalse);
       await handle.dispose();
       expect(instanceOf(backend, handle).existsSync(), isFalse);
     });
@@ -466,7 +450,7 @@ void registerFileSystemHandleTests() {
       dir = await makeTempDir('handle_nolinks_');
       addTearDown(() => dir.delete(recursive: true));
       notices = [];
-      backend = FileSystemBackend(
+      backend = fileSystemBackendWithSeams(
         dir.path,
         os: _noLinksOs(),
         onNotice: notices.add,

@@ -7,10 +7,12 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
 import '../harness/in_memory_backend.dart';
+import '../harness/step_log.dart';
+import '../harness/timeouts.dart';
 
 void runChangesBattery() {
   _emissions();
@@ -36,23 +38,41 @@ Future<Cellar> _build({
 
 /// Records everything a cellar announces, in order.
 class _Recorder {
-  _Recorder(Stream<CellarChange> stream) {
-    _sub = stream.listen(events.add);
+  _Recorder(this._cellar) {
+    _sub = _cellar.changes.listen(events.add);
   }
 
+  static const _barrierKey = 'recorder-barrier';
+
+  final Cellar _cellar;
   final List<CellarChange> events = [];
   late final StreamSubscription<CellarChange> _sub;
 
   /// The recorded events as `bucket key` / `bucket prefix*` strings.
   Future<List<String>> drain() async {
-    await pumpEventQueue();
-    return [
-      for (final e in events)
-        switch (e) {
-          KeyChanged(:final bucket, :final key) => '$bucket $key',
-          PrefixChanged(:final bucket, :final prefix) => '$bucket $prefix*',
-        },
-    ];
+    final seen = Completer<void>();
+    final barrier = _cellar.changes.listen((change) {
+      if (change is KeyChanged &&
+          change.key == _barrierKey &&
+          !seen.isCompleted) {
+        seen.complete();
+      }
+    });
+    await _cellar.write(_barrierKey, Uint8List(0));
+    await seen.future.boundedStep(
+      const Duration(seconds: 5),
+      'the marker event arrives',
+    );
+    await barrier.cancel();
+    final out = <String>[];
+    for (final e in events) {
+      if (e is KeyChanged && e.key == _barrierKey) continue;
+      out.add(switch (e) {
+        KeyChanged(:final bucket, :final key) => '$bucket $key',
+        PrefixChanged(:final bucket, :final prefix) => '$bucket $prefix*',
+      });
+    }
+    return out;
   }
 
   Future<void> stop() => _sub.cancel();
@@ -65,12 +85,17 @@ void _emissions() {
       () async {
         final cellar = await _build();
         Future<Uint8List>? readBack;
+        final seen = Completer<void>();
         final sub = cellar.changes.listen((_) {
           readBack = cellar.read('photos/sunset');
+          if (!seen.isCompleted) seen.complete();
         });
 
         await cellar.write('photos/sunset', Uint8List.fromList([1, 2, 3]));
-        await pumpEventQueue();
+        await seen.future.boundedStep(
+          const Duration(seconds: 5),
+          'the change event arrives',
+        );
 
         expect(await readBack, Uint8List.fromList([1, 2, 3]));
         await sub.cancel();
@@ -79,7 +104,7 @@ void _emissions() {
 
     test('write carries the resolved bucket and the caller key', () async {
       final cellar = await _build();
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.write('a/b', Uint8List.fromList([1]));
 
@@ -92,7 +117,7 @@ void _emissions() {
         backends: {'main': InMemoryBackend(), 'cache': InMemoryBackend()},
         defaultBucket: 'main',
       );
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.write('k', Uint8List.fromList([1]), bucket: 'cache');
 
@@ -100,9 +125,45 @@ void _emissions() {
       await rec.stop();
     });
 
+    test('events arrive in the order their calls returned', () async {
+      final cellar = await _build();
+      final heard = <String>[];
+      final sub = cellar.changes.listen((change) {
+        heard.add(switch (change) {
+          KeyChanged(:final key) => 'key:$key',
+          PrefixChanged(:final prefix) => 'prefix:$prefix',
+        });
+      });
+      await cellar.write('a', Uint8List.fromList([1]));
+      await cellar.write('b', Uint8List.fromList([2]));
+      await cellar.delete('a');
+      await cellar.write('c', Uint8List.fromList([3]));
+      await cellar.deletePrefix('d/');
+      final seen = Completer<void>();
+      final barrier = cellar.changes.listen((change) {
+        if (change is KeyChanged &&
+            change.key == 'barrier' &&
+            !seen.isCompleted) {
+          seen.complete();
+        }
+      });
+      await cellar.write('barrier', Uint8List(0));
+      await seen.future;
+      await barrier.cancel();
+      await sub.cancel();
+      expect(heard, [
+        'key:a',
+        'key:b',
+        'key:a',
+        'key:c',
+        'prefix:d/',
+        'key:barrier',
+      ]);
+    });
+
     test('writeStream announces the key', () async {
       final cellar = await _build();
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.writeStream(
         'big',
@@ -119,7 +180,7 @@ void _emissions() {
     test('replaceMetadata announces the key', () async {
       final cellar = await _build();
       await cellar.write('k', Uint8List.fromList([1]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.replaceMetadata('k', metadata: {'tag': 'x'});
 
@@ -130,7 +191,7 @@ void _emissions() {
     test('patchMetadata announces the key', () async {
       final cellar = await _build();
       await cellar.write('k', Uint8List.fromList([1]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.patchMetadata('k', set: {'tag': 'x'});
 
@@ -141,7 +202,7 @@ void _emissions() {
     test('delete announces the key', () async {
       final cellar = await _build();
       await cellar.write('k', Uint8List.fromList([1]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.delete('k');
 
@@ -152,7 +213,7 @@ void _emissions() {
     test('copy announces the target only', () async {
       final cellar = await _build();
       await cellar.write('from', Uint8List.fromList([1]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.copy('from', 'to');
 
@@ -163,7 +224,7 @@ void _emissions() {
     test('move announces the source, then the target', () async {
       final cellar = await _build();
       await cellar.write('from', Uint8List.fromList([1]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.move('from', 'to');
 
@@ -174,7 +235,7 @@ void _emissions() {
     test('a move onto its own key announces nothing', () async {
       final cellar = await _build();
       await cellar.write('k', Uint8List.fromList([1]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.move('k', 'k');
       await cellar.move('k', 'k', bucket: 'default', toBucket: 'default');
@@ -187,7 +248,7 @@ void _emissions() {
       final cellar = await _build();
       await cellar.write('photos/a', Uint8List.fromList([1]));
       await cellar.write('photos/b', Uint8List.fromList([2]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.deletePrefix('photos/');
 
@@ -203,7 +264,7 @@ void _emissions() {
           defaultBucket: 'main',
         );
         await cellar.write('src', Uint8List.fromList([1]));
-        final rec = _Recorder(cellar.changes);
+        final rec = _Recorder(cellar);
 
         await cellar.copy('src', 'dst', bucket: 'main', toBucket: 'cache');
 
@@ -212,28 +273,20 @@ void _emissions() {
       },
     );
 
-    test(
-      'copyPrefixAcrossBuckets announces one target prefix, not one per key',
-      () async {
-        final cellar = await _build(
-          backends: {'main': InMemoryBackend(), 'cache': InMemoryBackend()},
-          defaultBucket: 'main',
-        );
-        await cellar.write('in/a', Uint8List.fromList([1]));
-        await cellar.write('in/b', Uint8List.fromList([2]));
-        final rec = _Recorder(cellar.changes);
+    test('copyPrefix announces one target prefix, not one per key', () async {
+      final cellar = await _build(
+        backends: {'main': InMemoryBackend(), 'cache': InMemoryBackend()},
+        defaultBucket: 'main',
+      );
+      await cellar.write('in/a', Uint8List.fromList([1]));
+      await cellar.write('in/b', Uint8List.fromList([2]));
+      final rec = _Recorder(cellar);
 
-        await cellar.copyPrefixAcrossBuckets(
-          fromBucket: 'main',
-          fromPrefix: 'in/',
-          toBucket: 'cache',
-          toPrefix: 'out/',
-        );
+      await cellar.copyPrefix('in/', 'out/', bucket: 'main', toBucket: 'cache');
 
-        expect(await rec.drain(), ['cache out/*']);
-        await rec.stop();
-      },
-    );
+      expect(await rec.drain(), ['cache out/*']);
+      await rec.stop();
+    });
 
     test('move with toBucket announces the source, then the target', () async {
       final cellar = await _build(
@@ -241,7 +294,7 @@ void _emissions() {
         defaultBucket: 'main',
       );
       await cellar.write('src', Uint8List.fromList([1]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.move('src', 'dst', bucket: 'main', toBucket: 'cache');
 
@@ -249,12 +302,12 @@ void _emissions() {
       await rec.stop();
     });
 
-    test('wipeBucket announces the whole bucket', () async {
+    test('clearBucket announces the whole bucket', () async {
       final cellar = await _build();
       await cellar.write('k', Uint8List.fromList([1]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
-      await cellar.wipeBucket('default');
+      await cellar.clearBucket('default');
 
       expect(await rec.drain(), ['default *']);
       await rec.stop();
@@ -267,7 +320,7 @@ void _emissions() {
       );
       await cellar.write('a', Uint8List.fromList([1]));
       await cellar.write('b', Uint8List.fromList([2]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.moveBucket(fromBucket: 'main', toBucket: 'cache');
 
@@ -277,25 +330,31 @@ void _emissions() {
 
     test('an eviction announces the victim, and only the victim', () async {
       final backend = InMemoryBackend();
-      final cellar = Cellar.withBackends(
+      Cellar open0() => Cellar.withBackends(
         {'cache': backend},
         defaultBucket: 'cache',
         lifecycles: {'cache': const Lifecycle(maxAge: Duration(days: 7))},
       );
-      await cellar.open();
-      await cellar.write('old', Uint8List.fromList([1]));
-      await cellar.write('new', Uint8List.fromList([2]));
+      // The first run saves the stamp; the second run's open pass ages against
+      // it (P1), so its eviction is announced on the second cellar's stream.
+      final first = open0();
+      await first.open();
+      await first.write('old', Uint8List.fromList([1]));
+      await first.write('new', Uint8List.fromList([2]));
+      await first.dispose();
       // Force one item past the cutoff, the other fresh.
       final now = DateTime.now().toUtc();
       backend.setLastModified('old', now.subtract(const Duration(days: 30)));
       backend.setLastModified('new', now);
-      final rec = _Recorder(cellar.changes);
-
+      final cellar = open0();
+      final rec = _Recorder(cellar);
+      await cellar.open();
       await cellar.runLifecycle();
 
       expect(await rec.drain(), ['cache old']);
       expect(await cellar.exists('new'), isTrue);
       await rec.stop();
+      await cellar.dispose();
     });
 
     test('a pass that evicts nothing announces nothing', () async {
@@ -306,7 +365,7 @@ void _emissions() {
       );
       await cellar.open();
       await cellar.write('fresh', Uint8List.fromList([1]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.runLifecycle();
 
@@ -316,30 +375,35 @@ void _emissions() {
 
     test('an eviction under keyPrefix announces the unprefixed key', () async {
       final backend = InMemoryBackend();
-      final cellar = Cellar.withBackends(
+      Cellar open0() => Cellar.withBackends(
         {'cache': backend},
         defaultBucket: 'cache',
         keyPrefix: 'user/u1',
         lifecycles: {'cache': const Lifecycle(maxAge: Duration(days: 7))},
       );
-      await cellar.open();
-      await cellar.write('notes/draft', Uint8List.fromList([1]));
+      // The first run saves the stamp; the second run ages against it (P1).
+      final first = open0();
+      await first.open();
+      await first.write('notes/draft', Uint8List.fromList([1]));
+      await first.dispose();
       backend.setLastModified(
         'user/u1/notes/draft',
         DateTime.now().toUtc().subtract(const Duration(days: 30)),
       );
-      final rec = _Recorder(cellar.changes);
-
+      final cellar = open0();
+      final rec = _Recorder(cellar);
+      await cellar.open();
       await cellar.runLifecycle();
 
       expect(await rec.drain(), ['cache notes/draft']);
       await rec.stop();
+      await cellar.dispose();
     });
 
     test('a read announces nothing', () async {
       final cellar = await _build();
       await cellar.write('k', Uint8List.fromList([1]));
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.read('k');
       await cellar.head('k');
@@ -358,7 +422,7 @@ void _scoping() {
   group('Cellar.changes under keyPrefix', () {
     test('the key is the one the caller spelled, not the stored one', () async {
       final cellar = await _build(keyPrefix: 'user/u1');
-      final rec = _Recorder(cellar.changes);
+      final rec = _Recorder(cellar);
 
       await cellar.write('notes/draft', Uint8List.fromList([1]));
       await cellar.deletePrefix('notes/');
@@ -397,17 +461,30 @@ void _touches() {
 
 void _closing() {
   group('Cellar.changes at close', () {
+    test('dispose completes with a paused listener', () async {
+      final cellar = await _build();
+      final sub = cellar.changes.listen((_) {});
+      addTearDown(sub.cancel);
+      sub.pause();
+      await cellar.dispose().boundedStep(
+        const Duration(seconds: 2),
+        'dispose ends',
+      );
+    }, timeout: t(10));
+
     test('the stream ends and nothing follows', () async {
       final cellar = await _build();
-      var done = false;
+      final done = Completer<void>();
       final events = <CellarChange>[];
-      final sub = cellar.changes.listen(events.add, onDone: () => done = true);
+      final sub = cellar.changes.listen(events.add, onDone: done.complete);
 
       await cellar.write('k', Uint8List.fromList([1]));
       await cellar.dispose();
-      await pumpEventQueue();
+      await done.future.boundedStep(
+        const Duration(seconds: 2),
+        'the done event',
+      );
 
-      expect(done, isTrue);
       expect(events, hasLength(1));
       await sub.cancel();
     });

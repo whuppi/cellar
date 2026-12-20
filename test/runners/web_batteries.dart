@@ -8,80 +8,83 @@ import 'dart:typed_data';
 import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
-import '../batteries/chunk_records_battery.dart';
-import '../batteries/chunked_atomic_battery.dart';
-import '../batteries/chunked_battery.dart';
-import '../batteries/chunked_commit_battery.dart';
-import '../batteries/chunk_coordination_battery.dart';
-import '../batteries/chunked_swap_battery.dart';
+import '../batteries/chunk_rung_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
+import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
+import '../batteries/fake_time_battery.dart';
 import '../batteries/eviction_order_model_battery.dart';
 import '../batteries/key_hash_battery.dart';
 import '../batteries/key_namespace_battery.dart';
 import '../batteries/key_queue_battery.dart';
 import '../batteries/legacy_pair_battery.dart';
 import '../batteries/lifecycle_battery.dart';
+import '../batteries/ask_law_battery.dart';
+import '../batteries/trusted_now_battery.dart';
+import '../batteries/age_stamp_battery.dart';
+import '../batteries/jump_battery.dart';
+import '../batteries/list_contract_battery.dart';
 import '../batteries/move_bucket_battery.dart';
+import '../batteries/move_prefix_battery.dart';
 import '../batteries/move_time_battery.dart';
+import '../batteries/part_store_battery.dart';
 import '../batteries/persistence_battery.dart';
+import '../batteries/rethrow_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../batteries/state_record_battery.dart';
 import '../batteries/state_scope_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
+import '../batteries/broken_fakes_battery.dart';
 import '../batteries/testing_library_battery.dart';
 import '../batteries/two_writers_battery.dart';
-import '../harness/atomic_backend.dart';
-import '../harness/capability_wrapper.dart';
+import '../batteries/walk_battery.dart';
+import '../batteries/whole_number_battery.dart';
 import '../harness/fake_encryptor.dart';
 import '../batteries/checksum_battery.dart';
 import '../batteries/checksum_cellar_battery.dart';
 import '../batteries/same_key_battery.dart';
 import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
-import '../harness/planted_objects.dart';
 import '../harness/checksum_stacks.dart';
+import '../harness/part_stacks.dart';
 import '../harness/same_key_stacks.dart';
+import '../platform/web/ask_law_battery.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
+import '../platform/web/indexed_db_plaintext_handles_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
 import '../platform/web/indexed_db_conditions_battery.dart';
+import '../platform/web/indexed_db_helpers.dart';
+import '../platform/web/indexed_db_migrations_battery.dart';
 import '../platform/web/indexed_db_other_writers_battery.dart';
+import '../platform/web/indexed_db_reserved_space_battery.dart';
+import '../platform/web/indexed_db_stranger_battery.dart';
 import '../platform/web/indexed_db_persistence_battery.dart';
+import '../platform/web/indexed_db_storage_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
 import '../platform/web/support_probe_battery.dart';
 import '../platform/web/volumes_battery.dart';
 
 import 'package:cellar/cellar.dart' show Cellar;
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
+    show encryptedBackendQueued;
+import 'package:cellar/testing.dart' show MemoryPartStore;
 
 void runWebBatteries() {
   // ── The same contract runs, byte-identical to the VM ──
   runStorageBackendConformance('InMemoryBackend', create: InMemoryBackend.new);
-  runStorageBackendConformance(
-    'ChunkedBackend over InMemory',
-    create: () =>
-        ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64 * 1024),
-  );
-  runStorageBackendConformance(
-    'ChunkedBackend over a wrapper that hides a chunk store',
-    create: () => ChunkedBackend(
-      inner: CapabilityWrapper(AtomicBackend(InMemoryBackend())),
-      chunkSize: 64 * 1024,
-    ),
-  );
-  runStorageBackendConformance(
-    'ChunkedBackend over a chunk store',
-    create: () => ChunkedBackend(
-      inner: AtomicBackend(InMemoryBackend()),
-      chunkSize: 64 * 1024,
-    ),
-  );
+  for (final limit in [1024, 400 * 1024, 1024 * 1024]) {
+    runStorageBackendConformance(
+      'PartStoreBackend on a capped fake of $limit bytes',
+      create: () => partStoreBackend(partSize: limit, maxValueBytes: limit),
+    );
+  }
   runStorageBackendConformance(
     'EncryptedBackend over InMemory',
     create: () => EncryptedBackend(
@@ -95,28 +98,19 @@ void runWebBatteries() {
   runCapabilityLaw(
     'InMemoryBackend',
     InMemoryBackend.new,
-    offers: {'mover', 'storedBytes', 'conditions'},
+    offers: {'mover', 'storedBytes', 'conditions', 'ageStamps'},
   );
   runCapabilityLaw(
-    'ChunkedBackend over InMemory',
-    () => ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64 * 1024),
-    offers: {'storedBytes', 'conditions', 'verifier'},
-  );
-  runCapabilityLaw(
-    'ChunkedBackend over a wrapper that hides a chunk store',
-    () => ChunkedBackend(
-      inner: CapabilityWrapper(AtomicBackend(InMemoryBackend())),
-      chunkSize: 64 * 1024,
-    ),
-    offers: {'storedBytes', 'conditions', 'verifier'},
-  );
-  runCapabilityLaw(
-    'ChunkedBackend over a chunk store',
-    () => ChunkedBackend(
-      inner: AtomicBackend(InMemoryBackend()),
-      chunkSize: 64 * 1024,
-    ),
-    offers: {'mover', 'storedBytes', 'conditions', 'verifier'},
+    'PartStoreBackend over MemoryPartStore',
+    partStoreBackend,
+    offers: {
+      'mover',
+      'storedBytes',
+      'conditions',
+      'verifier',
+      'ageStamps',
+      'clearer',
+    },
   );
   runCapabilityLaw(
     'EncryptedBackend over InMemory',
@@ -125,11 +119,17 @@ void runWebBatteries() {
       encryptor: FakeEncryptor(),
       keyResolver: const FixedKeyResolver('conformance-key'),
     ),
-    offers: {'mover', 'storedBytes', 'conditions'},
+    offers: {'mover', 'storedBytes', 'conditions', 'ageStamps'},
   );
 
   // ── The same feature batteries ──
+  runFakeTimeCanary();
+  runFakeTimeBattery();
   runCoreBattery();
+  runEventLoopBattery();
+  runRethrowBattery();
+  runWholeNumberBattery();
+  runChunkRungBattery();
   runKeyHashBattery();
   runKeyQueueBattery();
   runPureSameKeyBatteries();
@@ -139,40 +139,45 @@ void runWebBatteries() {
   }
   runPureStoredBytesBatteries();
   runPureStoredTotalModelBatteries(seeds: 5, slowSeeds: 1);
-  runSameKeyChunkBattery('over InMemory', atomic: false);
-  runSameKeyChunkBattery('over a chunk store', atomic: true);
+  runPartStoreBattery();
+  runSameKeyChunkBattery('over MemoryPartStore');
   runScopeBattery();
-  runChunkRecordsBattery();
-  runChunkedBattery();
-  runChunkedAtomicBattery();
-  runChunkedCommitBattery();
-  runChunkedSwapBattery();
-  runChunkCoordinationBattery();
   runEncryptedBattery();
   runEncryptedOneCommitBattery(
     'InMemoryBackend',
     () => (store: InMemoryBackend(), close: () async {}),
   );
   runEncryptedOneCommitBattery(
-    'ChunkedBackend over InMemory',
-    () => (
-      store: ChunkedBackend(inner: InMemoryBackend(), chunkSize: 1024),
-      close: () async {},
-    ),
-  );
-  runEncryptedOneCommitBattery(
-    'ChunkedBackend over a chunk store',
-    () => (
-      store: ChunkedBackend(
-        inner: AtomicBackend(InMemoryBackend()),
-        chunkSize: 1024,
-      ),
-      close: () async {},
-    ),
+    'PartStoreBackend over MemoryPartStore',
+    () => (store: partStoreBackend(partSize: 1024), close: () async {}),
   );
   runCellarBattery();
   runChangesBattery();
   runLifecycleBattery();
+  runTrustedNowBattery();
+  runAgeStampBattery();
+  runJumpBattery('InMemoryBackend', InMemoryBackend.new);
+  runJumpBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 1024),
+  );
+  late InMemoryBackend encryptedJumpMemory;
+  runJumpBattery(
+    'EncryptedBackend over InMemory',
+    () => EncryptedBackend(
+      inner: encryptedJumpMemory = InMemoryBackend(),
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('jump-key'),
+    ),
+    closeInner: () => encryptedJumpMemory.dispose(),
+  );
+  runAskLawBattery();
+  runWalkBattery('InMemoryBackend', InMemoryBackend.new);
+  runWalkBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 64),
+  );
+  runListContractBattery();
   runEvictionOrderBattery();
   runEvictionOrderModelBattery(seeds: 100);
   runPureStateScopeBatteries();
@@ -181,16 +186,37 @@ void runWebBatteries() {
   runStateRecordBattery('InMemoryBackend', () {
     final memory = InMemoryBackend();
     return () => memory;
-  });
-  runStateRecordBattery('ChunkedBackend over InMemory', () {
-    final memory = InMemoryBackend();
-    return () => ChunkedBackend(inner: memory, chunkSize: 64);
-  });
+  }, fakeTime: true);
+  runStateRecordBattery('PartStoreBackend over MemoryPartStore', () {
+    final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+    return () => PartStoreBackend(store: store, partSize: 64);
+  }, fakeTime: true);
   runStackBattery();
   runPersistenceBattery();
+  runMoveTimeBattery('PartStoreBackend over MemoryPartStore', () {
+    final store = MemoryPartStore(maxValueBytes: 256 * 1024);
+    return (
+      stack: PartStoreBackend(store: store, partSize: 64 * 1024),
+      store: store,
+      restamp: (String key, DateTime when) =>
+          restampPartObject(store, key, when),
+    );
+  });
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  runWalkBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_walk_${dbCounter++}'),
+  );
+  runWalkBattery(
+    'EncryptedBackend over IndexedDbBackend',
+    () => EncryptedBackend(
+      inner: IndexedDbBackend(databaseName: 'cellar_walk_${dbCounter++}'),
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('walk-key'),
+    ),
+  );
   runStorageBackendConformance(
     'IndexedDbBackend',
     create: () =>
@@ -209,6 +235,8 @@ void runWebBatteries() {
       'verifier',
       'materializer',
       'persistence',
+      'ageStamps',
+      'clearer',
     },
   );
   late IndexedDbBackend lawIdb;
@@ -233,35 +261,45 @@ void runWebBatteries() {
       'verifier',
       'materializer',
       'persistence',
+      'ageStamps',
+      'clearer',
     },
   );
+  runJumpBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_jump_${dbCounter++}'),
+  );
   InstrumentedSameKeyStack idbSameKeyStack({bool encrypted = false}) {
-    final idb = IndexedDbBackend(
-      databaseName: 'cellar_same_key_${dbCounter++}',
-      chunkSize: sameKeyChunkSize,
-    );
-    final store = idb.inner.capabilities.chunkStore!;
+    final name = 'cellar_same_key_${dbCounter++}';
+    final idb = IndexedDbBackend(databaseName: name);
     final faulty = FaultyBackend(idb);
+    final encryptedBackend = encrypted
+        ? EncryptedBackend(
+            inner: faulty,
+            encryptor: FakeEncryptor(
+              streamChunkSize: sameKeyEncryptionChunkSize,
+            ),
+            keyResolver: const FixedKeyResolver('same-key'),
+          )
+        : null;
     return (
-      backend: encrypted
-          ? EncryptedBackend(
-              inner: faulty,
-              encryptor: FakeEncryptor(
-                streamChunkSize: sameKeyEncryptionChunkSize,
-              ),
-              keyResolver: const FixedKeyResolver('same-key'),
-            )
-          : idb,
-      checkResidue: chunkResidueCheck(idb, () => store.listKeys('')),
+      backend: encryptedBackend ?? idb,
+      checkResidue: () async {
+        await idb.capabilities.leftovers!.sweep();
+        await expectIndexedDbNoResidue(name);
+      },
       holdNextWriteStreamEnd: encrypted ? faulty.holdNextWriteStreamEnd : null,
       holdNextRangeRead: encrypted ? faulty.holdNextReadRange : null,
       holdNextDeletePrefix: null,
+      queued: encryptedBackend == null
+          ? null
+          : (key, count) =>
+                encryptedBackendQueued(encryptedBackend, key, count),
     );
   }
 
-  // A chunk record is damaged through the raw store under the chunk layer. The
-  // raw store lies below the layer's own reads, so no read of a body can be
-  // held there.
+  // A part row is damaged straight in the browser's `parts` store, below the
+  // backend's own reads, so no read of a body can be held there.
   ChecksumStack idbChecksumStack({bool encrypted = false}) {
     final name = 'cellar_checksum_${dbCounter++}';
     IndexedDbBackend open({
@@ -269,17 +307,15 @@ void runWebBatteries() {
       required bool verifyReads,
     }) => IndexedDbBackend(
       databaseName: name,
-      chunkSize: checksumChunkSize,
       checksum: checksum,
       verifyReads: verifyReads,
     );
-    final records = open(checksum: false, verifyReads: false);
     return (
       open: ({required checksum, required verifyReads}) {
         final idb = open(checksum: checksum, verifyReads: verifyReads);
         return encrypted ? encryptedForChecksum(idb) : idb;
       },
-      corrupt: (key) => flipChunkRecord(records.inner, key),
+      corrupt: (key) => flipStoredBodyByte(name, key),
       holdNextBodyRead: null,
     );
   }
@@ -300,27 +336,19 @@ void runWebBatteries() {
     final cellar = Cellar(name: name, buckets: buckets);
     return (
       cellar: cellar,
-      corrupt: (String bucket, String key) async {
-        final raw = IndexedDbBackend(databaseName: '${name}__$bucket');
-        try {
-          await flipChunkRecord(raw.inner, key);
-        } finally {
-          await raw.dispose();
-        }
-      },
+      corrupt: (String bucket, String key) =>
+          flipStoredBodyByte('${name}__$bucket', key),
     );
   });
   runStoredBytesBattery('IndexedDbBackend', () {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_stored_bytes_${dbCounter++}',
-      chunkSize: sameKeyChunkSize,
     );
     return plainStack(idb, close: idb.dispose);
   });
   runStoredBytesBattery('EncryptedBackend over IndexedDbBackend', () {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_stored_bytes_${dbCounter++}',
-      chunkSize: sameKeyChunkSize,
     );
     return plainStack(
       EncryptedBackend(
@@ -335,14 +363,12 @@ void runWebBatteries() {
   runStoredTotalModelBattery('IndexedDbBackend', () {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_stored_total_${dbCounter++}',
-      chunkSize: sameKeyChunkSize,
     );
     return plainStack(idb, close: idb.dispose);
   }, seeds: 5);
   runStoredTotalModelBattery('EncryptedBackend over IndexedDbBackend', () {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_stored_total_${dbCounter++}',
-      chunkSize: sameKeyChunkSize,
     );
     return plainStack(
       EncryptedBackend(
@@ -376,49 +402,6 @@ void runWebBatteries() {
     'IndexedDbBackend',
     () => IndexedDbBackend(databaseName: 'cellar_namespace_${dbCounter++}'),
   );
-  MoveTimeStack idbMoveTimeStack(
-    StorageBackend Function(IndexedDbBackend idb) wrap,
-  ) {
-    final idb = IndexedDbBackend(
-      databaseName: 'cellar_move_time_${dbCounter++}',
-    );
-    final store = idb.inner.capabilities.chunkStore!;
-    return (
-      stack: wrap(idb),
-      // The raw store, written to straight: the record that holds an
-      // object's manifest, stamped with an older time.
-      restamp: (String key, DateTime when) async {
-        final record = '$key${ChunkedBackend.manifestSuffix}';
-        final info = (await idb.inner.head(record))!;
-        await store.applyAtomically(
-          puts: {
-            record: (
-              bytes: Uint8List(0),
-              options: WriteOptions(
-                contentType: info.contentType,
-                metadata: info.metadata,
-              ),
-            ),
-          },
-          deletes: const [],
-          writtenAt: {record: when},
-        );
-      },
-      records: () => store.listKeys(''),
-    );
-  }
-
-  runMoveTimeBattery('IndexedDbBackend', () => idbMoveTimeStack((idb) => idb));
-  runMoveTimeBattery(
-    'EncryptedBackend over IndexedDbBackend',
-    () => idbMoveTimeStack(
-      (idb) => EncryptedBackend(
-        inner: idb,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('move-time-key'),
-      ),
-    ),
-  );
   runConditionsBattery(
     'InMemoryBackend',
     () => (stack: InMemoryBackend(), files: null, dispose: null),
@@ -431,31 +414,18 @@ void runWebBatteries() {
     conditions: false,
   );
   runConditionsBattery(
-    'ChunkedBackend over InMemory',
-    () => (
-      stack: ChunkedBackend(inner: InMemoryBackend()),
-      files: null,
-      dispose: null,
-    ),
+    'PartStoreBackend over MemoryPartStore',
+    () => (stack: partStoreBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
-    'ChunkedBackend over InMemory without conditions',
+    'PartStoreBackend over MemoryPartStore without conditions',
     () => (
-      stack: ChunkedBackend(inner: InMemoryBackend(conditions: false)),
+      stack: partStoreBackend(conditions: false),
       files: null,
       dispose: null,
     ),
     conditions: false,
-  );
-  runConditionsBattery(
-    'ChunkedBackend over a chunk store',
-    () => (
-      stack: ChunkedBackend(inner: AtomicBackend(InMemoryBackend())),
-      files: null,
-      dispose: null,
-    ),
-    conditions: true,
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory',
@@ -483,19 +453,6 @@ void runWebBatteries() {
     ),
     conditions: false,
   );
-  runConditionsBattery(
-    'EncryptedBackend over ChunkedBackend over a chunk store',
-    () => (
-      stack: EncryptedBackend(
-        inner: ChunkedBackend(inner: AtomicBackend(InMemoryBackend())),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('conditions-key'),
-      ),
-      files: null,
-      dispose: null,
-    ),
-    conditions: true,
-  );
   runConditionsBattery('IndexedDbBackend', () {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_conditions_${dbCounter++}',
@@ -520,14 +477,23 @@ void runWebBatteries() {
     'IndexedDbBackend',
     () => IndexedDbBackend(databaseName: 'cellar_move_bucket_${dbCounter++}'),
   );
+  runMovePrefixBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_move_prefix_${dbCounter++}'),
+  );
   runLegacyPairBattery('IndexedDbBackend', () {
-    final backend = IndexedDbBackend(
-      databaseName: 'cellar_legacy_${dbCounter++}',
-    );
+    final name = 'cellar_legacy_${dbCounter++}';
+    final backend = IndexedDbBackend(databaseName: name);
+    var schemaMade = false;
     return (
       stack: backend,
-      plant: (String key, Uint8List bytes) =>
-          plantChunkedObject(backend.inner, key, bytes),
+      plant: (String key, Uint8List bytes) async {
+        if (!schemaMade) {
+          await ensureStoreSchema(name);
+          schemaMade = true;
+        }
+        await plantPlainOldRecord(name, key, bytes);
+      },
       readable: true,
     );
   });
@@ -540,17 +506,24 @@ void runWebBatteries() {
     return () => IndexedDbBackend(databaseName: name);
   });
   runTestingLibraryBattery();
+  runBrokenFakesBattery();
+  runIndexedDbAskLawBattery();
   runIndexedDbBlobBattery();
+  runIndexedDbPlaintextHandlesBattery();
   runIndexedDbCommitBattery();
   runIndexedDbConditionsBattery();
   runIndexedDbTwoInstancesBattery();
   runIndexedDbOtherWritersBattery();
+  runIndexedDbStorageBattery();
+  runIndexedDbMigrationsBattery();
   runIndexedDbPersistenceBattery();
+  runIndexedDbReservedSpaceBattery();
+  runIndexedDbStrangerBattery();
   runSupportProbeBattery();
   runTwoWritersBattery('IndexedDbBackend', () {
     final name = 'cellar_two_writers_${dbCounter++}';
-    final a = IndexedDbBackend(databaseName: name, chunkSize: sameKeyChunkSize);
-    final b = IndexedDbBackend(databaseName: name, chunkSize: sameKeyChunkSize);
+    final a = IndexedDbBackend(databaseName: name);
+    final b = IndexedDbBackend(databaseName: name);
     return (
       a: a,
       b: b,

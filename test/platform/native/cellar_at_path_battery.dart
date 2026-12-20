@@ -1,13 +1,21 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/backend.dart' hide FileSystemBackend;
+import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/core/key_validation.dart' as keys;
+import 'package:cellar/src/testing/list_all.dart';
 
 import '../../harness/fake_encryptor.dart';
 import '../../harness/file_of.dart';
+import '../../harness/step_log.dart';
 import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
+import 'cellar_at_path.dart';
 
 final Uint8List _secret = Uint8List.fromList(
   'the plaintext of an encrypted object'.codeUnits,
@@ -17,6 +25,14 @@ CellarEncryption _encryption() => CellarEncryption(
   encryptor: FakeEncryptor(),
   keyResolver: const FixedKeyResolver('key'),
 );
+
+/// The owner files of the cellar's instances under [root]: one per live
+/// backend object, removed by its dispose.
+List<String> _ownerFiles(Directory root) => [
+  for (final entity in root.listSync(recursive: true))
+    if (entity is File && entity.uri.pathSegments.contains('owners'))
+      entity.path,
+];
 
 bool _contains(Uint8List haystack, Uint8List needle) {
   for (var i = 0; i + needle.length <= haystack.length; i++) {
@@ -55,7 +71,7 @@ void registerCellarAtPathTests() {
             allOf(
               contains('cellar_flutter'),
               contains('StorageRoots('),
-              contains('Cellar.atPath'),
+              contains('Cellar.withBackends'),
             ),
           ),
         ),
@@ -78,7 +94,7 @@ void registerCellarAtPathTests() {
       test('a volume with file locks tells nothing, and a callback that throws '
           'fails no open and no write', () async {
         final notices = <String>[];
-        final quiet = Cellar.atPath(
+        final quiet = cellarAtPath(
           tempDir.path,
           name: 'notices',
           onNotice: notices.add,
@@ -88,7 +104,7 @@ void registerCellarAtPathTests() {
         await quiet.dispose();
         expect(notices, isEmpty);
 
-        final throwing = Cellar.atPath(
+        final throwing = cellarAtPath(
           tempDir.path,
           name: 'notices',
           onNotice: (_) => throw StateError('the callback failed'),
@@ -100,10 +116,61 @@ void registerCellarAtPathTests() {
       });
     });
 
+    group('Cellar.atPath dispose when a pass cannot stop', () {
+      test(
+        'a stuck pass makes dispose throw, and the backends the cellar built '
+        'are still disposed',
+        () async {
+          final stuck = Completer<bool>();
+          final entered = Completer<void>();
+          final cellar = cellarAtPath(
+            tempDir.path,
+            name: 'stuck',
+            buckets: {
+              'cache': BucketConfig(
+                lifecycle: Lifecycle(
+                  maxBytes: 10,
+                  enforceOnWrite: true,
+                  canEvict: (_) {
+                    if (!entered.isCompleted) entered.complete();
+                    return stuck.future;
+                  },
+                ),
+              ),
+            },
+            defaultBucket: 'cache',
+          );
+          await cellar.open();
+          for (var i = 0; i < 3; i++) {
+            await cellar.write('k$i', Uint8List(10));
+          }
+          await entered.future.boundedStep(
+            const Duration(seconds: 5),
+            'the enforce pass reaches canEvict',
+          );
+          expect(_ownerFiles(tempDir), isNotEmpty);
+          await expectLater(
+            cellar.dispose(),
+            throwsA(
+              isA<LifecycleStopTimeoutError>()
+                  .having((error) => error.bucket, 'bucket', 'cache')
+                  .having((error) => error.step, 'step', contains('canEvict')),
+            ),
+          );
+          expect(
+            _ownerFiles(tempDir),
+            isEmpty,
+            reason: 'the built backend was not disposed: its owner file stays',
+          );
+        },
+        timeout: t(30),
+      );
+    });
+
     group('Cellar.atPath with encryption', () {
       test('the plaintext of a materialized object is outside the bucket and '
           'gone at release', () async {
-        final cellar = Cellar.atPath(
+        final cellar = cellarAtPath(
           tempDir.path,
           name: 'exports',
           encryption: _encryption(),
@@ -132,26 +199,36 @@ void registerCellarAtPathTests() {
         await cellar.dispose();
       });
 
-      test('a leftover in the plaintext store is gone after open', () async {
-        final leftover = File(
-          '${tempDir.path}/.cellar-plaintext/default/k.dec.1-1',
-        );
-        await leftover.parent.create(recursive: true);
-        await leftover.writeAsBytes(_secret);
+      test(
+        'a handle outlives the backend that made it: an open of the cellar '
+        'keeps it while its owner lives, and its own dispose removes it',
+        () async {
+          final store = FileSystemBackend(
+            '${tempDir.path}/.cellar-plaintext/default',
+          );
+          final handle = fileOf(
+            await store.materializeStream(Stream.value(_secret), key: 'k'),
+          );
+          await store.dispose();
+          expect(File(handle.path).existsSync(), isTrue, reason: 'the premise');
 
-        final cellar = Cellar.atPath(
-          tempDir.path,
-          name: 'exports',
-          encryption: _encryption(),
-        );
-        await cellar.open();
-        expect(leftover.existsSync(), isFalse);
-        await cellar.dispose();
-      });
+          final cellar = cellarAtPath(
+            tempDir.path,
+            name: 'exports',
+            encryption: _encryption(),
+          );
+          await cellar.open();
+          expect(File(handle.path).existsSync(), isTrue);
+          await cellar.dispose();
+
+          await handle.dispose();
+          expect(File(handle.path).existsSync(), isFalse);
+        },
+      );
 
       test('list, stored bytes and bucket names do not show the plaintext '
           'store', () async {
-        final cellar = Cellar.atPath(
+        final cellar = cellarAtPath(
           tempDir.path,
           name: 'exports',
           encryption: _encryption(),
@@ -165,6 +242,116 @@ void registerCellarAtPathTests() {
         expect(await cellar.storedBytes(), stored);
         expect(cellar.bucketNames, ['default']);
         await handle.dispose();
+        await cellar.dispose();
+      });
+
+      test('a plaintext store holding version 1.0.0 entries is empty after the '
+          'first open', () async {
+        final plainDir = '${tempDir.path}/.cellar-plaintext/default';
+        final old = FileSystemBackend(plainDir);
+        await old.write(
+          'k.dec.1700000000000000-1',
+          Uint8List.fromList(_secret),
+          const WriteOptions(
+            encrypt: false,
+            metadata: {'source': 'decrypt-cache'},
+          ),
+        );
+        await old.write(
+          'k.__decrypted.1700000000000000-0',
+          Uint8List.fromList(_secret),
+          const WriteOptions(
+            encrypt: false,
+            metadata: {'source': 'decrypt-fresh'},
+          ),
+        );
+        await old.dispose();
+
+        final cellar = cellarAtPath(
+          tempDir.path,
+          name: 'exports',
+          encryption: _encryption(),
+        );
+        await cellar.open();
+        await cellar.dispose();
+
+        final after = FileSystemBackend(plainDir);
+        expect(await listAll(after, ''), isEmpty);
+        await after.dispose();
+      });
+
+      test('a second open walks nothing: a leftover that appears after the '
+          'first open stays', () async {
+        final first = cellarAtPath(
+          tempDir.path,
+          name: 'exports',
+          encryption: _encryption(),
+        );
+        await first.open();
+        await first.write('k', _secret);
+        await first.dispose();
+
+        final bucket = FileSystemBackend('${tempDir.path}/default');
+        await bucket.write(
+          'k.__decrypted.1700000000000000-0',
+          Uint8List.fromList(_secret),
+          const WriteOptions(
+            encrypt: false,
+            metadata: {'source': 'decrypt-fresh'},
+          ),
+        );
+        await bucket.dispose();
+
+        final second = cellarAtPath(
+          tempDir.path,
+          name: 'exports',
+          encryption: _encryption(),
+        );
+        await second.open();
+        await second.dispose();
+
+        final after = FileSystemBackend('${tempDir.path}/default');
+        expect(
+          (await listAll(after, '')).map((o) => o.key),
+          contains('k.__decrypted.1700000000000000-0'),
+        );
+        await after.dispose();
+      });
+
+      test('an opened bucket with version 1.0.0 leftovers lists none of them '
+          'and counts none in its stored bytes, before any materialize', () async {
+        // A version 1.0.0 bucket: an encrypted object and no record of 2.0.0's
+        // (so no sweep has completed in it), with a decrypted temp beside it.
+        final bucketDir = '${tempDir.path}/default';
+        final layer = EncryptedBackend(
+          inner: FileSystemBackend(bucketDir),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('key'),
+        );
+        await layer.write('k', _secret);
+        await layer.dispose();
+        // A version 1.0.0 store has no mark of the encryption layer.
+        File('$bucketDir/${keys.encryptedStateKey}').deleteSync();
+        final bucket = FileSystemBackend(bucketDir);
+        await bucket.write(
+          'k.__decrypted.1700000000000000-0',
+          Uint8List.fromList(_secret),
+          const WriteOptions(
+            encrypt: false,
+            metadata: {'source': 'decrypt-fresh'},
+          ),
+        );
+        final stored = (await bucket.head('k'))!.size;
+        await bucket.dispose();
+
+        final cellar = cellarAtPath(
+          tempDir.path,
+          name: 'exports',
+          encryption: _encryption(),
+        );
+        await cellar.open();
+        expect((await cellar.list('')).map((o) => o.key), ['k']);
+        expect(await cellar.storedBytes(), stored);
         await cellar.dispose();
       });
     });
@@ -181,7 +368,10 @@ void registerCellarAtPathTests() {
           });
           final cellar = Cellar(
             name: 'app',
-            roots: StorageRoots(support: support.path, cache: cache.path),
+            roots: StorageRoots(
+              persistent: support.path,
+              purgeable: cache.path,
+            ),
             encryption: _encryption(),
           );
           await cellar.open();
@@ -204,7 +394,7 @@ void registerCellarAtPathTests() {
 
     group('Cellar.atPath', () {
       test('default bucket writes to {path}/default', () async {
-        final cellar = Cellar.atPath(tempDir.path, name: 'exports');
+        final cellar = cellarAtPath(tempDir.path, name: 'exports');
         await cellar.open();
 
         await cellar.write('a', Uint8List.fromList([1, 2, 3]));
@@ -218,7 +408,7 @@ void registerCellarAtPathTests() {
       });
 
       test('multi-bucket lays out as {path}/{bucket}/...', () async {
-        final cellar = Cellar.atPath(
+        final cellar = cellarAtPath(
           tempDir.path,
           name: 'exports',
           buckets: {
@@ -239,7 +429,7 @@ void registerCellarAtPathTests() {
       });
 
       test('keyPrefix prefixes keys in every bucket', () async {
-        final cellar = Cellar.atPath(
+        final cellar = cellarAtPath(
           tempDir.path,
           name: 'exports',
           buckets: {
@@ -268,7 +458,7 @@ void registerCellarAtPathTests() {
 
       test('rejects unknown defaultBucket', () {
         expect(
-          () => Cellar.atPath(
+          () => cellarAtPath(
             tempDir.path,
             name: 'exports',
             buckets: {'main': const BucketConfig()},
@@ -280,7 +470,7 @@ void registerCellarAtPathTests() {
 
       test('rejects invalid bucket names', () {
         expect(
-          () => Cellar.atPath(
+          () => cellarAtPath(
             tempDir.path,
             name: 'exports',
             buckets: {'Main': const BucketConfig()},
@@ -291,7 +481,7 @@ void registerCellarAtPathTests() {
       });
 
       test('operations on unopened cellar throw StateError', () {
-        final cellar = Cellar.atPath(tempDir.path, name: 'exports');
+        final cellar = cellarAtPath(tempDir.path, name: 'exports');
         expect(
           () => cellar.write('a', Uint8List.fromList([1])),
           throwsA(isA<StateError>()),
@@ -299,7 +489,7 @@ void registerCellarAtPathTests() {
       });
 
       test('open() is idempotent', () async {
-        final cellar = Cellar.atPath(tempDir.path, name: 'exports');
+        final cellar = cellarAtPath(tempDir.path, name: 'exports');
         await cellar.open();
         await cellar.open(); // should be a no-op, not throw
         await cellar.write('a', Uint8List.fromList([1]));
@@ -308,7 +498,7 @@ void registerCellarAtPathTests() {
       });
 
       test(
-        'an open that fails in the wipe of a later bucket rethrows that error, '
+        'an open that fails in the clear of a later bucket rethrows that error, '
         'and open can be called again once the cause is gone',
         () async {
           // A folder nobody may read where the scratch bucket's belongs: opening
@@ -317,7 +507,7 @@ void registerCellarAtPathTests() {
           File('${blocked.path}/a').writeAsStringSync('x');
           Process.runSync('chmod', ['000', blocked.path]);
           addTearDown(() => Process.runSync('chmod', ['755', blocked.path]));
-          Cellar make() => Cellar.atPath(
+          Cellar make() => cellarAtPath(
             tempDir.path,
             name: 'exports',
             buckets: {
@@ -352,7 +542,7 @@ void registerCellarAtPathTests() {
       );
 
       test('close() prevents re-open', () async {
-        final cellar = Cellar.atPath(tempDir.path, name: 'exports');
+        final cellar = cellarAtPath(tempDir.path, name: 'exports');
         await cellar.open();
         await cellar.dispose();
         expect(() => cellar.open(), throwsA(isA<StateError>()));

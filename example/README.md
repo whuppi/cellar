@@ -36,7 +36,7 @@ Ten sections, one per part of the tour:
 |---|---|---|
 | **store** | `write`, `read`, `head`, `list`, `copy`, `deletePrefix` | Content type and metadata, body-free listing, bulk delete by prefix |
 | **stream** | `writeStream`, `readStream`, `readRange` | A 64 KiB object written and read in chunks, a four-byte range |
-| **buckets** | `BucketConfig`, `Lifecycle`, `wipeBucket` | A size-capped cache bucket evicts, a wiped bucket empties, the main bucket stays |
+| **buckets** | `BucketConfig`, `Lifecycle`, `clearBucket` | A size-capped cache bucket evicts, a cleared bucket empties, the main bucket stays |
 | **scope** | `keyPrefix` | Keys come back scope-relative while the object rests under `user/ada/` |
 | **watch** | `Cellar.changes` | `KeyChanged` for a write, `PrefixChanged` for a prefix delete |
 | **encrypt** | `CellarEncryption`, `ObjectEncryptor`, `EncryptionKeyResolver` | A toy cipher behind both seams: reads decrypt, bytes at rest are ciphertext, `encrypt: false` stays plain |
@@ -59,7 +59,7 @@ to show the two seams. It is not secure. Real code implements
 
 ## Native only on purpose
 
-The tour writes to a real directory through `Cellar.atPath`, which is
-native-only, so the example and its test run on the VM and never in the
-browser. The same operations run on IndexedDB through the web runner's
+The tour writes to a real directory through `Cellar.withBackends` over a
+`FileSystemBackend`, which needs `dart:io`, so the example and its test run on
+the VM and never in the browser. The same operations run on IndexedDB through the web suite's
 batteries.

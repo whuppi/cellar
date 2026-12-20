@@ -1,12 +1,16 @@
 import 'package:cellar/src/core/errors.dart';
 
+import '../backends/file_system/format/file_system_keys.dart';
+
+export '../backends/file_system/format/file_system_keys.dart'
+    show sidecarSuffix, writeTempSuffix, tombstoneSuffix;
+
 /// Valid characters for a single key segment.
 ///
 /// Must start with alphanumeric. May contain alphanumeric, hyphen,
-/// underscore, or dot. This matches the safe intersection across:
-/// - Local filesystem (macOS APFS, Windows NTFS, Linux ext4)
-/// - IndexedDB (web)
-/// - S3-compatible object storage
+/// underscore, or dot. This matches the safe intersection across every
+/// store cellar supports: a local filesystem, a database, and object
+/// storage.
 ///
 /// `/` is NOT part of a segment — it's the separator between segments.
 final _validSegment = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]*$');
@@ -32,7 +36,7 @@ final _validSegment = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]*$');
 /// 'photos//sunset'    ← consecutive slashes
 /// '../secrets'        ← path traversal
 /// 'my file.txt'       ← space in segment
-/// 'a:b'               ← colon (Windows-unsafe)
+/// 'a:b'               ← colon (unsafe on some filesystems)
 /// ```
 ///
 /// Throws [InvalidKeyError] with a clear message on invalid keys.
@@ -67,18 +71,6 @@ void validateKey(String key) {
   }
 }
 
-/// Ends the name of the file that keeps an object's content type and metadata
-/// on the filesystem, beside the object. Frozen: stored names carry it.
-const String sidecarSuffix = '.meta.json';
-
-/// Marks the name of a file a write fills before it is renamed over its
-/// destination. Frozen: stored names carry it.
-const String writeTempSuffix = '.cellar_write.';
-
-/// Marks the name of a file a Windows delete renames the object to. Frozen:
-/// stored names carry it.
-const String tombstoneSuffix = '.cellar_tombstone.';
-
 /// The folder at the root of a filesystem bucket that holds cellar's own
 /// files (its lock files and its clock). Frozen: stored names carry it. No
 /// key can lie in it, since a segment starts with a letter or a digit.
@@ -88,13 +80,23 @@ const String reservedFolderName = '.cellar';
 /// can name it (a key segment must start with a letter or a digit), and the
 /// scope leaves it out of its listings, sizes and reports, so it is never seen
 /// as an object. Only the empty prefix reaches it: a `deletePrefix` of `''`
-/// removes it with everything else.
+/// deletes it with everything else.
 const String stateKey = '.cellar-state';
 
-/// Whether the backend key [backendKey] is the bucket's record, under any
-/// prefix.
+/// The key of the record the encryption layer keeps beside the bucket's
+/// objects: the mark that its version-one leftovers are gone. Hidden from
+/// callers as [stateKey] is.
+const String encryptedStateKey = '.cellar-state-encrypted';
+
+/// Whether the backend key [backendKey] is one of the bucket's own records,
+/// under any prefix: the runner's [stateKey] or the encryption layer's
+/// [encryptedStateKey].
 bool isStateKey(String backendKey) =>
-    backendKey == stateKey || backendKey.endsWith('/$stateKey');
+    _isOwnRecord(backendKey, stateKey) ||
+    _isOwnRecord(backendKey, encryptedStateKey);
+
+bool _isOwnRecord(String key, String record) =>
+    key == record || key.endsWith('/$record');
 
 /// Validate [key] as the key of an object about to be created or replaced.
 ///
@@ -103,30 +105,15 @@ bool isStateKey(String backendKey) =>
 /// filesystem keeps its own files under those names, so an object stored
 /// under one would be overwritten by cellar's file, or hidden from listings.
 /// Every platform refuses them, so the same call gives the same result
-/// everywhere. Reading, `head`, `exists`, deleting and listing use
-/// [validateKey]: an object an earlier version stored under such a key stays
-/// reachable.
+/// everywhere. Reading, `head`, `exists` and deleting use [validateKey]: an
+/// object an earlier version stored under such a key stays reachable. A
+/// listing leaves such names out as cellar's own files.
 ///
 /// Throws [InvalidKeyError] naming the shape and the segment.
 void validateKeyForWrite(String key) {
   validateKey(key);
   for (final segment in key.split('/')) {
-    final shape = segment.endsWith(sidecarSuffix)
-        ? 'ends in "$sidecarSuffix", the end of the name of the file that '
-              'holds an object\'s content type and metadata on the filesystem'
-        : segment.contains(writeTempSuffix)
-        ? 'contains "$writeTempSuffix", which marks the name of a file '
-              'cellar fills while it writes an object on the filesystem'
-        : segment.contains(tombstoneSuffix)
-        ? 'contains "$tombstoneSuffix", which marks the name of a file '
-              'cellar leaves behind while it deletes an object on Windows'
-        : null;
-    if (shape != null) {
-      throw InvalidKeyError(
-        key,
-        'Segment "$segment" $shape; rename the segment',
-      );
-    }
+    refuseFileSystemOwnedSegment(key, segment);
   }
 }
 

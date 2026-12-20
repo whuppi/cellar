@@ -1,6 +1,6 @@
 /// The record of a bucket's marks and size over a real folder: hidden from
 /// listings and sizes, saved at close, and loaded by the next open, through
-/// `Cellar.atPath` as well.
+/// `Cellar.withBackends` over a `FileSystemBackend` as well.
 library;
 
 import 'dart:io';
@@ -14,6 +14,7 @@ import '../../batteries/state_record_battery.dart';
 import '../../batteries/state_scope_battery.dart';
 import '../../harness/file_of.dart';
 import '../../harness/temp_dir.dart';
+import 'cellar_at_path.dart';
 
 String _key(int i) => 'k${i.toString().padLeft(3, '0')}';
 
@@ -26,7 +27,7 @@ void registerFileSystemStateTests() {
       try {
         await tempRoot.delete(recursive: true);
       } on FileSystemException {
-        // Best-effort cleanup of a scratch folder.
+        // A failed delete is ignored: the folder is left in the temp area.
       }
     });
 
@@ -43,7 +44,7 @@ void registerFileSystemStateTests() {
 
     test('an object that was only materialized is kept by the next pass that '
         'evicts its unread neighbours', () async {
-      final cellar = Cellar.atPath(
+      final cellar = cellarAtPath(
         folder(),
         name: 'state',
         buckets: {
@@ -76,7 +77,7 @@ void registerFileSystemStateTests() {
 
     test('through Cellar.atPath: an object read before a restart is kept, and '
         'the record is no object', () async {
-      Cellar open(Lifecycle lifecycle, String path) => Cellar.atPath(
+      Cellar open(Lifecycle lifecycle, String path) => cellarAtPath(
         path,
         name: 'state',
         buckets: {'cache': BucketConfig(lifecycle: lifecycle)},

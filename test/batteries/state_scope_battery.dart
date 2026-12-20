@@ -6,7 +6,7 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:test/test.dart';
 
@@ -75,6 +75,30 @@ void runStateScopeBattery(String label, StorageBackend Function() create) {
         expect(cursor, isNull);
         expect(keys..sort(), ['a/one', 'two']);
       });
+
+      test(
+        "the encryption layer's mark is hidden as the bucket's record is",
+        () async {
+          await fill();
+          final before = await scope.storedBytesUnder('');
+          await backend.write(
+            scope.backendKey(keys.encryptedStateKey),
+            _bytes(20),
+          );
+
+          expect(await scope.storedBytesUnder(''), before);
+          expect([for (final info in await scope.list('')) info.key]..sort(), [
+            'a/one',
+            'two',
+          ]);
+          expect((await scope.listKeys('')).toList()..sort(), ['a/one', 'two']);
+          final page = await scope.listPage('', limit: 100);
+          expect([for (final entry in page.entries) entry.key]..sort(), [
+            'a/one',
+            'two',
+          ]);
+        },
+      );
 
       test('it makes no stored-bytes report through the scope', () async {
         final reporter = scope.storedBytes;

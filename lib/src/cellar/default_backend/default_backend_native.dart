@@ -8,11 +8,14 @@ import 'package:cellar/src/core/storage_backend.dart';
 /// [name] — the cellar's storage area name (e.g. `'my_app'`).
 /// [bucket] — the bucket name within that area (e.g. `'main'`,
 /// `'image_cache'`).
-/// [inCacheRoot] — when true, place the bucket under [StorageRoots.cache]
-/// (iOS/Android may evict there). When false, use [StorageRoots.support].
-/// [osBackup] — when false on iOS/macOS, exclude the bucket's
+/// [purgeable] — when true, place the bucket under [StorageRoots.purgeable]
+/// (the system may delete there). When false, use [StorageRoots.persistent],
+/// or [StorageRoots.noBackup] when [excludeFromBackup] is set and that root is
+/// given.
+/// [excludeFromBackup] — when true on iOS/macOS, exclude the bucket's
 /// directory from iCloud backup (iOS) and Time Machine (macOS) via the
-/// `kCFURLIsExcludedFromBackupKey` resource property. No-op elsewhere.
+/// `kCFURLIsExcludedFromBackupKey` resource property. Elsewhere the bucket is
+/// placed as above, or the system is told once through [onNotice].
 /// [durability] — what a power cut may take back from the bucket's writes;
 /// see [Durability].
 /// [checksum] and [verifyReads] — as in `BucketConfig`.
@@ -27,8 +30,8 @@ import 'package:cellar/src/core/storage_backend.dart';
 Future<StorageBackend> initBackendForBucket({
   required String name,
   required String bucket,
-  required bool inCacheRoot,
-  bool osBackup = true,
+  required bool purgeable,
+  bool excludeFromBackup = false,
   Durability durability = Durability.relaxed,
   bool checksum = false,
   bool verifyReads = false,
@@ -39,24 +42,32 @@ Future<StorageBackend> initBackendForBucket({
     throw StateError(
       'cellar: Cellar(name:) on native platforms needs roots. Flutter '
       'apps: use package:cellar_flutter — openCellar() resolves them. '
-      'Servers/CLIs: pass Cellar(roots: StorageRoots(support: ..., '
-      "cache: ...)) with your configured data directories, or use "
-      'Cellar.atPath.',
+      'Servers/CLIs: pass Cellar(roots: StorageRoots(persistent: ..., '
+      "purgeable: ...)) with your configured data directories, or "
+      'Cellar.withBackends over a FileSystemBackend.',
     );
   }
-  final root = inCacheRoot ? roots.cache : roots.support;
-  final backend = FileSystemBackend(
+  final noBackup = roots.noBackup;
+  final String root;
+  if (purgeable) {
+    root = roots.purgeable;
+  } else if (excludeFromBackup && noBackup != null) {
+    root = noBackup;
+  } else {
+    root = roots.persistent;
+  }
+  // The no-backup root keeps the bucket out of backup by its place, so the
+  // flag is not asked there: it would only say the system cannot do it.
+  final excludedByPlace = !purgeable && excludeFromBackup && noBackup != null;
+  return FileSystemBackend(
     '$root/$name/$bucket',
-    osBackup: osBackup,
+    excludeFromBackup: excludeFromBackup && !excludedByPlace,
     durability: durability,
     checksum: checksum,
     verifyReads: verifyReads,
+    purgeable: purgeable,
     onNotice: onNotice,
   );
-  // Best-effort sweep of any tombstones left by a prior session
-  // (Windows delete-while-open workaround). No-op on POSIX.
-  await backend.sweepTombstones();
-  return backend;
 }
 
 /// The store an encrypted bucket decrypts into for `materialize`, or null
@@ -72,20 +83,18 @@ Future<StorageBackend?> initPlaintextBackend({
   required String bucket,
   void Function(String message)? onNotice,
 }) async {
-  final backend = FileSystemBackend(
+  return FileSystemBackend(
     '$root/.cellar-plaintext/$bucket',
-    osBackup: false,
+    excludeFromBackup: true,
     onNotice: onNotice,
   );
-  await backend.sweepTombstones();
-  return backend;
 }
 
 /// Return a platform-default [StorageBackend] suitable for consumers
 /// that need a bare local backend with no buckets — e.g. as the
 /// local-cache layer of a custom remote-backend composition.
 ///
-/// Native: a [FileSystemBackend] under `roots.support/$name` — [roots]
+/// Native: a [FileSystemBackend] under `roots.persistent/$name` — [roots]
 /// is required here for the same no-guessing rule as
 /// [initBackendForBucket].
 /// Web (via the conditional import): an `IndexedDbBackend` named
@@ -99,13 +108,8 @@ Future<StorageBackend> initDefaultBackend({
   if (roots == null) {
     throw StateError(
       'cellar: initDefaultBackend on native platforms needs roots — '
-      'pass StorageRoots(support: ..., cache: ...).',
+      'pass StorageRoots(persistent: ..., purgeable: ...).',
     );
   }
-  final backend = FileSystemBackend(
-    '${roots.support}/$name',
-    onNotice: onNotice,
-  );
-  await backend.sweepTombstones();
-  return backend;
+  return FileSystemBackend('${roots.persistent}/$name', onNotice: onNotice);
 }

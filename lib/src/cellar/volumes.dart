@@ -17,7 +17,7 @@ import 'package:cellar/src/core/volume.dart';
 /// **A delete or a move of a volume an engine holds open either succeeds and
 /// cuts that engine off, or throws [VolumeInUseError] having changed nothing.
 /// It never damages a volume and it never waits on the engine.** On every
-/// platform, a delete is exact on safety and best effort on loudness: an
+/// platform, a delete is exact on safety, and makes no promise about loudness: an
 /// engine whose files are all open already may go on writing into a deleted
 /// volume until it closes them. Close the engine before a delete.
 ///
@@ -39,23 +39,39 @@ final class Volumes {
   /// Creates the volume at [key] when there is none; nothing is done when it
   /// exists. The answer is the volume, a value: nothing to close, nothing to
   /// release. Asking makes the volume, so there is no `exists`.
-  Future<Volume> create(String key, {String? bucket}) =>
-      _scopeFor(bucket).volumeCreate(key);
+  ///
+  /// [form] is the form a new volume takes, or null for the store's default.
+  /// A key that has a volume answers it whatever [form] says, so a caller
+  /// that needs one form checks the answer's type. Ask [forms] first to learn
+  /// what this store can host. A form the store cannot host throws
+  /// [CapabilityMissingError].
+  ///
+  /// Throws [ArgumentError] naming the bucket when the bucket is under the
+  /// cache root, where the system may delete files one at a time.
+  Future<Volume> create(String key, {String? bucket, VolumeForm? form}) =>
+      _scopeFor(bucket).volumeCreate(key, form);
+
+  /// The forms this store can host for [bucket], asked of the store itself.
+  /// It says what can be hosted, never what an engine can open; a form it
+  /// leaves out is refused by [create] with [CapabilityMissingError]. Never
+  /// empty where the bucket offers volumes.
+  Future<Set<VolumeForm>> forms({String? bucket}) =>
+      _scopeFor(bucket).volumeForms();
 
   /// The keys that have a volume and begin with [prefix] (a raw string
   /// prefix), sorted.
   Future<List<String>> list({String prefix = '', String? bucket}) =>
       _scopeFor(bucket).volumeKeys(prefix);
 
-  /// The bytes the volume at [key] holds now: the files in the folder on
-  /// native, a walk over the database's records on web, which is paid here
-  /// and nowhere else. 0 for a key with none.
+  /// The bytes the volume at [key] holds now, counted from its stored files
+  /// or records; the count is paid here and nowhere else. 0 for a key with
+  /// none.
   Future<int> size(String key, {String? bucket}) =>
       _scopeFor(bucket).volumeSize(key);
 
   /// Deletes the volume at [key]; a key with none is not an error. Throws
-  /// [VolumeInUseError] when the platform cannot remove it from under an open
-  /// engine (Windows), having changed nothing.
+  /// [VolumeInUseError] when the system cannot delete it from under an open
+  /// engine, leaving the volume as it was.
   Future<void> delete(String key, {String? bucket}) =>
       _scopeFor(bucket).volumeDelete(key);
 
@@ -65,10 +81,10 @@ final class Volumes {
   ///
   /// Cellar cannot make a copy of a live engine consistent: close the engine
   /// first, or use the engine's own tool for a consistent copy (SQLite's
-  /// backup or `VACUUM INTO`, LMDB's copy, RocksDB's checkpoint). On native
-  /// the copy is checked as a net, not a promise: a file that changed while
-  /// it was copied fails the copy with [VolumeInUseError]. On web no such net
-  /// exists.
+  /// backup or `VACUUM INTO`, LMDB's copy, RocksDB's checkpoint). Where the
+  /// volume is a folder the copy is checked as a net, not a promise: a file
+  /// that changed while it was copied fails the copy with
+  /// [VolumeInUseError]. Where it is a database no such net exists.
   Future<void> copy(
     String from,
     String to, {
@@ -79,10 +95,10 @@ final class Volumes {
           .copyVolumeToScope(from, _scopeFor(toBucket ?? bucket), to);
 
   /// Moves the volume at [from] to [to], in [toBucket] when it is given, with
-  /// the errors of [copy]. On native the destination is a new incarnation: an
-  /// engine still open on the old place is cut off from it. On web, within one
-  /// bucket, only the key changes and the volume keeps its database; ask `create`
-  /// again for what the engine opens.
+  /// the errors of [copy]. Where the volume is a folder the destination is a
+  /// new incarnation: an engine still open on the old place is cut off from
+  /// it. Within one bucket of a database store, only the key changes and the
+  /// volume keeps its database; ask `create` again for what the engine opens.
   Future<void> move(
     String from,
     String to, {

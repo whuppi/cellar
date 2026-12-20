@@ -25,19 +25,19 @@ abstract interface class ObjectMaterializer {
   /// (possibly ciphertext) are returned. For unencrypted files the flag has
   /// no effect. Default: `true` (callers usually want readable content).
   ///
-  /// [exclusive] — if `true`, the caller gets a private copy they may
+  /// [privateCopy] — if `true`, the caller gets a private copy they may
   /// modify or delete. If `false`, the caller gets shared access; on the
   /// filesystem this is a hard link to the stored file (no copy), which a
   /// write or a delete of the key does not change. Default: `false`.
   ///
   /// ## Behavior matrix
   ///
-  /// | Backend   | encrypted? | decrypt | exclusive | Result                        |
+  /// | Backend   | encrypted? | decrypt | privateCopy | Result                        |
   /// |-----------|-----------|---------|-----------|-------------------------------|
   /// | Local     | no        | any     | false     | Hard link to the stored file (no copy); where links are refused, the path of an open descriptor on Linux and Android, the object's own path elsewhere |
   /// | Local     | no        | any     | true      | Copy in the bucket's handles folder |
-  /// | Local     | yes       | true    | false     | Decrypt to the plaintext store (shared; removed at the last dispose) |
-  /// | Local     | yes       | true    | true      | Decrypt to temp (caller owns; removed at dispose) |
+  /// | Local     | yes       | true    | false     | Decrypted into a handle of the plaintext store's own handles folder, shared by the callers of this instance that hold one version (removed at the last dispose) |
+  /// | Local     | yes       | true    | true      | Decrypted into a handle of the plaintext store's own handles folder, which the caller owns (removed at dispose) |
   /// | Local     | yes       | false   | false     | Original encrypted path       |
   /// | Local     | yes       | false   | true      | Copy encrypted to temp        |
   /// | IndexedDB | no        | any     | any       | Blob URL of a file of the origin private file system (a Blob in memory where the page cannot make files) |
@@ -47,18 +47,36 @@ abstract interface class ObjectMaterializer {
   /// ## Lifecycle
   ///
   /// Call [MaterializedObject.dispose] when done.
-  /// - Local, `exclusive: false`, unencrypted: the link is removed (the
+  /// - Local, `privateCopy: false`, unencrypted: the link is removed (the
   ///   stored file stays); where links are refused on Linux and Android, the
   ///   descriptor is closed; on a filesystem with no links elsewhere, nothing.
-  /// - Local, `exclusive: false`, decrypted: the decrypted copy is shared by
-  ///   the handles of the object and removed when the last of them is
-  ///   disposed.
-  /// - Local, `exclusive: true`: the copy is removed.
+  /// - Local, `privateCopy: false`, decrypted: the decrypted copy is shared by
+  ///   the handles of this instance that hold the same version, and removed
+  ///   when the last of them is disposed. Another instance decrypts its own.
+  /// - Local, `privateCopy: true`: the copy is removed.
   /// - IndexedDB: the blob URL is revoked and the file is removed. The file
   ///   uses the origin's storage until then, so dispose every handle.
+  ///
+  /// A handle is protected from another instance's sweep until its own
+  /// `dispose`. Its backend's `dispose` does not end that: a handle outlives
+  /// the backend that made it, and a handle's `dispose` works after the
+  /// backend's. A process or page that ends with a handle live leaves the
+  /// handle to the next sweep, on every platform.
   Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,
-    bool exclusive = false,
+    bool privateCopy = false,
+  });
+
+  /// Makes a handle of [stream], which is no stored object: a file of this
+  /// backend's own that only the handle names. The handle is a snapshot. Its
+  /// `dispose` removes the file, and a file whose owner is gone is removed by
+  /// the backend's sweep, as any other handle's is. [key] is the key the
+  /// caller asked for: it names the handle, and nothing is stored under it.
+  ///
+  /// A stream that fails part-way leaves no file, and its error is rethrown.
+  Future<MaterializedObject> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
   });
 }

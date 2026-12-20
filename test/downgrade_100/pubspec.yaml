@@ -1,0 +1,22 @@
+# The 1.0.0 downgrade law, as measured: cellar 1.0.0 from pub.dev meets the
+# native store 2.0.0 wrote and drained and the browser store 2.0.0 wrote. This
+# package shape, pinned to the previous release from 2.0.1 on, is also the 2.x
+# downgrade law. Not published.
+name: downgrade_100
+description: >-
+  The downgrade laws against cellar 1.0.0 from pub.dev: the native law and the
+  Chrome law as measured; the 2.x law uses this package shape pinned to the
+  previous release from 2.0.1 on.
+publish_to: none
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+
+dependencies:
+  # The previous released cellar, from the registry, on purpose: the law can
+  # only be proved by running the old code.
+  cellar: 1.0.0
+
+dev_dependencies:
+  test: ^1.33.0
+  web: ^1.1.0

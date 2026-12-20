@@ -1,0 +1,118 @@
+/// The encryption layer's format number, state mark codec and refusal.
+///
+/// The state mark lives at `encryptedStateKey` in the inner backend:
+/// `v` is the layout version and `born` is the format the store was created
+/// at (absent means 1; written once and never rewritten). Unknown fields are
+/// kept on a rewrite.
+library;
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cellar/src/core/errors.dart'
+    show IncompatibleStoreError, StorageError;
+import 'package:cellar/src/core/key_validation.dart' show encryptedStateKey;
+import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/core/write_options.dart';
+
+/// The version of the encryption layer's leftovers this code handles.
+const int encryptedStoreVersion = 2;
+
+const String _versionField = 'v';
+const String _bornField = 'born';
+
+/// One encryption state mark as read from the inner backend.
+final class EncryptedFormatMark {
+  /// Builds a read mark; [present] is false when no readable mark exists.
+  const EncryptedFormatMark({
+    required this.version,
+    required this.born,
+    required this.extra,
+    required this.present,
+  });
+
+  /// The layout version the mark states; 1 when absent.
+  final int version;
+
+  /// The format the store was born at; 1 when the mark lacks it.
+  final int born;
+
+  /// Fields of the mark this build does not know, kept on a rewrite.
+  final Map<String, Object?> extra;
+
+  /// Whether a readable mark was found.
+  final bool present;
+}
+
+const EncryptedFormatMark _absent = EncryptedFormatMark(
+  version: 1,
+  born: 1,
+  extra: {},
+  present: false,
+);
+
+/// Reads the encryption state mark from [inner]. An absent or unparseable
+/// mark reads as version 1 and born 1; a mark newer than this build refuses.
+Future<EncryptedFormatMark> readEncryptedFormatMark(
+  StorageBackend inner,
+) async {
+  if (!await inner.exists(encryptedStateKey)) return _absent;
+  final bytes = await inner.read(encryptedStateKey);
+  final Map<String, Object?> raw;
+  try {
+    final json = jsonDecode(utf8.decode(bytes));
+    if (json is! Map) return _absent;
+    raw = json.cast<String, Object?>();
+  } on FormatException {
+    return _absent;
+  }
+  final version = raw[_versionField];
+  if (version is! int || version < 1) return _absent;
+  if (version > encryptedStoreVersion) {
+    throw IncompatibleStoreError(
+      key: encryptedStateKey,
+      found: version,
+      opensOldest: 1,
+      opensNewest: encryptedStoreVersion,
+    );
+  }
+  final born = raw[_bornField];
+  return EncryptedFormatMark(
+    version: version,
+    born: born is int && born >= 1 ? born : 1,
+    extra: {
+      for (final entry in raw.entries)
+        if (entry.key != _versionField && entry.key != _bornField)
+          entry.key: entry.value,
+    },
+    present: true,
+  );
+}
+
+/// Writes the current state mark. A present mark keeps its `born` and
+/// unknown fields; a new mark takes [born] when given, else the current
+/// format for a [fresh] store and 1 for an older store.
+Future<void> writeEncryptedFormatMark(
+  StorageBackend inner, {
+  EncryptedFormatMark? existing,
+  required bool fresh,
+  int? born,
+}) async {
+  final kept = existing != null && existing.present ? existing : null;
+  final chosenBorn = kept?.born ?? born ?? (fresh ? encryptedStoreVersion : 1);
+  final map = <String, Object?>{
+    if (kept != null) ...kept.extra,
+    _versionField: encryptedStoreVersion,
+    _bornField: chosenBorn,
+  };
+  try {
+    await inner.write(
+      encryptedStateKey,
+      Uint8List.fromList(utf8.encode(jsonEncode(map))),
+      const WriteOptions(encrypt: false),
+    );
+  } on StorageError {
+    // No room for the mark: the rung is idempotent and runs again at the
+    // next open, and this open is still usable.
+  }
+}

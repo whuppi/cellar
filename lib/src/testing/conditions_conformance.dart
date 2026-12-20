@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 
 import 'contract_check.dart';
 import 'expect.dart';
+import 'list_all.dart';
 import 'report.dart';
 import 'suite.dart';
 
@@ -33,7 +34,17 @@ typedef ConditionsStack = ({
 /// to assert.
 final class ConditionsConformance {
   /// A suite over the stacks [create] makes.
-  const ConditionsConformance({required this.create});
+  const ConditionsConformance({
+    required this.create,
+    this.checkBound = defaultCheckBound,
+    this.timeFactor = 1,
+  });
+
+  /// How long one check may run before it fails naming itself, at a desk.
+  final Duration checkBound;
+
+  /// Multiplies [checkBound], for a machine slower than a desk.
+  final double timeFactor;
 
   /// A fresh, empty stack for each check.
   final FutureOr<ConditionsStack> Function() create;
@@ -44,8 +55,10 @@ final class ConditionsConformance {
   /// two checks may run at the same time when `create` gives each its own
   /// stack. A check that a timeout gave up may still be using the stack
   /// `create` gave it.
-  List<ContractCheck> get checks =>
-      collectChecks((suite) => conditionsChecks(suite, create));
+  List<ContractCheck> get checks => collectChecks(
+    (suite) => conditionsChecks(suite, create),
+    bound: checkBound * timeFactor,
+  );
 
   /// Runs every check and reports; asserts nothing.
   Future<ConformanceReport> run() => reportOf('conditions', checks);
@@ -87,11 +100,27 @@ void conditionsChecks(Suite s, FutureOr<ConditionsStack> Function() create) {
   });
 }
 
-/// Lets the event queue run [times] turns, as `package:test` does.
-Future<void> _pumpEventQueue({int times = 20}) async {
-  for (var turn = 0; turn < times; turn++) {
-    await Future<void>.delayed(Duration.zero);
-  }
+/// Everything [cellar] announced up to now, in order.
+///
+/// Writes a marker key and waits for its event: a listener hears events in
+/// the order their calls returned, so nothing announced earlier is missing.
+Future<List<CellarChange>> _announcedSoFar(
+  Cellar cellar,
+  List<CellarChange> heard,
+) async {
+  const marker = 'barrier';
+  final seen = Completer<void>();
+  final sub = cellar.changes.listen((change) {
+    if (change is KeyChanged && change.key == marker && !seen.isCompleted) {
+      seen.complete();
+    }
+  });
+  await cellar.write(marker, Uint8List(0));
+  await seen.future;
+  await sub.cancel();
+  final earlier = heard.sublist(0, heard.length - 1);
+  heard.clear();
+  return earlier;
 }
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);
@@ -321,7 +350,7 @@ void _supported(Suite s, ConditionsStack Function() built) {
       await stack().write('b', _bytes('two'));
 
       final listed = {
-        for (final info in await stack().list('')) info.key: info.etag,
+        for (final info in await listAll(stack(), '')) info.key: info.etag,
       };
 
       expect(listed['a'], await _etag(stack(), 'a'));
@@ -475,8 +504,7 @@ void _supported(Suite s, ConditionsStack Function() built) {
     s.check('announces nothing for a failed condition, one event for a passed '
         'one', () async {
       await cellar.write('a', _bytes('one'));
-      await _pumpEventQueue();
-      heard.clear();
+      expect(await _announcedSoFar(cellar, heard), hasLength(1));
 
       await expectLater(
         cellar.write('a', _bytes('two'), ifAbsent: true),
@@ -490,30 +518,11 @@ void _supported(Suite s, ConditionsStack Function() built) {
         cellar.replaceMetadata('a', metadata: {'k': 'v'}, ifMatch: 'x-y'),
         throwsA(isA<PreconditionFailedError>()),
       );
-      await _pumpEventQueue();
-      expect(heard, isEmpty);
+      expect(await _announcedSoFar(cellar, heard), isEmpty);
 
       final etag = (await cellar.head('a'))!.etag;
       await cellar.write('a', _bytes('two'), ifMatch: etag);
-      await _pumpEventQueue();
-      expect(heard, hasLength(1));
-    });
-
-    s.check('refuses both conditions at once and writes nothing', () async {
-      await expectLater(
-        cellar.write('a', _bytes('one'), ifAbsent: true, ifMatch: 'x-y'),
-        throwsArgumentError,
-      );
-      await expectLater(
-        cellar.writeStream(
-          'a',
-          Stream.value(_bytes('one')),
-          ifAbsent: true,
-          ifMatch: 'x-y',
-        ),
-        throwsArgumentError,
-      );
-      expect(await cellar.head('a'), isNull);
+      expect(await _announcedSoFar(cellar, heard), hasLength(1));
     });
   });
 }
@@ -535,7 +544,7 @@ void _refused(Suite s, ConditionsStack Function() built) {
     await stack().write('a', _bytes('one'), meta);
 
     expect((await stack().head('a'))!.etag, isNull);
-    expect((await stack().list('')).single.etag, isNull);
+    expect((await listAll(stack(), '')).single.etag, isNull);
   });
 
   s.check('refuses every conditional call and changes nothing', () async {
@@ -614,9 +623,7 @@ void _refused(Suite s, ConditionsStack Function() built) {
       cellar.write('a', _bytes('one'), ifAbsent: true),
       throwsA(_conditionsMissing),
     );
-    await _pumpEventQueue();
-
-    expect(heard, isEmpty);
+    expect(await _announcedSoFar(cellar, heard), isEmpty);
     expect(await cellar.head('a'), isNull);
   });
 }

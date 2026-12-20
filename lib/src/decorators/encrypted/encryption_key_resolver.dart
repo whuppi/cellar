@@ -7,7 +7,7 @@
 ///
 /// The `EncryptedBackend` calls [resolveKey] with the full
 /// storage key string (e.g. "user/u1/photos/sunset"). The resolver
-/// decides how to interpret the key — it might parse it to extract an
+/// decides how to interpret the key — it might parse it to read an
 /// entity ID, or use a fixed key for all files, or anything else.
 ///
 /// This is maximally flexible: the resolver is not coupled to any
@@ -54,7 +54,7 @@ abstract interface class EncryptionKeyResolver {
   /// doesn't care what kind of key your `ObjectEncryptor` expects.
   Future<Object?> resolveKey(String storageKey);
 
-  /// Clear cached keys (call on user lock/switch). Implement as a no-op
-  /// if your resolver doesn't cache.
+  /// Forget the cached keys (call on a user lock or switch); a resolver that
+  /// keeps none returns at once.
   void clearCache();
 }

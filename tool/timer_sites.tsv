@@ -1,0 +1,25 @@
+# Timer and elapsed-time sites that may stay, read by
+# test/guards/timer_guard_test.dart. Columns: path, pattern, count, reason,
+# separated by tabs. A pattern is allowed only where a timer is the right
+# tool: a scheduled pass, a bound against a hang, or a wait on something
+# outside that sends no event. No row can name a from_N/ path: old-format
+# code holds no timer.
+lib/src/cellar/lifecycle_runner.dart	timer	2	the scheduled pass and the scheduled save
+lib/src/cellar/lifecycle_runner.dart	timeout	1	the bound on a pass
+lib/src/core/deletion_now.dart	timer	1	the bound on the trusted source
+lib/src/backends/file_system/os/store_lock.dart	delayed	1	another process holds the lock and sends no event
+lib/src/backends/file_system/os/windows_file_system_os.dart	delayed	1	a sharing violation sends no event
+lib/src/testing/contract_check.dart	timeout	1	the bound of a check
+lib/src/testing/real_time.dart	delayed	1	a clock the test does not own must move on
+lib/src/testing/same_key_conformance.dart	timeout	15	the bound of a step
+test/harness/step_log.dart	timeout	1	the one bound behind boundedStep
+test/harness/no_timers.dart	timer	6	the recording zone names each timer it sees and forwards it
+test/harness/real_time.dart	delayed	2	the named real waits of the testing library
+test/harness/real_time.dart	timer	1	the sampler beside real work
+test/harness/fake_time.dart	timer	4	the fake-time driver records due times and delegates each timer to the fake zone
+test/batteries/fake_time_battery.dart	timer	2	a fake timer proves the driver runs root work before it at the same fake moment
+test/batteries/fake_time_battery.dart	stopwatch	1	a law times the 30-day driver elapse to prove it stays well under a second
+tool/ask_mutation.dart	timeout	1	the bound on a child test process, which is killed when it expires
+tool/bench/age_pass.dart	stopwatch	2	a benchmark measures real time
+tool/bench/eviction_candidates.dart	stopwatch	1	a benchmark measures real time
+tool/bench/layers.dart	stopwatch	1	a benchmark measures real time

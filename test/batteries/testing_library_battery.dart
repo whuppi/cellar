@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart' show ChunkedBackend, WriteOptions;
+import 'package:cellar/backend.dart' show WriteOptions;
+import 'package:cellar/src/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/contract_check.dart';
 import 'package:cellar/src/testing/expect.dart' as kit;
 import 'package:cellar/src/testing/suite.dart';
@@ -9,6 +10,8 @@ import 'package:cellar/testing.dart';
 import 'package:test/test.dart';
 
 import '../harness/in_memory_backend.dart';
+import '../harness/part_stacks.dart';
+import '../harness/step_log.dart';
 import '../harness/timeouts.dart';
 
 /// The library behind `package:cellar/testing.dart`: its matchers agree with
@@ -872,7 +875,10 @@ final List<_AsyncRow> _asyncRows = [
   ),
   _asyncRow(
     'a future that fails late',
-    () => Future<void>.delayed(const Duration(milliseconds: 5), _throwState),
+    () async {
+      await eventLoopTurn();
+      _throwState();
+    },
     kit.throwsA(kit.isA<StateError>()),
     throwsA(isA<StateError>()),
     matches: true,
@@ -962,7 +968,10 @@ final List<_AsyncRow> _asyncRows = [
   ),
   _asyncRow(
     'completes over a late value',
-    () => Future<int>.delayed(const Duration(milliseconds: 5), () => 1),
+    () async {
+      await eventLoopTurn();
+      return 1;
+    },
     kit.completes,
     completes,
     matches: true,
@@ -1206,13 +1215,10 @@ void _collector() {
         'fails the check', () async {
       final s = Suite();
       s.check('late', () {
-        s.expect(
-          Future<void>.delayed(
-            const Duration(milliseconds: 10),
-            () => throw StateError('late'),
-          ),
-          kit.throwsA(kit.isA<ArgumentError>()),
-        );
+        s.expect(() async {
+          await eventLoopTurn();
+          throw StateError('late');
+        }(), kit.throwsA(kit.isA<ArgumentError>()));
       });
 
       await expectLater(
@@ -1226,13 +1232,11 @@ void _collector() {
       var settled = false;
       final s = Suite();
       s.check('late', () {
-        s.expect(
-          Future<void>.delayed(const Duration(milliseconds: 10), () {
-            settled = true;
-            throw StateError('late');
-          }),
-          kit.throwsStateError,
-        );
+        s.expect(() async {
+          await eventLoopTurn();
+          settled = true;
+          throw StateError('late');
+        }(), kit.throwsStateError);
       });
 
       expect(await s.checks.single.run(), CheckOutcome.passed);
@@ -1269,18 +1273,20 @@ void _collector() {
       expect(s.checks.map((check) => check.name), ['top', 'a b c']);
     });
 
-    test('a check carries its bound in seconds and the tag it was declared '
-        'under', () {
-      final s = Suite();
-      s.check('plain', () {});
-      s.tagged('t', () => s.check('slow', () {}, seconds: 6));
+    test(
+      'a check carries the suite bound and the tag it was declared under',
+      () {
+        final s = Suite(bound: const Duration(seconds: 6));
+        s.check('plain', () {});
+        s.tagged('t', () => s.check('slow', () {}));
 
-      expect(s.checks[0].timeout, isNull);
-      expect(tagOf(s.checks[0]), isNull);
-      expect(s.checks[1].timeout, const Duration(seconds: 6));
-      expect(tagOf(s.checks[1]), 't');
-      expect(s.checks[1].name, 'slow');
-    });
+        expect(s.checks[0].timeout, const Duration(seconds: 6));
+        expect(tagOf(s.checks[0]), isNull);
+        expect(s.checks[1].timeout, const Duration(seconds: 6));
+        expect(tagOf(s.checks[1]), 't');
+        expect(s.checks[1].name, 'slow');
+      },
+    );
 
     test('two checks of one suite run at the same time, each in a world of '
         'its own', () async {
@@ -1292,7 +1298,7 @@ void _collector() {
         for (final name in ['a', 'b']) {
           s.check(name, () async {
             s.addCleanup(() => log.add('$name cleans $mine'));
-            await Future<void>.delayed(const Duration(milliseconds: 10));
+            await eventLoopTurn();
             log.add('$name sees $mine');
           });
         }
@@ -1405,7 +1411,10 @@ void _reports() {
       expect(report.failures, isEmpty);
       expect(
         report.checks.where((check) => !check.applied).map((c) => c.name),
-        ['materialize a missing key throws ObjectNotFoundError'],
+        [
+          'materialize a missing key throws ObjectNotFoundError',
+          'materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key',
+        ],
       );
       expect(report.toString(), startsWith('StorageBackend conformance: '));
       expect(report.toString(), contains('N/A   materialize'));
@@ -1519,6 +1528,7 @@ void _reports() {
         ),
         ContractCheck(
           name: 'next',
+          timeout: const Duration(seconds: 30),
           runner: () async => (CheckOutcome.passed, null),
         ),
       ];
@@ -1534,12 +1544,16 @@ void _reports() {
         'tear-down run when its body ends, in its own world, and the next '
         'check is not touched', () async {
       final gate = Completer<void>();
+      final cleaned = Completer<void>();
       var worlds = 0;
       final log = <String>[];
       final collected = collectChecks((s) {
         late String mine;
         s.setUp(() => mine = 'world ${++worlds}');
-        s.tearDown(() => log.add('tearDown $mine'));
+        s.tearDown(() {
+          log.add('tearDown $mine');
+          if (mine == 'world 1' && !cleaned.isCompleted) cleaned.complete();
+        });
         s.check('hangs', () async {
           s.addCleanup(() => log.add('cleanup hangs $mine'));
           await gate.future;
@@ -1570,7 +1584,10 @@ void _reports() {
         'tearDown world 2',
       ]);
       gate.complete();
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await cleaned.future.boundedStep(
+        const Duration(seconds: 2),
+        'the abandoned check cleans up',
+      );
       expect(log.skip(3), [
         'hangs ends in world 1',
         'cleanup hangs world 1',
@@ -1581,12 +1598,14 @@ void _reports() {
     test('the late failures of a check a timeout gave up raise nothing, '
         'however many there are', () async {
       final gate = Completer<void>();
+      final bodyDone = Completer<void>();
       final check = collectChecks((s) {
         s.check('hangs', () async {
           await gate.future;
           s.expect(Future<void>.error(StateError('late 1')), kit.completes);
           s.expect(Future<void>.error(StateError('late 2')), kit.completes);
           s.expect(Future<void>.error(StateError('late 3')), kit.completes);
+          if (!bodyDone.isCompleted) bodyDone.complete();
         });
       }).single;
 
@@ -1599,23 +1618,34 @@ void _reports() {
       ]);
       gate.complete();
       // An error left unhandled would fail this test when its turn comes.
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await bodyDone.future.boundedStep(
+        const Duration(seconds: 2),
+        'the abandoned check body ends',
+      );
+      await eventLoopTurn();
 
       expect(report.passed, isFalse);
     });
 
-    test('a suite over a bare chunk layer passes, with the materialize check '
+    test('a suite over a part-store engine passes, with the materialize check '
         'not applicable', () async {
-      final suite = StorageBackendConformance(
-        create: () => ChunkedBackend(inner: InMemoryBackend()),
-      );
+      final suite = StorageBackendConformance(create: () => partStoreBackend());
 
       final report = await suite.run();
 
       expect(report.passed, isTrue, reason: report.toString());
+      final notApplied = report.checks
+          .where((check) => !check.applied)
+          .map((c) => c.name);
       expect(
-        report.checks.where((check) => !check.applied).map((c) => c.name),
+        notApplied,
         contains('materialize a missing key throws ObjectNotFoundError'),
+      );
+      expect(
+        notApplied,
+        contains(
+          'materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key',
+        ),
       );
       expect(report.toString(), contains('N/A   materialize'));
     }, timeout: t(30));

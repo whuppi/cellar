@@ -1,11 +1,14 @@
-/// The lifecycle pass over a real folder, through `Cellar.atPath`: age and size
-/// eviction by the times planted on the files, `canEvict` and `shrinkTo`.
+/// The lifecycle pass over a real folder, through `Cellar.withBackends` over a
+/// `FileSystemBackend`: age and size
+/// eviction by the age stamps and times planted on the files, `canEvict` and
+/// `shrinkTo`.
 library;
 
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
+import 'package:cellar/backend.dart' show FileSystemBackend;
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
@@ -27,25 +30,47 @@ void registerFileSystemLifecycleTests() {
     });
 
     /// A cellar over [tempDir] with one bucket `cache` under [lifecycle], and
-    /// [count] objects of [size] bytes whose files carry times one day apart,
-    /// the first being the oldest.
+    /// its backend.
+    Future<(Cellar, FileSystemBackend)> openAt(
+      Directory folder,
+      Lifecycle lifecycle,
+    ) async {
+      final backend = FileSystemBackend('${folder.path}/cache');
+      final cellar = Cellar.withBackends(
+        {'cache': backend},
+        defaultBucket: 'cache',
+        lifecycles: {'cache': lifecycle},
+      );
+      await cellar.open();
+      return (cellar, backend);
+    }
+
+    /// A cellar over [tempDir] with one bucket `cache` under [lifecycle], and
+    /// [count] objects of [size] bytes whose age stamps and files carry times
+    /// one day apart, the first being the oldest.
     Future<Cellar> open(
       Lifecycle lifecycle, {
       int count = 5,
       int size = 10,
     }) async {
-      final cellar = Cellar.atPath(
-        tempDir.path,
-        name: 'lifecycle',
-        buckets: {'cache': BucketConfig(lifecycle: lifecycle)},
-        defaultBucket: 'cache',
-      );
-      await cellar.open();
-      addTearDown(cellar.dispose);
+      final (cellar, backend) = await openAt(tempDir, lifecycle);
+      addTearDown(() async {
+        try {
+          await cellar.dispose();
+        } finally {
+          await backend.dispose();
+        }
+      });
+      final stamps = backend.capabilities.ageStamps!;
       for (var i = 0; i < count; i++) {
         await cellar.write(_key(i), _bytes(size));
-        File('${tempDir.path}/cache/${_key(i)}')
-            .setLastModifiedSync(DateTime.utc(2020).add(Duration(days: i)));
+        final when = DateTime.utc(2020).add(Duration(days: i));
+        File('${tempDir.path}/cache/${_key(i)}').setLastModifiedSync(when);
+        await stamps.stamp(
+          _key(i),
+          agedFrom: when,
+          ifMatch: (await backend.head(_key(i)))!.etag!,
+        );
       }
       return cellar;
     }
@@ -66,19 +91,31 @@ void registerFileSystemLifecycleTests() {
     );
 
     test('age eviction removes the files older than maxAge', () async {
-      final cellar = await open(
-        const Lifecycle(
-          maxAge: Duration(days: 365 * 3),
-          runInterval: interval,
-        ),
+      const lifecycle = Lifecycle(
+        maxAge: Duration(days: 365 * 3),
+        runInterval: interval,
       );
+      final cellar = await open(lifecycle);
       // Written now, so no age rule reaches it.
       await cellar.write('fresh', _bytes(10));
       expect((await cellar.listKeys('')).length, 6);
 
-      await cellar.runLifecycle();
+      // The first run only saves the clock (P2). A second run over the same
+      // folder ages against that saved clock.
+      await cellar.dispose();
+      final (second, secondBackend) = await openAt(tempDir, lifecycle);
+      addTearDown(() async {
+        try {
+          await second.dispose();
+        } finally {
+          await secondBackend.dispose();
+        }
+      });
+      await second.open();
 
-      expect(await cellar.listKeys(''), ['fresh']);
+      await second.runLifecycle();
+
+      expect(await second.listKeys(''), ['fresh']);
     });
 
     test('canEvict keeps what it refuses, and the others go', () async {

@@ -31,7 +31,7 @@ final class KeyChanged extends CellarChange {
       bucket == this.bucket && key == this.key;
 }
 
-/// Every key under a prefix changed: a prefix delete, a bucket wipe, a
+/// Every key under a prefix changed: a prefix delete, a bucket clear, a
 /// bucket move. The empty prefix means the whole bucket. A lifecycle
 /// pass is not one of these — it names each key it evicted.
 final class PrefixChanged extends CellarChange {

@@ -4,10 +4,11 @@ library;
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
 import '../harness/in_memory_backend.dart';
+import '../harness/part_stacks.dart';
 import '../harness/timeouts.dart';
 
 final Uint8List _data = Uint8List.fromList([
@@ -24,8 +25,8 @@ typedef ChecksumCellar = ({
 /// What the facade offers over backends the caller built.
 void runChecksumCellarBattery() {
   group('Cellar.verify over built backends', () {
-    ChunkedBackend chunked() =>
-        ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64, checksum: true);
+    PartStoreBackend chunked() =>
+        partStoreBackend(partSize: 64, checksum: true);
 
     test('checks the default bucket and a named one', () async {
       final cellar = Cellar.withBackends({
@@ -58,7 +59,7 @@ void runChecksumCellarBattery() {
 
     test('an object stored with no checksum is noChecksum', () async {
       final cellar = Cellar.withBackends({
-        'main': ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
+        'main': partStoreBackend(partSize: 64),
       }, defaultBucket: 'main');
       await cellar.open();
       addTearDown(cellar.dispose);
