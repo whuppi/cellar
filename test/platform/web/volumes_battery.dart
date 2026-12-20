@@ -23,7 +23,6 @@ import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../harness/real_time.dart';
 import '../../harness/step_log.dart';
 import 'indexed_db_helpers.dart' show rawGet, rawPut;
 
@@ -580,8 +579,8 @@ void runVolumesBattery() {
       );
 
       test(
-        'B4: a copy of a folder volume holding a 256 MB file keeps the page\'s '
-        'heap within 16 MB of where it started, after forced collections',
+        'B4: a copy of a folder volume holding a 256 MB file moves no byte '
+        'through the page, and leaves its heap within 16 MB of where it started',
         () async {
           final source = await volumes.create(
             'big',
@@ -606,29 +605,31 @@ void runVolumesBattery() {
           }
           await writable.close().toDart;
 
-          // Without a forced collection the heap counts garbage the copy has
-          // already dropped (about 100 MB on Chrome 159 for this file), so the law
-          // runs only where `gc` is exposed (dart_test.yaml gives Chrome the flag).
+          // The copy is the browser's pipe from file to file: a byte that
+          // reached the page went through one of the calls [_PageBytes]
+          // counts. The heap is read once before and once after, each after a
+          // forced collection: a collection forced while the pipe runs killed
+          // Chromium 92's page, so none is forced during the copy.
           _collectGarbage();
           final start = _heapBytes();
-          var peak = start;
-          final sampler = sampleEvery(const Duration(milliseconds: 20), () {
-            _collectGarbage();
-            final now = _heapBytes();
-            if (now > peak) peak = now;
-          });
+          final pageBytes = _PageBytes();
           try {
             await volumes.copyTo('big', volumes, 'big2');
           } finally {
-            sampler.cancel();
+            pageBytes.restore();
           }
+          _collectGarbage();
+          final end = _heapBytes();
 
           expect(
-            peak - start,
+            pageBytes.calls,
+            isEmpty,
+            reason: 'the copy moved bytes through the page',
+          );
+          expect(
+            end - start,
             lessThan(16 * 1024 * 1024),
-            reason:
-                'the copy held the file in the page, not in the browser\'s '
-                'streams',
+            reason: 'the copy left the file, or part of it, in the page',
           );
         },
         timeout: t(60),
@@ -1711,6 +1712,60 @@ final class _FailCommit {
 
   /// Puts the browser's own `put` back; harmless when called again.
   void restore() => _proto.setProperty('put'.toJS, _original);
+}
+
+/// Counts every call that moves bytes between the page and a stream, a file
+/// or a Blob (a stream reader's `read`, a writer's `write`, a file stream's
+/// `write`, a Blob's `arrayBuffer` and `text`), until [restore].
+final class _PageBytes {
+  _PageBytes() {
+    _state = JSObject()..setProperty('calls'.toJS, <JSAny?>[].toJS);
+    final factory = globalContext
+        .getProperty<JSFunction>('Function'.toJS)
+        .callAsConstructor<JSFunction>(
+          'original'.toJS,
+          'name'.toJS,
+          'state'.toJS,
+          'return function () { state.calls.push(name);'
+                  ' return original.apply(this, arguments); };'
+              .toJS,
+        );
+    for (final (type, method) in const [
+      ('ReadableStreamDefaultReader', 'read'),
+      ('WritableStreamDefaultWriter', 'write'),
+      ('FileSystemWritableFileStream', 'write'),
+      ('Blob', 'arrayBuffer'),
+      ('Blob', 'text'),
+    ]) {
+      final constructor = globalContext.getProperty<JSObject?>(type.toJS);
+      if (constructor == null) continue;
+      final proto = constructor.getProperty<JSObject>('prototype'.toJS);
+      final original = proto.getProperty<JSFunction>(method.toJS);
+      proto.setProperty(
+        method.toJS,
+        factory.callAsFunction(null, original, '$type.$method'.toJS, _state)
+            as JSFunction,
+      );
+      _patched.add((proto, method, original));
+    }
+  }
+
+  late final JSObject _state;
+  final List<(JSObject, String, JSFunction)> _patched = [];
+
+  /// The calls made since the patch, by type and method.
+  List<String> get calls => [
+    for (final name
+        in _state.getProperty<JSArray<JSString>>('calls'.toJS).toDart)
+      name.toDart,
+  ];
+
+  /// Puts the browser's own methods back; harmless when called again.
+  void restore() {
+    for (final (proto, method, original) in _patched) {
+      proto.setProperty(method.toJS, original);
+    }
+  }
 }
 
 /// Forces a collection of the page's heap. Only called where [_noGcReason] is
