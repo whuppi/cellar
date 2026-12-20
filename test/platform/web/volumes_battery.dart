@@ -607,19 +607,20 @@ void runVolumesBattery() {
 
           // The copy is the browser's pipe from file to file: a byte that
           // reached the page went through one of the calls [_PageBytes]
-          // counts. The heap is read once before and once after, each after a
-          // forced collection: a collection forced while the pipe runs killed
-          // Chromium 92's page, so none is forced during the copy.
-          _collectGarbage();
-          final start = _heapBytes();
+          // counts. The heap is read once before and once after the copy, each
+          // quiet (see [_quietHeapBytes]): a collection forced while the pipe
+          // runs killed Chromium 92's page, so none is forced during the copy.
+          // Chrome runs with --enable-precise-memory-info (dart_test.yaml):
+          // without it, one collection can leave `performance.memory` on the
+          // same bucket, so a single read after one collection is stale.
+          final start = _quietHeapBytes('before the copy');
           final pageBytes = _PageBytes();
           try {
             await volumes.copyTo('big', volumes, 'big2');
           } finally {
             pageBytes.restore();
           }
-          _collectGarbage();
-          final end = _heapBytes();
+          final end = _quietHeapBytes('after the copy');
 
           expect(
             pageBytes.calls,
@@ -1779,6 +1780,28 @@ String? _noGcReason() => globalContext.has('gc')
     ? null
     : 'the page exposes no gc, so the heap counts garbage as well as held bytes: '
           'this browser cannot tell them apart';
+
+/// Collections [_quietHeapBytes] makes at most before it fails.
+const int _quietCollections = 10;
+
+/// The page's heap once it is quiet: a collection, then a read, repeated until
+/// two reads in a row are equal. Each read is a new collection, so a number
+/// that stays the same means the heap has stopped moving. [when] names the
+/// point of the test in a failure. Fails when the heap does not settle within
+/// [_quietCollections] collections.
+double _quietHeapBytes(String when) {
+  var previous = double.nan;
+  for (var i = 0; i < _quietCollections; i++) {
+    _collectGarbage();
+    final now = _heapBytes();
+    if (now == previous) return now;
+    previous = now;
+  }
+  fail(
+    'the heap did not settle within $_quietCollections collections $when '
+    '(the last read was $previous bytes)',
+  );
+}
 
 /// The page's JavaScript heap in bytes, from `performance.memory` (Chrome).
 double _heapBytes() {

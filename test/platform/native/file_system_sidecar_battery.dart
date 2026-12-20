@@ -13,6 +13,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/testing/list_all.dart';
@@ -238,6 +239,136 @@ final acts = <Act>[
 
 const _key = 'dir/k';
 
+/// The lock files of a bucket: each stripe lock is one of them.
+bool _isStripeLock(String path) => path.contains('/.cellar/locks/');
+
+/// A disk that records every lock it is asked for, and, once [arm] is called,
+/// replaces the body at [bodyPath] after each read of the sidecar, [replacements]
+/// times: a writer that keeps committing between two stats of one body.
+final class _ReplacingBodyDisk extends VolatileFileSystem {
+  _ReplacingBodyDisk(this.bodyPath, this.replacements);
+
+  final String bodyPath;
+  final int replacements;
+  int replaced = 0;
+  bool _armed = false;
+  bool _sidecarRead = false;
+  final List<String> lockCalls = [];
+
+  void arm() {
+    _armed = true;
+    lockCalls.clear();
+  }
+
+  @override
+  Future<Uint8List> readFilePrefix(String path, {required int max}) {
+    if (path.endsWith('.meta.json')) _sidecarRead = true;
+    return super.readFilePrefix(path, max: max);
+  }
+
+  @override
+  Future<FileFacts?> statFile(String path) async {
+    if (_armed &&
+        path == bodyPath &&
+        _sidecarRead &&
+        replaced < replacements) {
+      _sidecarRead = false;
+      replaced++;
+      // Longer than the body it replaces: a shorter overwrite keeps the old
+      // length until a flush, so its size would not change.
+      await overwriteFile(
+        bodyPath,
+        Uint8List.fromList(List.filled(40 + replaced, 0x78)),
+      );
+    }
+    return super.statFile(path);
+  }
+
+  @override
+  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait}) {
+    if (_armed) lockCalls.add(path);
+    return super.lockFile(path, wait: wait);
+  }
+}
+
+/// A disk that, once [arm] is called, replaces the sidecar at [sidecarPath]
+/// after each odd read of it, [replacements] times: a writer that keeps
+/// committing between the two reads a sidecar gets. The replacement adds
+/// spaces, which the sidecar's JSON ignores.
+final class _ReplacingSidecarDisk extends VolatileFileSystem {
+  _ReplacingSidecarDisk(this.sidecarPath, this.replacements);
+
+  final String sidecarPath;
+  final int replacements;
+  int replaced = 0;
+  bool _armed = false;
+  int _reads = 0;
+  final List<String> lockCalls = [];
+
+  void arm() {
+    _armed = true;
+    lockCalls.clear();
+  }
+
+  @override
+  Future<Uint8List> readFilePrefix(String path, {required int max}) async {
+    final bytes = await super.readFilePrefix(path, max: max);
+    if (_armed && path == sidecarPath && replaced < replacements) {
+      _reads++;
+      if (_reads.isOdd) {
+        replaced++;
+        await overwriteFile(
+          sidecarPath,
+          Uint8List.fromList([...bytes, for (var i = 0; i < replaced; i++) 0x20]),
+        );
+      }
+    }
+    return bytes;
+  }
+
+  @override
+  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait}) {
+    if (_armed) lockCalls.add(path);
+    return super.lockFile(path, wait: wait);
+  }
+}
+
+/// A disk that, once [arm] is called, replaces the body at [bodyPath] as each
+/// checksum read of it starts, [replacements] times: a writer that keeps
+/// committing between a verify's stat and its read.
+final class _ReplacingOpenDisk extends VolatileFileSystem {
+  _ReplacingOpenDisk(this.bodyPath, this.replacements);
+
+  final String bodyPath;
+  final int replacements;
+  int replaced = 0;
+  bool _armed = false;
+  final List<String> lockCalls = [];
+
+  void arm() {
+    _armed = true;
+    lockCalls.clear();
+  }
+
+  @override
+  Stream<List<int>> openRead(String path) async* {
+    if (_armed && path == bodyPath && replaced < replacements) {
+      replaced++;
+      await overwriteFile(
+        bodyPath,
+        Uint8List.fromList(List.filled(40 + replaced, 0x79)),
+      );
+    }
+    yield* super.openRead(path);
+  }
+
+  @override
+  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait}) {
+    if (_armed) lockCalls.add(path);
+    return super.lockFile(path, wait: wait);
+  }
+}
+
 void registerFileSystemSidecarTests() {
   for (final act in acts) {
     group(act.name, () {
@@ -358,6 +489,97 @@ void registerFileSystemSidecarTests() {
       expect(again.size, 'and again, by hand'.length);
       expect(again.contentType, newType);
       expect(again.metadata, newMeta);
+    });
+
+    test('a head that a writer keeps changing reads the body under the key '
+        'lock, with the information of the body it finds there', () async {
+      final disk = _ReplacingBodyDisk('/store/$_key', 3);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      await backend.write(
+        _key,
+        oldBody,
+        const WriteOptions(contentType: oldType, metadata: oldMeta),
+      );
+      disk.arm();
+      final info = (await backend.head(_key))!;
+      expect(disk.replaced, 3);
+      expect(info.size, 40 + 3);
+      expect(info.contentType, oldType);
+      expect(info.metadata, oldMeta);
+      expect(disk.lockCalls.where(_isStripeLock), isNotEmpty);
+    });
+
+    test('a head under a writer on a filesystem without file locks ends in a '
+        'ReadError that says no writer is coordinated', () async {
+      final disk = _ReplacingBodyDisk('/store/$_key', 1 << 30);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      await backend.write(
+        _key,
+        oldBody,
+        const WriteOptions(contentType: oldType, metadata: oldMeta),
+      );
+      disk.lockSupported = false;
+      disk.arm();
+      await expectLater(
+        backend.head(_key),
+        throwsA(
+          isA<ReadError>().having(
+            (error) => error.cause.toString(),
+            'cause',
+            contains('the filesystem coordinates no writers'),
+          ),
+        ),
+      );
+      // Three optimistic rounds, then three more under the stripe, which
+      // coordinates nothing here: the writer changes the body in each.
+      expect(disk.replaced, 6);
+    });
+
+    test('a head whose sidecar a writer keeps replacing reads the entry under '
+        'the key lock', () async {
+      final disk = _ReplacingSidecarDisk('/store/$_key.meta.json', 3);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      await backend.write(_key, oldBody);
+      await writeLegacySidecar(disk, _key);
+      disk.arm();
+      final info = (await backend.head(_key))!;
+      expect(disk.replaced, 3);
+      expect(info.contentType, oldType);
+      expect(info.metadata, oldMeta);
+      expect(disk.lockCalls.where(_isStripeLock), isNotEmpty);
+    });
+
+    test('a listing of an entry whose sidecar a writer keeps replacing reads '
+        'the entry under the key lock, and lists it with its information', () async {
+      final disk = _ReplacingSidecarDisk('/store/$_key.meta.json', 3);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      await backend.write(_key, oldBody);
+      await writeLegacySidecar(disk, _key);
+      disk.arm();
+      final page = await backend.listPage('', limit: 10, withInfo: true);
+      final entry = page.entries.single;
+      expect(disk.replaced, 3);
+      expect(entry.info?.contentType, oldType);
+      expect(entry.info?.metadata, oldMeta);
+      expect(disk.lockCalls.where(_isStripeLock), isNotEmpty);
+    });
+
+    test('a verify that a writer keeps replacing the body answers under the '
+        'key lock', () async {
+      final disk = _ReplacingOpenDisk('/store/$_key', 4);
+      final backend = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        checksum: true,
+      );
+      await backend.write(_key, oldBody);
+      disk.arm();
+      await expectLater(
+        backend.verify(_key),
+        throwsA(isA<CorruptedObjectError>()),
+      );
+      expect(disk.replaced, 4);
+      expect(disk.lockCalls.where(_isStripeLock), isNotEmpty);
     });
 
     test('two replaces of one size at one clock value, with different '

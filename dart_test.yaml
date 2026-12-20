@@ -33,10 +33,13 @@ suite_load_timeout: 3m
 # --expose-gc makes `gc` a function of the page, so a test that measures the
 # heap can collect garbage before it samples (the folder copy's heap law). A
 # browser without it runs that test as not applicable.
+# --enable-precise-memory-info makes `performance.memory` unbucketed and
+# refreshed per read. Without it the number is bucketed and is not refreshed
+# by each read, so a heap law can read the same stale number twice.
 override_platforms:
   chrome:
     settings:
-      arguments: --no-sandbox --disable-gpu --js-flags=--expose-gc
+      arguments: --no-sandbox --disable-gpu --js-flags=--expose-gc --enable-precise-memory-info
 
 # A phone's browser. `dart test` starts a browser as a program of this
 # machine; phone_browser.sh (whuppi/ci's tool, found on PATH) stands in for one and opens the page in the

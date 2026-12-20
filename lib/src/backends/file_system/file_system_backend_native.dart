@@ -437,7 +437,13 @@ class FileSystemBackend
             held.add(await _os.lockFile(_stripePath(stripe), wait: _lockWait));
           }
           _noticeMissingLocks();
-          return await body();
+          try {
+            return await body();
+          } on _Contended catch (signal) {
+            // Nothing can change the pair under these locks it is read
+            // under by its writers, so a pair that changes here is an error.
+            throw _contendedError(signal);
+          }
         } finally {
           for (final lock in held.reversed) {
             await lock.release();
@@ -446,6 +452,35 @@ class FileSystemBackend
       },
     );
   }
+
+  /// Reads a key's pair with [read], which signals [_Contended] when the pair
+  /// changes in each of its rounds. Without the key's stripe the read runs
+  /// again under it, once: a writer holds that stripe for every change it makes
+  /// to the pair, so under it the pair is stable, and the read ends. A read
+  /// under the stripe is never run again, so a caller that holds its stripe
+  /// never waits on its own lock. [ifAbsent] is as [_underStripes] takes it.
+  Future<T> _readingPair<T>(
+    String key,
+    Future<T> Function() read, {
+    FutureOr<T> Function()? ifAbsent,
+  }) async {
+    try {
+      return await read();
+    } on _Contended {
+      // The read runs again under the stripe, below.
+    }
+    return _underStripes({_stripeOf(key)}, read, ifAbsent: ifAbsent);
+  }
+
+  /// The error of a pair that changed in each round, including under its
+  /// stripe. With no file locks no writer is coordinated, so that is the
+  /// cause: the filesystem does not coordinate its writers.
+  ReadError _contendedError(_Contended signal) => ReadError(
+    signal.key,
+    cause: _os.lockSupported
+        ? signal.cause
+        : 'the filesystem coordinates no writers, so ${signal.cause}',
+  );
 
   /// Tells `onNotice`, once, that the filesystem has no file locks.
   void _noticeMissingLocks() {
@@ -1586,10 +1621,14 @@ class FileSystemBackend
         // Fails fast when the condition already does not hold, before any
         // byte is read from the stream. It decides nothing: the check at the
         // commit is the one that counts.
-        await _checkCondition(
-          file,
-          ifAbsent: options.ifAbsent,
-          ifMatch: options.ifMatch,
+        await _readingPair(
+          key,
+          () => _checkCondition(
+            file,
+            ifAbsent: options.ifAbsent,
+            ifMatch: options.ifMatch,
+          ),
+          ifAbsent: () {},
         );
         await _ensureBackupAttribute();
         // A stream that errors (or a crash) must never leave a readable
@@ -1642,10 +1681,14 @@ class FileSystemBackend
     checkConditionsExclusive(options);
     final file = _file(key);
     await _writing(key, () async {
-      await _checkCondition(
-        file,
-        ifAbsent: options.ifAbsent,
-        ifMatch: options.ifMatch,
+      await _readingPair(
+        key,
+        () => _checkCondition(
+          file,
+          ifAbsent: options.ifAbsent,
+          ifMatch: options.ifMatch,
+        ),
+        ifAbsent: () {},
       );
       await _ensureBackupAttribute();
       await _replaceObject(
@@ -1807,43 +1850,53 @@ class FileSystemBackend
   Future<VerifyOutcome> verify(String key) async {
     checkNotDisposed();
     final path = _file(key);
-    return _reading(key, () async {
-      for (var attempt = 0; attempt < _verifyAttempts; attempt++) {
-        final facts = await _os.statFile(path);
-        if (facts == null) throw ObjectNotFoundError(key);
-        final crcs = await _committedCrcsAt(path);
-        if (crcs.isEmpty) {
-          // A body replaced since the stat has an entry this stat does not
-          // match, which must not read as a missing checksum.
-          final now = await _os.statFile(path);
-          if (now == null) throw ObjectNotFoundError(key);
-          if (_sameBody(now, facts)) return VerifyOutcome.noChecksum;
-          continue;
-        }
-        final int actual;
-        try {
-          actual = await _crcOf(path);
-        } on FileSystemException catch (error, stack) {
-          if (!await _os.fileExists(path)) throw ObjectNotFoundError(key);
-          Error.throwWithStackTrace(error, stack);
-        }
-        if (_namedBy(crcs, facts.size, actual)) return VerifyOutcome.verified;
+    return _reading(
+      key,
+      () => _readingPair(
+        key,
+        () => _verifyRounds(key, path),
+        ifAbsent: () => throw ObjectNotFoundError(key),
+      ),
+    );
+  }
+
+  /// The checks of [verify] without the key's stripe lock: a body replaced
+  /// during a check starts the check again, a bounded number of times. Past
+  /// them it signals [_Contended], and [verify] checks under the stripe.
+  Future<VerifyOutcome> _verifyRounds(String key, String path) async {
+    for (var attempt = 0; attempt < _verifyAttempts; attempt++) {
+      final facts = await _os.statFile(path);
+      if (facts == null) throw ObjectNotFoundError(key);
+      final crcs = await _committedCrcsAt(path);
+      if (crcs.isEmpty) {
+        // A body replaced since the stat has an entry this stat does not
+        // match, which must not read as a missing checksum.
         final now = await _os.statFile(path);
         if (now == null) throw ObjectNotFoundError(key);
-        if (_sameBody(now, facts)) {
-          throw CorruptedObjectError(
-            key,
-            cause: _mismatch(facts.size, actual, crcs),
-          );
-        }
+        if (_sameBody(now, facts)) return VerifyOutcome.noChecksum;
+        continue;
       }
-      throw ReadError(
-        key,
-        cause: StateError(
-          'the object was replaced during each of $_verifyAttempts checks',
-        ),
-      );
-    });
+      final int actual;
+      try {
+        actual = await _crcOf(path);
+      } on FileSystemException catch (error, stack) {
+        if (!await _os.fileExists(path)) throw ObjectNotFoundError(key);
+        Error.throwWithStackTrace(error, stack);
+      }
+      if (_namedBy(crcs, facts.size, actual)) return VerifyOutcome.verified;
+      final now = await _os.statFile(path);
+      if (now == null) throw ObjectNotFoundError(key);
+      if (_sameBody(now, facts)) {
+        throw CorruptedObjectError(
+          key,
+          cause: _mismatch(facts.size, actual, crcs),
+        );
+      }
+    }
+    throw _Contended(
+      key,
+      'the object was replaced during each of $_verifyAttempts checks',
+    );
   }
 
   @override
@@ -1873,29 +1926,35 @@ class FileSystemBackend
   @override
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
-    return _reading(key, () async {
-      final path = _file(key);
-      final stat = await _os.statFile(path);
-      if (stat == null) return null;
-      // The body is statted again after the sidecar is read: a body replaced
-      // in between is read again from its new stat, a bounded number of
-      // rounds, and a body that is gone answers null.
-      var facts = stat;
-      for (var round = 1; ; round++) {
-        final info = await _infoOf(key, path, facts);
-        final again = await _os.statFile(path);
-        if (again == null) return null;
-        if (_sameBody(facts, again)) return info;
-        if (round == _weakRounds) {
-          throw ReadError(
-            key,
-            cause:
-                'the body changed in each of $_weakRounds reads of its facts',
-          );
-        }
-        facts = again;
+    return _reading(
+      key,
+      () => _readingPair(key, () => _headRounds(key), ifAbsent: () => null),
+    );
+  }
+
+  /// The information of [key] read in rounds without its stripe lock. The body
+  /// is statted again after the sidecar is read: a body replaced in between is
+  /// read again from its new stat, a bounded number of rounds, and a body that
+  /// is gone answers null. Past the rounds it signals [_Contended], and [head]
+  /// reads under the stripe.
+  Future<ObjectInfo?> _headRounds(String key) async {
+    final path = _file(key);
+    final stat = await _os.statFile(path);
+    if (stat == null) return null;
+    var facts = stat;
+    for (var round = 1; ; round++) {
+      final info = await _infoOf(key, path, facts);
+      final again = await _os.statFile(path);
+      if (again == null) return null;
+      if (_sameBody(facts, again)) return info;
+      if (round == _weakRounds) {
+        throw _Contended(
+          key,
+          'the body changed in each of $_weakRounds reads of its facts',
+        );
       }
-    });
+      facts = again;
+    }
   }
 
   /// The information of one entry of a listing: null when it cannot be read,
@@ -1909,6 +1968,16 @@ class FileSystemBackend
   }) async {
     try {
       return await _infoOf(key, path, stat, sidecarListed: sidecarListed);
+    } on _Contended {
+      // A listing holds no stripe. The entry is read again under the key's
+      // stripe, from the body's facts taken there, so the listing never
+      // reports an entry it could read as one without its information. An
+      // error of that read is the listing's error.
+      return _underStripes({_stripeOf(key)}, () async {
+        final now = await _os.statFile(path);
+        if (now == null) return null;
+        return _infoOf(key, path, now, sidecarListed: sidecarListed);
+      });
     } on StorageError {
       return null;
     } on FileSystemException {
@@ -2431,12 +2500,19 @@ class FileSystemBackend
     checkNotDisposed();
     final dest = _file(destKey);
     final source = _file(sourceKey);
-    final (sourceFacts, entry, extra) = await _reading(sourceKey, () async {
-      final sourceFacts = await _os.statFile(source);
-      if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
-      final read = await _readEntry(source, sourceFacts);
-      return (sourceFacts, read.entry, read.extra);
-    });
+    final (sourceFacts, entry, extra) = await _reading(
+      sourceKey,
+      () => _readingPair(
+        sourceKey,
+        () async {
+          final sourceFacts = await _os.statFile(source);
+          if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
+          final read = await _readEntry(source, sourceFacts);
+          return (sourceFacts, read.entry, read.extra);
+        },
+        ifAbsent: () => throw ObjectNotFoundError(sourceKey),
+      ),
+    );
     final sourceCrc = _crcIfSame(entry, sourceFacts);
     await _writing(destKey, () async {
       await _replaceObject(
@@ -2660,7 +2736,8 @@ class FileSystemBackend
   /// stated after the bytes are read, and the bytes are read again: when the
   /// second read differs from the first, a sidecar was replaced in between, and
   /// the entry starts again. That keeps the time and the entry's metadata from
-  /// two different sidecars. A bounded number of rounds, then a [ReadError].
+  /// two different sidecars. A bounded number of rounds, then a [_Contended]
+  /// that the read's caller answers ([_readingPair]).
   Future<
     ({SidecarEntry entry, int? sidecarModified, Map<String, Object?> extra})
   >
@@ -2712,10 +2789,9 @@ class FileSystemBackend
         return (entry: entry, sidecarModified: sidecarModified, extra: extra);
       }
       if (round == _weakRounds) {
-        throw ReadError(
+        throw _Contended(
           _keyOfPath(path),
-          cause:
-              'the sidecar changed in each of $_weakRounds reads of its time',
+          'the sidecar changed in each of $_weakRounds reads of its time',
         );
       }
     }
@@ -3891,6 +3967,17 @@ final class _FilledBody {
   _FilledBody(this.fill);
 
   final Future<int?> Function(String tempPath, {required bool wantCrc}) fill;
+}
+
+/// A read of a key's pair (its body and its sidecar) that saw the pair change in
+/// each of its rounds. It is never an answer: a read without the key's stripe
+/// lock is run again under it ([FileSystemBackend._readingPair]), and a read
+/// under the lock, which nothing can change, turns it into a [ReadError].
+final class _Contended implements Exception {
+  _Contended(this.key, this.cause);
+
+  final String key;
+  final String cause;
 }
 
 /// An error of the stream a caller handed to [FileSystemBackend.writeStream],

@@ -12,7 +12,7 @@ import 'dart:io' show Directory, FileSystemException, Platform;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
-    show CorruptedObjectError, EncryptedBackend, ReadError, VerifyOutcome;
+    show CorruptedObjectError, EncryptedBackend, VerifyOutcome;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
@@ -489,8 +489,8 @@ void registerFileSystemChecksumTests() {
       });
     });
 
-    test('verify starts over at most four times when the object is replaced '
-        'during every attempt', () async {
+    test('verify starts over at most four times while a writer keeps replacing '
+        'the object, then answers under the key lock', () async {
       final disk = _RewritingDisk();
       final backend = fileSystemBackendWithSeams(
         '/store',
@@ -498,12 +498,16 @@ void registerFileSystemChecksumTests() {
         checksum: true,
       );
       await backend.write('k', Uint8List(40));
+      // The writer commits during the four optimistic checks only. Its
+      // commits are not made while the check holds the key's stripe, which
+      // the check's own body read would then wait for.
       var rewrites = 0;
       disk.onBodyRead = () async {
+        if (rewrites == 4) return;
         rewrites++;
         await backend.write('k', Uint8List(40 + rewrites));
       };
-      await expectLater(backend.verify('k'), throwsA(isA<ReadError>()));
+      expect(await backend.verify('k'), VerifyOutcome.verified);
       expect(rewrites, 4);
     });
 
