@@ -915,6 +915,11 @@ class IndexedDbBackend
 
   bool? _handlesAreFiles;
 
+  /// Whether this page can make a writable file of the origin private file
+  /// system (`createWritable`).
+  @visibleForTesting
+  static bool get canCreateWritable => _canCreateWritable();
+
   /// Forces the fallback of a page that cannot make files, for a test that
   /// sets it before the first handle of an object and restores it after.
   @visibleForTesting

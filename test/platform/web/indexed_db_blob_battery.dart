@@ -84,6 +84,12 @@ void runIndexedDbBlobBattery() {
         const pieceSize = 4 * 1024 * 1024;
         const pieces = 150;
         const total = pieceSize * pieces;
+        // Reserve room beyond the object's own bytes for IndexedDB records
+        // and staging around the parts before promising the success path.
+        const headroomMargin = 64 * 1024 * 1024;
+        final estimate = await web.window.navigator.storage.estimate().toDart;
+        final headroom = estimate.quota - estimate.usage;
+        final fits = headroom >= total + headroomMargin;
         final tail = Uint8List.fromList(
           List<int>.generate(16, (i) => 0xA0 + i),
         );
@@ -97,6 +103,23 @@ void runIndexedDbBlobBattery() {
             }
             yield piece;
           }
+        }
+
+        if (!fits) {
+          await expectLater(
+            backend.writeStream('media/large', object()),
+            throwsA(isA<StorageFullError>()),
+          );
+          expect(await backend.exists('media/large'), isFalse);
+          expect(await _recordKeys('cellar_blob_large'), isEmpty);
+          expect(await rawPartRows('cellar_blob_large'), isEmpty);
+          await backend.write('media/after', Uint8List.fromList([1, 2, 3]));
+          expect(
+            await backend.read('media/after'),
+            Uint8List.fromList([1, 2, 3]),
+          );
+          await backend.delete('media/after');
+          return;
         }
 
         await backend.writeStream('media/large', object());
@@ -458,13 +481,7 @@ Future<web.FileSystemDirectoryHandle?> _handlesOf(String databaseName) async {
 /// Whether this page can write a file of the origin private file system
 /// (`createWritable`), which Safari has from 26. Without it a handle is a Blob
 /// in memory and no file is made.
-bool _writesFiles() {
-  final handle = globalContext.getProperty<JSAny?>('FileSystemFileHandle'.toJS);
-  if (handle.isUndefinedOrNull) return false;
-  final prototype = (handle! as JSObject).getProperty<JSAny?>('prototype'.toJS);
-  return !prototype.isUndefinedOrNull &&
-      (prototype! as JSObject).has('createWritable');
-}
+bool _writesFiles() => web_backend.IndexedDbBackend.canCreateWritable;
 
 /// The files [handles] live handles hold: one each where the page writes
 /// files, none where a handle is a Blob in memory.

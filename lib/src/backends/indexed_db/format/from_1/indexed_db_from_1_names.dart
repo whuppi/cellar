@@ -1,5 +1,6 @@
-/// Frozen names of the 1.0.0 IndexedDB layout. A change here is a change of
-/// the old format's spelling and is refused by the frozen walls.
+// This file names one released format. Its fixtures prove it; a change must
+// keep every fixture of its format passing.
+/// Frozen names of the 1.0.0 IndexedDB layout.
 library;
 
 /// The store holding one 1.0.0 record per object, or per manifest.

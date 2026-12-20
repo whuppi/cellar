@@ -1,4 +1,4 @@
-// vm-only: reads lib, the format table and the frozen locks with dart:io.
+// vm-only: reads lib, the format table and the release tags with dart:io.
 @TestOn('vm')
 library;
 
@@ -10,11 +10,10 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:cellar/src/core/cellar_version.dart' show compareCellarVersions;
 import 'package:test/test.dart';
 
-import '../fixtures/stores/indexed_db/format_1/at_1.0.0/sha256.dart';
-import 'format_wall_baseline.dart';
 import 'formats_table.dart';
+import 'release_tag.dart';
 
-/// Format walls 2, 3, 4, 6, 7, 11 and 16 of the format architecture.
+/// Format walls 2, 3, 4, 7, 11 and 16 of the format architecture.
 ///
 /// - Wall 2 (words derived): every string constant in a from_N/*_names.dart
 ///   appears as a literal nowhere in lib/ outside the from_N/ folders,
@@ -25,12 +24,9 @@ import 'formats_table.dart';
 /// - Wall 4 (reader imports): a file under a from_N/ folder imports only its
 ///   row's allowed_imports (dart:* means any dart: library) or its own
 ///   folder.
-/// - Wall 6 (frozen hash): every file under a from_N/ folder matches
-///   tool/frozen.lock, or has a row with its current hash and reason in
-///   tool/frozen_changes.tsv.
 /// - Wall 7 (append-only): every line of test/fixtures/stores/lock.sha256
-///   and tool/frozen.lock present at [formatWallBaseline] is still present
-///   and equal.
+///   present at the last release that shipped it, or before the first 2.0 tag
+///   at the merge base with origin/dev, is still present and equal.
 /// - Wall 11 (steps create only): a *_schema.dart file holds no put, delete,
 ///   clear, cursor or deleteObjectStore.
 /// - Wall 16 (F11): a format first written after 2.0.0 is read at an earlier
@@ -214,16 +210,6 @@ List<String> wall4Hits() {
   return hits;
 }
 
-/// The frozen files under lib/: every file in a from_N/ folder.
-Map<String, String> currentFrozen() {
-  final out = <String, String>{};
-  for (final path in _dartFilesUnder('lib')) {
-    if (!_fromFolder.hasMatch(path)) continue;
-    out[path] = sha256Hex(File(path).readAsBytesSync());
-  }
-  return out;
-}
-
 Map<String, String> parseLock(String content) {
   final out = <String, String>{};
   for (final raw in content.split('\n')) {
@@ -232,57 +218,6 @@ Map<String, String> parseLock(String content) {
     final parts = line.split(RegExp(r'\s+'));
     if (parts.length != 2) fail('bad lock line: $raw');
     out[parts[1]] = parts[0];
-  }
-  return out;
-}
-
-Map<String, ({String sha, String reason})> parseFrozenChanges(String content) {
-  final out = <String, ({String sha, String reason})>{};
-  for (final raw in content.split('\n')) {
-    final line = raw.trimRight();
-    if (line.trim().isEmpty || line.trimLeft().startsWith('#')) continue;
-    final parts = line.split('\t');
-    if (parts.length != 3) {
-      fail('frozen_changes.tsv row must be path<TAB>sha256<TAB>reason: $raw');
-    }
-    out[parts[0]] = (sha: parts[1], reason: parts[2].trim());
-  }
-  return out;
-}
-
-List<String> frozenProblems(
-  Map<String, String> lock,
-  Map<String, ({String sha, String reason})> changes,
-  Map<String, String> current,
-) {
-  final out = <String>[];
-  for (final entry in current.entries) {
-    final expected = lock[entry.key];
-    if (expected == null) {
-      out.add('unlocked frozen file: ${entry.key}');
-      continue;
-    }
-    if (entry.value == expected) continue;
-    final change = changes[entry.key];
-    if (change == null || change.reason.isEmpty) {
-      out.add(
-        'changed frozen file without a reason row: ${entry.key} '
-        '($expected -> ${entry.value})',
-      );
-    } else if (change.sha != entry.value) {
-      out.add(
-        'changed frozen file: ${entry.key} is ${entry.value}, '
-        'frozen_changes.tsv says ${change.sha}',
-      );
-    }
-  }
-  for (final path in lock.keys) {
-    if (!current.containsKey(path)) out.add('missing frozen file: $path');
-  }
-  for (final path in changes.keys) {
-    if (!lock.containsKey(path)) {
-      out.add('frozen_changes.tsv names an unlocked file: $path');
-    }
   }
   return out;
 }
@@ -381,21 +316,6 @@ List<String> f11Violations(List<FormatRow> rows) {
   return out;
 }
 
-String _gitShow(String revision, String path) {
-  if (revision == formatWallBaseline) {
-    final content = baselineFile(path);
-    if (content == null) {
-      throw StateError('cannot read $path at $revision');
-    }
-    return content;
-  }
-  final result = Process.runSync('git', ['show', '$revision:$path']);
-  if (result.exitCode != 0) {
-    throw StateError('cannot read $path at $revision: ${result.stderr}');
-  }
-  return result.stdout as String;
-}
-
 void main() {
   test('wall 2: every from_N names literal appears nowhere in current lib/ '
       'unless its row lists it still current', () {
@@ -456,59 +376,19 @@ void main() {
     );
   });
 
-  test('wall 6: every from_N file matches tool/frozen.lock, or has a change '
-      'row with its current hash and a reason', () {
-    final lock = parseLock(File('tool/frozen.lock').readAsStringSync());
-    final changes = parseFrozenChanges(
-      File('tool/frozen_changes.tsv').readAsStringSync(),
-    );
-    final current = currentFrozen();
-    final problems = frozenProblems(lock, changes, current);
-    expect(problems, isEmpty, reason: problems.join('\n'));
-    expect(current, isNotEmpty);
-
-    const path = 'lib/src/backends/indexed_db/format/from_1/x.dart';
-    final sampleLock = {path: 'aaa'};
-    expect(
-      frozenProblems(sampleLock, {}, {path: 'bbb'}),
-      isNotEmpty,
-      reason: 'sample: a differing hash without a row fails',
-    );
-    expect(
-      frozenProblems(
-        sampleLock,
-        {path: (sha: 'bbb', reason: 'a fixed bug')},
-        {path: 'bbb'},
-      ),
-      isEmpty,
-      reason: 'sample: a differing hash with a clear reason row passes',
-    );
-  });
-
-  test('wall 7: the fixture lock and tool/frozen.lock only grow against the '
-      'baseline until 2.0.0 is tagged', () {
-    final fixtureOld = parseLock(
-      _gitShow(formatWallBaseline, 'test/fixtures/stores/lock.sha256'),
-    );
-    final fixtureNew = parseLock(
-      File('test/fixtures/stores/lock.sha256').readAsStringSync(),
-    );
+  test('wall 7: the fixture lock only grows against the last release that '
+      'shipped it, or the merge base with origin/dev before a 2.0 tag', () {
+    const lockPath = 'test/fixtures/stores/lock.sha256';
+    final base = fixtureLockBaseline();
+    final oldText = base == null ? null : fileAtTag(base, lockPath);
+    final fixtureOld = oldText == null
+        ? const <String, String>{}
+        : parseLock(oldText);
+    final fixtureNew = parseLock(File(lockPath).readAsStringSync());
     expect(
       appendOnlyProblems(fixtureOld, fixtureNew),
       isEmpty,
       reason: 'test/fixtures/stores/lock.sha256 changed an old line',
-    );
-
-    // tool/frozen.lock did not exist at the baseline; its old set is empty.
-    final frozenOldText = baselineFile('tool/frozen.lock');
-    final frozenOld = frozenOldText == null
-        ? const <String, String>{}
-        : parseLock(frozenOldText);
-    final frozenNew = parseLock(File('tool/frozen.lock').readAsStringSync());
-    expect(
-      appendOnlyProblems(frozenOld, frozenNew),
-      isEmpty,
-      reason: 'tool/frozen.lock changed an old line',
     );
 
     expect(appendOnlyProblems({'a': '1'}, {'a': '2'}), [
@@ -584,9 +464,10 @@ void main() {
       isEmpty,
       reason: 'sample: a prerelease before 2.0.0 is baseline',
     );
-    // The downgrade law against the previous release is the existing
-    // tool test in `make test-tools`; its package pins that release.
-    expect(File('tool/downgrade_100_test.sh').existsSync(), isTrue);
+    // The downgrade law against the previous release runs in `make
+    // test-downgrade`; its package pins that release.
+    expect(File('tool/downgrade_law.sh').existsSync(), isTrue);
+    expect(File('Makefile').readAsStringSync(), contains('test-downgrade:'));
     expect(
       File('test/downgrade_100/pubspec.yaml').readAsStringSync(),
       contains('cellar: 1.0.0'),

@@ -2,7 +2,7 @@
 /// 2 with the four 2.0.0 stores). 1.0.0 opens IndexedDB lazily at version 1
 /// on the first operation, the browser refuses with VersionError, and 1.0.0
 /// reports its StateError; the store is unchanged. Invoked by
-/// tool/downgrade_100_test.sh in Chrome.
+/// `make test-downgrade` (tool/downgrade_law.sh) in Chrome.
 @TestOn('browser')
 library;
 

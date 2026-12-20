@@ -1,4 +1,6 @@
 # Written by make support-write from tool/support.yaml; do not edit.
-*.md
-docs/
-LICENSE
+.github/PULL_REQUEST_TEMPLATE.md
+CONTRIBUTING.md
+SECURITY.md
+test_app/README.md
+test_app/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md

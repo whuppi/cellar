@@ -217,7 +217,7 @@ Every call the code makes outside the package, and the first version that has it
 
 ## World: native
 
-240 combinations, 41 exist: tested 28, covered 13.
+270 combinations, 42 exist: tested 29, covered 13.
 
 ### `make analyze`: each target, normal and with one thing changed
 
@@ -260,6 +260,12 @@ Every call the code makes outside the package, and the first version that has it
 | windows / x64 | 🟩 run | 🟩 run |
 | windows / arm64 | 🟩 run | 🟩 run |
 
+### `make test-downgrade`: each target, normal and with one thing changed
+
+| system / cpu | normal | Dart floor |
+|---|---|---|
+| linux / x64 | 🟩 run |  |
+
 ### `make test-example`: each target, normal and with one thing changed
 
 | system / cpu | normal | Dart floor |
@@ -292,6 +298,7 @@ Every call the code makes outside the package, and the first version that has it
 | pkg: Guards (ubuntu-x64) | `make test-guards` |
 | pkg: Support file (ubuntu-x64) | `make support` |
 | pkg: Unit (ubuntu-x64) | `make test-unit SLOWDOWN=6` |
+| pkg: Downgrade law (ubuntu-x64) | `make test-downgrade` |
 | pkg: Unit (macos-arm64) [portability] | `make test-unit SLOWDOWN=6` |
 | pkg: Unit (windows-x64) [portability] | `make test-unit SLOWDOWN=6` |
 | pkg: Unit (ubuntu-arm64) [portability] | `make test-unit SLOWDOWN=6` |
@@ -336,7 +343,7 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a r
 | `check=test-unit, system=android\|ios` | a phone has no Dart VM command line; its cells are test-device's |
 
 <details>
-<summary>All 41 cells of native</summary>
+<summary>All 42 cells of native</summary>
 
 | Cell | CellVerdict | From |
 |---|---|---|
@@ -357,6 +364,7 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a r
 | `native/test-unit/windows/x64/floor` | 🟩 run | pkg: Unit Dart floor (windows-x64) [portability] |
 | `native/test-unit/windows/arm64/pinned` | 🟩 run | argued, sampled by pkg: Unit (windows-arm64) [sample] |
 | `native/test-unit/windows/arm64/floor` | 🟩 run | argued, sampled by pkg: Unit Dart floor (windows-arm64) [sample] |
+| `native/test-downgrade/linux/x64/pinned` | 🟩 run | pkg: Downgrade law (ubuntu-x64) |
 | `native/test-example/linux/x64/pinned` | 🟩 run | int: CLI example (ubuntu-x64) |
 | `native/test-example/linux/x64/floor` | 🟩 run | int: CLI example Dart floor (ubuntu-x64) |
 | `native/test-example/linux/arm64/pinned` | 🟦 pairs | every pair of its values meets in a run row |
@@ -414,10 +422,10 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a r
 | pkg: Web Firefox (macos-arm64) [portability] | `make test-web BROWSER=firefox SLOWDOWN=6` |
 | pkg: Web Firefox (windows-x64) [portability] | `make test-web BROWSER=firefox SLOWDOWN=6` |
 | pkg: Web Safari (macos-arm64) | `make test-web BROWSER=safari SLOWDOWN=6` |
-| pkg: Web 92 (ubuntu-x64) | `make test-web SLOWDOWN=6` with chrome: 92 |
-| pkg: Web Firefox, 126 (ubuntu-x64) | `make test-web BROWSER=firefox SLOWDOWN=6` with firefox: 126 |
-| pkg: Web iPhone Safari (macos-arm64) | `make test-web BROWSER=iphone-safari SLOWDOWN=12` |
-| pkg: Web iPhone Safari, 15.4 (macos-arm64) | `make test-web BROWSER=iphone-safari SLOWDOWN=12` with ios-simulator-runtime: 15.4, ios-simulator-model: iPhone 13 |
+| pkg: Web 92 (ubuntu-x64) | `make test-web BROWSER_VERSION=floor SLOWDOWN=6` with chrome: 92 |
+| pkg: Web Firefox, 126 (ubuntu-x64) | `make test-web BROWSER=firefox BROWSER_VERSION=floor SLOWDOWN=6` with firefox: 126 |
+| pkg: Web iPhone Safari (macos-arm64) | `make test-web BROWSER=iphone-safari SLOWDOWN=12` with ios-simulator-runtime: 26.2, ios-simulator-model: iPhone 16 |
+| pkg: Web iPhone Safari, 15.4 (macos-arm64) | `make test-web BROWSER=iphone-safari BROWSER_VERSION=floor SLOWDOWN=12` with ios-simulator-runtime: 15.4, ios-simulator-model: iPhone 13 |
 | pkg: Web Android Chrome (ubuntu-x64) | `make test-web BROWSER=android-chrome SLOWDOWN=12` with api-level: 37.0, android-emulator-image: google_apis, android-emulator-reconcile: false |
 | pkg: Web Android Firefox (ubuntu-x64) | `make test-web BROWSER=android-firefox SLOWDOWN=12` with api-level: 37.0, android-emulator-image: google_apis, android-emulator-reconcile: false |
 | pkg: Web dart2wasm (ubuntu-x64) | `make test-web COMPILER=dart2wasm SLOWDOWN=6` |
@@ -425,12 +433,12 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a r
 | pkg: Web no-writable-files (ubuntu-x64) [sample] | `make test-web VARIANT=no-writable-files SLOWDOWN=6` |
 | pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample] | `make test-web BROWSER=firefox VARIANT=no-writable-files SLOWDOWN=6` |
 | pkg: Web Safari, no-writable-files (macos-arm64) [sample] | `make test-web BROWSER=safari VARIANT=no-writable-files SLOWDOWN=6` |
-| pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample] | `make test-web BROWSER=iphone-safari VARIANT=no-writable-files SLOWDOWN=12` |
+| pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample] | `make test-web BROWSER=iphone-safari VARIANT=no-writable-files SLOWDOWN=12` with ios-simulator-runtime: 26.2, ios-simulator-model: iPhone 16 |
 | pkg: Web Dart floor (ubuntu-x64) | `make test-web SDK=floor SLOWDOWN=6` |
 | pkg: Web Firefox, Dart floor (ubuntu-x64) | `make test-web BROWSER=firefox SDK=floor SLOWDOWN=6` |
 | pkg: Web Safari, Dart floor (macos-arm64) | `make test-web BROWSER=safari SDK=floor SLOWDOWN=6` |
-| pkg: Web iPhone Safari, Dart floor (macos-arm64) | `make test-web BROWSER=iphone-safari SDK=floor SLOWDOWN=12` |
-| pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] | `make test-web SDK=floor SLOWDOWN=6` with chrome: 92 |
+| pkg: Web iPhone Safari, Dart floor (macos-arm64) | `make test-web BROWSER=iphone-safari SDK=floor SLOWDOWN=12` with ios-simulator-runtime: 26.2, ios-simulator-model: iPhone 16 |
+| pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] | `make test-web BROWSER_VERSION=floor SDK=floor SLOWDOWN=6` with chrome: 92 |
 
 ### Rules for what does not run
 

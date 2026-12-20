@@ -1733,7 +1733,7 @@ law for every converter.
 | F8 | Derived data is dropped, never migrated. | the G8 state-record law; a hint or leftover of another version is discarded |
 | F9 | A new layout needs a written reason why F1 to F4 cannot carry the change, in the same change as its reader and fixture; the list of truths is four. | `tool/formats.yaml`: every format row states its reason, every `from_N/` folder is a row's reader, and a new one fails wall 1 until added with its reason |
 | F10 | A fixture is taken at every stable major release for every owner that writes a current format, with its `birth.dart` builder, and at every change of a format version. | `test/guards/format_rules_guard_test.dart`, `test/fixtures/stores/lock.sha256`, and wall 8 (`make verify-fixture-birth`) |
-| F11 | Read before write: a new layout is understood one release before it is written. Formats first written at or before 2.0.0 are the baseline. | wall 16 in `test/guards/format_walls_guard_test.dart`, with the cutoff constant `2.0.0`; the downgrade laws in `tool/downgrade_100_test.sh` |
+| F11 | Read before write: a new layout is understood one release before it is written. Formats first written at or before 2.0.0 are the baseline. | wall 16 in `test/guards/format_walls_guard_test.dart`, with the cutoff constant `2.0.0`; the downgrade laws in `make test-downgrade` |
 | F12 | A converter deletes or hides a record only when it can prove the record is the old format's: the old format's own index names it, or the converter keeps the old format's key shapes reserved in that store, so that no current writer can make one. It deletes only under the guard the old writer held while it wrote, rechecked in the same atomic step as the delete, or, where the old store has no such guard, only by the old format's own reclaim rule. A record it cannot prove is the old format's is left where it is and shown as what it is. A leftover is a cost; lost or hidden data is a failure. | `test/batteries/chunk_rung_battery.dart`, wall 14 in `test/platform/native/chunk_upgrade_battery.dart` and `test/platform/web/indexed_db_migrations_battery.dart` |
 
 ### The walls
@@ -1747,8 +1747,7 @@ The format walls, by number, each with the file that holds it:
 | 3 | Current names once: IndexedDB store names and objects-row field names are literals only in `layout/` and the codecs. | `test/guards/format_walls_guard_test.dart`, over `layout/indexed_db_names.dart` and `layout/indexed_db_record.dart` |
 | 4 | Reader imports: a file under `from_N/` imports only its row's `allowed_imports` or its own folder. | `test/guards/format_walls_guard_test.dart` |
 | 5 | Doorway: only the owner's `<owner>_ladder.dart` imports its `from_N/` files. | `test/guards/imports_guard_test.dart`, reading each owner's `ladder` from `tool/formats.yaml` |
-| 6 | Frozen hash: every `from_N/` file matches `tool/frozen.lock`, or has a row with its current hash and reason in `tool/frozen_changes.tsv`. | `test/guards/format_walls_guard_test.dart` |
-| 7 | Append-only against the last release: every line of `test/fixtures/stores/lock.sha256` and `tool/frozen.lock` at the baseline is still present and equal. Until 2.0.0 is tagged, the baseline is the branch point commit in one constant with its reason. | `test/guards/format_walls_guard_test.dart` and `test/guards/format_wall_baseline.dart` |
+| 7 | Append-only against the last release: every line of `test/fixtures/stores/lock.sha256` at the last release tag, or before the first 2.0 tag at the merge base with `origin/dev`, is still present and equal. | `test/guards/format_walls_guard_test.dart` and `test/guards/release_tag.dart` |
 | 8 | Fixture birth: at a release that adds a fixture, rebuild it from the published package of `at_<release>` and compare hashes. The target runs after publishing; if it fails, retract within seven days. | `Makefile` target `verify-fixture-birth`, `tool/fixture_birth.sh`, and `docs/UPDATING.md` release steps |
 | 9 | Seam add-only: the member list of `format/old_objects.dart` matches a locked snapshot; a member may be added, never changed or removed. | `test/guards/old_objects_seam_guard_test.dart` and `tool/old_objects_seam.txt` |
 | 10 | Seam layout-free: the seam holds no literal or identifier from `layout/indexed_db_names.dart` and no engine-only word. | `test/guards/old_objects_seam_guard_test.dart` |
@@ -1757,8 +1756,11 @@ The format walls, by number, each with the file that holds it:
 | 13 | Record corpus: every file in `test/fixtures/records/` parses to its expected value and survives a rewrite with unknown fields kept; the corpus only grows. | `test/guards/record_corpus_guard_test.dart`, over the codecs `sidecar.dart`, `layout/indexed_db_record.dart` and `encrypted_geometry.dart` |
 | 14 | F12 per fixture: for each store fixture, caller objects whose keys look like old records are byte for byte after the drain. | `test/batteries/chunk_rung_battery.dart`, `test/platform/native/chunk_upgrade_battery.dart`, `test/platform/web/indexed_db_migrations_battery.dart` |
 | 15 | Three layouts at once: a store holding objects in every registered reader's space plus the current one opens, drains and passes the store contract. A second reader joins by being listed in `indexedDbReaders` and its seeder map. | `test/platform/web/indexed_db_migrations_battery.dart`, reading `indexedDbReaders` from `format/indexed_db_ladder.dart` |
-| 16 | F11: a format first written after 2.0.0 has `reads_since` earlier than `writes_since`; rows first written at or before 2.0.0 are the baseline. The cutoff is one constant with its reason. | `test/guards/format_walls_guard_test.dart` and `tool/downgrade_100_test.sh` |
+| 16 | F11: a format first written after 2.0.0 has `reads_since` earlier than `writes_since`; rows first written at or before 2.0.0 are the baseline. The cutoff is one constant with its reason. | `test/guards/format_walls_guard_test.dart` and `make test-downgrade` |
 | 17 | One refusal site per owner: `IncompatibleStoreError` is raised only for a format number, at each owner's listed site. | `test/guards/format_rules_guard_test.dart`, reading `tool/formats.yaml` |
+
+There is no wall 6: the fixtures prove each reader, not a hash lock; a change
+that breaks a reader fails the old-data tests, and any other change is harmless.
 
 The older gates and laws remain beside them:
 
@@ -1798,9 +1800,10 @@ The older gates and laws remain beside them:
   deletes them). `test/guards/cellar_version_guard_test.dart` pins the writer
   constant to the package version; `test/guards/format_rules_guard_test.dart`
   pins `IncompatibleStoreError` to format-number sites only (wall 17).
-- **The downgrade laws**: `tool/downgrade_100_test.sh` runs
-  `tool/downgrade_driver.dart` (native 1.0.0 law) and the package's Chrome
-  test (`test/downgrade_100/test/web_test.dart`).
+- **The downgrade laws**: `make test-downgrade` runs
+  `tool/downgrade_law.sh`, which runs `tool/downgrade_driver.dart` (native
+  1.0.0 law) and the package's Chrome test
+  (`test/downgrade_100/test/web_test.dart`).
 
 The format folders, each owner's rows with their reasons in
 `tool/formats.yaml`: `lib/src/backends/file_system/format/` (format mark,

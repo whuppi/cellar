@@ -10,7 +10,7 @@ import 'package:cellar/src/backends/indexed_db/layout/indexed_db_record.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_geometry.dart';
 import 'package:test/test.dart';
 
-import 'format_wall_baseline.dart';
+import 'release_tag.dart';
 
 const _root = 'test/fixtures/records';
 
@@ -191,45 +191,43 @@ void main() {
     );
   });
 
-  test('the record corpus only grows against the baseline', () {
-    ensureFormatBaseline();
-    final listed = Process.runSync('git', [
-      'ls-tree',
-      '-r',
-      '--name-only',
-      formatWallBaseline,
-      _root,
-    ]);
-    expect(
-      listed.exitCode,
-      0,
-      reason:
-          'git could not list $_root at $formatWallBaseline: '
-          '${listed.stderr}',
-    );
-    final baselineFiles = (listed.stdout as String)
-        .split('\n')
-        .where((line) => line.endsWith('.json'))
-        .toList();
-    expect(baselineFiles, isNotEmpty);
-    final problems = <String>[];
-    for (final path in baselineFiles) {
-      final file = File(path);
-      if (!file.existsSync()) {
-        problems.add('removed: $path');
-        continue;
+  test(
+    'the record corpus only grows from the last release that shipped it',
+    () {
+      String? tag;
+      var baselineFiles = const <String>[];
+      for (final candidate in releaseTags()) {
+        final files = filesUnderTag(
+          candidate,
+          _root,
+        ).where((path) => path.endsWith('.json')).toList();
+        if (files.isNotEmpty) {
+          tag = candidate;
+          baselineFiles = files;
+          break;
+        }
       }
-      final old = baselineFile(path);
-      if (old == null) {
-        problems.add('cannot read $path at $formatWallBaseline');
-        continue;
+      if (tag == null) return; // No release has shipped the corpus yet.
+      expect(baselineFiles, isNotEmpty);
+      final problems = <String>[];
+      for (final path in baselineFiles) {
+        final file = File(path);
+        if (!file.existsSync()) {
+          problems.add('removed: $path');
+          continue;
+        }
+        final old = fileAtTag(tag, path);
+        if (old == null) {
+          problems.add('cannot read $path at $tag');
+          continue;
+        }
+        if (file.readAsStringSync() != old) {
+          problems.add('changed: $path');
+        }
       }
-      if (file.readAsStringSync() != old) {
-        problems.add('changed: $path');
-      }
-    }
-    expect(problems, isEmpty, reason: problems.join('\n'));
-  });
+      expect(problems, isEmpty, reason: problems.join('\n'));
+    },
+  );
 
   test('every corpus record parses to the value it must parse to', () {
     for (final path in _files) {

@@ -41,7 +41,7 @@ void runStorageBackendConformance(
           fail('a backend that hands out handles must: $reason');
         }
         markTestSkipped(reason ?? 'not applicable');
-      }, timeout: t(bound.inSeconds));
+      }, timeout: t((bound.inSeconds / kitTimeFactor).ceil()));
     }
   });
 
@@ -56,7 +56,7 @@ void runStorageBackendConformance(
         final (outcome, reason) = await check.runWithReason();
         if (outcome != CheckOutcome.notApplicable) return;
         markTestSkipped(reason ?? 'not applicable');
-      }, timeout: t(bound.inSeconds));
+      }, timeout: t((bound.inSeconds / kitTimeFactor).ceil()));
     }
   });
 }

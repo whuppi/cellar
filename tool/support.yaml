@@ -109,7 +109,12 @@ runners:
   windows-11-arm:      { title: windows-arm64, at: { system: windows, cpu: arm64, host: windows }, versions: { windows: "11" },   slowdown: 6 }
   ubuntu-24.04-arm:    { title: ubuntu-arm64, at: { system: linux,   cpu: arm64, host: linux },   versions: { ubuntu: "24.04" }, slowdown: 6 }
 
-unread: ['*.md', 'docs/', 'LICENSE']
+unread:
+  - .github/PULL_REQUEST_TEMPLATE.md
+  - CONTRIBUTING.md
+  - SECURITY.md
+  - test_app/README.md
+  - test_app/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md
 
 # Each check runs on a runner of its world's cells. A check with no world is
 # hand-written in checks.yml as a static job (the Linux runner alone, no Flutter,
@@ -122,6 +127,7 @@ checks:
   test-guards:    { group: pkg, title: Guards, world: native, at: { system: linux, cpu: x64, sdk: pinned }, timeout_minutes: 15 }
   support:        { group: pkg, title: Support file, world: native, at: { system: linux, cpu: x64, sdk: pinned }, timeout_minutes: 10 }
   test-unit:      { group: pkg, title: Unit, world: native, timeout_minutes: 20, inner_limit_seconds: 60, hung: test-hung }
+  test-downgrade: { group: pkg, title: Downgrade law, world: native, at: { system: linux, cpu: x64, sdk: pinned }, capabilities: { chrome: true }, timeout_minutes: 20 }
   test-example:   { group: int, title: CLI example, world: native, timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung }
   verify-example: { group: verify, title: Compile exe, world: native, timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it compiles a release executable; the Checks run runs it" }
   test-web:       { group: pkg, title: Web, world: web, timeout_minutes: 30, inner_limit_seconds: 60, hung: test-hung }
@@ -174,11 +180,24 @@ worlds:
           android-firefox: { title: Android Firefox, capabilities: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: google_apis, android-emulator-firefox: true, android-emulator-reconcile: false }, slowdown: 2 }
       host:
         from: runner
-        values: [linux, macos, windows]
+        values:
+          linux:   { capabilities: { headless-display: true } }
+          macos:   {}
+          windows: {}
       version:
+        arg: BROWSER_VERSION
         range: { by: browser, of: { chrome: chrome, firefox: firefox, safari: safari, iphone-safari: safari-ios, android-chrome: chrome-android, android-firefox: firefox-android } }
         values:
-          newest: {}
+          newest:
+            capabilities:
+              by: browser
+              of:
+                chrome: {}
+                firefox: {}
+                safari: {}
+                iphone-safari:  { ios-simulator-runtime: "26.2", ios-simulator-model: iPhone 16 }
+                android-chrome: {}
+                android-firefox: {}
           floor:
             title: "{floor}"
             capabilities:
@@ -298,6 +317,7 @@ rows:
   - { cell: native/test-guards/linux/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: native/support/linux/x64/pinned,       runner: ubuntu-24.04 }
   - { cell: native/test-unit/linux/x64/pinned,     runner: ubuntu-24.04 }
+  - { cell: native/test-downgrade/linux/x64/pinned, runner: ubuntu-24.04 }
   - { cell: native/test-unit/macos/arm64/pinned,   runner: macos-15 }
   - { cell: native/test-unit/windows/x64/pinned,   runner: windows-2025-vs2026, timeout_minutes: 35 }
   - { cell: native/test-unit/linux/arm64/pinned,   runner: ubuntu-24.04-arm }

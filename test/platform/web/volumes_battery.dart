@@ -11,6 +11,9 @@ import 'dart:typed_data';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart' show IndexedDbBackend, VolumeHost;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
+    as web_backend
+    show IndexedDbBackend;
+import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendSettled, volumeCopyBeforeCommit;
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart'
     show copyLockName, globalLockManager, holdLock;
@@ -413,6 +416,15 @@ void runVolumesBattery() {
           'src',
           form: VolumeForm.directory,
         ) as VolumeOpfsDirectory;
+        if (!web_backend.IndexedDbBackend.canCreateWritable) {
+          await expectLater(
+            volumes.copyTo('src', volumes, 'dst'),
+            throwsA(isA<CapabilityMissingError>()),
+          );
+          expect(await volumes.keys('dst'), isEmpty);
+          expect(await volumes.keys('src'), ['src']);
+          return;
+        }
         await _writeFile(source.path, 'data', [1, 2, 3]);
         final other = open(databaseName);
         addTearDown(other.dispose);
@@ -458,6 +470,14 @@ void runVolumesBattery() {
             'net',
             form: VolumeForm.directory,
           ) as VolumeOpfsDirectory;
+          if (!web_backend.IndexedDbBackend.canCreateWritable) {
+            await expectLater(
+              volumes.copyTo('net', volumes, 'net2'),
+              throwsA(isA<CapabilityMissingError>()),
+            );
+            expect(await volumes.keys('net2'), isEmpty);
+            return;
+          }
           await _writeFile(source.path, 'data', [1, 2, 3]);
           volumeCopyBeforeCommit = (destKey) async {
             await _writeFile(source.path, 'data', [1, 2, 3, 4]);
@@ -483,6 +503,14 @@ void runVolumesBattery() {
             'big',
             form: VolumeForm.directory,
           ) as VolumeOpfsDirectory;
+          if (!web_backend.IndexedDbBackend.canCreateWritable) {
+            await expectLater(
+              volumes.copyTo('big', volumes, 'big2'),
+              throwsA(isA<CapabilityMissingError>()),
+            );
+            expect(await volumes.keys('big2'), isEmpty);
+            return;
+          }
           final chunk = Uint8List(4 * 1024 * 1024);
           final folder = await _folderAt(source.path);
           final file = await folder!
@@ -531,6 +559,14 @@ void runVolumesBattery() {
             'wr',
             form: VolumeForm.directory,
           ) as VolumeOpfsDirectory;
+          if (!web_backend.IndexedDbBackend.canCreateWritable) {
+            await expectLater(
+              volumes.copyTo('wr', volumes, 'wr2'),
+              throwsA(isA<CapabilityMissingError>()),
+            );
+            expect(await volumes.keys('wr2'), isEmpty);
+            return;
+          }
           await _writeFile(
             source.path,
             'data',
@@ -566,16 +602,23 @@ void runVolumesBattery() {
         ) as VolumeOpfsDirectory;
         await _removeFolder(source.path);
 
-        await expectLater(
-          volumes.copyTo('gone', volumes, 'gone2'),
-          throwsA(
-            isA<CorruptedMetadataError>().having(
-              (error) => error.key,
-              'key',
-              'gone',
+        if (!web_backend.IndexedDbBackend.canCreateWritable) {
+          await expectLater(
+            volumes.copyTo('gone', volumes, 'gone2'),
+            throwsA(isA<CapabilityMissingError>()),
+          );
+        } else {
+          await expectLater(
+            volumes.copyTo('gone', volumes, 'gone2'),
+            throwsA(
+              isA<CorruptedMetadataError>().having(
+                (error) => error.key,
+                'key',
+                'gone',
+              ),
             ),
-          ),
-        );
+          );
+        }
         expect(await volumes.keys('gone2'), isEmpty);
       }, timeout: t(20));
 
@@ -593,6 +636,16 @@ void runVolumesBattery() {
         addTearDown(cellar.dispose);
         await cellar.volumes.create('p/a', form: VolumeForm.directory);
         await cellar.volumes.create('p/b', form: VolumeForm.directory);
+
+        if (!web_backend.IndexedDbBackend.canCreateWritable) {
+          await expectLater(
+            cellar.moveBucket(fromBucket: 'main', toBucket: 'other'),
+            throwsA(isA<CapabilityMissingError>()),
+          );
+          expect(await cellar.volumes.list(), ['p/a', 'p/b']);
+          expect(await cellar.volumes.list(bucket: 'other'), isEmpty);
+          return;
+        }
 
         await cellar.moveBucket(fromBucket: 'main', toBucket: 'other');
         expect(await cellar.volumes.list(bucket: 'other'), ['p/a', 'p/b']);

@@ -49,7 +49,7 @@ void runConditionsBattery(
             'the stack answers its capability, so the check applies: $reason',
           );
         }
-      }, timeout: t(bound.inSeconds));
+      }, timeout: t((bound.inSeconds / kitTimeFactor).ceil()));
     }
 
     Future<(Cellar, List<ConditionsStack>)> openTwo() async {

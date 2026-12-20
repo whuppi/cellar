@@ -26,7 +26,7 @@ VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
-        test test-unit test-web test-device test-tools test-example test-byob verify-example \
+        test test-unit test-web test-device test-tools test-downgrade test-example test-byob verify-example \
         verify-fixture-birth ask-mutation clean
 
 # ═══════════════════════════════════════════════════════════════════
@@ -39,7 +39,7 @@ VERBOSE := $(if $(CI),--verbose,)
 # ═══════════════════════════════════════════════════════════════════
 
 # support:begin make-check
-check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-example test-byob test-web
+check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-downgrade test-example test-byob test-web
 # support:end make-check
 
 # The support file against what was written from it: the jobs of checks.yml,
@@ -48,15 +48,19 @@ check: lint-shell analyze analyze-floor platforms test-guards support test-unit 
 # `make support-lock` writes tool/support.lock.json again: the makers' tables
 # at the pins of tool/versions.env (it downloads them) and the outside calls
 # of the seam folders. Run it after a pin moves or a seam file changes.
+# The support tool runs its pub get from its own tree, which in CI is the
+# action checkout outside this package; support_dart.sh runs the Dart command
+# from the package root so `fvm dart` finds .fvmrc.
+SUPPORT_DART = bash $(CURDIR)/tool/support_dart.sh $(DART)
 support:
 	@$(DART) pub get > /dev/null
-	@DART="$(DART)" bash tool/ci_tool.sh tool/support_matrix/support.sh check
+	@DART="$(SUPPORT_DART)" bash tool/ci_tool.sh tool/support_matrix/support.sh check
 support-write:
 	@$(DART) pub get > /dev/null
-	@DART="$(DART)" bash tool/ci_tool.sh tool/support_matrix/support.sh write
+	@DART="$(SUPPORT_DART)" bash tool/ci_tool.sh tool/support_matrix/support.sh write
 support-lock:
 	@$(DART) pub get > /dev/null
-	@DART="$(DART)" bash tool/ci_tool.sh tool/support_matrix/lock.sh
+	@DART="$(SUPPORT_DART)" bash tool/ci_tool.sh tool/support_matrix/lock.sh
 
 hooks:
 	@bash tool/ci_tool.sh tool/ci/install_hooks.sh
@@ -349,6 +353,12 @@ test: test-unit test-web
 test-tools:
 	@set -e; for t in $$(git ls-files -co --exclude-standard 'tool/*_test.sh' | sort); do [ -f "$$t" ] || continue; echo "── $$t"; bash "$$t"; done
 
+# The downgrade law against cellar 1.0.0 from pub.dev (tool/downgrade_law.sh
+# over test/downgrade_100): needs Dart, the pub registry and Chrome, so it is
+# a target of its own rather than a tool test.
+test-downgrade:
+	@DART="$(DART)" bash tool/downgrade_law.sh
+
 # The folders are derived, never listed: a new test/ folder runs here the
 # day it lands. guards/ runs first, through test-guards. The stress runner
 # runs in a lane of its own, after the parallel suites: two processes or
@@ -439,17 +449,31 @@ $(error COMPILER must be js or dart2wasm, not $(COMPILER))
 endif
 
 # Host-side deadline on the web row's dart test command, in seconds: twice the
-# measured run of that BROWSER and COMPILER cell, measured on 2026-12-20 on
-# macOS arm64 (Darwin 27.3) at SLOWDOWN=6, the CI row's factor. It guards
-# against a page that stopped, whose own bounds cannot fire. A cell with no
-# measurement gets no host deadline; its CI row's timeout_minutes guards it
-# until a CI run measures it. Unmeasured cells: firefox/js and
-# firefox/dart2wasm (no Firefox in this folder), safari/js, iphone-safari/js,
-# android-chrome/js, android-firefox/js, and any other pair. VARIANT shares
-# the cell's BROWSER and COMPILER column.
-WEB_MEASURED_chrome_js := 146
-WEB_MEASURED_chrome_dart2wasm := 139
-WEB_MEASURED := $(WEB_MEASURED_$(BROWSER)_$(COMPILER))
+# measured run of one cell. A cell is the host OS, browser, browser version
+# class (newest or floor), and compiler. Measured on 2026-12-20 on macOS arm64
+# (Darwin 27.3) at SLOWDOWN=6, the CI row's factor: macOS + newest Chrome,
+# js and dart2wasm. The deadline guards against a page that stopped, whose own
+# bounds cannot fire. A cell with no measurement gets no host deadline; its CI
+# row's timeout_minutes guards it until a CI run measures it. VARIANT shares
+# the cell's browser, version and compiler. Pass BROWSER_VERSION=floor for a
+# floor build.
+WEB_HOST_OS ?= $(shell uname -s)
+ifeq ($(WEB_HOST_OS),Darwin)
+WEB_HOST_OS := macos
+else ifeq ($(WEB_HOST_OS),Linux)
+WEB_HOST_OS := linux
+else ifneq (,$(filter MINGW% MSYS% CYGWIN%,$(WEB_HOST_OS)))
+WEB_HOST_OS := windows
+endif
+
+BROWSER_VERSION ?= newest
+ifeq ($(filter $(BROWSER_VERSION),newest floor),)
+$(error BROWSER_VERSION must be newest or floor, not $(BROWSER_VERSION))
+endif
+
+WEB_MEASURED_macos_chrome_newest_js := 146
+WEB_MEASURED_macos_chrome_newest_dart2wasm := 139
+WEB_MEASURED := $(WEB_MEASURED_$(WEB_HOST_OS)_$(BROWSER)_$(BROWSER_VERSION)_$(COMPILER))
 WEB_DEADLINE := $(if $(WEB_MEASURED),$(shell echo $$(( $(WEB_MEASURED) * 2 ))))
 
 test-web:

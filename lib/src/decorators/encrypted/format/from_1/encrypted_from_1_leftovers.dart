@@ -1,3 +1,5 @@
+// This file reads one released format. Its fixtures prove it; a change must
+// keep every fixture of its format passing.
 /// The frozen sweep of what version 1.0.0 left in an encrypted store:
 /// decrypted cache entries in the plaintext store, named
 /// `<escaped key>.dec.<microseconds>-<size>` with the source `decrypt-cache`,

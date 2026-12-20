@@ -1,3 +1,5 @@
+// This file reads one released format. Its fixtures prove it; a change must
+// keep every fixture of its format passing.
 /// The frozen reader of the 1.0.0 chunk layout: a manifest object at
 /// `<key>__manifest`, its body in `<key>__g<G>__c<i>` chunk objects, and the
 /// metadata that names them, all in a plain [StorageBackend]. It only reads

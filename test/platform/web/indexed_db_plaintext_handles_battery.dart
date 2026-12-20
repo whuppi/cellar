@@ -85,12 +85,13 @@ Future<List<String>> _handleFiles(String databaseName) async {
 
 /// One instance of the layer: its own backends over the given database names.
 final class _Layer {
-  _Layer(String name, {Clock? clock})
+  _Layer(String name, {Clock? clock, void Function(String message)? onNotice})
     : plainName = '$name-plain',
       inner = web_backend.IndexedDbBackend(databaseName: name, clock: clock),
       plain = web_backend.IndexedDbBackend(
         databaseName: '$name-plain',
         clock: clock,
+        onNotice: onNotice,
       );
 
   /// The database name of the plaintext store.
@@ -156,12 +157,21 @@ void runIndexedDbPlaintextHandlesBattery() {
         'a handle folder whose owner holds no lock goes at the next sweep',
         () async {
           final name = _name('law2');
-          final a = _Layer(name);
+          final notices = <String>[];
+          final a = _Layer(name, onNotice: notices.add);
           addTearDown(a.inner.dispose);
           addTearDown(a.plain.dispose);
           await a.layer.write('k', _text('plain bytes'));
           final held = await a.layer.materialize('k', privateCopy: true);
           addTearDown(held.dispose);
+          if (!web_backend.IndexedDbBackend.canCreateWritable) {
+            expect(held, isA<MaterializedUri>());
+            expect(held.uri.scheme, 'blob');
+            expect(held.isSnapshot, isTrue);
+            expect(await _bytesAt(held), _text('plain bytes'));
+            expect(notices, hasLength(1));
+            return;
+          }
           expect(
             await _handleFiles(a.plainName),
             isNotEmpty,
@@ -334,12 +344,26 @@ void runIndexedDbPlaintextHandlesBattery() {
       test('nothing at rest after the last dispose: the handle folder of the '
           'plaintext store holds no file', () async {
         final name = _name('law5');
-        final a = _Layer(name);
+        final notices = <String>[];
+        final a = _Layer(name, onNotice: notices.add);
         addTearDown(a.inner.dispose);
         addTearDown(a.plain.dispose);
         await a.layer.write('k', _text('plain bytes'));
         final shared = await a.layer.materialize('k');
         final privateCopy = await a.layer.materialize('k', privateCopy: true);
+        if (!web_backend.IndexedDbBackend.canCreateWritable) {
+          for (final handle in [shared, privateCopy]) {
+            expect(handle, isA<MaterializedUri>());
+            expect(handle.uri.scheme, 'blob');
+            expect(handle.isSnapshot, isTrue);
+            expect(await _bytesAt(handle), _text('plain bytes'));
+          }
+          expect(await _handleFiles(a.plainName), isEmpty);
+          expect(notices, hasLength(1));
+          await shared.dispose();
+          await privateCopy.dispose();
+          return;
+        }
         expect(await _handleFiles(a.plainName), isNotEmpty, reason: 'premise');
 
         await shared.dispose();

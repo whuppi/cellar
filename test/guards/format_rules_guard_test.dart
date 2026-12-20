@@ -79,7 +79,7 @@ import 'formats_table.dart';
 /// first understands it still writes the old one. Wall 16 in
 /// test/guards/format_walls_guard_test.dart checks it from the table, with
 /// the 2.0.0 cutoff for baseline rows, and the downgrade law runs against
-/// the previous release in tool/downgrade_100_test.sh.
+/// the previous release in `make test-downgrade` (tool/downgrade_law.sh).
 
 /// Reserved metadata names that 1.0.0 wrote and that stay frozen.
 const _legacyReservedNames = {'encrypted', 'originalSize'};

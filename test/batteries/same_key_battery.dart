@@ -92,7 +92,7 @@ void runSameKeyBattery(
         if (outcome == CheckOutcome.notApplicable) {
           fail('the check applies to every stack: $reason');
         }
-      }, timeout: t(bound.inSeconds));
+      }, timeout: t((bound.inSeconds / kitTimeFactor).ceil()));
     }
 
     late InstrumentedSameKeyStack stack;

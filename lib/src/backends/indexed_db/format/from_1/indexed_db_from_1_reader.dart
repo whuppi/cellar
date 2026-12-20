@@ -1,3 +1,5 @@
+// This file reads one released format. Its fixtures prove it; a change must
+// keep every fixture of its format passing.
 /// The frozen reader of the 1.0.0 IndexedDB layout: one row of `files` per
 /// object, or a `<key>__manifest` row naming `<key>__g<G>__c<i>` chunk rows.
 /// It only answers about that layout; the engine serves and moves.
