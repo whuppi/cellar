@@ -58,6 +58,7 @@ import '../platform/native/file_system_liveness_battery.dart';
 import '../platform/native/file_system_instance_battery.dart';
 import '../platform/native/file_system_restore_battery.dart';
 import '../platform/native/file_system_tie_battery.dart';
+import '../platform/native/soak_oracle_battery.dart';
 import '../platform/native/file_system_version_battery.dart';
 import '../platform/native/materialize_behavior_battery.dart';
 import '../platform/native/plaintext_handles_battery.dart';
@@ -113,6 +114,7 @@ void main() {
   registerFileSystemInstanceTests();
   registerFileSystemRestoreTests();
   registerFileSystemTieTests();
+  registerSoakOracleTests();
   registerFileSystemVersionTests();
   registerFileSystemStrangerTests();
   registerFileSystemVolumeBulkTests();

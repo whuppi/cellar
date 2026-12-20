@@ -249,7 +249,8 @@ void runChunkUpgradeTests() {
         final old = FileSystemBackend(oldDir.path);
         final blocked = Completer<void>();
         final release = Completer<void>();
-        final current = _BlockWrites(FileSystemBackend(curDir.path))
+        final currentBackend = FileSystemBackend(curDir.path);
+        final current = _BlockWrites(currentBackend)
           ..gate = release.future
           ..onBlocked = () {
             if (!blocked.isCompleted) blocked.complete();
@@ -284,6 +285,7 @@ void runChunkUpgradeTests() {
           await upgrade.dispose();
           await old.dispose();
           await current.dispose();
+          await currentBackend.dispose();
         }
       },
       timeout: t(30),
@@ -433,7 +435,8 @@ void runChunkUpgradeTests() {
       final old = FileSystemBackend(oldDir.path);
       final blocked = Completer<void>();
       final release = Completer<void>();
-      final current = _BlockWrites(FileSystemBackend(curDir.path))
+      final currentBackend = FileSystemBackend(curDir.path);
+      final current = _BlockWrites(currentBackend)
         ..gate = release.future
         ..onBlocked = () {
           if (!blocked.isCompleted) blocked.complete();
@@ -463,6 +466,7 @@ void runChunkUpgradeTests() {
         await upgrade.dispose();
         await old.dispose();
         await current.dispose();
+        await currentBackend.dispose();
       }
     }, timeout: t(30));
 
@@ -1012,7 +1016,8 @@ void runChunkUpgradeTests() {
         final badDir = Directory('${folder.path}/bad');
         await badDir.create();
         final old = FileSystemBackend(oldDir.path);
-        final bad = _CorruptingWrites(FileSystemBackend(badDir.path));
+        final badBackend = FileSystemBackend(badDir.path);
+        final bad = _CorruptingWrites(badBackend);
         final upgrade = ChunkedBackendUpgrade(oldStore: old, current: bad);
         try {
           await chunkedBackendUpgradeDrained(upgrade)
@@ -1027,6 +1032,7 @@ void runChunkUpgradeTests() {
           await upgrade.dispose();
           await old.dispose();
           await bad.dispose();
+          await badBackend.dispose();
         }
         final goodDir = Directory('${folder.path}/good');
         await goodDir.create();

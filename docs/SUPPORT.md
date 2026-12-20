@@ -18,7 +18,7 @@ None.
 | Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS | 20.04 | 24.04 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
 | Chrome | JavaScript | 92 and newer | 92 |  | the package's own calls |
 | Chrome on Android | JavaScript | 109 and newer | 109 |  | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
-| Firefox | JavaScript | 126 and newer | 126 |  | the package's own calls |
+| Firefox | JavaScript | 111 and newer | 111 |  | the package's own calls |
 | Safari | JavaScript | 15.4 and newer | 15.4 |  | the package's own calls |
 | Safari on iPhone and iPad | JavaScript | 15.4 and newer | 15.4 |  | the package's own calls; WebKit 613.1.17 at its floor, the engine of Safari, whose rows run from WebKit 613.1.17 |
 | Edge | JavaScript | 92 and newer | 92 |  | the package's own calls; Blink 92 at its floor, the engine of Chrome, whose rows run from Blink 92 |
@@ -78,9 +78,6 @@ Every call the code makes outside the package, and the first version that has it
 | `member IDBDatabase.objectStoreNames` | `api.IDBDatabase.objectStoreNames` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.version` | `api.IDBDatabase.version` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
-| `member IDBDatabaseInfo.name` |  |  |  |  |  |  |  |  |  |  |  | a member of an object with no data of its own |
-| `member IDBDatabaseInfo.version` |  |  |  |  |  |  |  |  |  |  |  | a member of an object with no data of its own |
-| `member IDBFactory.databases` | `api.IDBFactory.databases` | 72 | 72 | 126 | 14 | 14 | 79 | 60 | 11.0 | 72 | 126 |  |
 | `member IDBFactory.deleteDatabase` | `api.IDBFactory.deleteDatabase` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBFactory.open` | `api.IDBFactory.open` | 23 | 25 | 10 | 15 | 15 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBIndex.keyPath` | `api.IDBIndex.keyPath` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
@@ -113,9 +110,6 @@ Every call the code makes outside the package, and the first version that has it
 | `member MessagePort.postMessage` | `api.MessagePort.postMessage` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
 | `member ReadableStream.getReader` | `api.ReadableStream.getReader` | 43 | 43 | 65 | 10.1 | 10.3 | 14 | 30 | 4.0 | 43 | 65 |  |
 | `member ReadableStream.pipeTo` | `api.ReadableStream.pipeTo` | 59 | 59 | 100 | 10.1 | 10.3 | 79 | 46 | 7.0 | 59 | 100 |  |
-| `member ReadableStreamDefaultReader.read` | `api.ReadableStreamDefaultReader.read` | 43 | 43 | 65 | 10 | 10 | 79 | 30 | 4.0 | 43 | 65 |  |
-| `member ReadableStreamReadResult.done` |  |  |  |  |  |  |  |  |  |  |  | a member of an object with no data of its own |
-| `member ReadableStreamReadResult.value` |  |  |  |  |  |  |  |  |  |  |  | a member of an object with no data of its own |
 | `member StorageManager.getDirectory` | `api.StorageManager.getDirectory` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
 | `member WritableStream.abort` | `api.WritableStream.abort` | 59 | 59 | 100 | 14.1 | 14.5 | 16 | 47 | 7.0 | 59 | 100 |  |
 | `member WritableStream.close` | `api.WritableStream.close` | 81 | 81 | 100 | 14.1 | 14.5 | 81 | 68 | 13.0 | 81 | 100 |  |
@@ -133,6 +127,7 @@ Every call the code makes outside the package, and the first version that has it
 | `name persist` | `api.StorageManager.persist` | 55 | 55 | 57 | 15.2 | 15.2 | 79 | 42 | 6.0 | 55 | 57 |  |
 | `name persisted` | `api.StorageManager.persisted` | 55 | 55 | 57 | 15.2 | 15.2 | 79 | 42 | 6.0 | 55 | 57 |  |
 | `name prototype` |  |  |  |  |  |  |  |  |  |  |  | a name of the language |
+| `name read` | `api.ReadableStreamDefaultReader.read` | 43 | 43 | 65 | 10 | 10 | 79 | 30 | 4.0 | 43 | 65 |  |
 | `name storage` | `api.Navigator.storage` | 55 | 55 | 57 | 15.2 | 15.2 | 79 | 42 | 6.0 | 55 | 57 |  |
 | `name value` |  |  |  |  |  |  |  |  |  |  |  | a name of the language |
 | `name values` | `api.FileSystemDirectoryHandle.values` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
@@ -177,7 +172,6 @@ Every call the code makes outside the package, and the first version that has it
 | `type LockOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
 | `type MessageChannel` | `api.MessageChannel` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
 | `type MessageEvent` | `api.MessageEvent` | 2 | 18 | 3 | 4 | 3.2 | 12 | 10.6 | 1.0 | 4.4 | 4 |  |
-| `type ReadableStreamDefaultReader` | `api.ReadableStreamDefaultReader` | 43 | 43 | 65 | 10 | 10 | 79 | 30 | 4.0 | 43 | 65 |  |
 | `type StorageManager` | `api.StorageManager` | 55 | 55 | 57 | 15.2 | 15.2 | 79 | 42 | 6.0 | 55 | 57 |  |
 | `type StreamPipeOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
 | `type URL` | `api.URL` | 32 | 32 | 19 | 7 | 7 | 12 | 19 | 2.0 | 4.4 | 19 |  |
@@ -422,10 +416,10 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a r
 | pkg: Web Firefox (macos-arm64) [portability] | `make test-web BROWSER=firefox SLOWDOWN=6` |
 | pkg: Web Firefox (windows-x64) [portability] | `make test-web BROWSER=firefox SLOWDOWN=6` |
 | pkg: Web Safari (macos-arm64) | `make test-web BROWSER=safari SLOWDOWN=6` |
-| pkg: Web 92 (ubuntu-x64) | `make test-web BROWSER_VERSION=floor SLOWDOWN=6` with chrome: 92 |
-| pkg: Web Firefox, 126 (ubuntu-x64) | `make test-web BROWSER=firefox BROWSER_VERSION=floor SLOWDOWN=6` with firefox: 126 |
+| pkg: Web 92 (ubuntu-x64) | `make test-web SLOWDOWN=48` with chrome: 92 |
+| pkg: Web Firefox, 111 (ubuntu-x64) | `make test-web BROWSER=firefox SLOWDOWN=6` with firefox: 111 |
 | pkg: Web iPhone Safari (macos-arm64) | `make test-web BROWSER=iphone-safari SLOWDOWN=12` with ios-simulator-runtime: 26.2, ios-simulator-model: iPhone 16 |
-| pkg: Web iPhone Safari, 15.4 (macos-arm64) | `make test-web BROWSER=iphone-safari BROWSER_VERSION=floor SLOWDOWN=12` with ios-simulator-runtime: 15.4, ios-simulator-model: iPhone 13 |
+| pkg: Web iPhone Safari, 15.4 (macos-arm64) | `make test-web BROWSER=iphone-safari SLOWDOWN=12` with ios-simulator-runtime: 15.4, ios-simulator-model: iPhone 13 |
 | pkg: Web Android Chrome (ubuntu-x64) | `make test-web BROWSER=android-chrome SLOWDOWN=12` with api-level: 37.0, android-emulator-image: google_apis, android-emulator-reconcile: false |
 | pkg: Web Android Firefox (ubuntu-x64) | `make test-web BROWSER=android-firefox SLOWDOWN=12` with api-level: 37.0, android-emulator-image: google_apis, android-emulator-reconcile: false |
 | pkg: Web dart2wasm (ubuntu-x64) | `make test-web COMPILER=dart2wasm SLOWDOWN=6` |
@@ -438,7 +432,7 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a r
 | pkg: Web Firefox, Dart floor (ubuntu-x64) | `make test-web BROWSER=firefox SDK=floor SLOWDOWN=6` |
 | pkg: Web Safari, Dart floor (macos-arm64) | `make test-web BROWSER=safari SDK=floor SLOWDOWN=6` |
 | pkg: Web iPhone Safari, Dart floor (macos-arm64) | `make test-web BROWSER=iphone-safari SDK=floor SLOWDOWN=12` with ios-simulator-runtime: 26.2, ios-simulator-model: iPhone 16 |
-| pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] | `make test-web BROWSER_VERSION=floor SDK=floor SLOWDOWN=6` with chrome: 92 |
+| pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] | `make test-web SDK=floor SLOWDOWN=48` with chrome: 92 |
 
 ### Rules for what does not run
 
@@ -551,7 +545,7 @@ Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact
 | `web/test-web/firefox/linux/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/firefox/linux/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/linux/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/linux/floor/normal/js/pinned` | 🟩 run | pkg: Web Firefox, 126 (ubuntu-x64) |
+| `web/test-web/firefox/linux/floor/normal/js/pinned` | 🟩 run | pkg: Web Firefox, 111 (ubuntu-x64) |
 | `web/test-web/firefox/linux/floor/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `web/test-web/firefox/linux/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/linux/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |

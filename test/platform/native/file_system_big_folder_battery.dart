@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:test/test.dart';
 
@@ -18,9 +19,16 @@ import '../../harness/timeouts.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);
 
-/// The POSIX port, counting each folder it lists. The counts are the same on
-/// every operating system: the listing is the port's own call.
-final class _CountingOs extends PosixFileSystemOs {
+/// The port of this system, counting each folder it lists. The counts are the
+/// same on every operating system: the listing is the port's own call.
+abstract interface class _CountingOs implements FileSystemOs {
+  factory _CountingOs() =>
+      Platform.isWindows ? _WindowsCountingOs() : _PosixCountingOs();
+
+  List<String> get listed;
+}
+
+mixin _CountsFolders on FileSystemOs {
   final List<String> listed = [];
 
   @override
@@ -29,6 +37,14 @@ final class _CountingOs extends PosixFileSystemOs {
     return super.listFolder(path, recursive: recursive);
   }
 }
+
+final class _PosixCountingOs extends PosixFileSystemOs
+    with _CountsFolders
+    implements _CountingOs {}
+
+final class _WindowsCountingOs extends WindowsFileSystemOs
+    with _CountsFolders
+    implements _CountingOs {}
 
 void registerFileSystemBigFolderTests() {
   group('one folder of 20,000 objects on a real folder', () {
@@ -39,6 +55,7 @@ void registerFileSystemBigFolderTests() {
         addTearDown(() => root.delete(recursive: true));
         final os = _CountingOs();
         final backend = fileSystemBackendWithSeams(root.path, os: os);
+        addTearDown(backend.dispose);
         // The writes are setup, not what this test measures: 32 at a time
         // keeps their flushes from taking most of the bound.
         for (var start = 0; start < 20000; start += 32) {
@@ -48,7 +65,7 @@ void registerFileSystemBigFolderTests() {
           ]);
         }
         // The port names a folder with its trailing separator.
-        bool isBig(String path) => path.endsWith('/big/');
+        bool isBig(String path) => path.replaceAll(r'\', '/').endsWith('/big/');
 
         os.listed.clear();
         var pages = 0;

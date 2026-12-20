@@ -19,6 +19,7 @@ void registerFileSystemBackendTests() {
     });
 
     tearDown(() async {
+      await backend.dispose();
       if (tempDir.existsSync()) {
         await tempDir.delete(recursive: true);
       }

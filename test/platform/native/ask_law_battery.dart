@@ -192,11 +192,8 @@ void _askNative(
 /// Runs [body] in a fresh temp folder.
 Future<T> _inBase<T>(Future<T> Function(Directory base) body) async {
   final base = await makeTempDir('cellar_ask_');
-  try {
-    return await body(base);
-  } finally {
-    await base.delete(recursive: true);
-  }
+  addTearDown(() => base.delete(recursive: true));
+  return body(base);
 }
 
 /// Opens a `Cellar(name:)` over [base] with the given options.
@@ -227,6 +224,7 @@ Future<Cellar> _openDefault(
     onNotice: onNotice,
   );
   await cellar.open();
+  addTearDown(cellar.dispose);
   return cellar;
 }
 
@@ -583,8 +581,11 @@ void _registerVolumeParameterAsks() {
   Future<(Cellar, Volumes)> volumeCellar(Directory base) async {
     final a = fileSystemBackendWithSeams('${base.path}/a');
     final b = fileSystemBackendWithSeams('${base.path}/b');
+    addTearDown(a.dispose);
+    addTearDown(b.dispose);
     final cellar = Cellar.withBackends({'a': a, 'b': b}, defaultBucket: 'a');
     await cellar.open();
+    addTearDown(cellar.dispose);
     return (cellar, cellar.volumes);
   }
 

@@ -568,7 +568,8 @@ class FileSystemBackend
   String _sidecarOf(String path) => '$path${keys.sidecarSuffix}';
 
   /// The key of the file at [path], a path made by [_file].
-  String _keyOfPath(String path) => path.substring(_baseDir.length + 1);
+  String _keyOfPath(String path) =>
+      _keyForm(path.substring(_baseDir.length + 1));
 
   /// The nearest ancestor of [key] that is an object, or null. Called only
   /// after a write found a name on the way to be a file, so the common path
@@ -663,7 +664,7 @@ class FileSystemBackend
     if (!_os.lockSupported) return atOpen;
     if (isMetadata) {
       final body = path.substring(0, path.length - keys.sidecarSuffix.length);
-      if (!body.startsWith('$_baseDir/')) return false;
+      if (!_keyForm(body).startsWith('${_keyForm(_baseDir)}/')) return false;
       return _stripeLockIsFree(_keyOfPath(body));
     }
     final owner = _ownerOf(path);
@@ -678,9 +679,10 @@ class FileSystemBackend
   String? _keyOfWriteTemp(String path) {
     final match = _writeTempEnd.firstMatch(path);
     if (match == null) return null;
-    final before = path.substring(0, match.start);
-    if (!before.startsWith('$_baseDir/')) return null;
-    return before.substring(_baseDir.length + 1);
+    final before = _keyForm(path.substring(0, match.start));
+    final base = _keyForm(_baseDir);
+    if (!before.startsWith('$base/')) return null;
+    return before.substring(base.length + 1);
   }
 
   /// The stripe numbers whose lock files this instance holds now.
@@ -3058,12 +3060,14 @@ class FileSystemBackend
     } on FileSystemException {
       return false;
     }
+    // Windows cannot delete a file while its lock handle is open, and the
+    // owner id is never reused, so releasing first is safe.
+    await lock.release();
     try {
       await _os.deleteFile(path);
     } on FileSystemException {
       // Left for the next sweep: the owner is gone either way.
     }
-    await lock.release();
     return true;
   }
 
@@ -3115,6 +3119,7 @@ class FileSystemBackend
   /// instance's own folder stays.
   Future<void> _sweepHandles({required bool atOpen}) async {
     if (!await _os.folderExists(_handlesFolder)) return;
+    final handles = _keyForm(_handlesFolder);
     final instances = [
       await for (final entry in _os.listFolder(
         _handlesFolder,
@@ -3123,7 +3128,8 @@ class FileSystemBackend
         if (!entry.isFile) entry.path,
     ];
     for (final path in instances) {
-      final owner = path.substring(_handlesFolder.length + 1);
+      final key = _keyForm(path);
+      final owner = key.substring(handles.length + 1);
       if (owner == _ownerId) continue;
       try {
         if (_os.lockSupported) {
@@ -3671,19 +3677,21 @@ class FileSystemBackend
     if (_liveHandles == 0) await _giveUpOwner();
   }
 
-  /// Removes the owner file and gives the owner lock up: no sweep can judge
+  /// Gives the owner lock up and removes the owner file: no sweep can judge
   /// this owner alive after it. A failure to remove the file is left to the
-  /// sweep, since the lock is given up either way.
+  /// sweep.
   Future<void> _giveUpOwner() async {
     final lock = _ownerLock;
     _ownerLock = null;
     if (lock != null) {
+      // Windows cannot delete a file while its lock handle is open, and the
+      // owner id is never reused, so releasing first is safe.
+      await lock.release();
       try {
         await _os.deleteFile(_ownerPath);
       } on FileSystemException {
-        // The lock is given up either way: no sweep can judge this owner alive.
+        // Left for the sweep: no sweep can judge this owner alive now.
       }
-      await lock.release();
     }
   }
 }

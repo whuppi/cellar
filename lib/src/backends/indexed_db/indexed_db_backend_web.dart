@@ -915,11 +915,6 @@ class IndexedDbBackend
 
   bool? _handlesAreFiles;
 
-  /// Whether this page can make a writable file of the origin private file
-  /// system (`createWritable`).
-  @visibleForTesting
-  static bool get canCreateWritable => _canCreateWritable();
-
   /// Forces the fallback of a page that cannot make files, for a test that
   /// sets it before the first handle of an object and restores it after.
   @visibleForTesting
@@ -1159,6 +1154,13 @@ Future<void> indexedDbBackendOpening(Object backend) async {
 bool indexedDbBackendHoldsOlderObjects(Object backend) =>
     (backend as IndexedDbBackend)._raw.holdsOlderObjects;
 
+/// Whether this page can make a writable file of the origin private file
+/// system (`createWritable`). Only the browser tests call it, through this
+/// library's src path.
+@visibleForTesting
+bool indexedDbBackendCanCreateWritable() =>
+    IndexedDbBackend._canCreateWritable();
+
 /// Completes when this backend runs no work of its own: the opening sweep,
 /// the drain, and the removal of every deleted volume's storage. Only the
 /// tests call it, through this library's src path.
@@ -1381,14 +1383,6 @@ ReadError mapReadFailure(String key, Object? failure) {
 web.IDBFactory get _indexedDb =>
     globalContext.getProperty<web.IDBFactory>('indexedDB'.toJS);
 
-Future<List<String>> _databaseNames(String key) => _reading(key, () async {
-  final infos = await _indexedDb.databases().toDart;
-  return [for (final info in infos.toDart) info.name];
-});
-
-Future<bool> _databaseExists(String name, String key) async =>
-    (await _databaseNames(key)).contains(name);
-
 void _closeOnVersionChange(web.IDBDatabase db, {void Function()? onClosed}) {
   db.onversionchange = (web.Event event) {
     db.close();
@@ -1396,16 +1390,25 @@ void _closeOnVersionChange(web.IDBDatabase db, {void Function()? onClosed}) {
   }.toJS;
 }
 
-Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name, String key) {
-  final completer = Completer<web.IDBDatabase>();
+/// Opens the database [name] when it exists, or answers null without creating
+/// it. Cellar's volume record is the only truth about whether its volume
+/// exists; a fresh open (`oldVersion == 0`) aborts so nothing is made.
+Future<web.IDBDatabase?> _openExistingDatabase(String name, String key) {
+  final completer = Completer<web.IDBDatabase?>();
   final web.IDBOpenDBRequest request;
   try {
     request = _indexedDb.open(name);
   } catch (error) {
-    return Future<web.IDBDatabase>.error(
+    return Future<web.IDBDatabase?>.error(
       _RawIndexedDbBackend._openFailure(error),
     );
   }
+  var missing = false;
+  request.onupgradeneeded = ((web.IDBVersionChangeEvent event) {
+    if (event.oldVersion != 0) return;
+    missing = true;
+    request.transaction?.abort();
+  }).toJS;
   request.onsuccess = _guarded(
     completer,
     (f) => StoreOpenError(causeMessage: '$f'),
@@ -1415,19 +1418,21 @@ Future<web.IDBDatabase> _openDatabaseAtCurrentVersion(String name, String key) {
       completer.complete(db);
     },
   ).toJS;
-  request.onerror = _guarded(
-    completer,
-    (f) => StoreOpenError(causeMessage: '$f'),
-    (web.Event event) {
+  request.onerror = ((web.Event event) {
+    if (missing) {
+      if (!completer.isCompleted) completer.complete(null);
+      return;
+    }
+    if (!completer.isCompleted) {
       completer.completeError(_RawIndexedDbBackend._openFailure(request.error));
-    },
-  ).toJS;
+    }
+  }).toJS;
   return completer.future;
 }
 
 Future<int> _volumeDbSize(String name, String key) async {
-  if (!await _databaseExists(name, key)) return 0;
-  final db = await _openDatabaseAtCurrentVersion(name, key);
+  final db = await _openExistingDatabase(name, key);
+  if (db == null) return 0;
   try {
     return await _reading(key, () async {
       var total = 0;
@@ -1492,9 +1497,8 @@ Future<void> _copyVolumeDb(
   String destKey,
   Durability durability,
 ) async {
-  if (!await _databaseExists(source, sourceKey)) return;
-
-  final from = await _openDatabaseAtCurrentVersion(source, sourceKey);
+  final from = await _openExistingDatabase(source, sourceKey);
+  if (from == null) return;
   final _DatabaseSchema schema;
   final records = <String, List<_StoredRecord>>{};
   try {

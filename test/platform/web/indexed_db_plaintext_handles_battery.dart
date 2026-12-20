@@ -21,7 +21,7 @@ import '../../harness/fake_encryptor.dart';
 
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     as web_backend
-    show IndexedDbBackend;
+    show IndexedDbBackend, indexedDbBackendCanCreateWritable;
 import 'package:cellar/src/core/clock.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/testing/list_all.dart';
@@ -164,7 +164,7 @@ void runIndexedDbPlaintextHandlesBattery() {
           await a.layer.write('k', _text('plain bytes'));
           final held = await a.layer.materialize('k', privateCopy: true);
           addTearDown(held.dispose);
-          if (!web_backend.IndexedDbBackend.canCreateWritable) {
+          if (!web_backend.indexedDbBackendCanCreateWritable()) {
             expect(held, isA<MaterializedUri>());
             expect(held.uri.scheme, 'blob');
             expect(held.isSnapshot, isTrue);
@@ -351,7 +351,7 @@ void runIndexedDbPlaintextHandlesBattery() {
         await a.layer.write('k', _text('plain bytes'));
         final shared = await a.layer.materialize('k');
         final privateCopy = await a.layer.materialize('k', privateCopy: true);
-        if (!web_backend.IndexedDbBackend.canCreateWritable) {
+        if (!web_backend.indexedDbBackendCanCreateWritable()) {
           for (final handle in [shared, privateCopy]) {
             expect(handle, isA<MaterializedUri>());
             expect(handle.uri.scheme, 'blob');

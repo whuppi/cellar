@@ -16,7 +16,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show decryptTempMarker;
 import 'package:cellar/backend.dart' hide FileSystemBackend;
@@ -131,12 +133,20 @@ class _FakeObjectEncryptor implements ObjectEncryptor {
 
 /// The port of this system with its hard links refused, so a handle is the
 /// store's own file, not a link to it.
-final class _NoLinksOs extends PosixFileSystemOs {
+mixin _RefusesHardLinks on FileSystemOs {
   @override
   Future<void> hardLink(String existingPath, String linkPath) => Future.error(
     FileSystemException('links refused', linkPath, const OSError('EPERM', 1)),
   );
 }
+
+final class _PosixNoLinksOs extends PosixFileSystemOs with _RefusesHardLinks {}
+
+final class _WindowsNoLinksOs extends WindowsFileSystemOs
+    with _RefusesHardLinks {}
+
+FileSystemOs _noLinksOs() =>
+    Platform.isWindows ? _WindowsNoLinksOs() : _PosixNoLinksOs();
 
 class _FixedKeyResolver implements EncryptionKeyResolver {
   @override
@@ -165,6 +175,7 @@ void registerMaterializeBehaviorTests() {
       });
 
       tearDown(() async {
+        await adapter.dispose();
         try {
           await baseDir.delete(recursive: true);
         } catch (_) {}
@@ -253,8 +264,12 @@ void registerMaterializeBehaviorTests() {
         final dir = await _makeTempDir('enc_names');
         // The first instance materializes and crashes: its handle is never
         // released, so its entry stays in the store.
+        final firstInner = fileSystemBackendWithSeams(
+          dir.path,
+          os: _noLinksOs(),
+        );
         final first = EncryptedBackend(
-          inner: fileSystemBackendWithSeams(dir.path, os: _NoLinksOs()),
+          inner: firstInner,
           encryptor: _FakeObjectEncryptor(),
           keyResolver: _FixedKeyResolver(),
         );
@@ -264,19 +279,34 @@ void registerMaterializeBehaviorTests() {
         // bytes over the same name, if it takes it.
         await first.write('k', Uint8List.fromList('two'.codeUnits));
         // A second instance, another process: its counter starts at zero.
+        final secondInner = fileSystemBackendWithSeams(
+          dir.path,
+          os: _noLinksOs(),
+        );
         final second = EncryptedBackend(
-          inner: fileSystemBackendWithSeams(dir.path, os: _NoLinksOs()),
+          inner: secondInner,
           encryptor: _FakeObjectEncryptor(),
           keyResolver: _FixedKeyResolver(),
         );
-        // Without links the handle is the entry itself, so its path is the
-        // name the instance chose for it.
-        final next = (await second.materialize('k')) as MaterializedFile;
-        expect(
-          next.path,
-          isNot(crashed.path),
-          reason: 'the second instance took the crashed entry\'s name',
-        );
+        MaterializedFile? next;
+        try {
+          // Without links the handle is the entry itself, so its path is the
+          // name the instance chose for it.
+          next = (await second.materialize('k')) as MaterializedFile;
+          expect(
+            next.path,
+            isNot(crashed.path),
+            reason: 'the second instance took the crashed entry\'s name',
+          );
+        } finally {
+          await next?.dispose();
+          await crashed.dispose();
+          await second.dispose();
+          await secondInner.dispose();
+          await first.dispose();
+          await firstInner.dispose();
+          await dir.delete(recursive: true);
+        }
       });
     });
 
@@ -319,6 +349,10 @@ void registerMaterializeBehaviorTests() {
       });
 
       tearDown(() async {
+        await encryptedWithCache.dispose();
+        await encryptedNoCache.dispose();
+        await innerAdapter.dispose();
+        await cacheAdapter.dispose();
         try {
           await dataDir.delete(recursive: true);
         } catch (_) {}
@@ -460,6 +494,8 @@ void registerMaterializeBehaviorTests() {
       });
 
       tearDown(() async {
+        await innerAdapter.dispose();
+        await cacheAdapter.dispose();
         for (final d in [dataDir, cacheDir]) {
           try {
             await d.delete(recursive: true);

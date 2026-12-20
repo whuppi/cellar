@@ -84,6 +84,7 @@ names:
   kind: FileSystemHandle.kind
   prototype: builtin
   next: builtin
+  read: ReadableStreamDefaultReader.read
   done: builtin
   value: builtin
 
@@ -185,7 +186,6 @@ worlds:
           macos:   {}
           windows: {}
       version:
-        arg: BROWSER_VERSION
         range: { by: browser, of: { chrome: chrome, firefox: firefox, safari: safari, iphone-safari: safari-ios, android-chrome: chrome-android, android-firefox: firefox-android } }
         values:
           newest:
@@ -220,6 +220,12 @@ worlds:
         values:
           pinned: {}
           floor:  { title: Dart floor, capabilities: { fvm-floor: true } }
+    slowdowns:
+      # Chromium 92.0.4515.0 against 159 on one Mac, 2026-12-20: about 7x in
+      # total (6.8-7.4x over two tests and two runs), held by the transaction
+      # commit at 8-11x on the same code path; CI showed at least 4x before its
+      # tests timed out.
+      - { at: { browser: chrome, version: floor }, slowdown: 8 }
     independent:
       - { factors: [host, sdk], why: "a Dart SDK compiles the same JavaScript on every system, and the browser runs that, so the system the compiler ran on is not in the result" }
     never:

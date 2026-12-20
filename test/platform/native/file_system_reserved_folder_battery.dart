@@ -196,6 +196,7 @@ void registerFileSystemReservedFolderTests() {
     });
 
     tearDown(() async {
+      await backend.dispose();
       await folder.delete(recursive: true);
     });
 

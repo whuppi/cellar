@@ -11,13 +11,14 @@ import 'dart:typed_data';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart' show IndexedDbBackend, VolumeHost;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    as web_backend
-    show IndexedDbBackend;
-import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show indexedDbBackendSettled, volumeCopyBeforeCommit;
+    show
+        indexedDbBackendCanCreateWritable,
+        indexedDbBackendSettled,
+        volumeCopyBeforeCommit;
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart'
     show copyLockName, globalLockManager, holdLock;
 import 'package:cellar/src/core/clock.dart';
+import 'package:cellar/src/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
@@ -372,42 +373,41 @@ void runVolumesBattery() {
         expect(second.path, isNot(first.path));
       }, timeout: t(10));
 
-      test(
-        'law 5: a delete with a synchronous handle open in a worker returns '
-        'without waiting; after the worker closes, a sweep removes the old '
-        'folder, whether the first removal succeeded or was refused',
-        () async {
-          final first = await volumes.create(
-            'f/b',
-            form: VolumeForm.directory,
-          ) as VolumeOpfsDirectory;
-          final worker = _holdingWorker();
-          addTearDown(() => worker.terminate());
-          expect(
-            await _workerAsk(worker, _message('open', first.path)),
-            'open',
+      test('law 5: a delete with a synchronous handle open in a worker returns '
+          'without waiting; after the worker closes, a sweep removes the old '
+          'folder, whether the first removal succeeded or was refused', () async {
+        final worker = _holdingWorker();
+        addTearDown(() => worker.terminate());
+        if (await _workerAsk(worker, _message('probe')) != 'yes') {
+          markTestSkipped(
+            'this browser has no FileSystemFileHandle.createSyncAccessHandle '
+            'in a worker, so no engine can hold a synchronous handle open here',
           );
+        }
+        final first = await volumes.create(
+          'f/b',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        expect(await _workerAsk(worker, _message('open', first.path)), 'open');
 
-          await volumes
-              .delete('f/b')
-              .boundedStep(
-                _bound,
-                'the delete returns without waiting for the open handle',
-              );
+        await volumes
+            .delete('f/b')
+            .boundedStep(
+              _bound,
+              'the delete returns without waiting for the open handle',
+            );
 
-          expect(await volumes.keys('f/'), isEmpty);
-          final second = await volumes.create(
-            'f/b',
-            form: VolumeForm.directory,
-          ) as VolumeOpfsDirectory;
-          expect(second.path, isNot(first.path));
-          expect(await _workerAsk(worker, _message('close')), 'closed');
+        expect(await volumes.keys('f/'), isEmpty);
+        final second = await volumes.create(
+          'f/b',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        expect(second.path, isNot(first.path));
+        expect(await _workerAsk(worker, _message('close')), 'closed');
 
-          await backend.capabilities.leftovers!.sweep();
-          expect(await _folderAt(first.path), isNull);
-        },
-        timeout: t(20),
-      );
+        await backend.capabilities.leftovers!.sweep();
+        expect(await _folderAt(first.path), isNull);
+      }, timeout: t(20));
 
       test('law 6: a copy fills the destination; a second instance sweeping '
           'meanwhile leaves it alone; a copy that fails before its commit is '
@@ -416,7 +416,7 @@ void runVolumesBattery() {
           'src',
           form: VolumeForm.directory,
         ) as VolumeOpfsDirectory;
-        if (!web_backend.IndexedDbBackend.canCreateWritable) {
+        if (!indexedDbBackendCanCreateWritable()) {
           await expectLater(
             volumes.copyTo('src', volumes, 'dst'),
             throwsA(isA<CapabilityMissingError>()),
@@ -470,7 +470,7 @@ void runVolumesBattery() {
             'net',
             form: VolumeForm.directory,
           ) as VolumeOpfsDirectory;
-          if (!web_backend.IndexedDbBackend.canCreateWritable) {
+          if (!indexedDbBackendCanCreateWritable()) {
             await expectLater(
               volumes.copyTo('net', volumes, 'net2'),
               throwsA(isA<CapabilityMissingError>()),
@@ -503,7 +503,7 @@ void runVolumesBattery() {
             'big',
             form: VolumeForm.directory,
           ) as VolumeOpfsDirectory;
-          if (!web_backend.IndexedDbBackend.canCreateWritable) {
+          if (!indexedDbBackendCanCreateWritable()) {
             await expectLater(
               volumes.copyTo('big', volumes, 'big2'),
               throwsA(isA<CapabilityMissingError>()),
@@ -559,7 +559,7 @@ void runVolumesBattery() {
             'wr',
             form: VolumeForm.directory,
           ) as VolumeOpfsDirectory;
-          if (!web_backend.IndexedDbBackend.canCreateWritable) {
+          if (!indexedDbBackendCanCreateWritable()) {
             await expectLater(
               volumes.copyTo('wr', volumes, 'wr2'),
               throwsA(isA<CapabilityMissingError>()),
@@ -602,7 +602,7 @@ void runVolumesBattery() {
         ) as VolumeOpfsDirectory;
         await _removeFolder(source.path);
 
-        if (!web_backend.IndexedDbBackend.canCreateWritable) {
+        if (!indexedDbBackendCanCreateWritable()) {
           await expectLater(
             volumes.copyTo('gone', volumes, 'gone2'),
             throwsA(isA<CapabilityMissingError>()),
@@ -637,7 +637,7 @@ void runVolumesBattery() {
         await cellar.volumes.create('p/a', form: VolumeForm.directory);
         await cellar.volumes.create('p/b', form: VolumeForm.directory);
 
-        if (!web_backend.IndexedDbBackend.canCreateWritable) {
+        if (!indexedDbBackendCanCreateWritable()) {
           await expectLater(
             cellar.moveBucket(fromBucket: 'main', toBucket: 'other'),
             throwsA(isA<CapabilityMissingError>()),
@@ -1001,6 +1001,49 @@ void runVolumesBattery() {
         expect(await _tombstoneKeys(databaseName), isEmpty);
       });
 
+      test('size answers for the deleted key and another live volume while '
+          'the delete is blocked', () async {
+        final blocked = await volumes.create('db/blocked') as VolumeIndexedDb;
+        final blocker = await engineOpens(blocked.databaseName);
+        final live = await volumes.create('db/live') as VolumeIndexedDb;
+        await engineOpens(live.databaseName, bytes: 25);
+
+        await volumes
+            .delete('db/blocked')
+            .boundedStep(_bound, 'the delete finishes');
+
+        expect(
+          await volumes
+              .size('db/blocked')
+              .boundedStep(_bound, 'the deleted key answers'),
+          0,
+        );
+        expect(
+          await volumes
+              .size('db/live')
+              .boundedStep(_bound, 'the live key answers'),
+          25,
+        );
+        expect(await _engineCounts(blocker), 1);
+      });
+
+      test('copy of a live volume answers while a delete is blocked', () async {
+        final blocked = await volumes.create('db/blocked') as VolumeIndexedDb;
+        await engineOpens(blocked.databaseName);
+        final live = await volumes.create('db/live') as VolumeIndexedDb;
+        await engineOpens(live.databaseName, bytes: 12);
+
+        await volumes
+            .delete('db/blocked')
+            .boundedStep(_bound, 'the delete finishes');
+
+        await volumes
+            .copyTo('db/live', volumes, 'db/copy')
+            .boundedStep(_bound, 'the copy finishes');
+        final copy = await volumes.create('db/copy') as VolumeIndexedDb;
+        expect(await _engineReads(copy.databaseName), 12);
+      });
+
       test('the sweep of a reopen removes the database a tombstone names, '
           'and returns while a connection still holds it', () async {
         final volume = await volumes.create('db/a') as VolumeIndexedDb;
@@ -1038,14 +1081,25 @@ void runVolumesBattery() {
             _bound,
             'the sweep returns while the database is blocked',
           );
-          expect(await _databaseNames(), contains(volume.databaseName));
+          expect(
+            await _reservedVolumeKeys(databaseName),
+            contains('.tombstone/${volume.databaseName}'),
+          );
+          final settled = indexedDbBackendSettled(reopened);
+          var isSettled = false;
+          unawaited(settled.then((_) => isSettled = true));
+          await eventLoopTurn();
+          expect(
+            isSettled,
+            isFalse,
+            reason: 'the removal settled while the delete was blocked',
+          );
 
           final probe = _TombstoneDeleteProbe(databaseName);
           try {
             engine.close();
             held.remove(engine);
-            await indexedDbBackendSettled(reopened)
-                .boundedStep(_bound, 'the removal settles');
+            await settled.boundedStep(_bound, 'the removal settles');
             expect(
               probe.hit,
               isTrue,
@@ -1709,7 +1763,13 @@ Future<List<int>> _readFile(String path, String name) async {
 const _holdingWorkerSource = r'''
 self.onmessage = async (e) => {
   try {
-    if (e.data.op === 'open') {
+    if (e.data.op === 'probe') {
+      const has =
+        typeof self.FileSystemFileHandle !== 'undefined' &&
+        typeof self.FileSystemFileHandle.prototype.createSyncAccessHandle ===
+          'function';
+      self.postMessage(has ? 'yes' : 'no');
+    } else if (e.data.op === 'open') {
       let dir = await navigator.storage.getDirectory();
       for (const seg of e.data.path.split('/')) {
         dir = await dir.getDirectoryHandle(seg);

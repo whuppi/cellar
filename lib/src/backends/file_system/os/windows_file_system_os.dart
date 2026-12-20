@@ -131,7 +131,7 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     Duration wait = storeLockWait,
   }) async {
     var created = false;
-    return retryLock(path, wait, () async {
+    Future<StoreLock?> tryOpenAndLock() async {
       final RandomAccessFile handle;
       try {
         handle = await File(path).open(mode: FileMode.append);
@@ -139,7 +139,7 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
         if (created) Error.throwWithStackTrace(error, stack);
         created = true;
         await createLockFile(path);
-        return null;
+        return tryOpenAndLock();
       }
       try {
         await handle.lock(FileLock.exclusive, _lockedByte, _lockedByte + 1);
@@ -149,7 +149,9 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
         Error.throwWithStackTrace(error, stack);
       }
       return _WindowsLock(handle);
-    });
+    }
+
+    return retryLock(path, wait, tryOpenAndLock);
   }
 
   /// The name a delete renames [filePath] to before it removes it: the path,

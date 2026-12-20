@@ -448,34 +448,6 @@ else
 $(error COMPILER must be js or dart2wasm, not $(COMPILER))
 endif
 
-# Host-side deadline on the web row's dart test command, in seconds: twice the
-# measured run of one cell. A cell is the host OS, browser, browser version
-# class (newest or floor), and compiler. Measured on 2026-12-20 on macOS arm64
-# (Darwin 27.3) at SLOWDOWN=6, the CI row's factor: macOS + newest Chrome,
-# js and dart2wasm. The deadline guards against a page that stopped, whose own
-# bounds cannot fire. A cell with no measurement gets no host deadline; its CI
-# row's timeout_minutes guards it until a CI run measures it. VARIANT shares
-# the cell's browser, version and compiler. Pass BROWSER_VERSION=floor for a
-# floor build.
-WEB_HOST_OS ?= $(shell uname -s)
-ifeq ($(WEB_HOST_OS),Darwin)
-WEB_HOST_OS := macos
-else ifeq ($(WEB_HOST_OS),Linux)
-WEB_HOST_OS := linux
-else ifneq (,$(filter MINGW% MSYS% CYGWIN%,$(WEB_HOST_OS)))
-WEB_HOST_OS := windows
-endif
-
-BROWSER_VERSION ?= newest
-ifeq ($(filter $(BROWSER_VERSION),newest floor),)
-$(error BROWSER_VERSION must be newest or floor, not $(BROWSER_VERSION))
-endif
-
-WEB_MEASURED_macos_chrome_newest_js := 146
-WEB_MEASURED_macos_chrome_newest_dart2wasm := 139
-WEB_MEASURED := $(WEB_MEASURED_$(WEB_HOST_OS)_$(BROWSER)_$(BROWSER_VERSION)_$(COMPILER))
-WEB_DEADLINE := $(if $(WEB_MEASURED),$(shell echo $$(( $(WEB_MEASURED) * 2 ))))
-
 test-web:
 	@echo "=== Web: batteries + IndexedDB + Blob in real $(BROWSER), variant $(VARIANT) (dart test) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
@@ -487,15 +459,7 @@ test-web:
 	fi; \
 	CI_ROOT=$$(bash tool/ci_tool.sh --root); \
 	rm -f $(TEST_RESULTS_DIR)/web.json; \
-	DEADLINE="$(WEB_DEADLINE)"; \
-	run_web() { \
-	  if [ -n "$$DEADLINE" ]; then \
-	    bash -c '. "$$1/tool/ci/wait_lib.sh"; BOUNDED_SUBJECT="web dart test" bounded "$$2" env PATH="$$1/tool:$$PATH" "$${@:3}"' bash "$$CI_ROOT" "$$DEADLINE" "$$@"; \
-	  else \
-	    env PATH="$$CI_ROOT/tool:$$PATH" "$$@"; \
-	  fi; \
-	}; \
-	run_web $(DART) test $(TIMEOUT) -p $(BROWSER) $(COMPILER_FLAG) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
+	env PATH="$$CI_ROOT/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) $(COMPILER_FLAG) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
 	$(DART) "$$CI_ROOT/tool/web_report_check.dart" $(TEST_RESULTS_DIR)/web.json $(BROWSER)
 
 # Names every test that started in a run and never finished, from the json

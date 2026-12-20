@@ -170,12 +170,6 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
-    call: 'web member IDBFactory.databases',
-    owner: 'IDBFactory.prototype',
-    property: 'databases',
-    excepted: false,
-  ),
-  (
     call: 'web member IDBFactory.deleteDatabase',
     owner: 'IDBFactory.prototype',
     property: 'deleteDatabase',
@@ -368,12 +362,6 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
-    call: 'web member ReadableStreamDefaultReader.read',
-    owner: 'ReadableStreamDefaultReader.prototype',
-    property: 'read',
-    excepted: false,
-  ),
-  (
     call: 'web member StorageManager.getDirectory',
     owner: 'StorageManager.prototype',
     property: 'getDirectory',
@@ -455,6 +443,12 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web name persisted',
     owner: 'StorageManager.prototype',
     property: 'persisted',
+    excepted: false,
+  ),
+  (
+    call: 'web name read',
+    owner: 'ReadableStreamDefaultReader.prototype',
+    property: 'read',
     excepted: false,
   ),
   (
@@ -650,12 +644,6 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web type MessageEvent',
     owner: '',
     property: 'MessageEvent',
-    excepted: false,
-  ),
-  (
-    call: 'web type ReadableStreamDefaultReader',
-    owner: '',
-    property: 'ReadableStreamDefaultReader',
     excepted: false,
   ),
   (

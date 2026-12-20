@@ -99,6 +99,7 @@ void registerFileSystemOsTests() {
         dir.path,
         os: WindowsFileSystemOs(),
       );
+      addTearDown(backend.dispose);
 
       await backend.write('doc', Uint8List.fromList([1, 2, 3]));
       await backend.delete('doc');
@@ -119,6 +120,7 @@ void registerFileSystemOsTests() {
         dir.path,
         os: WindowsFileSystemOs(),
       );
+      addTearDown(backend.dispose);
 
       await backend.write('k', Uint8List.fromList([1]));
       await backend.writeStream('k', Stream.value(Uint8List.fromList([9, 9])));
@@ -251,6 +253,7 @@ void registerFileSystemOsTests() {
         final dir = await makeTempDir('os_seam_win_');
         addTearDown(() => dir.delete(recursive: true));
         final backend = FileSystemBackend(dir.path);
+        addTearDown(backend.dispose);
         final old = Uint8List(300000)..fillRange(0, 300000, 7);
         await backend.write('k', old);
 
@@ -375,6 +378,7 @@ void registerFileSystemOsTests() {
           excludeFromBackup: true,
           os: os,
         );
+        addTearDown(backend.dispose);
 
         // First write applies the exclusion lazily.
         await backend.write('a/b', Uint8List.fromList([1]));

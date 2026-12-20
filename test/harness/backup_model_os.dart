@@ -1,6 +1,9 @@
 // vm-only: extends the OS port, whose default implementation imports dart:io.
+import 'dart:io';
+
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 
 /// The systems whose backup rule the model states.
 enum BackupSystem { apple, android, linux, windows }
@@ -11,16 +14,22 @@ enum BackupSystem { apple, android, linux, windows }
 ///
 /// The rules: Apple backs a folder up unless it carries the exclusion that
 /// [excludeFromBackup] set. Android backs up anything outside the folders in
-/// [noBackupPlaces]. Linux and Windows have no system backup.
-final class BackupModelOs extends PosixFileSystemOs {
-  BackupModelOs(this.system, {this.noBackupPlaces = const {}});
+/// `noBackupPlaces`. Linux and Windows have no system backup.
+abstract interface class BackupModelOs implements FileSystemOs {
+  factory BackupModelOs(
+    BackupSystem system, {
+    Set<String> noBackupPlaces = const {},
+  }) => Platform.isWindows
+      ? _WindowsBackupModelOs(system, noBackupPlaces)
+      : _PosixBackupModelOs(system, noBackupPlaces);
 
-  /// The system this model stands for.
-  final BackupSystem system;
+  /// Whether the system's backup would take [folder].
+  bool wouldBackUp(String folder);
+}
 
-  /// The folders the system's backup skips on Android.
-  final Set<String> noBackupPlaces;
-
+mixin _BackupModel on FileSystemOs {
+  BackupSystem get system;
+  Set<String> get noBackupPlaces;
   final Set<String> _excluded = {};
 
   @override
@@ -30,10 +39,31 @@ final class BackupModelOs extends PosixFileSystemOs {
     return true;
   }
 
-  /// Whether the system's backup would take [folder].
   bool wouldBackUp(String folder) => switch (system) {
     BackupSystem.apple => !_excluded.contains(folder),
     BackupSystem.android => !noBackupPlaces.contains(folder),
     BackupSystem.linux || BackupSystem.windows => false,
   };
+}
+
+final class _PosixBackupModelOs extends PosixFileSystemOs
+    with _BackupModel
+    implements BackupModelOs {
+  _PosixBackupModelOs(this.system, this.noBackupPlaces);
+
+  @override
+  final BackupSystem system;
+  @override
+  final Set<String> noBackupPlaces;
+}
+
+final class _WindowsBackupModelOs extends WindowsFileSystemOs
+    with _BackupModel
+    implements BackupModelOs {
+  _WindowsBackupModelOs(this.system, this.noBackupPlaces);
+
+  @override
+  final BackupSystem system;
+  @override
+  final Set<String> noBackupPlaces;
 }

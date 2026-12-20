@@ -31,6 +31,9 @@ abstract class Disk {
 
   /// Every file under the root, relative, sorted.
   Future<List<String>> files();
+
+  /// Releases the backend's owner lock before its folder is removed.
+  Future<void> dispose();
 }
 
 class FakeDisk implements Disk {
@@ -62,6 +65,9 @@ class FakeDisk implements Disk {
       if (entry.isFile && !entry.path.startsWith('/s/.cellar/'))
         entry.path.substring('/s/'.length),
   ]..sort();
+
+  @override
+  Future<void> dispose() => backend.dispose();
 }
 
 class RealDisk implements Disk {
@@ -86,6 +92,9 @@ class RealDisk implements Disk {
         // In key form: Windows lists with backslashes.
         entity.path.substring(root.path.length + 1).replaceAll(r'\', '/'),
   ].where((path) => !path.startsWith('.cellar/')).toList()..sort();
+
+  @override
+  Future<void> dispose() => backend.dispose();
 }
 
 void registerFileSystemForeignFilesTests() {
@@ -173,6 +182,7 @@ void registerFileSystemForeignFilesTests() {
       group('a caller\'s object named like a file of cellar $where', () {
         late Disk disk;
         setUp(() => disk = create());
+        tearDown(() => disk.dispose());
 
         for (final MapEntry(key: label, value: (name, content))
             in foreign.entries) {

@@ -229,29 +229,14 @@ class _RawIndexedDbBackend
   }
 
   /// The refusal for a store newer than this build: `found` is the database's
-  /// version, from the browser's list or by opening it without a version
-  /// (which changes nothing). A browser that says neither gets the first
-  /// version above this build's.
+  /// version, read by opening it without a version. A browser that says
+  /// nothing gets the first version above this build's.
   Future<IncompatibleStoreError> _newerStoreError() async {
-    final found = await _listedVersion() ?? await _openedVersion();
+    final found = await _openedVersion();
     return newerIndexedDbSchemaError(
       found: found ?? indexedDbSchemaVersion + 1,
       opensNewest: indexedDbSchemaVersion,
     );
-  }
-
-  Future<int?> _listedVersion() async {
-    try {
-      final infos = await _indexedDb.databases().toDart;
-      for (final info in infos.toDart) {
-        if (info.name == _databaseName) {
-          return wholeNumberOf(info.version);
-        }
-      }
-    } catch (_) {
-      // A browser that cannot list its databases: read the version below.
-    }
-    return null;
   }
 
   Future<int?> _openedVersion() async {
@@ -262,6 +247,10 @@ class _RawIndexedDbBackend
     } catch (_) {
       return null;
     }
+    request.onupgradeneeded = ((web.IDBVersionChangeEvent event) {
+      if (event.oldVersion != 0) return;
+      request.transaction?.abort();
+    }).toJS;
     request.onsuccess = ((web.Event _) {
       final db = request.result as web.IDBDatabase;
       final version = db.version;
@@ -1284,12 +1273,15 @@ class _RawIndexedDbBackend
       try {
         final crc = _verifyReads && v.record.crc32 != null ? Crc32() : null;
         for (final blob in v.parts) {
-          final reader =
-              blob.stream().getReader() as web.ReadableStreamDefaultReader;
+          final JSObject reader = blob.stream().getReader();
           while (true) {
-            final result = await reader.read().toDart;
-            if (result.done) break;
-            final bytes = (result.value! as JSUint8Array).toDart;
+            final result = await reader
+                .callMethod<JSPromise<JSObject>>('read'.toJS)
+                .toDart;
+            if (result.getProperty<JSBoolean>('done'.toJS).toDart) break;
+            final bytes =
+                (result.getProperty<JSAny?>('value'.toJS)! as JSUint8Array)
+                    .toDart;
             crc?.add(bytes);
             yield bytes;
           }

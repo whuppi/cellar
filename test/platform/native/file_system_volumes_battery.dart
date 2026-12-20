@@ -74,6 +74,7 @@ void registerFileSystemVolumesTests() {
       test('a delete cuts off an engine that holds a file open, and the next '
           'volume of the key is another place', () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
+        addTearDown(backend.dispose);
         final host = hostOf(backend);
         final first = await host.create('db/a') as VolumeDirectory;
         await _engineWrites(first, 'data', [1, 2, 3]);
@@ -138,6 +139,8 @@ void registerFileSystemVolumesTests() {
         () async {
           final a = FileSystemBackend('${tempDir.path}/main');
           final b = FileSystemBackend('${tempDir.path}/main');
+          addTearDown(a.dispose);
+          addTearDown(b.dispose);
           for (var i = 0; i < 50; i++) {
             final key = 'race/k$i';
             final answers = await Future.wait([
@@ -152,6 +155,7 @@ void registerFileSystemVolumesTests() {
 
       test('a key and a key below it are both volumes at once', () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
+        addTearDown(backend.dispose);
         final host = hostOf(backend);
         final outer = await host.create('a');
         final inner = await host.create('a/b');
@@ -168,6 +172,7 @@ void registerFileSystemVolumesTests() {
 
       test('a volume and an object may have the same key', () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
+        addTearDown(backend.dispose);
         await backend.write('k', _bytes(10));
         final volume = await hostOf(backend).create('k');
         await _engineWrites(volume, 'f', _bytes(50));
@@ -230,6 +235,8 @@ void registerFileSystemVolumesTests() {
         final withVolumes = await open('${tempDir.path}/with');
         final plainOther = FileSystemBackend('${tempDir.path}/plain/cache');
         final withOther = FileSystemBackend('${tempDir.path}/with/cache');
+        addTearDown(plainOther.dispose);
+        addTearDown(withOther.dispose);
         final before = await snapshot(withVolumes, withOther);
         expect(before, await snapshot(plain, plainOther));
 
@@ -479,6 +486,8 @@ void registerFileSystemVolumesTests() {
       test('copy and move across two roots', () async {
         final a = FileSystemBackend('${tempDir.path}/rootA/main');
         final b = FileSystemBackend('${tempDir.path}/rootB/main');
+        addTearDown(a.dispose);
+        addTearDown(b.dispose);
         final volume = await hostOf(a).create('k');
         await _engineWrites(volume, 'f', [1, 2]);
 
@@ -496,6 +505,7 @@ void registerFileSystemVolumesTests() {
 
       test('a copy to a host of another kind is an ArgumentError', () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
+        addTearDown(backend.dispose);
         await hostOf(backend).create('k');
         await expectLater(
           hostOf(backend).copyTo('k', _OtherHost(), 'k'),

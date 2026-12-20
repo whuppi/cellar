@@ -98,7 +98,7 @@ String? soakProblem(ObjectInfo head, Uint8List bytes) {
 
 /// One look at every soak key through [backend]: the problems it found, and
 /// how many keys it could check. A key that changed between the reads, which
-/// its time shows, is skipped.
+/// its etag shows (its size and time where the store has none), is skipped.
 Future<({List<String> problems, int checked})> sampleSoak(
   FileSystemBackend backend,
 ) async {
@@ -114,7 +114,12 @@ Future<({List<String> problems, int checked})> sampleSoak(
       continue;
     }
     final second = await backend.head(key);
-    if (second == null || second.lastModified != first.lastModified) continue;
+    if (second == null) continue;
+    final unchanged = first.etag != null || second.etag != null
+        ? first.etag == second.etag
+        : first.size == second.size &&
+              first.lastModified == second.lastModified;
+    if (!unchanged) continue;
     checked++;
     final problem = soakProblem(first, bytes);
     if (problem != null) problems.add(problem);

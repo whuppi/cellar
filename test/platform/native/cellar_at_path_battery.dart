@@ -323,13 +323,15 @@ void registerCellarAtPathTests() {
         // A version 1.0.0 bucket: an encrypted object and no record of 2.0.0's
         // (so no sweep has completed in it), with a decrypted temp beside it.
         final bucketDir = '${tempDir.path}/default';
+        final layerInner = FileSystemBackend(bucketDir);
         final layer = EncryptedBackend(
-          inner: FileSystemBackend(bucketDir),
+          inner: layerInner,
           encryptor: FakeEncryptor(),
           keyResolver: const FixedKeyResolver('key'),
         );
         await layer.write('k', _secret);
         await layer.dispose();
+        await layerInner.dispose();
         // A version 1.0.0 store has no mark of the encryption layer.
         File('$bucketDir/${keys.encryptedStateKey}').deleteSync();
         final bucket = FileSystemBackend(bucketDir);

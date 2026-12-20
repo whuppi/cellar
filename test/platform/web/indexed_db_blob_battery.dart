@@ -11,7 +11,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     as web_backend
-    show IndexedDbBackend;
+    show IndexedDbBackend, indexedDbBackendCanCreateWritable;
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show decryptTempMarker;
@@ -52,6 +52,26 @@ void runIndexedDbBlobBattery() {
       final buffer = await response.arrayBuffer().toDart;
       expect(buffer.toDart.asUint8List(), equals(data));
 
+      // The small object keeps the Range path, which browsers answer here.
+      final ranged = await web.window
+          .fetch(
+            handle.uri.toString().toJS,
+            web.RequestInit(
+              headers: web.Headers()
+                ..append(
+                  'Range',
+                  'bytes=${data.length - 16}-${data.length - 1}',
+                ),
+            ),
+          )
+          .toDart;
+      expect(ranged.status, 206);
+      final rangedBuffer = await ranged.arrayBuffer().toDart;
+      expect(
+        rangedBuffer.toDart.asUint8List(),
+        equals(data.sublist(data.length - 16)),
+      );
+
       await handle.dispose();
     });
 
@@ -87,10 +107,10 @@ void runIndexedDbBlobBattery() {
         // Reserve room beyond the object's own bytes for IndexedDB records
         // and staging around the parts before promising the success path.
         const headroomMargin = 64 * 1024 * 1024;
-        final estimate = await web.window.navigator.storage.estimate().toDart;
-        final headroom = estimate.quota - estimate.usage;
-        final fits = headroom >= total + headroomMargin;
-        final tail = Uint8List.fromList(
+        final bool? fits = _hasStorageEstimate()
+            ? await _headroomFits(total + headroomMargin)
+            : null;
+        final expectedTail = Uint8List.fromList(
           List<int>.generate(16, (i) => 0xA0 + i),
         );
 
@@ -99,47 +119,33 @@ void runIndexedDbBlobBattery() {
           for (var i = 0; i < pieces; i++) {
             final piece = Uint8List(pieceSize)..fillRange(0, pieceSize, i);
             if (i == pieces - 1) {
-              piece.setRange(pieceSize - 16, pieceSize, tail);
+              piece.setRange(pieceSize - 16, pieceSize, expectedTail);
             }
             yield piece;
           }
         }
 
-        if (!fits) {
+        if (fits == false) {
           await expectLater(
             backend.writeStream('media/large', object()),
             throwsA(isA<StorageFullError>()),
           );
-          expect(await backend.exists('media/large'), isFalse);
-          expect(await _recordKeys('cellar_blob_large'), isEmpty);
-          expect(await rawPartRows('cellar_blob_large'), isEmpty);
-          await backend.write('media/after', Uint8List.fromList([1, 2, 3]));
-          expect(
-            await backend.read('media/after'),
-            Uint8List.fromList([1, 2, 3]),
-          );
-          await backend.delete('media/after');
+          await _expectFullStore(backend);
+          return;
+        }
+        if (fits == null) {
+          try {
+            await backend.writeStream('media/large', object());
+          } on StorageFullError {
+            await _expectFullStore(backend);
+            return;
+          }
+          await _expectStoredAndReadable(backend, total, expectedTail);
           return;
         }
 
         await backend.writeStream('media/large', object());
-        final handle = await backend.materialize('media/large');
-        try {
-          final response = await web.window
-              .fetch(
-                handle.uri.toString().toJS,
-                web.RequestInit(
-                  headers: web.Headers()
-                    ..append('Range', 'bytes=${total - 16}-${total - 1}'),
-                ),
-              )
-              .toDart;
-          final buffer = await response.arrayBuffer().toDart;
-          expect(buffer.toDart.asUint8List(), equals(tail));
-        } finally {
-          await handle.dispose();
-          await backend.delete('media/large');
-        }
+        await _expectStoredAndReadable(backend, total, expectedTail);
       },
       // The test writes 600 MiB twice, so its time follows the disk: 6.8 to 21.7 s over eight runs on one machine, the slow ones beside another suite or right after another run of this test. The bound is 60, the longest a test may state: 2.8 times the slowest run.
       timeout: t(60),
@@ -442,6 +448,68 @@ void runIndexedDbBlobBattery() {
   });
 }
 
+/// Whether `navigator.storage.estimate` is available, without naming the user
+/// agent: Safari 15.4 has `navigator.storage` but no `estimate`.
+bool _hasStorageEstimate() {
+  final navigator = globalContext.getProperty<JSAny?>('navigator'.toJS);
+  if (navigator.isUndefinedOrNull) return false;
+  final storage = (navigator! as JSObject).getProperty<JSAny?>('storage'.toJS);
+  if (storage.isUndefinedOrNull) return false;
+  return (storage! as JSObject).has('estimate');
+}
+
+Future<bool> _headroomFits(int needed) async {
+  final estimate = await web.window.navigator.storage.estimate().toDart;
+  return estimate.quota - estimate.usage >= needed;
+}
+
+/// The full-store outcome of the 600 MiB write: nothing of the object was
+/// left behind, and the store still takes, reads and deletes an object.
+Future<void> _expectFullStore(IndexedDbBackend backend) async {
+  expect(await backend.exists('media/large'), isFalse);
+  expect(await _recordKeys('cellar_blob_large'), isEmpty);
+  expect(await rawPartRows('cellar_blob_large'), isEmpty);
+  await backend.write('media/after', Uint8List.fromList([1, 2, 3]));
+  expect(await backend.read('media/after'), Uint8List.fromList([1, 2, 3]));
+  await backend.delete('media/after');
+}
+
+/// The success outcome of the 600 MiB write: the URL streams every byte and
+/// ends with the tail the object was written with.
+Future<void> _expectStoredAndReadable(
+  IndexedDbBackend backend,
+  int total,
+  Uint8List expectedTail,
+) async {
+  final handle = await backend.materialize('media/large');
+  try {
+    // Firefox 126.0 leaves Range on a 600 MiB Blob URL unanswered; a plain fetch answers.
+    final response = await web.window.fetch(handle.uri.toString().toJS).toDart;
+    expect(response.status, 200);
+    final reader =
+        response.body!.getReader() as web.ReadableStreamDefaultReader;
+    var count = 0;
+    final last = <int>[];
+    while (true) {
+      final result = await reader.read().toDart;
+      if (result.done) break;
+      final chunk = (result.value! as JSUint8Array).toDart;
+      count += chunk.length;
+      last.addAll(
+        chunk.length <= 16 ? chunk : chunk.sublist(chunk.length - 16),
+      );
+      if (last.length > 16) {
+        last.removeRange(0, last.length - 16);
+      }
+    }
+    expect(count, total);
+    expect(last, equals(expectedTail));
+  } finally {
+    await handle.dispose();
+    await backend.delete('media/large');
+  }
+}
+
 Future<web.Response> _fetch(MaterializedObject handle) =>
     web.window.fetch(handle.uri.toString().toJS).toDart;
 
@@ -481,7 +549,7 @@ Future<web.FileSystemDirectoryHandle?> _handlesOf(String databaseName) async {
 /// Whether this page can write a file of the origin private file system
 /// (`createWritable`), which Safari has from 26. Without it a handle is a Blob
 /// in memory and no file is made.
-bool _writesFiles() => web_backend.IndexedDbBackend.canCreateWritable;
+bool _writesFiles() => web_backend.indexedDbBackendCanCreateWritable();
 
 /// The files [handles] live handles hold: one each where the page writes
 /// files, none where a handle is a Blob in memory.

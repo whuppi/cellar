@@ -1071,30 +1071,6 @@
       }
     },
     {
-      "call": "web member IDBDatabaseInfo.name",
-      "note": "a member of an object with no data of its own"
-    },
-    {
-      "call": "web member IDBDatabaseInfo.version",
-      "note": "a member of an object with no data of its own"
-    },
-    {
-      "call": "web member IDBFactory.databases",
-      "key": "api.IDBFactory.databases",
-      "since": {
-        "chrome": "72",
-        "chrome_android": "72",
-        "firefox": "126",
-        "safari": "14",
-        "safari_ios": "14",
-        "edge": "79",
-        "opera": "60",
-        "samsunginternet_android": "11.0",
-        "webview_android": "72",
-        "firefox_android": "126"
-      }
-    },
-    {
       "call": "web member IDBFactory.deleteDatabase",
       "key": "api.IDBFactory.deleteDatabase",
       "since": {
@@ -1607,30 +1583,6 @@
       }
     },
     {
-      "call": "web member ReadableStreamDefaultReader.read",
-      "key": "api.ReadableStreamDefaultReader.read",
-      "since": {
-        "chrome": "43",
-        "chrome_android": "43",
-        "firefox": "65",
-        "safari": "10",
-        "safari_ios": "10",
-        "edge": "79",
-        "opera": "30",
-        "samsunginternet_android": "4.0",
-        "webview_android": "43",
-        "firefox_android": "65"
-      }
-    },
-    {
-      "call": "web member ReadableStreamReadResult.done",
-      "note": "a member of an object with no data of its own"
-    },
-    {
-      "call": "web member ReadableStreamReadResult.value",
-      "note": "a member of an object with no data of its own"
-    },
-    {
       "call": "web member StorageManager.getDirectory",
       "key": "api.StorageManager.getDirectory",
       "since": {
@@ -1865,6 +1817,22 @@
     {
       "call": "web name prototype",
       "note": "a name of the language"
+    },
+    {
+      "call": "web name read",
+      "key": "api.ReadableStreamDefaultReader.read",
+      "since": {
+        "chrome": "43",
+        "chrome_android": "43",
+        "firefox": "65",
+        "safari": "10",
+        "safari_ios": "10",
+        "edge": "79",
+        "opera": "30",
+        "samsunginternet_android": "4.0",
+        "webview_android": "43",
+        "firefox_android": "65"
+      }
     },
     {
       "call": "web name storage",
@@ -2461,22 +2429,6 @@
         "samsunginternet_android": "1.0",
         "webview_android": "4.4",
         "firefox_android": "4"
-      }
-    },
-    {
-      "call": "web type ReadableStreamDefaultReader",
-      "key": "api.ReadableStreamDefaultReader",
-      "since": {
-        "chrome": "43",
-        "chrome_android": "43",
-        "firefox": "65",
-        "safari": "10",
-        "safari_ios": "10",
-        "edge": "79",
-        "opera": "30",
-        "samsunginternet_android": "4.0",
-        "webview_android": "43",
-        "firefox_android": "65"
       }
     },
     {
