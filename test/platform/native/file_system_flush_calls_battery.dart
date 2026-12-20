@@ -1,5 +1,6 @@
-/// The flushes a write makes, in order: the temp's data once, the rename,
-/// then the folders, each at the bucket's level.
+/// The flushes a write makes, in order: the body and sidecar temps together
+/// in one file flush, the renames, then the folders, each at the bucket's
+/// level.
 library;
 
 import 'dart:io' show FileSystemException;
@@ -67,16 +68,14 @@ void registerFileSystemFlushCallsTests() {
       ) async {
         await act();
         final name = level.name;
-        // Every commit writes the body's temp, then its sidecar: the sidecar's
-        // temp is flushed and renamed over the sidecar, and its folder is
-        // flushed before the body is renamed over the key. Then the folders
-        // the commit created or changed are flushed. The body's temp is not
-        // flushed a second time.
+        // Every commit writes the body's temp and its sidecar: one flush
+        // writes both temps, the sidecar's temp is renamed over the sidecar,
+        // and its folder is flushed before the body is renamed over the key.
+        // Then the folders the commit created or changed are flushed.
         const sidecarTemp =
             '/store/d/k.meta.json${FileSystemBackend.writeTempSuffix}$ownedName';
         expect(disk.events, [
-          'flush $name files=[$temp] folders=[]',
-          'flush $name files=[$sidecarTemp] folders=[]',
+          'flush $name files=[$temp, $sidecarTemp] folders=[]',
           'rename /store/d/k$sidecarSuffix',
           'flush $name files=[] folders=[/store/d]',
           'rename /store/d/k',
@@ -132,8 +131,7 @@ void registerFileSystemFlushCallsTests() {
             '/store/d/k$sidecarSuffix${FileSystemBackend.writeTempSuffix}$ownedName';
         final name = level.name;
         expect(disk.events, [
-          'flush $name files=[$temp] folders=[]',
-          'flush $name files=[$sidecarTemp] folders=[]',
+          'flush $name files=[$temp, $sidecarTemp] folders=[]',
           'rename /store/d/k$sidecarSuffix',
           'flush $name files=[] folders=[/store/d]',
           'rename /store/d/k',

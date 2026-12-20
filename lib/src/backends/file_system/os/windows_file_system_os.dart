@@ -12,10 +12,13 @@
 /// access holds the destination, a rename with POSIX semantics
 /// ([_replaceWithPosixSemantics]).
 ///
-/// Flushing: a file's data is flushed through `dart:io` (the SDK calls
-/// `FlushFileBuffers`). A folder flush is a no-op: the SDK renames with
-/// `MOVEFILE_WRITE_THROUGH`, so a rename has reached the disk when it
-/// returns, and a delete is a rename to a tombstone first.
+/// Flushing: a file's data is written from the cache by
+/// `NtFlushBuffersFileEx(..., FLUSH_FLAGS_NO_SYNC)`, and the device cache is
+/// flushed once per call by `FlushFileBuffers` on the last file the call
+/// names. Both durability levels make that one device flush. A folder flush
+/// is a no-op: the SDK renames with `MOVEFILE_WRITE_THROUGH`, so a rename has
+/// reached the disk when it returns, and a delete is a rename to a tombstone
+/// first.
 library;
 
 import 'dart:ffi';
@@ -71,8 +74,27 @@ Future<T> retryWhileShared<T>(
   }
 }
 
+/// The two flush calls [WindowsFileSystemOs.flush] makes for one file:
+/// `NtFlushBuffersFileEx` with `FLUSH_FLAGS_NO_SYNC`, which writes the file's
+/// cache without synchronizing the device's cache, and `FlushFileBuffers`,
+/// which flushes the device.
+abstract interface class WindowsFlushCalls {
+  /// Writes the cache of the file at [path] without synchronizing the device.
+  Future<void> flushNoSync(String path);
+
+  /// Flushes the device for the file at [path].
+  Future<void> flushSync(String path);
+}
+
 /// See library doc — the delete/rename overrides.
 class WindowsFileSystemOs extends DefaultFileSystemOs {
+  /// Creates the Windows port; [flushCalls] replaces the ntdll calls in a
+  /// test.
+  WindowsFileSystemOs({WindowsFlushCalls? flushCalls})
+    : _flushCalls = flushCalls ?? _defaultFlushCalls();
+
+  final WindowsFlushCalls _flushCalls;
+
   /// Marker injected into a tombstoned file's name, followed by a
   /// microsecond timestamp so leftovers never collide with each other.
   /// A write refuses a key with a segment that contains it, so tombstones
@@ -276,16 +298,14 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     required List<String> folders,
     required Durability level,
   }) async {
-    for (final path in files) {
-      // Opening for append creates a missing file; a flush must not.
-      if (!await File(path).exists()) {
-        throw FileSystemException('flush failed: no such file', path);
-      }
-      final handle = await File(path).open(mode: FileMode.append);
-      try {
-        await handle.flush();
-      } finally {
-        await handle.close();
+    // Every file but the last writes its cache without a device sync; the
+    // last file's FlushFileBuffers flushes the device once for the whole call.
+    for (var i = 0; i < files.length; i++) {
+      final path = files[i];
+      if (i == files.length - 1) {
+        await _flushCalls.flushSync(path);
+      } else {
+        await _flushCalls.flushNoSync(path);
       }
     }
   }
@@ -305,6 +325,103 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     }
   }
 }
+
+WindowsFlushCalls _defaultFlushCalls() =>
+    Platform.isWindows ? const _NtFlushCalls() : const _DartIoFlushCalls();
+
+final class _DartIoFlushCalls implements WindowsFlushCalls {
+  const _DartIoFlushCalls();
+
+  @override
+  Future<void> flushNoSync(String path) => _flushWithIo(path);
+
+  @override
+  Future<void> flushSync(String path) => _flushWithIo(path);
+}
+
+/// The old `dart:io` flush, for a host that cannot call `ntdll.dll` (tests
+/// that run `WindowsFileSystemOs` on another system).
+Future<void> _flushWithIo(String path) async {
+  // Opening for append creates a missing file; a flush must not.
+  if (!await File(path).exists()) {
+    throw FileSystemException('flush failed: no such file', path);
+  }
+  final handle = await File(path).open(mode: FileMode.append);
+  try {
+    await handle.flush();
+  } finally {
+    await handle.close();
+  }
+}
+
+final class _NtFlushCalls implements WindowsFlushCalls {
+  const _NtFlushCalls();
+
+  @override
+  Future<void> flushNoSync(String path) async {
+    final handle = await _openFlushHandle(path);
+    final statusBlock = calloc<UintPtr>(2);
+    try {
+      final status = _ntFlushBuffersFileEx(
+        handle,
+        _flushFlagsNoSync,
+        nullptr,
+        0,
+        statusBlock.cast(),
+      );
+      if (status != 0) throw FileSystemException('flush failed', path);
+    } finally {
+      calloc.free(statusBlock);
+      _closeHandle(handle);
+    }
+  }
+
+  @override
+  Future<void> flushSync(String path) async {
+    final handle = await _openFlushHandle(path);
+    try {
+      if (_flushFileBuffers(handle) == 0) {
+        throw FileSystemException('flush failed', path);
+      }
+    } finally {
+      _closeHandle(handle);
+    }
+  }
+}
+
+Future<int> _openFlushHandle(String path) async {
+  final name = path.toNativeUtf16();
+  final handle = _createFile(
+    name,
+    _genericWrite,
+    _shareRead | _shareWrite | _shareDelete,
+    nullptr,
+    _openExisting,
+    _attributeNormal,
+    0,
+  );
+  calloc.free(name);
+  if (handle == _invalidHandle) {
+    if (!await File(path).exists()) {
+      throw FileSystemException('flush failed: no such file', path);
+    }
+    throw FileSystemException('flush failed', path);
+  }
+  return handle;
+}
+
+/// `FLUSH_FLAGS_NO_SYNC` in Windows' `ntioapi.h`: file data and metadata are
+/// written from the file cache, without synchronizing the storage's cache.
+const int _flushFlagsNoSync = 0x00000002;
+
+final DynamicLibrary _ntdll = DynamicLibrary.open('ntdll.dll');
+
+final int Function(int, int, Pointer<Void>, int, Pointer<Void>)
+_ntFlushBuffersFileEx = _ntdll
+    .lookupFunction<
+      Int32 Function(IntPtr, Uint32, Pointer<Void>, Uint32, Pointer<Void>),
+      int Function(int, int, Pointer<Void>, int, Pointer<Void>)
+    >('NtFlushBuffersFileEx');
 
 final class _WindowsLock implements StoreLock {
   _WindowsLock(this._handle);

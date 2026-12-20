@@ -981,16 +981,18 @@ class FileSystemBackend
   /// [path], or, for [move], the file of an existing object that is renamed
   /// in. The order is what lets [head] tell old from new after a crash:
   ///
-  /// 1. a filled body is written into its temp and flushed, so its size and
-  ///    modification time are final before the rename, and holds no key while
-  ///    it fills; a moved body is not touched, its bytes are not new, and the
-  ///    folders this call created are flushed, since the rename removes the
-  ///    source name. Steps 2 to 5 run in the queue for [path] ([_commitObject]):
-  ///    two writes of one key commit one after the other, each whole, and the
-  ///    last to commit wins;
-  /// 2. a sidecar is committed (temp, flush, rename, folder flush) that
-  ///    names the body's identity as current and the identity of the body
-  ///    now at [path] as previous, with the metadata of each;
+  /// 1. a filled body is written into its temp, its size and modification
+  ///    time final before the rename, and holds no key while it fills; its
+  ///    flush waits for the sidecar's temp so one call carries both; a moved
+  ///    body is not touched, its bytes are not new, and the folders this call
+  ///    created are flushed, since the rename removes the source name. Steps
+  ///    2 to 5 run in the queue for [path] ([_commitObject]): two writes of
+  ///    one key commit one after the other, each whole, and the last to commit
+  ///    wins;
+  /// 2. a sidecar is committed (temp, one flush that carries the filled
+  ///    body's temp too, rename, folder flush) that names the body's identity
+  ///    as current and the identity of the body now at [path] as previous,
+  ///    with the metadata of each;
   /// 3. the body file is renamed over [path]: the one commit point;
   /// 4. a moved body's source name that is still there and names the moved
   ///    file (a crash had left two names, and a rename between them does
@@ -1080,7 +1082,6 @@ class FileSystemBackend
       // CRC to tell two bodies apart is computed by the commit.
       final wantCrc = checksum || contentType != null || metadata.isNotEmpty;
       crc = await body.fill(bodyPath, wantCrc: wantCrc);
-      await _os.flush(files: [bodyPath], folders: const [], level: durability);
     } catch (error, stack) {
       await _removeTemps(temps);
       Error.throwWithStackTrace(error, stack);
@@ -1264,7 +1265,12 @@ class FileSystemBackend
           extra: old.extra,
         ),
       );
-      await _commitSidecar(sidecarPath, sidecar, temps);
+      await _commitSidecar(
+        sidecarPath,
+        sidecar,
+        temps,
+        bodyTemp: moved ? null : bodyPath,
+      );
       committedSidecar = !hadSidecar;
 
       try {
@@ -1416,17 +1422,26 @@ class FileSystemBackend
 
   /// Writes [sidecar] to [sidecarPath] the way a body is written: a temp,
   /// flushed, renamed over, and the folder flushed. The temp joins [temps] so
-  /// a failure can remove it.
+  /// a failure can remove it. When [bodyTemp] is given it is flushed in the
+  /// same call as the sidecar's temp.
   Future<void> _commitSidecar(
     String sidecarPath,
     Sidecar sidecar,
-    List<String> temps,
-  ) async {
+    List<String> temps, {
+    String? bodyTemp,
+  }) async {
     await _ownership();
     final temp = '$sidecarPath$writeTempSuffix${_tempName()}';
     temps.add(temp);
     await _os.writeFile(temp, Uint8List.fromList(sidecar.encode()));
-    await _os.flush(files: [temp], folders: const [], level: durability);
+    // The body temp and the sidecar temp must both be on disk before either
+    // rename publishes them; one flush carries both so Windows spends one
+    // device flush on the pair.
+    await _os.flush(
+      files: [if (bodyTemp != null) bodyTemp, temp],
+      folders: const [],
+      level: durability,
+    );
     await _os.renameOver(temp, sidecarPath);
     await _flushFolders({_parentOf(sidecarPath)});
   }

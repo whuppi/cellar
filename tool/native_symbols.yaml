@@ -112,6 +112,10 @@ FlushFileBuffers:
   since: { windows: "5.1" }
   source:
     windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers", quote: "Minimum supported client | Windows XP [desktop apps | UWP apps]" }
+NtFlushBuffersFileEx:
+  since: { windows: "6.2" }
+  source:
+    windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntflushbuffersfileex", quote: "Minimum supported client | Windows 8" }
 SetFileInformationByHandle:
   since: { windows: "6.0" }
   source:

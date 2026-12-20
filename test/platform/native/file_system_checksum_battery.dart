@@ -353,9 +353,9 @@ void registerFileSystemChecksumTests() {
       expect(await disk.fileExists('/store/plain.meta.json'), isTrue);
       // Derived from the two-file commit, the same with the flag or without it.
       // Renames: the sidecar's temp over the sidecar, then the body's temp over
-      // the key: 2. Flushes: the body's temp, the sidecar's temp, the sidecar's
-      // folder, then the commit's folders: 4.
-      expect(plain, (renames: 2, flushes: 4));
+      // the key: 2. Flushes: one call carries the body temp and the sidecar
+      // temp, then the sidecar's folder, then the commit's folders: 3.
+      expect(plain, (renames: 2, flushes: 3));
       expect(checked, plain);
       expect(withMetadata, plain);
       // Only the CRC differs: the sidecar of the checksum write holds one, the

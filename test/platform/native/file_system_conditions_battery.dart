@@ -305,8 +305,9 @@ bool _bodyTempRename(String from, String to) =>
 
 bool _sidecarRename(String from, String to) => to.endsWith('.meta.json');
 
-bool _bodyTempFlush(List<String> files) =>
-    files.any((file) => file.contains(FileSystemBackend.writeTempSuffix));
+bool _bodyTempWrite(String path) =>
+    path.contains(FileSystemBackend.writeTempSuffix) &&
+    !path.contains('.meta.json');
 
 Future<void> _expectObject(
   FileSystemBackend backend,
@@ -346,7 +347,7 @@ void _twoInstances() {
         'overwrites the key, and leaves that write whole', () async {
       await a.write('k', _bytes(10, 1), _by('first'));
       final etag = (await a.head('k'))!.etag!;
-      final held = disk.holdNextFlush(_bodyTempFlush);
+      final held = disk.holdNextWrite(_bodyTempWrite);
       final writeA = a.write('k', _bytes(20, 2), _by('a', ifMatch: etag));
       await held.reached.boundedStep(_bound, 'the held call reaches its hold');
 
@@ -368,7 +369,7 @@ void _twoInstances() {
 
     test('an ifAbsent write held after its fill fails when the other '
         'instance creates the key, and leaves that write whole', () async {
-      final held = disk.holdNextFlush(_bodyTempFlush);
+      final held = disk.holdNextWrite(_bodyTempWrite);
       final writeA = a.write('k', _bytes(20, 2), _by('a', ifAbsent: true));
       await held.reached.boundedStep(_bound, 'the held call reaches its hold');
 

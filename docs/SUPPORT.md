@@ -191,6 +191,7 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol CreateFileW` |  |  |  |  | 5.1 |  |  |
 | `symbol CreateHardLinkW` |  |  |  |  | 5.1 |  |  |
 | `symbol FlushFileBuffers` |  |  |  |  | 5.1 |  |  |
+| `symbol NtFlushBuffersFileEx` |  |  |  |  | 6.2 |  |  |
 | `symbol ReadFile` |  |  |  |  | 5.1 |  |  |
 | `symbol SetFileInformationByHandle` |  |  |  |  | 6.0 |  |  |
 | `symbol __errno` |  | 9 |  |  |  |  | ignored: looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor |

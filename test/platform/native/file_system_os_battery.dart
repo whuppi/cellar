@@ -44,6 +44,22 @@ Future<Process> _holdSharingDelete(String path, {required String release}) =>
       ].join('; '),
     ]);
 
+/// A [WindowsFlushCalls] that records the call made for each path without
+/// calling ntdll, so the flush order runs on every host.
+final class _RecordingWindowsFlush implements WindowsFlushCalls {
+  final List<(String path, bool sync)> calls = [];
+
+  @override
+  Future<void> flushNoSync(String path) async {
+    calls.add((path, false));
+  }
+
+  @override
+  Future<void> flushSync(String path) async {
+    calls.add((path, true));
+  }
+}
+
 void registerFileSystemOsTests() {
   group('retryWhileShared', () {
     FileSystemException refusal(int code) =>
@@ -88,6 +104,56 @@ void registerFileSystemOsTests() {
       );
       expect(calls, 1);
     });
+  });
+
+  group('WindowsFileSystemOs.flush', () {
+    for (final level in Durability.values) {
+      test('writes every file but the last without a device sync, then syncs '
+          'the last at ${level.name}', () async {
+        final calls = _RecordingWindowsFlush();
+        await WindowsFileSystemOs(flushCalls: calls).flush(
+          files: const ['/a', '/b', '/c'],
+          folders: const [],
+          level: level,
+        );
+        expect(calls.calls, [('/a', false), ('/b', false), ('/c', true)]);
+      });
+
+      test('one file is one device flush at ${level.name}', () async {
+        final calls = _RecordingWindowsFlush();
+        await WindowsFileSystemOs(flushCalls: calls)
+            .flush(files: const ['/a'], folders: const [], level: level);
+        expect(calls.calls, [('/a', true)]);
+      });
+    }
+
+    test('no files makes no call, and folders are ignored', () async {
+      final calls = _RecordingWindowsFlush();
+      await WindowsFileSystemOs(flushCalls: calls).flush(
+        files: const [],
+        folders: const ['/missing'],
+        level: Durability.strict,
+      );
+      expect(calls.calls, isEmpty);
+    });
+
+    test('the ntdll path flushes two files at both levels', () async {
+      final dir = await makeTempDir('win_flush_');
+      addTearDown(() => dir.delete(recursive: true));
+      final first = File('${dir.path}\\a')
+        ..writeAsBytesSync(Uint8List.fromList([1, 2, 3]));
+      final second = File('${dir.path}\\b')
+        ..writeAsBytesSync(Uint8List.fromList([4, 5, 6]));
+      for (final level in Durability.values) {
+        await WindowsFileSystemOs().flush(
+          files: [first.path, second.path],
+          folders: const [],
+          level: level,
+        );
+        expect(await first.readAsBytes(), [1, 2, 3]);
+        expect(await second.readAsBytes(), [4, 5, 6]);
+      }
+    }, skip: !Platform.isWindows ? 'calls ntdll.dll' : false);
   });
 
   group('FileSystemOs injection', () {

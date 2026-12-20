@@ -223,6 +223,15 @@
       ]
     },
     {
+      "call": "native symbol NtFlushBuffersFileEx",
+      "since": {
+        "windows": "6.2"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
       "call": "native symbol ReadFile",
       "since": {
         "windows": "5.1"

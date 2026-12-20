@@ -197,22 +197,24 @@ void registerFileSystemClockTests() {
       await backend.write('k', _bytes(10, 1));
       return disk.flushedFiles
           .where(
-            (files) =>
-                files.length == 1 &&
-                files.single.contains(FileSystemBackend.writeTempSuffix) &&
-                !files.single.contains('.meta.json'),
+            (files) => files.any(
+              (file) =>
+                  file.contains(FileSystemBackend.writeTempSuffix) &&
+                  !file.contains('.meta.json'),
+            ),
           )
           .length;
     }
 
-    // Derived: the body's temp is flushed once, by its write, at every level.
-    // The second flush at the strict level existed only to carry the time the
-    // commit set, and no commit sets a time now.
-    test('is flushed once, before the commit, at the strict level', () async {
+    // Derived: the body's temp is flushed once, in the commit's one file
+    // flush with its sidecar's temp, at every level.
+    test('is flushed once, in the commit\'s one file flush, at the strict '
+        'level', () async {
       expect(await bodyFlushes(Durability.strict), 1);
     });
 
-    test('is flushed once, before the commit, at the relaxed level', () async {
+    test('is flushed once, in the commit\'s one file flush, at the relaxed '
+        'level', () async {
       expect(await bodyFlushes(Durability.relaxed), 1);
     });
   });
