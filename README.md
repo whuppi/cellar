@@ -977,10 +977,14 @@ Plain `throw`s are reserved for programmer error — `StateError` for using a di
 | Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS |
 | Chrome | JavaScript | 92 and newer |
 | Chrome on Android | JavaScript | 109 and newer |
-| Firefox | JavaScript | 126 and newer |
+| Firefox | JavaScript | 111 and newer |
 | Safari | JavaScript | 15.4 and newer |
 | Safari on iPhone and iPad | JavaScript | 15.4 and newer |
-Every cell, its proof and its command: [docs/SUPPORT.md](https://github.com/whuppi/cellar/blob/v0.0.0/docs/SUPPORT.md)
+| Edge | JavaScript | 92 and newer |
+| Opera | JavaScript | 78 and newer |
+| Samsung Internet | JavaScript | 21.0 and newer |
+| Android WebView | JavaScript | 109 and newer |
+Every cell, its verdict and its command: [docs/SUPPORT.md](https://github.com/whuppi/cellar/blob/v0.0.0/docs/SUPPORT.md)
 <!-- support:end readme -->
 
 Supported means a bug there is ours to fix. A command-line tool or a server is the macOS, Windows and Linux lines. An Android or iOS app takes its folders from [`cellar_flutter`](https://github.com/whuppi/cellar_flutter), since on Android only the app itself can ask for them. In a browser the store is IndexedDB.

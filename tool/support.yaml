@@ -8,7 +8,7 @@ roadmap: docs/CAPABILITY_ROADMAP.md
 doc: docs/SUPPORT.md
 doc_link: {}
 probe: test/platform/web/support_probe.dart
-generated: [.github/workflows/checks.yml]
+generated: [.github/workflows/checks.yml, README.md]
 
 # What the README promises. A system's range is the maker's own: a card of
 # Flutter's table of supported platforms, since the SDK the rows run is
