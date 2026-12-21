@@ -687,13 +687,14 @@ void runPartStoreBattery() {
           expect(store.recordKeys, beforeKeys);
           expect(store.partCount, beforeParts);
 
-          // clearBucket (the clearer capability) still works on the newer
-          // store and leaves it at this build's format.
-          await newer.capabilities.clearer!.clear();
-          expect(store.recordCount, 0);
-          expect(store.partCount, 0);
-          await newer.write('b', seq(5));
-          expect(await newer.read('b'), seq(5));
+          // clearBucket (the clearer capability) is refused too, and removes
+          // nothing.
+          await expectLater(
+            newer.capabilities.clearer!.clear(),
+            throwsA(isA<IncompatibleStoreError>()),
+          );
+          expect(store.recordKeys, beforeKeys);
+          expect(store.partCount, beforeParts);
         },
       );
 

@@ -1063,11 +1063,13 @@ class PartStoreBackend
   }
 
   /// Removes every record and part, the format mark included, without reading
-  /// a record's layout; the store starts again at this build's version. Works
-  /// on a store whose mark is newer than this build.
+  /// a record's layout; the store starts again at this build's version. A
+  /// store whose mark is newer than this build is refused with
+  /// [IncompatibleStoreError] before anything is removed.
   @override
   Future<void> clear() async {
     checkNotDisposed();
+    await _checkMark(create: false);
     _reports.unknown('');
     try {
       await _queue.runPrefix('', () async {
