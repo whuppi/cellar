@@ -17,6 +17,31 @@ const String _bucketDatabase = 'photos__main';
 const String _volumeDatabase = 'photos__main__volume__0123456789abcdef';
 
 void registerDoorTests() {
+  group('the IndexedDB door names a key part the same on every compiler', () {
+    test('a whole number in an array key is named by its integer text', () {
+      expect(indexedDbNameOf('parts', ['k', 'token', 0]), 'parts/k/token/0');
+      // A double 0.0 is the same number on dart2js and dart2wasm: it names
+      // `0`, not `0.0`.
+      final zero = 0.0;
+      expect(indexedDbNameOf('parts', ['k', 'token', zero]), 'parts/k/token/0');
+    });
+
+    test('a number that is not whole is refused, and so is one past 2^53', () {
+      expect(
+        () => indexedDbNameOf('parts', ['k', 'token', 1.5]),
+        throwsA(isA<FormatSpecViolation>()),
+      );
+      expect(
+        () => indexedDbNameOf('parts', ['k', 'token', double.nan]),
+        throwsA(isA<FormatSpecViolation>()),
+      );
+      expect(
+        () => indexedDbNameOf('parts', ['k', 'token', 9007199254740994.0]),
+        throwsA(isA<FormatSpecViolation>()),
+      );
+    });
+  });
+
   group('the part-store door', () {
     test('writeRecord of .cellar/stray through the decorator throws', () {
       final door = SpecCheckedPartStore(MemoryPartStore());

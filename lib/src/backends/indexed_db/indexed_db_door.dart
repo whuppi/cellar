@@ -26,14 +26,29 @@ String _storeNameIn(String database, String store) =>
     isVolumeDatabase(database) ? 'databases/$database/$store' : store;
 
 /// The spec name of the row at [key] of [store]: `store/key`, and a part's
-/// array key `[key, token, index]` joined by `/`.
+/// array key `[key, token, index]` joined by `/`. A number in an array key is
+/// named by its integer text, so `0` and `0.0` name the same on every compiler;
+/// a number that is not finite, not whole, or past 2^53 is refused, since no key
+/// cellar writes has one.
 String indexedDbNameOf(String store, Object? key) => switch (key) {
   String() => '$store/$key',
-  List() => '$store/${key.join('/')}',
+  List() => '$store/${[for (final part in key) _partNameOf(part)].join('/')}',
   _ => throw FormatSpecViolation('indexed_db names', [
     'a key of a store is neither text nor an array: ${key.runtimeType}',
   ]),
 };
+
+/// The name text of one part of an array key.
+String _partNameOf(Object? part) {
+  if (part is! num) return '$part';
+  const exact = 9007199254740992;
+  if (!part.isFinite || part.abs() > exact || part != part.truncate()) {
+    throw FormatSpecViolation('indexed_db names', [
+      'a key part is not a whole number within 2^53: $part',
+    ]);
+  }
+  return part.truncate().toString();
+}
 
 /// Checks a write of the row at [key] of [store] in [database] against the
 /// IndexedDB spec. [key] is the key the row will have: for a store whose keys
