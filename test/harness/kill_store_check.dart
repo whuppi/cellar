@@ -15,7 +15,7 @@ import 'package:cellar/src/format/specs/chunked/format_1_0.dart'
     show chunkedFormat1_0;
 
 import '../format/store_validator.dart'
-    show validateNames, validateStoredRecord;
+    show validateNames, validateRecord, validateStoredRecord;
 import 'volatile_file_system.dart';
 
 /// The file-system spec a bucket is held to, the current one.
@@ -72,6 +72,27 @@ Future<List<String>> bucketProblemsBeforeReopen(
         rule: value,
         value: decoded,
       ).map((p) => '$key: $p'),
+    );
+  }
+  for (final MapEntry(:key, :value) in chunked.matched.entries) {
+    final record = value.record;
+    if (record == null) continue;
+    final sidecar = '$root/$key.meta.json';
+    if (!await disk.fileExists(sidecar)) {
+      problems.add('$key: a manifest has no sidecar, so no metadata');
+      continue;
+    }
+    final decoded = jsonDecode(utf8.decode(await disk.readFile(sidecar)));
+    final metadata = decoded is Map ? decoded['metadata'] : null;
+    final layer = metadata is Map
+        ? {
+            for (final field in record.fields)
+              if (metadata[field.name] != null)
+                field.name: metadata[field.name],
+          }
+        : metadata;
+    problems.addAll(
+      validateRecord(record, layer).map((p) => '$key metadata: $p'),
     );
   }
   return problems;

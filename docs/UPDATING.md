@@ -286,6 +286,11 @@ the failure table.
 6. Follow the prerelease or the stable steps in **Release mechanics**.
    The gate is `make check` green on the pull request.
 
+A format spec file that a `v*` tag holds is frozen: its bytes at HEAD equal its
+bytes at that tag, and it is never deleted. A change to a frozen spec is a new
+minor (additive) or a new major spec file, and the freeze guard in
+`test/guards/spec_freeze_guard_test.dart` fails on any other change.
+
 ---
 
 ## S7 — Keep the satellite `cellar_flutter` in step

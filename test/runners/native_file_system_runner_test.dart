@@ -41,6 +41,7 @@ import '../platform/native/file_system_os_battery.dart';
 import '../platform/native/file_system_other_writers_battery.dart';
 import '../platform/native/file_system_partial_state_battery.dart';
 import '../platform/native/file_system_persistence_battery.dart';
+import '../platform/native/chunked_crash_battery.dart';
 import '../platform/native/file_system_power_cut_battery.dart';
 import '../platform/native/file_system_quirks_battery.dart';
 import '../platform/native/file_system_reserved_folder_battery.dart';
@@ -114,6 +115,7 @@ void main() {
   registerFileSystemPartialStateTests();
   registerFileSystemPersistenceTests();
   registerFileSystemPowerCutTests();
+  registerChunkedCrashTests();
   registerFileSystemQuirksTests();
   registerFileSystemReservedFolderTests();
   registerFileSystemSameKeyTests();
