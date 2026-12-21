@@ -75,16 +75,13 @@ void registerFileSystemFlushCallsTests() {
         // Then the folders the commit created or changed are flushed.
         const sidecarTemp =
             '/store/d/k.meta.json${FileSystemBackend.writeTempSuffix}$ownedName';
-        // A first write also writes the format mark by temp and rename: its
-        // temp is flushed, renamed over the mark, and the reserved folder is
-        // flushed. The temp's name is random, so the flush names it by pattern.
+        // A first write writes the format mark before its object: the bucket
+        // and reserved folders it creates are flushed, then the mark's temp is
+        // flushed, renamed over the mark, and the reserved folder is flushed.
+        // The temp's name is random, so the flush names it by pattern.
         expect(disk.events, [
-          'flush $name files=[$temp, $sidecarTemp] folders=[]',
-          'rename /store/d/k$sidecarSuffix',
-          'flush $name files=[] folders=[/store/d]',
-          'rename /store/d/k',
-          'flush $name files=[] folders=[$folders]',
           if (firstWrite) ...[
+            'flush $name files=[] folders=[/, /store]',
             matches(
               RegExp(
                 '^flush $name files=\\[/store/\\.cellar/format\\.[0-9a-f]{16}'
@@ -94,13 +91,18 @@ void registerFileSystemFlushCallsTests() {
             'rename /store/.cellar/format',
             'flush $name files=[] folders=[/store/.cellar]',
           ],
+          'flush $name files=[$temp, $sidecarTemp] folders=[]',
+          'rename /store/d/k$sidecarSuffix',
+          'flush $name files=[] folders=[/store/d]',
+          'rename /store/d/k',
+          'flush $name files=[] folders=[$folders]',
         ]);
       }
 
       test('write flushes the temp, renames, flushes the folders', () {
         return expectOneStoredWrite(
           () => backend.write('d/k', bytes('x')),
-          '/store/d, /, /store',
+          '/store/d, /store',
           firstWrite: true,
         );
       });
@@ -109,7 +111,7 @@ void registerFileSystemFlushCallsTests() {
           'folders', () {
         return expectOneStoredWrite(
           () => backend.writeStream('d/k', oneChunk()),
-          '/store/d, /, /store',
+          '/store/d, /store',
           firstWrite: true,
         );
       });

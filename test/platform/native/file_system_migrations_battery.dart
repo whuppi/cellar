@@ -11,7 +11,11 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_steps.dart';
 import 'package:cellar/src/core/errors.dart'
-    show CorruptedMetadataError, IncompatibleStoreError;
+    show
+        CorruptedMetadataError,
+        IncompatibleStoreError,
+        ObjectNotFoundError,
+        WriteError;
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
@@ -33,6 +37,17 @@ final class _RefusesFormatDisk extends VolatileFileSystem {
     if (path.endsWith('/$formatMarkName') ||
         formatMarkTempName.hasMatch(path.split('/').last)) {
       throw FileSystemException('no room for the mark', path);
+    }
+    return super.writeFile(path, bytes);
+  }
+}
+
+/// Refuses the object's own temp, so its commit fails after the mark is written.
+final class _RefusesObjectDisk extends VolatileFileSystem {
+  @override
+  Future<void> writeFile(String path, Uint8List bytes) async {
+    if (path.contains(FileSystemBackend.writeTempSuffix)) {
+      throw FileSystemException('no room for the object', path);
     }
     return super.writeFile(path, bytes);
   }
@@ -204,15 +219,34 @@ void registerFileSystemMigrationsTests() {
       expect(await readFileSystemFormatVersion(disk, '/store/.cellar'), 1);
     });
 
-    test('a mark that cannot be written leaves write, read and delete '
-        'working', () async {
+    test('a mark that cannot be written fails the first write and writes no '
+        'object, and absent keys still answer', () async {
       final disk = _RefusesFormatDisk();
       await disk.createFolder('/store');
       final backend = fileSystemBackendWithSeams('/store', os: disk);
-      await backend.write('k', _bytes(3));
-      expect(await backend.read('k'), _bytes(3));
+      await expectLater(
+        backend.write('k', _bytes(3)),
+        throwsA(isA<WriteError>()),
+      );
       expect(await disk.fileExists(_mark), isFalse);
+      expect(await disk.fileExists('/store/k'), isFalse);
+      expect(await backend.exists('k'), isFalse);
+      await expectLater(backend.read('k'), throwsA(isA<ObjectNotFoundError>()));
       await backend.delete('k');
+      await backend.dispose();
+    });
+
+    test('a first write whose object commit fails leaves a readable current '
+        'mark and no object', () async {
+      final disk = _RefusesObjectDisk();
+      await disk.createFolder('/store');
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      await expectLater(
+        backend.write('k', _bytes(3)),
+        throwsA(isA<WriteError>()),
+      );
+      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1});
+      expect(await disk.fileExists('/store/k'), isFalse);
       expect(await backend.exists('k'), isFalse);
       await backend.dispose();
     });

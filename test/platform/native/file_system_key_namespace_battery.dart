@@ -71,12 +71,14 @@ void registerFileSystemKeyNamespaceTests() {
         // The owner (plan A8, group 2) is taken at the write's first temp: the
         // folder check of the reserved folder and of the owners folder, both
         // missing on this fresh disk (+2 folderExists), and the write's own
-        // store format mark checks the bucket folder once more (+1).
+        // store format mark, written before the object, flushes the bucket and
+        // reserved folders it creates, which checks the folder of each one's
+        // parent (+2; the bucket's own check is gone).
         expect(disk.calls, {
           'statFile': 2,
           'fileExists': 1,
           'readFile': 1,
-          'folderExists': 4,
+          'folderExists': 5,
         });
         // Derived from the commit's mutations, one per call the fake counts (a
         // write is two). Before: the ten of the write and the five of its lock,
@@ -90,8 +92,10 @@ void registerFileSystemKeyNamespaceTests() {
         // 2 mutations as before, since the fake makes `.cellar/locks` inside it.
         // The store's format mark is written by temp and rename on the first
         // write: its temp is written (+2), flushed (+1), renamed over the mark
-        // (+1), and the reserved folder is flushed (+1). 22 + 5 = 27.
-        expect(disk.mutations, 27);
+        // (+1), and the reserved folder is flushed (+1). 22 + 5 = 27. The mark
+        // comes before the object now, and it creates the bucket folder first:
+        // that creation is a folder call (+1) and its flush (+1). 27 + 2 = 29.
+        expect(disk.mutations, 29);
         expect(disk.listings, isEmpty);
       });
 

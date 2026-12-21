@@ -330,24 +330,26 @@ class FileSystemBackend
     }
   }
 
-  /// Writes the current format mark on a folder the first write created.
+  /// Writes the current format mark, creating the bucket and reserved folders
+  /// first with the commit path's creation flushes. The commit of an object
+  /// calls it under the key's lock, before the object's first rename. A mark
+  /// that cannot be written throws, and the commit fails with it.
   Future<void> _ensureFormatMark() async {
     if (_rungsFailed) return;
     if (_formatMarked) return;
-    if (!await _os.folderExists(_baseDir)) return;
-    try {
-      await writeFileSystemFormatMark(
-        _os,
-        _reservedFolder,
-        version: fileSystemFormatVersion,
-        born: _storeBorn ?? fileSystemFormatVersion,
-        durability: durability,
-        extra: _storeExtra,
-      );
-      _formatMarked = true;
-    } on FileSystemException {
-      // No room for the mark: the store stays at its old version.
-    }
+    await _flushCreated([
+      ...await _os.createFolder(_baseDir),
+      ...await _os.createFolder(_reservedFolder),
+    ]);
+    await writeFileSystemFormatMark(
+      _os,
+      _reservedFolder,
+      version: fileSystemFormatVersion,
+      born: _storeBorn ?? fileSystemFormatVersion,
+      durability: durability,
+      extra: _storeExtra,
+    );
+    _formatMarked = true;
   }
 
   /// Serialises what changes the object at a path and its sidecar, by the
@@ -826,9 +828,7 @@ class FileSystemBackend
   /// or over quota, else a [WriteError].
   Future<T> _writing<T>(String key, Future<T> Function() body) async {
     await _startOpening();
-    final result = await _writeTyped(key, body);
-    await _writeTyped(key, _ensureFormatMark);
-    return result;
+    return _writeTyped(key, body);
   }
 
   Future<T> _writeTyped<T>(String key, Future<T> Function() body) async {
@@ -1127,6 +1127,9 @@ class FileSystemBackend
     required bool ifAbsent,
     required String? ifMatch,
   }) async {
+    // The format mark is durable before the object's first byte: a store that
+    // holds an object always holds its mark, and no mark means format 1.
+    await _ensureFormatMark();
     final created = await _createFolderOf(path);
     final temps = <String>[];
     await _ownership();
@@ -2560,6 +2563,7 @@ class FileSystemBackend
                 );
               },
             );
+            await _ensureFormatMark();
             await _commitLocked(
               dest,
               bodyPath: source,
