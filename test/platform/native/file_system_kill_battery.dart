@@ -239,9 +239,10 @@ void registerFileSystemKillTests() {
       final read = String.fromCharCodes(await backend.read('k'));
       expect(read, anyOf('aaaaaaaa', 'bbbbbbbb'));
       expect([for (final info in await backend.list('')) info.key], ['k']);
-      // Derived: each commit names two temps, its body's and its sidecar's, and
-      // the two writes commit once each: 2 × 2 = 4.
-      expect(names, 4);
+      // Derived: each commit names two temps, its body's and its sidecar's:
+      // 2 × 2 = 4. Both writes start before either has put the format mark in
+      // place, so each writes the mark once, one more name each: 4 + 2 = 6.
+      expect(names, 6);
     });
 
     group('copy', () {

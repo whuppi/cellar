@@ -84,7 +84,7 @@ void registerFileSystemFlushCallsTests() {
             'flush $name files=[] folders=[/, /store]',
             matches(
               RegExp(
-                '^flush $name files=\\[/store/\\.cellar/format\\.[0-9a-f]{16}'
+                '^flush $name files=\\[/store/\\.cellar/format\\.[0-9a-f]{32}'
                 '\\.tmp\\] folders=\\[\\]\$',
               ),
             ),

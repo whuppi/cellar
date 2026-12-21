@@ -184,7 +184,7 @@ void registerFileSystemMigrationsTests() {
         _mark,
         Uint8List.fromList(utf8.encode('{"v":2,"born":1}')),
       );
-      const temp = '/store/.cellar/format.0123456789abcdef.tmp';
+      const temp = '/store/.cellar/format.0123456789abcdef0011223344556677.tmp';
       await disk.writeFile(
         temp,
         Uint8List.fromList(utf8.encode('{"v":2,"born":2}')),
@@ -204,7 +204,7 @@ void registerFileSystemMigrationsTests() {
       await disk.createFolder('/store');
       await disk.createFolder('/store/.cellar');
       await disk.writeFile(_mark, Uint8List.fromList(utf8.encode('{"v":1}')));
-      const temp = '/store/.cellar/format.fedcba9876543210.tmp';
+      const temp = '/store/.cellar/format.fedcba98765432100123456789abcdef.tmp';
       await disk.writeFile(
         temp,
         Uint8List.fromList(utf8.encode('{"v":2,"born":2}')),
@@ -217,6 +217,55 @@ void registerFileSystemMigrationsTests() {
       expect(await disk.fileExists(temp), isFalse);
       expect(await _markOf(disk, _mark), {'v': 1});
       expect(await readFileSystemFormatVersion(disk, '/store/.cellar'), 1);
+    });
+
+    test('a mark temp whose owner still holds its lock survives another '
+        'instance\'s open', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      final live = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        ownerId: 'aaaaaaaaaaaaaaaa',
+      );
+      await live.write('k', _bytes(3));
+      const temp = '/store/.cellar/format.aaaaaaaaaaaaaaaa1122334455667788.tmp';
+      await disk.writeFile(temp, _bytes(4));
+
+      final other = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        ownerId: 'bbbbbbbbbbbbbbbb',
+      );
+      expect(await other.exists('k'), isTrue);
+      await other.dispose();
+
+      expect(await disk.fileExists(temp), isTrue);
+      await live.dispose();
+    });
+
+    test('a mark temp whose owner is gone is swept by the next open', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      final first = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        ownerId: 'cccccccccccccccc',
+      );
+      await first.write('k', _bytes(3));
+      await first.dispose();
+      const temp = '/store/.cellar/format.cccccccccccccccc1122334455667788.tmp';
+      await disk.writeFile(temp, _bytes(4));
+
+      final next = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        ownerId: 'dddddddddddddddd',
+      );
+      expect(await next.exists('k'), isTrue);
+      await next.dispose();
+
+      expect(await disk.fileExists(temp), isFalse);
     });
 
     test('a mark that cannot be written fails the first write and writes no '

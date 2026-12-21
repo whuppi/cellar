@@ -346,6 +346,7 @@ class FileSystemBackend
       _reservedFolder,
       version: fileSystemFormatVersion,
       born: _storeBorn ?? fileSystemFormatVersion,
+      tempName: _tempName(),
       durability: durability,
       extra: _storeExtra,
     );
@@ -727,6 +728,23 @@ class FileSystemBackend
     }
   }
 
+  /// Removes a temp whose [owner] is gone: its lock is free, and the file is
+  /// still the one [facts] describe. An owner that is alive, and this instance
+  /// itself, keep their temps. Object temps and mark temps share this rule.
+  Future<bool> _removeOwnedTempIfGone(
+    String path,
+    FileFacts facts,
+    String owner,
+  ) async {
+    if (owner == _ownerId) return false;
+    if (!await _ownerIsDead(owner)) return false;
+    final again = await _os.statFile(path);
+    if (again == null) return true;
+    if (!_sameBody(facts, again)) return false;
+    await _os.deleteFile(path);
+    return true;
+  }
+
   /// Removes a write temp when its owner is gone, or, for a temp with no
   /// owner, while holding the key's stripe lock and seeing the same file.
   Future<bool> _removeTempIfOld(
@@ -741,15 +759,7 @@ class FileSystemBackend
       return true;
     }
     final owner = _ownerOf(path);
-    if (owner != null) {
-      if (owner == _ownerId) return false;
-      if (!await _ownerIsDead(owner)) return false;
-      final again = await _os.statFile(path);
-      if (again == null) return true;
-      if (!_sameBody(facts, again)) return false;
-      await _os.deleteFile(path);
-      return true;
-    }
+    if (owner != null) return _removeOwnedTempIfGone(path, facts, owner);
     final key = _keyOfWriteTemp(path);
     if (key == null) return false;
     final release = await _holdStripeIfFree(key, alreadyHeld: lockedStripe);
@@ -984,8 +994,9 @@ class FileSystemBackend
     if (atOpen) await _sweepMarkTemps();
   }
 
-  /// Removes the format mark temps a crash left in the reserved folder. Only
-  /// the opening runs it, before any write of this instance's mark.
+  /// Removes the format mark temps a crash left in the reserved folder, by the
+  /// rule the object temps follow: a temp goes when its owner is gone. Only the
+  /// opening runs it, before any write of this instance's mark.
   Future<void> _sweepMarkTemps() async {
     if (!await _os.folderExists(_reservedFolder)) return;
     final temps = [
@@ -999,7 +1010,16 @@ class FileSystemBackend
     ];
     for (final path in temps) {
       try {
-        await _os.deleteFile(path);
+        if (!_os.lockSupported) {
+          await _os.deleteFile(path);
+          continue;
+        }
+        final facts = await _os.statFile(path);
+        if (facts == null) continue;
+        final owner = formatMarkTempName
+            .firstMatch(path.split('/').last)!
+            .group(1)!;
+        await _removeOwnedTempIfGone(path, facts, owner);
       } on FileSystemException {
         // Left for the next open.
       }
@@ -2139,6 +2159,7 @@ class FileSystemBackend
           _reservedFolder,
           version: fileSystemFormatVersion,
           born: fileSystemFormatVersion,
+          tempName: _tempName(),
           durability: durability,
         ),
       );

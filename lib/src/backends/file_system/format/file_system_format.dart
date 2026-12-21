@@ -14,7 +14,6 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
-import 'package:cellar/src/core/random_hex.dart';
 
 /// The format version this code writes.
 const int fileSystemFormatVersion = 2;
@@ -23,9 +22,12 @@ const int fileSystemFormatVersion = 2;
 /// files carry it.
 const String formatMarkName = 'format';
 
-/// The name of a mark's temp while it is written: `format.` and sixteen hex
-/// digits and `.tmp`. The open sweep removes every file of this name.
-final RegExp formatMarkTempName = RegExp(r'^format\.[0-9a-f]{16}\.tmp$');
+/// The name of a mark's temp while it is written: `format.`, the owner's sixteen
+/// hex digits, the nonce's sixteen and `.tmp`, the same owner and nonce an
+/// object's temp carries. Group 1 is the owner.
+final RegExp formatMarkTempName = RegExp(
+  r'^format\.([0-9a-f]{16})[0-9a-f]{16}\.tmp$',
+);
 
 const String _versionField = 'v';
 const String _bornField = 'born';
@@ -127,12 +129,14 @@ void refuseNewerFileSystemFormatMark(
 /// [extra] fields it keeps. The bytes go to a temp beside the mark, which is
 /// flushed, renamed over the mark and then the reserved folder is flushed, at
 /// the bucket's [durability] as an object commit is. A failed step removes the
-/// temp and rethrows.
+/// temp and rethrows. The temp is named by [tempName], the owner and nonce the
+/// backend names its object temps with.
 Future<void> writeFileSystemFormatMark(
   FileSystemOs os,
   String reservedFolder, {
   required int version,
   required int born,
+  required String tempName,
   required Durability durability,
   Map<String, Object?> extra = const {},
 }) async {
@@ -142,7 +146,7 @@ Future<void> writeFileSystemFormatMark(
     _bornField: born,
   };
   final path = '$reservedFolder/$formatMarkName';
-  final temp = '$reservedFolder/$formatMarkName.${randomHex16()}.tmp';
+  final temp = '$reservedFolder/$formatMarkName.$tempName.tmp';
   final bytes = Uint8List.fromList(utf8.encode(jsonEncode(map)));
   try {
     await os.writeFile(temp, bytes);
@@ -171,6 +175,7 @@ Future<void> writeFileSystemFormatVersion(
   FileSystemOs os,
   String reservedFolder,
   int version, {
+  required String tempName,
   required Durability durability,
   int? born,
 }) async {
@@ -180,6 +185,7 @@ Future<void> writeFileSystemFormatVersion(
     reservedFolder,
     version: version,
     born: existing.present ? existing.born : (born ?? version),
+    tempName: tempName,
     durability: durability,
     extra: existing.present ? existing.extra : const {},
   );
