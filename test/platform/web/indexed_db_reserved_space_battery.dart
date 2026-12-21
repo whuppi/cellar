@@ -133,6 +133,7 @@ void runIndexedDbReservedSpaceBattery() {
       expect(format, {
         'v': indexedDbSchemaVersion,
         'born': indexedDbSchemaVersion,
+        'minor': 0,
       });
 
       final volume = await _reservedMap(name, 'volumes/db/a');
@@ -205,6 +206,7 @@ void runIndexedDbReservedSpaceBattery() {
         expect(await _reservedMap(name, 'format'), {
           'v': indexedDbSchemaVersion,
           'born': indexedDbSchemaVersion,
+          'minor': 0,
         });
         expect(await _databaseVersion(name), indexedDbSchemaVersion);
         expect(await rawStringKeys(name, 'files'), isEmpty);

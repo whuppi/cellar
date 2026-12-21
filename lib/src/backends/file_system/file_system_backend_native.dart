@@ -7,6 +7,7 @@ import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
     show fileSystemFormatVersion, formatMarkTempName, writeFileSystemFormatMark;
 import 'package:cellar/src/backends/file_system/format/file_system_steps.dart'
     show isCellarOwnedSidecar, runFileSystemSchemaRungs;
+import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/native_io.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
@@ -284,6 +285,16 @@ class FileSystemBackend
   /// The format the store was born at, once its opening read the mark.
   int? _storeBorn;
 
+  /// The minor the mark its opening read records; 0 when it has none.
+  int _storeMinor = 0;
+
+  /// The minor a mark this instance writes records: never below the store's,
+  /// and never below this build's.
+  int get _markMinor {
+    final build = buildMinorOf('file_system');
+    return _storeMinor > build ? _storeMinor : build;
+  }
+
   /// Unknown fields of the mark its opening read, kept on a rewrite.
   Map<String, Object?> _storeExtra = const {};
 
@@ -319,6 +330,7 @@ class FileSystemBackend
       );
       _formatMarked = rungs.marked;
       _storeBorn = rungs.born;
+      _storeMinor = rungs.minor;
       _storeExtra = rungs.extra;
     } on FileSystemException catch (error) {
       _rungsFailed = true;
@@ -347,6 +359,7 @@ class FileSystemBackend
       version: fileSystemFormatVersion,
       born: _storeBorn ?? fileSystemFormatVersion,
       tempName: _tempName(),
+      minor: _markMinor,
       durability: durability,
       extra: _storeExtra,
     );
@@ -2160,10 +2173,12 @@ class FileSystemBackend
           version: fileSystemFormatVersion,
           born: fileSystemFormatVersion,
           tempName: _tempName(),
+          minor: _markMinor,
           durability: durability,
         ),
       );
       _formatMarked = true;
+      _storeMinor = _markMinor;
       _storeBorn = fileSystemFormatVersion;
       _storeExtra = const {};
     }

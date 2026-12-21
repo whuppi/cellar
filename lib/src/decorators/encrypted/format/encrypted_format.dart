@@ -1,9 +1,9 @@
 /// The encryption layer's format number, state mark codec and refusal.
 ///
-/// The state mark lives at `encryptedStateKey` in the inner backend:
-/// `v` is the layout version and `born` is the format the store was created
-/// at (absent means 1; written once and never rewritten). Unknown fields are
-/// kept on a rewrite.
+/// The state mark lives at `encryptedStateKey` in the inner backend: `v` is the
+/// layout version, `minor` is the highest minor a build wrote into it, `born`
+/// is the format the store was created at (absent means 1; written once and
+/// never rewritten). Unknown fields are kept on a rewrite.
 library;
 
 import 'dart:convert';
@@ -14,12 +14,15 @@ import 'package:cellar/src/core/errors.dart'
 import 'package:cellar/src/core/key_validation.dart' show encryptedStateKey;
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/format/mark_law.dart'
+    show buildMinorOf, encryptionOwner;
 
 /// The version of the encryption layer's leftovers this code handles.
 const int encryptedStoreVersion = 2;
 
 const String _versionField = 'v';
 const String _bornField = 'born';
+const String _minorField = 'minor';
 
 /// One encryption state mark as read from the inner backend.
 final class EncryptedFormatMark {
@@ -27,6 +30,7 @@ final class EncryptedFormatMark {
   const EncryptedFormatMark({
     required this.version,
     required this.born,
+    required this.minor,
     required this.extra,
     required this.present,
   });
@@ -36,6 +40,9 @@ final class EncryptedFormatMark {
 
   /// The format the store was born at; 1 when the mark lacks it.
   final int born;
+
+  /// The highest minor a build wrote into the mark; 0 when the mark lacks it.
+  final int minor;
 
   /// Fields of the mark this build does not know, kept on a rewrite.
   final Map<String, Object?> extra;
@@ -47,14 +54,16 @@ final class EncryptedFormatMark {
 const EncryptedFormatMark _absent = EncryptedFormatMark(
   version: 1,
   born: 1,
+  minor: 0,
   extra: {},
   present: false,
 );
 
 /// Reads the encryption state mark from [inner]. An absent mark is version 1
 /// and born 1. A present mark that is not a JSON map with a whole version of 1
-/// or more throws [CorruptedMetadataError]: no build wrote such a mark. A mark
-/// newer than this build refuses.
+/// or more, or whose minor is present and not a whole number of 0 or more,
+/// throws [CorruptedMetadataError]: no build wrote such a mark. A mark newer
+/// than this build refuses.
 Future<EncryptedFormatMark> readEncryptedFormatMark(
   StorageBackend inner,
 ) async {
@@ -80,6 +89,13 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
       cause: 'the mark has no whole version of 1 or more',
     );
   }
+  final minor = raw[_minorField];
+  if (minor != null && (minor is! int || minor < 0)) {
+    throw CorruptedMetadataError(
+      encryptedStateKey,
+      cause: 'the mark has a minor that is not a whole number of 0 or more',
+    );
+  }
   if (version > encryptedStoreVersion) {
     throw IncompatibleStoreError(
       key: encryptedStateKey,
@@ -92,9 +108,12 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
   return EncryptedFormatMark(
     version: version,
     born: born is int && born >= 1 ? born : 1,
+    minor: minor is int ? minor : 0,
     extra: {
       for (final entry in raw.entries)
-        if (entry.key != _versionField && entry.key != _bornField)
+        if (entry.key != _versionField &&
+            entry.key != _bornField &&
+            entry.key != _minorField)
           entry.key: entry.value,
     },
     present: true,
@@ -102,8 +121,9 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
 }
 
 /// Writes the current state mark. A present mark keeps its `born` and
-/// unknown fields; a new mark takes [born] when given, else the current
-/// format for a [fresh] store and 1 for an older store.
+/// unknown fields, and its minor when that is higher than this build's; a new
+/// mark takes [born] when given, else the current format for a [fresh] store
+/// and 1 for an older store.
 Future<void> writeEncryptedFormatMark(
   StorageBackend inner, {
   EncryptedFormatMark? existing,
@@ -112,10 +132,13 @@ Future<void> writeEncryptedFormatMark(
 }) async {
   final kept = existing != null && existing.present ? existing : null;
   final chosenBorn = kept?.born ?? born ?? (fresh ? encryptedStoreVersion : 1);
+  final buildMinor = buildMinorOf(encryptionOwner);
+  final storeMinor = kept?.minor ?? 0;
   final map = <String, Object?>{
     if (kept != null) ...kept.extra,
     _versionField: encryptedStoreVersion,
     _bornField: chosenBorn,
+    _minorField: storeMinor > buildMinor ? storeMinor : buildMinor,
   };
   try {
     await inner.write(

@@ -1,0 +1,192 @@
+/// The file system's format 2.0: every name the file system backend creates
+/// in a bucket folder, and every record and byte layout it writes there.
+///
+/// A record lists only the fields this build writes. A key the encoder always
+/// writes is required; a key it writes only sometimes is optional, and its
+/// [FieldSpec] says what the absence means. A key the encoder always writes
+/// but may hold null lists `nullValue`, and its doc says what null means.
+library;
+
+import 'package:cellar/src/format/spec_types.dart';
+
+// The body identity: the size, time and checksum of one body (sidecar.dart,
+// BodyIdentity.toJson).
+const _bodyRecord = RecordSpec(
+  'body identity',
+  fields: [
+    FieldSpec('size', types: {JsonType.integer}),
+    FieldSpec('modified', types: {JsonType.integer}, volatile: true),
+    FieldSpec(
+      'crc32',
+      types: {JsonType.string},
+      presence: Presence.optional,
+      absentMeans: 'nothing walked the bytes, so no checksum was kept',
+      pattern: r'^[0-9a-f]{8}$',
+    ),
+  ],
+);
+
+// The fields an entry writes (SidecarEntry._toJson), shared by the current
+// entry and the previous one.
+const _entryFields = [
+  FieldSpec('v', types: {JsonType.integer}),
+  FieldSpec('contentType', types: {JsonType.string, JsonType.nullValue}),
+  FieldSpec('metadata', types: {JsonType.object}),
+  // Null when the entry has no body identity: no body identity was recorded
+  // for this entry.
+  FieldSpec(
+    'body',
+    types: {JsonType.object, JsonType.nullValue},
+    record: _bodyRecord,
+  ),
+  FieldSpec(
+    'rev',
+    types: {JsonType.string},
+    presence: Presence.optional,
+    absentMeans: 'the entry was written before revisions existed',
+    pattern: r'^r[0-9a-f]{32}$',
+    volatile: true,
+  ),
+  FieldSpec(
+    'agedFrom',
+    types: {JsonType.integer},
+    presence: Presence.optional,
+    absentMeans: 'the object has no age stamp',
+  ),
+];
+
+const _previousEntry = RecordSpec('previous entry', fields: _entryFields);
+
+// The sidecar `<key>.meta.json`: the current entry at the top level, and the
+// replaced entry under `previous`.
+const _sidecar = RecordSpec(
+  'sidecar',
+  fields: [
+    ..._entryFields,
+    FieldSpec(
+      'previous',
+      types: {JsonType.object},
+      presence: Presence.optional,
+      absentMeans:
+          'nothing was replaced: the key was written for the first time',
+      record: _previousEntry,
+    ),
+  ],
+  markField: 'v',
+);
+
+// The format mark `.cellar/format` (file_system_format.dart).
+const _formatMark = RecordSpec(
+  'format mark',
+  fields: [
+    FieldSpec('v', types: {JsonType.integer}),
+    FieldSpec('born', types: {JsonType.integer}),
+    FieldSpec('minor', types: {JsonType.integer}),
+  ],
+);
+
+// The commit counter `.cellar/clock`: sixteen bytes, the first eight unused.
+const _clockFile = BinaryLayout(
+  'clock file',
+  length: 16,
+  fields: [
+    BinaryField('unused', offset: 0, width: 8, constant: 0),
+    BinaryField('commits', offset: 8, width: 8),
+  ],
+);
+
+// A body is any key the caller gives, except the reserved folder and the
+// names cellar writes beside a body: the sidecar, a write temp and a Windows
+// tombstone.
+const _bodyName =
+    r'^(?!\.cellar(?:/|$))(?!.*\.meta\.json$)'
+    r'(?!.*\.cellar_write\.[0-9a-f]{32}$)'
+    r'(?!.*\.cellar_tombstone\.[0-9a-f]{16}$).+$';
+const _sidecarName = r'^(?!\.cellar(?:/|$)).+\.meta\.json$';
+const _writeTempName = r'^(?!\.cellar(?:/|$)).+\.cellar_write\.[0-9a-f]{32}$';
+const _tombstoneName =
+    r'^(?!\.cellar(?:/|$)).+\.cellar_tombstone\.[0-9a-f]{16}$';
+
+/// The file system backend at 2.0.
+const fileSystemFormat2_0 = StoreSpec(
+  owner: 'file_system',
+  major: 2,
+  minor: 0,
+  constants: {'stripes': 16},
+  names: [
+    NameRule('body', pattern: _bodyName, nameClass: NameClass.owned),
+    NameRule(
+      'sidecar',
+      pattern: _sidecarName,
+      nameClass: NameClass.owned,
+      record: _sidecar,
+    ),
+    NameRule(
+      'writeTemp',
+      pattern: _writeTempName,
+      nameClass: NameClass.transient,
+    ),
+    NameRule(
+      'tombstone',
+      pattern: _tombstoneName,
+      nameClass: NameClass.transient,
+    ),
+    NameRule(
+      'reservedFolder',
+      pattern: r'^\.cellar$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
+      'formatMark',
+      pattern: r'^\.cellar/format$',
+      nameClass: NameClass.owned,
+      record: _formatMark,
+    ),
+    NameRule(
+      'formatTemp',
+      pattern: r'^\.cellar/format\.[0-9a-f]{32}\.tmp$',
+      nameClass: NameClass.transient,
+    ),
+    NameRule(
+      'clock',
+      pattern: r'^\.cellar/clock$',
+      nameClass: NameClass.owned,
+      layout: _clockFile,
+    ),
+    NameRule(
+      'stripeLock',
+      pattern: r'^\.cellar/locks/[0-9a-f]$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
+      'volumeLock',
+      pattern: r'^\.cellar/locks/10$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
+      'owner',
+      pattern: r'^\.cellar/owners/[0-9a-f]{16}$',
+      nameClass: NameClass.transient,
+    ),
+    NameRule(
+      'handle',
+      pattern: r'^\.cellar/handles/[0-9a-f]{16}/[0-9]+/[^/]+$',
+      nameClass: NameClass.transient,
+    ),
+    NameRule(
+      'volume',
+      pattern: r'^\.cellar/volumes/.+/\.v[0-9a-f]{16}(?:/.*)?$',
+      nameClass: NameClass.volumeInterior,
+    ),
+    NameRule(
+      'trash',
+      pattern: r'^\.cellar/trash/[0-9a-f]{16}(?:/.*)?$',
+      nameClass: NameClass.transient,
+    ),
+    NameRule(
+      'staging',
+      pattern: r'^\.cellar/staging/[0-9a-f]{32}(?:/.*)?$',
+      nameClass: NameClass.transient,
+    ),
+  ],
+);

@@ -77,7 +77,10 @@ const _legacyReservedNames = {'encrypted', 'originalSize'};
 
 final _fromLayoutFolder = RegExp(r'/from_\d+/');
 
-bool _isOldLayout(String path) => _fromLayoutFolder.hasMatch(path);
+/// The spec layer declares every format's names and old words on purpose, so
+/// it is exempt with the frozen reader folders.
+bool _isOldLayout(String path) =>
+    _fromLayoutFolder.hasMatch(path) || path.startsWith('lib/src/format/');
 
 List<String> _dartFilesUnder(String folder) => [
   for (final entity in Directory(folder).listSync(recursive: true))

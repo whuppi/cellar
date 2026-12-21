@@ -632,7 +632,7 @@ void runPartStoreBattery() {
         final raw = jsonDecode(
           utf8.decode((await store.readRecord(partStoreFormatMarkKey))!.value),
         );
-        expect(raw, {'v': 1, 'born': 1});
+        expect(raw, {'v': 1, 'born': 1, 'minor': 0});
         final listed = await backend.walkKeys();
         expect(listed, ['a']);
         expect(
@@ -654,10 +654,11 @@ void runPartStoreBattery() {
         final rewritten = jsonDecode(
           utf8.decode(encodePartStoreFormatMark(existing: decoded)),
         );
-        expect(rewritten, {'v': 1, 'born': 1, 'future': 'keep'});
+        expect(rewritten, {'v': 1, 'born': 1, 'minor': 0, 'future': 'keep'});
         expect(jsonDecode(utf8.decode(encodePartStoreFormatMark(born: 1))), {
           'v': 1,
           'born': 1,
+          'minor': 0,
         });
       });
 

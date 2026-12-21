@@ -67,8 +67,12 @@ const _codecs = {
   'lib/src/decorators/encrypted/encrypted_geometry.dart',
 };
 
+/// The spec layer declares every format's names and old words on purpose, so
+/// it is exempt with the frozen reader folders and the codecs.
 bool _isOldLayout(String path) =>
-    _fromLayoutFolder.hasMatch(path) || _codecs.contains(path);
+    _fromLayoutFolder.hasMatch(path) ||
+    _codecs.contains(path) ||
+    path.startsWith('lib/src/format/');
 
 /// Every hit of the G1 scan in one source file. A contiguous block of pure
 /// comment lines is joined with spaces before its patterns are matched, so a

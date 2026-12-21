@@ -2,7 +2,7 @@
 # this file, and none keeps its own list.
 #
 # An owner is the code that owns stored bytes and a number: file_system,
-# indexed_db, encrypted, part_store, and chunked (the retired chunk layer).
+# indexed_db, encryption, part_store, and chunked (the retired chunk layer).
 # Formats are numbered per owner, apart from the package version.
 #
 # Owner fields:
@@ -47,7 +47,7 @@ owners:
       file: lib/src/backends/indexed_db/format/indexed_db_format.dart
       reads: the IndexedDB database version and the reserved format mark
     ladder: lib/src/backends/indexed_db/format/indexed_db_ladder.dart
-  encrypted:
+  encryption:
     born: born
     constant:
       file: lib/src/decorators/encrypted/format/encrypted_format.dart
@@ -70,6 +70,13 @@ owners:
     constant: null
     refusal: null
     ladder: lib/src/decorators/chunked_upgrade/chunked_ladder.dart
+  cellar_state:
+    born: null
+    constant:
+      file: lib/src/cellar/bucket_state.dart
+      name: version
+    refusal: null
+    ladder: null
 
 formats:
   - owner: file_system
@@ -133,7 +140,7 @@ formats:
       - package:meta/meta.dart
       - package:web/web.dart
 
-  - owner: encrypted
+  - owner: encryption
     number: 1
     mark: none (an absent state mark reads as format 1)
     reason: >-
@@ -147,7 +154,7 @@ formats:
       - lib/src/core/errors.dart
       - lib/src/core/storage_backend.dart
 
-  - owner: encrypted
+  - owner: encryption
     number: 2
     mark: "`.cellar-state-encrypted` in the inner backend"
     reason: >-
@@ -165,6 +172,16 @@ formats:
       The part-store record space and its format mark are new in 2.0.0;
       1.0.0 kept each object in one record, not parts, so no added field
       carries the new record layout.
+    reader: null
+    fixtures: []
+    allowed_imports: []
+
+  - owner: cellar_state
+    number: 1
+    mark: none
+    reason: >-
+      The lifecycle's saved state of one bucket: a record of its own, read
+      back whole on open, so no added field carries its layout.
     reader: null
     fixtures: []
     allowed_imports: []

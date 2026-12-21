@@ -1,10 +1,11 @@
 /// The filesystem store's format number, mark codec and refusal.
 ///
-/// The mark is a JSON map: `v` is the layout version, `born` is the format
-/// the store was created at (absent means 1; written once and never
-/// rewritten), and every other field is kept on a rewrite. A mark is written
-/// to a temp beside it and renamed over it, so a crash leaves the old mark in
-/// force and a temp the open sweep removes.
+/// The mark is a JSON map: `v` is the layout version, `minor` is the highest
+/// minor a build wrote into it, `born` is the format the store was created at
+/// (absent means 1; written once and never rewritten), and every other field
+/// is kept on a rewrite. A mark is written to a temp beside it and renamed over
+/// it, so a crash leaves the old mark in force and a temp the open sweep
+/// removes.
 library;
 
 import 'dart:convert';
@@ -14,6 +15,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
+import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 
 /// The format version this code writes.
 const int fileSystemFormatVersion = 2;
@@ -31,6 +33,7 @@ final RegExp formatMarkTempName = RegExp(
 
 const String _versionField = 'v';
 const String _bornField = 'born';
+const String _minorField = 'minor';
 
 /// One filesystem format mark as read from storage.
 final class FileSystemFormatMark {
@@ -38,6 +41,7 @@ final class FileSystemFormatMark {
   const FileSystemFormatMark({
     required this.version,
     required this.born,
+    required this.minor,
     required this.extra,
     required this.present,
   });
@@ -47,6 +51,9 @@ final class FileSystemFormatMark {
 
   /// The format the store was born at; 1 when the mark lacks it.
   final int born;
+
+  /// The highest minor a build wrote into the mark; 0 when the mark lacks it.
+  final int minor;
 
   /// Fields of the mark this build does not know, kept on a rewrite.
   final Map<String, Object?> extra;
@@ -58,14 +65,16 @@ final class FileSystemFormatMark {
 const FileSystemFormatMark _absent = FileSystemFormatMark(
   version: 1,
   born: 1,
+  minor: 0,
   extra: {},
   present: false,
 );
 
 /// Reads the format mark at [reservedFolder]. An absent mark is format 1 and
 /// born 1. A present mark that is not a JSON map with a whole version of 1 or
-/// more throws [CorruptedMetadataError]: no build wrote such a mark, so it is
-/// damage, never format 1.
+/// more, or whose minor is present and not a whole number of 0 or more, throws
+/// [CorruptedMetadataError]: no build wrote such a mark, so it is damage, never
+/// format 1.
 Future<FileSystemFormatMark> readFileSystemFormatMark(
   FileSystemOs os,
   String reservedFolder,
@@ -89,13 +98,23 @@ Future<FileSystemFormatMark> readFileSystemFormatMark(
       cause: 'the mark has no whole version of 1 or more',
     );
   }
+  final minor = map[_minorField];
+  if (minor != null && (minor is! int || minor < 0)) {
+    throw CorruptedMetadataError(
+      path,
+      cause: 'the mark has a minor that is not a whole number of 0 or more',
+    );
+  }
   final born = map[_bornField];
   return FileSystemFormatMark(
     version: v,
     born: born is int && born >= 1 ? born : 1,
+    minor: minor is int ? minor : 0,
     extra: {
       for (final entry in map.entries)
-        if (entry.key != _versionField && entry.key != _bornField)
+        if (entry.key != _versionField &&
+            entry.key != _bornField &&
+            entry.key != _minorField)
           entry.key: entry.value,
     },
     present: true,
@@ -125,18 +144,20 @@ void refuseNewerFileSystemFormatMark(
 }
 
 /// Writes the format mark of [version] at the reserved folder the store
-/// already has, with no read first: the caller carries the [born] and unknown
-/// [extra] fields it keeps. The bytes go to a temp beside the mark, which is
+/// already has, with no read first: the caller carries the [born], the [minor]
+/// it writes (never below the store's own) and the unknown [extra] fields it
+/// keeps. The bytes go to a temp beside the mark, named by [tempName], the
+/// owner and nonce the backend names its object temps with. The temp is
 /// flushed, renamed over the mark and then the reserved folder is flushed, at
 /// the bucket's [durability] as an object commit is. A failed step removes the
-/// temp and rethrows. The temp is named by [tempName], the owner and nonce the
-/// backend names its object temps with.
+/// temp and rethrows.
 Future<void> writeFileSystemFormatMark(
   FileSystemOs os,
   String reservedFolder, {
   required int version,
   required int born,
   required String tempName,
+  required int minor,
   required Durability durability,
   Map<String, Object?> extra = const {},
 }) async {
@@ -144,6 +165,7 @@ Future<void> writeFileSystemFormatMark(
     ...extra,
     _versionField: version,
     _bornField: born,
+    _minorField: minor,
   };
   final path = '$reservedFolder/$formatMarkName';
   final temp = '$reservedFolder/$formatMarkName.$tempName.tmp';
@@ -168,9 +190,10 @@ Future<void> writeFileSystemFormatMark(
 }
 
 /// Writes the format mark of [version] at the reserved folder the store
-/// already has. An existing mark's `born` and unknown fields are kept; a new
-/// mark takes [born], or [version] when [born] is absent. A crash mid-write
-/// leaves the old mark in force and a temp the open sweep removes.
+/// already has. An existing mark's `born` and unknown fields are kept, and its
+/// minor is kept when it is higher than this build's; a new mark takes [born],
+/// or [version] when [born] is absent. A crash mid-write leaves the old mark in
+/// force and a temp the open sweep removes.
 Future<void> writeFileSystemFormatVersion(
   FileSystemOs os,
   String reservedFolder,
@@ -180,12 +203,14 @@ Future<void> writeFileSystemFormatVersion(
   int? born,
 }) async {
   final existing = await readFileSystemFormatMark(os, reservedFolder);
+  final buildMinor = buildMinorOf('file_system');
   await writeFileSystemFormatMark(
     os,
     reservedFolder,
     version: version,
     born: existing.present ? existing.born : (born ?? version),
     tempName: tempName,
+    minor: existing.minor > buildMinor ? existing.minor : buildMinor,
     durability: durability,
     extra: existing.present ? existing.extra : const {},
   );

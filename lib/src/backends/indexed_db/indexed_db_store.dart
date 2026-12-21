@@ -368,11 +368,18 @@ class _RawIndexedDbBackend
   /// Fields of the format mark this build does not know, kept on a rewrite.
   Map<String, Object?> _markExtra = const {};
 
+  /// The minor the format mark read at open records; 0 when it has none.
+  int _markMinor = 0;
+
   /// The format mark's row in the reserved store: a map with the layout
-  /// version this code writes, the format the store was born at and the
-  /// fields of the mark this build does not know.
+  /// version this code writes, the format the store was born at, the minor
+  /// this build writes and the fields of the mark this build does not know.
   JSObject _formatMark() =>
-      encodeIndexedDbFormatMark(born: _born, extra: _markExtra).jsify()
+      encodeIndexedDbFormatMark(
+            born: _born,
+            minor: indexedDbMarkMinor(_markMinor),
+            extra: _markExtra,
+          ).jsify()
           as JSObject;
 
   /// Reads the format mark and refuses a store newer than this build. A
@@ -400,6 +407,7 @@ class _RawIndexedDbBackend
     }
     final mark = readIndexedDbFormatMark((raw as JSObject).dartify(), key: key);
     _born = mark.born;
+    _markMinor = mark.minor;
     _markExtra = mark.extra;
     if (mark.version >= indexedDbFormatVersion) _formatMarked = true;
   }

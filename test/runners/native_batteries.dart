@@ -40,6 +40,8 @@ import '../batteries/checksum_battery.dart';
 import '../batteries/checksum_cellar_battery.dart';
 import '../batteries/same_key_battery.dart';
 import '../batteries/part_store_battery.dart';
+import '../format/part_store_spec_battery.dart';
+import '../format/store_validator_battery.dart';
 import '../batteries/persistence_battery.dart';
 import '../batteries/rethrow_battery.dart';
 import '../batteries/scope_battery.dart';
@@ -141,6 +143,8 @@ void registerNativeBatteries() {
     );
   }, seeds: 10);
   runPartStoreBattery();
+  registerPartStoreSpecTests();
+  registerStoreValidatorTests();
   runSameKeyChunkBattery('over MemoryPartStore');
   runScopeBattery();
   runEncryptedBattery();

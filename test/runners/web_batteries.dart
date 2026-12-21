@@ -32,6 +32,8 @@ import '../batteries/move_bucket_battery.dart';
 import '../batteries/move_prefix_battery.dart';
 import '../batteries/move_time_battery.dart';
 import '../batteries/part_store_battery.dart';
+import '../format/part_store_spec_battery.dart';
+import '../format/store_validator_battery.dart';
 import '../batteries/persistence_battery.dart';
 import '../batteries/rethrow_battery.dart';
 import '../batteries/scope_battery.dart';
@@ -62,6 +64,7 @@ import '../platform/web/indexed_db_conditions_battery.dart';
 import '../platform/web/indexed_db_helpers.dart';
 import '../platform/web/indexed_db_migrations_battery.dart';
 import '../platform/web/indexed_db_other_writers_battery.dart';
+import '../platform/web/indexed_db_spec_battery.dart';
 import '../platform/web/indexed_db_reserved_space_battery.dart';
 import '../platform/web/indexed_db_stranger_battery.dart';
 import '../platform/web/indexed_db_persistence_battery.dart';
@@ -140,6 +143,8 @@ void runWebBatteries() {
   runPureStoredBytesBatteries();
   runPureStoredTotalModelBatteries(seeds: 5, slowSeeds: 1);
   runPartStoreBattery();
+  registerPartStoreSpecTests();
+  registerStoreValidatorTests();
   runSameKeyChunkBattery('over MemoryPartStore');
   runScopeBattery();
   runEncryptedBattery();
@@ -518,6 +523,7 @@ void runWebBatteries() {
   runIndexedDbMigrationsBattery();
   runIndexedDbPersistenceBattery();
   runIndexedDbReservedSpaceBattery();
+  registerIndexedDbSpecTests();
   runIndexedDbStrangerBattery();
   runSupportProbeBattery();
   runTwoWritersBattery('IndexedDbBackend', () {

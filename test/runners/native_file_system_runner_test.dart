@@ -28,6 +28,7 @@ import '../platform/native/chunk_upgrade_battery.dart';
 import '../platform/native/file_system_big_folder_battery.dart';
 import '../platform/native/file_system_list_page_battery.dart';
 import '../platform/native/file_system_lock_battery.dart';
+import '../platform/native/file_system_spec_battery.dart';
 import '../platform/native/file_system_migrations_battery.dart';
 import '../platform/native/file_system_move_battery.dart';
 import '../platform/native/file_system_move_crash_battery.dart';
@@ -95,6 +96,7 @@ void main() {
   registerFileSystemListPageTests();
   registerFileSystemLockTests();
   registerFileSystemMigrationsTests();
+  registerFileSystemSpecTests();
   registerFileSystemMoveTests();
   registerFileSystemMoveCrashTests();
   registerFileSystemOsTests();

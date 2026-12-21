@@ -1,0 +1,192 @@
+/// IndexedDB's format 2.0: every object store row, database and OPFS folder
+/// name a web bucket creates, and every record it writes, at database version
+/// 2 and format major 2, minor 0.
+///
+/// A record lists only the fields this build writes. A key the encoder always
+/// writes is required; a key it writes only sometimes is optional, and its
+/// [FieldSpec] says what the absence means. A key the encoder always writes
+/// but may hold null lists `nullValue`, and its doc says what null means.
+///
+/// The names cover what the bucket creates: the rows of its three object
+/// stores, its database and each volume database it names, and the OPFS
+/// folders of directory volumes and of materialized handles. A volume's
+/// contents are the volume's own, and a volume's own names are the registry's;
+/// both appear here as `volumeInterior` below their root.
+library;
+
+import 'package:cellar/src/format/spec_types.dart';
+
+// One `objects` row (indexed_db_record.dart, encodeIndexedDbObjectRecord).
+const _objectsRow = RecordSpec(
+  'objects row',
+  fields: [
+    FieldSpec('size', types: {JsonType.integer}),
+    FieldSpec(
+      'rev',
+      types: {JsonType.string},
+      presence: Presence.optional,
+      absentMeans: 'no revision: the etag is t followed by writtenAt',
+      pattern: r'^r[0-9a-f]{32}$',
+      volatile: true,
+    ),
+    FieldSpec('contentType', types: {JsonType.string, JsonType.nullValue}),
+    FieldSpec('metadata', types: {JsonType.object}),
+    FieldSpec('writtenAt', types: {JsonType.integer}, volatile: true),
+    // Null when the object has no age stamp.
+    FieldSpec('agedFrom', types: {JsonType.integer, JsonType.nullValue}),
+    FieldSpec(
+      'generation',
+      types: {JsonType.string},
+      pattern: r'^[0-9a-f]{16}$',
+      volatile: true,
+    ),
+    FieldSpec(
+      'lease',
+      types: {JsonType.string},
+      pattern: r'^[0-9a-f]{16}$',
+      volatile: true,
+    ),
+    FieldSpec('partCount', types: {JsonType.integer}),
+    // Null when nothing walked the bytes and no checksum was kept.
+    FieldSpec(
+      'crc32',
+      types: {JsonType.string, JsonType.nullValue},
+      pattern: r'^[0-9a-f]{8}$',
+    ),
+  ],
+);
+
+// The format mark row `reserved/format` (indexed_db_format.dart).
+const _formatMark = RecordSpec(
+  'format mark row',
+  fields: [
+    FieldSpec('v', types: {JsonType.integer}),
+    FieldSpec('born', types: {JsonType.integer}),
+    FieldSpec('minor', types: {JsonType.integer}),
+  ],
+);
+
+// A volume row `reserved/volumes/<key>` (indexed_db_store.dart, _volumeRecord).
+const _volumeRow = RecordSpec(
+  'volume row',
+  fields: [
+    FieldSpec('databaseName', types: {JsonType.string}),
+    FieldSpec(
+      'form',
+      types: {JsonType.string},
+      presence: Presence.optional,
+      absentMeans: 'an indexed-database volume: the form is written only for a directory volume',
+      pattern: r'^opfs$',
+    ),
+  ],
+);
+
+// A tombstone row `reserved/volumes/.tombstone/<name>` (_tombstoneRecord).
+const _tombstoneRow = RecordSpec(
+  'tombstone row',
+  fields: [
+    FieldSpec('databaseName', types: {JsonType.string}),
+    FieldSpec('kind', types: {JsonType.string}, pattern: r'^(copy|delete)$'),
+    FieldSpec('putAt', types: {JsonType.integer}, volatile: true),
+    FieldSpec(
+      'form',
+      types: {JsonType.string},
+      presence: Presence.optional,
+      absentMeans: 'an indexed-database volume: the form is written only for a directory volume',
+      pattern: r'^opfs$',
+    ),
+  ],
+);
+
+const _bucketDatabaseName = r'^databases/(?!.*__volume__[0-9a-f]{16}$)[^/]+$';
+const _volumeDatabaseName = r'^databases/[^/]+__volume__[0-9a-f]{16}$';
+const _opfsVolumeName = r'^opfs/cellar-volumes/d-[^/]+/v[0-9a-f]{16}$';
+
+/// The IndexedDB backend at 2.0.
+const indexedDbFormat2_0 = StoreSpec(
+  owner: 'indexed_db',
+  major: 2,
+  minor: 0,
+  databaseVersion: 2,
+  constants: {'partSize': 4194304},
+  names: [
+    NameRule(
+      'objects',
+      pattern: r'^objects/.+$',
+      nameClass: NameClass.owned,
+      record: _objectsRow,
+    ),
+    NameRule(
+      'part',
+      pattern: r'^parts/.+/[0-9a-f]{16}/[0-9]+$',
+      nameClass: NameClass.owned,
+    ),
+    NameRule(
+      'commits',
+      pattern: r'^reserved/commits$',
+      nameClass: NameClass.owned,
+    ),
+    NameRule(
+      'formatMark',
+      pattern: r'^reserved/format$',
+      nameClass: NameClass.owned,
+      record: _formatMark,
+    ),
+    NameRule(
+      'volume',
+      pattern: r'^reserved/volumes/(?!\.tombstone/).+$',
+      nameClass: NameClass.owned,
+      record: _volumeRow,
+    ),
+    NameRule(
+      'tombstone',
+      pattern: r'^reserved/volumes/\.tombstone/.+$',
+      nameClass: NameClass.owned,
+      record: _tombstoneRow,
+    ),
+    NameRule(
+      'bucketDatabase',
+      pattern: _bucketDatabaseName,
+      nameClass: NameClass.owned,
+    ),
+    NameRule(
+      'volumeDatabase',
+      pattern: _volumeDatabaseName,
+      nameClass: NameClass.owned,
+    ),
+    NameRule(
+      'opfsVolume',
+      pattern: _opfsVolumeName,
+      nameClass: NameClass.owned,
+    ),
+    NameRule(
+      'opfsVolumeInterior',
+      pattern: r'^opfs/cellar-volumes/d-[^/]+/v[0-9a-f]{16}/.+$',
+      nameClass: NameClass.volumeInterior,
+    ),
+    NameRule(
+      'opfsHandle',
+      pattern: r'^opfs/cellar-handles/d-[^/]+/[0-9a-f]{16}/[0-9]+$',
+      nameClass: NameClass.transient,
+    ),
+  ],
+  // The 1.0.0 layout, read and drained by the 1.0.0 reader and never written by
+  // this build: its `files` store rows, manifests and chunk rows.
+  carries: [
+    NameRule(
+      'filesRow',
+      pattern: r'^files/.+$',
+      nameClass: NameClass.transient,
+    ),
+    NameRule(
+      'filesManifest',
+      pattern: r'^files/.+__manifest$',
+      nameClass: NameClass.transient,
+    ),
+    NameRule(
+      'filesChunk',
+      pattern: r'^files/.+__g[0-9]+__c[0-9]+$',
+      nameClass: NameClass.transient,
+    ),
+  ],
+);

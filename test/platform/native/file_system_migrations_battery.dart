@@ -103,7 +103,7 @@ void registerFileSystemMigrationsTests() {
       await writer.write('k', _bytes(4));
       await writer.dispose();
       expect(await disk.fileExists(_mark), isTrue);
-      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1});
+      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1, 'minor': 0});
       final takeOvers = disk.backupTakeOvers.length;
 
       // A later open finds the current mark and runs no rung.
@@ -127,7 +127,7 @@ void registerFileSystemMigrationsTests() {
         expect(fileSystemSchemaRungLog, isEmpty);
         expect(disk.backupTakeOvers, isEmpty);
         expect(await disk.fileExists(_mark), isTrue);
-        expect(await _markOf(disk, _mark), {'v': 2, 'born': 2});
+        expect(await _markOf(disk, _mark), {'v': 2, 'born': 2, 'minor': 0});
       },
     );
 
@@ -141,7 +141,7 @@ void registerFileSystemMigrationsTests() {
       final backend = fileSystemBackendWithSeams('/store', os: disk);
       await backend.write('k', _bytes(3));
       await backend.dispose();
-      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1});
+      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1, 'minor': 0});
       expect(
         await readFileSystemFormatVersion(os, '/store/.cellar'),
         fileSystemFormatVersion,
@@ -294,7 +294,7 @@ void registerFileSystemMigrationsTests() {
         backend.write('k', _bytes(3)),
         throwsA(isA<WriteError>()),
       );
-      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1});
+      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1, 'minor': 0});
       expect(await disk.fileExists('/store/k'), isFalse);
       expect(await backend.exists('k'), isFalse);
       await backend.dispose();
@@ -360,7 +360,7 @@ void registerFileSystemMigrationsTests() {
       // clearBucket goes through the clearer capability and still works.
       await backend.capabilities.clearer!.clear();
       expect(await disk.fileExists('/store/k'), isFalse);
-      expect(await _markOf(disk, _mark), {'v': 2, 'born': 2});
+      expect(await _markOf(disk, _mark), {'v': 2, 'born': 2, 'minor': 0});
 
       // The cleared store takes this build's format.
       await backend.write('k', _bytes(4));

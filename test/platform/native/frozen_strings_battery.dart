@@ -186,7 +186,7 @@ void registerFrozenStringsTests() {
       final mark = jsonDecode(
         utf8.decode((await store.readRecord(partStoreFormatMarkKey))!.value),
       );
-      expect(mark, {'v': 1, 'born': 1});
+      expect(mark, {'v': 1, 'born': 1, 'minor': 0});
       final record = jsonDecode(
         utf8.decode((await store.readRecord('doc'))!.value),
       ) as Map;

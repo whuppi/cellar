@@ -565,7 +565,7 @@ void registerPlaintextHandlesTests() {
         expect(await a.inner.exists(keys.encryptedStateKey), isTrue);
         expect(
           utf8.decode(await a.inner.read(keys.encryptedStateKey)),
-          '{"v":2,"born":2}',
+          '{"v":2,"born":2,"minor":0}',
         );
         expect((await listAll(a.layer, '')).map((o) => o.key), ['k']);
         expect(
@@ -588,7 +588,7 @@ void registerPlaintextHandlesTests() {
         expect(await b.inner.exists(later), isTrue);
         expect(
           utf8.decode(await b.inner.read(keys.encryptedStateKey)),
-          '{"v":2,"born":2}',
+          '{"v":2,"born":2,"minor":0}',
         );
         await a.die();
         await b.die();
@@ -658,7 +658,7 @@ void registerPlaintextHandlesTests() {
         final mark = jsonDecode(
           utf8.decode(await inner.read(keys.encryptedStateKey)),
         ) as Map<String, Object?>;
-        expect(mark, {'v': 2, 'born': 1, 'future': 'keep'});
+        expect(mark, {'v': 2, 'born': 1, 'minor': 0, 'future': 'keep'});
         await layer.dispose();
         await inner.dispose();
       });
@@ -712,7 +712,7 @@ void registerPlaintextHandlesTests() {
         expect(await again.read('k'), _text('data'));
         expect(
           utf8.decode(await inner.read(keys.encryptedStateKey)),
-          '{"v":2,"born":2}',
+          '{"v":2,"born":2,"minor":0}',
         );
         await again.dispose();
         await layer.dispose();

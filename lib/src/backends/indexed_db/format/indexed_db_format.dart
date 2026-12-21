@@ -1,13 +1,14 @@
 /// The IndexedDB store's format number, mark codec and refusals.
 ///
 /// The mark is the `format` row of the reserved store: `v` is the layout
-/// version, `born` is the format the store was created at (absent means 1;
-/// written once and never rewritten), and every other field is kept on a
-/// rewrite.
+/// version, `minor` is the highest minor a build wrote into it, `born` is the
+/// format the store was created at (absent means 1; written once and never
+/// rewritten), and every other field is kept on a rewrite.
 library;
 
 import 'package:cellar/src/core/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
+import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 
 /// The store layout version this code reads and writes, the map at the
 /// reserved store's `format` row. It rises only in the release that first
@@ -16,6 +17,7 @@ const int indexedDbFormatVersion = 2;
 
 const String _versionField = 'v';
 const String _bornField = 'born';
+const String _minorField = 'minor';
 
 /// One IndexedDB format mark as read from the reserved row.
 final class IndexedDbFormatMark {
@@ -23,6 +25,7 @@ final class IndexedDbFormatMark {
   const IndexedDbFormatMark({
     required this.version,
     required this.born,
+    required this.minor,
     required this.extra,
   });
 
@@ -31,6 +34,9 @@ final class IndexedDbFormatMark {
 
   /// The format the store was born at; 1 when the mark lacks it.
   final int born;
+
+  /// The highest minor a build wrote into the mark; 0 when the mark lacks it.
+  final int minor;
 
   /// Fields of the mark this build does not know, kept on a rewrite.
   final Map<String, Object?> extra;
@@ -47,9 +53,10 @@ int? _whole(Object? value) {
   return null;
 }
 
-/// Reads a stored mark map. A map with no whole version of 1 or more, or a
-/// value that is not a map, throws [CorruptedMetadataError] at [key]: no build
-/// wrote such a row. A version newer than this build refuses.
+/// Reads a stored mark map. A map with no whole version of 1 or more, a minor
+/// that is present and not a whole number of 0 or more, or a value that is not
+/// a map, throws [CorruptedMetadataError] at [key]: no build wrote such a row. A
+/// version newer than this build refuses.
 IndexedDbFormatMark readIndexedDbFormatMark(
   Object? raw, {
   required String key,
@@ -72,13 +79,24 @@ IndexedDbFormatMark readIndexedDbFormatMark(
       opensNewest: indexedDbFormatVersion,
     );
   }
+  final minorRaw = raw[_minorField];
+  final minor = minorRaw == null ? null : _whole(minorRaw);
+  if (minorRaw != null && (minor == null || minor < 0)) {
+    throw CorruptedMetadataError(
+      key,
+      cause: 'the mark has a minor that is not a whole number of 0 or more',
+    );
+  }
   final born = _whole(raw[_bornField]);
   return IndexedDbFormatMark(
     version: version,
     born: born != null && born >= 1 ? born : 1,
+    minor: minor ?? 0,
     extra: {
       for (final entry in raw.entries)
-        if (entry.key != _versionField && entry.key != _bornField)
+        if (entry.key != _versionField &&
+            entry.key != _bornField &&
+            entry.key != _minorField)
           entry.key.toString(): entry.value,
     },
   );
@@ -94,9 +112,23 @@ IncompatibleStoreError newerIndexedDbSchemaError({
   opensNewest: opensNewest,
 );
 
-/// Encodes the mark row for writing: this build's version, [born], and every
-/// unknown field of the existing mark.
+/// Encodes the mark row for writing: this build's version, [born], the [minor]
+/// the caller computes (never below the store's own), and every unknown field
+/// of the existing mark.
 Map<String, Object?> encodeIndexedDbFormatMark({
   required int born,
+  required int minor,
   Map<String, Object?> extra = const {},
-}) => {...extra, _versionField: indexedDbFormatVersion, _bornField: born};
+}) => {
+  ...extra,
+  _versionField: indexedDbFormatVersion,
+  _bornField: born,
+  _minorField: minor,
+};
+
+/// The minor a mark this build writes records, given the minor the store's own
+/// mark holds: never below either.
+int indexedDbMarkMinor(int storeMinor) {
+  final build = buildMinorOf('indexed_db');
+  return storeMinor > build ? storeMinor : build;
+}
