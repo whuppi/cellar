@@ -1,0 +1,410 @@
+# The needs map of cellar's public facade: the API's spec.
+# Read by test/guards/needs_guard_test.dart, which fails when a public member
+# of lib/cellar.dart is in no row or in two, when a row names no member, when
+# a not_for use names no row, when a call member's doc comment misses its
+# not_for line, when the README's "Which call do I use" table differs from
+# this file, or when a cost claim that states a number names no test.
+#
+# A row is one need. `members` are the public names it owns, exactly as
+# lib/cellar.dart exports them, including a named parameter as
+# `Cellar.write(ifAbsent)` when that parameter is a need of its own. A row
+# marked `ruled: true` is the design's promise, not built yet; the README table
+# leaves it out. A shorthand row points at the row it stands for.
+
+shapes:
+  S1: "takes bytes in memory — a JSON decoder, an image decoder, a small config"
+  S2: "takes a stream — a hash, a parser"
+  S3: "asks for ranges as it goes — a PDF viewer, a tile loader"
+  S4: "must have a whole file or URL — an FFI library, a share sheet, an upload SDK"
+  S5: "takes only a URL and reads ranges from it — a video or audio player, a web view"
+  S6: "another device that fetches a URL over the network"
+  S7: "opens a file or database in place and rewrites it — SQLite, a search index"
+  P1: "holds bytes in memory to store"
+  P2: "produces a stream to store"
+  P3: "stores a body slowly, or may be interrupted and resume later"
+
+rows:
+  - row: W1
+    need: store bytes I hold
+    shapes: [P1]
+    members: [Cellar.write]
+    call: "write(key, bytes, {contentType, metadata, encrypt, ifAbsent, ifMatch})"
+    promise: the object is whole or absent; the old object stands until the commit
+    cost:
+      plain: "memory: the object"
+      encrypted: "memory: the object and a unit"
+    not_for:
+      - need: a large body or a source that is a stream
+        use: W2
+
+  - row: W2
+    need: store what a stream produces
+    shapes: [P2]
+    members: [Cellar.writeStream]
+    call: "writeStream(key, stream, {contentType, metadata, encrypt, ifAbsent, ifMatch})"
+    promise: the object is whole or absent; a failed stream leaves the old object and nothing else
+    cost:
+      plain: "memory: a part and a unit, whatever the size"
+      encrypted: "memory: a part and a unit, whatever the size"
+    not_for:
+      - need: a write that must survive the app's restart
+        use: W3
+      - need: a large file already on disk without passing its bytes through Dart (no call in 2.0.0; this call serves it at the cost of a read of the file)
+
+  - row: W3
+    ruled: true
+    need: a write that survives the app's restart
+    shapes: [P3]
+    members: [Cellar.createWriteSession, Cellar.resumeWriteSession, Cellar.listWriteSessions, WriteSession, WriteSession.append, WriteSession.complete, WriteSession.abort, WriteSession.close]
+    call: "createWriteSession(key), resumeWriteSession(id), listWriteSessions(prefix), WriteSession.append, complete, abort, close"
+    promise: nothing is visible until complete; offset is true after a crash; a session may be gone, and that is a null, not an error
+    cost:
+      plain: "as writeStream; the session's bytes count in the stored total"
+      encrypted: "as writeStream; the session's bytes count in the stored total"
+    not_for:
+      - need: one call that just writes
+        use: W2
+
+  - row: W4
+    need: change an object's metadata, not its bytes
+    members: [Cellar.replaceMetadata, Cellar.patchMetadata]
+    call: "replaceMetadata(key, {contentType, metadata, ifMatch}); patchMetadata(key, {set, remove, ifMatch})"
+    promise: a new etag; the body is not read
+    cost:
+      plain: "the metadata commit only; the body is not read"
+      encrypted: "the metadata commit only; the body is not read"
+    not_for:
+      - need: new bytes in memory
+        use: W1
+      - need: new bytes from a stream
+        use: W2
+
+  - row: R1
+    need: the whole object in memory
+    shapes: [S1]
+    shorthand_of: R4
+    members: [Cellar.read]
+    call: "read(key)"
+    promise: one version
+    cost:
+      plain: "memory: the object"
+      encrypted: "memory: the object"
+    not_for:
+      - need: anything large, read in order
+        use: R3
+      - need: anything large, read in several ranges
+        use: R4
+
+  - row: R2
+    need: one part in memory
+    shapes: [S1]
+    shorthand_of: R4
+    members: [Cellar.readRange]
+    call: "readRange(key, start:, length:)"
+    promise: one version for that call
+    cost:
+      plain: "memory: the range"
+      encrypted: "only the units the range overlaps are read and decrypted"
+    not_for:
+      - need: several ranges that must agree
+        use: R4
+
+  - row: R3
+    need: the whole object, in order, with bounded memory
+    shapes: [S2]
+    shorthand_of: R4
+    members: [Cellar.readStream]
+    call: "readStream(key)"
+    promise: one version
+    cost:
+      plain: "memory: a part or a unit, not the whole object"
+      encrypted: "memory: a part or a unit, not the whole object"
+    not_for:
+      - need: seeking
+        use: R4
+
+  - row: R4
+    ruled: true
+    need: many ranges of one unchanging version
+    shapes: [S3]
+    members: [Cellar.openReader, ObjectReader, ObjectReader.info, ObjectReader.readStream, ObjectReader.readRange, ObjectReader.close]
+    call: "openReader(key) -> ObjectReader: info, readStream, readRange, close"
+    promise: every read is of the version opened, or a typed error; never a mix
+    cost:
+      plain: "the header and a unit before the range; each range reads only its units; memory: a bounded set of units"
+      encrypted: "the header and a unit before the range; each range reads only its units; memory: a bounded set of units"
+    not_for:
+      - need: a consumer that cannot call Dart and needs a whole file
+        use: R5
+      - need: a consumer that takes only a URL
+        use: R6
+
+  - row: R5
+    need: a whole local file or URL for a consumer that only takes a whole file
+    shapes: [S4]
+    members: [Cellar.materialize, MaterializedObject, MaterializedObject.uri, MaterializedObject.isSnapshot, MaterializedObject.key, MaterializedObject.dispose, MaterializedFile, MaterializedFile.path, MaterializedFile.uri, MaterializedUri, MaterializedUri.uri]
+    call: "materialize(key, {decrypt, privateCopy}) -> MaterializedFile, MaterializedUri"
+    promise: a real local file or URL of the whole object, valid until its own dispose
+    cost:
+      plain:
+        claim: "the object is not copied; a hard link of the stored file"
+        law: "privateCopy=false returns a hard link of the file (no copy)"
+      encrypted: "the whole object is decrypted before its handle returns; its plaintext is a file while the handle lives"
+    not_for:
+      - need: a player, or anything that reads ranges from a URL
+        use: R6
+      - need: anything that can call Dart
+        use: R4
+
+  - row: R6
+    ruled: true
+    need: a URL that answers ranges of one version
+    shapes: [S5]
+    members: [Cellar.serve, ServedObject, ServedObject.uri, ServedObject.close, Cellar.serveAvailability, ServeReach, ServeReach.loopback, ServeUnavailableError]
+    call: "serve(reader, {reach}) -> ServedObject; serveAvailability()"
+    promise: ranges of one version; work bounded by the range; no plaintext at rest
+    cost:
+      plain: "the stored file's own URL; nothing running"
+      encrypted: "a local server or the page's service worker answers, a unit at a time"
+    not_for:
+      - need: a consumer that needs a path
+        use: R5
+
+  - row: R7
+    ruled: true
+    need: the same URL reachable by another device
+    shapes: [S6]
+    members: [ServeReach.network]
+    call: "serve(reader, reach: ServeReach.network(address:, expiresIn:, allowedClient:))"
+    promise: one address, a token, an end; plaintext on the network, stated
+    cost:
+      plain: "a listening socket until the expiry"
+      encrypted: "a listening socket until the expiry"
+    not_for:
+      - need: a request on this device
+        use: R6
+
+  - row: L1
+    need: is there an object
+    shorthand_of: L2
+    members: [Cellar.exists]
+    call: "exists(key)"
+    promise: no metadata is read
+    not_for:
+      - need: the facts of the object
+        use: L2
+
+  - row: L2
+    need: one object's facts
+    members: [Cellar.head, ObjectInfo, ObjectInfo.key, ObjectInfo.size, ObjectInfo.storedBytes, ObjectInfo.lastModified, ObjectInfo.etag, ObjectInfo.contentType, ObjectInfo.metadata, ObjectInfo.encrypted, ObjectInfo.agedFrom]
+    call: "head(key) -> ObjectInfo"
+    promise: the size is the plaintext size; no body is read
+    cost:
+      plain: "the metadata only; no body is read"
+      encrypted: "the metadata only; no body is read"
+    not_for:
+      - need: many objects collected at once
+        use: L3
+      - need: many objects one by one
+        use: L4
+
+  - row: L3
+    need: everything under a prefix, at once
+    shorthand_of: L4
+    members: [Cellar.list, Cellar.listKeys]
+    call: "list(prefix) -> List<ObjectInfo>; listKeys(prefix) -> List<String>"
+    promise: sorted by key; the only calls that promise an order
+    cost:
+      plain: "memory: the whole result; listKeys reads no metadata"
+      encrypted: "memory: the whole result; listKeys reads no metadata"
+    not_for:
+      - need: a large bucket
+        use: L4
+
+  - row: L4
+    need: go through a large bucket
+    members: [Cellar.walk]
+    call: "walk(prefix, {withInfo})"
+    promise: each object present throughout, once; bounded memory; in no promised order
+    cost:
+      plain: "a pass over the listing, bounded memory"
+      encrypted: "a pass over the listing, bounded memory"
+    not_for:
+      - need: a sorted result
+        use: L3
+
+  - row: L5
+    need: one page, with nothing kept between calls
+    shorthand_of: L4
+    members: [Cellar.listPage, ListPage, ListPage.cursor, ListPage.entries, ObjectEntry, ObjectEntry.key, ObjectEntry.storedBytes, ObjectEntry.lastModified, ObjectEntry.info]
+    call: "listPage(prefix, {cursor, limit, withInfo}) -> ListPage"
+    promise: a cut of the walk, with a cursor that is null at the end
+    cost:
+      plain: "each page re-reads the folders on the way to the cursor"
+      encrypted: "each page re-reads the folders on the way to the cursor"
+    not_for:
+      - need: going through everything
+        use: L4
+
+  - row: L6
+    need: is the object undamaged
+    members: [Cellar.verify, VerifyOutcome, VerifyOutcome.verified, VerifyOutcome.noChecksum]
+    call: "verify(key) -> VerifyOutcome"
+    promise: says no checksum when it cannot know
+    cost:
+      plain: "reads the body"
+      encrypted: "reads the body"
+
+  - row: L7
+    need: how much is stored
+    members: [Cellar.storedBytes]
+    call: "storedBytes({bucket, prefix})"
+    promise: stored bytes, sessions included
+    cost:
+      plain: "a known total, or a walk"
+      encrypted: "a known total, or a walk"
+    not_for:
+      - need: free space on the device (not cellar's)
+
+  - row: L8
+    need: will the system delete my data
+    members: [Cellar.persistence, Cellar.requestPersistence, StoragePersistence, StoragePersistence.bestEffort, StoragePersistence.persistent, StoragePersistence.unknown]
+    call: "persistence(); requestPersistence() -> StoragePersistence"
+    promise: never throws for a missing capability; answers unknown when the backend cannot tell
+
+  - row: L9
+    need: be told what this cellar changed
+    members: [Cellar.changes, CellarChange, CellarChange.bucket, CellarChange.touches, KeyChanged, KeyChanged.key, KeyChanged.touches, PrefixChanged, PrefixChanged.prefix, PrefixChanged.touches]
+    call: "changes -> Stream<CellarChange> (KeyChanged, PrefixChanged)"
+    promise: changes made through this Cellar object only
+
+  - row: F1
+    need: compare, copy, hash or print a value
+    members: [ObjectInfo.copyWith, ObjectInfo.==, ObjectInfo.hashCode, ObjectInfo.toString, ObjectEntry.==, ObjectEntry.hashCode, ObjectEntry.toString, VolumeDirectory.==, VolumeDirectory.hashCode, VolumeDirectory.toString, VolumeIndexedDb.==, VolumeIndexedDb.hashCode, VolumeIndexedDb.toString, VolumeOpfsDirectory.==, VolumeOpfsDirectory.hashCode, VolumeOpfsDirectory.toString]
+    call: "copyWith, ==, hashCode, toString"
+    promise: equality and printing say only what the value holds
+
+  - row: C1
+    need: delete one object
+    members: [Cellar.delete]
+    call: "delete(key, {ifMatch})"
+    promise: a missing key deletes nothing and is not an error
+
+  - row: C2
+    need: delete all under a prefix
+    members: [Cellar.deletePrefix]
+    call: "deletePrefix(prefix)"
+    promise: the objects, and the volumes under the prefix
+    not_for:
+      - need: everything of a bucket
+        use: C3
+
+  - row: C3
+    need: clear a bucket
+    members: [Cellar.clearBucket]
+    call: "clearBucket(bucket)"
+    promise: objects, volumes and cellar's own state of that bucket
+
+  - row: C4
+    need: copy
+    members: [Cellar.copy, Cellar.copyPrefix]
+    call: "copy(from, to, {bucket, toBucket, ifAbsent}); copyPrefix(fromPrefix, toPrefix, {bucket, toBucket})"
+    promise: the destination is whole or as it was
+
+  - row: C5
+    need: move or rename
+    members: [Cellar.move, Cellar.movePrefix, Cellar.moveBucket]
+    call: "move(from, to, {bucket, toBucket, ifAbsent}); movePrefix(fromPrefix, toPrefix, {bucket, toBucket}); moveBucket(fromBucket:, toBucket:, filter:)"
+    promise: within a bucket where the backend can rename no copy is made; across buckets a copy then a delete
+
+  - row: C6
+    need: change only if nobody else did
+    members: [Cellar.write(ifAbsent), Cellar.write(ifMatch), Cellar.writeStream(ifAbsent), Cellar.writeStream(ifMatch), Cellar.replaceMetadata(ifMatch), Cellar.patchMetadata(ifMatch), Cellar.delete(ifMatch), Cellar.copy(ifAbsent), Cellar.move(ifAbsent), WriteSession.complete(ifMatch), WriteSession.complete(ifAbsent)]
+    call: "ifAbsent and ifMatch on write, writeStream, metadata changes, delete, copy, move and WriteSession.complete"
+    promise: the condition is checked inside the commit; the etag comes from head, list or walk
+    cost:
+      plain: "checked inside the commit, with no separate round trip"
+      encrypted: "checked inside the commit, with no separate round trip"
+    not_for:
+      - need: several keys as one step (no API; a README pattern)
+
+  - row: V1
+    need: a place an engine opens and rewrites
+    shapes: [S7]
+    members: [Cellar.volumes, Volumes, Volumes.create, Volumes.forms, Volumes.list, Volumes.size, Volumes.delete, Volumes.copy, Volumes.move, Volume, Volume.key, VolumeDirectory, VolumeDirectory.path, VolumeIndexedDb, VolumeIndexedDb.databaseName, VolumeOpfsDirectory, VolumeOpfsDirectory.path, VolumeOpfsDirectory.segments, VolumeForm, VolumeForm.directory, VolumeForm.indexedDb]
+    call: "volumes.create(key, {bucket, form}), forms, list, size, delete, copy, move -> Volume"
+    promise: a space with a key and a lifetime, in the form the store can host; cellar never reads what the engine keeps in it
+
+  - row: K1
+    need: keep a bucket within limits
+    members: [BucketConfig, BucketConfig.lifecycle, BucketConfig.excludeFromBackup, BucketConfig.checksum, BucketConfig.durability, BucketConfig.verifyReads, defaultBucketName, Lifecycle, Lifecycle.maxBytes, Lifecycle.maxAge, Lifecycle.runInterval, Lifecycle.purgeable, Lifecycle.canEvict, Lifecycle.onEvicted, Lifecycle.enforceOnWrite, Lifecycle.evictTo, Lifecycle.order, Lifecycle.clearOnOpen, Lifecycle.hasRules, Lifecycle.cache, Lifecycle.scratch, Lifecycle.writeSessionMaxAge, EvictionOrder, EvictionOrder.oldestFirst, EvictionOrder.unreadFirst, EvictionReason, EvictionReason.maxAge, EvictionReason.maxBytes, EvictionReason.shrinkTo]
+    call: "BucketConfig(lifecycle: Lifecycle(...)): maxBytes, maxAge, writeSessionMaxAge, canEvict, onEvicted, ..."
+    promise: a pass runs on every backend and evicts what violates the rules
+
+  - row: K2
+    need: apply the rules now
+    members: [Cellar.runLifecycle]
+    call: "runLifecycle({bucket})"
+    promise: runs a pass for the bucket named, or for every bucket with a rule
+
+  - row: K3
+    need: get down to a size now
+    members: [Cellar.shrinkTo]
+    call: "shrinkTo(bytes, {bucket})"
+    promise: evicts until the bucket holds at most the bytes given, and answers the stored bytes left
+
+  - row: E1
+    need: encrypt at rest with my own cipher
+    members: [CellarEncryption, CellarEncryption.encryptor, CellarEncryption.keyResolver, CellarEncryption.encryptByDefault, ObjectEncryptor, ObjectEncryptor.chunkMacSize, ObjectEncryptor.decryptBytes, ObjectEncryptor.decryptChunk, ObjectEncryptor.decryptStream, ObjectEncryptor.defaultChunkSize, ObjectEncryptor.encryptBytes, ObjectEncryptor.encryptStream, ObjectEncryptor.headerSize, ObjectEncryptor.isEncrypted, ObjectEncryptor.parseHeader, EncryptionKeyResolver, EncryptionKeyResolver.resolveKey, EncryptionKeyResolver.clearCache]
+    call: "CellarEncryption(encryptor:, keyResolver:); encrypt: on a write"
+    promise: the encryptor supplies the format and the key; cellar stores ciphertext and authenticates the final unit
+
+  - row: D1
+    need: how hard a commit is flushed
+    members: [Durability, Durability.relaxed, Durability.strict]
+    call: "Durability.relaxed, Durability.strict"
+    promise: every object stays whole; strict keeps every returned write through a power cut
+
+  - row: A1
+    need: make, open and close a store
+    members: [Cellar, Cellar.withBackends, Cellar.name, Cellar.keyPrefix, Cellar.open, Cellar.dispose, Cellar.isOpen, Cellar.bucketNames, Cellar.defaultBucket, Cellar.onNotice, Cellar.onEvictionError, Cellar.trustedNow, StorageRoots, StorageRoots.persistent, StorageRoots.purgeable, StorageRoots.noBackup]
+    call: "Cellar(name:, roots:, buckets:); Cellar.withBackends(backends); open(); dispose(); isOpen"
+    promise: the same calls work on every backend; the caller never asks which one it runs on
+
+  - row: A2
+    need: check a key or metadata before use
+    members: [validateKey, validatePrefix, validateMetadata]
+    call: "validateKey, validatePrefix, validateMetadata"
+    promise: the same rules every write applies, before a write is tried
+
+  - row: A3
+    need: tell failures apart
+    members: [StorageError, StorageError.message, StorageError.key, StorageError.toString, ObjectNotFoundError, ObjectNotFoundError.toString, EncryptionKeyMissingError, EncryptionKeyMissingError.toString, CorruptedObjectError, CorruptedObjectError.cause, CorruptedObjectError.toString, CorruptedMetadataError, CorruptedMetadataError.cause, CorruptedMetadataError.toString, ChunkVerificationError, ChunkVerificationError.chunkIndex, ChunkVerificationError.toString, InvalidHeaderError, InvalidHeaderError.cause, InvalidHeaderError.toString, InvalidKeyError, InvalidKeyError.toString, KeyConflictError, KeyConflictError.conflictsWith, KeyConflictError.toString, WriteError, WriteError.cause, WriteError.toString, StorageFullError, StorageFullError.toString, ReadError, ReadError.cause, ReadError.toString, PreconditionFailedError, PreconditionFailedError.expected, PreconditionFailedError.actual, PreconditionFailedError.toString, CapabilityMissingError, CapabilityMissingError.backend, CapabilityMissingError.capability, CapabilityMissingError.key, CapabilityMissingError.needed, CapabilityMissingError.toString, VolumeInUseError, VolumeInUseError.keys, VolumeInUseError.toString, LifecycleStopTimeoutError, LifecycleStopTimeoutError.bound, LifecycleStopTimeoutError.bucket, LifecycleStopTimeoutError.step, StoreOpenError, StoreOpenError.causeMessage, StoreOpenError.causeName, StoreOpenError.key, StoreOpenError.toString, IncompatibleStoreError, IncompatibleStoreError(found), IncompatibleStoreError(key), IncompatibleStoreError(opensNewest), IncompatibleStoreError(opensOldest), IncompatibleStoreError.found, IncompatibleStoreError.opensNewest, IncompatibleStoreError.opensOldest, IncompatibleStoreError.toString]
+    call: "StorageError and its subtypes; CapabilityMissingError"
+    promise: every failure of the world is a StorageError subtype with the key it names; CapabilityMissingError is a mistake of the calling code
+
+no_api:
+  - id: G1
+    need: bring a file that already exists on disk into the store without passing its bytes through Dart
+    reason: not in 2.0.0, additive later; writeStream serves it today at the cost of a read of the file
+  - id: G2
+    need: the Blob itself for a consumer that takes one
+    reason: additive later; until then fetch the URI and take its blob
+  - id: G4
+    need: progress and cancel for materialize on a large encrypted object
+    reason: additive later; the call may take a while
+  - id: G5
+    need: several keys as one step
+    reason: no API; the README states a pointer pattern
+  - id: G6
+    need: be told of changes made by another tab or process
+    reason: no API; changes is this Cellar object's only, and an app that needs more polls with etags
+  - id: G7
+    need: one level of a hierarchy for a file-browser screen
+    reason: no API in 2.0.0; the app derives it from walk, and it is additive later as an argument of walk
+  - id: G8
+    need: read an unfinished session
+    reason: no API; a session holds nothing readable until complete
+  - id: G9
+    need: an expiry per object
+    reason: no API; age is a bucket's rule in Lifecycle

@@ -1,5 +1,5 @@
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/browser_persistence.dart';
 import 'package:test/test.dart';
 
@@ -7,6 +7,7 @@ import 'package:cellar/src/cellar/persistence_notice.dart';
 
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/part_stacks.dart';
 import '../harness/timeouts.dart';
 
 /// A [PersistencePermission] that answers what it is told and counts its asks.
@@ -44,13 +45,13 @@ class _ThrowingPermission extends _FakePermission {
   }
 }
 
-typedef _Bucket = ({bool inCacheRoot, PersistencePermission? permission});
+typedef _Bucket = ({bool purgeable, PersistencePermission? permission});
 
 _Bucket _lasting(PersistencePermission? permission) =>
-    (inCacheRoot: false, permission: permission);
+    (purgeable: false, permission: permission);
 
 _Bucket _cached(PersistencePermission? permission) =>
-    (inCacheRoot: true, permission: permission);
+    (purgeable: true, permission: permission);
 
 /// A backend over memory that offers [permission], or nothing when it is null.
 class _PlacedBackend extends ForwardingBackend {
@@ -61,7 +62,6 @@ class _PlacedBackend extends ForwardingBackend {
   @override
   BackendCapabilities get capabilities => BackendCapabilities(
     volumes: null,
-    chunkStore: null,
     mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
@@ -69,6 +69,9 @@ class _PlacedBackend extends ForwardingBackend {
     verifier: null,
     materializer: null,
     persistence: permission,
+    leftovers: null,
+    ageStamps: inner.capabilities.ageStamps,
+    clearer: null,
   );
 }
 
@@ -209,35 +212,28 @@ void runPersistenceBattery() {
       expect(await cellar.requestPersistence(), StoragePersistence.unknown);
     }, timeout: t(10));
 
-    test(
-      'an encrypted and a chunked stack pass the permission through',
-      () async {
-        final fake = _FakePermission(StoragePersistence.persistent);
-        final cellar = await _open({
-          'encrypted': EncryptedBackend(
-            inner: _PlacedBackend(fake),
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('k'),
-          ),
-          'chunked': ChunkedBackend(inner: _PlacedBackend(fake)),
-          'both': EncryptedBackend(
-            inner: ChunkedBackend(inner: _PlacedBackend(fake)),
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('k'),
-          ),
-        });
+    test('an encrypted stack passes the permission through, and a part-store '
+        'engine says unknown', () async {
+      final fake = _FakePermission(StoragePersistence.persistent);
+      final cellar = await _open({
+        'encrypted': EncryptedBackend(
+          inner: _PlacedBackend(fake),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('k'),
+        ),
+        'parts': partStoreBackend(),
+      });
 
-        for (final bucket in ['encrypted', 'chunked', 'both']) {
-          expect(
-            await cellar.persistence(bucket: bucket),
-            StoragePersistence.persistent,
-            reason: bucket,
-          );
-        }
-        expect(fake.states, 3);
-      },
-      timeout: t(10),
-    );
+      expect(
+        await cellar.persistence(bucket: 'encrypted'),
+        StoragePersistence.persistent,
+      );
+      expect(
+        await cellar.persistence(bucket: 'parts'),
+        StoragePersistence.unknown,
+      );
+      expect(fake.states, 1);
+    }, timeout: t(10));
 
     test('an unknown bucket fails as every method does', () async {
       final cellar = await _open({'main': InMemoryBackend()});

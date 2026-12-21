@@ -8,13 +8,14 @@ import 'dart:io' show FileSystemException, OSError;
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart' show VolumeHost;
+import 'package:cellar/backend.dart' show VolumeHost;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/hold.dart';
 import '../../harness/volatile_file_system.dart';
+import '../../harness/step_log.dart';
 
 const _bound = Duration(seconds: 10);
 
@@ -24,7 +25,7 @@ Uint8List _bytes(int n, [int value = 4]) =>
 /// A disk that holds the rename of a staged copy into place, and can run an
 /// action just before the first lock taken after a file was copied.
 final class _Disk extends VolatileFileSystem {
-  _Disk({super.now});
+  _Disk();
 
   Hold? holdAdopt;
   Future<void> Function()? beforeLockAfterCopy;
@@ -107,7 +108,7 @@ void registerFileSystemVolumeConcurrencyTests() {
       'survives another instance opening while it waits to commit',
       () async {
         final disk = _Disk();
-        final a = FileSystemBackend('/store', os: disk);
+        final a = fileSystemBackendWithSeams('/store', os: disk);
         await _seed(a, disk);
         final hold = disk.holdAdopt = Hold();
 
@@ -116,11 +117,17 @@ void registerFileSystemVolumeConcurrencyTests() {
           a.capabilities.volumes!,
           'db/b',
         );
-        await hold.reached.timeout(_bound);
+        await hold.reached.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
         expect(await _entries(disk, '/store/.cellar/staging'), hasLength(1));
 
-        final b = FileSystemBackend('/store', os: disk);
-        await b.sweepTombstones().timeout(_bound);
+        final b = fileSystemBackendWithSeams('/store', os: disk);
+        await b.capabilities.leftovers!.sweep().boundedStep(
+          _bound,
+          'the tombstone sweep finishes',
+        );
         expect(
           await _entries(disk, '/store/.cellar/staging'),
           hasLength(1),
@@ -128,7 +135,7 @@ void registerFileSystemVolumeConcurrencyTests() {
         );
 
         hold.release();
-        await copy.timeout(_bound);
+        await copy.boundedStep(_bound, 'the copy finishes');
         expect(await _sizes(disk, b, 'db/b'), _seeded);
         expect(await _entries(disk, '/store/.cellar/staging'), isEmpty);
       },
@@ -137,7 +144,7 @@ void registerFileSystemVolumeConcurrencyTests() {
     test('whose staged folder is gone fails with a WriteError for the '
         'destination key and leaves no volume there', () async {
       final disk = _Disk();
-      final a = FileSystemBackend('/store', os: disk);
+      final a = fileSystemBackendWithSeams('/store', os: disk);
       await _seed(a, disk);
       final hold = disk.holdAdopt = Hold();
       final copy = a.capabilities.volumes!.copyTo(
@@ -149,7 +156,7 @@ void registerFileSystemVolumeConcurrencyTests() {
         copy,
         throwsA(isA<WriteError>().having((e) => e.key, 'key', 'db/b')),
       );
-      await hold.reached.timeout(_bound);
+      await hold.reached.boundedStep(_bound, 'the held call reaches its hold');
       for (final name in await _entries(disk, '/store/.cellar/staging')) {
         await disk.deleteFolder(
           '/store/.cellar/staging/$name',
@@ -158,66 +165,70 @@ void registerFileSystemVolumeConcurrencyTests() {
       }
 
       hold.release();
-      await outcome.timeout(_bound);
+      await outcome.boundedStep(_bound, 'the outcome arrives');
       expect(await a.capabilities.volumes!.keys(''), ['db/a']);
     });
   });
 
   group('the sweep at open', () {
-    test('removes what a delete left at once, and what a copy was filling '
-        'only when it is a day old', () async {
-      var clock = DateTime.utc(2026, 3, 1);
-      final disk = _Disk(now: () => clock);
-      final backend = FileSystemBackend('/store', os: disk);
-      await disk.createFolder('/store/.cellar/staging/0000000000000001');
-      await disk.writeFile(
-        '/store/.cellar/staging/0000000000000001/f',
-        _bytes(3),
-      );
+    test('removes what a delete left at once, and a staging folder only when '
+        'its owner\'s lock is free', () async {
+      final disk = _Disk();
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      const deadOwner = '0000000000000001';
+      const liveOwner = '0000000000000002';
+      const dead = '${deadOwner}1111111111111111';
+      const live = '${liveOwner}2222222222222222';
+      await disk.createFolder('/store/.cellar/staging/$dead');
+      await disk.writeFile('/store/.cellar/staging/$dead/f', _bytes(3));
+      await disk.createFolder('/store/.cellar/staging/$live');
+      await disk.writeFile('/store/.cellar/staging/$live/f', _bytes(3));
+      final lock = await disk.lockFile('/store/.cellar/owners/$liveOwner');
+      addTearDown(lock.release);
       await disk.createFolder('/store/.cellar/trash/0000000000000002');
       disk.settle();
 
-      clock = clock.add(const Duration(days: 2));
-      await disk.createFolder('/store/.cellar/staging/0000000000000003');
-      disk.settle();
-
-      await backend.sweepTombstones();
+      await backend.capabilities.leftovers!.sweep();
 
       expect(await _entries(disk, '/store/.cellar/trash'), isEmpty);
-      expect(await _entries(disk, '/store/.cellar/staging'), [
-        '0000000000000003',
-      ]);
+      expect(await _entries(disk, '/store/.cellar/staging'), [live]);
     });
   });
 
-  group('no lock is held across long work', () {
+  group('no lock but the instance\'s own owner lock is held across long work', () {
     test('delete removes the trash after it let go of the lock', () async {
       final disk = _Disk();
-      final a = FileSystemBackend('/store', os: disk);
+      final a = fileSystemBackendWithSeams('/store', os: disk);
       await _seed(a, disk);
 
       await a.capabilities.volumes!.delete('db/a');
 
+      final owners = await _ownerLocks(disk, ['/store']);
       expect(disk.locksHeldAtRecursiveDelete, isNotEmpty);
-      expect(disk.locksHeldAtRecursiveDelete, everyElement(0));
+      expect(disk.locksHeldAtRecursiveDelete, everyElement(owners));
       expect(await a.capabilities.volumes!.keys(''), isEmpty);
       expect(await _entries(disk, '/store/.cellar/trash'), isEmpty);
     });
 
-    test('copyTo fills its staging folder with no lock held', () async {
-      final disk = _Disk();
-      final a = FileSystemBackend('/store', os: disk);
-      await _seed(a, disk);
+    test(
+      'copyTo fills its staging folder with no lock but its owner\'s held',
+      () async {
+        final disk = _Disk();
+        final a = fileSystemBackendWithSeams('/store', os: disk);
+        await _seed(a, disk);
+        await a.capabilities.volumes!.copyTo(
+          'db/a',
+          a.capabilities.volumes!,
+          'db/b',
+        );
+        // The owner's file is made at the copy's first temp and kept for life,
+        // so it is listed once the copy has run.
+        final owners = await _ownerLocks(disk, ['/store']);
 
-      await a.capabilities.volumes!.copyTo(
-        'db/a',
-        a.capabilities.volumes!,
-        'db/b',
-      );
-
-      expect(disk.locksHeldAtCopy, hasLength(2));
-      expect(disk.locksHeldAtCopy, everyElement(0));
-    });
+        expect(disk.locksHeldAtCopy, hasLength(2));
+        expect(disk.locksHeldAtCopy, everyElement(owners));
+      },
+    );
 
     group('a move between filesystems', () {
       late _Disk disk;
@@ -227,8 +238,8 @@ void registerFileSystemVolumeConcurrencyTests() {
 
       setUp(() async {
         disk = _Disk()..crossDevice = true;
-        a = FileSystemBackend('/a', os: disk);
-        b = FileSystemBackend('/b', os: disk);
+        a = fileSystemBackendWithSeams('/a', os: disk);
+        b = fileSystemBackendWithSeams('/b', os: disk);
         from = a.capabilities.volumes!;
         await _seed(a, disk);
       });
@@ -237,10 +248,11 @@ void registerFileSystemVolumeConcurrencyTests() {
           'held', () async {
         await from.moveTo('db/a', b.capabilities.volumes!, 'db/b');
 
+        final owners = await _ownerLocks(disk, ['/a', '/b']);
         expect(disk.locksHeldAtCopy, hasLength(2));
-        expect(disk.locksHeldAtCopy, everyElement(0));
+        expect(disk.locksHeldAtCopy, everyElement(owners));
         expect(disk.locksHeldAtRecursiveDelete, isNotEmpty);
-        expect(disk.locksHeldAtRecursiveDelete, everyElement(0));
+        expect(disk.locksHeldAtRecursiveDelete, everyElement(owners));
         expect(await _sizes(disk, b, 'db/b'), _seeded);
         expect(await from.keys(''), isEmpty);
         expect(await _entries(disk, '/a/.cellar/trash'), isEmpty);
@@ -251,7 +263,10 @@ void registerFileSystemVolumeConcurrencyTests() {
           'with the copy discarded', () async {
         // Another instance of the folder, since the first one is waiting for
         // its own lock.
-        final other = FileSystemBackend('/a', os: disk).capabilities.volumes!;
+        final other = fileSystemBackendWithSeams(
+          '/a',
+          os: disk,
+        ).capabilities.volumes!;
         disk.beforeLockAfterCopy = () async {
           await other.delete('db/a');
           await other.create('db/a');
@@ -274,7 +289,7 @@ void registerFileSystemVolumeConcurrencyTests() {
   group('a source that vanishes during a copy', () {
     test('is a ObjectNotFoundError and leaves no staging folder', () async {
       final disk = _Disk();
-      final a = FileSystemBackend('/store', os: disk);
+      final a = fileSystemBackendWithSeams('/store', os: disk);
       await _seed(a, disk);
       var deleted = false;
       disk.onCopyFile = (from, to) async {
@@ -292,4 +307,18 @@ void registerFileSystemVolumeConcurrencyTests() {
       expect(await a.capabilities.volumes!.keys(''), isEmpty);
     });
   });
+}
+
+/// The owner locks of the instances rooted at [roots]: the files of each root's
+/// owners folder. Each instance holds exactly one, for its life.
+Future<Set<String>> _ownerLocks(_Disk disk, List<String> roots) async {
+  final owners = <String>{};
+  for (final root in roots) {
+    final folder = '$root/.cellar/owners';
+    if (!await disk.folderExists(folder)) continue;
+    await for (final entry in disk.listFolder(folder, recursive: false)) {
+      if (entry.isFile) owners.add(entry.path);
+    }
+  }
+  return owners;
 }

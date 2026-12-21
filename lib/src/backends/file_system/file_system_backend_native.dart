@@ -3,21 +3,28 @@ import 'dart:io' show FileSystemException;
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:meta/meta.dart';
-
+import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
+    show fileSystemFormatVersion, writeFileSystemFormatMark;
+import 'package:cellar/src/backends/file_system/format/file_system_steps.dart'
+    show isCellarOwnedSidecar, runFileSystemSchemaRungs;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/native_io.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
+import 'package:cellar/src/core/age_stamper.dart';
+import 'package:cellar/src/core/cellar_version.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
+import 'package:cellar/src/core/leftover_sweeper.dart';
 import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/core/storage_persistence.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/key_hash.dart';
 import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
+import 'package:cellar/src/core/store_clearer.dart';
 import 'package:cellar/src/core/key_validation.dart' as keys;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_object.dart';
@@ -25,10 +32,12 @@ import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
+import 'package:cellar/src/core/rev.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/volume.dart';
 import 'package:cellar/src/core/volume_host.dart';
 import 'package:cellar/src/core/write_options.dart';
+import 'package:meta/meta.dart';
 
 /// Native filesystem [StorageBackend]; every file operation goes through
 /// the [FileSystemOs] port, whose default implementation uses `dart:io`.
@@ -44,7 +53,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// A sidecar names the body it was written with by size, modification time
 /// and, for bytes that passed through Dart, CRC-32, and it also keeps the
 /// entry of the object it replaced. A replace commits the sidecar first and
-/// then renames the body, so after a crash [head] and [list] return the
+/// then renames the body, so after a crash [head] and the listing return the
 /// metadata of the bytes that are there: the new object's, or the previous
 /// one's, never a mix. A body that matches neither identity (changed or
 /// restored from outside) keeps the metadata last written.
@@ -70,17 +79,16 @@ import 'package:cellar/src/core/write_options.dart';
 /// ## Handles
 ///
 /// [materialize] makes a hard link of the object's file, or a copy with
-/// `exclusive: true`, at `.cellar/handles/<instance>/<n>/<name>`: one instance
+/// `privateCopy: true`, at `.cellar/handles/<instance>/<n>/<name>`: one instance
 /// folder per backend object, one folder per handle, the key's last segment as
 /// the name. A write, a delete or an eviction of the key leaves the link
 /// reading the bytes it had, and `dispose` removes it.
 ///
 /// While any handle is held, the file `lease` in the instance folder is
-/// touched every ten minutes. The sweep ([sweepTombstones]) of another backend
-/// object removes an instance folder, with its links, once its lease is a day
-/// old. A handle that is never released keeps its bytes on disk until then, and
-/// a held handle keeps a `Timer` alive until it is released or the backend is
-/// disposed. [dispose] does not remove the links.
+/// touched every ten minutes. The sweep ([sweep]) of another backend
+/// object removes an instance folder, with its links, when its owner's lock is
+/// free; a held handle keeps a `Timer` alive until it is released or the
+/// backend is disposed. [dispose] does not remove the links.
 ///
 /// On Linux and Android, where links are refused (Android refuses them to
 /// apps), the handle is the path of a descriptor the backend keeps open,
@@ -102,11 +110,22 @@ import 'package:cellar/src/core/write_options.dart';
 ///
 /// ## iCloud / Time Machine backup exclusion
 ///
-/// Passing `osBackup: false` excludes `_baseDir` from the platform
-/// backup: `kCFURLIsExcludedFromBackupKey` via CFURL on iOS and macOS,
-/// which on macOS writes the attribute Time Machine reads. On Android / Linux /
-/// Windows the flag is a no-op. Applied lazily on the first write —
-/// there's no async setup step in the constructor.
+/// Passing `excludeFromBackup: true` excludes `_baseDir` from the platform
+/// backup: on iOS and macOS the raw attribute
+/// `com.apple.metadata:com_apple_backup_excludeItem`, with the value the
+/// system's own property layer writes, read back through
+/// `kCFURLIsExcludedFromBackupKey`. On Android / Linux / Windows the flag is a
+/// no-op. The folder carries the setting at the bucket's
+/// opening step and again on its first write, so a changed
+/// setting holds from the next open: `excludeFromBackup: false` takes off the exclusion
+/// cellar set, and no other. An exclusion the app or the user set stays.
+/// When the setting changes, the open or first write makes it hold: `true`
+/// excludes the folder, and `false` removes cellar's own exclusion and its
+/// mark. When cellar cannot apply the setting, `onNotice` names the failure and
+/// the next open tries again; a backup flag never fails a write. A failed
+/// removal leaves the bucket excluded until then, and a failed exclusion leaves
+/// it backed up. On Linux, Android and Windows there is no backup exclusion to
+/// apply, and `true` tells `onNotice` once.
 class FileSystemBackend
     with DisposeGuard
     implements
@@ -114,14 +133,19 @@ class FileSystemBackend
         ObjectMaterializer,
         ObjectMover,
         OtherWriters,
-        ObjectVerifier {
+        ObjectVerifier,
+        LeftoverSweeper,
+        AgeStamper,
+        StoreClearer {
   /// Create a backend rooted at `baseDir`.
   ///
-  /// `osBackup` (default `true`) controls whether the directory
-  /// participates in OS backup (iCloud on iOS, Time Machine on macOS).
-  /// Pass `false` for buckets whose contents are regenerable (cache,
-  /// scratch) so they don't waste the user's backup quota. No-op on
-  /// platforms without the concept.
+  /// `excludeFromBackup` (default `false`) keeps the directory out of OS backup
+  /// (iCloud on iOS, Time Machine on macOS). Pass `true` for buckets whose
+  /// contents are regenerable (cache, scratch) so they don't waste the user's
+  /// backup quota. Changing it holds at the next open or first write: `false`
+  /// takes off only an exclusion cellar set, and `true` sets one. Where the
+  /// system has no way to exclude a folder, or a change cannot be applied,
+  /// `onNotice` says so; the next open retries, and a write still goes on.
   /// [durability] is what a power cut may take back from a write; see
   /// [Durability].
   /// [checksum] stores the CRC-32 of every body with the object: every commit
@@ -131,40 +155,62 @@ class FileSystemBackend
   /// checksum.
   /// [verifyReads] checks a whole [read] and [readStream] against the
   /// checksum kept with the object, when it has one.
-  /// [os] overrides the per-OS behavior seam — tests inject a specific
-  /// OS to exercise its paths on any machine.
-  /// [tempName] supplies the 16 lower-case hex characters that name each write
-  /// temp; tests fix it, the default is random. A name of another shape is not
-  /// recognised as a temp by the sweep, which then never removes it.
-  /// `lockWait` is how long a commit waits for a lock another instance holds
-  /// before it fails with a [WriteError]. `onNotice` hears, once, that the
-  /// filesystem has no file locks, so instances on it are not coordinated with
-  /// each other.
+  /// [purgeable] says the folder is placed where the system may reclaim it
+  /// to free space; [capabilities].persistence answers `bestEffort` only
+  /// when the system cleans that place file by file.
+  /// [onNotice] hears, once, that the filesystem has no file locks, so
+  /// instances on it are not coordinated with each other.
   FileSystemBackend(
+    String baseDir, {
+    bool excludeFromBackup = false,
+    Durability durability = Durability.relaxed,
+    bool checksum = false,
+    bool verifyReads = false,
+    bool purgeable = false,
+    void Function(String message)? onNotice,
+  }) : this._seamed(
+         baseDir,
+         excludeFromBackup: excludeFromBackup,
+         durability: durability,
+         checksum: checksum,
+         verifyReads: verifyReads,
+         purgeable: purgeable,
+         onNotice: onNotice,
+       );
+
+  /// The public constructor with its test seam: the OS, the lock wait, the
+  /// temp names and the owner id. [fileSystemBackendWithSeams] is the only
+  /// caller that passes them.
+  FileSystemBackend._seamed(
     this._baseDir, {
-    this._osBackup = true,
-    this.durability = Durability.relaxed,
-    this.checksum = false,
-    this.verifyReads = false,
+    required this._excludeFromBackup,
+    required this.durability,
+    required this.checksum,
+    required this.verifyReads,
+    required this._purgeable,
     FileSystemOs? os,
     String Function()? tempName,
+    String? ownerId,
     this._lockWait = storeLockWait,
     this._onNotice,
   }) : _os = os ?? FileSystemOs.current(),
-       _tempName = tempName ?? _randomTempName;
+       _nonce = tempName ?? _randomTempName,
+       _ownerId = ownerId ?? _randomTempName() {
+    nativeIo.acquire();
+  }
+
+  final bool _purgeable;
 
   /// Suffix marking Windows delete-while-open leftovers — see
-  /// [WindowsFileSystemOs], the quirk's home.
+  /// [FileSystemOs.current], which picks the Windows class, the quirk's home.
   static const String tombstoneSuffix = keys.tombstoneSuffix;
 
   /// Suffix for in-flight write temp files. A body is filled into a temp
   /// and renamed over the destination only when it is whole, so a failed
   /// or interrupted write never leaves a readable partial object.
   /// Filtered from listings like tombstones; a crash leftover is removed
-  /// by [sweepTombstones] once it is a day old.
+  /// by [sweep].
   static const String writeTempSuffix = keys.writeTempSuffix;
-
-  static const Duration _writeTempMaxAge = Duration(days: 1);
 
   static final Random _random = Random.secure();
 
@@ -177,7 +223,7 @@ class FileSystemBackend
   /// that is a write temp. A file with the marker and any other ending is
   /// not one, and may be a caller's object.
   static final RegExp _writeTempEnd = RegExp(
-    '${RegExp.escape(keys.writeTempSuffix)}[0-9a-f]{16}\$',
+    '${RegExp.escape(keys.writeTempSuffix)}(?:[0-9a-f]{16}|[0-9a-f]{32})\$',
   );
 
   bool _isWriteTemp(String path) => _writeTempEnd.hasMatch(_keyForm(path));
@@ -188,17 +234,19 @@ class FileSystemBackend
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: _volumeHost,
-    chunkStore: null,
     mover: this,
     storedBytes: _reports,
     conditions: true,
     otherWriters: this,
     verifier: this,
     materializer: this,
-    // A folder's fate belongs to the system that placed it, which only the
-    // facade knows.
-    persistence: null,
+    persistence: _persistence,
+    leftovers: this,
+    ageStamps: this,
+    clearer: this,
   );
+
+  late final PersistencePermission _persistence = _FileSystemPersistence(this);
 
   /// What this backend says about the stored bytes of its objects. Each report
   /// is made inside the queue of the key it names, at its commit point.
@@ -214,10 +262,125 @@ class FileSystemBackend
   final bool verifyReads;
 
   final String _baseDir;
-  final bool _osBackup;
+  final bool _excludeFromBackup;
   final FileSystemOs _os;
-  final String Function() _tempName;
-  bool _osBackupApplied = false;
+  final String Function() _nonce;
+
+  /// The name of a new write temp, a staging folder: the owner's id, then a
+  /// nonce, 32 lower-case hex characters. See [_ownership].
+  String _tempName() => '$_ownerId${_nonce()}';
+  bool _backupSettingApplied = false;
+
+  /// The one-time opening step, started at the first operation. The native
+  /// backend's operations wait for it.
+  Future<void>? _opening;
+
+  /// Whether this instance has written or read the current format mark.
+  bool _formatMarked = false;
+
+  /// Whether the opening's schema rungs failed, so the first write must leave
+  /// the store at its old version and the next open retries them.
+  bool _rungsFailed = false;
+
+  /// The format the store was born at, once its opening read the mark.
+  int? _storeBorn;
+
+  /// Unknown fields of the mark its opening read, kept on a rewrite.
+  Map<String, Object?> _storeExtra = const {};
+
+  /// Whether this instance's version is newer than the mark's writer record,
+  /// so the next write updates it.
+  bool _writerOutdated = false;
+
+  /// Whether this instance has told the user that a newer cellar wrote the
+  /// store.
+  bool _writerNoticed = false;
+
+  Future<void> _startOpening() => _opening ??= _runOpening();
+
+  /// Runs the schema rungs, the open sweep and applies the backup setting,
+  /// once. A failure clears the step so the next operation tries again.
+  Future<void> _runOpening() async {
+    try {
+      await _writeTyped('', () async {
+        await _runSchemaRungs();
+        await _sweepLeftovers(atOpen: true);
+        await _applyBackupSetting();
+      });
+    } catch (error, stack) {
+      _opening = null;
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// Runs the schema rungs on an existing store and says whether it already
+  /// carries the current format mark. A folder that does not exist yet gets
+  /// its mark at its first write. A mark that cannot be read leaves the store
+  /// at its old version, and opening, reading and deleting need no room.
+  Future<void> _runSchemaRungs() async {
+    if (!await _os.folderExists(_baseDir)) return;
+    try {
+      final rungs = await runFileSystemSchemaRungs(
+        os: _os,
+        folder: _baseDir,
+        reservedFolder: _reservedFolder,
+      );
+      _formatMarked = rungs.marked;
+      _storeBorn = rungs.born;
+      _storeExtra = rungs.extra;
+      _noteWriter(rungs.writer);
+    } on FileSystemException catch (error) {
+      _rungsFailed = true;
+      _onNotice?.call(
+        'cellar: could not take over the backup exclusion at $_baseDir: $error',
+      );
+      // A mark that cannot be read, or a takeover that failed, leaves the
+      // store at its old version for the next open to try again.
+    }
+  }
+
+  /// Reads the writer record of the format mark: a newer writer is told once
+  /// through onNotice and never refused; an older or absent record is updated
+  /// by the next write.
+  void _noteWriter(String? writer) {
+    if (writer != null && isNewerWriter(writer)) {
+      _writerOutdated = false;
+      if (!_writerNoticed) {
+        _writerNoticed = true;
+        try {
+          _onNotice?.call(newerWriterNotice(writer));
+        } catch (_) {
+          // A notice is told, never a reason to fail the open.
+        }
+      }
+      return;
+    }
+    final order = writer == null
+        ? null
+        : compareCellarVersions(cellarVersion, writer);
+    _writerOutdated = order == null || order > 0;
+  }
+
+  /// Writes the current format mark on a folder the first write created, and
+  /// updates its writer record when this build is newer than the mark's.
+  Future<void> _ensureFormatMark() async {
+    if (_rungsFailed) return;
+    if (_formatMarked && !_writerOutdated) return;
+    if (!await _os.folderExists(_baseDir)) return;
+    try {
+      await writeFileSystemFormatMark(
+        _os,
+        _reservedFolder,
+        version: fileSystemFormatVersion,
+        born: _storeBorn ?? fileSystemFormatVersion,
+        extra: _storeExtra,
+      );
+      _formatMarked = true;
+      _writerOutdated = false;
+    } on FileSystemException {
+      // No room for the mark: the store stays at its old version.
+    }
+  }
 
   /// Serialises what changes the object at a path and its sidecar, by the
   /// path: a commit, a delete, a metadata change. A body fills and is read
@@ -254,7 +417,7 @@ class FileSystemBackend
   /// would create it. [body] never runs without its locks.
   ///
   /// A caller holds the key queue for what it changes first, so the order is
-  /// always: key queue, stripe locks, then the clock's lock ([_tick]), and no
+  /// always: key queue, stripe locks, then the commit counter's lock ([_countCommit]), and no
   /// two holders can wait on each other.
   Future<T> _underStripes<T>(
     Iterable<int> stripes,
@@ -274,7 +437,13 @@ class FileSystemBackend
             held.add(await _os.lockFile(_stripePath(stripe), wait: _lockWait));
           }
           _noticeMissingLocks();
-          return await body();
+          try {
+            return await body();
+          } on _Contended catch (signal) {
+            // Nothing can change the pair under these locks it is read
+            // under by its writers, so a pair that changes here is an error.
+            throw _contendedError(signal);
+          }
         } finally {
           for (final lock in held.reversed) {
             await lock.release();
@@ -283,6 +452,35 @@ class FileSystemBackend
       },
     );
   }
+
+  /// Reads a key's pair with [read], which signals [_Contended] when the pair
+  /// changes in each of its rounds. Without the key's stripe the read runs
+  /// again under it, once: a writer holds that stripe for every change it makes
+  /// to the pair, so under it the pair is stable, and the read ends. A read
+  /// under the stripe is never run again, so a caller that holds its stripe
+  /// never waits on its own lock. [ifAbsent] is as [_underStripes] takes it.
+  Future<T> _readingPair<T>(
+    String key,
+    Future<T> Function() read, {
+    FutureOr<T> Function()? ifAbsent,
+  }) async {
+    try {
+      return await read();
+    } on _Contended {
+      // The read runs again under the stripe, below.
+    }
+    return _underStripes({_stripeOf(key)}, read, ifAbsent: ifAbsent);
+  }
+
+  /// The error of a pair that changed in each round, including under its
+  /// stripe. With no file locks no writer is coordinated, so that is the
+  /// cause: the filesystem does not coordinate its writers.
+  ReadError _contendedError(_Contended signal) => ReadError(
+    signal.key,
+    cause: _os.lockSupported
+        ? signal.cause
+        : 'the filesystem coordinates no writers, so ${signal.cause}',
+  );
 
   /// Tells `onNotice`, once, that the filesystem has no file locks.
   void _noticeMissingLocks() {
@@ -298,37 +496,40 @@ class FileSystemBackend
     }
   }
 
-  /// Serialises this instance's own reads and writes of the clock file.
+  /// Serialises this instance's own reads and writes of the commit counter.
   final KeyQueue _clockQueue = KeyQueue();
 
-  /// The clock's file holds the last time issued and the number of commits,
-  /// each as eight bytes, least significant first.
+  /// The commit counter's file is sixteen bytes: the first eight are unused
+  /// and zero, and the second eight hold the number of commits, least
+  /// significant first. Frozen: stored files carry this shape.
   static const int _clockBytes = 16;
 
-  /// Counts one commit and issues its time, which no other commit of the
-  /// bucket has had: the later of now and one microsecond past the last time
-  /// issued. The caller holds its stripe locks. A clock file that is missing or
-  /// short starts from now and zero.
-  ///
-  /// A commit that [counts] raises the number of commits, and this instance's
-  /// own share of it. A commit that does not (the record of the lifecycle
-  /// runner) takes its time only.
-  Future<DateTime> _tick({bool counts = true}) =>
+  /// Counts one commit in the commit counter, which another writer reads
+  /// through [mark]. The caller holds its stripe locks. A commit that [counts]
+  /// raises the number of commits, and this instance's own share of it; a
+  /// commit that does not (the record of the lifecycle runner) leaves it.
+  Future<void> _countCommit({bool counts = true}) =>
       _clockQueue.run(_clockPath, () async {
         final lock = await _os.lockFile(_clockPath, wait: _lockWait);
         try {
-          final (:last, :commits) = await _readClockFile();
-          final now = _os.now().microsecondsSinceEpoch;
-          final stamp = last == null || now > last ? now : last + 1;
+          final commits = (await _readClockFile()).commits;
           final raised = counts ? commits + 1 : commits;
           final bytes = Uint8List(_clockBytes);
           for (var i = 0; i < 8; i++) {
-            bytes[i] = (stamp >> (8 * i)) & 0xff;
             bytes[8 + i] = (raised >> (8 * i)) & 0xff;
           }
-          await _os.overwriteFile(_clockPath, bytes);
+          try {
+            await _os.overwriteFile(_clockPath, bytes);
+          } on FileSystemException catch (error, stack) {
+            // Only a counter file that is gone is made again, with its folder.
+            // Any other failure is the error to report.
+            if (await _os.fileExists(_clockPath)) {
+              Error.throwWithStackTrace(error, stack);
+            }
+            await _os.createFolder(_reservedFolder);
+            await _os.writeFile(_clockPath, bytes);
+          }
           if (counts) _own++;
-          return DateTime.fromMicrosecondsSinceEpoch(stamp, isUtc: true);
         } finally {
           await lock.release();
         }
@@ -350,8 +551,8 @@ class FileSystemBackend
       return _clockQueue.run(_clockPath, () async {
         final lock = await _os.lockFile(_clockPath, wait: _lockWait);
         try {
-          final (:last, :commits) = await _readClockFile();
-          return commits - _own;
+          final clock = await _readClockFile();
+          return clock.commits - _own;
         } finally {
           await lock.release();
         }
@@ -376,43 +577,42 @@ class FileSystemBackend
     );
   }
 
-  /// The last time issued, null when the file is short, and the commits made.
-  /// The caller holds the clock's lock.
-  Future<({int? last, int commits})> _readClockFile() async {
-    final bytes = await _os.readFile(_clockPath);
-    if (bytes.length < _clockBytes) return (last: null, commits: 0);
-    int number(int from) {
-      var value = 0;
-      for (var i = 0; i < 8; i++) {
-        value |= bytes[from + i] << (8 * i);
+  /// The commits the counter holds, zero when the file is missing or short.
+  /// The caller holds the counter's lock.
+  Future<({int commits})> _readClockFile() async {
+    final Uint8List bytes;
+    try {
+      bytes = await _os.readFile(_clockPath);
+    } on FileSystemException catch (error, stack) {
+      // A counter file that is not there counts zero commits.
+      if (await _os.fileExists(_clockPath)) {
+        Error.throwWithStackTrace(error, stack);
       }
-      return value;
+      return (commits: 0);
     }
-
-    return (last: number(0), commits: number(8));
+    if (bytes.length < _clockBytes) return (commits: 0);
+    var commits = 0;
+    for (var i = 0; i < 8; i++) {
+      commits |= bytes[8 + i] << (8 * i);
+    }
+    return (commits: commits);
   }
 
-  /// The last time a commit of this bucket was issued (the epoch for a bucket
-  /// that has none) and how many commits it has had. Another instance has
-  /// written since a count was read when the count is different now.
-  Future<({DateTime last, int commits})> readClock() async {
+  /// How many commits this bucket has had, as its counter holds them. Another
+  /// instance has written since a count was read when the count is different
+  /// now.
+  Future<int> _readClock() async {
     checkNotDisposed();
     return _reading('', () async {
-      ({int? last, int commits}) clock = (last: null, commits: 0);
-      if (await _os.folderExists(_baseDir)) {
-        clock = await _clockQueue.run(_clockPath, () async {
-          final lock = await _os.lockFile(_clockPath, wait: _lockWait);
-          try {
-            return await _readClockFile();
-          } finally {
-            await lock.release();
-          }
-        });
-      }
-      return (
-        last: DateTime.fromMicrosecondsSinceEpoch(clock.last ?? 0, isUtc: true),
-        commits: clock.commits,
-      );
+      if (!await _os.folderExists(_baseDir)) return 0;
+      return _clockQueue.run(_clockPath, () async {
+        final lock = await _os.lockFile(_clockPath, wait: _lockWait);
+        try {
+          return (await _readClockFile()).commits;
+        } finally {
+          await lock.release();
+        }
+      });
     });
   }
 
@@ -421,7 +621,8 @@ class FileSystemBackend
   String _sidecarOf(String path) => '$path${keys.sidecarSuffix}';
 
   /// The key of the file at [path], a path made by [_file].
-  String _keyOfPath(String path) => path.substring(_baseDir.length + 1);
+  String _keyOfPath(String path) =>
+      _keyForm(path.substring(_baseDir.length + 1));
 
   /// The nearest ancestor of [key] that is an object, or null. Called only
   /// after a write found a name on the way to be a file, so the common path
@@ -437,7 +638,7 @@ class FileSystemBackend
   /// write found the key's path to be a folder.
   Future<String?> _objectBelow(String key) async {
     await for (final below in _walkKeys('$key/')) {
-      return below;
+      return below.key;
     }
     return null;
   }
@@ -445,16 +646,28 @@ class FileSystemBackend
   /// Removes [folder] and the folders under it when none holds a file, and
   /// answers null when it did, else the path that stopped it. A file of any
   /// kind (a temp another writer is filling, a metadata file a move has just
-  /// prepared) stops it where it is, unless it is a leftover of a crash that
-  /// is over a day old: [_removeLeftover] removes that.
-  Future<String?> _removeEmptyFolders(String folder) async {
+  /// prepared) stops it where it is, unless it is a leftover of a crash that a
+  /// lock proves dead: [_removeLeftover] removes that.
+  Future<String?> _removeEmptyFolders(
+    String folder, {
+    int? lockedStripe,
+  }) async {
     final entries = await _os.listFolder(folder, recursive: false).toList();
     for (final entry in entries) {
       if (entry.isFile) {
-        if (await _removeLeftover(entry.path)) continue;
+        if (await _removeLeftover(
+          entry.path,
+          atOpen: false,
+          lockedStripe: lockedStripe,
+        )) {
+          continue;
+        }
         return entry.path;
       }
-      final stopped = await _removeEmptyFolders(entry.path);
+      final stopped = await _removeEmptyFolders(
+        entry.path,
+        lockedStripe: lockedStripe,
+      );
       if (stopped != null) return stopped;
     }
     try {
@@ -466,11 +679,14 @@ class FileSystemBackend
   }
 
   /// Removes the file at [path] when it is a write temp or a metadata file
-  /// with no object beside it, and is over [_writeTempMaxAge] old: a write in
-  /// flight is never that old, so no operation can still need it. Answers
+  /// with no object beside it and a lock proves its owner gone. Answers
   /// whether the file is gone. A file cellar cannot tell is its own is never
   /// removed; see [_removeIfOld].
-  Future<bool> _removeLeftover(String path) async {
+  Future<bool> _removeLeftover(
+    String path, {
+    required bool atOpen,
+    int? lockedStripe,
+  }) async {
     final isTemp = _isWriteTemp(path);
     final isOrphanMetadata =
         !isTemp &&
@@ -479,24 +695,143 @@ class FileSystemBackend
           path.substring(0, path.length - keys.sidecarSuffix.length),
         );
     if (!isTemp && !isOrphanMetadata) return false;
-    return _removeIfOld(path, isMetadata: isOrphanMetadata);
+    return _removeIfOld(
+      path,
+      isMetadata: isOrphanMetadata,
+      atOpen: atOpen,
+      lockedStripe: lockedStripe,
+    );
   }
 
   /// Removes the file at [path], a write temp or a metadata file with no
-  /// object beside it, once it is over [_writeTempMaxAge] old. A metadata
-  /// file is read first, and removed only when its whole content is a sidecar
-  /// as cellar writes one: a caller's object that version 1.0.0 stored under
-  /// such a key is kept. Answers whether the file is gone.
-  Future<bool> _removeIfOld(String path, {required bool isMetadata}) async {
+  /// object beside it, when a lock proves it dead. A metadata file is read
+  /// first, and removed only when its whole content is a sidecar as cellar
+  /// writes one: a caller's object another program stored under such a key
+  /// is kept. Answers whether the file is gone.
+  Future<bool> _removeIfOld(
+    String path, {
+    required bool isMetadata,
+    required bool atOpen,
+    int? lockedStripe,
+  }) async {
     final facts = await _os.statFile(path);
     if (facts == null) return true;
-    final cutoff = DateTime.now().subtract(_writeTempMaxAge);
-    if (!facts.modified.isBefore(cutoff)) return false;
-    if (isMetadata && !Sidecar.isWrittenByCellar(await _os.readFile(path))) {
-      return false;
+    if (!isMetadata) {
+      return _removeTempIfOld(
+        path,
+        facts,
+        atOpen: atOpen,
+        lockedStripe: lockedStripe,
+      );
     }
-    await _os.deleteFile(path);
-    return true;
+    final body = path.substring(0, path.length - keys.sidecarSuffix.length);
+    if (!_keyForm(body).startsWith('${_keyForm(_baseDir)}/')) return false;
+    if (!_os.lockSupported) {
+      if (!atOpen) return false;
+      if (await _os.fileExists(body)) return false;
+      final bytes = await _readFileIfPresent(path);
+      if (bytes == null) return true;
+      if (!isCellarOwnedSidecar(bytes)) return false;
+      await _os.deleteFile(path);
+      return true;
+    }
+    final seen = await _readFileIfPresent(path);
+    if (seen == null) return true;
+    if (!isCellarOwnedSidecar(seen)) return false;
+    final release = await _holdStripeIfFree(
+      _keyOfPath(body),
+      alreadyHeld: lockedStripe,
+    );
+    if (release == null) return false;
+    try {
+      // Every commit and every delete of the key holds the same stripe lock
+      // while it moves body and sidecar; under it they are a pair or leftover.
+      if (await _os.fileExists(body)) return false;
+      final again = await _readFileIfPresent(path);
+      if (again == null) return true;
+      if (!_sameBytes(seen, again)) return false;
+      await _os.deleteFile(path);
+      return true;
+    } finally {
+      await release();
+    }
+  }
+
+  /// Removes a write temp when its owner is gone, or, for a temp with no
+  /// owner, while holding the key's stripe lock and seeing the same file.
+  Future<bool> _removeTempIfOld(
+    String path,
+    FileFacts facts, {
+    required bool atOpen,
+    int? lockedStripe,
+  }) async {
+    if (!_os.lockSupported) {
+      if (!atOpen) return false;
+      await _os.deleteFile(path);
+      return true;
+    }
+    final owner = _ownerOf(path);
+    if (owner != null) {
+      if (owner == _ownerId) return false;
+      if (!await _ownerIsDead(owner)) return false;
+      final again = await _os.statFile(path);
+      if (again == null) return true;
+      if (!_sameBody(facts, again)) return false;
+      await _os.deleteFile(path);
+      return true;
+    }
+    final key = _keyOfWriteTemp(path);
+    if (key == null) return false;
+    final release = await _holdStripeIfFree(key, alreadyHeld: lockedStripe);
+    if (release == null) return false;
+    try {
+      final again = await _os.statFile(path);
+      if (again == null) return true;
+      if (!_sameBody(facts, again)) return false;
+      await _os.deleteFile(path);
+      return true;
+    } finally {
+      await release();
+    }
+  }
+
+  /// The bytes of [path], or null when it is gone.
+  Future<Uint8List?> _readFileIfPresent(String path) async {
+    try {
+      return await _os.readFile(path);
+    } on FileSystemException catch (error, stack) {
+      if (await _os.fileExists(path)) Error.throwWithStackTrace(error, stack);
+      return null;
+    }
+  }
+
+  /// Takes the stripe lock of [key] without waiting and answers its release,
+  /// or null when a writer holds the lock. The caller already holding the
+  /// stripe (a commit cleaning its own folder) passes [alreadyHeld].
+  Future<Future<void> Function()?> _holdStripeIfFree(
+    String key, {
+    int? alreadyHeld,
+  }) async {
+    final stripe = _stripeOf(key);
+    if (alreadyHeld == stripe) return () async {};
+    final StoreLock lock;
+    try {
+      lock = await _os.lockFile(_stripePath(stripe), wait: Duration.zero);
+    } on FileSystemException {
+      return null;
+    }
+    return lock.release;
+  }
+
+  /// The key of the write temp at [path], or null when the path is not one
+  /// under this bucket.
+  String? _keyOfWriteTemp(String path) {
+    final match = _writeTempEnd.firstMatch(path);
+    if (match == null) return null;
+    final before = _keyForm(path.substring(0, match.start));
+    final base = _keyForm(_baseDir);
+    if (!before.startsWith('$base/')) return null;
+    return before.substring(base.length + 1);
   }
 
   /// The folder that holds [path]: everything before its last separator
@@ -522,6 +857,13 @@ class FileSystemBackend
   /// operation is a [StorageFullError] when the OS says the disk is full
   /// or over quota, else a [WriteError].
   Future<T> _writing<T>(String key, Future<T> Function() body) async {
+    await _startOpening();
+    final result = await _writeTyped(key, body);
+    await _writeTyped(key, _ensureFormatMark);
+    return result;
+  }
+
+  Future<T> _writeTyped<T>(String key, Future<T> Function() body) async {
     try {
       return await body();
     } on FileSystemException catch (error, stack) {
@@ -538,6 +880,11 @@ class FileSystemBackend
   /// missing key is the [ObjectNotFoundError] the body decides by existence,
   /// never this.
   Future<T> _reading<T>(String key, Future<T> Function() body) async {
+    await _startOpening();
+    return _readTyped(key, body);
+  }
+
+  Future<T> _readTyped<T>(String key, Future<T> Function() body) async {
     try {
       return await body();
     } on FileSystemException catch (error, stack) {
@@ -566,34 +913,64 @@ class FileSystemBackend
   Future<void> _copyBody(String source, String sourceKey, String temp) async {
     try {
       await _os.copyFile(source, temp);
-    } on FileSystemException {
+    } on FileSystemException catch (error, stack) {
       if (!await _os.fileExists(source)) throw ObjectNotFoundError(sourceKey);
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
   }
 
-  /// Apply the backup exclusion if needed. Called lazily from the first
-  /// write so the constructor stays sync. Idempotent.
+  /// Apply the backup setting to the folder, once the setting has run: excluded
+  /// when `excludeFromBackup` is true, and only cellar's own exclusion taken off
+  /// when it is false. Called from the opening step and from the first write,
+  /// which creates the folder when the setting excludes it. Idempotent.
   ///
-  /// Only does work when `osBackup: false` was passed AND the OS has a
-  /// backup mechanism. Everywhere else this is a no-op marker flip.
+  /// The backup flag never fails a write: a failed exclusion or removal is
+  /// told through `onNotice`, and a failed removal leaves the flag unset so
+  /// the next operation and the next open try again. When a folder cannot be
+  /// kept out of backup, `onNotice` says so once, because the system backs the
+  /// bucket up anyway; when cellar's own exclusion cannot be taken off, the
+  /// notice names the failure and the folder stays excluded.
   Future<void> _ensureBackupAttribute() async {
-    if (_osBackupApplied) return;
-    _osBackupApplied = true;
-
-    // Backup is allowed (default) — nothing to do. OSes without the
-    // concept answer false from the seam's default implementation.
-    if (_osBackup) return;
+    if (_backupSettingApplied) return;
 
     var created = const <String>[];
-    try {
-      created = await _os.createFolder(_baseDir);
-      await _os.excludeFromBackup(_baseDir);
-    } catch (_) {
-      // Best-effort: never fail a write because the backup flag couldn't
-      // be set. The dev gets the safe (backed-up) outcome instead.
+    if (_excludeFromBackup) {
+      var excluded = false;
+      // An OS with no backup exclusion has nothing to retry; the notice below
+      // tells the caller once.
+      _backupSettingApplied = true;
+      try {
+        created = await _os.createFolder(_baseDir);
+        excluded = await _os.excludeFromBackup(_baseDir);
+      } catch (_) {
+        excluded = false;
+      }
+      if (!excluded) {
+        _onNotice?.call(
+          'cellar: this system cannot keep the bucket at $_baseDir out of its '
+          'backup, so the system may back it up',
+        );
+      }
+    } else {
+      try {
+        await _os.removeOwnExclusion(_baseDir);
+        _backupSettingApplied = true;
+      } catch (error) {
+        _onNotice?.call(
+          'cellar: could not return the bucket at $_baseDir to the system\'s '
+          'backup: $error',
+        );
+      }
     }
     await _flushCreated(created);
+  }
+
+  /// Apply the backup setting as the bucket opens, so a changed setting holds
+  /// from the open and not from the next write. A folder that does not exist
+  /// yet is left to its first write, which applies the setting.
+  Future<void> _applyBackupSetting() async {
+    if (!await _os.folderExists(_baseDir)) return;
+    await _ensureBackupAttribute();
   }
 
   /// Flushes the parent of each folder in [created], so the new folders'
@@ -613,31 +990,34 @@ class FileSystemBackend
   }
 
   /// Sweep up tombstone files (Windows delete-while-open leftovers), and what
-  /// a crash left behind once it is over a day old: write temps, and metadata
-  /// files whose object is gone. A metadata file whose object is there is
-  /// never removed, whatever its age, and neither is a file that is not
-  /// recognisably cellar's own: a name that only resembles a temp's, or a
-  /// metadata file whose content is not a sidecar as cellar writes one. Safe
-  /// to call any time; a write in flight is never that old.
+  /// a crash left behind: write temps, and metadata files whose object is
+  /// gone. A metadata file whose object is there is never removed, and neither
+  /// is a file that is not recognisably cellar's own: a name that only
+  /// resembles a temp's, or a metadata file whose content is not a sidecar as
+  /// cellar writes one. A leftover goes only when a lock proves its owner gone;
+  /// on a store with no locks nothing goes during a run.
   ///
   /// It also empties the folders where a delete of a volume and a copy of one
   /// work, which hold only what a crash left: the trash at once, and a staging
-  /// folder once it is a day old, since another instance may be filling it.
+  /// folder whose owner's lock is free.
   ///
   /// A failure is a [WriteError] with an empty key: no object is the cause.
-  Future<void> sweepTombstones() async {
+  @override
+  Future<void> sweep({DateTime? deletionNow}) async {
     checkNotDisposed();
-    await _writing('', () async {
-      await _os.sweepTombstones(_baseDir);
-      await _sweepWriteTemps();
-      await _sweepVolumeSpaces();
-      await _sweepHandles();
-    });
+    await _writeTyped('', () => _sweepLeftovers(atOpen: false));
+  }
+
+  Future<void> _sweepLeftovers({required bool atOpen}) async {
+    await _os.sweepTombstones(_baseDir);
+    await _sweepWriteTemps(atOpen: atOpen);
+    await _sweepVolumeSpaces(atOpen: atOpen);
+    await _sweepHandles(atOpen: atOpen);
   }
 
   /// Walks the objects' files, never the folder of cellar's own files: what an
   /// engine keeps in a volume is not cellar's to judge.
-  Future<void> _sweepWriteTemps() async {
+  Future<void> _sweepWriteTemps({required bool atOpen}) async {
     if (!await _os.folderExists(_baseDir)) return;
     final files = <String>{};
     await for (final entry in _os.listFolder(_baseDir, recursive: false)) {
@@ -652,12 +1032,12 @@ class FileSystemBackend
     }
     for (final path in files) {
       if (_isWriteTemp(path)) {
-        await _removeIfOld(path, isMetadata: false);
+        await _removeIfOld(path, isMetadata: false, atOpen: atOpen);
       } else if (path.endsWith(keys.sidecarSuffix) &&
           !files.contains(
             path.substring(0, path.length - keys.sidecarSuffix.length),
           )) {
-        await _removeIfOld(path, isMetadata: true);
+        await _removeIfOld(path, isMetadata: true, atOpen: atOpen);
       }
     }
   }
@@ -673,16 +1053,18 @@ class FileSystemBackend
   /// [path], or, for [move], the file of an existing object that is renamed
   /// in. The order is what lets [head] tell old from new after a crash:
   ///
-  /// 1. a filled body is written into its temp and flushed, so its size and
-  ///    modification time are final before the rename, and holds no key while
-  ///    it fills; a moved body is not touched, its bytes are not new, and the
-  ///    folders this call created are flushed, since the rename removes the
-  ///    source name. Steps 2 to 5 run in the queue for [path] ([_commitObject]):
-  ///    two writes of one key commit one after the other, each whole, and the
-  ///    last to commit wins;
-  /// 2. a sidecar is committed (temp, flush, rename, folder flush) that
-  ///    names the body's identity as current and the identity of the body
-  ///    now at [path] as previous, with the metadata of each;
+  /// 1. a filled body is written into its temp, its size and modification
+  ///    time final before the rename, and holds no key while it fills; its
+  ///    flush waits for the sidecar's temp so one call carries both; a moved
+  ///    body is not touched, its bytes are not new, and the folders this call
+  ///    created are flushed, since the rename removes the source name. Steps
+  ///    2 to 5 run in the queue for [path] ([_commitObject]): two writes of
+  ///    one key commit one after the other, each whole, and the last to commit
+  ///    wins;
+  /// 2. a sidecar is committed (temp, one flush that carries the filled
+  ///    body's temp too, rename, folder flush) that names the body's identity
+  ///    as current and the identity of the body now at [path] as previous,
+  ///    with the metadata of each;
   /// 3. the body file is renamed over [path]: the one commit point;
   /// 4. a moved body's source name that is still there and names the moved
   ///    file (a crash had left two names, and a rename between them does
@@ -719,20 +1101,24 @@ class FileSystemBackend
     _FilledBody body, {
     required String? contentType,
     required Map<String, String> metadata,
+    DateTime? agedFrom,
     bool holdWhileFilling = false,
     bool reportChanges = true,
     bool ifAbsent = false,
     String? ifMatch,
+    Map<String, Object?> extra = const {},
   }) {
     Future<void> replace({required bool held}) => _fillAndCommit(
       path,
       body,
       contentType: contentType,
       metadata: metadata,
+      agedFrom: agedFrom,
       held: held,
       reportChanges: reportChanges,
       ifAbsent: ifAbsent,
       ifMatch: ifMatch,
+      extra: extra,
     );
     if (holdWhileFilling) return _queue.run(path, () => replace(held: true));
     // A fill that holds no key still starts after what holds the key now: a
@@ -746,13 +1132,16 @@ class FileSystemBackend
     _FilledBody body, {
     required String? contentType,
     required Map<String, String> metadata,
+    DateTime? agedFrom,
     required bool held,
     required bool reportChanges,
     required bool ifAbsent,
     required String? ifMatch,
+    Map<String, Object?> extra = const {},
   }) async {
     final created = await _createFolderOf(path);
     final temps = <String>[];
+    await _ownership();
     final bodyPath = '$path$writeTempSuffix${_tempName()}';
     final int? crc;
     // The fill is the long part, and holds no key: another write of the key
@@ -765,10 +1154,9 @@ class FileSystemBackend
       // CRC to tell two bodies apart is computed by the commit.
       final wantCrc = checksum || contentType != null || metadata.isNotEmpty;
       crc = await body.fill(bodyPath, wantCrc: wantCrc);
-      await _os.flush(files: [bodyPath], folders: const [], level: durability);
-    } catch (_) {
+    } catch (error, stack) {
       await _removeTemps(temps);
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
     Future<void> commit() => _commitObject(
       path,
@@ -778,9 +1166,11 @@ class FileSystemBackend
       temps: temps,
       contentType: contentType,
       metadata: metadata,
+      agedFrom: agedFrom,
       reportChanges: reportChanges,
       ifAbsent: ifAbsent,
       ifMatch: ifMatch,
+      extra: extra,
     );
     await (held ? commit() : _queue.run(path, commit));
   }
@@ -789,10 +1179,10 @@ class FileSystemBackend
   Future<List<String>> _createFolderOf(String path) async {
     try {
       return await _os.createFolder(_parentOf(path));
-    } on FileSystemException {
+    } on FileSystemException catch (error, stack) {
       // The one failure that is a conflict: a name on the way is an object.
       final above = await _objectAbove(_keyOfPath(path));
-      if (above == null) rethrow;
+      if (above == null) Error.throwWithStackTrace(error, stack);
       throw KeyConflictError(_keyOfPath(path), conflictsWith: above);
     }
   }
@@ -810,9 +1200,11 @@ class FileSystemBackend
     required List<String> temps,
     required String? contentType,
     required Map<String, String> metadata,
+    DateTime? agedFrom,
     required bool reportChanges,
     required bool ifAbsent,
     required String? ifMatch,
+    Map<String, Object?> extra = const {},
   }) async {
     var locked = false;
     try {
@@ -831,11 +1223,13 @@ class FileSystemBackend
           reportChanges: reportChanges,
           ifAbsent: ifAbsent,
           ifMatch: ifMatch,
+          agedFrom: agedFrom,
+          incomingExtra: extra,
         );
       });
-    } catch (_) {
+    } catch (error, stack) {
       if (!locked) await _removeTemps(temps);
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
   }
 
@@ -847,7 +1241,7 @@ class FileSystemBackend
   /// The body at [bodyPath] is a temp that is whole, or, when [moved], the
   /// file of another object with [movedFacts]. The commit takes a time from
   /// the bucket's clock: a filled body's temp and the sidecar carry it, and a
-  /// moved body keeps its own time.
+  /// moved body keeps its own time unless that ties the body it replaces.
   Future<void> _commitLocked(
     String path, {
     required String bodyPath,
@@ -861,10 +1255,12 @@ class FileSystemBackend
     required bool reportChanges,
     bool ifAbsent = false,
     String? ifMatch,
+    DateTime? agedFrom,
+    bool sourceHasSidecar = false,
+    Map<String, Object?> incomingExtra = const {},
   }) async {
     final folder = _parentOf(path);
     final sidecarPath = _sidecarOf(path);
-    var removeSidecar = false;
     var committedSidecar = false;
     var sourceHoldsAnother = false;
     // The notices of the keys this commit changes, closed on every path out
@@ -882,43 +1278,34 @@ class FileSystemBackend
       // The condition is checked before the clock is touched, under the
       // locks: a change that does not hold takes no time and counts no commit.
       await _checkCondition(path, ifAbsent: ifAbsent, ifMatch: ifMatch);
-      final stamp = await _tick(counts: !keys.isStateKey(_keyOfPath(path)));
+      // What the key holds now, read before the clock is taken: the replaced
+      // file's stat and, when a sidecar exists, the entry it gives.
+      final hadSidecar = await _os.fileExists(sidecarPath);
+      final oldFacts = await _os.statFile(path);
+      final oldRead = oldFacts != null && hadSidecar
+          ? await _readEntry(path, oldFacts)
+          : null;
+      final old = oldRead?.entry ?? SidecarEntry.none;
+      // Fields a later build wrote into the old sidecar: the top-level ones
+      // stay at the top level, and the entry's own go with it into `previous`.
+      final oldExtra = oldRead?.extra ?? const <String, Object?>{};
+      final carriedExtra = <String, Object?>{...oldExtra, ...incomingExtra};
+      await _countCommit(counts: !keys.isStateKey(_keyOfPath(path)));
+      final rev = newRev();
       if (movedFacts != null) {
-        bodyFacts = movedFacts;
+        bodyFacts = await _offTieBody(bodyPath, movedFacts, oldFacts);
       } else {
-        // The time is set before the facts are taken, and so before the
-        // sidecar names the body by them. At the strict level the temp is
-        // flushed once more, so the time it carries is on the disk with it.
-        await _os.setModified(bodyPath, stamp);
-        if (durability == Durability.strict) {
-          await _os.flush(
-            files: [bodyPath],
-            folders: const [],
-            level: durability,
-          );
-        }
         final facts = await _os.statFile(bodyPath);
         if (facts == null) {
           throw FileSystemException('Write temp is gone', bodyPath);
         }
-        bodyFacts = facts;
+        bodyFacts = await _offTieBody(bodyPath, facts, oldFacts);
       }
       // The rename of a moved body removes the source name, so the folders
       // this call created are on the disk before it: a crash must not lose
       // the only folder the body is in.
       if (moved) await _flushCreated(created);
 
-      final hasMetadata = contentType != null || metadata.isNotEmpty;
-      final hadSidecar = await _os.fileExists(sidecarPath);
-      // A bucket with a checksum keeps a sidecar for every object, since the
-      // sidecar is where the checksum lives.
-      final writesSidecar = hasMetadata || hadSidecar || checksum;
-      removeSidecar = !hasMetadata && hadSidecar && !checksum;
-      // What the rename replaces, read inside the queue so it is what the
-      // previous commit left.
-      final oldFacts = reportChanges || writesSidecar
-          ? await _os.statFile(path)
-          : null;
       if (reportChanges) {
         destKey = _keyOfPath(path);
         destBefore = oldFacts?.size ?? 0;
@@ -929,50 +1316,44 @@ class FileSystemBackend
         sourceKey = _keyOfPath(bodyPath);
         _reports.changing(sourceKey, before: sourceSize);
       }
-      if (writesSidecar) {
-        final old = oldFacts == null
-            ? SidecarEntry.none
-            : await _entryAt(path, oldFacts);
-        var newCrc = crc;
-        var oldCrc = oldFacts == null ? null : _crcIfSame(old, oldFacts);
-        // A body that cannot be told from the one it replaces by size and
-        // time can only be told by its bytes, and a crash between the
-        // sidecar and the body rename would otherwise read the wrong
-        // metadata. Each side's checksum is read from its file only in this
-        // case, and only when the writer does not already have it.
-        if (oldFacts != null &&
-            oldFacts.size == bodyFacts.size &&
-            oldFacts.modified.microsecondsSinceEpoch ==
-                bodyFacts.modified.microsecondsSinceEpoch &&
-            !old.hasContentOf(contentType, metadata)) {
-          newCrc ??= await _crcOf(bodyPath);
-          oldCrc ??= await _crcOf(path);
-        }
-        final sidecar = Sidecar(
-          current: SidecarEntry(
-            contentType: contentType,
-            metadata: metadata,
-            body: _identityOf(bodyFacts, crc32: newCrc),
-          ),
-          previous: SidecarEntry(
-            contentType: old.contentType,
-            metadata: old.metadata,
-            body: oldFacts == null
-                ? null
-                : _identityOf(oldFacts, crc32: oldCrc),
-          ),
-        );
-        await _commitSidecar(sidecarPath, sidecar, temps, stamp);
-        committedSidecar = !hadSidecar;
-      }
+      // Every commit writes the sidecar, which holds the rev the etag reads.
+      final sidecar = Sidecar(
+        current: SidecarEntry(
+          contentType: contentType,
+          metadata: metadata,
+          body: _identityOf(bodyFacts, crc32: crc),
+          rev: rev,
+          agedFrom: agedFrom?.toUtc(),
+          extra: carriedExtra,
+        ),
+        previous: SidecarEntry(
+          contentType: old.contentType,
+          metadata: old.metadata,
+          body: oldFacts == null
+              ? null
+              : _identityOf(oldFacts, crc32: _crcIfSame(old, oldFacts)),
+          rev: old.rev,
+          agedFrom: old.agedFrom,
+          extra: old.extra,
+        ),
+      );
+      await _commitSidecar(
+        sidecarPath,
+        sidecar,
+        temps,
+        bodyTemp: moved ? null : bodyPath,
+      );
+      committedSidecar = !hadSidecar;
 
       try {
         await _os.renameOver(bodyPath, path);
-      } on FileSystemException {
+      } on FileSystemException catch (error, stack) {
         // The other failure that is a conflict: the key's path is a folder.
         // Empty folders left by deleted objects are removed and the rename
         // goes once more; a folder that holds an object is a conflict.
-        if (!await _os.folderExists(path)) rethrow;
+        if (!await _os.folderExists(path)) {
+          Error.throwWithStackTrace(error, stack);
+        }
         final key = _keyOfPath(path);
         final below = await _objectBelow(key);
         if (below != null) {
@@ -986,8 +1367,21 @@ class FileSystemBackend
           }
           throw KeyConflictError(key, conflictsWith: below);
         }
-        final stopped = await _removeEmptyFolders(path);
+        final stopped = await _removeEmptyFolders(
+          path,
+          lockedStripe: _stripeOf(_keyOfPath(path)),
+        );
         if (stopped != null) {
+          // The body is not in place, so the sidecar this commit wrote for it
+          // is removed, as the conflict above removes it.
+          if (committedSidecar) {
+            try {
+              await _os.deleteFile(sidecarPath);
+            } on FileSystemException {
+              // The failure reported is the write's; a metadata file with no
+              // object is ignored and replaced by the next write of the key.
+            }
+          }
           throw FileSystemException(
             'A file that is not an object stands in the way of the key',
             stopped,
@@ -1025,9 +1419,9 @@ class FileSystemBackend
         }.toList(),
         level: durability,
       );
-    } catch (_) {
+    } catch (error, stack) {
       await _removeTemps(temps);
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     } finally {
       if (destKey != null) {
         _reports.changed(destKey, before: destBefore, after: destAfter);
@@ -1040,7 +1434,6 @@ class FileSystemBackend
         }
       }
     }
-    if (removeSidecar) await _os.deleteFile(sidecarPath);
     if (moved && !sourceHoldsAnother) {
       final sourceSidecar = _sidecarOf(bodyPath);
       if (await _os.fileExists(sourceSidecar)) {
@@ -1058,11 +1451,18 @@ class FileSystemBackend
   Future<String?> _etagAt(String path) async {
     final body = await _os.statFile(path);
     if (body == null) return null;
-    return objectEtag(
-      body.modified.microsecondsSinceEpoch,
-      (await _os.statFile(_sidecarOf(path)))?.modified.microsecondsSinceEpoch,
-    );
+    final (:entry, :sidecarModified, extra: _) = await _readEntry(path, body);
+    return _etagOf(body, entry, sidecarModified);
   }
+
+  /// The etag of the body [body] read with the [entry] its sidecar gave it.
+  String _etagOf(FileFacts body, SidecarEntry entry, int? sidecarModified) =>
+      fileSystemEtag(
+        bodyModified: body.modified.microsecondsSinceEpoch,
+        sidecarModified: sidecarModified,
+        size: body.size,
+        entry: entry,
+      );
 
   /// Throws [PreconditionFailedError] unless the object at [path] meets the
   /// condition: no object for [ifAbsent], the etag [ifMatch] for that. A
@@ -1092,21 +1492,28 @@ class FileSystemBackend
     }
   }
 
-  /// Writes [sidecar] to [sidecarPath] the way a body is written: a temp
-  /// that carries [stamp] as its modification time, flushed, renamed over,
-  /// and the folder flushed. The temp joins [temps] so a failure can remove
-  /// it.
+  /// Writes [sidecar] to [sidecarPath] the way a body is written: a temp,
+  /// flushed, renamed over, and the folder flushed. The temp joins [temps] so
+  /// a failure can remove it. When [bodyTemp] is given it is flushed in the
+  /// same call as the sidecar's temp.
   Future<void> _commitSidecar(
     String sidecarPath,
     Sidecar sidecar,
-    List<String> temps,
-    DateTime stamp,
-  ) async {
+    List<String> temps, {
+    String? bodyTemp,
+  }) async {
+    await _ownership();
     final temp = '$sidecarPath$writeTempSuffix${_tempName()}';
     temps.add(temp);
     await _os.writeFile(temp, Uint8List.fromList(sidecar.encode()));
-    await _os.setModified(temp, stamp);
-    await _os.flush(files: [temp], folders: const [], level: durability);
+    // The body temp and the sidecar temp must both be on disk before either
+    // rename publishes them; one flush carries both so Windows spends one
+    // device flush on the pair.
+    await _os.flush(
+      files: [if (bodyTemp != null) bodyTemp, temp],
+      folders: const [],
+      level: durability,
+    );
     await _os.renameOver(temp, sidecarPath);
     await _flushFolders({_parentOf(sidecarPath)});
   }
@@ -1128,8 +1535,17 @@ class FileSystemBackend
     crc32: crc32,
   );
 
-  /// The checksum [entry] holds for the body with [facts], when it is that
-  /// body.
+  /// The CRC-32 the committed bytes of [entry]'s body have, whatever time the
+  /// disk now gives that body. It answers "which checksum did the commit that
+  /// wrote this entry record?", so a commit that walks no bytes carries it, and
+  /// the read rule checks against it. Compare [_crcIfSame], which answers a
+  /// different question.
+  int? _committedCrc(SidecarEntry entry) => entry.body?.crc32;
+
+  /// The CRC-32 of the file on disk now, when the entry names the body with
+  /// [facts] by its size and time, which needs no read of the bytes. Null when
+  /// the entry names another body. Compare [_committedCrc], which answers
+  /// which checksum was committed, whatever the body's time.
   int? _crcIfSame(SidecarEntry entry, FileFacts facts) {
     final body = entry.body;
     if (body == null) return null;
@@ -1143,6 +1559,41 @@ class FileSystemBackend
   bool _sameBody(FileFacts a, FileFacts b) =>
       a.size == b.size &&
       a.modified.microsecondsSinceEpoch == b.modified.microsecondsSinceEpoch;
+
+  /// How far the temp body's time is moved to leave the time of the body it
+  /// replaces, shortest first: a microsecond disk keeps the first step, a disk
+  /// of whole seconds the third.
+  static const List<Duration> _tieSteps = [
+    Duration(microseconds: 1),
+    Duration(milliseconds: 1),
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+  ];
+
+  /// The facts of the body at [bodyPath], a temp or a moved file, moved to a
+  /// time the replaced body [replaced] does not have when the two tie by size
+  /// and time. The sidecar of a commit names both generations, and a tie would
+  /// let a read name the old bytes with the new rev. A filesystem that keeps no
+  /// distinct time fails the commit, before the sidecar is committed.
+  Future<FileFacts> _offTieBody(
+    String bodyPath,
+    FileFacts facts,
+    FileFacts? replaced,
+  ) async {
+    if (replaced == null || !_sameBody(facts, replaced)) return facts;
+    for (final step in _tieSteps) {
+      await _os.setModified(bodyPath, facts.modified.add(step));
+      final moved = await _os.statFile(bodyPath);
+      if (moved == null) {
+        throw FileSystemException('Write temp is gone', bodyPath);
+      }
+      if (!_sameBody(moved, replaced)) return moved;
+    }
+    throw FileSystemException(
+      'The filesystem cannot record distinct modification times',
+      bodyPath,
+    );
+  }
 
   // ── Write ──
 
@@ -1170,10 +1621,14 @@ class FileSystemBackend
         // Fails fast when the condition already does not hold, before any
         // byte is read from the stream. It decides nothing: the check at the
         // commit is the one that counts.
-        await _checkCondition(
-          file,
-          ifAbsent: options.ifAbsent,
-          ifMatch: options.ifMatch,
+        await _readingPair(
+          key,
+          () => _checkCondition(
+            file,
+            ifAbsent: options.ifAbsent,
+            ifMatch: options.ifMatch,
+          ),
+          ifAbsent: () {},
         );
         await _ensureBackupAttribute();
         // A stream that errors (or a crash) must never leave a readable
@@ -1193,19 +1648,20 @@ class FileSystemBackend
                 options.onProgress?.call(bytesWritten, null);
               }
               await sink.close();
-            } catch (_) {
+            } catch (error, stack) {
               try {
                 await sink.close();
               } on FileSystemException {
                 // The sink may already be broken; removing the temp is what
                 // matters.
               }
-              rethrow;
+              Error.throwWithStackTrace(error, stack);
             }
             return crc?.value;
           }),
           contentType: options.contentType,
           metadata: options.metadata,
+          agedFrom: options.agedFrom,
           ifAbsent: options.ifAbsent,
           ifMatch: options.ifMatch,
         );
@@ -1225,10 +1681,14 @@ class FileSystemBackend
     checkConditionsExclusive(options);
     final file = _file(key);
     await _writing(key, () async {
-      await _checkCondition(
-        file,
-        ifAbsent: options.ifAbsent,
-        ifMatch: options.ifMatch,
+      await _readingPair(
+        key,
+        () => _checkCondition(
+          file,
+          ifAbsent: options.ifAbsent,
+          ifMatch: options.ifMatch,
+        ),
+        ifAbsent: () {},
       );
       await _ensureBackupAttribute();
       await _replaceObject(
@@ -1239,6 +1699,7 @@ class FileSystemBackend
         }),
         contentType: options.contentType,
         metadata: options.metadata,
+        agedFrom: options.agedFrom,
         holdWhileFilling: true,
         ifAbsent: options.ifAbsent,
         ifMatch: options.ifMatch,
@@ -1249,8 +1710,25 @@ class FileSystemBackend
   // ── Read ──
 
   @override
-  Stream<List<int>> readStream(String key) async* {
+  Stream<List<int>> readStream(String key) {
+    return _readStream(key, _openingForStream());
+  }
+
+  /// Starts the opening step before a stream-returning operation returns. A
+  /// disposed backend answers null, and the stream reports the error when it
+  /// is listened to.
+  Future<void>? _openingForStream() {
+    try {
+      checkNotDisposed();
+      return _startOpening();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Stream<List<int>> _readStream(String key, Future<void>? ready) async* {
     checkNotDisposed();
+    if (ready != null) await ready;
     final file = _file(key);
     if (!await _reading(key, () => _os.fileExists(file))) {
       throw ObjectNotFoundError(key);
@@ -1278,12 +1756,12 @@ class FileSystemBackend
     final bytes = await _reading(key, () async {
       try {
         return await _os.readFile(path);
-      } on FileSystemException {
+      } on FileSystemException catch (error, stack) {
         // Subtype varies by substrate (PathNotFoundException on the real
         // filesystem, base FileSystemException on dart:io-compatible
-        // stand-ins) — decide not-found by existence, then rethrow.
+        // fakes) — decide not-found by existence, then rethrow.
         if (!await _os.fileExists(path)) throw ObjectNotFoundError(key);
-        rethrow;
+        Error.throwWithStackTrace(error, stack);
       }
     });
     if (kept != null) await _checkRead(key, path, kept, Crc32.of(bytes));
@@ -1293,12 +1771,43 @@ class FileSystemBackend
   /// The body at [path] as it is now and the checksum kept with it; null when
   /// there is no body or no checksum for it. Taken before a read, so the read
   /// can tell a body that was replaced meanwhile from a damaged one.
-  Future<({FileFacts facts, int crc})?> _keptCrc(String path) async {
+  Future<({FileFacts facts, List<({int size, int crc})> crcs})?> _keptCrc(
+    String path,
+  ) async {
     final facts = await _os.statFile(path);
     if (facts == null) return null;
-    final crc = _crcIfSame(await _entryAt(path, facts), facts);
-    return crc == null ? null : (facts: facts, crc: crc);
+    final crcs = await _committedCrcsAt(path);
+    return crcs.isEmpty ? null : (facts: facts, crcs: crcs);
   }
+
+  /// The CRC-32s the sidecar at [path] commits for its bodies: the current
+  /// body's and, when a replace was prepared, the previous body's, each with
+  /// the size that body had. Read from the sidecar alone, whatever time either
+  /// body has now; a body without a checksum adds none.
+  Future<List<({int size, int crc})>> _committedCrcsAt(String path) async {
+    final sidecarPath = _sidecarOf(path);
+    if (!await _os.fileExists(sidecarPath)) return const [];
+    final Sidecar? sidecar;
+    try {
+      sidecar = Sidecar.parse(await _os.readFile(sidecarPath));
+    } on FileSystemException {
+      return const [];
+    }
+    if (sidecar == null) return const [];
+    return [
+      for (final body in [sidecar.current.body, sidecar.previous?.body])
+        if (body case BodyIdentity(:final size, crc32: final crc?))
+          (size: size, crc: crc),
+    ];
+  }
+
+  /// Whether the committed [crcs] name a body of [size] whose CRC-32 is
+  /// [actual].
+  static bool _namedBy(
+    List<({int size, int crc})> crcs,
+    int size,
+    int actual,
+  ) => crcs.any((c) => c.size == size && c.crc == actual);
 
   /// Throws [CorruptedObjectError] when the bytes of a whole read, whose CRC-32
   /// is [actual], are not the body that [kept] names. A body that is gone or
@@ -1307,18 +1816,31 @@ class FileSystemBackend
   Future<void> _checkRead(
     String key,
     String path,
-    ({FileFacts facts, int crc}) kept,
+    ({FileFacts facts, List<({int size, int crc})> crcs}) kept,
     int actual,
   ) async {
-    if (actual == kept.crc) return;
+    if (_namedBy(kept.crcs, kept.facts.size, actual)) return;
     final now = await _reading(key, () => _os.statFile(path));
     if (now == null || !_sameBody(now, kept.facts)) return;
-    throw CorruptedObjectError(key, cause: _mismatch(actual, kept.crc));
+    throw CorruptedObjectError(
+      key,
+      cause: _mismatch(kept.facts.size, actual, kept.crcs),
+    );
   }
 
-  static String _mismatch(int actual, int kept) =>
-      'the stored bytes have CRC-32 ${Crc32.text(actual)}, but the checksum '
-      'kept with the object is ${Crc32.text(kept)}';
+  static String _mismatch(
+    int size,
+    int actual,
+    List<({int size, int crc})> crcs,
+  ) {
+    final sized = crcs.where((c) => c.size == size);
+    if (sized.isEmpty) {
+      return 'the stored bytes are $size bytes, the size of none of the bodies '
+          'whose checksums are kept with the object';
+    }
+    return 'the stored bytes have CRC-32 ${Crc32.text(actual)}, but the checksum '
+        'kept with the object is ${Crc32.text(sized.first.crc)}';
+  }
 
   /// How many times [verify] starts over when the object is replaced while it
   /// is read.
@@ -1328,40 +1850,53 @@ class FileSystemBackend
   Future<VerifyOutcome> verify(String key) async {
     checkNotDisposed();
     final path = _file(key);
-    return _reading(key, () async {
-      for (var attempt = 0; attempt < _verifyAttempts; attempt++) {
-        final facts = await _os.statFile(path);
-        if (facts == null) throw ObjectNotFoundError(key);
-        final kept = _crcIfSame(await _entryAt(path, facts), facts);
-        if (kept == null) {
-          // A body replaced since the stat has an entry this stat does not
-          // match, which must not read as a missing checksum.
-          final now = await _os.statFile(path);
-          if (now == null) throw ObjectNotFoundError(key);
-          if (_sameBody(now, facts)) return VerifyOutcome.noChecksum;
-          continue;
-        }
-        final int actual;
-        try {
-          actual = await _crcOf(path);
-        } on FileSystemException {
-          if (!await _os.fileExists(path)) throw ObjectNotFoundError(key);
-          rethrow;
-        }
-        if (actual == kept) return VerifyOutcome.verified;
+    return _reading(
+      key,
+      () => _readingPair(
+        key,
+        () => _verifyRounds(key, path),
+        ifAbsent: () => throw ObjectNotFoundError(key),
+      ),
+    );
+  }
+
+  /// The checks of [verify] without the key's stripe lock: a body replaced
+  /// during a check starts the check again, a bounded number of times. Past
+  /// them it signals [_Contended], and [verify] checks under the stripe.
+  Future<VerifyOutcome> _verifyRounds(String key, String path) async {
+    for (var attempt = 0; attempt < _verifyAttempts; attempt++) {
+      final facts = await _os.statFile(path);
+      if (facts == null) throw ObjectNotFoundError(key);
+      final crcs = await _committedCrcsAt(path);
+      if (crcs.isEmpty) {
+        // A body replaced since the stat has an entry this stat does not
+        // match, which must not read as a missing checksum.
         final now = await _os.statFile(path);
         if (now == null) throw ObjectNotFoundError(key);
-        if (_sameBody(now, facts)) {
-          throw CorruptedObjectError(key, cause: _mismatch(actual, kept));
-        }
+        if (_sameBody(now, facts)) return VerifyOutcome.noChecksum;
+        continue;
       }
-      throw ReadError(
-        key,
-        cause: StateError(
-          'the object was replaced during each of $_verifyAttempts checks',
-        ),
-      );
-    });
+      final int actual;
+      try {
+        actual = await _crcOf(path);
+      } on FileSystemException catch (error, stack) {
+        if (!await _os.fileExists(path)) throw ObjectNotFoundError(key);
+        Error.throwWithStackTrace(error, stack);
+      }
+      if (_namedBy(crcs, facts.size, actual)) return VerifyOutcome.verified;
+      final now = await _os.statFile(path);
+      if (now == null) throw ObjectNotFoundError(key);
+      if (_sameBody(now, facts)) {
+        throw CorruptedObjectError(
+          key,
+          cause: _mismatch(facts.size, actual, crcs),
+        );
+      }
+    }
+    throw _Contended(
+      key,
+      'the object was replaced during each of $_verifyAttempts checks',
+    );
   }
 
   @override
@@ -1378,10 +1913,10 @@ class FileSystemBackend
           start: start,
           length: length,
         );
-      } on FileSystemException {
+      } on FileSystemException catch (error, stack) {
         // Same substrate-varying subtype as in read() — decide by existence.
         if (!await _os.fileExists(_file(key))) throw ObjectNotFoundError(key);
-        rethrow;
+        Error.throwWithStackTrace(error, stack);
       }
     });
   }
@@ -1391,21 +1926,89 @@ class FileSystemBackend
   @override
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
-    return _reading(key, () async {
-      final path = _file(key);
-      final stat = await _os.statFile(path);
-      if (stat == null) return null;
-      final (:entry, :sidecarModified) = await _readEntry(path, stat);
-      return ObjectInfo(
-        key: key,
-        size: stat.size,
-        contentType: entry.contentType,
-        metadata: entry.metadata,
-        lastModified: stat.modified.toUtc(),
-        encrypted: false,
-        etag: objectEtag(stat.modified.microsecondsSinceEpoch, sidecarModified),
-      );
-    });
+    return _reading(
+      key,
+      () => _readingPair(key, () => _headRounds(key), ifAbsent: () => null),
+    );
+  }
+
+  /// The information of [key] read in rounds without its stripe lock. The body
+  /// is statted again after the sidecar is read: a body replaced in between is
+  /// read again from its new stat, a bounded number of rounds, and a body that
+  /// is gone answers null. Past the rounds it signals [_Contended], and [head]
+  /// reads under the stripe.
+  Future<ObjectInfo?> _headRounds(String key) async {
+    final path = _file(key);
+    final stat = await _os.statFile(path);
+    if (stat == null) return null;
+    var facts = stat;
+    for (var round = 1; ; round++) {
+      final info = await _infoOf(key, path, facts);
+      final again = await _os.statFile(path);
+      if (again == null) return null;
+      if (_sameBody(facts, again)) return info;
+      if (round == _weakRounds) {
+        throw _Contended(
+          key,
+          'the body changed in each of $_weakRounds reads of its facts',
+        );
+      }
+      facts = again;
+    }
+  }
+
+  /// The information of one entry of a listing: null when it cannot be read,
+  /// so one unreadable sidecar leaves its entry without information and the
+  /// rest of the page whole. `head` of the key reports the failure.
+  Future<ObjectInfo?> _listedInfo(
+    String key,
+    String path,
+    FileFacts stat, {
+    required bool? sidecarListed,
+  }) async {
+    try {
+      return await _infoOf(key, path, stat, sidecarListed: sidecarListed);
+    } on _Contended {
+      // A listing holds no stripe. The entry is read again under the key's
+      // stripe, from the body's facts taken there, so the listing never
+      // reports an entry it could read as one without its information. An
+      // error of that read is the listing's error.
+      return _underStripes({_stripeOf(key)}, () async {
+        final now = await _os.statFile(path);
+        if (now == null) return null;
+        return _infoOf(key, path, now, sidecarListed: sidecarListed);
+      });
+    } on StorageError {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// What `head` answers for the object [key] at [path] whose body is [stat]:
+  /// one sidecar read. [sidecarListed] is as [_readEntry] takes it.
+  Future<ObjectInfo> _infoOf(
+    String key,
+    String path,
+    FileFacts stat, {
+    bool? sidecarListed,
+  }) async {
+    final (:entry, :sidecarModified, extra: _) = await _readEntry(
+      path,
+      stat,
+      sidecarListed: sidecarListed,
+    );
+    return ObjectInfo(
+      key: key,
+      size: stat.size,
+      storedBytes: stat.size,
+      contentType: entry.contentType,
+      metadata: entry.metadata,
+      lastModified: stat.modified.toUtc(),
+      encrypted: false,
+      etag: _etagOf(stat, entry, sidecarModified),
+      agedFrom: entry.agedFrom,
+    );
   }
 
   @override
@@ -1442,7 +2045,7 @@ class FileSystemBackend
             // delete can come back after a power cut.
             final facts = await _os.statFile(file);
             if (facts != null) {
-              await _tick(counts: !keys.isStateKey(key));
+              await _countCommit(counts: !keys.isStateKey(key));
               _reports.changing(key, before: facts.size);
               var after = facts.size;
               try {
@@ -1481,7 +2084,7 @@ class FileSystemBackend
             // spoiled by the second, also when the work fails part way.
             _reports.unknown(prefix);
             try {
-              await _tick();
+              await _countCommit();
               await _deletePrefix(prefix);
             } finally {
               _reports.unknown(prefix);
@@ -1492,8 +2095,135 @@ class FileSystemBackend
     );
   }
 
+  /// Removes every object and the whole reserved space, strangers included,
+  /// and leaves the bucket at this build's format mark. A volume that cannot
+  /// be removed stays and is named in one [VolumeInUseError] after everything
+  /// else is gone. Works on a store whose format mark is newer than this
+  /// build too.
+  @override
+  Future<void> clear() async {
+    checkNotDisposed();
+    if (!await _os.folderExists(_baseDir)) return;
+    var newer = false;
+    try {
+      await _startOpening();
+    } on IncompatibleStoreError {
+      newer = true;
+    }
+    final refused = <String>[];
+    if (!newer) {
+      for (final key in await _volumeKeys('')) {
+        try {
+          await _volumeDelete(key);
+        } on VolumeInUseError catch (error) {
+          refused.addAll(error.keys);
+        }
+      }
+    }
+    await _writeTyped('', () async {
+      _reports.unknown('');
+      try {
+        await _queue.runPrefix(
+          '$_baseDir/',
+          () => _underStripes(
+            [for (var i = 0; i <= _stripeCount; i++) i],
+            ifAbsent: () {},
+            () async {
+              await _deletePrefix('');
+              await _clearReserved(refused);
+            },
+          ),
+        );
+      } finally {
+        _reports.unknown('');
+      }
+    });
+    _own = 0;
+    _formatMarked = false;
+    if (await _os.folderExists(_baseDir)) {
+      if (!await _os.folderExists(_reservedFolder)) {
+        await _os.createFolder(_reservedFolder);
+      }
+      await _writeTyped(
+        '',
+        () => writeFileSystemFormatMark(
+          _os,
+          _reservedFolder,
+          version: fileSystemFormatVersion,
+          born: fileSystemFormatVersion,
+        ),
+      );
+      _formatMarked = true;
+      _storeBorn = fileSystemFormatVersion;
+      _storeExtra = const {};
+      _writerOutdated = false;
+    }
+    if (refused.isNotEmpty) throw VolumeInUseError(refused);
+  }
+
+  /// Removes everything in the reserved folder except the lock and owner
+  /// files live instances hold, keeping the folders of refused volumes.
+  Future<void> _clearReserved(List<String> refused) async {
+    if (!await _os.folderExists(_reservedFolder)) return;
+    final changed = <String>{};
+    final kept = {for (final key in refused) '$_volumesFolder/$key'};
+    final files = <String>[];
+    await for (final entry in _os.listFolder(
+      _reservedFolder,
+      recursive: false,
+    )) {
+      final name = _keyForm(entry.path).split('/').last;
+      if (name == 'locks' || name == _ownersFolderName) continue;
+      if (entry.isFile) {
+        files.add(entry.path);
+      } else if (name == _volumesFolderName && kept.isNotEmpty) {
+        await _pruneVolumeFolder(entry.path, kept, changed);
+      } else {
+        await _deleteSubtree(entry.path, changed);
+      }
+    }
+    await _deleteFiles(files);
+    await _flushFolders(changed);
+  }
+
+  /// Removes what is under [folder] except the [keep] paths and what lies
+  /// inside them.
+  Future<void> _pruneVolumeFolder(
+    String folder,
+    Set<String> keep,
+    Set<String> changed,
+  ) async {
+    final entries = <FolderEntry>[];
+    try {
+      await for (final entry in _os.listFolder(folder, recursive: false)) {
+        entries.add(entry);
+      }
+    } on FileSystemException catch (error, stack) {
+      if (!await _os.folderExists(folder)) return;
+      Error.throwWithStackTrace(error, stack);
+    }
+    for (final entry in entries) {
+      final path = _keyForm(entry.path);
+      if (keep.any((k) => path == k || path.startsWith('$k/'))) continue;
+      if (!entry.isFile && keep.any((k) => k.startsWith('$path/'))) {
+        await _pruneVolumeFolder(entry.path, keep, changed);
+        continue;
+      }
+      if (entry.isFile) {
+        try {
+          await _os.deleteFile(entry.path);
+          changed.add(_parentOf(entry.path));
+        } on FileSystemException {
+          // Left for the sweep if it cannot be removed.
+        }
+      } else {
+        await _deleteSubtree(entry.path, changed);
+      }
+    }
+  }
+
   Future<void> _deletePrefix(String prefix) async {
-    // Empty prefix = wipe everything — but delete the CHILDREN, never
+    // Empty prefix = clear everything — but delete the CHILDREN, never
     // the base directory itself: the root carries OS attributes (the
     // backup exclusion) that a delete-and-recreate would silently lose.
     // Each folder that lost an entry is flushed once, after every delete,
@@ -1569,12 +2299,12 @@ class FileSystemBackend
       for (final file in phase) {
         try {
           await _os.deleteFile(file);
-        } on FileSystemException {
+        } on FileSystemException catch (error, stack) {
           // A write temp is no object, and one that cannot be deleted is in
           // use (Windows refuses a file its writer has open): it is left to
           // its writer, which commits after this delete or removes it, and
           // to the sweep of old temps at open when the writer died.
-          if (!_isWriteTemp(file)) rethrow;
+          if (!_isWriteTemp(file)) Error.throwWithStackTrace(error, stack);
         }
       }
       await _flushFolders({for (final file in phase) _parentOf(file)});
@@ -1583,7 +2313,7 @@ class FileSystemBackend
 
   /// Recursive directory delete honoring Windows tombstones: try the fast
   /// whole-tree delete; when held files block it (Windows), fall back to
-  /// per-file safe deletes and a best-effort rmdir. Adds [dir]'s parent to
+  /// per-file safe deletes, and an rmdir whose failure is ignored. Adds [dir]'s parent to
   /// [changed]; the folders that lost a file in the fallback are flushed by
   /// [_deleteFiles].
   Future<void> _deleteSubtree(String dir, Set<String> changed) async {
@@ -1612,29 +2342,9 @@ class FileSystemBackend
 
   // ── List ──
 
-  @override
-  Future<List<ObjectInfo>> list(String prefix) async {
-    checkNotDisposed();
-    return _reading(prefix, () async {
-      final keys = await _walkKeys(prefix).toList();
-      final results = <ObjectInfo>[];
-      for (var i = 0; i < keys.length; i += _batch) {
-        final infos = await Future.wait([
-          for (final key in keys.skip(i).take(_batch)) head(key),
-        ]);
-        results.addAll([
-          for (final info in infos)
-            if (info != null) info,
-        ]);
-      }
-      return results;
-    });
-  }
-
-  /// A page walks the tree in a fixed order: within a folder, entry names
-  /// sorted by code unit, files and folders together, a folder's content
-  /// where its name falls. That is not key order (`dir.k` sorts before
-  /// `dir/k` as a key and after it in the walk), and no order is promised.
+  /// A page walks the tree: within a folder, entry names sorted by code unit,
+  /// files and folders together, a folder's content where its name falls.
+  /// No order is promised on a walk or a page.
   ///
   /// The cursor is `k` and the key of the last entry examined. A resumed walk
   /// compares that key with the names of each folder it reaches, one
@@ -1645,7 +2355,8 @@ class FileSystemBackend
   /// folders it enters to fill the page.
   ///
   /// The cost is one `statFile` for each entry returned, issued in bounded
-  /// batches, and no sidecar is read. The memory is the names of one folder
+  /// batches, and no sidecar is read; with `withInfo`, each entry also reads
+  /// its sidecar once, in the same batch. The memory is the names of one folder
   /// for each level of depth the walk is in: a single folder that holds a very
   /// large number of objects is held as that many names while it is walked.
   @override
@@ -1653,43 +2364,108 @@ class FileSystemBackend
     String prefix, {
     String? cursor,
     required int limit,
+    bool withInfo = false,
   }) async {
     checkNotDisposed();
     validatePageLimit(limit);
     final after = _cursorKey(cursor, prefix);
     return _reading(prefix, () async {
-      final keys = <String>[];
+      final keys = <_WalkKey>[];
       var more = false;
-      await for (final key in _walkKeys(prefix, after: after)) {
+      await for (final walked in _walkKeys(prefix, after: after)) {
         if (keys.length == limit) {
           more = true;
           break;
         }
-        keys.add(key);
+        keys.add(walked);
       }
-      final entries = <ObjectEntry>[];
-      for (var i = 0; i < keys.length; i += _batch) {
-        final batch = keys.skip(i).take(_batch).toList();
-        final facts = await Future.wait([
-          for (final key in batch) _os.statFile(_file(key)),
-        ]);
-        for (var j = 0; j < batch.length; j++) {
-          final fact = facts[j];
-          if (fact == null) continue; // deleted since the walk saw it
-          entries.add(
-            ObjectEntry(
-              key: batch[j],
-              storedBytes: fact.size,
-              lastModified: fact.modified.toUtc(),
-            ),
-          );
-        }
-      }
+      final entries = await _entriesOf(keys, withInfo: withInfo);
       return ListPage(
         entries: entries,
-        cursor: more ? '$_cursorTag${keys.last}' : null,
+        cursor: more ? '$_cursorTag${keys.last.key}' : null,
       );
     });
+  }
+
+  @override
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
+    return _walkEntries(prefix, withInfo: withInfo, ready: _openingForStream());
+  }
+
+  /// The entries of a walk: each folder is listed once as [_walkKeys] goes,
+  /// and the entries are read in batches of [_batch] ahead of the caller, so
+  /// an entry may describe an object removed after the caller paused. Nothing
+  /// but the names of the folder being walked is held.
+  Stream<ObjectEntry> _walkEntries(
+    String prefix, {
+    required bool withInfo,
+    required Future<void>? ready,
+  }) async* {
+    checkNotDisposed();
+    if (ready != null) await ready;
+    var pending = <_WalkKey>[];
+    await for (final walked in _walkKeys(prefix)) {
+      pending.add(walked);
+      if (pending.length < _batch) continue;
+      final batch = pending;
+      pending = <_WalkKey>[];
+      final entries = await _reading(
+        prefix,
+        () => _entriesOf(batch, withInfo: withInfo),
+      );
+      for (final entry in entries) {
+        yield entry;
+      }
+    }
+    if (pending.isEmpty) return;
+    final entries = await _reading(
+      prefix,
+      () => _entriesOf(pending, withInfo: withInfo),
+    );
+    for (final entry in entries) {
+      yield entry;
+    }
+  }
+
+  /// The entries of [keys], in order: each body's facts and, with [withInfo],
+  /// its information, read in batches of [_batch]. A key whose body is gone
+  /// is left out.
+  Future<List<ObjectEntry>> _entriesOf(
+    List<_WalkKey> keys, {
+    required bool withInfo,
+  }) async {
+    final entries = <ObjectEntry>[];
+    for (var i = 0; i < keys.length; i += _batch) {
+      final batch = keys.skip(i).take(_batch).toList();
+      final facts = await Future.wait([
+        for (final walked in batch) _os.statFile(_file(walked.key)),
+      ]);
+      final infos = await Future.wait<ObjectInfo?>([
+        for (var j = 0; j < batch.length; j++)
+          if (withInfo && facts[j] != null)
+            _listedInfo(
+              batch[j].key,
+              _file(batch[j].key),
+              facts[j]!,
+              sidecarListed: batch[j].sidecar,
+            )
+          else
+            Future<ObjectInfo?>.value(null),
+      ]);
+      for (var j = 0; j < batch.length; j++) {
+        final fact = facts[j];
+        if (fact == null) continue; // deleted since the walk saw it
+        entries.add(
+          ObjectEntry(
+            key: batch[j].key,
+            storedBytes: fact.size,
+            lastModified: fact.modified.toUtc(),
+            info: withInfo ? infos[j] : null,
+          ),
+        );
+      }
+    }
+    return entries;
   }
 
   /// Entries read at once when a listing asks the disk about many objects:
@@ -1724,11 +2500,15 @@ class FileSystemBackend
     checkNotDisposed();
     final dest = _file(destKey);
     final source = _file(sourceKey);
-    final (sourceFacts, entry) = await _reading(sourceKey, () async {
-      final sourceFacts = await _os.statFile(source);
-      if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
-      return (sourceFacts, await _entryAt(source, sourceFacts));
-    });
+    final (sourceFacts, entry, extra) = await _reading(
+      sourceKey,
+      () => _readingPair(sourceKey, () async {
+        final sourceFacts = await _os.statFile(source);
+        if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
+        final read = await _readEntry(source, sourceFacts);
+        return (sourceFacts, read.entry, read.extra);
+      }, ifAbsent: () => throw ObjectNotFoundError(sourceKey)),
+    );
     final sourceCrc = _crcIfSame(entry, sourceFacts);
     await _writing(destKey, () async {
       await _replaceObject(
@@ -1749,6 +2529,7 @@ class FileSystemBackend
         }),
         contentType: entry.contentType,
         metadata: entry.metadata,
+        extra: extra,
       );
     });
   }
@@ -1756,6 +2537,9 @@ class FileSystemBackend
   // ── Move ──
 
   /// Renames the object at [sourceKey] to [destKey], which is another key.
+  /// The object keeps its own modification time, unless that would tie the
+  /// object it replaces at [destKey] by size and time: then the time moves one
+  /// step later, and a filesystem that keeps no distinct time fails the move.
   /// The body is not read, written or flushed: it goes through the commit
   /// step of a write, which commits the destination's sidecar first, renames
   /// the body over the destination, flushes both folders and then deletes the
@@ -1778,22 +2562,34 @@ class FileSystemBackend
           {_stripeOf(sourceKey), _stripeOf(destKey)},
           ifAbsent: () => throw ObjectNotFoundError(sourceKey),
           () async {
-            final (facts, entry) = await _reading(sourceKey, () async {
-              final sourceFacts = await _os.statFile(source);
-              if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
-              return (sourceFacts, await _entryAt(source, sourceFacts));
-            });
+            final (facts, entry, sourceExtra, sourceSidecar) = await _reading(
+              sourceKey,
+              () async {
+                final sourceFacts = await _os.statFile(source);
+                if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
+                final read = await _readEntry(source, sourceFacts);
+                return (
+                  sourceFacts,
+                  read.entry,
+                  read.extra,
+                  read.sidecarModified != null,
+                );
+              },
+            );
             await _commitLocked(
               dest,
               bodyPath: source,
               movedFacts: facts,
-              crc: _crcIfSame(entry, facts),
+              crc: _committedCrc(entry),
               moved: true,
               created: await _createFolderOf(dest),
               temps: [],
               contentType: entry.contentType,
               metadata: entry.metadata,
               reportChanges: true,
+              agedFrom: entry.agedFrom,
+              sourceHasSidecar: sourceSidecar,
+              incomingExtra: sourceExtra,
             );
           },
         ),
@@ -1839,56 +2635,200 @@ class FileSystemBackend
     );
   }
 
-  // ── Internal: metadata sidecar ──
+  // ── Age stamp ──
 
-  /// The content type and metadata of the body at [path], which has
-  /// [facts]; the caller took them just now. A sidecar that is absent or is
-  /// not a JSON object says nothing, and is left where it is: the next
-  /// write of the key replaces it.
+  /// Writes [agedFrom] into the sidecar of the object at [key] without
+  /// changing its rev or etag, its body or `lastModified`, and reports
+  /// nothing. Conditional on [ifMatch]: a missing object or another etag is a
+  /// [PreconditionFailedError] and changes nothing.
   ///
-  /// The entry's body is the identity the sidecar gave the answer by: the
-  /// body's own when it matched, else the current entry's.
-  Future<SidecarEntry> _entryAt(String path, FileFacts facts) async =>
-      (await _readEntry(path, facts)).entry;
-
-  /// [_entryAt] with the modification time of the sidecar it read, in
-  /// microseconds since the epoch, null when there is none. The time is taken
-  /// before the sidecar is read, so a sidecar replaced in between gives an
-  /// older time than the content: an etag made from it never matches the
-  /// object after the change.
-  Future<({SidecarEntry entry, int? sidecarModified})> _readEntry(
-    String path,
-    FileFacts facts,
-  ) async {
-    final sidecarPath = _sidecarOf(path);
-    final sidecarFacts = await _os.statFile(sidecarPath);
-    if (sidecarFacts == null) {
-      return (entry: SidecarEntry.none, sidecarModified: null);
-    }
-    final Uint8List raw;
-    try {
-      raw = await _os.readFile(sidecarPath);
-    } on FileSystemException {
-      // Deleted between the check and the read.
-      if (!await _os.fileExists(sidecarPath)) {
-        return (entry: SidecarEntry.none, sidecarModified: null);
-      }
-      rethrow;
-    }
-    final sidecarModified = sidecarFacts.modified.microsecondsSinceEpoch;
-    final sidecar = Sidecar.parse(raw);
-    if (sidecar == null) {
-      return (entry: SidecarEntry.none, sidecarModified: sidecarModified);
-    }
-    return (
-      entry: await sidecar.resolve(
-        size: facts.size,
-        modified: facts.modified.microsecondsSinceEpoch,
-        bodyCrc32: () => _crcOf(path),
+  /// The sidecar's own modification time is put back as it was (the epoch
+  /// when the object had no sidecar), so an object with no rev keeps the weak
+  /// etag it had before the stamp.
+  @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) async {
+    checkNotDisposed();
+    final path = _file(key);
+    await _queue.run(
+      path,
+      () => _writing(
+        key,
+        () => _underStripes(
+          [_stripeOf(key)],
+          ifAbsent: () => throw PreconditionFailedError(key, expected: ifMatch),
+          () async {
+            final facts = await _reading(key, () => _os.statFile(path));
+            if (facts == null) {
+              throw PreconditionFailedError(key, expected: ifMatch);
+            }
+            final seen = await _reading(key, () => _readEntry(path, facts));
+            final entry = seen.entry;
+            final etag = _etagOf(facts, entry, seen.sidecarModified);
+            if (etag != ifMatch) {
+              throw PreconditionFailedError(
+                key,
+                expected: ifMatch,
+                actual: etag,
+              );
+            }
+            final sidecarPath = _sidecarOf(path);
+            final temps = <String>[];
+            try {
+              await _commitSidecar(
+                sidecarPath,
+                Sidecar(
+                  current: SidecarEntry(
+                    contentType: entry.contentType,
+                    metadata: entry.metadata,
+                    body: entry.body,
+                    rev: entry.rev,
+                    agedFrom: agedFrom.toUtc(),
+                    extra: seen.extra,
+                  ),
+                ),
+                temps,
+              );
+              if (entry.rev == null) {
+                await _os.setModified(
+                  sidecarPath,
+                  DateTime.fromMicrosecondsSinceEpoch(
+                    seen.sidecarModified ?? 0,
+                    isUtc: true,
+                  ),
+                );
+              }
+            } catch (error, stack) {
+              await _removeTemps(temps);
+              Error.throwWithStackTrace(error, stack);
+            }
+          },
+        ),
       ),
-      sidecarModified: sidecarModified,
     );
   }
+
+  // ── Internal: metadata sidecar ──
+
+  /// The content type and metadata of the body at [path], which has [facts];
+  /// the caller took them just now. A sidecar that is absent or is not a JSON
+  /// object says nothing, and is left where it is: the next write of the key
+  /// replaces it.
+  ///
+  /// The entry's body is the identity the sidecar gave the answer by: the
+  /// body's own when it matched, else the current entry's. The returned
+  /// `extra` is the top-level fields of the sidecar's record that this build
+  /// does not know. It also answers the modification time of the sidecar it
+  /// read, in microseconds since the epoch, null when there is none.
+  ///
+  /// [sidecarListed] says whether the folder listing showed the sidecar: false
+  /// means it did not, and the sidecar is not read; null and true read it.
+  ///
+  /// A sidecar with a rev describing the body gives the rev etag, which needs
+  /// no stat. Only the weak etag needs the sidecar's time, and then the time is
+  /// stated after the bytes are read, and the bytes are read again: when the
+  /// second read differs from the first, a sidecar was replaced in between, and
+  /// the entry starts again. That keeps the time and the entry's metadata from
+  /// two different sidecars. A bounded number of rounds, then a [_Contended]
+  /// that the read's caller answers ([_readingPair]).
+  Future<
+    ({SidecarEntry entry, int? sidecarModified, Map<String, Object?> extra})
+  >
+  _readEntry(String path, FileFacts facts, {bool? sidecarListed}) async {
+    if (sidecarListed == false) {
+      return (
+        entry: SidecarEntry.none,
+        sidecarModified: null,
+        extra: const <String, Object?>{},
+      );
+    }
+    final sidecarPath = _sidecarOf(path);
+    for (var round = 1; ; round++) {
+      final raw = await _readSidecarOnce(sidecarPath);
+      if (raw == null) {
+        return (
+          entry: SidecarEntry.none,
+          sidecarModified: null,
+          extra: const <String, Object?>{},
+        );
+      }
+      // A read that comes back short does not parse, and would count as no
+      // sidecar: the whole file is read once before that is believed.
+      final sidecar = Sidecar.parse(raw) ?? await _parseWhole(sidecarPath);
+      final entry = sidecar == null
+          ? SidecarEntry.none
+          : sidecar.resolve(
+              size: facts.size,
+              modified: facts.modified.microsecondsSinceEpoch,
+            );
+      // The fields of the sidecar's top-level record that this build does
+      // not know, whoever its current entry is.
+      final extra = sidecar?.current.extra ?? const <String, Object?>{};
+      final describes =
+          entry.rev != null &&
+          (entry.body?.matches(
+                facts.size,
+                facts.modified.microsecondsSinceEpoch,
+              ) ??
+              false);
+      if (describes) {
+        return (entry: entry, sidecarModified: null, extra: extra);
+      }
+      final sidecarModified = (await _os.statFile(sidecarPath))
+          ?.modified
+          .microsecondsSinceEpoch;
+      final again = await _readSidecarOnce(sidecarPath);
+      if (again != null && _sameBytes(raw, again)) {
+        return (entry: entry, sidecarModified: sidecarModified, extra: extra);
+      }
+      if (round == _weakRounds) {
+        throw _Contended(
+          _keyOfPath(path),
+          'the sidecar changed in each of $_weakRounds reads of its time',
+        );
+      }
+    }
+  }
+
+  /// The sidecar's bytes, or null when there is none. One call of up to
+  /// [_sidecarHead] bytes; a file that fills it is longer, and is read whole.
+  Future<Uint8List?> _readSidecarOnce(String path) async {
+    try {
+      final head = await _os.readFilePrefix(path, max: _sidecarHead);
+      return head.length < _sidecarHead ? head : await _os.readFile(path);
+    } on FileSystemException catch (error, stack) {
+      if (await _os.fileExists(path)) Error.throwWithStackTrace(error, stack);
+      return null;
+    }
+  }
+
+  /// The sidecar at [path] parsed from the whole file, or null when it is
+  /// gone or does not parse.
+  Future<Sidecar?> _parseWhole(String path) async {
+    try {
+      return Sidecar.parse(await _os.readFile(path));
+    } on FileSystemException catch (error, stack) {
+      if (await _os.fileExists(path)) Error.throwWithStackTrace(error, stack);
+      return null;
+    }
+  }
+
+  static bool _sameBytes(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// How many times a weak etag's sidecar is read before a replace in between
+  /// is an error.
+  static const int _weakRounds = 3;
+
+  static const int _sidecarHead = 4096;
 
   Future<int> _crcOf(String path) async {
     final crc = Crc32();
@@ -1909,15 +2849,13 @@ class FileSystemBackend
     required Map<String, String> metadata,
   }) async {
     final sidecarPath = _sidecarOf(path);
-    if (contentType == null && metadata.isEmpty && !checksum) {
-      if (!await _os.fileExists(sidecarPath)) return;
-      await _tick(counts: !keys.isStateKey(_keyOfPath(path)));
-      await _os.deleteFile(sidecarPath);
-      await _flushFolders({_parentOf(sidecarPath)});
-      return;
-    }
-    final current = await _entryAt(path, facts);
-    final stamp = await _tick(counts: !keys.isStateKey(_keyOfPath(path)));
+    final hadSidecar = await _os.fileExists(sidecarPath);
+    final read = hadSidecar ? await _readEntry(path, facts) : null;
+    final current = read?.entry ?? SidecarEntry.none;
+    // A metadata change is a commit: it counts, and it writes a sidecar with a
+    // new rev. A sidecar is never removed here, even for an object with no
+    // metadata left.
+    await _countCommit(counts: !keys.isStateKey(_keyOfPath(path)));
     final temps = <String>[];
     try {
       await _commitSidecar(
@@ -1926,15 +2864,17 @@ class FileSystemBackend
           current: SidecarEntry(
             contentType: contentType,
             metadata: metadata,
-            body: _identityOf(facts, crc32: _crcIfSame(current, facts)),
+            body: _identityOf(facts, crc32: _committedCrc(current)),
+            rev: newRev(),
+            agedFrom: current.agedFrom,
+            extra: read?.extra ?? const <String, Object?>{},
           ),
         ),
         temps,
-        stamp,
       );
-    } catch (_) {
+    } catch (error, stack) {
       await _removeTemps(temps);
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
   }
 
@@ -1967,7 +2907,7 @@ class FileSystemBackend
   /// covers subtree keys ('photos/'), siblings sharing a partial segment
   /// ('photos' matching photos_old/x, photos2), and arbitrarily deep keys
   /// under either.
-  Stream<String> _walkKeys(String prefix, {String? after}) async* {
+  Stream<_WalkKey> _walkKeys(String prefix, {String? after}) async* {
     final slash = prefix.lastIndexOf('/') + 1;
     final relative = prefix.substring(0, slash);
     final parent = '$_baseDir/$relative';
@@ -1984,7 +2924,7 @@ class FileSystemBackend
   /// or ending in `/`), taking only the names that begin with [partial].
   /// [after] is the rest of the cursor's components below this folder; null
   /// when everything here comes after the cursor.
-  Stream<String> _walkFolder(
+  Stream<_WalkKey> _walkFolder(
     String folder,
     String relative, {
     required String partial,
@@ -1996,28 +2936,47 @@ class FileSystemBackend
         final name = _keyForm(entry.path).split('/').last;
         if (name.startsWith(partial)) entries.add((name, entry));
       }
-    } on FileSystemException {
+    } on FileSystemException catch (error, stack) {
       // A folder removed since the walk reached it holds no keys.
       if (!await _os.folderExists(folder)) return;
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
-    entries.sort((a, b) => a.$1.compareTo(b.$1));
-    final resume = after?.first;
-    for (final (name, entry) in entries) {
+    // A folder sorts as its name and `/`: the plain order of the keys below
+    // it, where `-` and `.` (before `/`) sort a sibling file first.
+    String sortKeyOf((String, FolderEntry) item) =>
+        item.$2.isFile ? item.$1 : '${item.$1}/';
+    entries.sort((a, b) => sortKeyOf(a).compareTo(sortKeyOf(b)));
+    // The sidecar of a body is in the same folder listing: its name is known
+    // here, so a listing never stats a sidecar to learn whether it exists.
+    final names = {for (final (name, _) in entries) name};
+    // The cursor's position among this folder's sort keys: its own name, or
+    // the name and `/` when the cursor lies below that folder.
+    final resume = after == null
+        ? null
+        : after.length == 1
+        ? after.first
+        : '${after.first}/';
+    for (final item in entries) {
+      final (name, entry) = item;
       if (relative.isEmpty && name == keys.reservedFolderName) continue;
       List<String>? below;
       if (resume != null) {
-        final order = name.compareTo(resume);
+        final order = sortKeyOf(item).compareTo(resume);
         if (order < 0) continue;
         if (order == 0) {
           // The cursor's own name: a file was the cursor and is done; a folder
           // on the path to the cursor is entered and resumed inside.
-          if (entry.isFile || after!.length == 1) continue;
-          below = after.sublist(1);
+          if (entry.isFile) continue;
+          below = after!.sublist(1);
         }
       }
       if (entry.isFile) {
-        if (_isUserFile(_keyForm(entry.path))) yield '$relative$name';
+        if (_isUserFile(_keyForm(entry.path))) {
+          yield (
+            key: '$relative$name',
+            sidecar: names.contains('$name${keys.sidecarSuffix}'),
+          );
+        }
       } else {
         yield* _walkFolder(
           entry.path,
@@ -2043,7 +3002,7 @@ class FileSystemBackend
   Future<MaterializedFile> materialize(
     String key, {
     bool decrypt = true,
-    bool exclusive = false,
+    bool privateCopy = false,
   }) async {
     checkNotDisposed();
     final file = _file(key);
@@ -2054,17 +3013,19 @@ class FileSystemBackend
     // be removed between its creation and the handle's folder.
     _liveHandles++;
     try {
-      await (exclusive ? _writing(key, _holdLease) : _reading(key, _holdLease));
-      final folder = '$_handlesFolder/$_handleInstance/${_handleCounter++}';
+      await (privateCopy
+          ? _writing(key, _holdHandles)
+          : _reading(key, _holdHandles));
+      final folder = '$_handleFolder/${_handleCounter++}';
       final path = '$folder/${file.split('/').last}';
       final MaterializedFile? handle;
       try {
-        handle = exclusive
+        handle = privateCopy
             ? await _copyHandle(key, file, folder, path)
             : await _linkHandle(key, file, folder, path);
-      } catch (_) {
+      } catch (error, stack) {
         await _removeHandle(folder, path);
-        rethrow;
+        Error.throwWithStackTrace(error, stack);
       }
       if (handle != null) return handle;
       await _removeHandle(folder, path);
@@ -2087,9 +3048,50 @@ class FileSystemBackend
         isSnapshot: false,
         dispose: () async {},
       );
-    } catch (_) {
+    } catch (error, stack) {
       await _uncountHandle();
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// Makes a handle of [stream] in a new folder of the handles folder, named as
+  /// the key's last segment. A stream that fails leaves no file.
+  @override
+  Future<MaterializedFile> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) async {
+    checkNotDisposed();
+    await _startOpening();
+    _liveHandles++;
+    final folder = '$_handleFolder/${_handleCounter++}';
+    final path = '$folder/${key.split('/').last}';
+    try {
+      await _holdHandles();
+      await _os.createFolder(folder);
+      try {
+        final sink = await _os.openWrite(path);
+        try {
+          await for (final chunk in stream) {
+            sink.add(chunk);
+          }
+          await sink.close();
+        } catch (error, stack) {
+          try {
+            await sink.close();
+          } on FileSystemException {
+            // The sink may already be broken; removing the file is what matters.
+          }
+          Error.throwWithStackTrace(error, stack);
+        }
+      } catch (error, stack) {
+        await _removeHandle(folder, path);
+        Error.throwWithStackTrace(error, stack);
+      }
+      return _handle(key, folder, path);
+    } catch (error, stack) {
+      await _uncountHandle();
+      Error.throwWithStackTrace(error, stack);
     }
   }
 
@@ -2099,10 +3101,13 @@ class FileSystemBackend
   Future<void> _uncountHandle() async {
     _liveHandles--;
     try {
-      await _holdLease();
+      await _holdHandles();
     } on FileSystemException {
       // The handle that needs the lease asks for it itself.
     }
+    // The backend was disposed while this handle was live: its last handle
+    // lets the owner go.
+    if (isDisposed && _liveHandles == 0) await _giveUpOwner();
   }
 
   /// Hands out a copy of the object's file in the handle folder [folder]: a
@@ -2145,9 +3150,9 @@ class FileSystemBackend
       _reading(key, () async {
         try {
           return await _os.holdOpen(file);
-        } on FileSystemException {
+        } on FileSystemException catch (error, stack) {
           if (!await _os.fileExists(file)) throw ObjectNotFoundError(key);
-          rethrow;
+          Error.throwWithStackTrace(error, stack);
         }
       });
 
@@ -2194,77 +3199,148 @@ class FileSystemBackend
 
   // ── Handles ──
   //
-  // `handles/<instance>/<n>/<name>`, under the reserved folder: one folder
-  // per backend object, one per handle, so a handle never names another's
-  // file. `handles/<instance>/lease` says the instance is alive: a timer
-  // touches it while any handle is held, and the sweep of another instance
-  // removes an instance folder whose lease is a day old.
+  // ── Owners ──
+  //
+  // Every instance has an owner: its id, 16 lower-case hex characters, which
+  // names each write temp, staging folder and handle folder it leaves (so each
+  // such name carries its owner). The owner's file is `.cellar/owners/<id>`:
+  // the instance creates it and takes its lock at its first operation that
+  // leaves anything behind, and holds the lock for life; `dispose` removes the
+  // file and gives the lock up. A sweep asks the owner's lock without waiting:
+  // a lock that is taken means the owner lives, and its leftovers stay however
+  // old they look; a free lock means the owner is gone, so its file goes and
+  // its leftovers go with it. Where the system has no file locks an owner
+  // cannot be told from a gone one, so no sweep of another instance removes
+  // its leftovers: the opening step removes them, and no sweep reads an age.
+  // The first commit on such a system gives the notice that says so.
+
+  static const String _ownersFolderName = 'owners';
+
+  String get _ownersFolder => '$_reservedFolder/$_ownersFolderName';
+
+  final String _ownerId;
+
+  String get _ownerPath => '$_ownersFolder/$_ownerId';
+
+  Future<void>? _owning;
+  StoreLock? _ownerLock;
+
+  /// Creates this instance's owner file and takes its lock, once. Where the
+  /// system has no file locks it does nothing.
+  Future<void> _ownership() => _owning ??= _takeOwnership();
+
+  Future<void> _takeOwnership() async {
+    if (!_os.lockSupported) return;
+    if (!await _os.folderExists(_reservedFolder)) {
+      await _os.createFolder(_reservedFolder);
+    }
+    if (!await _os.folderExists(_ownersFolder)) {
+      await _os.createFolder(_ownersFolder);
+    }
+    _ownerLock = await _os.lockFile(_ownerPath);
+  }
+
+  /// The owner a leftover's name carries: the 16 characters before its last 16,
+  /// when the name ends in 32 lower-case hex characters; null otherwise.
+  static String? _ownerOf(String path) {
+    final match = _ownedEnd.firstMatch(path);
+    if (match == null) return null;
+    return path.substring(match.start, match.start + 16);
+  }
+
+  static final RegExp _ownedEnd = RegExp('[0-9a-f]{32}\$');
+
+  /// Whether the owner [owner] is gone: its lock is free. A gone owner's file
+  /// goes with its lock, since no instance can take that id again.
+  Future<bool> _ownerIsDead(String owner) async {
+    final path = '$_ownersFolder/$owner';
+    final StoreLock lock;
+    try {
+      lock = await _os.lockFile(path, wait: Duration.zero);
+    } on FileSystemException {
+      return false;
+    }
+    // Windows cannot delete a file while its lock handle is open, and the
+    // owner id is never reused, so releasing first is safe.
+    await lock.release();
+    try {
+      await _os.deleteFile(path);
+    } on FileSystemException {
+      // Left for the next sweep: the owner is gone either way.
+    }
+    return true;
+  }
+
+  // `handles/<owner>/<n>/<name>`, under the reserved folder: one folder per
+  // backend object, one per handle, so a handle never names another's file.
+  // The folder of an instance is named by its owner and is removed by a sweep
+  // of another instance only when that owner is gone.
 
   static const String _handlesFolderName = 'handles';
 
-  /// How often the lease of the backend object's handles is touched while one
-  /// is held; the sweep removes a lease after a day.
-  @visibleForTesting
-  static Duration handleLeasePeriod = const Duration(minutes: 10);
-
   String get _handlesFolder => '$_reservedFolder/$_handlesFolderName';
 
-  String? _handleInstance;
+  String get _handleFolder => '$_handlesFolder/$_ownerId';
+
   int _handleCounter = 0;
   int _liveHandles = 0;
   bool _linksNoticed = false;
-  bool _leaseHeld = false;
-  Timer? _leaseTimer;
+  bool _handlesHeld = false;
 
-  /// Serialises the creation and the removal of the lease, so a dispose that
-  /// takes the count to zero never removes the lease a new handle just made.
-  final KeyQueue _leaseQueue = KeyQueue();
+  /// Serialises the creation and the removal of this instance's handle folder,
+  /// so a dispose that takes the count to zero never removes the folder a new
+  /// handle just made.
+  final KeyQueue _handlesQueue = KeyQueue();
 
-  String get _leasePath => '$_handlesFolder/$_handleInstance/lease';
-
-  /// Makes the lease exist while a handle is counted, and removes it, with
-  /// its timer and the instance folder, once none is.
-  Future<void> _holdLease() => _leaseQueue.run(_handlesFolder, () async {
-    if (_liveHandles > 0 && !_leaseHeld) {
-      final instance = _handleInstance ??= _randomTempName();
-      try {
-        await _os.createFolder('$_handlesFolder/$instance');
-        await _os.writeFile(_leasePath, Uint8List(0));
-      } on FileSystemException {
-        await _removeLease();
-        rethrow;
+  /// Makes this instance's handle folder exist while a handle is counted, and
+  /// removes it once none is.
+  Future<void> _holdHandles() => _handlesQueue.run(_handlesFolder, () async {
+    if (_liveHandles > 0 && !_handlesHeld) {
+      await _ownership();
+      if (!await _os.folderExists(_handlesFolder)) {
+        await _os.createFolder(_handlesFolder);
       }
-      _leaseHeld = true;
-      _leaseTimer = Timer.periodic(handleLeasePeriod, (_) {
-        unawaited(_touchLease());
-      });
-    } else if (_liveHandles == 0 && _leaseHeld) {
-      _leaseHeld = false;
-      _leaseTimer?.cancel();
-      _leaseTimer = null;
-      await _removeLease();
+      await _os.createFolder(_handleFolder);
+      _handlesHeld = true;
+    } else if (_liveHandles == 0 && _handlesHeld) {
+      _handlesHeld = false;
+      try {
+        await _os.deleteFolder(_handleFolder, recursive: false);
+      } on FileSystemException {
+        // Left for the sweep: a folder that holds a handle still is not empty,
+        // and the next sweep of a gone owner removes what is left.
+      }
     }
   });
 
-  /// Removes the lease and the instance folder, not recursively; a failure
-  /// is swallowed and the sweep of another instance removes what is left.
-  Future<void> _removeLease() async {
-    try {
-      await _os.deleteFile(_leasePath);
-      await _os.deleteFolder(
-        '$_handlesFolder/$_handleInstance',
+  /// Removes the handle folders of instances that are gone: a folder whose
+  /// owner's lock is free. Where the system has no file locks, every other
+  /// instance's folder goes at the opening step and none during a run. This
+  /// instance's own folder stays.
+  Future<void> _sweepHandles({required bool atOpen}) async {
+    if (!await _os.folderExists(_handlesFolder)) return;
+    final handles = _keyForm(_handlesFolder);
+    final instances = [
+      await for (final entry in _os.listFolder(
+        _handlesFolder,
         recursive: false,
-      );
-    } on FileSystemException {
-      // Left for the sweep.
-    }
-  }
-
-  Future<void> _touchLease() async {
-    try {
-      await _os.setModified(_leasePath, DateTime.now());
-    } on FileSystemException {
-      // The next touch tries again.
+      ))
+        if (!entry.isFile) entry.path,
+    ];
+    for (final path in instances) {
+      final key = _keyForm(path);
+      final owner = key.substring(handles.length + 1);
+      if (owner == _ownerId) continue;
+      try {
+        if (_os.lockSupported) {
+          if (!await _ownerIsDead(owner)) continue;
+        } else if (!atOpen) {
+          continue;
+        }
+        await _os.deleteFolder(path, recursive: true);
+      } on FileSystemException {
+        // Left for the next sweep.
+      }
     }
   }
 
@@ -2346,9 +3422,9 @@ class FileSystemBackend
         final name = _keyForm(entry.path).split('/').last;
         if (!entry.isFile && _incarnationName.hasMatch(name)) names.add(name);
       }
-    } on FileSystemException {
+    } on FileSystemException catch (error, stack) {
       if (!await _os.folderExists(folder)) return const [];
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
     names.sort();
     return [for (final name in names) '$folder/$name'];
@@ -2386,9 +3462,9 @@ class FileSystemBackend
           await for (final entry in _os.listFolder(folder, recursive: false)) {
             if (!entry.isFile) folders.add(entry);
           }
-        } on FileSystemException {
+        } on FileSystemException catch (error, stack) {
           if (!await _os.folderExists(folder)) return;
-          rethrow;
+          Error.throwWithStackTrace(error, stack);
         }
         for (final entry in folders) {
           final name = _keyForm(entry.path).split('/').last;
@@ -2429,9 +3505,9 @@ class FileSystemBackend
       await for (final entry in _os.listFolder(folder, recursive: true)) {
         if (entry.isFile) total += (await _os.statFile(entry.path))?.size ?? 0;
       }
-    } on FileSystemException {
+    } on FileSystemException catch (error, stack) {
       if (!await _os.folderExists(folder)) return 0;
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
     return total;
   }
@@ -2470,9 +3546,9 @@ class FileSystemBackend
     await _flushCreated(await _os.createFolder(_trashFolder));
     try {
       await _os.renameFolder(incarnation, trash);
-    } on FileSystemException catch (error) {
+    } on FileSystemException catch (error, stack) {
       if (_os.isFolderInUse(error)) throw VolumeInUseError([key]);
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
     await _flushFolders({_parentOf(incarnation), _trashFolder});
     await _removeEmptyKeyFolders(key);
@@ -2529,9 +3605,9 @@ class FileSystemBackend
         await dest._underVolumeLock(() async {
           await dest._adopt(staging, destKey);
         });
-      } catch (_) {
+      } catch (error, stack) {
         await dest._discardStaging(staging);
-        rethrow;
+        Error.throwWithStackTrace(error, stack);
       }
     });
   }
@@ -2549,7 +3625,8 @@ class FileSystemBackend
     FileSystemBackend dest,
   ) async {
     final before = await _treeFacts(source);
-    final staging = '${dest._stagingFolder}/${_randomTempName()}';
+    await dest._ownership();
+    final staging = '${dest._stagingFolder}/${dest._tempName()}';
     try {
       final created = await dest._os.createFolder(staging);
       final folders = <String>{staging, ...created};
@@ -2586,14 +3663,14 @@ class FileSystemBackend
         for (final folder in created) _parentOf(folder),
       });
       return staging;
-    } catch (error) {
+    } catch (error, stack) {
       await dest._discardStaging(staging);
       // Another instance deleted the volume while it was copied: the key has
       // none now, and the listing or the copy that failed says nothing more.
       if (error is FileSystemException && !await _os.folderExists(source)) {
         throw ObjectNotFoundError(key);
       }
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
   }
 
@@ -2610,9 +3687,9 @@ class FileSystemBackend
           facts[_keyForm(entry.path).substring(root.length)] = stat;
         }
       }
-    } on FileSystemException {
+    } on FileSystemException catch (error, stack) {
       if (!await _os.folderExists(folder)) return const {};
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
     return facts;
   }
@@ -2644,20 +3721,19 @@ class FileSystemBackend
       cause: 'the staged copy was removed before it was put in place',
     );
     if (!await _os.folderExists(staging)) throw removed;
-    final id = _keyForm(staging).split('/').last;
     final folder = _volumeFolder(destKey);
     await _flushCreated(await _os.createFolder(folder));
     try {
-      await _os.renameFolder(staging, '$folder/.v$id');
-    } on FileSystemException {
+      await _os.renameFolder(staging, '$folder/.v${_randomTempName()}');
+    } on FileSystemException catch (error, stack) {
       if (!await _os.folderExists(staging)) throw removed;
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
     await _flushFolders({folder, _stagingFolder});
   }
 
-  /// Removes the staged folder [staging], best effort: the sweep at open
-  /// removes what stays.
+  /// Removes the staged folder [staging]; a failure is ignored, and the sweep
+  /// at open removes what stays.
   Future<void> _discardStaging(String staging) async {
     try {
       if (await _os.folderExists(staging)) {
@@ -2700,14 +3776,14 @@ class FileSystemBackend
           await dest._adopt(copy, destKey);
           try {
             trashed.add((this, await _trashIncarnation(key, crossing)));
-          } on VolumeInUseError {
+          } on VolumeInUseError catch (error, stack) {
             // The source cannot go from under an engine: take the committed
             // copy back, so the move has changed nothing.
             final made = await dest._incarnationOf(destKey);
             if (made != null) {
               trashed.add((dest, await dest._trashIncarnation(destKey, made)));
             }
-            rethrow;
+            Error.throwWithStackTrace(error, stack);
           }
         });
       });
@@ -2740,9 +3816,9 @@ class FileSystemBackend
     await dest._flushCreated(await dest._os.createFolder(folder));
     try {
       await _os.renameFolder(source, target);
-    } on FileSystemException catch (error) {
+    } on FileSystemException catch (error, stack) {
       if (_os.isFolderInUse(error)) throw VolumeInUseError([key]);
-      if (!_os.isCrossDevice(error)) rethrow;
+      if (!_os.isCrossDevice(error)) Error.throwWithStackTrace(error, stack);
       return source;
     }
     await _flushFolders({_parentOf(source)});
@@ -2754,12 +3830,11 @@ class FileSystemBackend
   /// Removes the contents of the trash and the staging folders, since nothing
   /// else puts anything there. What a delete left in the trash goes at once. A
   /// staging folder is another instance's copy that may still be filling it, so
-  /// it goes only when it is over a day old, as a write temp does: a folder that
-  /// has taken no entry for that long is a copy that died. A copy that is
-  /// swept this late finds its staged folder gone and fails. A file a dead
-  /// engine's process still holds stays for the next open.
-  Future<void> _sweepVolumeSpaces() async {
-    final cutoff = _os.now().subtract(_writeTempMaxAge);
+  /// it goes only when its owner's lock is free (or, where the system has no
+  /// file locks, at the opening step). A copy that is swept meanwhile finds its
+  /// staged folder gone and fails. A file a dead engine's process still holds
+  /// stays for the next sweep.
+  Future<void> _sweepVolumeSpaces({required bool atOpen}) async {
     for (final folder in [_trashFolder, _stagingFolder]) {
       if (!await _os.folderExists(folder)) continue;
       final entries = [
@@ -2769,10 +3844,7 @@ class FileSystemBackend
       for (final entry in entries) {
         try {
           if (folder == _stagingFolder) {
-            final modified = entry.isFile
-                ? (await _os.statFile(entry.path))?.modified
-                : await _os.statFolder(entry.path);
-            if (modified == null || !modified.isBefore(cutoff)) continue;
+            if (!await _stagingGone(entry.path, atOpen: atOpen)) continue;
           }
           if (entry.isFile) {
             await _os.deleteFile(entry.path);
@@ -2787,49 +3859,102 @@ class FileSystemBackend
     }
   }
 
-  /// Removes the instance folders of handles, those of backend objects that
-  /// died, whose lease is a day old by the rule and the clock of
-  /// [_removeIfOld]; a folder with no lease is judged by its own time. This
-  /// object's own folder stays whatever its age.
-  Future<void> _sweepHandles() async {
-    if (!await _os.folderExists(_handlesFolder)) return;
-    final cutoff = DateTime.now().subtract(_writeTempMaxAge);
-    final instances = [
-      await for (final entry in _os.listFolder(
-        _handlesFolder,
-        recursive: false,
-      ))
-        if (!entry.isFile) entry.path,
-    ];
-    for (final path in instances) {
-      if (path.substring(_parentOf(path).length + 1) == _handleInstance) {
-        continue;
-      }
-      try {
-        final modified =
-            (await _os.statFile('$path/lease'))?.modified ??
-            await _os.statFolder(path);
-        if (modified == null || !modified.isBefore(cutoff)) continue;
-        await _os.deleteFolder(path, recursive: true);
-      } on FileSystemException {
-        // Left for the next sweep.
-      }
-    }
+  /// Whether the staging folder at [path] belongs to an instance proven gone.
+  Future<bool> _stagingGone(String path, {required bool atOpen}) async {
+    if (!_os.lockSupported) return atOpen;
+    final owner = _ownerOf(path);
+    if (owner == null) return false;
+    return owner != _ownerId && await _ownerIsDead(owner);
   }
 
   // ── Lifecycle ──
 
   @override
   Future<void> dispose() async {
-    // A handle stays valid until its dispose, and the sweep of another
-    // instance removes what is never released; dispose only stops the lease
-    // timer and arms the guard so use-after-dispose fails fast instead of
-    // racing a torn-down owner.
-    _leaseTimer?.cancel();
-    _leaseTimer = null;
     markDisposed();
+    // A handle outlives this backend: the owner stays while one is live, and
+    // the last handle's release gives it up (see _uncountHandle).
+    if (_liveHandles == 0) await _giveUpOwner();
+    await nativeIo.release();
+  }
+
+  /// Gives the owner lock up and removes the owner file: no sweep can judge
+  /// this owner alive after it. A failure to remove the file is left to the
+  /// sweep.
+  Future<void> _giveUpOwner() async {
+    final lock = _ownerLock;
+    _ownerLock = null;
+    if (lock != null) {
+      // Windows cannot delete a file while its lock handle is open, and the
+      // owner id is never reused, so releasing first is safe.
+      await lock.release();
+      try {
+        await _os.deleteFile(_ownerPath);
+      } on FileSystemException {
+        // Left for the sweep: no sweep can judge this owner alive now.
+      }
+    }
   }
 }
+
+/// A key of a walk, and whether its sidecar is in the folder listing it came
+/// from.
+typedef _WalkKey = ({String key, bool sidecar});
+
+/// The commits the clock file of [backend] holds, as [FileSystemBackend]'s
+/// `mark` counts them. Only the VM tests call it, through this file's src
+/// path: the public libraries never export it, and the conditional pair's stub
+/// does not declare it.
+@visibleForTesting
+Future<int> fileSystemBackendReadClock(FileSystemBackend backend) =>
+    backend._readClock();
+
+/// Completes when [count] jobs wait in [backend]'s key queue on [key]'s
+/// mapped path. Only the tests call it, through this library's src path.
+@visibleForTesting
+Future<void> fileSystemBackendQueued(Object backend, String key, int count) {
+  final target = backend as FileSystemBackend;
+  return keyQueueWhenWaiting(target._queue, target._file(key), count);
+}
+
+/// A [FileSystemBackend] whose OS seam, lock wait, temp names and owner id are
+/// the caller's. Only the VM tests call it, through this file's src path: the
+/// public libraries never export it, and the conditional pair's stub does not
+/// declare it.
+///
+/// [ownerId] supplies the 16 lower-case hex characters that name this
+/// instance's owner, and [tempName] the 16 that follow it in each write temp's
+/// name; tests fix both, the defaults are random. A name of another shape is
+/// not recognised as a temp by the sweep, which then never removes it.
+/// [os] overrides the per-OS behavior seam: tests inject a specific OS to
+/// exercise its paths on any machine. [lockWait] is how long a commit waits
+/// for a lock another instance holds before it fails with a [WriteError].
+@visibleForTesting
+FileSystemBackend fileSystemBackendWithSeams(
+  String baseDir, {
+  bool excludeFromBackup = false,
+  Durability durability = Durability.relaxed,
+  bool checksum = false,
+  bool verifyReads = false,
+  bool purgeable = false,
+  FileSystemOs? os,
+  Duration? lockWait,
+  String Function()? tempName,
+  String? ownerId,
+  void Function(String message)? onNotice,
+}) => FileSystemBackend._seamed(
+  baseDir,
+  excludeFromBackup: excludeFromBackup,
+  durability: durability,
+  checksum: checksum,
+  verifyReads: verifyReads,
+  purgeable: purgeable,
+  os: os,
+  lockWait: lockWait ?? storeLockWait,
+  tempName: tempName,
+  ownerId: ownerId,
+  onNotice: onNotice,
+);
 
 /// Bytes [FileSystemBackend._replaceObject] writes into a temp beside the key.
 /// [fill] returns the CRC-32 of the bytes it wrote, or null when the operating
@@ -2841,6 +3966,17 @@ final class _FilledBody {
   final Future<int?> Function(String tempPath, {required bool wantCrc}) fill;
 }
 
+/// A read of a key's pair (its body and its sidecar) that saw the pair change in
+/// each of its rounds. It is never an answer: a read without the key's stripe
+/// lock is run again under it ([FileSystemBackend._readingPair]), and a read
+/// under the lock, which nothing can change, turns it into a [ReadError].
+final class _Contended implements Exception {
+  _Contended(this.key, this.cause);
+
+  final String key;
+  final String cause;
+}
+
 /// An error of the stream a caller handed to [FileSystemBackend.writeStream],
 /// carried through the write wrapper so it reaches the caller unconverted.
 class _CallerStreamFailure implements Exception {
@@ -2848,6 +3984,24 @@ class _CallerStreamFailure implements Exception {
 
   final Object error;
   final StackTrace stack;
+}
+
+/// What a [FileSystemBackend]'s placement says about the system deleting its
+/// bytes: `bestEffort` only where it was placed in a purgeable folder and the
+/// OS seam says the system cleans that folder file by file.
+final class _FileSystemPersistence implements PersistencePermission {
+  _FileSystemPersistence(this._backend);
+
+  final FileSystemBackend _backend;
+
+  @override
+  Future<StoragePersistence> state() async =>
+      _backend._purgeable && _backend._os.cacheRootIsCleanedFileByFile
+      ? StoragePersistence.bestEffort
+      : StoragePersistence.persistent;
+
+  @override
+  Future<StoragePersistence> request() => state();
 }
 
 /// The volumes a [FileSystemBackend] hosts. A host of its own, not the backend
@@ -2858,7 +4012,21 @@ final class _FileSystemVolumes implements VolumeHost {
   final FileSystemBackend _backend;
 
   @override
-  Future<Volume> create(String key) => _backend._volumeCreate(key);
+  Future<Volume> create(String key, {VolumeForm? form}) async {
+    if (form != null && form != VolumeForm.directory) {
+      throw CapabilityMissingError(
+        key: key,
+        capability: 'volumes',
+        backend: 'FileSystemBackend',
+        needed:
+            'a volume on the filesystem is a folder, not an IndexedDB database',
+      );
+    }
+    return _backend._volumeCreate(key);
+  }
+
+  @override
+  Future<Set<VolumeForm>> forms() async => const {VolumeForm.directory};
 
   @override
   Future<List<String>> keys(String prefix) => _backend._volumeKeys(prefix);

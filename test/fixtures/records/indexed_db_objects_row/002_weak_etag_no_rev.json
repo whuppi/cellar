@@ -1,0 +1,31 @@
+{
+  "form": "indexed_db_objects_row",
+  "shape": "row with no rev (weak etag)",
+  "source": "test/fixtures/stores/indexed_db/format_1/at_1.0.0/fixture.dart defaultStackStore object 'meta', after the IndexedDB drain moved it on this tree",
+  "key": "meta",
+  "record": {
+    "size": 50,
+    "contentType": null,
+    "metadata": {"a": "1", "b": "two words"},
+    "writtenAt": 1797543660500,
+    "agedFrom": null,
+    "generation": "857c70a84018276a",
+    "lease": "857c70a84018276a",
+    "partCount": 1,
+    "crc32": null
+  },
+  "expect": {
+    "key": "meta",
+    "size": 50,
+    "etag": "t1797543660500",
+    "contentType": null,
+    "metadata": {"a": "1", "b": "two words"},
+    "writtenAt": 1797543660500,
+    "agedFrom": null,
+    "generation": "857c70a84018276a",
+    "lease": "857c70a84018276a",
+    "partCount": 1,
+    "crc32": null,
+    "extra": {}
+  }
+}

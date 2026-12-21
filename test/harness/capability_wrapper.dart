@@ -1,4 +1,4 @@
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 
 /// A decorator of a test's own, built on [ForwardingBackend]: it offers what
 /// its inner backend offers only when [passesOn] is true, and nothing
@@ -14,7 +14,6 @@ class CapabilityWrapper extends ForwardingBackend {
   BackendCapabilities get capabilities => passesOn
       ? BackendCapabilities(
           volumes: inner.capabilities.volumes,
-          chunkStore: inner.capabilities.chunkStore,
           mover: inner.capabilities.mover,
           storedBytes: inner.capabilities.storedBytes,
           conditions: inner.capabilities.conditions,
@@ -22,6 +21,9 @@ class CapabilityWrapper extends ForwardingBackend {
           verifier: inner.capabilities.verifier,
           materializer: inner.capabilities.materializer,
           persistence: inner.capabilities.persistence,
+          leftovers: inner.capabilities.leftovers,
+          ageStamps: inner.capabilities.ageStamps,
+          clearer: inner.capabilities.clearer,
         )
       : super.capabilities;
 }

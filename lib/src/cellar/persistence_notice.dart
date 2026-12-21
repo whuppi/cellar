@@ -6,10 +6,10 @@ import 'package:cellar/src/core/storage_persistence.dart';
 /// asked; an entry without a permission, and one whose `state` throws,
 /// counts as not known.
 Future<bool> lastingStorageIsBestEffort(
-  Iterable<({bool inCacheRoot, PersistencePermission? permission})> buckets,
+  Iterable<({bool purgeable, PersistencePermission? permission})> buckets,
 ) async {
-  for (final (:inCacheRoot, :permission) in buckets) {
-    if (inCacheRoot || permission == null) continue;
+  for (final (:purgeable, :permission) in buckets) {
+    if (purgeable || permission == null) continue;
     try {
       if (await permission.state() == StoragePersistence.bestEffort) {
         return true;

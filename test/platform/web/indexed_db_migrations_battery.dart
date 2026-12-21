@@ -1,0 +1,1252 @@
+/// The IndexedDB 1.0.0 data rung's walls in a real browser: the fixture of
+/// every released stack opens and reads byte for byte (G3), the ladder is
+/// whole (G4), a fault at every write leaves every object whole (G5), a new
+/// store runs no rung (G7), and plain records and unknown record shapes keep
+/// their laws. Invoked ONLY by the web suite.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
+    show indexedDbBackendHoldsOlderObjects, indexedDbBackendSettled;
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_ladder.dart'
+    show indexedDbLadderProbes, indexedDbReaders, openOldObjects;
+import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
+    show
+        indexedDbSchemaRungLog,
+        indexedDbSchemaRungVersions,
+        indexedDbSchemaVersion;
+import 'package:cellar/src/backends/indexed_db/format/old_objects.dart'
+    show OldObject, OldObjectReader, OldTx;
+import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
+    show OldObjectsEngine, OldObjectsHost;
+import 'package:cellar/src/core/crc32.dart';
+import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart'
+    show generationLockName, globalLockManager, holdLock;
+import 'package:cellar/src/testing/list_all.dart';
+import 'package:test/test.dart';
+import 'package:web/web.dart' as web;
+
+import '../../fixtures/stores/indexed_db/format_1/at_1.0.0/fixture.dart';
+import '../../fixtures/stores/indexed_db/format_1/at_1.0.0/sha256.dart';
+import '../../harness/fixture_law.dart';
+import '../../harness/no_timers.dart';
+import '../../harness/step_log.dart';
+import '../../harness/timeouts.dart';
+import 'indexed_db_fixture_loader.dart';
+import 'indexed_db_helpers.dart';
+
+var _databases = 0;
+
+const Duration _bound = Duration(seconds: 20);
+
+String _name(String label) => 'cellar_rung_${label}_${_databases++}';
+
+final List<(String, StoreFixture)> _fixtures = [
+  ('default stack', defaultStackStore),
+  ('bare store', bareStore),
+];
+
+/// A 1.0.0 record holding [body] in a manifest's chunk or in the row itself,
+/// with [stored] as the bytes on disk and [crc] as the checksum kept.
+StoreFixture _checksumFixture({
+  required Uint8List body,
+  required Uint8List stored,
+  required String crc,
+  required bool plain,
+}) {
+  const writtenAt = 1000;
+  final object = ObjectFixture(
+    key: 'checked',
+    size: body.length,
+    sha256: sha256Hex(body),
+    contentType: null,
+    metadata: <String, String>{},
+    lastModified: writtenAt,
+    etag: 't$writtenAt',
+  );
+  if (plain) {
+    return StoreFixture(
+      version: 1,
+      stores: ['files'],
+      records: [
+        RecordFixture(
+          key: 'checked',
+          bodyBase64: base64Encode(stored),
+          contentType: null,
+          metadata: {'cellar.crc32': crc},
+          writtenAt: writtenAt,
+        ),
+      ],
+      objects: [object],
+    );
+  }
+  return StoreFixture(
+    version: 1,
+    stores: ['files'],
+    records: [
+      RecordFixture(
+        key: 'checked__g0__c0',
+        bodyBase64: base64Encode(stored),
+        contentType: null,
+        metadata: <String, String>{},
+        writtenAt: writtenAt,
+      ),
+      RecordFixture(
+        key: 'checked__manifest',
+        bodyBase64: '',
+        contentType: null,
+        metadata: {
+          'generation': '0',
+          'chunkCount': '1',
+          'totalSize': '${body.length}',
+          'cellar.crc32': crc,
+        },
+        writtenAt: writtenAt,
+      ),
+    ],
+    objects: [object],
+  );
+}
+
+ExpectedObject _expected(ObjectFixture obj) => ExpectedObject(
+  key: obj.key,
+  size: obj.size,
+  sha256: obj.sha256,
+  contentType: obj.contentType,
+  metadata: obj.metadata,
+  lastModified: obj.lastModified,
+  etag: obj.etag,
+);
+
+Future<void> _expectObject(IndexedDbBackend backend, ObjectFixture obj) async {
+  await expectObjectLine(backend, _expected(obj));
+  await _expectReadPaths(backend, obj);
+}
+
+Future<void> _expectReadPaths(
+  IndexedDbBackend backend,
+  ObjectFixture obj,
+) async {
+  final bytes = await backend.read(obj.key);
+  final streamed = <int>[];
+  await for (final chunk in backend.readStream(obj.key)) {
+    streamed.addAll(chunk);
+  }
+  expect(streamed.length, obj.size, reason: '${obj.key} stream length');
+  expect(sha256Hex(streamed), obj.sha256, reason: '${obj.key} stream bytes');
+
+  if (obj.size > 0) {
+    final whole = await backend.readRange(obj.key, start: 0, length: obj.size);
+    expect(whole, bytes, reason: '${obj.key} whole range');
+    final start = obj.size > 4 ? 1 : 0;
+    final length = obj.size - start > 7 ? 7 : obj.size - start;
+    expect(
+      await backend.readRange(obj.key, start: start, length: length),
+      bytes.sublist(start, start + length),
+      reason: '${obj.key} short range',
+    );
+    if (obj.size > 65536 + 20) {
+      const from = 65530;
+      const count = 20;
+      expect(
+        await backend.readRange(obj.key, start: from, length: count),
+        bytes.sublist(from, from + count),
+        reason: '${obj.key} range across the 1.0.0 chunk boundary',
+      );
+    }
+  } else {
+    expect(
+      await backend.readRange(obj.key, start: 0, length: 1),
+      isEmpty,
+      reason: '${obj.key} range of an empty object',
+    );
+  }
+}
+
+Future<void> _expectAllObjects(
+  IndexedDbBackend backend,
+  StoreFixture store,
+) async {
+  await expectStoreLine(backend, [
+    for (final obj in store.objects) _expected(obj),
+  ]);
+  for (final obj in store.objects) {
+    await _expectReadPaths(backend, obj);
+  }
+}
+
+/// Holds the shared lock of every old object's 1.0.0 generation, so the
+/// drain skips them while the test reads the old objects as 1.0.0 left them.
+Future<List<Future<void> Function()>> _holdOldLeases(
+  String databaseName,
+  StoreFixture store,
+) async {
+  final locks = globalLockManager()!;
+  final releases = <Future<void> Function()>[];
+  for (final obj in store.objects) {
+    final manifestKey = '${obj.key}__manifest';
+    final manifest = store.records
+        .where((record) => record.key == manifestKey)
+        .firstOrNull;
+    final generation = manifest == null
+        ? 0
+        : int.parse(manifest.metadata['generation']!);
+    final lease = 'v1:$generation:${obj.key}';
+    final release = await holdLock(
+      locks,
+      generationLockName(databaseName, lease),
+      shared: true,
+    );
+    releases.add(release!);
+  }
+  return releases;
+}
+
+// ── Browser patches, restored after each test ──────────────────────────
+
+final _originals = <(JSObject, String), JSAny?>{};
+
+JSObject _prototype(String className) => globalContext
+    .getProperty<JSObject>(className.toJS)
+    .getProperty<JSObject>('prototype'.toJS);
+
+void _patch(JSObject prototype, String method, JSAny? replacement) {
+  _originals.putIfAbsent((
+    prototype,
+    method,
+  ), () => prototype.getProperty<JSAny?>(method.toJS));
+  prototype.setProperty(method.toJS, replacement);
+}
+
+void _restorePatches() {
+  _originals.forEach((target, original) {
+    target.$1.setProperty(target.$2.toJS, original);
+  });
+  _originals.clear();
+}
+
+/// Fails the [nth] write (put or delete on any object store, 1-based) with an
+/// `UnknownError`, or only counts the writes when [nth] is 0.
+final class _WriteFault {
+  _WriteFault(this.nth);
+
+  final int nth;
+  final Completer<void> triggered = Completer<void>();
+  JSObject? _state;
+
+  int get writes {
+    final state = _state;
+    if (state == null) return 0;
+    return state.getProperty<JSNumber>('count'.toJS).toDartInt;
+  }
+
+  void install() {
+    final state = JSObject()
+      ..setProperty('count'.toJS, 0.toJS)
+      ..setProperty('nth'.toJS, nth.toJS)
+      ..setProperty(
+        'hit'.toJS,
+        (() {
+          if (!triggered.isCompleted) triggered.complete();
+        }).toJS,
+      );
+    _state = state;
+    final factory = globalContext
+        .getProperty<JSFunction>('Function'.toJS)
+        .callAsConstructor<JSFunction>(
+          'original'.toJS,
+          'state'.toJS,
+          'return function () {'
+                  ' state.count++;'
+                  ' if (state.nth > 0 && state.count === state.nth) {'
+                  '   state.hit();'
+                  '   throw new DOMException("simulated failure",'
+                  '       "UnknownError");'
+                  ' }'
+                  ' return original.apply(this, arguments); };'
+              .toJS,
+        );
+    final proto = _prototype('IDBObjectStore');
+    for (final method in ['put', 'delete']) {
+      final original = proto.getProperty<JSFunction>(method.toJS);
+      _patch(
+        proto,
+        method,
+        factory.callAsFunction(null, original, state)! as JSFunction,
+      );
+    }
+  }
+}
+
+/// Refuses every write of a record or a part with a `QuotaExceededError`,
+/// leaving deletes and the reserved store's commit counter to succeed, as a
+/// delete on a full store does.
+final class _RefuseWrites {
+  JSObject? _state;
+
+  int get refused => _state?.getProperty<JSNumber>('count'.toJS).toDartInt ?? 0;
+
+  void install() {
+    final state = JSObject()..setProperty('count'.toJS, 0.toJS);
+    _state = state;
+    final factory = globalContext
+        .getProperty<JSFunction>('Function'.toJS)
+        .callAsConstructor<JSFunction>(
+          'original'.toJS,
+          'state'.toJS,
+          'return function () {'
+                  ' if (this.name === "parts" ||'
+                  '     (this.name === "objects" && arguments[1] !== "")) {'
+                  '   state.count++;'
+                  '   throw new DOMException("simulated full",'
+                  '       "QuotaExceededError");'
+                  ' }'
+                  ' return original.apply(this, arguments); };'
+              .toJS,
+        );
+    final proto = _prototype('IDBObjectStore');
+    final original = proto.getProperty<JSFunction>('put'.toJS);
+    _patch(
+      proto,
+      'put',
+      factory.callAsFunction(null, original, state)! as JSFunction,
+    );
+  }
+}
+
+/// Runs the walls of the IndexedDB 1.0.0 data rung.
+void runIndexedDbMigrationsBattery() {
+  tearDown(_restorePatches);
+
+  group('G3: a 1.0.0 fixture opens and every object reads byte for byte', () {
+    for (final (label, store) in _fixtures) {
+      test('$label: before any move and after all', () async {
+        final name = _name('g3');
+        await loadStoreFixture(name, store);
+        final releases = await _holdOldLeases(name, store);
+        final notices = <String>[];
+        final before = IndexedDbBackend(
+          databaseName: name,
+          onNotice: notices.add,
+        );
+        try {
+          expect(await before.exists('__probe__'), isFalse);
+          expect(indexedDbBackendHoldsOlderObjects(before), isTrue);
+          await _expectAllObjects(before, store);
+
+          for (final release in releases) {
+            await release();
+          }
+        } finally {
+          await before.dispose();
+        }
+
+        final after = IndexedDbBackend(
+          databaseName: name,
+          onNotice: notices.add,
+        );
+        try {
+          expect(await after.exists('__probe__'), isFalse);
+          await waitForOldStoreDrained(name, after);
+          expect(await rawAllKeys(name, 'files'), isEmpty);
+          await _expectAllObjects(after, store);
+          await after.capabilities.leftovers!.sweep();
+          await expectIndexedDbNoResidue(name);
+        } finally {
+          await after.dispose();
+        }
+
+        // The next open finds nothing old and builds no rung.
+        final again = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await again.exists('__probe__'), isFalse);
+          expect(indexedDbBackendHoldsOlderObjects(again), isFalse);
+          await _expectAllObjects(again, store);
+        } finally {
+          await again.dispose();
+        }
+        expect(
+          notices.where((m) => m.contains('were moved')).toList(),
+          hasLength(1),
+          reason: 'the move tells onNotice once',
+        );
+      }, timeout: t(30));
+    }
+
+    test('F5: after the drain, new writes land in the current space and no '
+        'old-layout key is written again', () async {
+      final name = _name('f5');
+      await loadStoreFixture(name, defaultStackStore);
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      expect(await backend.exists('__probe__'), isFalse);
+      await waitForOldStoreDrained(name, backend);
+
+      final bytes = Uint8List.fromList(List.generate(100, (i) => i % 251));
+      await backend.write('new', bytes);
+      await backend.write(
+        'newest',
+        bytes.sublist(0, 10),
+        const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+      );
+      await backend.replaceMetadata(
+        'newest',
+        contentType: 'c/t2',
+        metadata: {'m': '2'},
+      );
+      await backend.capabilities.ageStamps!.stamp(
+        'newest',
+        agedFrom: DateTime.utc(2025),
+        ifMatch: (await backend.head('newest'))!.etag!,
+      );
+      await backend.copy('new', 'copied');
+      await backend.capabilities.mover!.move('copied', 'moved');
+      await backend.delete('new');
+
+      expect(await rawAllKeys(name, 'files'), isEmpty);
+      final objectKeys = await rawObjectKeys(name);
+      expect(
+        objectKeys
+            .where((k) => k.contains('__manifest') || k.contains('__g'))
+            .toList(),
+        isEmpty,
+        reason: 'no objects row carries an old-layout key',
+      );
+      for (final key in await rawAllKeys(name, 'parts')) {
+        final cells = key!.dartify()! as List;
+        final oldKey = cells[0]! as String;
+        expect(
+          oldKey.contains('__manifest') || oldKey.contains('__g'),
+          isFalse,
+          reason: 'no part names an old-layout key: $oldKey',
+        );
+      }
+      expect(await backend.read('newest'), bytes.sublist(0, 10));
+      expect(await backend.read('moved'), bytes);
+    }, timeout: t(30));
+  });
+
+  group('G4: the ladder is whole', () {
+    test('the rungs cover version 1 to the current one, and opening the '
+        'fixture runs them in order', () async {
+      expect(indexedDbSchemaRungVersions.first, 1);
+      expect(indexedDbSchemaRungVersions.last, indexedDbSchemaVersion);
+      for (var i = 1; i < indexedDbSchemaRungVersions.length; i++) {
+        expect(
+          indexedDbSchemaRungVersions[i],
+          indexedDbSchemaRungVersions[i - 1] + 1,
+          reason: 'no gap in the ladder',
+        );
+      }
+
+      indexedDbSchemaRungLog.clear();
+      final freshName = _name('ladder_fresh');
+      final fresh = IndexedDbBackend(databaseName: freshName);
+      try {
+        await fresh.exists('__probe__');
+        expect(indexedDbSchemaRungLog, [
+          for (final version in indexedDbSchemaRungVersions) 'to:$version',
+        ]);
+      } finally {
+        await fresh.dispose();
+      }
+
+      final oldName = _name('ladder_old');
+      await loadStoreFixture(oldName, defaultStackStore);
+      indexedDbSchemaRungLog.clear();
+      final old = IndexedDbBackend(databaseName: oldName);
+      try {
+        await old.exists('__probe__');
+        expect(indexedDbSchemaRungLog, [
+          for (final version in indexedDbSchemaRungVersions)
+            if (version > 1) 'to:$version',
+        ]);
+        await waitForOldStoreDrained(oldName, old);
+      } finally {
+        await old.dispose();
+      }
+    }, timeout: t(30));
+
+    test('the ladder skips the format-1 probe on a store born at 2', () async {
+      final freshName = _name('born_probe_fresh');
+      final fresh = IndexedDbBackend(databaseName: freshName);
+      indexedDbLadderProbes.clear();
+      try {
+        await fresh.exists('__probe__');
+      } finally {
+        await fresh.dispose();
+      }
+      expect(indexedDbLadderProbes, isEmpty);
+
+      final oldName = _name('born_probe_old');
+      await loadStoreFixture(oldName, defaultStackStore);
+      indexedDbLadderProbes.clear();
+      final old = IndexedDbBackend(databaseName: oldName);
+      try {
+        await old.exists('__probe__');
+      } finally {
+        await old.dispose();
+      }
+      expect(indexedDbLadderProbes, [1]);
+    }, timeout: t(30));
+  });
+
+  group('G7: a new store runs no rung', () {
+    test('a store the current code made opens with an empty rung log and '
+        'no older objects', () async {
+      final name = _name('g7');
+      final made = IndexedDbBackend(databaseName: name);
+      try {
+        await made.write('k', Uint8List.fromList([1, 2, 3]));
+      } finally {
+        await made.dispose();
+      }
+      indexedDbSchemaRungLog.clear();
+      final reopened = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await reopened.exists('k'), isTrue);
+        expect(indexedDbSchemaRungLog, isEmpty);
+        expect(indexedDbBackendHoldsOlderObjects(reopened), isFalse);
+        expect(await rawAllKeys(name, 'files'), isEmpty);
+        expect(await reopened.read('k'), Uint8List.fromList([1, 2, 3]));
+      } finally {
+        await reopened.dispose();
+      }
+    }, timeout: t(20));
+  });
+
+  group('G5: a fault at every write leaves every object whole', () {
+    for (final (label, store) in _fixtures) {
+      test('$label: a fault at each write of a move, then reopen', () async {
+        final cleanName = _name('fault_clean');
+        await loadStoreFixture(cleanName, store);
+        final counter = _WriteFault(0)..install();
+        final clean = IndexedDbBackend(databaseName: cleanName);
+        await clean.exists('__probe__');
+        await waitForOldStoreDrained(cleanName, clean);
+        final total = counter.writes;
+        _restorePatches();
+        await clean.dispose();
+        // The move's writes and the format mark the first write adds.
+        expect(total, store == defaultStackStore ? 20 : 15);
+
+        for (var nth = 1; nth <= total; nth++) {
+          final name = _name('fault');
+          await loadStoreFixture(name, store);
+          final fault = _WriteFault(nth)..install();
+          final first = IndexedDbBackend(databaseName: name);
+          try {
+            await first.exists('__probe__');
+            await fault.triggered.future.boundedStep(
+              _bound,
+              'fault $nth fires',
+            );
+          } finally {
+            await first.dispose();
+            _restorePatches();
+          }
+
+          final reopened = IndexedDbBackend(databaseName: name);
+          try {
+            expect(await reopened.exists('__probe__'), isFalse);
+            await waitForOldStoreDrained(name, reopened);
+            await reopened.capabilities.leftovers!.sweep();
+            await _expectAllObjects(reopened, store);
+            await expectIndexedDbNoResidue(name);
+          } finally {
+            await reopened.dispose();
+          }
+        }
+      }, timeout: t(60));
+    }
+
+    test('two instances drain one store: every object reads whole and the '
+        'store ends clean', () async {
+      final name = _name('two_instances');
+      await loadStoreFixture(name, defaultStackStore);
+      final a = IndexedDbBackend(databaseName: name);
+      final b = IndexedDbBackend(databaseName: name);
+      try {
+        await Future.wait([a.exists('__probe__'), b.exists('__probe__')])
+            .boundedStep(_bound, 'both instances open');
+        await waitForOldStoreDrained(name, a, b);
+        await _expectAllObjects(a, defaultStackStore);
+        await _expectAllObjects(b, defaultStackStore);
+        await a.capabilities.leftovers!.sweep();
+        await b.capabilities.leftovers!.sweep();
+        await expectIndexedDbNoResidue(name);
+      } finally {
+        await a.dispose();
+        await b.dispose();
+      }
+    }, timeout: t(60));
+
+    for (final (label, store) in _fixtures) {
+      test('$label on a full store: read, list and delete pass, and no write '
+          'changes files', () async {
+        final name = _name('full');
+        await loadStoreFixture(name, store);
+        final refuse = _RefuseWrites()..install();
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await backend.exists('__probe__'), isFalse);
+          await indexedDbBackendSettled(backend);
+          expect(refuse.refused, greaterThan(0));
+          final before = await rawAllKeys(name, 'files');
+          expect(
+            before,
+            hasLength(store == defaultStackStore ? 10 : 5),
+            reason: 'the drain changed nothing in files',
+          );
+
+          await _expectAllObjects(backend, store);
+
+          await backend.delete('small');
+          expect(await backend.head('small'), isNull);
+          expect(await backend.exists('small'), isFalse);
+          final after = await rawAllKeys(name, 'files');
+          final goneKeys = store == defaultStackStore
+              ? ['small__manifest', 'small__g0__c0']
+              : ['small'];
+          expect(
+            after,
+            hasLength(before.length - goneKeys.length),
+            reason: 'only the old rows of the deleted key left files',
+          );
+          final afterKeys = [
+            for (final key in after) (key! as JSString).toDart,
+          ];
+          for (final gone in goneKeys) {
+            expect(afterKeys, isNot(contains(gone)));
+          }
+
+          final remaining = [
+            for (final obj in store.objects)
+              if (obj.key != 'small') obj,
+          ];
+          final listed = [for (final entry in await backend.list('')) entry.key]
+            ..sort();
+          expect(listed, [for (final obj in remaining) obj.key]..sort());
+          for (final obj in remaining) {
+            await _expectObject(backend, obj);
+          }
+          await expectLater(
+            backend.read('small'),
+            throwsA(isA<ObjectNotFoundError>()),
+          );
+        } finally {
+          await backend.dispose();
+          _restorePatches();
+        }
+
+        // With room again, the next open finishes the move.
+        final reopened = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await reopened.exists('__probe__'), isFalse);
+          await waitForOldStoreDrained(name, reopened);
+          await reopened.capabilities.leftovers!.sweep();
+          final remaining = [
+            for (final obj in store.objects)
+              if (obj.key != 'small') obj,
+          ];
+          final listed = [
+            for (final entry in await reopened.list('')) entry.key,
+          ]..sort();
+          expect(listed, [for (final obj in remaining) obj.key]..sort());
+          for (final obj in remaining) {
+            await _expectObject(reopened, obj);
+          }
+          await expectIndexedDbNoResidue(name);
+        } finally {
+          await reopened.dispose();
+        }
+      }, timeout: t(60));
+    }
+  });
+
+  group('unknown record shapes', () {
+    test('are noticed once, never listed and never deleted', () async {
+      final name = _name('unknown');
+      await ensureStoreSchema(name);
+      await rawPut(
+        name,
+        'files',
+        'mystery'.toJS,
+        JSObject()..setProperty('strange'.toJS, 1.toJS),
+      );
+      final notices = <String>[];
+      final backend = IndexedDbBackend(
+        databaseName: name,
+        onNotice: notices.add,
+      );
+      try {
+        expect(await backend.exists('mystery'), isFalse);
+        await indexedDbBackendSettled(backend);
+        final unknownNotices = notices
+            .where((m) => m.contains('cannot read'))
+            .toList();
+        expect(unknownNotices, hasLength(1), reason: 'one notice');
+        expect(unknownNotices.single, contains('mystery'));
+        expect(await backend.list(''), isEmpty);
+        await expectLater(
+          backend.read('mystery'),
+          throwsA(isA<ObjectNotFoundError>()),
+        );
+        expect(
+          await rawGet(name, 'files', 'mystery'.toJS),
+          isNotNull,
+          reason: 'kept as it is',
+        );
+      } finally {
+        await backend.dispose();
+      }
+
+      // A second open leaves it there too.
+      final again = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await again.exists('mystery'), isFalse);
+        await indexedDbBackendSettled(again);
+        expect(await rawGet(name, 'files', 'mystery'.toJS), isNotNull);
+      } finally {
+        await again.dispose();
+      }
+    }, timeout: t(20));
+  });
+
+  group('G9: the drain makes no timer', () {
+    for (final (label, store) in _fixtures) {
+      test('the drain of the $label fixture makes no timer', () async {
+        final name = _name('g9');
+        await loadStoreFixture(name, store);
+        await withoutTimers(() async {
+          final backend = IndexedDbBackend(databaseName: name);
+          await backend.exists('__probe__');
+          await indexedDbBackendSettled(backend);
+          await backend.dispose();
+        });
+        expect(await rawAllKeys(name, 'files'), isEmpty);
+      }, timeout: t(30));
+    }
+  });
+
+  group('F12: a chunk row with no manifest', () {
+    test('survives the drain and every open, and goes when its key is '
+        'written or deleted', () async {
+      final name = _name('orphan');
+      await ensureStoreSchema(name);
+      await plantPlainOldRecord(
+        name,
+        'w__g0__c0',
+        Uint8List.fromList([1, 2, 3]),
+      );
+      await plantPlainOldRecord(name, 'd__g0__c0', Uint8List.fromList([4, 5]));
+      await plantPlainOldRecord(name, 'keep__g0__c0', Uint8List.fromList([6]));
+
+      final first = IndexedDbBackend(databaseName: name);
+      try {
+        await first.exists('__probe__');
+        await indexedDbBackendSettled(first);
+        expect(await rawGet(name, 'files', 'w__g0__c0'.toJS), isNotNull);
+        expect(await rawGet(name, 'files', 'd__g0__c0'.toJS), isNotNull);
+        expect(await rawGet(name, 'files', 'keep__g0__c0'.toJS), isNotNull);
+      } finally {
+        await first.dispose();
+      }
+
+      final second = IndexedDbBackend(databaseName: name);
+      try {
+        await second.exists('__probe__');
+        await indexedDbBackendSettled(second);
+        expect(await rawGet(name, 'files', 'w__g0__c0'.toJS), isNotNull);
+        expect(await rawGet(name, 'files', 'd__g0__c0'.toJS), isNotNull);
+        expect(await rawGet(name, 'files', 'keep__g0__c0'.toJS), isNotNull);
+
+        await second.write('w', Uint8List.fromList([9, 9]));
+        expect(await rawGet(name, 'files', 'w__g0__c0'.toJS), isNull);
+        expect(await rawGet(name, 'files', 'd__g0__c0'.toJS), isNotNull);
+
+        await second.delete('d');
+        expect(await rawGet(name, 'files', 'd__g0__c0'.toJS), isNull);
+        expect(await rawGet(name, 'files', 'keep__g0__c0'.toJS), isNotNull);
+      } finally {
+        await second.dispose();
+      }
+
+      final third = IndexedDbBackend(databaseName: name);
+      try {
+        await third.exists('__probe__');
+        await indexedDbBackendSettled(third);
+        expect(await rawGet(name, 'files', 'keep__g0__c0'.toJS), isNotNull);
+      } finally {
+        await third.dispose();
+      }
+    }, timeout: t(30));
+  });
+
+  group('a checksum kept in the 1.0.0 record', () {
+    final body = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]);
+    final crc = Crc32.text(Crc32.of(body));
+
+    for (final plain in [false, true]) {
+      final shape = plain ? 'plain' : 'chunked';
+      test('carries a $shape record\'s checksum into the current record, '
+          'and verify passes', () async {
+        final name = _name('crc_$shape');
+        await loadStoreFixture(
+          name,
+          _checksumFixture(body: body, stored: body, crc: crc, plain: plain),
+        );
+        final backend = IndexedDbBackend(databaseName: name, checksum: true);
+        try {
+          await backend.exists('__probe__');
+          await indexedDbBackendSettled(backend);
+          expect(await backend.read('checked'), body);
+          final record = await rawObjectRecord(name, 'checked');
+          expect(record!['crc32'], crc);
+          expect(
+            await backend.capabilities.verifier!.verify('checked'),
+            VerifyOutcome.verified,
+          );
+          expect(await rawAllKeys(name, 'files'), isEmpty);
+        } finally {
+          await backend.dispose();
+        }
+      }, timeout: t(20));
+
+      test(
+        'refuses a $shape record whose bytes changed, never moves it',
+        () async {
+          final name = _name('crc_bad_$shape');
+          final changed = Uint8List.fromList(body)..[3] ^= 0xff;
+          await loadStoreFixture(
+            name,
+            _checksumFixture(
+              body: body,
+              stored: changed,
+              crc: crc,
+              plain: plain,
+            ),
+          );
+          final backend = IndexedDbBackend(databaseName: name, checksum: true);
+          try {
+            await backend.exists('__probe__');
+            await indexedDbBackendSettled(backend);
+            final oldKey = plain ? 'checked' : 'checked__manifest';
+            expect(await rawGet(name, 'files', oldKey.toJS), isNotNull);
+            expect(await rawGet(name, 'objects', 'checked'.toJS), isNull);
+            await expectLater(
+              backend.replaceMetadata('checked', contentType: 'text/plain'),
+              throwsA(isA<CorruptedObjectError>()),
+            );
+            expect(await rawGet(name, 'files', oldKey.toJS), isNotNull);
+            expect(await rawGet(name, 'objects', 'checked'.toJS), isNull);
+          } finally {
+            await backend.dispose();
+          }
+        },
+        timeout: t(20),
+      );
+    }
+
+    test('without a checksum bucket, the moved record keeps none', () async {
+      final name = _name('crc_none');
+      await loadStoreFixture(
+        name,
+        _checksumFixture(body: body, stored: body, crc: crc, plain: false),
+      );
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        await backend.exists('__probe__');
+        await indexedDbBackendSettled(backend);
+        expect(await backend.read('checked'), body);
+        final record = await rawObjectRecord(name, 'checked');
+        expect(record!['crc32'], isNull);
+        expect(
+          await backend.capabilities.verifier!.verify('checked'),
+          VerifyOutcome.noChecksum,
+        );
+      } finally {
+        await backend.dispose();
+      }
+    }, timeout: t(20));
+  });
+
+  group('a generation collision', () {
+    test('moveNow leaves the old object unmoved and writes nothing', () async {
+      final name = _name('collision');
+      await ensureStoreSchema(name);
+      await rawPut(
+        name,
+        'files',
+        'k__manifest'.toJS,
+        <String, Object?>{
+              'writtenAt': 1000,
+              'metadata': <String, Object?>{
+                'generation': '0',
+                'chunkCount': '1',
+                'totalSize': '1',
+              },
+            }.jsify()!
+            as JSObject,
+      );
+      final db = await _openDb(name);
+      final host = _NullLockHost(db);
+      try {
+        final rung = await openOldObjects(host, born: 1);
+        expect(rung, isNotNull);
+        expect(await rung!.moveNow('k'), isFalse);
+        expect(host.writes, 0, reason: 'nothing is written on a collision');
+        expect(await rawGet(name, 'objects', 'k'.toJS), isNull);
+      } finally {
+        db.close();
+        await host.dispose();
+      }
+    }, timeout: t(20));
+  });
+
+  group('wall 12: a reader stays in its spaces', () {
+    test('a reader that asks OldTx for a store outside its spaces gets an '
+        'error', () async {
+      final name = _name('reader_spaces');
+      await ensureStoreSchema(name);
+      final db = await _openDb(name);
+      final host = _NullLockHost(db);
+      try {
+        final engine = OldObjectsEngine(host, [const _CrossSpaceReader()]);
+        expect(
+          () => engine.removeIn(_NeverOldTx(), 'k'),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'message',
+              contains('outside its spaces'),
+            ),
+          ),
+        );
+      } finally {
+        db.close();
+        await host.dispose();
+      }
+    }, timeout: t(20));
+  });
+
+  group('wall 14: F12 for each IndexedDB store fixture', () {
+    for (final (label, store) in _fixtures) {
+      test('$label: caller records with old-looking keys are byte for byte '
+          'after the drain', () async {
+        final name = _name('f12_fixture');
+        await loadStoreFixture(name, store);
+        final orphan = Uint8List.fromList([11, 22, 33, 44]);
+        final caller = Uint8List.fromList([55, 66, 77, 88, 99]);
+        await plantPlainOldRecord(name, 'orphan__g0__c0', orphan);
+        await plantPlainOldRecord(name, 'caller__manifest', caller);
+
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await backend.exists('__probe__'), isFalse);
+          await indexedDbBackendSettled(backend);
+
+          // The orphan chunk row is not provably old: it stays, byte for byte.
+          final raw = await rawGet(name, 'files', 'orphan__g0__c0'.toJS);
+          expect(raw, isNotNull);
+          final map = (raw! as JSObject).dartify()! as Map;
+          expect(List<int>.from(map['body']! as List), orphan);
+
+          // The plain record whose key ends in __manifest is a caller object;
+          // the drain moves it and its bytes are unchanged.
+          expect(await backend.read('caller__manifest'), caller);
+
+          for (final obj in store.objects) {
+            await _expectObject(backend, obj);
+          }
+          final fresh = Uint8List.fromList([7, 8, 9]);
+          await backend.write('caller__g0__c0', fresh);
+          expect(await backend.read('caller__g0__c0'), fresh);
+        } finally {
+          await backend.dispose();
+        }
+      }, timeout: t(30));
+    }
+  });
+
+  group('wall 15: every registered reader layout beside the current one', () {
+    // One seeder per registered reader format. A second reader joins this
+    // test by being listed in indexedDbReaders and here; the test fails
+    // until its layout has a seeder, so no registered layout goes
+    // unexercised.
+    final seeders = <int, Future<void> Function(String)>{
+      1: (name) => loadStoreFixture(name, defaultStackStore),
+    };
+
+    test('a store holding objects in every reader space and the current '
+        'one opens, drains and passes the contract', () async {
+      expect(seeders.keys.toSet(), {
+        for (final reader in indexedDbReaders) reader.format,
+      }, reason: 'every registered reader needs a seeder in this test');
+      final name = _name('three_layouts');
+      final currentBytes = Uint8List.fromList(
+        List.generate(300, (i) => i % 251),
+      );
+      final currentReservedKey = Uint8List.fromList([1, 2, 3, 4]);
+      for (final reader in indexedDbReaders) {
+        await seeders[reader.format]!(name);
+      }
+      // One current-layout object beside the old layouts; its key also looks
+      // like an old hidden record.
+      await plantCurrentObject(
+        name,
+        key: 'current/one',
+        bytes: currentBytes,
+        contentType: 'text/plain',
+        metadata: const {'m': '1'},
+      );
+      await plantCurrentObject(
+        name,
+        key: 'current/a__manifest',
+        bytes: currentReservedKey,
+      );
+
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+
+        // Every reader layout's objects read byte for byte alongside the
+        // current store's.
+        for (final obj in defaultStackStore.objects) {
+          expect(await backend.head(obj.key), isNotNull, reason: obj.key);
+          await _expectObject(backend, obj);
+        }
+        expect(await backend.read('current/one'), currentBytes);
+        expect(await backend.read('current/a__manifest'), currentReservedKey);
+        final info = (await backend.head('current/one'))!;
+        expect(info.contentType, 'text/plain');
+        expect(info.metadata, {'m': '1'});
+
+        // The contract over the mixed store: write, stream, list, page,
+        // copy, move, range read and delete.
+        final later = Uint8List.fromList(List.generate(120, (i) => i % 13));
+        await backend.write('later/object', later);
+        expect(await backend.read('later/object'), later);
+        expect(
+          await backend.readRange('later/object', start: 10, length: 20),
+          later.sublist(10, 30),
+        );
+        await backend.copy('later/object', 'later/copy');
+        await backend.capabilities.mover!.move('later/copy', 'later/moved');
+        expect(await backend.read('later/moved'), later);
+        final allKeys = [for (final entry in await backend.list('')) entry.key]
+          ..sort();
+        expect(
+          allKeys,
+          containsAll([
+            ...defaultStackStore.objects.map((o) => o.key),
+            'current/one',
+            'current/a__manifest',
+            'later/object',
+            'later/moved',
+          ]),
+        );
+        final pageKeys = <String>[];
+        String? cursor;
+        do {
+          final page = await backend.listPage(
+            'later/',
+            cursor: cursor,
+            limit: 1,
+          );
+          pageKeys.addAll([for (final entry in page.entries) entry.key]);
+          cursor = page.cursor;
+        } while (cursor != null);
+        expect(pageKeys, ['later/moved', 'later/object']..sort());
+        await backend.delete('later/object');
+        expect(await backend.exists('later/object'), isFalse);
+        expect(await backend.read('later/moved'), later);
+
+        // Every reader space is empty after the drain; current stays.
+        for (final reader in indexedDbReaders) {
+          for (final space in reader.spaces) {
+            expect(
+              await rawAllKeys(name, space),
+              isEmpty,
+              reason: '${reader.format} space $space was drained',
+            );
+          }
+        }
+        expect(
+          await rawStringKeys(name, indexedDbObjectsStore),
+          containsAll(['current/one', 'current/a__manifest']),
+        );
+      } finally {
+        await backend.dispose();
+      }
+    }, timeout: t(40));
+  });
+}
+
+final class _NeverOldTx implements OldTx {
+  @override
+  web.IDBObjectStore store(String name) =>
+      throw StateError('the base transaction was reached for $name');
+
+  @override
+  void read(web.IDBRequest request, void Function(JSAny? value) then) {}
+
+  @override
+  void fail(Object error) {}
+}
+
+/// A test reader whose one space is `files` but which asks OldTx for the
+/// current `objects` store.
+final class _CrossSpaceReader implements OldObjectReader {
+  const _CrossSpaceReader();
+
+  @override
+  int get format => 99;
+
+  @override
+  List<String> get spaces => const ['files'];
+
+  @override
+  Future<bool> holdsAny(web.IDBDatabase db) async => false;
+
+  @override
+  void findIn(OldTx tx, String key, void Function(OldObject? object) then) {
+    tx.store(indexedDbObjectsStore);
+    then(null);
+  }
+
+  @override
+  void firstUnderIn(OldTx tx, String prefix, void Function(String? key) then) {
+    tx.store(indexedDbObjectsStore);
+    then(null);
+  }
+
+  @override
+  Future<({List<OldObject> objects, String? next})> listUnder(
+    web.IDBDatabase db,
+    String prefix, {
+    String? after,
+    required int limit,
+  }) async => (objects: const <OldObject>[], next: null);
+
+  @override
+  Stream<Uint8List> body(
+    web.IDBDatabase db,
+    OldObject object, {
+    int start = 0,
+    int? end,
+  }) async* {}
+
+  @override
+  void removeIn(OldTx tx, OldObject object, void Function(bool removed) then) {
+    tx.store(indexedDbObjectsStore);
+    then(false);
+  }
+
+  @override
+  void reclaim(OldTx tx, OldObject object) {}
+
+  @override
+  void reapIn(OldTx tx, String key) {}
+
+  @override
+  void removeUnderIn(OldTx tx, String prefix) {}
+
+  @override
+  Future<List<String>> unknownKeys(web.IDBDatabase db) async => const [];
+}
+
+Future<web.IDBDatabase> _openDb(String name) async {
+  final opened = Completer<web.IDBDatabase>();
+  final request = web.window.indexedDB.open(name);
+  request.onsuccess = ((web.Event _) {
+    if (!opened.isCompleted) opened.complete(request.result as web.IDBDatabase);
+  }).toJS;
+  request.onerror = ((web.Event _) {
+    if (!opened.isCompleted) opened.completeError(StateError('open $name'));
+  }).toJS;
+  return opened.future;
+}
+
+final class _NullLockHost implements OldObjectsHost {
+  _NullLockHost(this.db);
+
+  final web.IDBDatabase db;
+  int writes = 0;
+
+  Future<void> dispose() async {}
+
+  Never _write() {
+    writes++;
+    throw StateError('a collision must write nothing');
+  }
+
+  @override
+  Future<web.IDBDatabase> rungDatabase(String key) async => db;
+
+  @override
+  Future<T> rungWrite<T>(
+    List<String> stores,
+    String key,
+    T Function(OldTx tx) body, {
+    bool counts = false,
+  }) async => _write();
+
+  @override
+  String newToken() => '0123456789abcdef';
+
+  @override
+  int get partSize => 4 * 1024 * 1024;
+
+  @override
+  bool get keepsChecksums => false;
+
+  @override
+  Future<Future<void> Function()?> lockGeneration(String token) async => null;
+
+  @override
+  Future<Future<void> Function()?> tryExclusive(String lease) async =>
+      () async {};
+
+  @override
+  Future<Future<void> Function()> holdShared(String lease) async => () async {};
+
+  @override
+  Future<void> putPart(
+    String key,
+    String token,
+    int index,
+    web.Blob blob,
+  ) async => _write();
+
+  @override
+  Future<Uint8List> readParts(String key, String token, int partCount) async =>
+      _write();
+
+  @override
+  Future<void> sweepGeneration(String key, String generation) async => _write();
+
+  @override
+  JSObject currentRecord({
+    required int size,
+    required String? contentType,
+    required Map<String, String> metadata,
+    required DateTime writtenAt,
+    required DateTime? agedFrom,
+    required String generation,
+    required int partCount,
+    required String? crc32,
+    required String? rev,
+  }) => _write();
+
+  @override
+  void notice(String message) {}
+}

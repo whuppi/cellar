@@ -18,24 +18,9 @@ const _current = SidecarEntry(
 );
 
 /// The content type [sidecar] gives the body of [size] bytes modified at
-/// [modified], whose checksum is [crc] when it has to be computed.
-Future<(String?, int)> resolved(
-  Sidecar sidecar, {
-  required int size,
-  required int modified,
-  int crc = 0,
-}) async {
-  var reads = 0;
-  final entry = await sidecar.resolve(
-    size: size,
-    modified: modified,
-    bodyCrc32: () async {
-      reads++;
-      return crc;
-    },
-  );
-  return (entry.contentType, reads);
-}
+/// [modified].
+String? resolved(Sidecar sidecar, {required int size, required int modified}) =>
+    sidecar.resolve(size: size, modified: modified).contentType;
 
 void registerSidecarTests() {
   group('Sidecar.resolve', () {
@@ -51,54 +36,26 @@ void registerSidecarTests() {
         ),
         previous: _previous,
       );
-      expect(resolved(sidecar, size: 4, modified: 100), completion(('a/a', 0)));
+      expect(resolved(sidecar, size: 4, modified: 100), 'a/a');
     });
 
     test('a body that matches neither identity reads the current entry', () {
-      expect(resolved(both, size: 7, modified: 5), completion(('b/b', 0)));
+      expect(resolved(both, size: 7, modified: 5), 'b/b');
     });
 
     test('a sidecar from 1.0.0 has no identity and reads as current', () {
       final sidecar = Sidecar.parse(
         utf8.encode('{"contentType":"c/c","metadata":{"x":"y"}}'),
       )!;
-      expect(resolved(sidecar, size: 4, modified: 100), completion(('c/c', 0)));
+      expect(resolved(sidecar, size: 4, modified: 100), 'c/c');
     });
 
-    test('two identities that cannot be told apart are told apart by the '
-        'checksum of the body', () {
-      expect(
-        resolved(both, size: 4, modified: 100, crc: 0xaaaa),
-        completion(('a/a', 1)),
-      );
-      expect(
-        resolved(both, size: 4, modified: 100, crc: 0xbbbb),
-        completion(('b/b', 1)),
-      );
-      expect(
-        resolved(both, size: 4, modified: 100, crc: 0xcccc),
-        completion(('b/b', 1)),
-      );
+    test('two identities that tie by size and time read the current entry', () {
+      expect(resolved(both, size: 4, modified: 100), 'b/b');
     });
 
-    test('a missing checksum on either side reads the current entry '
-        'without reading the body', () {
-      final sidecar = Sidecar(
-        current: _current,
-        previous: SidecarEntry(
-          contentType: 'a/a',
-          metadata: const {'who': 'previous'},
-          body: BodyIdentity(size: 4, modified: 100),
-        ),
-      );
-      expect(
-        resolved(sidecar, size: 4, modified: 100, crc: 0xaaaa),
-        completion(('b/b', 0)),
-      );
-    });
-
-    test('identical bytes under different metadata read the current entry: '
-        'the new object, whole', () {
+    test('identical identities under different metadata read the current '
+        'entry', () {
       const same = BodyIdentity(size: 4, modified: 100, crc32: 0xaaaa);
       const sidecar = Sidecar(
         current: SidecarEntry(
@@ -112,13 +69,10 @@ void registerSidecarTests() {
           body: same,
         ),
       );
-      expect(
-        resolved(sidecar, size: 4, modified: 100, crc: 0xaaaa),
-        completion(('b/b', 1)),
-      );
+      expect(resolved(sidecar, size: 4, modified: 100), 'b/b');
     });
 
-    test('two identities with the same metadata read the body never', () {
+    test('two identities with the same metadata read as current', () {
       const sidecar = Sidecar(
         current: SidecarEntry(
           contentType: 'a/a',
@@ -127,39 +81,139 @@ void registerSidecarTests() {
         ),
         previous: _previous,
       );
-      expect(resolved(sidecar, size: 4, modified: 100), completion(('a/a', 0)));
+      expect(resolved(sidecar, size: 4, modified: 100), 'a/a');
     });
   });
 
   group('objectEtag', () {
-    test('is the two times in base 36 joined by a dash', () {
-      expect(objectEtag(36, 71), '10-1z');
+    test('is the two times and the size in base 36, joined by dashes', () {
       expect(
-        objectEtag(1780000000000000, 1780000000000001),
-        '${1780000000000000.toRadixString(36)}-${1780000000000001.toRadixString(36)}',
+        objectEtag(bodyModified: 36, sidecarModified: 71, size: 35, rev: null),
+        '10-1z-z',
       );
     });
 
     test('gives 0 for an object with no metadata file', () {
-      expect(objectEtag(36, null), '10-0');
-    });
-
-    test('differs when either time differs, and when the two swap', () {
-      final etags = {
-        objectEtag(5, 7),
-        objectEtag(6, 7),
-        objectEtag(5, 8),
-        objectEtag(7, 5),
-        objectEtag(5, null),
-      };
-      expect(etags, hasLength(5));
-    });
-
-    test('is equal for equal times', () {
       expect(
-        objectEtag(123456789, 987654321),
-        objectEtag(123456789, 987654321),
+        objectEtag(bodyModified: 36, sidecarModified: null, size: 1, rev: null),
+        '10-0-1',
       );
+    });
+
+    test('is the rev, as written, when the entry gives one', () {
+      expect(
+        objectEtag(bodyModified: 1, sidecarModified: 2, size: 3, rev: 'r0ab'),
+        'r0ab',
+      );
+    });
+
+    test('differs when a time, the size or the stamp differs', () {
+      final etags = {
+        objectEtag(bodyModified: 5, sidecarModified: 7, size: 1, rev: null),
+        objectEtag(bodyModified: 6, sidecarModified: 7, size: 1, rev: null),
+        objectEtag(bodyModified: 5, sidecarModified: 8, size: 1, rev: null),
+        objectEtag(bodyModified: 7, sidecarModified: 5, size: 1, rev: null),
+        objectEtag(bodyModified: 5, sidecarModified: null, size: 1, rev: null),
+        objectEtag(bodyModified: 5, sidecarModified: 7, size: 2, rev: null),
+        objectEtag(bodyModified: 5, sidecarModified: 7, size: 1, rev: 'r5'),
+      };
+      expect(etags, hasLength(7));
+    });
+
+    test('is equal for equal inputs', () {
+      expect(
+        objectEtag(bodyModified: 123, sidecarModified: 987, size: 4, rev: null),
+        objectEtag(bodyModified: 123, sidecarModified: 987, size: 4, rev: null),
+      );
+    });
+
+    test(
+      'never holds a dash in the rev form, so the two forms cannot collide',
+      () {
+        final revved = objectEtag(
+          bodyModified: 1,
+          sidecarModified: null,
+          size: 1,
+          rev: 'r00ab',
+        );
+        expect(revved.contains('-'), isFalse);
+        expect(revved.startsWith('r'), isTrue);
+      },
+    );
+  });
+
+  group('Sidecar identity and unknown fields (F3)', () {
+    Map<String, Object?> jsonOf(Sidecar sidecar) =>
+        (jsonDecode(utf8.decode(sidecar.encode())) as Map)
+            .cast<String, Object?>();
+
+    test('a field a later build adds to a marked sidecar does not make the '
+        'file foreign', () {
+      final bytes = sidecarBytes({
+        ...jsonOf(
+          const Sidecar(
+            current: SidecarEntry(contentType: 'c/t', metadata: {'m': '1'}),
+          ),
+        ),
+        'laterField': 'kept',
+      });
+      expect(Sidecar.isWrittenByCellar(bytes), isTrue);
+    });
+
+    test('a sidecar of the 1.0.0 shape is cellar\'s; an unmarked shape an '
+        'unreleased build wrote is not', () {
+      expect(
+        Sidecar.isWrittenByCellar(
+          utf8.encode('{"contentType":"a/b","metadata":{"k":"v"}}'),
+        ),
+        isTrue,
+      );
+      final preMark = utf8.encode(
+        '{"contentType":"a/b","metadata":{},"body":{"size":3,'
+        '"modified":100,"crc32":"000000ff"},"rev":"r01",'
+        '"agedFrom":1000,"previous":{"contentType":null,'
+        '"metadata":{"m":"1"},"body":{"size":2,"modified":90}}}',
+      );
+      expect(Sidecar.isWrittenByCellar(preMark), isFalse);
+      expect(Sidecar.parse(preMark), isNull);
+    });
+
+    test('a caller\'s JSON file with an unknown key and no mark is not '
+        'cellar\'s', () {
+      expect(
+        Sidecar.isWrittenByCellar(
+          utf8.encode(
+            '{"contentType":"c/t","metadata":{},"body":null,"extra":1}',
+          ),
+        ),
+        isFalse,
+      );
+    });
+
+    test('parsing and encoding a sidecar keeps the fields this build does '
+        'not know', () {
+      final bytes = sidecarBytes({
+        ...jsonOf(
+          const Sidecar(
+            current: SidecarEntry(
+              contentType: 'c/t',
+              metadata: {'m': '1'},
+              rev: 'r01',
+            ),
+            previous: SidecarEntry(contentType: null, metadata: {'p': '2'}),
+          ),
+        ),
+        'laterField': {'nested': true},
+      });
+      final sidecar = Sidecar.parse(bytes)!;
+      final again = jsonOf(
+        Sidecar(current: sidecar.current, previous: sidecar.previous),
+      );
+      expect(again['laterField'], {'nested': true});
+      expect(again['rev'], 'r01');
     });
   });
 }
+
+List<int> sidecarBytes(Map<String, Object?> json) =>
+    utf8.encode(jsonEncode(json));

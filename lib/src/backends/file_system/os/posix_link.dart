@@ -6,10 +6,10 @@ library;
 
 import 'dart:ffi';
 import 'dart:io' show FileSystemException, OSError, PathNotFoundException;
-import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
+import 'package:cellar/src/backends/file_system/os/native_io.dart' as io;
 import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
 
 /// `ENOENT`, "No such file or directory", on Linux, Android and Apple
@@ -22,8 +22,14 @@ const int _noSuchFile = 2;
 /// [FileSystemException] carrying the error number for every other failure.
 /// The error number is read right after the call returns, on the thread that
 /// made it.
-Future<void> linkPosix(String existingPath, String linkPath) async {
-  final failure = await Isolate.run(() => _linkNow(existingPath, linkPath));
+Future<void> linkPosix(
+  String existingPath,
+  String linkPath, {
+  io.NativeIo? nativeIo,
+}) async {
+  final failure = await (nativeIo ?? io.nativeIo).run(
+    () => _linkNow(existingPath, linkPath),
+  );
   if (failure == null) return;
   final (message, code) = failure;
   if (code == _noSuchFile) {

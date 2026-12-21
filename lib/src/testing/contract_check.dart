@@ -13,6 +13,10 @@ enum CheckOutcome {
   notApplicable,
 }
 
+/// The bound of one check, when the entry point is not given one: long enough
+/// for a run over a healthy store on a desk, and no longer.
+const Duration defaultCheckBound = Duration(seconds: 30);
+
 /// One check of a suite: a promise of the contract, run over a fresh backend.
 final class ContractCheck {
   /// Creates a check. Only the suites of this package make checks.
@@ -20,16 +24,16 @@ final class ContractCheck {
   ContractCheck({
     required this.name,
     required this._runner,
-    this.timeout,
+    required this.timeout,
     this.tag,
   });
 
   /// The name, with the names of its groups before it, separated by one space.
   final String name;
 
-  /// How long a run over a healthy store may take, or null for no bound of
-  /// its own.
-  final Duration? timeout;
+  /// How long a run may take. A run past it fails naming this check, and the
+  /// backend it used is never reused: the next check gets a fresh one.
+  final Duration timeout;
 
   /// What the suite's adapters read to tell one kind of check from another.
   @internal
@@ -47,11 +51,22 @@ final class ContractCheck {
   /// may run at the same time when `create` gives each its own backend. A
   /// check that a timeout gave up may still be using the backend `create` gave
   /// it.
-  Future<CheckOutcome> run() async => (await _runner()).$1;
+  Future<CheckOutcome> run() async => (await runWithReason()).$1;
 
-  /// Runs the check like [run], with the reason it does not apply.
+  /// Runs the check like [run], with the reason it does not apply, under its
+  /// [timeout].
   @internal
-  Future<(CheckOutcome, String?)> runWithReason() => _runner();
+  Future<(CheckOutcome, String?)> runWithReason() => runUnbounded().timeout(
+    timeout,
+    onTimeout: () => throw ConformanceFailure(
+      'did not finish within ${timeout.inMilliseconds} ms',
+    ),
+  );
+
+  /// Runs the check like [runWithReason], with no bound of its own: the
+  /// suite that collected it has bounded it already.
+  @internal
+  Future<(CheckOutcome, String?)> runUnbounded() => _runner();
 }
 
 /// Runs every check in order, each under its [ContractCheck.timeout], and
@@ -64,17 +79,7 @@ Future<ConformanceReport> reportOf(
   final results = <CheckResult>[];
   for (final check in checks) {
     try {
-      var running = check.runWithReason();
-      final bound = check.timeout;
-      if (bound != null) {
-        running = running.timeout(
-          bound,
-          onTimeout: () => throw ConformanceFailure(
-            'did not finish within ${bound.inMilliseconds} ms',
-          ),
-        );
-      }
-      final (outcome, reason) = await running;
+      final (outcome, reason) = await check.runWithReason();
       results.add(
         CheckResult(
           name: check.name,

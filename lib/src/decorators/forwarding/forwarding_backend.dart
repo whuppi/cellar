@@ -14,17 +14,20 @@ import 'package:cellar/src/core/write_options.dart';
 /// delay, record or transform; the rest of the contract is already
 /// forwarded. A member you override calls [checkNotDisposed] first, as the
 /// forwarded ones do. A decorator that changes which keys exist (hides one,
-/// renames one) overrides `listPage` as well as `list`: the two are
-/// forwarded separately.
+/// renames one) overrides `listPage` and renames each entry's `info` key too.
 ///
 /// ## Capabilities
 ///
 /// [capabilities] is [BackendCapabilities.none], whatever [inner] offers, but
-/// for `conditions`: a write, a delete or a metadata change carries its
-/// condition to [inner] untouched, and every `ObjectInfo` it returns keeps the
-/// etag [inner] gave it. A decorator that does not understand any other
-/// capability must not offer it, since it may change what the capability's
-/// caller relies on. Override [capabilities] to pass one through, building
+/// for `conditions`, `leftovers`, `ageStamps` and `clearer`: a write, a delete
+/// or a metadata change carries its condition to [inner] untouched, and every
+/// `ObjectInfo` it returns keeps the etag [inner] gave it; the sweep removes
+/// the leftovers of [inner], which this layer does not change; the age stamp
+/// writes on [inner]'s record, which is the object's; and clearing goes to
+/// [inner]'s own clear. A decorator that does not
+/// understand any other capability must not offer it, since it may change
+/// what the capability's caller relies on. Override [capabilities] to pass one
+/// through, building
 /// the value from `inner.capabilities` with the full constructor so that a
 /// capability added to cellar later stops your decorator from compiling until
 /// you decide. A decorator that changes what a condition would see (it hides
@@ -54,7 +57,6 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
   @override
   BackendCapabilities get capabilities => BackendCapabilities(
     volumes: null,
-    chunkStore: null,
     mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
@@ -62,6 +64,9 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
     verifier: null,
     materializer: null,
     persistence: null,
+    leftovers: inner.capabilities.leftovers,
+    ageStamps: inner.capabilities.ageStamps,
+    clearer: inner.capabilities.clearer,
   );
 
   @override
@@ -131,9 +136,9 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
   }
 
   @override
-  Future<List<ObjectInfo>> list(String prefix) async {
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
     checkNotDisposed();
-    return inner.list(prefix);
+    return inner.walk(prefix, withInfo: withInfo);
   }
 
   @override
@@ -141,9 +146,15 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
     String prefix, {
     String? cursor,
     required int limit,
+    bool withInfo = false,
   }) async {
     checkNotDisposed();
-    return inner.listPage(prefix, cursor: cursor, limit: limit);
+    return inner.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
+    );
   }
 
   @override

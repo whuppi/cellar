@@ -6,6 +6,8 @@ library;
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
+import 'package:cellar/src/core/clock.dart';
+
 /// How long [retryLock] waits for a lock another instance holds, by default.
 const Duration storeLockWait = Duration(seconds: 30);
 
@@ -37,12 +39,12 @@ Future<StoreLock> retryLock(
   Future<StoreLock?> Function() attempt,
 ) async {
   const longest = Duration(milliseconds: 5);
-  final clock = Stopwatch()..start();
+  final started = systemClock.monotonic();
   var pause = const Duration(microseconds: 50);
   while (true) {
     final lock = await attempt();
     if (lock != null) return lock;
-    if (clock.elapsed >= wait) {
+    if (systemClock.monotonic() - started >= wait) {
       throw FileSystemException(
         'The store is busy: another instance holds the lock for '
         '${wait.inMilliseconds} ms',

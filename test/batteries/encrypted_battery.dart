@@ -1,16 +1,143 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/core/reserved_metadata.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
+    show runEncryptedOpening;
+import 'package:cellar/src/event_loop/event_loop.dart';
 
 import '../harness/faulty_backend.dart';
 import '../harness/hold.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/step_log.dart';
 
 /// EncryptedBackend with the fake encryptor — pure, runs on every platform.
+/// A store whose every `head` reports the same size and time, with a new etag
+/// each call: the replacement of an object with another of its size, in the
+/// same instant.
+final class _SameTimeReplacements extends ForwardingBackend {
+  _SameTimeReplacements(super.inner);
+
+  int _heads = 0;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    if (info == null) return null;
+    _heads++;
+    return ObjectInfo(
+      key: info.key,
+      size: info.size,
+      storedBytes: info.storedBytes,
+      lastModified: info.lastModified,
+      encrypted: info.encrypted,
+      contentType: info.contentType,
+      metadata: info.metadata,
+      etag: 'e$_heads',
+    );
+  }
+}
+
+/// A store whose first [readRange] runs [_replace] before it reads: the
+/// object is replaced between a listing's first look at it and its header read.
+final class _ReplacesOnFirstRange extends ForwardingBackend {
+  _ReplacesOnFirstRange(super.inner, this._replace);
+
+  final Future<void> Function() _replace;
+  bool _replaced = false;
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    if (!_replaced) {
+      _replaced = true;
+      await _replace();
+    }
+    return inner.readRange(key, start: start, length: length);
+  }
+}
+
 void runEncryptedBattery() {
   group('EncryptedBackend', () {
+    test('a range read straddling a same-size replacement that keeps its time '
+        'is not called unchanged', () async {
+      final inner = InMemoryBackend();
+      final enc = EncryptedBackend(
+        inner: _SameTimeReplacements(inner),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('test-key'),
+        encryptByDefault: true,
+      );
+      await enc.write('a', Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+
+      await expectLater(
+        enc.readRange('a', start: 0, length: 4),
+        throwsA(isA<ReadError>()),
+      );
+    });
+
+    test('a range read of an unchanged object returns its bytes', () async {
+      final enc = EncryptedBackend(
+        inner: InMemoryBackend(),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('test-key'),
+        encryptByDefault: true,
+      );
+      await enc.write('a', Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+
+      expect(await enc.readRange('a', start: 0, length: 4), [1, 2, 3, 4]);
+    });
+
+    test('a listing entry and its info describe one version when the object is '
+        'replaced while its size is read from the header', () async {
+      final raw = InMemoryBackend();
+      final writer = EncryptedBackend(
+        inner: raw,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('test-key'),
+        encryptByDefault: true,
+      );
+      await writer.write('a', Uint8List.fromList(List.filled(8, 1)));
+      // The size metadata is stripped, so the size comes from the header.
+      final sealed = await raw.read('a');
+      final stored = (await raw.head('a'))!;
+      final bare = Map<String, String>.of(stored.metadata)
+        ..remove(metaOriginalSize)
+        ..remove(metaEncryptionChunkSize);
+      await raw.write('a', sealed, WriteOptions(metadata: bare));
+      final aStored = stored.storedBytes;
+
+      final listing = EncryptedBackend(
+        inner: _ReplacesOnFirstRange(
+          raw,
+          () => writer.write('a', Uint8List.fromList(List.filled(20, 2))),
+        ),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('test-key'),
+        encryptByDefault: true,
+      );
+      final page = await listing.listPage('', limit: 10, withInfo: true);
+      final bStored = (await raw.head('a'))!.storedBytes;
+
+      final entry = page.entries.single;
+      final info = entry.info!;
+      // One version: the stored size and the plaintext size are both of the
+      // version before the replacement, or both of the replacement.
+      expect(
+        (entry.storedBytes == aStored && info.size == 8) ||
+            (entry.storedBytes == bStored && info.size == 20),
+        isTrue,
+        reason: 'stored ${entry.storedBytes}, size ${info.size}',
+      );
+    });
+
     late InMemoryBackend inner;
     late EncryptedBackend enc;
 
@@ -489,9 +616,8 @@ void runEncryptedBattery() {
 
       test('is offered only when the inner backend offers one', () {
         expect(enc.capabilities.mover, isNotNull);
-        final chunked = ChunkedBackend(inner: InMemoryBackend());
         final over = EncryptedBackend(
-          inner: chunked,
+          inner: ForwardingBackend(InMemoryBackend()),
           encryptor: FakeEncryptor(),
           keyResolver: const FixedKeyResolver('k'),
         );
@@ -621,15 +747,21 @@ void runEncryptedBattery() {
           required WriteOptions options,
         }) async {
           final move = backend.capabilities.mover!.move('src', 'dst');
-          await held.reached.timeout(const Duration(seconds: 10));
+          await held.reached.boundedStep(
+            const Duration(seconds: 10),
+            'the held call reaches its hold',
+          );
           var written = false;
           final write = backend
               .write('src', newer, options)
               .then((_) => written = true);
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+          await eventLoopTurn();
           expect(written, isFalse, reason: 'the move holds its source');
           held.release();
-          await Future.wait([move, write]).timeout(const Duration(seconds: 10));
+          await Future.wait([move, write]).boundedStep(
+            const Duration(seconds: 10),
+            'every concurrent call finishes',
+          );
         }
 
         test('an object that is not encrypted', () async {
@@ -781,6 +913,98 @@ void runEncryptedBattery() {
         );
       });
     });
+
+    group('F12: the 1.0.0 decrypted temp shape is reserved', () {
+      test('write, writeStream, copy and move to it are refused', () async {
+        final inner = InMemoryBackend();
+        final enc = EncryptedBackend(
+          inner: inner,
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('k'),
+        );
+        addTearDown(() async {
+          await enc.dispose();
+          await inner.dispose();
+        });
+        await enc.write('plain', Uint8List.fromList([1]));
+        const temp = 'song.__decrypted.123-1';
+        final refused = throwsA(
+          isA<InvalidKeyError>().having(
+            (e) => e.toString(),
+            'reason',
+            contains('decrypted temp'),
+          ),
+        );
+        await expectLater(enc.write(temp, Uint8List.fromList([2])), refused);
+        await expectLater(
+          enc.write(
+            temp,
+            Uint8List.fromList([2]),
+            const WriteOptions.plaintext(),
+          ),
+          refused,
+        );
+        await expectLater(enc.writeStream(temp, Stream.value([2])), refused);
+        await expectLater(enc.copy('plain', temp), refused);
+        final mover = enc.capabilities.mover!;
+        await expectLater(mover.move('plain', temp), refused);
+        expect(await inner.exists(temp), isFalse);
+        expect(await enc.read('plain'), Uint8List.fromList([1]));
+      });
+    });
+
+    group(
+      'F12: the encrypted rung removes only 1.0.0 cache entries and temps',
+      () {
+        test(
+          'an app object in the plaintext store survives the rung',
+          () async {
+            final inner = InMemoryBackend();
+            final plain = InMemoryBackend();
+            addTearDown(() async {
+              await inner.dispose();
+              await plain.dispose();
+            });
+            Future<void> put(
+              InMemoryBackend store,
+              String key, [
+              Map<String, String> metadata = const {},
+            ]) => store.write(
+              key,
+              Uint8List.fromList([1]),
+              WriteOptions(metadata: metadata),
+            );
+            await put(plain, 'notes');
+            await put(plain, 'song.dec.1700000000000000-3');
+            await put(plain, 'real.dec.1700000000000000-3', {
+              'source': 'decrypt-cache',
+            });
+            await put(plain, 'other.__decrypted.1700000000000000-0', {
+              'source': 'decrypt-fresh',
+            });
+            await put(plain, 'app.__decrypted.1700000000000000-1', {
+              'source': 'mine',
+            });
+
+            expect(
+              await runEncryptedOpening(inner: inner, plaintext: plain),
+              isTrue,
+            );
+            expect(await plain.exists('notes'), isTrue);
+            expect(await plain.exists('song.dec.1700000000000000-3'), isTrue);
+            expect(await plain.exists('real.dec.1700000000000000-3'), isFalse);
+            expect(
+              await plain.exists('other.__decrypted.1700000000000000-0'),
+              isFalse,
+            );
+            expect(
+              await plain.exists('app.__decrypted.1700000000000000-1'),
+              isTrue,
+            );
+          },
+        );
+      },
+    );
   });
 }
 

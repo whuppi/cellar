@@ -1,18 +1,19 @@
 /// Metadata about a stored object.
 ///
-/// Returned by `StorageBackend.head` and `StorageBackend.list`. Contains
+/// Returned by `StorageBackend.head` and, with `withInfo`, by
+/// `StorageBackend.listPage`. Contains
 /// everything needed to decide what to do with an object without reading
 /// its body.
 ///
 /// ## Field guarantees (do NOT loosen these casually)
 ///
 /// Every field below has a contract that holds **on every backend cellar
-/// ships with** (Local, IndexedDB, Cellar.atPath). If you add a backend
+/// ships with** (Local, IndexedDB, FileSystemBackend). If you add a backend
 /// that can't honor a field, you have two choices:
 ///
 /// 1. Change the backend so it CAN honor the field (preferred — usually
-///    means cellar-side bookkeeping, e.g. IndexedDB stores [lastModified]
-///    in its own record because IDB has no native timestamp).
+///    means cellar-side bookkeeping, e.g. a database stores [lastModified]
+///    in its own record because it has no date of its own).
 /// 2. Reject the backend. If a substrate genuinely cannot deliver one of
 ///    these fields, it is not eligible to be a cellar backend.
 ///
@@ -32,11 +33,13 @@ class ObjectInfo {
   const ObjectInfo({
     required this.key,
     required this.size,
+    required this.storedBytes,
     required this.lastModified,
     required this.encrypted,
     this.contentType,
     this.metadata = const {},
     this.etag,
+    this.agedFrom,
   });
 
   /// The storage key (e.g. `"user/u1/photos/sunset"`).
@@ -52,6 +55,11 @@ class ObjectInfo {
   /// sum of chunk record sizes.
   final int size;
 
+  /// The bytes the store holds for the object: what `ObjectEntry.storedBytes`
+  /// reports for it in a listing. It is carried here so that a listing entry
+  /// rebuilt from this info describes the same version in every field.
+  final int storedBytes;
+
   /// MIME type (e.g. `"audio/mpeg"`, `"image/png"`).
   ///
   /// Null only when the writer didn't set one — cellar never strips it.
@@ -64,7 +72,7 @@ class ObjectInfo {
   /// Custom key-value metadata.
   ///
   /// Exactly what the caller wrote: the names a layer keeps for itself
-  /// (chunking, encryption) are removed before an object is returned. All
+  /// (chunking, encryption) are deleted before an object is returned. All
   /// values are strings (no nesting, no typed values — keep it simple,
   /// portable across substrates).
   ///
@@ -72,18 +80,37 @@ class ObjectInfo {
   /// backend can store and retrieve metadata.
   final Map<String, String> metadata;
 
-  /// Last modification timestamp (UTC).
+  /// Last modification date (UTC), as the store holds it.
   ///
   /// **Always non-null. No exceptions, no fallbacks.**
+  ///
+  /// It is the store's date for the object, for display and for the caller's
+  /// own use, and never a fact cellar vouches for: a store keeps it as the
+  /// device's clock read it at the write, so it is only as right as that
+  /// clock. Age deletions count from [agedFrom], never from this.
   ///
   /// Per-backend source:
   ///   - Local: filesystem `stat.modified`
   ///   - IndexedDB: `writtenAt` field cellar writes on every put
-  ///     (IDB has no native timestamp; cellar maintains it)
+  ///     (the database has no date of its own; cellar maintains it)
   ///
   /// If a backend cannot deliver this, the backend is broken — fix it.
   /// Don't make this nullable to "support" the broken backend.
   final DateTime lastModified;
+
+  /// The time cellar counts the object's age from, in UTC, or null when the
+  /// store keeps no stamp for it: an object a backend wrote without one (a
+  /// body with no stamp, or one another program wrote) or one whose backend
+  /// offers no `AgeStamper`. An object with no stamp is aged from
+  /// [lastModified].
+  ///
+  /// It is cellar's own age stamp, written when the object is written and,
+  /// for an object without one, at a pass that can vouch for the time; it is
+  /// never a date to show a caller. A backend stores it beside the object —
+  /// in the filesystem's sidecar, in the IndexedDB record, in the chunk
+  /// manifest — and writes it with `AgeStamper.stamp` without changing the
+  /// object's etag or [lastModified].
+  final DateTime? agedFrom;
 
   /// Whether the object is stored encrypted.
   ///
@@ -114,24 +141,28 @@ class ObjectInfo {
   ObjectInfo copyWith({
     String? key,
     int? size,
+    int? storedBytes,
     String? contentType,
     Map<String, String>? metadata,
     DateTime? lastModified,
     bool? encrypted,
     String? etag,
+    DateTime? agedFrom,
   }) => ObjectInfo(
     key: key ?? this.key,
     size: size ?? this.size,
+    storedBytes: storedBytes ?? this.storedBytes,
     contentType: contentType ?? this.contentType,
     metadata: metadata ?? this.metadata,
     lastModified: lastModified ?? this.lastModified,
     encrypted: encrypted ?? this.encrypted,
     etag: etag ?? this.etag,
+    agedFrom: agedFrom ?? this.agedFrom,
   );
 
   /// Identity equality: key + size + contentType + encrypted only.
   /// [metadata], [lastModified] and [etag] are deliberately excluded — a
-  /// metadata edit or a timestamp refresh describes the SAME object, and
+  /// metadata edit or a date refresh describes the SAME object, and
   /// set/dedup logic relies on that. Compare those fields explicitly when they
   /// matter.
   @override

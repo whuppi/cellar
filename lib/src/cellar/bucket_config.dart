@@ -5,23 +5,23 @@ import 'package:cellar/src/core/durability.dart';
 ///
 /// A bucket is a named, logically-separated section of storage. Each
 /// bucket may have an optional [Lifecycle] policy controlling eviction,
-/// an `osBackup` flag controlling whether the OS backs it up, and a
+/// an `excludeFromBackup` flag saying whether the system's backup leaves it out, and a
 /// [Durability] level controlling what a power cut may take back.
 ///
 /// ```dart
 /// BucketConfig()                                              // permanent, backed up
 /// BucketConfig(lifecycle: Lifecycle.cache(maxBytes: 100<<20)) // 100MB cache
-/// BucketConfig(lifecycle: Lifecycle.scratch())                // wipe on open
-/// BucketConfig(osBackup: false)                               // skip iCloud
+/// BucketConfig(lifecycle: Lifecycle.scratch())                // clear on open
+/// BucketConfig(excludeFromBackup: true)                        // kept out of backup
 /// BucketConfig(durability: Durability.strict)                 // survive power cuts
 /// BucketConfig(checksum: true, verifyReads: true)             // notice damage
 /// ```
 class BucketConfig {
-  /// Defaults: no lifecycle rules, participates in OS backup, relaxed
+  /// Defaults: no lifecycle rules, kept in the system's backup, relaxed
   /// durability, no checksum.
   const BucketConfig({
     this.lifecycle,
-    this.osBackup = true,
+    this.excludeFromBackup = false,
     this.durability = Durability.relaxed,
     this.checksum = false,
     this.verifyReads = false,
@@ -30,43 +30,46 @@ class BucketConfig {
   /// Eviction rules. Null means the bucket is permanent (no eviction).
   final Lifecycle? lifecycle;
 
-  /// Whether the OS should back up this bucket's contents.
+  /// Whether the system's backup must leave this bucket's contents out.
   ///
-  /// Default `true` — the safe default; user data ends up in iCloud
-  /// backup on iOS and Time Machine on macOS as expected.
+  /// Default `false`: the bucket is kept in the system's backup, as user data is
+  /// expected to be. Set `true` for buckets that hold regenerable data (a cache,
+  /// scratch, downloaded models) so they do not use up the user's backup quota.
   ///
-  /// Set `false` for buckets that hold regenerable data (cache,
-  /// scratch, downloaded models) so they don't waste the user's iCloud
-  /// quota.
+  /// Where the system cannot leave a bucket out, `onNotice` says so once, since
+  /// the system may back the bucket up anyway. A bucket placed under
+  /// `StorageRoots.noBackup` is left out by the place itself, where the system
+  /// has one. `docs/ARCHITECTURE.md` lists what each system does.
   ///
-  /// **Per-platform reality:**
-  /// - iOS: real effect — `kCFURLIsExcludedFromBackupKey` is set on the
-  ///   bucket root via CFURL (in-sandbox; no
-  ///   process spawning involved).
-  /// - macOS: real effect — the same call sets the Time Machine exclusion
-  ///   on the bucket root.
-  /// - Android: no-op. Android backup is per-app via `android:allowBackup`
-  ///   in the manifest; cellar can't opt one folder out from another.
-  /// - Linux, Windows: no-op (no equivalent concept).
-  /// - Web: no-op (IndexedDB has no concept of OS-level backup).
-  /// - `Cellar.atPath`: respects this flag on iOS/macOS, no-op elsewhere.
+  /// Independent of `Lifecycle.purgeable`: a permanent bucket can be kept out
+  /// of the backup, and a cache can be backed up. Different axes.
   ///
-  /// Independent of `Lifecycle.inCacheRoot` — you can have a permanent
-  /// bucket (no lifecycle) that's backup-excluded, or a cache
-  /// bucket that IS backed up. Different axes.
-  final bool osBackup;
+  /// Changing the setting holds from the bucket's next open: `true` excludes
+  /// the bucket's folder when it opens (or at its first write, when the folder
+  /// is not there yet), and `false` takes that exclusion off. Cellar takes off
+  /// only an exclusion it set itself, so one the app or the user set stays.
+  /// An exclusion set before cellar marked its own is taken over once, when
+  /// the store moves to its current format mark, and the setting above then
+  /// decides it. The bucket's folder is cellar's: the only other party that
+  /// could exclude it is the app, and it does that through this flag.
+  ///
+  /// When the system refuses a change, `onNotice` names it once per failed
+  /// attempt and the next open tries again. A failed exclusion leaves the
+  /// bucket backed up; a failed removal leaves it excluded. A backup flag
+  /// never fails a write.
+  final bool excludeFromBackup;
 
   /// What a power cut may take back from this bucket's writes.
   ///
   /// [Durability.relaxed] (the default) never leaves a corrupt object but
   /// may lose the last writes before a cut. [Durability.strict] also keeps
-  /// every write that has returned, at a higher cost per write on Apple
-  /// platforms.
+  /// every write that has returned, at a higher cost per write where the
+  /// disk charges one for a full flush.
   ///
-  /// On web the level is the `durability` option of every write
-  /// transaction: `strict` asks the browser to wait for the disk before it
-  /// reports the commit, `relaxed` lets it answer sooner. A browser may
-  /// still evict an origin's data whatever the level.
+  /// Where the store is a database, the level is its write transaction's
+  /// durability option: `strict` asks it to wait for the disk before it
+  /// reports the commit, `relaxed` lets it answer sooner. The system may
+  /// still evict the store's data whatever the level.
   final Durability durability;
 
   /// Whether every object of the bucket is stored with the CRC-32 of its

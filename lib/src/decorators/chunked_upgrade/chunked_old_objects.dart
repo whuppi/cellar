@@ -1,0 +1,105 @@
+/// The seam between the chunk engine and a frozen old chunk reader: the
+/// reader serves the old layout over a plain [StorageBackend] and never
+/// writes the current one.
+library;
+
+import 'dart:typed_data';
+
+import 'package:cellar/src/core/storage_backend.dart';
+
+/// One object as the old chunk layout holds it: a manifest naming its
+/// generation, chunk count, size and checksum, and chunk records for its
+/// bytes.
+final class OldChunkObject {
+  /// Builds one old chunk-layout object.
+  const OldChunkObject({
+    required this.key,
+    required this.generation,
+    required this.chunkCount,
+    required this.size,
+    required this.contentType,
+    required this.metadata,
+    required this.lastModified,
+    this.crc32,
+  });
+
+  /// The object's key.
+  final String key;
+
+  /// The generation its manifest names.
+  final int generation;
+
+  /// The number of chunks its manifest names.
+  final int chunkCount;
+
+  /// The body size its manifest states.
+  final int size;
+
+  /// The MIME type the object was written with, or null.
+  final String? contentType;
+
+  /// Every metadata name the old layer did not own.
+  final Map<String, String> metadata;
+
+  /// The time the object was last written.
+  final DateTime lastModified;
+
+  /// The checksum the manifest kept, or null.
+  final String? crc32;
+}
+
+/// Frozen code that reads one old chunk layout over a [StorageBackend].
+abstract interface class OldChunkReader {
+  /// Whether [key] has one of the old layout's reserved record shapes.
+  bool isReservedKey(String key);
+
+  /// The old record key of [key]'s manifest.
+  String manifestKey(String key);
+
+  /// The old record key of chunk [index] of generation [generation].
+  String chunkKey(String key, int generation, int index);
+
+  /// The manifest metadata recording a write of [generation], [chunkCount]
+  /// and [totalSize] with user [metadata] and [crc32].
+  Map<String, String> manifestMetadata({
+    required Map<String, String> metadata,
+    required int generation,
+    required int chunkCount,
+    required int totalSize,
+    String? crc32,
+  });
+
+  /// The manifest held for [key] in [store], or null.
+  Future<OldChunkObject?> manifestOf(StorageBackend store, String key);
+
+  /// Every manifest held below [prefix] in [store].
+  Future<List<OldChunkObject>> manifestsUnder(
+    StorageBackend store,
+    String prefix,
+  );
+
+  /// The whole body of [object], checked against its size and checksum.
+  Future<Uint8List> read(StorageBackend store, OldChunkObject object);
+
+  /// The chunks of [object]'s body in order.
+  Stream<Uint8List> body(StorageBackend store, OldChunkObject object);
+
+  /// The bytes `[start, start+length)` of [object]'s body.
+  Future<Uint8List> readRange(
+    StorageBackend store,
+    OldChunkObject object,
+    int start,
+    int length,
+  );
+
+  /// Deletes [object]'s manifest and every chunk record under its key.
+  Future<bool> removeManifest(StorageBackend store, OldChunkObject object);
+
+  /// Deletes the chunk records under [key] that [named] does not name; with
+  /// [named] null, every chunk record under [key].
+  Future<bool> reapChunks(
+    StorageBackend store,
+    String key, {
+    OldChunkObject? named,
+  });
+}

@@ -13,9 +13,9 @@ library;
 
 import 'dart:ffi';
 import 'dart:io' show FileSystemException, OSError;
-import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
+import 'package:cellar/src/backends/file_system/os/native_io.dart' as io;
 
 /// Which call makes a descriptor's data and entries reach the disk.
 enum PosixSync {
@@ -43,9 +43,10 @@ Future<void> flushPosix({
   required List<String> files,
   required List<String> folders,
   required PosixSync how,
+  io.NativeIo? nativeIo,
 }) {
   if (files.isEmpty && folders.isEmpty) return Future<void>.value();
-  return Isolate.run(() => _flushNow(files, folders, how));
+  return (nativeIo ?? io.nativeIo).run(() => _flushNow(files, folders, how));
 }
 
 void _flushNow(List<String> files, List<String> folders, PosixSync how) {
@@ -118,7 +119,7 @@ void _sync(String path, PosixSync how) {
 
 /// The failure [message] on [path], built at once, since `errno` is only
 /// meaningful until the next call. Even so, the number is read after the
-/// call has returned to Dart and is best effort.
+/// call has returned to Dart, so it may belong to a later call.
 FileSystemException _failure(String message, String path) =>
     posixFailure(message, path, _errno());
 

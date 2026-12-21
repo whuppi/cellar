@@ -1,0 +1,14 @@
+# The public names that carry a word of tool/api_words.tsv on purpose. Read by
+# test/guards/api_names_guard_test.dart, which fails a line that matches no public
+# name (stale). Columns: full name, reason. A name is allowed only when it names
+# the form a consumer is handed, never a place the caller chose.
+MaterializedFile	the consumer is handed a file on disk; the type names its form
+MaterializedFile.path	the consumer is handed the path of the file it opens
+MaterializedFile(path)	the consumer is handed the path of the file it opens, as a constructor's parameter
+VolumeDirectory.path	the consumer is handed the path of the directory it opens
+VolumeDirectory(path)	the consumer is handed the path of the directory it opens, as a constructor's parameter
+VolumeOpfsDirectory	the consumer is handed an origin private file system directory
+VolumeOpfsDirectory.path	the consumer is handed the path of the directory it opens
+VolumeOpfsDirectory(path)	the consumer is handed the path of the directory it opens, as a constructor's parameter
+EncryptionKeyResolver.clearCache	a cache of keys, not a storage place: it forgets the key material the resolver holds
+Lifecycle.cache	cache names what the bucket holds (the caller's data is a cache), which is a need, not a place

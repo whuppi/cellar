@@ -1,7 +1,7 @@
 /// What the raw IndexedDB backend reports about a failed write —
 /// browser-only by nature: the cases patch the browser's own IndexedDB
 /// classes and read the result back through the real database. Invoked ONLY
-/// by the web runner.
+/// by the web suite.
 ///
 /// What these cases do NOT prove: a real quota abort in a real commit. That
 /// needs the origin's quota to be forced low, which a test page cannot do
@@ -16,14 +16,17 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show mapReadFailure, mapWriteFailure;
+    show indexedDbBackendOpening, mapReadFailure, mapWriteFailure;
+import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/testing/real_time.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../harness/planted_objects.dart';
+import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
+import 'indexed_db_helpers.dart';
 
 JSObject _jsError(String name, [String message = 'm']) {
   final error = globalContext
@@ -282,7 +285,7 @@ void _failRequests(
                 ' var request = {'
                 ' error: new DOMException("simulated read failure",'
                 ' "UnknownError"), result: undefined };'
-                ' setTimeout(function () {'
+                ' queueMicrotask(function () {'
                 ' if (request.onerror) request.onerror({}); }, 0);'
                 ' return request; };'
             .toJS,
@@ -356,11 +359,8 @@ JSObject _recordWithBody(JSAny body) => JSObject()
 
 /// [call], failing the test at once, and saying so, when it does not
 /// complete: a call that waits for ever is the failure under test.
-Future<T> _orHang<T>(Future<T> call, String what) => call.timeout(
-  const Duration(seconds: 5),
-  onTimeout: () =>
-      throw TestFailure('$what never completed: the call waits for ever'),
-);
+Future<T> _orHang<T>(Future<T> call, String what) =>
+    call.boundedStep(const Duration(seconds: 5), what);
 
 /// Creates the database [name] with one object store, `records`, holding one
 /// record, the way an engine's database would exist before a copy.
@@ -385,7 +385,7 @@ Future<void> _seedDatabase(String name) async {
 }
 
 /// One transaction a test saw opened.
-typedef _Opened = ({String mode, String? durability});
+typedef _Opened = ({String mode, String? durability, List<String> stores});
 
 /// Records every `IDBDatabase.transaction` call into the returned list.
 List<_Opened> _recordTransactions() {
@@ -399,6 +399,15 @@ List<_Opened> _recordTransactions() {
       JSAny? result,
       JSObject args,
     ) {
+      final storesArg = args.getProperty<JSAny?>(0.toJS);
+      final stores = <String>[];
+      if (storesArg.isA<JSArray>()) {
+        for (final item in (storesArg! as JSArray<JSAny?>).toDart) {
+          if (item.isA<JSString>()) stores.add((item! as JSString).toDart);
+        }
+      } else if (storesArg.isA<JSString>()) {
+        stores.add((storesArg! as JSString).toDart);
+      }
       final mode = args.getProperty<JSAny?>(1.toJS);
       final options = args.getProperty<JSAny?>(2.toJS);
       final durability = options.isA<JSObject>()
@@ -409,38 +418,11 @@ List<_Opened> _recordTransactions() {
         durability: durability.isA<JSString>()
             ? (durability! as JSString).toDart
             : null,
+        stores: stores,
       ));
     }),
   );
   return opened;
-}
-
-/// The `byteLength` of the buffer behind the body of the record [key] in the
-/// bucket database [databaseName], read straight from the store through the
-/// browser: what the browser keeps, not what the backend reports.
-Future<int> _recordBufferLength(String databaseName, String key) async {
-  final opened = Completer<web.IDBDatabase>();
-  final open = web.window.self.indexedDB.open(databaseName);
-  open.onsuccess = (web.Event event) {
-    opened.complete(open.result as web.IDBDatabase);
-  }.toJS;
-  final db = await opened.future;
-  try {
-    final found = Completer<JSAny?>();
-    final request = db
-        .transaction('files'.toJS, 'readonly')
-        .objectStore('files')
-        .get(key.toJS);
-    request.onsuccess = (web.Event event) {
-      found.complete(request.result);
-    }.toJS;
-    final record = (await found.future)! as JSObject;
-    final body = record.getProperty<JSObject>('body'.toJS);
-    final buffer = body.getProperty<JSObject>('buffer'.toJS);
-    return buffer.getProperty<JSNumber>('byteLength'.toJS).toDartInt;
-  } finally {
-    db.close();
-  }
 }
 
 Uint8List _bytes(int length) =>
@@ -456,10 +438,11 @@ void runIndexedDbCommitBattery() {
     setUp(() async {
       databaseName = 'cellar_commit_${counter++}';
       backend = IndexedDbBackend(databaseName: databaseName);
-      raw = backend.inner;
+      raw = backend;
       // Opening runs the one-time sweep, which opens transactions of its
-      // own; do it before any patch is on.
+      // own; do it before any patch is on, and wait for it to finish.
       await raw.exists('warm-up');
+      await indexedDbBackendOpening(backend);
     });
 
     tearDown(() async {
@@ -536,7 +519,7 @@ void runIndexedDbCommitBattery() {
 
       test('making a volume', () async {
         final volumes = backend.capabilities.volumes!;
-        _abortAtCommit(onlyStore: 'volumes');
+        _abortAtCommit(onlyStore: 'reserved');
         await expectLater(volumes.create('db/a'), throwsA(isA<WriteError>()));
         _restorePatches();
         expect(await volumes.keys(''), isEmpty);
@@ -545,11 +528,14 @@ void runIndexedDbCommitBattery() {
       test('deleting a volume', () async {
         final volumes = backend.capabilities.volumes!;
         await volumes.create('db/a');
-        _abortAtCommit(onlyStore: 'volumes');
+        _abortAtCommit(onlyStore: 'reserved');
         await expectLater(volumes.delete('db/a'), throwsA(isA<WriteError>()));
         _restorePatches();
         expect(await volumes.keys(''), ['db/a']);
-        expect(await _storeKeys(databaseName, 'volumes'), ['db/a']);
+        expect(await _storeKeys(databaseName, 'reserved'), [
+          'format',
+          'volumes/db/a',
+        ]);
       });
     });
 
@@ -615,19 +601,19 @@ void runIndexedDbCommitBattery() {
 
       test('read is a ReadError', () async {
         await raw.write('k', _bytes(8));
-        _failRequests('get', onlyStore: 'files');
+        _failRequests('get', onlyStore: 'objects');
         await expectLater(raw.read('k'), throwsA(readError('k')));
       });
 
       test('head is a ReadError', () async {
         await raw.write('k', _bytes(8));
-        _failRequests('get', onlyStore: 'files');
+        _failRequests('get', onlyStore: 'objects');
         await expectLater(raw.head('k'), throwsA(readError('k')));
       });
 
       test('readRange and readStream are ReadErrors', () async {
         await raw.write('k', _bytes(8));
-        _failRequests('get', onlyStore: 'files');
+        _failRequests('get', onlyStore: 'objects');
         await expectLater(
           raw.readRange('k', start: 0, length: 2),
           throwsA(readError('k')),
@@ -639,17 +625,19 @@ void runIndexedDbCommitBattery() {
       });
 
       test('exists is a ReadError', () async {
-        _failRequests('count', onlyStore: 'files');
+        _failRequests('count', onlyStore: 'objects');
         await expectLater(raw.exists('k'), throwsA(readError('k')));
       });
 
-      test('list is a ReadError naming the prefix', () async {
-        _failRequests('openCursor', onlyStore: 'files');
-        await expectLater(raw.list('p/'), throwsA(readError('p/')));
+      test('a listing is a ReadError naming the prefix', () async {
+        // A listing reads its page with getAll (listPage), so the failure is
+        // injected there (plan A8, group 5).
+        _failRequests('getAll', onlyStore: 'objects');
+        await expectLater(listAll(raw, 'p/'), throwsA(readError('p/')));
       });
 
       test('a volume lookup is a ReadError', () async {
-        _failRequests('get', onlyStore: 'volumes');
+        _failRequests('get', onlyStore: 'reserved');
         await expectLater(
           backend.capabilities.volumes!.size('db/a'),
           throwsA(readError('db/a')),
@@ -657,7 +645,7 @@ void runIndexedDbCommitBattery() {
       });
 
       test('a volume listing is a ReadError', () async {
-        _failRequests('getAllKeys', onlyStore: 'volumes');
+        _failRequests('getAllKeys', onlyStore: 'reserved');
         await expectLater(
           backend.capabilities.volumes!.keys('db/'),
           throwsA(isA<ReadError>()),
@@ -666,13 +654,13 @@ void runIndexedDbCommitBattery() {
 
       test('a failed read of a missing key is still a ReadError, never a '
           'ObjectNotFoundError', () async {
-        _failRequests('get', onlyStore: 'files');
+        _failRequests('get', onlyStore: 'objects');
         await expectLater(raw.read('missing'), throwsA(isA<ReadError>()));
       });
 
-      test('a read through the chunk layer is a ReadError', () async {
+      test('a read through the backend is a ReadError', () async {
         await backend.write('k', _bytes(8));
-        _failRequests('get', onlyStore: 'files');
+        _failRequests('get', onlyStore: 'objects');
         await expectLater(backend.read('k'), throwsA(isA<ReadError>()));
         await expectLater(backend.head('k'), throwsA(isA<ReadError>()));
       });
@@ -685,8 +673,9 @@ void runIndexedDbCommitBattery() {
         await volumes.delete('db/a');
         _restorePatches();
         expect(await volumes.keys(''), isEmpty);
-        expect(await _storeKeys(databaseName, 'volumes'), [
-          '.tombstone/${volume.databaseName}',
+        expect(await _storeKeys(databaseName, 'reserved'), [
+          'format',
+          'volumes/.tombstone/${volume.databaseName}',
         ]);
       });
 
@@ -735,21 +724,31 @@ void runIndexedDbCommitBattery() {
     group('an InvalidStateError after an earlier failed write', () {
       void throwInvalidStateOnTransaction() {
         final proto = _prototype('IDBDatabase');
+        final original = proto.getProperty<JSFunction>('transaction'.toJS);
+        final factory = globalContext
+            .getProperty<JSFunction>('Function'.toJS)
+            .callAsConstructor<JSFunction>(
+              'original'.toJS,
+              'return function () {'
+                      ' if (arguments.length > 1'
+                      '     && arguments[1] === "readwrite") {'
+                      '   throw new DOMException("simulated",'
+                      '       "InvalidStateError"); }'
+                      ' return original.apply(this, arguments); };'
+                  .toJS,
+            );
         _patch(
           proto,
           'transaction',
-          _throwingFunction(
-            proto.getProperty<JSFunction>('transaction'.toJS),
-            'InvalidStateError',
-            null,
-          ),
+          factory.callAsFunction(null, original)! as JSFunction,
         );
       }
 
       Future<void> failOnePut() async {
+        await raw.write('first', _bytes(8));
         _throwOnPut('DataError');
         await expectLater(
-          raw.write('first', _bytes(8)),
+          raw.replaceMetadata('first', metadata: {'a': '1'}),
           throwsA(isA<WriteError>()),
         );
         _restorePatches();
@@ -830,7 +829,7 @@ void runIndexedDbCommitBattery() {
         await raw.write('good', _bytes(4));
         await _putRecord(
           databaseName,
-          'files',
+          'objects',
           'bad',
           _recordWithBody(42.toJS),
         );
@@ -845,7 +844,7 @@ void runIndexedDbCommitBattery() {
       test('read of that record is a CorruptedObjectError', () async {
         await _putRecord(
           databaseName,
-          'files',
+          'objects',
           'bad',
           _recordWithBody(42.toJS),
         );
@@ -858,7 +857,7 @@ void runIndexedDbCommitBattery() {
       test('head of that record is a CorruptedObjectError', () async {
         await _putRecord(
           databaseName,
-          'files',
+          'objects',
           'bad',
           _recordWithBody(42.toJS),
         );
@@ -870,7 +869,7 @@ void runIndexedDbCommitBattery() {
 
       test('at of a damaged volume registry record is a '
           'CorruptedObjectError', () async {
-        await _putRecord(databaseName, 'volumes', 'db/a', JSObject());
+        await _putRecord(databaseName, 'reserved', 'volumes/db/a', JSObject());
         await expectLater(
           _orHang(backend.capabilities.volumes!.create('db/a'), 'create'),
           throwsA(
@@ -879,31 +878,36 @@ void runIndexedDbCommitBattery() {
         );
       }, timeout: patience);
 
-      test('a JS error thrown by a cursor step is a ReadError', () async {
-        await raw.write('a', _bytes(4));
-        await raw.write('b', _bytes(4));
-        _patch(
-          _prototype('IDBCursor'),
-          'continue',
-          _throwingFunction(
-            _prototype('IDBCursor').getProperty<JSFunction>('continue'.toJS),
-            'InvalidStateError',
-            null,
-          ),
-        );
-        await expectLater(
-          _orHang(raw.list(''), 'list'),
-          throwsA(
-            isA<ReadError>()
-                .having((e) => e.key, 'key', '')
-                .having(
-                  (e) => e.cause.toString(),
-                  'cause',
-                  startsWith('InvalidStateError'),
-                ),
-          ),
-        );
-      }, timeout: patience);
+      test(
+        'a JS error thrown by a listing\'s page read is a ReadError',
+        () async {
+          await raw.write('a', _bytes(4));
+          await raw.write('b', _bytes(4));
+          _patch(
+            _prototype('IDBObjectStore'),
+            'getAll',
+            _throwingFunction(
+              _prototype('IDBObjectStore')
+                  .getProperty<JSFunction>('getAll'.toJS),
+              'InvalidStateError',
+              null,
+            ),
+          );
+          await expectLater(
+            _orHang(listAll(raw, ''), 'list'),
+            throwsA(
+              isA<ReadError>()
+                  .having((e) => e.key, 'key', '')
+                  .having(
+                    (e) => e.cause.toString(),
+                    'cause',
+                    startsWith('InvalidStateError'),
+                  ),
+            ),
+          );
+        },
+        timeout: patience,
+      );
 
       test(
         'a JS error thrown while a database is created settles the open',
@@ -927,7 +931,7 @@ void runIndexedDbCommitBattery() {
             ),
           );
           await expectLater(
-            _orHang(fresh.inner.exists('k'), 'open'),
+            _orHang(fresh.exists('k'), 'open'),
             throwsA(isA<ReadError>()),
           );
         },
@@ -936,11 +940,16 @@ void runIndexedDbCommitBattery() {
     });
 
     group('one transaction', () {
-      test('copy opens one read-write transaction and no other', () async {
+      test('copy writes its part and its record, each in one read-write '
+          'transaction', () async {
         await raw.write('src', _bytes(8));
         final opened = _recordTransactions();
         await raw.copy('src', 'dst');
-        expect(opened.map((t) => t.mode), ['readwrite']);
+        final writes = opened.where((t) => t.mode == 'readwrite').toList();
+        expect(writes.map((t) => t.stores), [
+          ['parts'],
+          ['objects', 'reserved'],
+        ]);
       });
 
       test(
@@ -949,47 +958,68 @@ void runIndexedDbCommitBattery() {
           await raw.write('k', _bytes(8));
           final opened = _recordTransactions();
           await raw.replaceMetadata('k', metadata: {'a': '1'});
-          expect(opened.map((t) => t.mode), ['readwrite']);
+          final writes = opened.where((t) => t.mode == 'readwrite').toList();
+          expect(writes, hasLength(1));
+          expect(writes.single.stores, ['objects', 'reserved']);
         },
       );
     });
 
-    group('the chunk layer over the browser', () {
-      const chunkSize = ChunkedBackend.defaultChunkSize;
+    group('the store over the browser', () {
+      const chunkSize = 64 * 1024;
       final threeChunks = _bytes(chunkSize * 3 - 100);
       final fiveChunks = _bytes(chunkSize * 5 - 100);
 
       Future<List<String>> storedKeys() async => [
-        for (final info in await raw.list('')) info.key,
+        ...await rawObjectKeys(databaseName),
+        for (final row in await rawPartRows(databaseName))
+          '${row[0]}__g${row[1]}__c${row[2]}',
       ];
 
-      test(
-        'a listing opens no value cursor and reads each manifest once',
-        () async {
-          await backend.write('a', threeChunks);
-          await backend.write('b', fiveChunks);
-          final cursors = _recordStoreCalls('openCursor');
-          final gets = _recordStoreCalls('get');
+      test('a listing opens no value cursor and reads no part', () async {
+        await backend.write('a', threeChunks);
+        await backend.write('b', fiveChunks);
+        final cursors = _recordStoreCalls('openCursor');
+        final gets = _recordStoreCalls('get');
+        final valueReads = _recordStoreCalls('getAll');
+        final keyReads = _recordStoreCalls('getAllKeys');
 
-          final listed = await backend.list('');
+        final listed = await backend.list('');
 
-          expect(listed.map((i) => i.key).toSet(), {'a', 'b'});
-          expect(cursors.where((c) => c.store == 'files'), isEmpty);
-          final objectGets = [
-            for (final call in gets)
-              if (call.store == 'files') call.key,
-          ];
-          expect(objectGets, unorderedEquals(['a__manifest', 'b__manifest']));
-        },
-      );
+        expect(listed.map((i) => i.key).toSet(), {'a', 'b'});
+        expect(cursors.where((c) => c.store == 'parts'), isEmpty);
+        expect(gets.where((c) => c.store == 'parts'), isEmpty);
+        expect(valueReads.where((c) => c.store == 'parts'), isEmpty);
+        expect(keyReads.where((c) => c.store == 'parts'), isEmpty);
+        expect(valueReads.where((c) => c.store == 'objects'), hasLength(1));
+        expect(keyReads.where((c) => c.store == 'objects'), hasLength(1));
+        expect(gets.where((c) => c.store == 'objects'), isEmpty);
+      });
 
-      test('a page of 10 records opens no value cursor, reads no chunk record '
-          'and reads each manifest it returns once', () async {
-        // 100 objects of four chunk records and one manifest each: the keys
-        // of a page are records, so a page of 10 holds two objects.
+      test('a raw page with information reads its records once: one getAll, no '
+          'get', () async {
+        await raw.write('a', _bytes(8));
+        await raw.write('b', _bytes(8));
+        final gets = _recordStoreCalls('get');
+        final valueReads = _recordStoreCalls('getAll');
+
+        final page = await raw.listPage('', limit: 10, withInfo: true);
+
+        expect(page.entries.map((entry) => entry.key), ['a', 'b']);
+        // Two records, each parsed once from the one getAll of the page.
+        expect(page.entries.map((entry) => entry.info?.key), ['a', 'b']);
+        expect(
+          valueReads.where((call) => call.store == 'objects'),
+          hasLength(1),
+        );
+        expect(gets.where((call) => call.store == 'objects'), isEmpty);
+        _restorePatches();
+      });
+
+      test('a page of 10 records opens no value cursor, reads no part and '
+          'reads each record it returns once', () async {
         final many = IndexedDbBackend(
           databaseName: 'cellar_commit_page_${counter++}',
-          chunkSize: 100,
         );
         try {
           for (var i = 0; i < 100; i++) {
@@ -1002,16 +1032,26 @@ void runIndexedDbCommitBattery() {
 
           final page = await many.listPage('', limit: 10);
 
-          expect(page.entries.map((entry) => entry.key), ['o000', 'o001']);
-          expect(page.entries.map((entry) => entry.storedBytes), [350, 350]);
+          expect(page.entries.map((entry) => entry.key), [
+            for (var i = 0; i < 10; i++) 'o${'$i'.padLeft(3, '0')}',
+          ]);
+          expect(
+            page.entries.map((entry) => entry.storedBytes),
+            List.filled(10, 350),
+          );
           expect(page.cursor, isNotNull);
-          expect(cursors.where((call) => call.store == 'files'), isEmpty);
-          expect(valueReads.where((call) => call.store == 'files'), isEmpty);
-          expect(keyReads.where((call) => call.store == 'files'), hasLength(1));
-          expect([
-            for (final call in gets)
-              if (call.store == 'files') call.key,
-          ], unorderedEquals(['o000__manifest', 'o001__manifest']));
+          expect(cursors.where((call) => call.store == 'parts'), isEmpty);
+          expect(valueReads.where((call) => call.store == 'parts'), isEmpty);
+          expect(keyReads.where((call) => call.store == 'parts'), isEmpty);
+          expect(
+            keyReads.where((call) => call.store == 'objects'),
+            hasLength(1),
+          );
+          expect(
+            valueReads.where((call) => call.store == 'objects'),
+            hasLength(1),
+          );
+          expect(gets.where((call) => call.store == 'objects'), isEmpty);
           _restorePatches();
 
           // The whole walk returns each object once, at the same cost per
@@ -1033,165 +1073,141 @@ void runIndexedDbCommitBattery() {
         }
       });
 
-      test('a buffered write commits in one read-write transaction', () async {
+      test('a buffered write commits its part and its record, each in one '
+          'read-write transaction', () async {
         final opened = _recordTransactions();
 
         await backend.write('k', threeChunks);
 
-        expect(opened.where((t) => t.mode == 'readwrite'), hasLength(1));
+        final writes = opened.where((t) => t.mode == 'readwrite').toList();
+        expect(writes.map((t) => t.stores), [
+          ['parts', 'reserved'],
+          ['objects', 'reserved'],
+        ]);
       });
 
       group('a move', () {
-        test('puts each chunk under the destination, then commits the '
-            'manifest and the removal of the source in one read-write '
-            'transaction', () async {
-          await backend.write('a', threeChunks);
-          final source = (await backend.manifestFor('a'))!.generation;
-          final opened = _recordTransactions();
-          // The key of a put is its second argument.
-          final puts = _recordStoreCalls('put', keyIndex: 1);
-          final deletes = _recordStoreCalls('delete');
-
-          await backend.capabilities.mover!.move('a', 'b');
-
-          final dest = (await backend.manifestFor('b'))!.generation;
-          expect(
-            [for (final call in puts) call.key],
-            [
-              for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', dest, i),
-              // The number of commits, raised in the commit's transaction.
-              '',
-              'b__manifest',
-            ],
-          );
-          expect(
-            [for (final call in deletes) call.key],
-            [
-              'a__manifest',
-              for (var i = 0; i < 3; i++) backend.chunkKeyFor('a', source, i),
-            ],
-          );
-          // One transaction for each chunk put, and the one commit.
-          expect(opened.where((t) => t.mode == 'readwrite'), hasLength(4));
-          expect(await backend.read('b'), threeChunks);
-          expect(
-            await storedKeys(),
-            unorderedEquals([
-              'b__manifest',
-              for (var i = 0; i < 3; i++) backend.chunkKeyFor('b', dest, i),
-            ]),
-          );
-        });
-
-        test('a commit that aborts leaves the source whole and no object at '
-            'the destination, and the chunk records it copied are removed '
-            'by a delete of the destination', () async {
-          await backend.write('a', threeChunks);
-          final source = (await backend.manifestFor('a'))!.generation;
-          _abortAtCommit(commitKeySuffix: 'b__manifest');
-
-          await expectLater(
-            backend.capabilities.mover!.move('a', 'b'),
-            throwsA(isA<WriteError>()),
-          );
-          _restorePatches();
-
-          expect(await backend.read('a'), threeChunks);
-          expect(await backend.exists('b'), isFalse);
-          final sourceRecords = unorderedEquals([
-            'a__manifest',
-            for (var i = 0; i < 3; i++) backend.chunkKeyFor('a', source, i),
-          ]);
-          // The lost connection took the cleanup with the commit: the copied
-          // chunks are garbage, with no manifest to name them.
-          expect(
-            (await storedKeys()).where((k) => k.startsWith('b')),
-            isNotEmpty,
-          );
-
-          await backend.delete('b');
-
-          expect(await storedKeys(), sourceRecords);
-        });
-      });
-
-      test('a write with no conflict makes only the requests of the checks and '
-          'no lookup for a waiver', () async {
-        final opened = _recordTransactions();
-        final puts = _recordStoreCalls('put');
-        final gets = _recordStoreCalls('get');
-        final counts = _recordStoreCalls('count');
-        final keyReads = _recordStoreCalls('getAllKeys');
-        final cursors = _recordStoreCalls('openKeyCursor');
-        final steps = _countCursorSteps();
-
-        await backend.write('a/b/c/k', _bytes(4096));
-
-        expect(
-          opened.map((t) => t.mode),
-          unorderedEquals(['readonly', 'readonly', 'readwrite']),
-        );
-        // The chunk, the manifest, and the number of commits.
-        expect(puts, hasLength(3));
-        // The read of the manifest the write decides from, the read of it
-        // inside the step that holds the write to it, and the read of the
-        // number of commits.
-        expect(gets, hasLength(3));
-        // The look for leftovers of the key; the look for an object under
-        // the key is a key cursor.
-        expect(keyReads, hasLength(1));
-        expect(cursors, hasLength(1));
-        expect(steps(), 0);
-        // One look for each of the three ancestors, and nothing more.
-        expect(counts, hasLength(3));
-      });
-
-      group('looking for an object under a key', () {
-        const chunks = 300;
-
-        Future<void> putChunkRecords(String key) async {
-          for (var i = 0; i < chunks; i++) {
-            await raw.write(
-              '$key${ChunkedBackend.generationPrefix}0'
-              '${ChunkedBackend.chunkPrefix}$i',
-              _bytes(1),
-            );
-          }
-        }
-
         test(
-          'walks the keys one at a time and stops at the manifest',
+          'puts the part under the destination, then commits the record '
+          'and the removal of the source in one read-write transaction',
           () async {
-            // The manifest sorts after its 300 chunk records.
-            await putChunkRecords('a/x');
-            await plantChunkedObject(raw, 'a/x', _bytes(1));
-            final keyReads = _recordStoreCalls('getAllKeys');
-            final cursors = _recordStoreCalls('openKeyCursor');
-            final steps = _countCursorSteps();
+            await backend.write('a', threeChunks);
+            final source = (await rawObjectRecord(databaseName, 'a'))!;
+            final sourceGen = source['generation']! as String;
+            final opened = _recordTransactions();
+            // The key of a put is its second argument; a part key is an array.
+            final puts = _recordStoreCalls('put', keyIndex: 1);
+            final deletes = _recordStoreCalls('delete');
 
-            await expectLater(
-              backend.write('a', _bytes(8)),
-              throwsA(
-                isA<KeyConflictError>()
-                    .having((e) => e.key, 'key', 'a')
-                    .having((e) => e.conflictsWith, 'conflictsWith', 'a/x'),
-              ),
-            );
+            await backend.capabilities.mover!.move('a', 'b');
 
-            // No key list of the objects store: the chunk layer looks for
-            // leftovers of the key only after a step that landed. The rest
-            // is a cursor.
-            expect(keyReads.where((call) => call.store == 'files'), isEmpty);
+            final destRecord = (await rawObjectRecord(databaseName, 'b'))!;
+            final dest = destRecord['generation']! as String;
+            expect(puts.where((call) => call.store == 'parts'), hasLength(1));
             expect(
-              cursors.where((call) => call.store == 'files'),
-              hasLength(1),
+              [
+                for (final call in puts)
+                  if (call.store == 'objects') call.key,
+              ],
+              ['b'],
             );
-            expect(steps(), inInclusiveRange(chunks, chunks + 2));
+            expect(
+              [
+                for (final call in puts)
+                  if (call.store == 'reserved') call.key,
+              ],
+              // The number of commits, raised in the commit's transaction.
+              ['commits'],
+            );
+            expect([for (final call in deletes) call.key], ['a', null]);
+            // One transaction for the part put, the commit, and the sweep of
+            // the source generation; the sweep rechecks the record and
+            // deletes the parts in that one transaction.
+            final writes = opened.where((t) => t.mode == 'readwrite').toList();
+            expect(writes.map((t) => t.stores), [
+              ['parts'],
+              ['objects', 'reserved'],
+              ['objects', 'parts'],
+            ]);
+            expect(await backend.read('b'), threeChunks);
+            expect(
+              await storedKeys(),
+              unorderedEquals(['b', 'b__g${dest}__c0']),
+            );
+            expect(sourceGen, isNot(dest));
           },
         );
 
-        test('chunk records with no manifest are not a conflict', () async {
-          await putChunkRecords('b/x');
+        test(
+          'a commit that aborts leaves the source whole and no object at '
+          'the destination, and the sweep removes the parts it copied',
+          () async {
+            await backend.write('a', threeChunks);
+            final source = (await rawObjectRecord(databaseName, 'a'))!;
+            final sourceGen = source['generation']! as String;
+            _abortAtCommit(commitKeySuffix: 'b');
+
+            await expectLater(
+              backend.capabilities.mover!.move('a', 'b'),
+              throwsA(isA<WriteError>()),
+            );
+            _restorePatches();
+
+            expect(await backend.read('a'), threeChunks);
+            expect(await backend.exists('b'), isFalse);
+            final sourceRecords = unorderedEquals([
+              'a',
+              'a__g${sourceGen}__c0',
+            ]);
+            // The lost connection took the cleanup with the commit: the copied
+            // parts are garbage, named by no record.
+            expect(
+              (await storedKeys()).where((k) => k.startsWith('b')),
+              isNotEmpty,
+            );
+
+            await backend.capabilities.leftovers!.sweep();
+
+            expect(await storedKeys(), sourceRecords);
+          },
+        );
+      });
+
+      group('looking for an object under a key', () {
+        test('looks under the key with one key cursor and stops at the first '
+            'object', () async {
+          await backend.write('a/x', _bytes(1));
+          final keyReads = _recordStoreCalls('getAllKeys');
+          final cursors = _recordStoreCalls('openKeyCursor');
+          final steps = _countCursorSteps();
+
+          await expectLater(
+            backend.write('a', _bytes(8)),
+            throwsA(
+              isA<KeyConflictError>()
+                  .having((e) => e.key, 'key', 'a')
+                  .having((e) => e.conflictsWith, 'conflictsWith', 'a/x'),
+            ),
+          );
+
+          // No key list of the objects store: the look under the key is a
+          // key cursor, and it stops at the first object's key.
+          expect(keyReads.where((call) => call.store == 'objects'), isEmpty);
+          expect(
+            cursors.where((call) => call.store == 'objects'),
+            hasLength(1),
+          );
+          expect(steps(), 0);
+        });
+
+        test('part rows with no record are not a conflict', () async {
+          await rawPutPart(
+            databaseName,
+            'b/x',
+            '0123456789abcdef',
+            0,
+            _bytes(8),
+          );
 
           await backend.write('b', _bytes(8));
 
@@ -1199,13 +1215,18 @@ void runIndexedDbCommitBattery() {
         });
       });
 
-      test('a delete commits in one read-write transaction', () async {
+      test('a delete removes its record in one read-write transaction and '
+          'its parts in the sweep', () async {
         await backend.write('k', threeChunks);
         final opened = _recordTransactions();
 
         await backend.delete('k');
 
-        expect(opened.where((t) => t.mode == 'readwrite'), hasLength(1));
+        final writes = opened.where((t) => t.mode == 'readwrite').toList();
+        expect(writes.map((t) => t.stores), [
+          ['objects', 'reserved'],
+          ['objects', 'parts'],
+        ]);
         expect(await storedKeys(), isEmpty);
       });
 
@@ -1215,29 +1236,35 @@ void runIndexedDbCommitBattery() {
 
         await backend.replaceMetadata('k', metadata: {'a': '1'});
 
-        expect(opened.where((t) => t.mode == 'readwrite'), hasLength(1));
+        final writes = opened.where((t) => t.mode == 'readwrite').toList();
+        expect(writes, hasLength(1));
+        expect(writes.single.stores, ['objects', 'reserved']);
       });
 
-      test('a streamed write opens one transaction per chunk and one to '
+      test('a streamed write opens one transaction per part and one to '
           'commit', () async {
         final opened = _recordTransactions();
 
         await backend.writeStream('k', Stream.value(threeChunks));
 
-        expect(opened.where((t) => t.mode == 'readwrite'), hasLength(4));
+        final writes = opened.where((t) => t.mode == 'readwrite').toList();
+        expect(writes.map((t) => t.stores), [
+          ['parts', 'reserved'],
+          ['objects', 'reserved'],
+        ]);
       });
 
       group('a record holds exactly its own bytes', () {
         // A typed-array view is stored with its whole underlying buffer, so
-        // a record whose bytes are a slice of a larger buffer is as big as
-        // that buffer.
+        // a part written from a view of a larger buffer is as big as that
+        // buffer unless only the view is stored.
         late IndexedDbBackend small;
         late String smallName;
 
         setUp(() async {
           smallName = 'cellar_commit_${counter++}';
-          small = IndexedDbBackend(databaseName: smallName, chunkSize: 100);
-          await small.inner.exists('warm-up');
+          small = IndexedDbBackend(databaseName: smallName);
+          await small.exists('warm-up');
         });
 
         tearDown(() async {
@@ -1247,42 +1274,33 @@ void runIndexedDbCommitBattery() {
 
         test('after a buffered write', () async {
           await small.write('k', _bytes(380));
-          final generation = (await small.manifestFor('k'))!.generation;
+          final record = (await rawObjectRecord(smallName, 'k'))!;
+          final generation = record['generation']! as String;
 
-          expect(
-            [
-              for (var i = 0; i < 4; i++)
-                await _recordBufferLength(smallName, 'k__g${generation}__c$i'),
-            ],
-            [100, 100, 100, 80],
-          );
+          expect(await rawPartSizes(smallName, 'k', generation), [380]);
           expect(await small.read('k'), _bytes(380));
         });
 
         test('after a streamed write', () async {
           await small.writeStream('k', Stream.value(_bytes(380)));
-          final generation = (await small.manifestFor('k'))!.generation;
+          final record = (await rawObjectRecord(smallName, 'k'))!;
+          final generation = record['generation']! as String;
 
-          expect(
-            [
-              for (var i = 0; i < 4; i++)
-                await _recordBufferLength(smallName, 'k__g${generation}__c$i'),
-            ],
-            [100, 100, 100, 80],
-          );
+          expect(await rawPartSizes(smallName, 'k', generation), [380]);
         });
 
-        test(
-          'for a view of a larger buffer handed to the raw backend',
-          () async {
-            final big = _bytes(500);
+        test('for a view of a larger buffer handed to the backend', () async {
+          final big = _bytes(500);
 
-            await small.inner.write('v', Uint8List.sublistView(big, 100, 150));
+          await small.write('v', Uint8List.sublistView(big, 100, 150));
 
-            expect(await _recordBufferLength(smallName, 'v'), 50);
-            expect(await small.inner.read('v'), big.sublist(100, 150));
-          },
-        );
+          final record = (await rawObjectRecord(smallName, 'v'))!;
+          expect(
+            await rawPartSizes(smallName, 'v', record['generation']! as String),
+            [50],
+          );
+          expect(await small.read('v'), big.sublist(100, 150));
+        });
       });
 
       test('deletePrefix on a prefix that ends inside a key leaves the shorter '
@@ -1301,7 +1319,10 @@ void runIndexedDbCommitBattery() {
       test('a metadata change keeps the written time', () async {
         await backend.write('k', threeChunks);
         final before = (await backend.head('k'))!.lastModified;
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await clockMovesOn(
+          const Duration(milliseconds: 50),
+          so: 'the written time can differ from the metadata change time',
+        );
 
         await backend.replaceMetadata('k', metadata: {'a': '1'});
 
@@ -1312,7 +1333,7 @@ void runIndexedDbCommitBattery() {
           'of the new one', () async {
         await backend.write('k', fiveChunks);
         final before = await storedKeys();
-        _abortAtCommit(commitKeySuffix: ChunkedBackend.manifestSuffix);
+        _abortAtCommit(commitKeySuffix: 'k');
 
         await expectLater(
           backend.write('k', threeChunks),
@@ -1321,6 +1342,7 @@ void runIndexedDbCommitBattery() {
         _restorePatches();
 
         expect(await backend.read('k'), fiveChunks);
+        await backend.capabilities.leftovers!.sweep();
         expect(await storedKeys(), unorderedEquals(before));
       });
 
@@ -1328,7 +1350,7 @@ void runIndexedDbCommitBattery() {
         'a streamed write that does not commit leaves the old object',
         () async {
           await backend.write('k', fiveChunks);
-          _abortAtCommit(commitKeySuffix: ChunkedBackend.manifestSuffix);
+          _abortAtCommit(commitKeySuffix: 'k');
 
           await expectLater(
             backend.writeStream('k', Stream.value(threeChunks)),
@@ -1338,10 +1360,12 @@ void runIndexedDbCommitBattery() {
 
           expect(await backend.read('k'), fiveChunks);
           await backend.write('k', _bytes(10));
-          final generation = (await backend.manifestFor('k'))!.generation;
+          await backend.capabilities.leftovers!.sweep();
+          final record = (await rawObjectRecord(databaseName, 'k'))!;
+          final generation = record['generation']! as String;
           expect(
             await storedKeys(),
-            unorderedEquals(['k__g${generation}__c0', 'k__manifest']),
+            unorderedEquals(['k', 'k__g${generation}__c0']),
           );
         },
       );
@@ -1361,16 +1385,16 @@ void runIndexedDbCommitBattery() {
               await leveled.deletePrefix('');
               await leveled.dispose();
             });
-            await leveled.inner.exists('warm-up');
+            await leveled.exists('warm-up');
+            await indexedDbBackendOpening(leveled);
 
             final opened = _recordTransactions();
-            await leveled.inner.write('k', _bytes(8));
-            await leveled.inner.delete('k');
+            await leveled.write('k', _bytes(8));
+            await leveled.delete('k');
 
-            expect(opened.map((t) => (t.mode, t.durability)), [
-              ('readwrite', level.name),
-              ('readwrite', level.name),
-            ]);
+            final writes = opened.where((t) => t.mode == 'readwrite').toList();
+            expect(writes, hasLength(4));
+            expect(writes.map((t) => t.durability), everyElement(level.name));
           },
         );
       }

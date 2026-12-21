@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 
 import 'contract_check.dart';
 import 'expect.dart';
+import 'list_all.dart';
+import 'real_time.dart';
 import 'report.dart';
 import 'suite.dart';
 
@@ -22,10 +24,20 @@ import 'suite.dart';
 /// reports what a backend did with them.
 final class StorageBackendConformance {
   /// A suite over the backends [create] makes.
-  const StorageBackendConformance({required this.create});
+  const StorageBackendConformance({
+    required this.create,
+    this.checkBound = defaultCheckBound,
+    this.timeFactor = 1,
+  });
 
   /// A fresh, empty backend for each check.
   final FutureOr<StorageBackend> Function() create;
+
+  /// How long one check may run before it fails naming itself, at a desk.
+  final Duration checkBound;
+
+  /// Multiplies [checkBound], for a machine slower than a desk.
+  final double timeFactor;
 
   /// Every check, in order. The list is the same for every backend: a check
   /// that is about a capability answers [CheckOutcome.notApplicable] at run
@@ -35,8 +47,10 @@ final class StorageBackendConformance {
   /// two checks may run at the same time when `create` gives each its own
   /// backend. A check that a timeout gave up may still be using the backend
   /// `create` gave it.
-  List<ContractCheck> get checks =>
-      collectChecks((suite) => storageBackendChecks(suite, create));
+  List<ContractCheck> get checks => collectChecks(
+    (suite) => storageBackendChecks(suite, create),
+    bound: checkBound * timeFactor,
+  );
 
   /// Runs every check and reports; asserts nothing.
   Future<ConformanceReport> run() =>
@@ -213,7 +227,10 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         bytes('a'),
         const WriteOptions(contentType: 'image/png', metadata: {'tag': 't'}),
       );
-      final info = (await backend.list('p/')).firstWhere((o) => o.key == 'p/1');
+      final info = (await listAll(
+        backend,
+        'p/',
+      )).firstWhere((o) => o.key == 'p/1');
       expect(info.contentType, 'image/png');
       expect(info.metadata['tag'], 't');
     });
@@ -257,7 +274,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         );
         // The bytes must stay reachable through EVERY read path after a
         // metadata update — on encrypted backends this catches an internal
-        // flag being wiped, which would make readStream/head see ciphertext.
+        // flag being cleared, which would make readStream/head see ciphertext.
         expect(
           await drain(backend.readStream('u')),
           equals(bytes('body')),
@@ -278,13 +295,18 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         final before = (await backend.head('u'))!.lastModified;
         // The clocks differ by backend (milliseconds, file-system ticks), so
         // the wait is real time, long enough to move every one of them.
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await clockMovesOn(
+          const Duration(milliseconds: 50),
+          so: 'a later time would show on a clock that stamps the date',
+        );
 
         await backend.replaceMetadata('u', metadata: {'a': '1'});
 
         expect((await backend.head('u'))!.lastModified, before);
-        final listed = (await backend.list(''))
-            .singleWhere((i) => i.key == 'u');
+        final listed = (await listAll(
+          backend,
+          '',
+        )).singleWhere((i) => i.key == 'u');
         expect(listed.lastModified, before);
       },
     );
@@ -297,7 +319,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
           throwsA(isA<ObjectNotFoundError>()),
         );
         expect(await backend.head('missing'), isNull);
-        expect(await backend.list(''), isEmpty);
+        expect(await listAll(backend, ''), isEmpty);
       },
     );
   });
@@ -308,7 +330,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       await backend.write('d/1', bytes('1'));
       await backend.write('d/2', bytes('2'));
       await backend.write('other/3', bytes('3'));
-      final keys = (await backend.list('d/')).map((o) => o.key).toSet();
+      final keys = (await listAll(backend, 'd/')).map((o) => o.key).toSet();
       expect(keys, {'d/1', 'd/2'});
     });
 
@@ -336,17 +358,17 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
     });
 
     s.check('bare prefix matches every raw-prefixed key', () async {
-      final keys = (await backend.list('pre')).map((o) => o.key).toSet();
+      final keys = (await listAll(backend, 'pre')).map((o) => o.key).toSet();
       expect(keys, {'pre/x', 'pre2', 'pre_old/y'});
     });
 
     s.check('slash-terminated prefix scopes to the pseudo-directory', () async {
-      final keys = (await backend.list('pre/')).map((o) => o.key).toSet();
+      final keys = (await listAll(backend, 'pre/')).map((o) => o.key).toSet();
       expect(keys, {'pre/x'});
     });
 
     s.check('empty prefix lists everything', () async {
-      final keys = (await backend.list('')).map((o) => o.key).toSet();
+      final keys = (await listAll(backend, '')).map((o) => o.key).toSet();
       expect(keys, {'pre/x', 'pre2', 'pre_old/y', 'other/z'});
     });
 
@@ -371,12 +393,12 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
 
   // ── listPage — a listing walked a page at a time ────────────────────
   s.group('listPage', () {
-    // Keys chosen to trap an ordering assumption. `a`, `a_` and `a___z`
-    // are the keys whose chunk records (`a__manifest`, `a___manifest`)
-    // sort the other way round from the keys themselves; the siblings of
-    // the folders `b`, `dir` and `dir/sub` sort on both sides of the `/`
-    // that opens the folder, and a folder's names do not sort the way full
-    // keys do. A key and a folder of one name cannot share a filesystem,
+    // Keys chosen to trap an ordering assumption. A name shaped like an old
+    // hidden record (`a__manifest`, `a__gallery`) is an ordinary caller key
+    // now: listed, ordered and prefix-matched like any other key. The
+    // siblings of the folders `b`, `dir` and `dir/sub` sort on both sides of
+    // the `/` that opens the folder, and a folder's names do not sort the way
+    // full keys do. A key and a folder of one name cannot share a filesystem,
     // so no key here is a prefix of another at a `/`.
     final trapKeys = <String>[
       'a',
@@ -422,6 +444,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
     Future<List<ObjectEntry>> walk(
       String prefix,
       int limit, {
+      bool withInfo = false,
       Future<void> Function(int pageNumber, List<ObjectEntry> seen)?
       betweenPages,
     }) async {
@@ -433,6 +456,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
           prefix,
           cursor: cursor,
           limit: limit,
+          withInfo: withInfo,
         );
         expect(
           page.entries.length,
@@ -448,6 +472,30 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         }
       } while (cursor != null);
       return entries;
+    }
+
+    /// The keys and the cursor of each page of a walk, in order.
+    Future<({List<List<String>> keys, List<String?> cursors})> walkPages(
+      String prefix,
+      int limit, {
+      bool withInfo = false,
+    }) async {
+      final keys = <List<String>>[];
+      final cursors = <String?>[];
+      String? cursor;
+      do {
+        final page = await backend.listPage(
+          prefix,
+          cursor: cursor,
+          limit: limit,
+          withInfo: withInfo,
+        );
+        keys.add([for (final entry in page.entries) entry.key]);
+        cursor = page.cursor;
+        cursors.add(cursor);
+        expect(keys.length, lessThan(10000), reason: 'the walk must end');
+      } while (cursor != null);
+      return (keys: keys, cursors: cursors);
     }
 
     s.check('the fixture holds 25 keys in three folder depths', () {
@@ -488,14 +536,51 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       }
     });
 
+    s.check('a page carries no information unless asked for it', () async {
+      await fill();
+      for (final entry in await walk('', 4)) {
+        expect(entry.info, isNull, reason: entry.key);
+      }
+    });
+
+    s.check('with information, each entry is what head answers', () async {
+      await fill();
+      for (final entry in await walk('', 4, withInfo: true)) {
+        final head = (await backend.head(entry.key))!;
+        final info = entry.info;
+        expect(info, isNotNull, reason: entry.key);
+        expect(info!.key, entry.key, reason: entry.key);
+        expect(info.size, head.size, reason: entry.key);
+        expect(info.contentType, head.contentType, reason: entry.key);
+        expect(info.metadata, head.metadata, reason: entry.key);
+        expect(info.lastModified, head.lastModified, reason: entry.key);
+        expect(info.encrypted, head.encrypted, reason: entry.key);
+        expect(info.etag, head.etag, reason: entry.key);
+      }
+    });
+
+    s.check('the walk is the same with information and without it', () async {
+      await fill();
+      final plain = await walkPages('', 4);
+      final withInfo = await walkPages('', 4, withInfo: true);
+      expect(withInfo.keys, plain.keys, reason: 'the keys of each page');
+      expect(
+        withInfo.cursors,
+        plain.cursors,
+        reason: 'the cursor of each page',
+      );
+    });
+
     s.check('a prefix narrows a walk to the keys list returns', () async {
       await fill();
-      // `a__g` also begins the chunk records of `a`; `a__man` ends inside
-      // the chunk layer's suffix and names no object; `dir/` ends in `/`.
+      // `a__g` and `a__man` are ordinary raw prefixes of caller keys: a name
+      // shaped like an old hidden record is a caller key now; `dir/` ends in
+      // `/`.
       for (final prefix in ['', 'a_', 'a__g', 'a__man', 'dir/', 'b']) {
-        final listed = (await backend.list(prefix))
-            .map((info) => info.key)
-            .toList();
+        final listed = (await listAll(
+          backend,
+          prefix,
+        )).map((info) => info.key).toList();
         final walked = (await walk(
           prefix,
           4,
@@ -564,7 +649,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       if (host == null) return;
       await fill();
       const key = 'db/engine.sqlite';
-      final before = (await backend.list('')).map((info) => info.key);
+      final before = (await listAll(backend, '')).map((info) => info.key);
       await host.create(key);
       await host.create(before.first);
       for (final limit in [1, 4, 100]) {
@@ -573,11 +658,11 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         expect(keys.toSet(), hasLength(keys.length), reason: 'limit $limit');
       }
       expect(
-        (await backend.list('')).map((info) => info.key),
+        (await listAll(backend, '')).map((info) => info.key),
         before,
         reason: 'the listing is as without volumes',
       );
-    }, seconds: 6);
+    });
   });
 
   // ── copy ────────────────────────────────────────────────────────────
@@ -639,7 +724,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       expect(info.size, data.length);
       expect(info.contentType, 'c/t');
       expect(info.metadata['m'], '1');
-      expect(await backend.list(''), hasLength(1));
+      expect(await listAll(backend, ''), hasLength(1));
     });
   });
 
@@ -729,7 +814,10 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         await backend.write('from', bytes('x'));
         final written = (await backend.head('from'))!.lastModified;
         // Long enough that a copy would be stamped later.
-        await Future<void>.delayed(const Duration(milliseconds: 25));
+        await clockMovesOn(
+          const Duration(milliseconds: 25),
+          so: 'a copy stamped later would carry a later time',
+        );
         await mover.move('from', 'to');
         expect((await backend.head('to'))!.lastModified, written);
       });
@@ -743,7 +831,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         expect(await backend.exists('from'), isFalse);
         expect(await backend.head('from'), isNull);
         expect(
-          (await backend.list('')).map((o) => o.key),
+          (await listAll(backend, '')).map((o) => o.key),
           unorderedEquals(['to', 'other']),
         );
         await expectLater(
@@ -874,7 +962,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         expect(info.contentType, 'c/t');
         expect(info.metadata, {'m': '1'});
         expect(await backend.exists('a/x'), isFalse);
-        expect((await backend.list('')).map((o) => o.key), ['a']);
+        expect((await listAll(backend, '')).map((o) => o.key), ['a']);
       });
     });
 
@@ -895,7 +983,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
         expect(info.contentType, 'c/t');
         expect(info.metadata, {'m': '1'});
         expect(await backend.exists('a'), isFalse);
-        expect((await backend.list('')).map((o) => o.key), ['a/x']);
+        expect((await listAll(backend, '')).map((o) => o.key), ['a/x']);
       });
     });
   });
@@ -947,6 +1035,25 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
           throwsA(isA<ObjectNotFoundError>()),
         );
       });
+      s.check('materializeStream hands out a handle that no object operation '
+          'sees, and stores nothing under its key', () async {
+        final handles = backend.capabilities.materializer;
+        if (handles == null) {
+          s.notApplicable('this backend hands out no handle');
+        }
+        final handle = await handles.materializeStream(
+          Stream.value(bytes('made')),
+          key: 'made',
+        );
+        expect(handle.key, 'made');
+        expect(await backend.exists('made'), isFalse);
+        expect(
+          (await listAll(backend, '')).map((o) => o.key),
+          isNot(contains('made')),
+        );
+        await handle.dispose();
+        expect(await backend.exists('made'), isFalse);
+      });
     });
   });
 
@@ -979,7 +1086,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
           );
           expect(await backend.read('a'), equals(bytes('first')));
           expect(await backend.exists('a/x'), isFalse);
-          expect(await backend.list('a'), hasLength(1));
+          expect(await listAll(backend, 'a'), hasLength(1));
         });
 
         s.check(
@@ -992,7 +1099,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
             );
             expect(await backend.read('a/x'), equals(bytes('first')));
             expect(await backend.exists('a'), isFalse);
-            expect(await backend.list('a'), hasLength(1));
+            expect(await listAll(backend, 'a'), hasLength(1));
           },
         );
 
@@ -1033,18 +1140,15 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
           expect(await backend.exists('a/x'), isTrue);
         });
 
-        s.check(
-          'accepts the key of a folder once its objects are deleted',
-          () async {
-            await backend.write('a/b/x', bytes('first'));
-            await backend.delete('a/b/x');
-            await creation.value('a');
-            expect(await backend.exists('a'), isTrue);
-            await backend.delete('a');
-            await backend.write('a/b/x', bytes('again'));
-            expect(await backend.read('a/b/x'), equals(bytes('again')));
-          },
-        );
+        s.check('accepts the key of a folder, and the key below an object, once the object is deleted', () async {
+          await backend.write('a/b/x', bytes('first'));
+          await backend.delete('a/b/x');
+          await creation.value('a');
+          expect(await backend.exists('a'), isTrue);
+          await backend.delete('a');
+          await backend.write('a/b/x', bytes('again'));
+          expect(await backend.read('a/b/x'), equals(bytes('again')));
+        });
 
         s.check('an overwrite is never a conflict', () async {
           await creation.value('a');
@@ -1086,11 +1190,10 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       expect(await backend.read('a'), equals(bytes('first')));
       expect(await backend.read('d/x'), equals(bytes('second')));
       expect(await backend.exists('d'), isFalse);
-      expect([for (final info in await backend.list('')) info.key]..sort(), [
-        'a',
-        'd/x',
-        'source',
-      ]);
+      expect(
+        [for (final info in await listAll(backend, '')) info.key]..sort(),
+        ['a', 'd/x', 'source'],
+      );
     });
   });
 
@@ -1115,7 +1218,7 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       expect(() => backend.exists('d'), throwsStateError);
       expect(() => backend.delete('d'), throwsStateError);
       expect(() => backend.deletePrefix(''), throwsStateError);
-      expect(() => backend.list(''), throwsStateError);
+      expect(() => listAll(backend, ''), throwsStateError);
       expect(() => backend.listPage('', limit: 1), throwsStateError);
       expect(() => backend.copy('d', 'e'), throwsStateError);
       expect(() => backend.replaceMetadata('d'), throwsStateError);

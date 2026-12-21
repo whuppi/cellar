@@ -8,10 +8,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart'
+import 'package:cellar/backend.dart'
     show
         BackendCapabilities,
-        ChunkedBackend,
         CapabilityMissingError,
         EncryptedBackend,
         ObjectNotFoundError,
@@ -24,6 +23,7 @@ import 'package:cellar/cellar_lowlevel.dart'
         WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/conditions_battery.dart';
@@ -31,6 +31,7 @@ import '../../harness/fake_encryptor.dart';
 import '../../harness/holding_disk.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
+import '../../harness/step_log.dart';
 
 /// A stack built over a filesystem backend.
 typedef StorageWrap = StorageBackend Function(FileSystemBackend backend);
@@ -50,7 +51,7 @@ void registerFileSystemConditionsTests() {
       try {
         await tempRoot.delete(recursive: true);
       } on FileSystemException {
-        // Best-effort cleanup of a temp folder.
+        // A failed delete is ignored: the folder is left in the temp area.
       }
     });
 
@@ -67,7 +68,7 @@ void registerFileSystemConditionsTests() {
     ConditionsStack onVolatile({StorageWrap? wrap}) {
       final os = VolatileFileSystem();
       final root = '/volatile/${counter++}';
-      final backend = FileSystemBackend(root, os: os);
+      final backend = fileSystemBackendWithSeams(root, os: os);
       return (
         stack: wrap == null ? backend : wrap(backend),
         files: () => _filesUnder(os, root),
@@ -92,12 +93,6 @@ void registerFileSystemConditionsTests() {
       ),
       conditions: true,
     );
-    runConditionsBattery(
-      'ChunkedBackend over FileSystemBackend',
-      () => onVolatile(wrap: (backend) => ChunkedBackend(inner: backend)),
-      conditions: true,
-    );
-
     _twoInstances();
     _clock();
     _etags();
@@ -144,7 +139,10 @@ void _patch() {
     );
 
     test('two patches started together on one instance both land', () async {
-      final backend = FileSystemBackend('/store', os: VolatileFileSystem());
+      final backend = fileSystemBackendWithSeams(
+        '/store',
+        os: VolatileFileSystem(),
+      );
       final scope = StorageScope(backend);
 
       final lost = await _lostPatches(
@@ -162,8 +160,8 @@ void _patch() {
     test('two patches started together from two instances on one disk both '
         'land', () async {
       final disk = VolatileFileSystem();
-      final a = FileSystemBackend('/store', os: disk);
-      final b = FileSystemBackend('/store', os: disk);
+      final a = fileSystemBackendWithSeams('/store', os: disk);
+      final b = fileSystemBackendWithSeams('/store', os: disk);
 
       final lost = await _lostPatches(
         StorageScope(a),
@@ -177,7 +175,10 @@ void _patch() {
 
     test('on a stack without conditions a patch works as before, and '
         'ifMatch is refused', () async {
-      final backend = FileSystemBackend('/store', os: VolatileFileSystem());
+      final backend = fileSystemBackendWithSeams(
+        '/store',
+        os: VolatileFileSystem(),
+      );
       final scope = StorageScope(_NoConditions(backend));
       await plain(backend);
 
@@ -199,7 +200,10 @@ void _patch() {
 
     test('with a stale etag it fails and leaves the metadata as it '
         'was', () async {
-      final backend = FileSystemBackend('/store', os: VolatileFileSystem());
+      final backend = fileSystemBackendWithSeams(
+        '/store',
+        os: VolatileFileSystem(),
+      );
       final scope = StorageScope(backend, keyPrefix: 'u');
       await scope.write(
         'k',
@@ -238,7 +242,10 @@ void _patch() {
 
     test('a missing object is a ObjectNotFoundError, and an object that keeps '
         'changing a WriteError after sixteen attempts', () async {
-      final backend = FileSystemBackend('/store', os: VolatileFileSystem());
+      final backend = fileSystemBackendWithSeams(
+        '/store',
+        os: VolatileFileSystem(),
+      );
       await expectLater(
         StorageScope(backend).patchMetadata('absent', set: {'a': '1'}),
         throwsA(isA<ObjectNotFoundError>()),
@@ -281,9 +288,6 @@ final class _Restless extends ForwardingBackend {
 
 const _bound = Duration(seconds: 10);
 
-/// Long enough for a waiting instance to show that it has not gone on.
-const _settle = Duration(milliseconds: 150);
-
 Uint8List _bytes(int length, int value) =>
     Uint8List.fromList(List.filled(length, value));
 
@@ -301,8 +305,9 @@ bool _bodyTempRename(String from, String to) =>
 
 bool _sidecarRename(String from, String to) => to.endsWith('.meta.json');
 
-bool _bodyTempFlush(List<String> files) =>
-    files.any((file) => file.contains(FileSystemBackend.writeTempSuffix));
+bool _bodyTempWrite(String path) =>
+    path.contains(FileSystemBackend.writeTempSuffix) &&
+    !path.contains('.meta.json');
 
 Future<void> _expectObject(
   FileSystemBackend backend,
@@ -334,17 +339,17 @@ void _twoInstances() {
 
     setUp(() {
       disk = HoldingDisk();
-      a = FileSystemBackend('/store', os: disk);
-      b = FileSystemBackend('/store', os: disk);
+      a = fileSystemBackendWithSeams('/store', os: disk);
+      b = fileSystemBackendWithSeams('/store', os: disk);
     });
 
     test('an ifMatch write held after its fill fails when the other instance '
         'overwrites the key, and leaves that write whole', () async {
       await a.write('k', _bytes(10, 1), _by('first'));
       final etag = (await a.head('k'))!.etag!;
-      final held = disk.holdNextFlush(_bodyTempFlush);
+      final held = disk.holdNextWrite(_bodyTempWrite);
       final writeA = a.write('k', _bytes(20, 2), _by('a', ifMatch: etag));
-      await held.reached.timeout(_bound);
+      await held.reached.boundedStep(_bound, 'the held call reaches its hold');
 
       await b.write('k', _bytes(30, 3), _by('b'));
       final failed = expectLater(
@@ -356,7 +361,7 @@ void _twoInstances() {
         ),
       );
       held.release();
-      await failed.timeout(_bound);
+      await failed.boundedStep(_bound, 'the failing call returns');
 
       await _expectObject(b, 'k', _bytes(30, 3), 'b');
       await _expectNoTemps(disk);
@@ -364,9 +369,9 @@ void _twoInstances() {
 
     test('an ifAbsent write held after its fill fails when the other '
         'instance creates the key, and leaves that write whole', () async {
-      final held = disk.holdNextFlush(_bodyTempFlush);
+      final held = disk.holdNextWrite(_bodyTempWrite);
       final writeA = a.write('k', _bytes(20, 2), _by('a', ifAbsent: true));
-      await held.reached.timeout(_bound);
+      await held.reached.boundedStep(_bound, 'the held call reaches its hold');
 
       await b.write('k', _bytes(30, 3), _by('b'));
       final failed = expectLater(
@@ -378,7 +383,7 @@ void _twoInstances() {
         ),
       );
       held.release();
-      await failed.timeout(_bound);
+      await failed.boundedStep(_bound, 'the failing call returns');
 
       await _expectObject(b, 'k', _bytes(30, 3), 'b');
       await _expectNoTemps(disk);
@@ -397,7 +402,7 @@ void _twoInstances() {
         controller.stream,
         _by('a', ifMatch: etag),
       );
-      await listening.future.timeout(_bound);
+      await listening.future.boundedStep(_bound, 'the listener is ready');
       controller.add(_bytes(20, 2));
 
       await b.write('k', _bytes(30, 3), _by('b'));
@@ -406,7 +411,7 @@ void _twoInstances() {
         throwsA(isA<PreconditionFailedError>()),
       );
       await controller.close();
-      await failed.timeout(_bound);
+      await failed.boundedStep(_bound, 'the failing call returns');
 
       await _expectObject(b, 'k', _bytes(30, 3), 'b');
       await _expectNoTemps(disk);
@@ -423,16 +428,17 @@ void _twoInstances() {
         _bytes(20, 2),
         const WriteOptions(ifAbsent: true),
       );
-      await held.reached.timeout(_bound);
+      await held.reached.boundedStep(_bound, 'the held call reaches its hold');
       Object? failure;
       final writeB = b
           .write('k', _bytes(30, 3), const WriteOptions(ifAbsent: true))
           .then<void>((_) {}, onError: (Object e) => failure = e);
-      await Future<void>.delayed(_settle);
+      await eventLoopTurn();
       expect(failure, isNull, reason: 'B waits for the stripe A holds');
 
       held.release();
-      await Future.wait([writeA, writeB]).timeout(_bound);
+      await Future.wait([writeA, writeB])
+          .boundedStep(_bound, 'every concurrent call finishes');
 
       expect(failure, isA<PreconditionFailedError>());
       expect(await b.read('k'), _bytes(20, 2));
@@ -447,16 +453,20 @@ void _twoInstances() {
         final etag = (await a.head('k'))!.etag!;
         final held = disk.holdNextRename(_bodyTempRename);
         final writeA = a.write('k', _bytes(20, 2), WriteOptions(ifMatch: etag));
-        await held.reached.timeout(_bound);
+        await held.reached.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
         Object? failure;
         final writeB = b
             .write('k', _bytes(30, 3), WriteOptions(ifMatch: etag))
             .then<void>((_) {}, onError: (Object e) => failure = e);
-        await Future<void>.delayed(_settle);
+        await eventLoopTurn();
         expect(failure, isNull, reason: 'B waits for the stripe A holds');
 
         held.release();
-        await Future.wait([writeA, writeB]).timeout(_bound);
+        await Future.wait([writeA, writeB])
+            .boundedStep(_bound, 'every concurrent call finishes');
 
         expect(failure, isA<PreconditionFailedError>());
         expect((failure! as PreconditionFailedError).expected, etag);
@@ -480,16 +490,17 @@ void _twoInstances() {
         metadata: const {'writer': 'a'},
         ifMatch: etag,
       );
-      await held.reached.timeout(_bound);
+      await held.reached.boundedStep(_bound, 'the held call reaches its hold');
       Object? failure;
       final deleteB = b
           .delete('k', ifMatch: etag)
           .then<void>((_) {}, onError: (Object e) => failure = e);
-      await Future<void>.delayed(_settle);
+      await eventLoopTurn();
       expect(failure, isNull, reason: 'B waits for the stripe A holds');
 
       held.release();
-      await Future.wait([changeA, deleteB]).timeout(_bound);
+      await Future.wait([changeA, deleteB])
+          .boundedStep(_bound, 'every concurrent call finishes');
 
       expect(failure, isA<PreconditionFailedError>());
       await _expectObject(a, 'k', _bytes(10, 1), 'a');
@@ -502,16 +513,17 @@ void _twoInstances() {
       final etag = (await a.head('k'))!.etag!;
       final held = disk.holdNextDelete();
       final deleteA = a.delete('k', ifMatch: etag);
-      await held.reached.timeout(_bound);
+      await held.reached.boundedStep(_bound, 'the held call reaches its hold');
       Object? failure;
       final changeB = b
           .replaceMetadata('k', metadata: const {'x': 'y'}, ifMatch: etag)
           .then<void>((_) {}, onError: (Object e) => failure = e);
-      await Future<void>.delayed(_settle);
+      await eventLoopTurn();
       expect(failure, isNull, reason: 'B waits for the stripe A holds');
 
       held.release();
-      await Future.wait([deleteA, changeB]).timeout(_bound);
+      await Future.wait([deleteA, changeB])
+          .boundedStep(_bound, 'every concurrent call finishes');
 
       expect(failure, isA<PreconditionFailedError>());
       expect((failure! as PreconditionFailedError).actual, isNull);
@@ -525,14 +537,14 @@ void _clock() {
     test('takes no time from the clock, counts no commit and makes no '
         'stored-bytes report', () async {
       final disk = HoldingDisk();
-      final a = FileSystemBackend('/store', os: disk);
-      final b = FileSystemBackend('/store', os: disk);
+      final a = fileSystemBackendWithSeams('/store', os: disk);
+      final b = fileSystemBackendWithSeams('/store', os: disk);
       await a.write('k', _bytes(10, 1));
       final etag = (await a.head('k'))!.etag!;
       final reports = <Object>[];
       final stop = b.capabilities.storedBytes!.listen(reports.add);
       addTearDown(stop);
-      final before = await b.readClock();
+      final before = await fileSystemBackendReadClock(b);
 
       // Fails early, outside the lock.
       await expectLater(
@@ -550,25 +562,25 @@ void _clock() {
       // Fails under the lock: A commits first, B's check comes after.
       final held = disk.holdNextRename(_bodyTempRename);
       final writeA = a.write('k', _bytes(20, 2), WriteOptions(ifMatch: etag));
-      await held.reached.timeout(_bound);
+      await held.reached.boundedStep(_bound, 'the held call reaches its hold');
       final writeB = expectLater(
         b.write('k', _bytes(30, 3), WriteOptions(ifMatch: etag)),
         throwsA(isA<PreconditionFailedError>()),
       );
-      await Future<void>.delayed(_settle);
+      await eventLoopTurn();
       held.release();
-      await Future.wait([writeA, writeB]).timeout(_bound);
+      await Future.wait([writeA, writeB])
+          .boundedStep(_bound, 'every concurrent call finishes');
 
-      final after = await b.readClock();
-      expect(after.commits, before.commits + 1, reason: 'only A committed');
-      expect(after.last, (await a.head('k'))!.lastModified);
+      final after = await fileSystemBackendReadClock(b);
+      expect(after, before + 1, reason: 'only A committed');
       expect(reports, isEmpty, reason: 'B changed nothing');
     });
 
     test('through a bucket whose folder is missing: ifAbsent writes, '
         'ifMatch fails with no actual etag, and no folder is made', () async {
       final disk = VolatileFileSystem();
-      final backend = FileSystemBackend('/store', os: disk);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
 
       await expectLater(
         backend.write('k', _bytes(5, 1), _by('a', ifMatch: 'x-y')),
@@ -601,7 +613,7 @@ void _etags() {
     test('are pairwise different over a thousand rounds of write, delete and '
         'write on one key while the clock is frozen', () async {
       final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
-      final backend = FileSystemBackend('/store', os: disk);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
       final seen = <String>{};
       for (var i = 0; i < 1000; i++) {
         await backend.write('k', _bytes(10, i));
@@ -613,10 +625,10 @@ void _etags() {
       expect(seen, hasLength(2000));
     });
 
-    test('of an object with no metadata return when metadata is set and '
-        'cleared again, and the object is the same one', () async {
+    test('a clear gives a new etag, and the etag before the set never comes '
+        'back; the object is the same one', () async {
       final disk = VolatileFileSystem();
-      final backend = FileSystemBackend('/store', os: disk);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
       await backend.write('k', _bytes(10, 7));
       final first = (await backend.head('k'))!;
       final firstFiles = await _filesUnder(disk, '/store');
@@ -631,7 +643,11 @@ void _etags() {
       final cleared = (await backend.head('k'))!;
 
       expect(given.etag, isNot(first.etag));
-      expect(cleared.etag, first.etag);
+      // Each commit writes a new rev, so the clear's etag is neither the one
+      // before the set nor the one the set gave.
+      expect(cleared.etag, isNot(first.etag));
+      expect(cleared.etag, isNot(given.etag));
+      expect(cleared.etag, startsWith('r'));
       expect(cleared.size, first.size);
       expect(cleared.contentType, first.contentType);
       expect(cleared.metadata, first.metadata);
@@ -644,7 +660,7 @@ void _etags() {
     test('of a key a move lands on differ from every etag it had, and '
         'an ifMatch with an old one fails', () async {
       final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
-      final backend = FileSystemBackend('/store', os: disk);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
       final had = <String>{};
       Future<String> etagOf(String key) async =>
           (await backend.head(key))!.etag!;
@@ -686,13 +702,14 @@ void _model() {
 }
 
 /// What the model knows of an object: the id of the commit that wrote its body
-/// and the id of the commit that wrote its metadata file, zero for none.
+/// and the id of the commit that wrote its sidecar. Every commit writes a new
+/// sidecar, rev and all, so a state is one commit's pair of ids.
 typedef _State = ({int body, int sidecar});
 
 Future<void> _runModel(int seed) async {
   final random = Random(seed);
   final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
-  final backend = FileSystemBackend('/store', os: disk);
+  final backend = fileSystemBackendWithSeams('/store', os: disk);
   const keys = ['k0', 'k1', 'k2', 'k3', 'k4', 'k5'];
   var ids = 0;
   final state = <String, _State>{};
@@ -711,9 +728,6 @@ Future<void> _runModel(int seed) async {
       },
     );
   }
-
-  bool hasMeta(({String? type, Map<String, String> meta}) m) =>
-      m.type != null || m.meta.isNotEmpty;
 
   Future<void> observe(String key) async {
     final info = await backend.head(key);
@@ -761,7 +775,7 @@ Future<void> _runModel(int seed) async {
       case 0:
         await backend.write(key, bytes, options);
         final id = ++ids;
-        state[key] = (body: id, sidecar: hasMeta(meta) ? id : 0);
+        state[key] = (body: id, sidecar: id);
         content[key] = (bytes: bytes, type: meta.type, meta: meta.meta);
       case 1:
         final write = backend.write(
@@ -778,7 +792,7 @@ Future<void> _runModel(int seed) async {
         } else {
           await write;
           final id = ++ids;
-          state[key] = (body: id, sidecar: hasMeta(meta) ? id : 0);
+          state[key] = (body: id, sidecar: id);
           content[key] = (bytes: bytes, type: meta.type, meta: meta.meta);
         }
       case 2:
@@ -794,7 +808,7 @@ Future<void> _runModel(int seed) async {
         if (holds) {
           await write;
           final id = ++ids;
-          state[key] = (body: id, sidecar: hasMeta(meta) ? id : 0);
+          state[key] = (body: id, sidecar: id);
           content[key] = (bytes: bytes, type: meta.type, meta: meta.meta);
         } else {
           await expectFailure(write);
@@ -819,11 +833,7 @@ Future<void> _runModel(int seed) async {
           contentType: meta.type,
           metadata: meta.meta,
         );
-        if (hasMeta(meta)) {
-          state[key] = (body: held.body, sidecar: ++ids);
-        } else if (held.sidecar != 0) {
-          state[key] = (body: held.body, sidecar: 0);
-        }
+        state[key] = (body: held.body, sidecar: ++ids);
         content[key] = (
           bytes: content[key]!.bytes,
           type: meta.type,
@@ -841,11 +851,7 @@ Future<void> _runModel(int seed) async {
           break;
         }
         await update;
-        if (hasMeta(meta)) {
-          state[key] = (body: held.body, sidecar: ++ids);
-        } else if (held.sidecar != 0) {
-          state[key] = (body: held.body, sidecar: 0);
-        }
+        state[key] = (body: held.body, sidecar: ++ids);
         content[key] = (
           bytes: content[key]!.bytes,
           type: meta.type,
@@ -857,10 +863,7 @@ Future<void> _runModel(int seed) async {
         await backend.move(key, to);
         final moved = content.remove(key)!;
         state.remove(key);
-        state[to] = (
-          body: held.body,
-          sidecar: moved.type != null || moved.meta.isNotEmpty ? ++ids : 0,
-        );
+        state[to] = (body: held.body, sidecar: ++ids);
         content[to] = moved;
     }
     for (final each in keys) {

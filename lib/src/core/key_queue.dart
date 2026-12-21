@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:meta/meta.dart';
+
 /// A serial queue per key: bodies for one key run one at a time, in the order
 /// [run] or [runAll] was called; bodies for different keys do not wait for
 /// each other. [runPrefix] holds every key that begins with a prefix.
@@ -10,9 +12,35 @@ import 'dart:async';
 final class KeyQueue {
   final Map<String, _Lane> _lanes = {};
   final List<_PrefixHold> _prefixes = [];
+  final Map<String, List<_WaitingFor>> _waitingFor = {};
 
   /// True when no key or prefix has a body running or waiting.
   bool get isIdle => _lanes.isEmpty && _prefixes.isEmpty;
+
+  /// Completes when at least [count] jobs wait on [key]'s lane behind a held
+  /// job. Only the tests call it.
+  @visibleForTesting
+  Future<void> whenWaiting(String key, int count) {
+    if (count < 1) {
+      throw ArgumentError.value(count, 'count', 'must be at least 1');
+    }
+    if ((_lanes[key]?.waiting ?? 0) >= count) return Future<void>.value();
+    final waiter = _WaitingFor(count);
+    (_waitingFor[key] ??= []).add(waiter);
+    return waiter.completer.future;
+  }
+
+  void _signalWaiting(String key) {
+    final waiters = _waitingFor[key];
+    if (waiters == null) return;
+    final waiting = _lanes[key]?.waiting ?? 0;
+    waiters.removeWhere((waiter) {
+      if (waiting < waiter.count) return false;
+      if (!waiter.completer.isCompleted) waiter.completer.complete();
+      return true;
+    });
+    if (waiters.isEmpty) _waitingFor.remove(key);
+  }
 
   /// Runs [body] once every earlier body of [key] has finished. An error of
   /// [body] reaches this caller only; the key is released either way.
@@ -31,16 +59,28 @@ final class KeyQueue {
   /// a key or prefix waits for it.
   Future<T> runPrefix<T>(String prefix, Future<T> Function() body) async {
     // Everything is joined in this one synchronous step, as in [_hold].
-    final waits = <Future<void>>[
-      for (final MapEntry(:key, :value) in _lanes.entries)
-        if (key.startsWith(prefix)) value.tail,
-      for (final held in _prefixes)
-        if (held.overlaps(prefix)) held.done.future,
-    ];
+    final waits = <Future<void>>[];
+    final waited = <_Lane>[];
+    for (final MapEntry(:key, :value) in _lanes.entries) {
+      if (!key.startsWith(prefix)) continue;
+      waits.add(value.tail);
+      value.waiting++;
+      waited.add(value);
+      _signalWaiting(key);
+    }
+    for (final held in _prefixes) {
+      if (held.overlaps(prefix)) waits.add(held.done.future);
+    }
     final hold = _PrefixHold(prefix);
     _prefixes.add(hold);
     try {
-      await Future.wait(waits);
+      try {
+        await Future.wait(waits);
+      } finally {
+        for (final lane in waited) {
+          lane.waiting--;
+        }
+      }
       return await body();
     } finally {
       _prefixes.remove(hold);
@@ -53,19 +93,34 @@ final class KeyQueue {
     // calls is the same on every key they share.
     final waits = <Future<void>>[];
     final tickets = <String, Completer<void>>{};
+    final waited = <_Lane>[];
     for (final key in sorted) {
       final lane = _lanes.putIfAbsent(key, _Lane.new);
+      final waitsBehind =
+          lane.count > 0 ||
+          _prefixes.any((held) => key.startsWith(held.prefix));
       waits.add(lane.tail);
       final ticket = Completer<void>();
       lane.tail = ticket.future;
       lane.count++;
+      if (waitsBehind) {
+        lane.waiting++;
+        waited.add(lane);
+        _signalWaiting(key);
+      }
       tickets[key] = ticket;
       for (final held in _prefixes) {
         if (key.startsWith(held.prefix)) waits.add(held.done.future);
       }
     }
     try {
-      await Future.wait(waits);
+      try {
+        await Future.wait(waits);
+      } finally {
+        for (final lane in waited) {
+          lane.waiting--;
+        }
+      }
       return await body();
     } finally {
       for (final MapEntry(:key, value: ticket) in tickets.entries) {
@@ -80,6 +135,19 @@ final class KeyQueue {
 final class _Lane {
   Future<void> tail = Future<void>.value();
   int count = 0;
+  int waiting = 0;
+}
+
+/// Completes when at least [count] jobs wait on [key]'s lane of [queue].
+/// Internal to the package, for a facade that hands the queue to tests.
+Future<void> keyQueueWhenWaiting(KeyQueue queue, String key, int count) =>
+    queue.whenWaiting(key, count);
+
+final class _WaitingFor {
+  _WaitingFor(this.count);
+
+  final int count;
+  final Completer<void> completer = Completer<void>();
 }
 
 final class _PrefixHold {

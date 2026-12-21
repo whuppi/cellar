@@ -17,9 +17,23 @@ class BucketState {
     required this.turnBytes,
     required this.estimate,
     required this.objects,
+    this.lastPassAt,
+    this.witnessed = false,
+    this.believed,
   });
 
-  /// The version of the record's shape.
+  /// A record of a bucket that has none yet: no marks, no estimate.
+  factory BucketState.fresh() => BucketState(
+    bits: 0,
+    current: Uint8List(0),
+    previous: Uint8List(0),
+    turnBytes: 0,
+    estimate: null,
+    objects: null,
+  );
+
+  /// The version of the record's shape. A field added since is optional in
+  /// the record, so a record without it reads as the field's default.
   static const int version = 1;
 
   /// Bits in each set: a size [EvictionMarks.isValidBits] accepts, or 0.
@@ -40,6 +54,21 @@ class BucketState {
   /// The objects the runner's last walk met, or null before a walk.
   final int? objects;
 
+  /// The wall time the bucket's last pass saved at its end, or null before a
+  /// pass or in a record that predates it. A pass ages objects against the
+  /// earlier of this and the clock (see `LifecycleRunner`).
+  final DateTime? lastPassAt;
+
+  /// Whether [lastPassAt] is a trusted answer saved as witnessed (report
+  /// 54-3), rather than the device clock's reading. A record without it reads
+  /// as false.
+  final bool witnessed;
+
+  /// The highest time any pass has used as `deletionNow` without a trusted
+  /// source, which an object's write stamps its age from when that is later
+  /// than the device's clock. Null in a record without one.
+  final DateTime? believed;
+
   /// The record as the bytes to store.
   Uint8List toBytes() => Uint8List.fromList(
     utf8.encode(
@@ -51,6 +80,9 @@ class BucketState {
         'turnBytes': turnBytes,
         'estimate': estimate,
         'objects': objects,
+        'lastPassAt': lastPassAt?.toUtc().millisecondsSinceEpoch,
+        'witnessed': witnessed,
+        'believed': believed?.toUtc().microsecondsSinceEpoch,
       }),
     ),
   );
@@ -65,6 +97,8 @@ class BucketState {
       final turnBytes = json['turnBytes'];
       final estimate = json['estimate'];
       final objects = json['objects'];
+      final lastPassAt = json['lastPassAt'];
+      final believed = json['believed'];
       final current = json['current'];
       final previous = json['previous'];
       if (bits is! int ||
@@ -73,6 +107,8 @@ class BucketState {
           turnBytes < 0 ||
           (estimate != null && (estimate is! int || estimate < 0)) ||
           (objects != null && (objects is! int || objects < 0)) ||
+          (lastPassAt != null && lastPassAt is! int) ||
+          (believed != null && believed is! int) ||
           current is! String ||
           previous is! String) {
         return null;
@@ -90,6 +126,16 @@ class BucketState {
         turnBytes: turnBytes,
         estimate: estimate as int?,
         objects: objects as int?,
+        lastPassAt: lastPassAt == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(
+                lastPassAt as int,
+                isUtc: true,
+              ),
+        witnessed: json['witnessed'] == true,
+        believed: believed == null
+            ? null
+            : DateTime.fromMicrosecondsSinceEpoch(believed as int, isUtc: true),
       );
     } on FormatException {
       return null;

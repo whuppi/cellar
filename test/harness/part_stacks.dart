@@ -1,0 +1,117 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
+
+/// A [PartStoreBackend] over a fresh [MemoryPartStore], with [partSize] bytes
+/// per part and the store's value limit at [maxValueBytes].
+PartStoreBackend partStoreBackend({
+  int partSize = 64,
+  int maxValueBytes = 64 * 1024,
+  bool conditions = true,
+  bool checksum = false,
+  bool verifyReads = false,
+  MemoryPartStore? store,
+}) {
+  final backing =
+      store ??
+      MemoryPartStore(maxValueBytes: maxValueBytes, conditions: conditions);
+  return PartStoreBackend(
+    store: backing,
+    partSize: partSize,
+    checksum: checksum,
+    verifyReads: verifyReads,
+  );
+}
+
+/// The object key order of a store's records, read straight from [store].
+List<String> partStoreRecordKeys(MemoryPartStore store) => store.recordKeys;
+
+/// A [MemoryPartStore] that can fail its next record write and can delay its
+/// return after a write, as a slow store does.
+final class FaultyPartStore extends MemoryPartStore {
+  FaultyPartStore() : super(maxValueBytes: 64 * 1024);
+
+  bool _failNext = false;
+
+  /// Makes the next record write fail like a full store's commit.
+  void failNextWrite() => _failNext = true;
+
+  /// Turns to wait after each record write before returning, asked once per
+  /// write; null if none.
+  int Function()? turns;
+
+  @override
+  Future<String?> writeRecord(
+    String key,
+    Uint8List value, {
+    String? ifRev,
+    bool ifAbsent = false,
+  }) async {
+    if (_failNext) {
+      _failNext = false;
+      throw const WriteError('injected', cause: 'a full store');
+    }
+    final rev = await super.writeRecord(
+      key,
+      value,
+      ifRev: ifRev,
+      ifAbsent: ifAbsent,
+    );
+    final n = turns?.call() ?? 0;
+    for (var i = 0; i < n; i++) {
+      await eventLoopTurn();
+    }
+    return rev;
+  }
+}
+
+/// Stores the object at [key] in [store] as written at [when], without
+/// touching its bytes.
+Future<void> restampPartObject(
+  MemoryPartStore store,
+  String key,
+  DateTime when,
+) async {
+  final record = await store.readRecord(key);
+  if (record == null) return;
+  final raw = (jsonDecode(utf8.decode(record.value)) as Map)
+      .cast<String, Object?>();
+  raw['writtenAt'] = when.toUtc().millisecondsSinceEpoch;
+  await store.writeRecord(
+    key,
+    Uint8List.fromList(utf8.encode(jsonEncode(raw))),
+  );
+}
+
+/// Writes into [store] the record and the one part of an object at [key],
+/// without the key rule, as a store written by an older version holds it.
+Future<void> plantPartObject(
+  MemoryPartStore store,
+  String key,
+  Uint8List bytes, {
+  int partSize = 64,
+}) async {
+  final generation = 'planted-${store.recordCount}-${key.length}';
+  if (bytes.isNotEmpty) {
+    await store.putPart(generation, 0, bytes);
+  }
+  final record = <String, Object?>{
+    'v': 1,
+    'rev': 'rplanted${key.hashCode}',
+    'generation': generation,
+    'partCount': bytes.isEmpty ? 0 : 1,
+    'partSize': partSize,
+    'size': bytes.length,
+    'contentType': null,
+    'metadata': <String, String>{},
+    'writtenAt': 0,
+  };
+  await store.writeRecord(
+    key,
+    Uint8List.fromList(utf8.encode(jsonEncode(record))),
+  );
+}

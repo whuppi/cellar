@@ -1,0 +1,7 @@
+# Tokens the G1 scan (test/guards/old_format_guard_test.dart) allows outside
+# from_N/. Columns: path, token, reason. A token is allowed only when it
+# names a current caller-facing fact, never a stale record shape.
+lib/src/testing/storage_backend_conformance.dart	a__manifest	an ordinary caller key that looks like an old hidden record; nothing hides it now
+lib/src/testing/storage_backend_conformance.dart	a__gallery	an ordinary caller key that looks like an old hidden record; nothing hides it now
+lib/src/testing/storage_backend_conformance.dart	a__g	an ordinary caller key prefix that looks like an old chunk-record key; raw prefixes match caller keys
+lib/src/testing/storage_backend_conformance.dart	a__man	an ordinary caller key prefix that looks like an old manifest suffix; raw prefixes match caller keys

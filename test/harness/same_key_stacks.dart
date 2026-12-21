@@ -1,15 +1,22 @@
-import 'package:cellar/cellar_lowlevel.dart';
+import 'dart:convert';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/part_store/part_store_backend.dart'
+    show partStoreFormatMarkKey, partStoreSettled;
+import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
+    show encryptedBackendQueued;
+import 'package:cellar/testing.dart' show MemoryPartStore;
+import 'package:test/test.dart';
 
 import '../batteries/same_key_battery.dart';
-import 'atomic_backend.dart';
 import 'fake_encryptor.dart';
 import 'faulty_backend.dart';
 import 'in_memory_backend.dart';
 
 Future<void> _nothing() async {}
 
-/// The chunk size the stacks use, so an object of a few hundred bytes is
-/// several chunks long.
+/// The part size the stacks use, so an object of a few hundred bytes is
+/// several parts long.
 const int sameKeyChunkSize = 64;
 
 /// The encryption chunk size the encrypted stacks use, for the same reason.
@@ -22,46 +29,75 @@ InstrumentedSameKeyStack memorySameKeyStack() => (
   holdNextWriteStreamEnd: null,
   holdNextRangeRead: null,
   holdNextDeletePrefix: null,
+  queued: null,
 );
 
-/// A [ChunkedBackend] over an [InMemoryBackend], and over an [AtomicBackend]
-/// when [atomic] is set.
-InstrumentedSameKeyStack chunkedSameKeyStack({
-  required bool atomic,
-  bool checksum = false,
-}) {
-  final memory = InMemoryBackend();
-  final backing = atomic ? AtomicBackend(memory) : FaultyBackend(memory);
-  final chunked = ChunkedBackend(
-    inner: backing,
-    chunkSize: sameKeyChunkSize,
+/// The check a part-store stack runs after each scenario: no generation holds
+/// a part that no record names, and every record's parts exist as it names
+/// them.
+Future<void> Function() partResidueCheck(
+  PartStoreBackend backend,
+  MemoryPartStore store,
+) => () async {
+  await partStoreSettled(backend);
+  final named = <String, int>{};
+  for (final key in store.recordKeys) {
+    if (key == partStoreFormatMarkKey) continue;
+    final record = await store.readRecord(key);
+    if (record == null) continue;
+    final raw = (jsonDecode(utf8.decode(record.value)) as Map)
+        .cast<String, Object?>();
+    named[raw['generation']! as String] = raw['partCount']! as int;
+  }
+  for (final generation in store.partGenerations) {
+    final expected = named[generation];
+    if (expected == null) {
+      fail('generation $generation holds parts that no record names');
+    }
+    expect(store.partIndices(generation), [
+      for (var i = 0; i < expected; i++) i,
+    ], reason: 'the parts of $generation are the ones its record names');
+  }
+};
+
+/// A [PartStoreBackend] over a [MemoryPartStore].
+InstrumentedSameKeyStack chunkedSameKeyStack({bool checksum = false}) {
+  final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+  final backend = PartStoreBackend(
+    store: store,
+    partSize: sameKeyChunkSize,
     checksum: checksum,
   );
   return (
-    backend: chunked,
-    checkResidue: chunkResidueCheck(chunked, () async {
-      return [for (final info in await memory.list('')) info.key];
-    }),
+    backend: backend,
+    checkResidue: partResidueCheck(backend, store),
     holdNextWriteStreamEnd: null,
     holdNextRangeRead: null,
-    holdNextDeletePrefix: backing.holdNextDeletePrefix,
+    holdNextDeletePrefix: null,
+    queued: null,
   );
 }
+
+/// Whether the battery's prefix-delete hook is offered: the engine has no
+/// hold in its deletePrefix to reach.
+const bool chunkStackHoldsPrefixDelete = false;
 
 /// An [EncryptedBackend] over [inner], with a [FaultyBackend] between them so
 /// the encrypted layer's calls to its inner backend can be held.
 InstrumentedSameKeyStack encryptedSameKeyStack(InstrumentedSameKeyStack inner) {
   final faulty = FaultyBackend(inner.backend);
+  final backend = EncryptedBackend(
+    inner: faulty,
+    encryptor: FakeEncryptor(streamChunkSize: sameKeyEncryptionChunkSize),
+    keyResolver: const FixedKeyResolver('same-key'),
+  );
   return (
-    backend: EncryptedBackend(
-      inner: faulty,
-      encryptor: FakeEncryptor(streamChunkSize: sameKeyEncryptionChunkSize),
-      keyResolver: const FixedKeyResolver('same-key'),
-    ),
+    backend: backend,
     checkResidue: inner.checkResidue,
     holdNextWriteStreamEnd: faulty.holdNextWriteStreamEnd,
     holdNextRangeRead: faulty.holdNextReadRange,
     holdNextDeletePrefix: inner.holdNextDeletePrefix,
+    queued: (key, count) => encryptedBackendQueued(backend, key, count),
   );
 }
 
@@ -75,42 +111,24 @@ void runPureSameKeyBatteries() {
     reportsProgress: false,
   );
   runSameKeyBattery(
-    'ChunkedBackend over InMemory',
-    () => chunkedSameKeyStack(atomic: false),
+    'PartStoreBackend over MemoryPartStore',
+    chunkedSameKeyStack,
     serialisesStreams: false,
-    holdsPrefixDelete: true,
+    holdsPrefixDelete: chunkStackHoldsPrefixDelete,
   );
   runSameKeyBattery(
-    'ChunkedBackend over a chunk store',
-    () => chunkedSameKeyStack(atomic: true),
+    'PartStoreBackend over MemoryPartStore with a checksum',
+    () => chunkedSameKeyStack(checksum: true),
     serialisesStreams: false,
-    holdsPrefixDelete: true,
-  );
-  // The manifest's checksum changes no same-key result.
-  runSameKeyBattery(
-    'ChunkedBackend over InMemory with a checksum',
-    () => chunkedSameKeyStack(atomic: false, checksum: true),
-    serialisesStreams: false,
-    holdsPrefixDelete: true,
-  );
-  runSameKeyBattery(
-    'ChunkedBackend over a chunk store with a checksum',
-    () => chunkedSameKeyStack(atomic: true, checksum: true),
-    serialisesStreams: false,
-    holdsPrefixDelete: true,
+    holdsPrefixDelete: chunkStackHoldsPrefixDelete,
   );
   for (final (name, inner, holdsPrefixDelete)
       in <(String, InstrumentedSameKeyStack Function(), bool)>[
         ('InMemory', memorySameKeyStack, false),
         (
-          'ChunkedBackend over InMemory',
-          () => chunkedSameKeyStack(atomic: false),
-          true,
-        ),
-        (
-          'ChunkedBackend over a chunk store',
-          () => chunkedSameKeyStack(atomic: true),
-          true,
+          'PartStoreBackend over MemoryPartStore',
+          chunkedSameKeyStack,
+          chunkStackHoldsPrefixDelete,
         ),
       ]) {
     runSameKeyBattery(

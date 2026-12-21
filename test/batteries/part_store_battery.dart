@@ -1,0 +1,1631 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/part_store/format/part_store_format.dart'
+    show decodePartStoreFormatMark, encodePartStoreFormatMark;
+import 'package:cellar/src/backends/part_store/part_store_backend.dart'
+    show partStoreFormatMarkKey, partStoreSettled;
+import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
+import 'package:test/test.dart';
+
+import '../harness/hold.dart';
+import '../harness/step_log.dart';
+import '../harness/timeouts.dart';
+
+const _partSize = 64;
+const _limit = 64 * 1024;
+
+Uint8List seq(int n, [int salt = 0]) =>
+    Uint8List.fromList(List.generate(n, (i) => (i + salt) % 251));
+
+/// A [MemoryPartStore] that can fail a chosen mutation, to prove the engine
+/// leaves every object whole and the sweep cleans up after a crash at any
+/// step.
+final class _FaultyPartStore extends MemoryPartStore {
+  _FaultyPartStore() : super(maxValueBytes: _limit);
+
+  int? failAt;
+  int mutations = 0;
+  bool failed = false;
+
+  void _tick() {
+    mutations++;
+    if (failAt != null && mutations == failAt && !failed) {
+      failed = true;
+      throw const WriteError('injected', cause: 'a fault at this step');
+    }
+  }
+
+  @override
+  Future<void> putPart(String generation, int index, Uint8List bytes) {
+    _tick();
+    return super.putPart(generation, index, bytes);
+  }
+
+  @override
+  Future<String?> writeRecord(
+    String key,
+    Uint8List value, {
+    String? ifRev,
+    bool ifAbsent = false,
+  }) {
+    _tick();
+    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+  }
+
+  @override
+  Future<void> deleteRecord(String key, {String? ifRev}) {
+    _tick();
+    return super.deleteRecord(key, ifRev: ifRev);
+  }
+
+  @override
+  Future<void> deletePart(String generation, int index) {
+    _tick();
+    return super.deletePart(generation, index);
+  }
+}
+
+/// A store whose holds are absent or can be held at part index 1.
+final class _ReadHoldStore extends MemoryPartStore {
+  _ReadHoldStore(this.withHolds) : super(maxValueBytes: _limit);
+
+  final bool withHolds;
+  Hold? hold;
+  bool held = false;
+
+  @override
+  PartHolds? get holds => withHolds ? this : null;
+
+  @override
+  Future<Uint8List?> readPart(String generation, int index) async {
+    if (hold != null && index == 1 && !held) {
+      held = true;
+      await hold!.arrive();
+    }
+    return super.readPart(generation, index);
+  }
+}
+
+/// A [MemoryPartStore] that holds a record write and a generation listing so
+/// a sweep's snapshot can be taken between a writer's part put and its commit.
+final class _SnapshotRaceStore extends MemoryPartStore {
+  _SnapshotRaceStore() : super(maxValueBytes: _limit);
+
+  Hold? commitHold;
+  Hold? listHold;
+
+  @override
+  Future<String?> writeRecord(
+    String key,
+    Uint8List value, {
+    String? ifRev,
+    bool ifAbsent = false,
+  }) async {
+    if (key == 'k' && commitHold != null) await commitHold!.arrive();
+    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+  }
+
+  @override
+  Future<PartKeyPage> listGenerations({
+    String? cursor,
+    required int limit,
+  }) async {
+    if (listHold != null) await listHold!.arrive();
+    return super.listGenerations(cursor: cursor, limit: limit);
+  }
+}
+
+/// A [MemoryPartStore] that holds a read and a cleanup's first part delete,
+/// and counts calls that arrive after the backend is closed.
+final class _SelfCleanupProbe extends MemoryPartStore {
+  _SelfCleanupProbe() : super(maxValueBytes: _limit);
+
+  final Hold readGate = Hold();
+  final Hold deleteGate = Hold();
+  bool gateRead = false;
+  bool gateDelete = false;
+  bool closed = false;
+  final List<String> callsAfterClose = [];
+
+  void _note(String call) {
+    if (closed) callsAfterClose.add(call);
+  }
+
+  @override
+  Future<Uint8List?> readPart(String generation, int index) async {
+    _note('readPart $index');
+    if (gateRead && index == 0) {
+      gateRead = false;
+      await readGate.arrive();
+    }
+    return super.readPart(generation, index);
+  }
+
+  @override
+  Future<void> deletePart(String generation, int index) async {
+    _note('deletePart $index');
+    if (gateDelete && index == 0) {
+      gateDelete = false;
+      await deleteGate.arrive();
+    }
+    return super.deletePart(generation, index);
+  }
+}
+
+/// A [MemoryPartStore] that counts record writes made with no condition.
+final class _CountingStore extends MemoryPartStore {
+  _CountingStore() : super(maxValueBytes: _limit);
+
+  int unconditionalWrites = 0;
+
+  @override
+  Future<String?> writeRecord(
+    String key,
+    Uint8List value, {
+    String? ifRev,
+    bool ifAbsent = false,
+  }) {
+    if (ifRev == null && !ifAbsent) unconditionalWrites++;
+    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+  }
+}
+
+/// A source of random numbers that answers the numbers it was given, in order.
+final class _ScriptedRandom implements Random {
+  _ScriptedRandom(Iterable<int> values) : _values = ListQueue.of(values);
+
+  final ListQueue<int> _values;
+
+  @override
+  int nextInt(int max) => _values.removeFirst();
+
+  @override
+  bool nextBool() => throw UnimplementedError();
+
+  @override
+  double nextDouble() => throw UnimplementedError();
+}
+
+/// A store whose next record write or delete can run a hook first, as another
+/// instance writing just before this call lands does.
+final class _HookStore extends MemoryPartStore {
+  _HookStore() : super(maxValueBytes: _limit);
+
+  Future<void> Function()? onWriteRecord;
+  Future<void> Function()? onDeleteRecord;
+
+  @override
+  Future<String?> writeRecord(
+    String key,
+    Uint8List value, {
+    String? ifRev,
+    bool ifAbsent = false,
+  }) async {
+    final hook = onWriteRecord;
+    onWriteRecord = null;
+    if (hook != null) await hook();
+    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+  }
+
+  @override
+  Future<void> deleteRecord(String key, {String? ifRev}) async {
+    final hook = onDeleteRecord;
+    onDeleteRecord = null;
+    if (hook != null) await hook();
+    return super.deleteRecord(key, ifRev: ifRev);
+  }
+}
+
+/// A store whose [failAtDelete]th record delete fails as a store error.
+final class _FailDeleteStore extends MemoryPartStore {
+  _FailDeleteStore() : super(maxValueBytes: _limit);
+
+  int failAtDelete = 0;
+  int deletes = 0;
+
+  @override
+  Future<void> deleteRecord(String key, {String? ifRev}) async {
+    if (failAtDelete > 0 && ++deletes == failAtDelete) {
+      throw const WriteError('injected', cause: 'delete failed');
+    }
+    return super.deleteRecord(key, ifRev: ifRev);
+  }
+}
+
+/// A store that holds the first delete of part 0 of [generation].
+final class _HoldSweepStore extends MemoryPartStore {
+  _HoldSweepStore(this.generation) : super(maxValueBytes: _limit);
+
+  final String generation;
+  final Hold hold = Hold();
+  bool held = false;
+
+  @override
+  Future<void> deletePart(String generation, int index) async {
+    if (generation == this.generation && index == 0 && !held) {
+      held = true;
+      await hold.arrive();
+    }
+    return super.deletePart(generation, index);
+  }
+}
+
+/// A store that throws a failed condition on every conditional write of `k`
+/// once [refuse] is set.
+final class _AlwaysRefuseStore extends MemoryPartStore {
+  _AlwaysRefuseStore() : super(maxValueBytes: _limit);
+
+  bool refuse = false;
+  int refused = 0;
+
+  @override
+  Future<String?> writeRecord(
+    String key,
+    Uint8List value, {
+    String? ifRev,
+    bool ifAbsent = false,
+  }) {
+    if (refuse && key == 'k' && (ifRev != null || ifAbsent)) {
+      refused++;
+      throw PreconditionFailedError(key, expected: ifRev);
+    }
+    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+  }
+}
+
+/// A store that fails one chosen kind of call with an error naming a key the
+/// caller never used, as a backing's own row or record error does.
+final class _FaultingCallStore extends MemoryPartStore {
+  _FaultingCallStore() : super(maxValueBytes: _limit);
+
+  String? failOn;
+
+  static const _row = 'store-row-7';
+
+  @override
+  Future<PartRecord?> readRecord(String key) {
+    if (failOn == 'readRecord') {
+      throw const ReadError(_row, cause: 'injected');
+    }
+    return super.readRecord(key);
+  }
+
+  @override
+  Future<String?> writeRecord(
+    String key,
+    Uint8List value, {
+    String? ifRev,
+    bool ifAbsent = false,
+  }) {
+    if (failOn == 'writeRecord') {
+      throw const WriteError(_row, cause: 'injected');
+    }
+    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+  }
+
+  @override
+  Future<void> deleteRecord(String key, {String? ifRev}) {
+    if (failOn == 'deleteRecord') {
+      throw const WriteError(_row, cause: 'injected');
+    }
+    return super.deleteRecord(key, ifRev: ifRev);
+  }
+
+  @override
+  Future<PartKeyPage> listRecords(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) {
+    if (failOn == 'listRecords') {
+      throw const ReadError(_row, cause: 'injected');
+    }
+    return super.listRecords(prefix, cursor: cursor, limit: limit);
+  }
+
+  @override
+  Future<void> putPart(String generation, int index, Uint8List bytes) {
+    if (failOn == 'putPart') {
+      throw const WriteError(_row, cause: 'injected');
+    }
+    return super.putPart(generation, index, bytes);
+  }
+
+  @override
+  Future<Uint8List?> readPart(String generation, int index) {
+    if (failOn == 'readPart') {
+      throw const ReadError(_row, cause: 'injected');
+    }
+    return super.readPart(generation, index);
+  }
+}
+
+/// The generations of parts that hold at least one part, after a sweep must
+/// be exactly the generations the store's records name.
+Future<void> _expectNoOrphanParts(MemoryPartStore store) async {
+  final named = <String>{};
+  for (final key in store.recordKeys) {
+    if (key == partStoreFormatMarkKey) continue;
+    final record = await store.readRecord(key);
+    if (record == null) continue;
+    final raw = (jsonDecode(utf8.decode(record.value)) as Map)
+        .cast<String, Object?>();
+    named.add(raw['generation']! as String);
+  }
+  expect(store.partGenerations.difference(named), isEmpty);
+  for (final generation in named) {
+    expect(store.partIndices(generation), isNotEmpty);
+  }
+}
+
+/// The laws of the part-store kit (the "part-store kit" section of
+/// ARCHITECTURE) and the engine's own basics. Runs on every platform.
+void runPartStoreBattery() {
+  group('PartStoreBackend', () {
+    late MemoryPartStore store;
+    late PartStoreBackend backend;
+
+    setUp(() {
+      store = MemoryPartStore(maxValueBytes: _limit);
+      backend = PartStoreBackend(store: store, partSize: _partSize);
+    });
+
+    tearDown(() => backend.dispose());
+
+    test('round-trips bytes across boundary sizes', () async {
+      for (final size in [0, 1, 63, 64, 65, 200, 4096]) {
+        final data = seq(size, size);
+        await backend.write('size-$size', data);
+        expect(await backend.read('size-$size'), data, reason: 'size=$size');
+        final streamed = <int>[];
+        await for (final part in backend.readStream('size-$size')) {
+          streamed.addAll(part);
+        }
+        expect(streamed, data, reason: 'streamed size=$size');
+      }
+    });
+
+    test('writeStream produces the same object as write', () async {
+      final data = seq(700, 5);
+      await backend.writeStream('a', Stream.value(data));
+      expect(await backend.read('a'), data);
+    });
+
+    test('readRange reads exact ranges across part boundaries', () async {
+      final data = seq(200, 3);
+      await backend.write('data', data);
+      expect(
+        await backend.readRange('data', start: 60, length: 72),
+        data.sublist(60, 132),
+      );
+      expect(
+        await backend.readRange('data', start: 180, length: 50),
+        data.sublist(180, 200),
+      );
+      expect(await backend.readRange('data', start: 0, length: 0), isEmpty);
+    });
+
+    test('overwrite removes the replaced generation\'s parts and delete '
+        'removes all of them', () async {
+      await backend.write('a', seq(200, 1));
+      expect(store.partCount, 4);
+      await backend.write('a', seq(10, 2));
+      expect(store.partCount, 1);
+      await backend.writeStream('a', Stream.value(seq(200, 3)));
+      expect(store.partCount, 4);
+      await backend.delete('a');
+      await partStoreSettled(backend);
+      expect(store.partCount, 0);
+      expect(await backend.exists('a'), isFalse);
+    });
+
+    test('deletePrefix removes every object under the prefix only', () async {
+      await backend.write('photos/a', seq(100));
+      await backend.write('photos/b', seq(100));
+      await backend.write('docs/c', seq(100));
+      await backend.deletePrefix('photos/');
+      expect(await backend.walkKeys(), ['docs/c']);
+      await partStoreSettled(backend);
+      await _expectNoOrphanParts(store);
+    });
+
+    test('copy keeps the metadata and move copies no part and keeps the '
+        'written time', () async {
+      await backend.write(
+        'from',
+        seq(300, 4),
+        const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+      );
+      store.restampRecord('from', DateTime.utc(2020, 1, 1));
+      final written = (await backend.head('from'))!.lastModified;
+      await backend.copy('from', 'copy');
+      expect(await backend.read('copy'), seq(300, 4));
+      expect((await backend.head('copy'))!.metadata, {'m': '1'});
+      final puts = store.partPuts;
+      await backend.move('from', 'copy2');
+      expect(store.partPuts, puts, reason: 'a move copies no part');
+      expect(await backend.read('copy2'), seq(300, 4));
+      expect((await backend.head('copy2'))!.lastModified, written);
+      expect((await backend.head('copy2'))!.metadata, {'m': '1'});
+      expect(await backend.exists('from'), isFalse);
+    });
+
+    test(
+      'F3: rewriting a record keeps fields the engine does not know',
+      () async {
+        await backend.write(
+          'a',
+          seq(100),
+          const WriteOptions(metadata: {'m': '1'}),
+        );
+        final record = await store.readRecord('a');
+        final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
+            .cast<String, Object?>();
+        raw['futureField'] = 'kept';
+        await store.writeRecord(
+          'a',
+          Uint8List.fromList(utf8.encode(jsonEncode(raw))),
+          ifRev: record.etag,
+        );
+        await backend.replaceMetadata('a', metadata: {'m': '2'});
+        await backend.stamp(
+          'a',
+          agedFrom: DateTime.utc(2024),
+          ifMatch: (await backend.head('a'))!.etag!,
+        );
+        final after = await store.readRecord('a');
+        final decoded = (jsonDecode(utf8.decode(after!.value)) as Map)
+            .cast<String, Object?>();
+        expect(decoded['futureField'], 'kept');
+        expect((await backend.head('a'))!.metadata, {'m': '2'});
+
+        // A write over the record, a copy and a move keep the field too.
+        await backend.write(
+          'a',
+          seq(80),
+          const WriteOptions(metadata: {'m': '3'}),
+        );
+        final rewritten = (jsonDecode(
+          utf8.decode((await store.readRecord('a'))!.value),
+        ) as Map).cast<String, Object?>();
+        expect(rewritten['futureField'], 'kept', reason: 'a write over it');
+
+        await backend.copy('a', 'c');
+        final copied = (jsonDecode(
+          utf8.decode((await store.readRecord('c'))!.value),
+        ) as Map).cast<String, Object?>();
+        expect(copied['futureField'], 'kept', reason: 'a copy');
+
+        await backend.move('c', 'm');
+        final moved = (jsonDecode(
+          utf8.decode((await store.readRecord('m'))!.value),
+        ) as Map).cast<String, Object?>();
+        expect(moved['futureField'], 'kept', reason: 'a move');
+      },
+    );
+
+    test('F4: a record carries the part size it was written with', () async {
+      final small = MemoryPartStore(maxValueBytes: 64 * 1024);
+      final writer = PartStoreBackend(store: small, partSize: 16);
+      addTearDown(writer.dispose);
+      final bytes = seq(100, 7);
+      await writer.write('a', bytes, const WriteOptions(metadata: {'m': '1'}));
+      Future<Map<String, Object?>> rawOf(String key) async =>
+          (jsonDecode(utf8.decode((await small.readRecord(key))!.value)) as Map)
+              .cast<String, Object?>();
+      expect((await rawOf('a'))['partSize'], 16);
+      expect((await rawOf('a'))['partCount'], 7);
+
+      // Another engine with a larger part size reads the record by the size
+      // the record names; a copy keeps it, and a new write uses its own.
+      final reader = PartStoreBackend(store: small, partSize: 64);
+      addTearDown(reader.dispose);
+      expect(await reader.read('a'), bytes);
+      await reader.copy('a', 'b');
+      expect((await rawOf('b'))['partSize'], 16);
+      expect(await reader.read('b'), bytes);
+      await reader.write('c', bytes);
+      expect((await rawOf('c'))['partSize'], 64);
+      expect(await reader.read('c'), bytes);
+    });
+
+    test('age stamp changes neither the etag nor the written time', () async {
+      await backend.write('a', seq(100));
+      final before = (await backend.head('a'))!;
+      final stamp = DateTime.utc(2024, 5, 6);
+      await backend.stamp('a', agedFrom: stamp, ifMatch: before.etag!);
+      final after = (await backend.head('a'))!;
+      expect(after.etag, before.etag);
+      expect(after.lastModified, before.lastModified);
+      expect(after.agedFrom, stamp);
+    });
+
+    test('a restamped record reports its new written time at once', () async {
+      await backend.write('a', seq(10));
+      final when = DateTime.utc(2020, 1, 2, 3, 4, 5);
+      store.restampRecord('a', when);
+      expect((await backend.head('a'))!.lastModified, when);
+      final listed = await backend.listPage('', limit: 5);
+      expect(listed.entries.single.lastModified, when);
+    });
+
+    test(
+      'checksum verify finds a changed part and noChecksum when absent',
+      () async {
+        final checked = PartStoreBackend(
+          store: store,
+          partSize: _partSize,
+          checksum: true,
+          verifyReads: true,
+        );
+        addTearDown(checked.dispose);
+        await checked.write('a', seq(200));
+        expect(await checked.verify('a'), VerifyOutcome.verified);
+        final record = await store.readRecord('a');
+        final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
+            .cast<String, Object?>();
+        store.flipPartByte(raw['generation']! as String, 1);
+        await expectLater(
+          checked.read('a'),
+          throwsA(isA<CorruptedObjectError>()),
+        );
+        await expectLater(
+          checked.verify('a'),
+          throwsA(isA<CorruptedObjectError>()),
+        );
+        await backend.write('plain', seq(10));
+        expect(await backend.verify('plain'), VerifyOutcome.noChecksum);
+      },
+    );
+
+    group('the format mark (ruling b)', () {
+      test('is one reserved record holding a map with the version, never '
+          'listed, and written on the first write', () async {
+        await backend.write('a', seq(10));
+        final raw = jsonDecode(
+          utf8.decode((await store.readRecord(partStoreFormatMarkKey))!.value),
+        );
+        expect(raw, {'v': 1, 'born': 1});
+        final listed = await backend.walkKeys();
+        expect(listed, ['a']);
+        expect(
+          await backend.listPage('', limit: 10),
+          isA<ListPage>().having(
+            (p) => [for (final e in p.entries) e.key],
+            'keys',
+            ['a'],
+          ),
+        );
+      });
+
+      test('a mark without born reads as 1 and a rewrite keeps unknown '
+          'fields', () {
+        final decoded = decodePartStoreFormatMark(
+          utf8.encode(jsonEncode({'v': 1, 'future': 'keep'})),
+        );
+        expect(decoded.born, 1);
+        final rewritten = jsonDecode(
+          utf8.decode(encodePartStoreFormatMark(existing: decoded)),
+        );
+        expect(rewritten, {'v': 1, 'born': 1, 'future': 'keep'});
+        expect(jsonDecode(utf8.decode(encodePartStoreFormatMark(born: 1))), {
+          'v': 1,
+          'born': 1,
+        });
+      });
+
+      test(
+        'a mark of a newer version refuses the store and changes nothing',
+        () async {
+          await backend.write('a', seq(10));
+          final mark = await store.readRecord(partStoreFormatMarkKey);
+          await store.writeRecord(
+            partStoreFormatMarkKey,
+            Uint8List.fromList(utf8.encode(jsonEncode({'v': 2}))),
+            ifRev: mark!.etag,
+          );
+          final beforeKeys = store.recordKeys;
+          final beforeParts = store.partCount;
+          final newer = PartStoreBackend(store: store, partSize: _partSize);
+          addTearDown(newer.dispose);
+          await expectLater(
+            newer.write('b', seq(5)),
+            throwsA(isA<IncompatibleStoreError>()),
+          );
+          await expectLater(
+            newer.exists('a'),
+            throwsA(isA<IncompatibleStoreError>()),
+          );
+          expect(store.recordKeys, beforeKeys);
+          expect(store.partCount, beforeParts);
+
+          // clearBucket (the clearer capability) still works on the newer
+          // store and leaves it at this build's format.
+          await newer.capabilities.clearer!.clear();
+          expect(store.recordCount, 0);
+          expect(store.partCount, 0);
+          await newer.write('b', seq(5));
+          expect(await newer.read('b'), seq(5));
+        },
+      );
+
+      test('deletePrefix deletes objects and leaves the format mark alone; '
+          'clear removes it too', () async {
+        await backend.write('a', seq(10));
+        expect(await store.readRecord(partStoreFormatMarkKey), isNotNull);
+
+        await backend.deletePrefix('');
+        expect(await backend.exists('a'), isFalse);
+        expect(await store.readRecord(partStoreFormatMarkKey), isNotNull);
+
+        await backend.capabilities.clearer!.clear();
+        expect(store.recordCount, 0);
+        expect(store.partCount, 0);
+        expect(await store.readRecord(partStoreFormatMarkKey), isNull);
+        await backend.write('b', seq(4));
+        expect(await backend.read('b'), seq(4));
+      });
+    });
+
+    test(
+      'law 2: metadata that cannot fit is refused before any part is put',
+      () async {
+        final small = MemoryPartStore(maxValueBytes: 400);
+        final tight = PartStoreBackend(store: small, partSize: 64);
+        addTearDown(tight.dispose);
+        final puts = small.partPuts;
+        final matcher = throwsA(
+          isA<WriteError>().having(
+            (e) => e.toString(),
+            'message',
+            allOf(contains('limit'), contains('400')),
+          ),
+        );
+        await expectLater(
+          tight.write('a', seq(10), WriteOptions(metadata: {'big': 'x' * 300})),
+          matcher,
+        );
+        expect(small.partPuts, puts, reason: 'no part was put');
+        expect(small.recordCount, 0);
+        await expectLater(
+          tight.writeStream(
+            'b',
+            Stream.value(seq(10)),
+            WriteOptions(metadata: {'big': 'x' * 300}),
+          ),
+          matcher,
+        );
+        expect(small.partPuts, puts);
+        expect(await tight.exists('b'), isFalse);
+      },
+    );
+
+    test('law 3: the key space is the caller\'s', () async {
+      final keys = ['a', 'a__manifest', 'a__g1__c2', 'a__gallery'];
+      for (final key in keys) {
+        await backend.write(key, seq(100, key.length));
+      }
+      expect(await backend.walkKeys(), keys..sort());
+      for (final key in keys) {
+        expect(await backend.read(key), seq(100, key.length));
+      }
+      await backend.delete('a');
+      await partStoreSettled(backend);
+      for (final key in keys.skip(1)) {
+        expect(await backend.read(key), seq(100, key.length), reason: key);
+      }
+      expect(await backend.walkKeys(), keys.skip(1).toList()..sort());
+    });
+
+    test('law 5: a listing reads no part', () async {
+      for (var i = 0; i < 8; i++) {
+        await backend.write('k$i', seq(200, i));
+      }
+      final reads = store.partReads;
+      final puts = store.partPuts;
+      final listed = await backend.walkKeys();
+      expect(listed, hasLength(8));
+      final withInfo = await backend.listWithInfo();
+      expect(withInfo, hasLength(8));
+      expect(store.partReads, reads, reason: 'a walk reads no part');
+      expect(store.partPuts, puts);
+    });
+
+    group('law 6: a crash at every step leaves each key whole', () {
+      test('write and replace', () async {
+        final old = seq(200, 1);
+        final fresh = seq(130, 7);
+        final clean = _FaultyPartStore();
+        final cb = PartStoreBackend(store: clean, partSize: _partSize);
+        await cb.write('k', old);
+        clean.mutations = 0;
+        await cb.write('k', fresh, const WriteOptions(metadata: {'m': '1'}));
+        final total = clean.mutations;
+        await cb.dispose();
+        expect(total, greaterThan(0));
+        for (var nth = 1; nth <= total; nth++) {
+          final faulty = _FaultyPartStore();
+          final b = PartStoreBackend(store: faulty, partSize: _partSize);
+          await b.write('k', old);
+          faulty.mutations = 0;
+          faulty.failAt = nth;
+          try {
+            await b.write('k', fresh);
+          } on StorageError {
+            // The injected fault.
+          }
+          final reopened = PartStoreBackend(store: faulty, partSize: _partSize);
+          expect(
+            await reopened.read('k'),
+            anyOf(equals(old), equals(fresh)),
+            reason: 'fault $nth: k whole',
+          );
+          await reopened.capabilities.leftovers!.sweep();
+          await _expectNoOrphanParts(faulty);
+          await reopened.dispose();
+          await b.dispose();
+        }
+      });
+
+      test('delete', () async {
+        final data = seq(150, 2);
+        final clean = _FaultyPartStore();
+        final cb = PartStoreBackend(store: clean, partSize: _partSize);
+        await cb.write('k', data);
+        clean.mutations = 0;
+        await cb.delete('k');
+        final total = clean.mutations;
+        await cb.dispose();
+        for (var nth = 1; nth <= total; nth++) {
+          final faulty = _FaultyPartStore();
+          final b = PartStoreBackend(store: faulty, partSize: _partSize);
+          await b.write('k', data);
+          faulty.mutations = 0;
+          faulty.failAt = nth;
+          try {
+            await b.delete('k');
+          } on StorageError {
+            // The injected fault.
+          }
+          final reopened = PartStoreBackend(store: faulty, partSize: _partSize);
+          if (await reopened.exists('k')) {
+            expect(await reopened.read('k'), data, reason: 'fault $nth');
+          }
+          await reopened.capabilities.leftovers!.sweep();
+          await _expectNoOrphanParts(faulty);
+          await reopened.dispose();
+          await b.dispose();
+        }
+      });
+
+      test('move', () async {
+        final data = seq(150, 3);
+        final clean = _FaultyPartStore();
+        final cb = PartStoreBackend(store: clean, partSize: _partSize);
+        await cb.write('from', data);
+        clean.mutations = 0;
+        await cb.move('from', 'to');
+        final total = clean.mutations;
+        await cb.dispose();
+        expect(total, greaterThan(0));
+        for (var nth = 1; nth <= total; nth++) {
+          final faulty = _FaultyPartStore();
+          final b = PartStoreBackend(store: faulty, partSize: _partSize);
+          await b.write('from', data);
+          faulty.mutations = 0;
+          faulty.failAt = nth;
+          try {
+            await b.move('from', 'to');
+          } on StorageError {
+            // The injected fault.
+          }
+          final reopened = PartStoreBackend(store: faulty, partSize: _partSize);
+          final atFrom = await reopened.exists('from');
+          final atTo = await reopened.exists('to');
+          expect(atFrom || atTo, isTrue, reason: 'fault $nth');
+          if (atTo) expect(await reopened.read('to'), data);
+          if (atFrom) expect(await reopened.read('from'), data);
+          await reopened.capabilities.leftovers!.sweep();
+          await _expectNoOrphanParts(faulty);
+          await reopened.dispose();
+          await b.dispose();
+        }
+      });
+    });
+
+    test('law 7: one conditional write decides between two writers', () async {
+      final shared = _CountingStore();
+      final a = PartStoreBackend(store: shared, partSize: _partSize);
+      final b = PartStoreBackend(store: shared, partSize: _partSize);
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+      final one = seq(300, 1);
+      final two = seq(300, 2);
+      await Future.wait([a.write('k', one), b.write('k', two)]);
+      final got = await a.read('k');
+      expect(got, anyOf(equals(one), equals(two)), reason: 'one whole object');
+      expect(
+        shared.unconditionalWrites,
+        0,
+        reason: 'every commit names the revision or absence it replaces',
+      );
+      await a.capabilities.leftovers!.sweep();
+      await _expectNoOrphanParts(shared);
+    });
+
+    test('law 8: a store with no conditional write answers conditions false '
+        'and refuses conditional calls', () async {
+      final plain = MemoryPartStore(maxValueBytes: _limit, conditions: false);
+      final b = PartStoreBackend(store: plain, partSize: _partSize);
+      addTearDown(b.dispose);
+      expect(b.capabilities.conditions, isFalse);
+      expect(b.capabilities.ageStamps, isNull);
+      await b.write('a', seq(10));
+      expect((await b.head('a'))!.etag, isNull);
+      expect(await b.read('a'), seq(10));
+      for (final call in <Future<Object?> Function()>[
+        () => b.write('b', seq(5), const WriteOptions(ifAbsent: true)),
+        () => b.write('a', seq(5), const WriteOptions(ifMatch: 'x')),
+        () => b.writeStream(
+          'b',
+          Stream.value(seq(5)),
+          const WriteOptions(ifAbsent: true),
+        ),
+        () => b.delete('a', ifMatch: 'x'),
+        () => b.replaceMetadata('a', metadata: {}, ifMatch: 'x'),
+      ]) {
+        await expectLater(
+          call(),
+          throwsA(
+            isA<CapabilityMissingError>().having(
+              (e) => e.capability,
+              'capability',
+              'conditions',
+            ),
+          ),
+        );
+      }
+      expect(await b.read('a'), seq(10));
+      expect(await b.exists('b'), isFalse);
+    });
+
+    group('law 9: a reader in another instance sees one whole object', () {
+      for (final withHolds in [false, true]) {
+        test(
+          withHolds
+              ? 'with holds: the old bytes, whole'
+              : 'without holds: the old bytes whole or a clean error',
+          () async {
+            final shared = _ReadHoldStore(withHolds);
+            final reader = PartStoreBackend(store: shared, partSize: _partSize);
+            final writer = PartStoreBackend(store: shared, partSize: _partSize);
+            addTearDown(reader.dispose);
+            addTearDown(writer.dispose);
+            final old = seq(300, 1);
+            final fresh = seq(300, 2);
+            await writer.write('k', old);
+            final hold = Hold();
+            shared.hold = hold;
+            final pending = reader.read('k');
+            await hold.reached.boundedStep(
+              const Duration(seconds: 5),
+              'the read reaches its held part',
+            );
+            await writer.write('k', fresh);
+            hold.release();
+            if (withHolds) {
+              expect(await pending, old);
+            } else {
+              try {
+                expect(await pending, anyOf(equals(old), equals(fresh)));
+              } on ObjectNotFoundError {
+                // The stated error when another instance replaced the object.
+              }
+            }
+            await writer.capabilities.leftovers!.sweep();
+            await partStoreSettled(writer);
+            await partStoreSettled(reader);
+            expect(await writer.read('k'), fresh);
+            await _expectNoOrphanParts(shared);
+          },
+        );
+      }
+    });
+
+    test('a sweep never removes a part of a generation a record names, '
+        'whatever moment its snapshot was taken', () async {
+      final racing = _SnapshotRaceStore();
+      final writer = PartStoreBackend(store: racing, partSize: _partSize);
+      final sweeper = PartStoreBackend(store: racing, partSize: _partSize);
+      addTearDown(writer.dispose);
+      addTearDown(sweeper.dispose);
+      final commitHold = Hold();
+      final listHold = Hold();
+      racing.commitHold = commitHold;
+      racing.listHold = listHold;
+      final data = seq(200, 1);
+      final writing = writer.write('k', data);
+      await commitHold.reached.boundedStep(
+        const Duration(seconds: 5),
+        'the write reaches its record commit',
+      );
+      final sweeping = sweeper.capabilities.leftovers!.sweep();
+      await listHold.reached.boundedStep(
+        const Duration(seconds: 5),
+        'the sweep lists its generations',
+      );
+      commitHold.release();
+      await writing.boundedStep(
+        const Duration(seconds: 5),
+        'the write commits',
+      );
+      listHold.release();
+      await sweeping.boundedStep(
+        const Duration(seconds: 5),
+        'the sweep finishes',
+      );
+      expect(await writer.read('k'), data);
+    }, timeout: t(30));
+
+    test('law 11: a sweep leaves no part that no record names', () async {
+      for (var i = 0; i < 5; i++) {
+        await backend.write('k$i', seq(100, i));
+      }
+      await backend.delete('k2');
+      await partStoreSettled(backend);
+      await store.putPart('orphan-generation', 0, seq(10, 9));
+      expect(store.partGenerations, contains('orphan-generation'));
+      final letGo = await store.tryExclusive('held-generation');
+      expect(letGo, isNotNull);
+      await store.putPart('held-generation', 0, seq(10, 8));
+      await backend.capabilities.leftovers!.sweep();
+      expect(
+        store.partGenerations,
+        contains('held-generation'),
+        reason: 'a generation a filler holds is left to it',
+      );
+      await letGo!();
+      await backend.capabilities.leftovers!.sweep();
+      await _expectNoOrphanParts(store);
+    });
+
+    test('a failed commit deletes the parts it put', () async {
+      final failStore = _HookStore();
+      final b = PartStoreBackend(store: failStore, partSize: _partSize);
+      addTearDown(b.dispose);
+      final old = seq(200, 1);
+      await b.write('k', old);
+      final oldParts = failStore.partCount;
+      final oldGenerations = Set<String>.of(failStore.partGenerations);
+      failStore.onWriteRecord = () async =>
+          throw const WriteError('injected', cause: 'commit failed');
+      await expectLater(b.write('k', seq(130, 2)), throwsA(isA<WriteError>()));
+      expect(failStore.partCount, oldParts);
+      expect(failStore.partGenerations, oldGenerations);
+      expect(await b.read('k'), old);
+      await b.write('k', seq(130, 2));
+      expect(await b.read('k'), seq(130, 2));
+    });
+
+    test(
+      'a missing part is a CorruptedObjectError naming the key and part',
+      () async {
+        await backend.write('k', seq(200, 1));
+        final record = await store.readRecord('k');
+        final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
+            .cast<String, Object?>();
+        await store.deletePart(raw['generation']! as String, 1);
+        final error = throwsA(
+          isA<CorruptedObjectError>()
+              .having((e) => e.key, 'key', 'k')
+              .having((e) => e.cause, 'cause', contains('Missing part 1')),
+        );
+        await expectLater(backend.read('k'), error);
+        await expectLater(
+          backend.readStream('k').toList(),
+          throwsA(isA<CorruptedObjectError>().having((e) => e.key, 'key', 'k')),
+        );
+        await expectLater(
+          backend.readRange('k', start: 70, length: 10),
+          throwsA(isA<CorruptedObjectError>().having((e) => e.key, 'key', 'k')),
+        );
+      },
+    );
+
+    test('a conditional write, an ifAbsent write and a delete that lose the '
+        'race name both etags and put nothing', () async {
+      final shared = _HookStore();
+      final a = PartStoreBackend(store: shared, partSize: _partSize);
+      final b = PartStoreBackend(store: shared, partSize: _partSize);
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+      final old = seq(200, 1);
+      final fresh = seq(70, 3);
+      await a.write('k', old);
+      final etag = (await a.head('k'))!.etag;
+      final putsBefore = shared.partPuts;
+
+      shared.onWriteRecord = () => b.write('k', fresh);
+      Object? error;
+      try {
+        await a.write('k', seq(130, 2), WriteOptions(ifMatch: etag));
+      } on Object catch (e) {
+        error = e;
+      }
+      expect(error, isA<PreconditionFailedError>());
+      final theirs = (await b.head('k'))!.etag;
+      expect((error! as PreconditionFailedError).key, 'k');
+      expect((error as PreconditionFailedError).expected, etag);
+      expect(error.actual, theirs);
+      expect(await b.read('k'), fresh);
+      expect(
+        shared.partPuts - putsBefore,
+        3 + 2,
+        reason: 'every part is put once; a lost round re-commits only',
+      );
+      await a.capabilities.leftovers!.sweep();
+      await partStoreSettled(a);
+      await partStoreSettled(b);
+      await _expectNoOrphanParts(shared);
+
+      shared.onWriteRecord = () => b.write('j', fresh);
+      Object? absentError;
+      try {
+        await a.write('j', seq(130, 2), const WriteOptions(ifAbsent: true));
+      } on Object catch (e) {
+        absentError = e;
+      }
+      expect(absentError, isA<PreconditionFailedError>());
+      final absent = absentError! as PreconditionFailedError;
+      final jEtag = (await b.head('j'))!.etag;
+      expect(absent.expected, isNull);
+      expect(absent.actual, jEtag);
+      expect(await b.read('j'), fresh);
+
+      await a.write('d', old);
+      final dEtag = (await a.head('d'))!.etag;
+      shared.onDeleteRecord = () => b.write('d', fresh);
+      Object? deleteError;
+      try {
+        await a.delete('d', ifMatch: dEtag);
+      } on Object catch (e) {
+        deleteError = e;
+      }
+      expect(deleteError, isA<PreconditionFailedError>());
+      final deleted = deleteError! as PreconditionFailedError;
+      expect(deleted.expected, dEtag);
+      expect(deleted.actual, (await b.head('d'))!.etag);
+      expect(await b.read('d'), fresh);
+      await partStoreSettled(a);
+      await partStoreSettled(b);
+      await _expectNoOrphanParts(shared);
+    });
+
+    test('a metadata change that loses a round keeps the newer record\'s '
+        'generation and applies its metadata', () async {
+      final shared = _HookStore();
+      final a = PartStoreBackend(store: shared, partSize: _partSize);
+      final b = PartStoreBackend(store: shared, partSize: _partSize);
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+      await a.write(
+        'k',
+        seq(200, 1),
+        const WriteOptions(metadata: {'m': 'old'}),
+      );
+      final fresh = seq(70, 2);
+      String? generationAfterWrite;
+      shared.onWriteRecord = () async {
+        await b.write('k', fresh, const WriteOptions(metadata: {'from': 'b'}));
+        final record = await shared.readRecord('k');
+        final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
+            .cast<String, Object?>();
+        generationAfterWrite = raw['generation']! as String;
+      };
+      await a.replaceMetadata('k', metadata: {'m': 'new'});
+      expect(generationAfterWrite, isNotNull);
+      final record = await shared.readRecord('k');
+      final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
+          .cast<String, Object?>();
+      expect(raw['generation'], generationAfterWrite);
+      expect(await a.read('k'), fresh);
+      expect((await a.head('k'))!.metadata, {'m': 'new'});
+      await partStoreSettled(a);
+      await partStoreSettled(b);
+      await _expectNoOrphanParts(shared);
+    });
+
+    test('a deletePrefix that fails midway leaves every listed key whole and '
+        'a retry clears', () async {
+      final failStore = _FailDeleteStore();
+      final b = PartStoreBackend(store: failStore, partSize: _partSize);
+      addTearDown(b.dispose);
+      final data = {for (var i = 0; i < 5; i++) 'p$i': seq(100, i)};
+      for (final entry in data.entries) {
+        await b.write(entry.key, entry.value);
+      }
+      failStore.failAtDelete = 3;
+      await expectLater(b.deletePrefix('p'), throwsA(isA<WriteError>()));
+      final listed = await b.walkKeys();
+      expect(listed, isNotEmpty);
+      expect(listed.length, lessThan(5));
+      for (final key in listed) {
+        expect(await b.read(key), data[key], reason: key);
+      }
+      failStore.failAtDelete = 0;
+      await b.deletePrefix('p');
+      expect(await b.walkKeys(), isEmpty);
+      await partStoreSettled(b);
+      await b.capabilities.leftovers!.sweep();
+      await _expectNoOrphanParts(failStore);
+    });
+
+    test('law 9: a reader in another instance sees one whole object when the '
+        'other deletes it', () async {
+      for (final withHolds in [false, true]) {
+        final shared = _ReadHoldStore(withHolds);
+        final reader = PartStoreBackend(store: shared, partSize: _partSize);
+        final writer = PartStoreBackend(store: shared, partSize: _partSize);
+        addTearDown(reader.dispose);
+        addTearDown(writer.dispose);
+        final old = seq(300, 1);
+        await writer.write('k', old);
+        final hold = Hold();
+        shared.hold = hold;
+        final pending = reader.read('k');
+        await hold.reached.boundedStep(
+          const Duration(seconds: 5),
+          'the read reaches its held part',
+        );
+        await writer.delete('k');
+        hold.release();
+        if (withHolds) {
+          expect(await pending, old);
+        } else {
+          try {
+            expect(await pending, old);
+          } on ObjectNotFoundError {
+            // The stated error when another instance deleted the object.
+          }
+        }
+        await writer.capabilities.leftovers!.sweep();
+        await partStoreSettled(writer);
+        await partStoreSettled(reader);
+        expect(await writer.exists('k'), isFalse);
+        await _expectNoOrphanParts(shared);
+      }
+    });
+
+    test('law 12: the engine draws a generation no filler holds, and fails '
+        'after eight', () async {
+      final drawStore = _HookStore();
+      final b = PartStoreBackend(store: drawStore, partSize: _partSize);
+      addTearDown(b.dispose);
+      final saved = PartStoreBackend.random;
+      addTearDown(() => PartStoreBackend.random = saved);
+      String token(int first) =>
+          '${first.toRadixString(16).padLeft(8, '0')}${'0' * 24}';
+      final letGo = await drawStore.tryExclusive(token(0));
+      expect(letGo, isNotNull);
+      PartStoreBackend.random = _ScriptedRandom([
+        0, 0, 0, 0, // the held generation
+        1, 0, 0, 0, // the free one it draws next
+        0, 0, 0, // the new record's revision
+      ]);
+      await b.writeStream('k', Stream.value(seq(100, 1)));
+      final record = await drawStore.readRecord('k');
+      final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
+          .cast<String, Object?>();
+      expect(raw['generation'], token(1));
+      expect(await b.read('k'), seq(100, 1));
+      await letGo!();
+
+      final releases = <Future<void> Function()>[];
+      for (var i = 0; i < 8; i++) {
+        final release = await drawStore.tryExclusive(token(i));
+        expect(release, isNotNull);
+        releases.add(release!);
+      }
+      PartStoreBackend.random = _ScriptedRandom([
+        for (var i = 0; i < 8; i++) ...[i, 0, 0, 0],
+      ]);
+      await expectLater(
+        b.writeStream('j', Stream.value(seq(10, 2))),
+        throwsA(
+          isA<WriteError>().having(
+            (e) => e.cause,
+            'cause',
+            contains('no free generation'),
+          ),
+        ),
+      );
+      expect(await b.exists('j'), isFalse);
+      expect(drawStore.partGenerations.where((g) => g != token(1)), isEmpty);
+      for (final release in releases) {
+        await release();
+      }
+    });
+
+    test('dispose waits for the background cleanup it started', () async {
+      final probe = _SelfCleanupProbe();
+      final backend = PartStoreBackend(store: probe, partSize: _partSize);
+      addTearDown(backend.dispose);
+      await backend.write('k', seq(_partSize + 36, 1));
+      probe.gateRead = true;
+      final reading = backend.read('k');
+      await probe.readGate.reached.boundedStep(
+        const Duration(seconds: 5),
+        'the read is held',
+      );
+      await backend.write('k', seq(_partSize + 20, 2));
+      probe.gateDelete = true;
+      probe.readGate.release();
+      await reading.boundedStep(const Duration(seconds: 5), 'the read ends');
+      await probe.deleteGate.reached.boundedStep(
+        const Duration(seconds: 5),
+        'the background cleanup reaches its delete',
+      );
+      var disposed = false;
+      final disposing = backend.dispose().then((_) => disposed = true);
+      await eventLoopTurn();
+      expect(
+        disposed,
+        isFalse,
+        reason: 'dispose waits for the cleanup it started',
+      );
+      probe.deleteGate.release();
+      await disposing.boundedStep(const Duration(seconds: 5), 'dispose ends');
+      probe.closed = true;
+      expect(probe.callsAfterClose, isEmpty);
+    }, timeout: t(30));
+
+    test('dispose waits for the sweep page in flight and stops before the '
+        'next one', () async {
+      final sweepStore = _HoldSweepStore('orphan-a');
+      final b = PartStoreBackend(store: sweepStore, partSize: _partSize);
+      await b.write('k', seq(100, 1));
+      await partStoreSettled(b);
+      await sweepStore.putPart('orphan-a', 0, seq(10, 1));
+      await sweepStore.putPart('orphan-z', 0, seq(10, 2));
+      final sweeping = b.capabilities.leftovers!.sweep();
+      await sweepStore.hold.reached.boundedStep(
+        const Duration(seconds: 5),
+        'the sweep reaches its held delete',
+      );
+      var disposed = false;
+      final disposing = b.dispose().then((_) => disposed = true);
+      await eventLoopTurn();
+      expect(disposed, isFalse, reason: 'dispose waits for the page in flight');
+      sweepStore.hold.release();
+      await disposing.boundedStep(
+        const Duration(seconds: 5),
+        'the dispose finishes',
+      );
+      await sweeping.boundedStep(
+        const Duration(seconds: 5),
+        'the sweep finishes',
+      );
+      expect(sweepStore.partGenerations, isNot(contains('orphan-a')));
+      expect(
+        sweepStore.partGenerations,
+        contains('orphan-z'),
+        reason: 'the next page waits for the next sweep',
+      );
+    });
+
+    test('a reader that arrives while a commit holds the record reads the '
+        'old object whole, then the new one', () async {
+      final shared = _HookStore();
+      final writer = PartStoreBackend(store: shared, partSize: _partSize);
+      final reader = PartStoreBackend(store: shared, partSize: _partSize);
+      addTearDown(writer.dispose);
+      addTearDown(reader.dispose);
+      final old = seq(200, 1);
+      final fresh = seq(130, 2);
+      await writer.write('k', old);
+      Uint8List? during;
+      shared.onWriteRecord = () async {
+        during = await reader.read('k');
+      };
+      await writer.write('k', fresh);
+      expect(during, old, reason: 'the old object whole during the commit');
+      expect(await reader.read('k'), fresh);
+      await writer.capabilities.leftovers!.sweep();
+      await partStoreSettled(writer);
+      await partStoreSettled(reader);
+      await _expectNoOrphanParts(shared);
+    });
+
+    test('an error names the caller\'s key through every part put of write '
+        'and writeStream', () async {
+      for (final streamed in [false, true]) {
+        final failStore = _FaultingCallStore();
+        final b = PartStoreBackend(store: failStore, partSize: _partSize);
+        addTearDown(b.dispose);
+        await b.write('dir/k', seq(200, 1));
+        final old = await b.read('dir/k');
+        failStore.failOn = 'putPart';
+        final matcher = throwsA(
+          isA<WriteError>().having((e) => e.key, 'key', 'dir/k'),
+        );
+        if (streamed) {
+          await expectLater(
+            b.writeStream('dir/k', Stream.value(seq(130, 2))),
+            matcher,
+          );
+        } else {
+          await expectLater(b.write('dir/k', seq(130, 2)), matcher);
+        }
+        failStore.failOn = null;
+        expect(await b.read('dir/k'), old);
+        await b.capabilities.leftovers!.sweep();
+        await partStoreSettled(b);
+        await _expectNoOrphanParts(failStore);
+      }
+    });
+
+    test('an error names the caller\'s key through every part read of read, '
+        'readRange and readStream', () async {
+      final failStore = _FaultingCallStore();
+      final b = PartStoreBackend(store: failStore, partSize: _partSize);
+      addTearDown(b.dispose);
+      await b.write('dir/k', seq(200, 1));
+      failStore.failOn = 'readPart';
+      final matcher = throwsA(
+        isA<ReadError>().having((e) => e.key, 'key', 'dir/k'),
+      );
+      await expectLater(b.read('dir/k'), matcher);
+      await expectLater(b.readRange('dir/k', start: 0, length: 10), matcher);
+      await expectLater(b.readStream('dir/k').toList(), matcher);
+    });
+
+    test('an error names the caller\'s key for the record write of '
+        'replaceMetadata and the record delete of delete', () async {
+      final failStore = _FaultingCallStore();
+      final b = PartStoreBackend(store: failStore, partSize: _partSize);
+      addTearDown(b.dispose);
+      await b.write('dir/k', seq(200, 1));
+      failStore.failOn = 'writeRecord';
+      await expectLater(
+        b.replaceMetadata('dir/k', metadata: {'m': '1'}),
+        throwsA(isA<WriteError>().having((e) => e.key, 'key', 'dir/k')),
+      );
+      failStore.failOn = 'deleteRecord';
+      await expectLater(
+        b.delete('dir/k'),
+        throwsA(isA<WriteError>().having((e) => e.key, 'key', 'dir/k')),
+      );
+      failStore.failOn = null;
+      expect(await b.read('dir/k'), seq(200, 1));
+    });
+
+    test('a copy error names the source key for a read and the destination '
+        'key for a part put', () async {
+      final failStore = _FaultingCallStore();
+      final b = PartStoreBackend(store: failStore, partSize: _partSize);
+      addTearDown(b.dispose);
+      await b.write('dir/k', seq(200, 1));
+      failStore.failOn = 'readPart';
+      await expectLater(
+        b.copy('dir/k', 'dir/copy'),
+        throwsA(isA<ReadError>().having((e) => e.key, 'key', 'dir/k')),
+      );
+      failStore.failOn = 'putPart';
+      await expectLater(
+        b.copy('dir/k', 'dir/copy'),
+        throwsA(isA<WriteError>().having((e) => e.key, 'key', 'dir/copy')),
+      );
+      failStore.failOn = null;
+      expect(await b.exists('dir/copy'), isFalse);
+      expect(await b.read('dir/k'), seq(200, 1));
+    });
+
+    test('a list or deletePrefix error names the prefix', () async {
+      final failStore = _FaultingCallStore();
+      final b = PartStoreBackend(store: failStore, partSize: _partSize);
+      addTearDown(b.dispose);
+      await b.write('p/k', seq(100, 1));
+      failStore.failOn = 'listRecords';
+      await expectLater(
+        b.listPage('p/', limit: 10),
+        throwsA(isA<ReadError>().having((e) => e.key, 'key', 'p/')),
+      );
+      await expectLater(
+        b.deletePrefix('p/'),
+        throwsA(isA<ReadError>().having((e) => e.key, 'key', 'p/')),
+      );
+      failStore.failOn = 'deleteRecord';
+      await expectLater(
+        b.deletePrefix('p/'),
+        throwsA(isA<WriteError>().having((e) => e.key, 'key', 'p/')),
+      );
+      failStore.failOn = null;
+      await b.deletePrefix('p/');
+      expect(await b.exists('p/k'), isFalse);
+      await partStoreSettled(b);
+      await b.capabilities.leftovers!.sweep();
+      await _expectNoOrphanParts(failStore);
+    });
+
+    test('a store that always fails the check gives a WriteError after 32 '
+        'rounds and leaves no part behind', () async {
+      final refuseStore = _AlwaysRefuseStore();
+      final b = PartStoreBackend(store: refuseStore, partSize: _partSize);
+      addTearDown(b.dispose);
+      final old = seq(10, 1);
+      await b.write('k', old);
+      final partsBefore = refuseStore.partCount;
+      refuseStore.refuse = true;
+      await expectLater(
+        b.write('k', seq(200, 2)),
+        throwsA(
+          isA<WriteError>().having(
+            (e) => e.cause,
+            'cause',
+            contains('kept changing'),
+          ),
+        ),
+      );
+      expect(refuseStore.refused, 32);
+      expect(refuseStore.partCount, partsBefore);
+      expect(await b.read('k'), old);
+      await partStoreSettled(b);
+      await b.capabilities.leftovers!.sweep();
+      await _expectNoOrphanParts(refuseStore);
+    });
+
+    test('two instances that each add one to a counter make every increment '
+        'count', () async {
+      final shared = MemoryPartStore(maxValueBytes: _limit);
+      final a = PartStoreBackend(store: shared, partSize: _partSize);
+      final b = PartStoreBackend(store: shared, partSize: _partSize);
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+      Uint8List text(int value) => Uint8List.fromList('$value'.codeUnits);
+
+      Future<void> viaMetadata(PartStoreBackend layer) async {
+        for (var i = 0; i < 500; i++) {
+          for (var attempt = 0; attempt < 10000; attempt++) {
+            final info = (await layer.head('n'))!;
+            final value = int.parse(info.metadata['n']!);
+            try {
+              await layer.write(
+                'n',
+                text(value + 1),
+                WriteOptions(
+                  metadata: {'n': '${value + 1}'},
+                  ifMatch: info.etag,
+                ),
+              );
+              break;
+            } on PreconditionFailedError {
+              continue;
+            }
+          }
+        }
+      }
+
+      await a.write('n', text(0), const WriteOptions(metadata: {'n': '0'}));
+      await Future.wait([viaMetadata(a), viaMetadata(b)]);
+      expect(String.fromCharCodes(await a.read('n')), '1000');
+      expect((await a.head('n'))!.metadata, {'n': '1000'});
+
+      Future<void> viaBytes(PartStoreBackend layer) async {
+        for (var i = 0; i < 500; i++) {
+          for (var attempt = 0; attempt < 10000; attempt++) {
+            final etag = (await layer.head('m'))!.etag;
+            final value = int.parse(
+              String.fromCharCodes(await layer.read('m')),
+            );
+            try {
+              await layer.write(
+                'm',
+                text(value + 1),
+                WriteOptions(ifMatch: etag),
+              );
+              break;
+            } on PreconditionFailedError {
+              continue;
+            }
+          }
+        }
+      }
+
+      await a.write('m', text(0));
+      await Future.wait([viaBytes(a), viaBytes(b)]);
+      expect(String.fromCharCodes(await a.read('m')), '1000');
+      await a.capabilities.leftovers!.sweep();
+      await partStoreSettled(a);
+      await partStoreSettled(b);
+      await _expectNoOrphanParts(shared);
+    }, timeout: t(20));
+
+    test('patchMetadata of different names from two Cellars at once keeps '
+        'both', () async {
+      final shared = MemoryPartStore(maxValueBytes: _limit);
+      final a = PartStoreBackend(store: shared, partSize: _partSize);
+      final b = PartStoreBackend(store: shared, partSize: _partSize);
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+      final cellarA = Cellar.withBackends({
+        'default': a,
+      }, defaultBucket: 'default');
+      final cellarB = Cellar.withBackends({
+        'default': b,
+      }, defaultBucket: 'default');
+      await cellarA.open();
+      await cellarB.open();
+      addTearDown(cellarA.dispose);
+      addTearDown(cellarB.dispose);
+      for (var round = 0; round < 200; round++) {
+        await a.write(
+          'k',
+          seq(100, round),
+          const WriteOptions(metadata: {'keep': 'me'}),
+        );
+        await Future.wait([
+          cellarA.patchMetadata('k', set: {'a': '$round'}),
+          cellarB.patchMetadata('k', set: {'b': '$round'}),
+        ]);
+        expect((await a.head('k'))!.metadata, {
+          'keep': 'me',
+          'a': '$round',
+          'b': '$round',
+        }, reason: 'round $round');
+      }
+      expect(await a.read('k'), seq(100, 199));
+    }, timeout: t(20));
+  });
+
+  group('PartStoreBackend on a capped fake (law 1)', () {
+    for (final limit in [1024, 400 * 1024, 1024 * 1024]) {
+      test('N of $limit bytes: objects from 0 to many times N, largest '
+          'value at most N', () async {
+        final store = MemoryPartStore(maxValueBytes: limit);
+        final backend = PartStoreBackend(store: store);
+        addTearDown(backend.dispose);
+        final sizes = [0, 1, limit ~/ 2, limit, limit + 1, limit * 3 + 7];
+        for (var i = 0; i < sizes.length; i++) {
+          final data = Uint8List.fromList(
+            List.generate(sizes[i].clamp(0, 200000), (j) => (j + i) % 251),
+          );
+          await backend.write('k$i', data);
+          expect(
+            await backend.read('k$i'),
+            data,
+            reason: 'size ${data.length}',
+          );
+        }
+        expect(store.largestValue, lessThanOrEqualTo(limit));
+      });
+    }
+  });
+}
+
+extension on PartStoreBackend {
+  Future<List<String>> walkKeys() async {
+    final keys = <String>[];
+    await for (final entry in walk('')) {
+      keys.add(entry.key);
+    }
+    return keys..sort();
+  }
+
+  Future<List<ObjectInfo>> listWithInfo() async {
+    final out = <ObjectInfo>[];
+    String? cursor;
+    do {
+      final page = await listPage('', cursor: cursor, limit: 3, withInfo: true);
+      out.addAll([for (final e in page.entries) e.info!]);
+      cursor = page.cursor;
+    } while (cursor != null);
+    return out;
+  }
+}

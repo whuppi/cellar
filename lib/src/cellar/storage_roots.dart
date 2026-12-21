@@ -1,27 +1,36 @@
-/// The two native directories a default-constructed `Cellar` places
-/// buckets under, resolved once per cellar.
+/// The folders a cellar that keeps files places buckets under, resolved once per
+/// cellar, each named by what the system does with the files in it.
 ///
-/// `support` holds persistent buckets; `cache` holds buckets whose
-/// `Lifecycle.inCacheRoot` is true (iOS/Android may evict there). On web
-/// the default constructor uses IndexedDB and never consults roots.
+/// `persistent` holds persistent buckets. `purgeable` holds buckets whose
+/// `Lifecycle.purgeable` is true: the system may delete them to free space.
+/// `noBackup` is optional. It holds buckets whose `BucketConfig.excludeFromBackup`
+/// is true, where the system's backup skips the folder and no flag is needed;
+/// a system with no such folder leaves it null. A store that keeps no files
+/// never consults roots.
 ///
 /// The core never guesses these — no HOME/XDG/APPDATA conventions, no
-/// plugin asks. Native cellars require them explicitly: Flutter apps
-/// get them resolved by `package:cellar_flutter`'s `openCellar`;
-/// servers and CLIs pass their configured data directories (or use
-/// `Cellar.atPath` for a single explicit root).
+/// plugin asks. A cellar that keeps files requires them explicitly: Flutter
+/// apps get them resolved by `package:cellar_flutter`'s `openCellar`;
+/// servers and CLIs pass their configured data directories.
 ///
 /// This type is the whole of "where": the app says it, and this package
 /// only decides how to store under it. Code that finds a folder does not
 /// belong in this package; `docs/ARCHITECTURE.md`, "How and where", has
 /// the rule.
 class StorageRoots {
-  /// Both directories, absolute native paths without trailing slashes.
-  const StorageRoots({required this.support, required this.cache});
+  /// The folders, as absolute paths without trailing slashes.
+  const StorageRoots({
+    required this.persistent,
+    required this.purgeable,
+    this.noBackup,
+  });
 
-  /// Root for persistent buckets.
-  final String support;
+  /// Folder for persistent buckets.
+  final String persistent;
 
-  /// Root for buckets whose `Lifecycle.inCacheRoot` is true.
-  final String cache;
+  /// Folder for buckets whose `Lifecycle.purgeable` is true.
+  final String purgeable;
+
+  /// Folder for buckets the system's backup must skip, where no flag does it.
+  final String? noBackup;
 }

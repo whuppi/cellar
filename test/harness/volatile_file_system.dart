@@ -4,7 +4,9 @@ import 'dart:io' show FileSystemException, OSError, PathNotFoundException;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/core/clock.dart';
 import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/event_loop/event_loop.dart';
 
 /// Thrown by every call of a [VolatileFileSystem] once its crash point is
 /// reached: the process is gone.
@@ -26,7 +28,7 @@ final class SimulatedCrash implements Exception {
 /// modification time. A folder holds durable entries and an ordered list of
 /// pending entry operations (link, unlink, rename inside the folder). Every
 /// call sees the durable state with all pending work applied. A flush makes
-/// pending work durable; [crashStates] builds every disk state the pending
+/// pending work durable; [VolatileFileSystem.crashStates] builds every disk state the pending
 /// work allows, since a filesystem promises neither that unflushed
 /// operations persist together nor in the order they were issued.
 ///
@@ -44,15 +46,71 @@ final class SimulatedCrash implements Exception {
 /// A rename of a folder is atomic even between two folders, as it is on a
 /// journaled filesystem: a crash state holds the old name or the new one,
 /// never both, and a flush of either parent makes it durable.
+///
+/// Each operation awaits [eventLoopTurn] first: otherwise a loop of operations
+/// never returns control to the event loop, so a timer of the test cannot fire
+/// and the loop is only stopped by the runner's own bound, with no name.
 class VolatileFileSystem implements FileSystemOs {
   /// An empty disk. [now] stamps modification times; the default is a
-  /// counter that advances one millisecond per call.
-  VolatileFileSystem({DateTime Function()? now})
-    : _now = now ?? _counterClock(),
-      _folderNow = now ?? _counterClock(),
-      _root = _Folder();
+  /// counter that advances one millisecond per call. [roundTo] is the step,
+  /// in microseconds, that a disk keeps a file's modification time to: 1 for
+  /// microseconds, 1000000 for whole seconds. Every copy of the disk keeps it.
+  VolatileFileSystem({DateTime Function()? now, int roundTo = 1})
+    : this._(
+        _Folder(),
+        now ?? _counterClock(),
+        now ?? _counterClock(),
+        roundTo,
+      );
 
-  VolatileFileSystem._(this._root, this._now, this._folderNow);
+  VolatileFileSystem._(this._root, this._now, this._folderNow, this._roundTo);
+
+  int _roundTo;
+
+  /// Simulates a remount onto a coarser disk: every stored file time is rounded
+  /// to the whole second, and so is every time written from now on, as FAT
+  /// keeps them. The stored times are the only record; nothing is re-read.
+  void remount() {
+    if (_roundTo < Duration.microsecondsPerSecond) {
+      _roundTo = Duration.microsecondsPerSecond;
+    }
+    final folders = <_Folder>[];
+    final inodes = <_Inode>[];
+    _collect(_root, <_Node>{}, folders, inodes);
+    for (final inode in inodes) {
+      inode.modified = _rounded(inode.modified);
+    }
+  }
+
+  /// Moves every stored file time by [by], as a restore onto another disk or
+  /// a daylight-saving change does. Writes after it keep the clock they had.
+  void shiftTimes(Duration by) {
+    final folders = <_Folder>[];
+    final inodes = <_Inode>[];
+    _collect(_root, <_Node>{}, folders, inodes);
+    for (final inode in inodes) {
+      inode.modified = inode.modified.add(by);
+    }
+  }
+
+  /// Runs once before the next read of a body, so a test can land a write
+  /// between an object's head and its decrypt. Null when none is set.
+  Future<void> Function()? hook;
+
+  /// Runs once before the next [statFile] of a path, with that path, so a test
+  /// can land a write between a read of a sidecar and its stat. Null when none
+  /// is set.
+  Future<void> Function(String path)? beforeStat;
+
+  /// Runs when [openWrite] opens a path, after its first turn.
+  void Function(String path)? onOpenWrite;
+
+  DateTime _rounded(DateTime time) => _roundTo <= 1
+      ? time
+      : DateTime.fromMicrosecondsSinceEpoch(
+          (time.microsecondsSinceEpoch ~/ _roundTo) * _roundTo,
+          isUtc: true,
+        );
 
   /// The most states [crashStates] builds.
   static const int maxCrashStates = 4096;
@@ -85,18 +143,22 @@ class VolatileFileSystem implements FileSystemOs {
   /// `openRead` and `listFolder`.
   final Map<String, int> calls = {};
 
+  /// Every file a flush named, in order, so a test can count flushes of one.
+  final List<String> flushLog = [];
+
   /// Every [listFolder] call, in order.
   final List<({String path, bool recursive})> listings = [];
 
   /// The most [readFile] calls that were running at once. A read finishes at
-  /// once unless [readLatency] is set, so a test that counts overlap sets it.
+  /// once unless [readTakesTurn] is set, so a test that counts overlap sets
+  /// it.
   int maxReadsInFlight = 0;
 
-  /// How long a [readFile] takes. Null (the default) finishes it without
-  /// leaving the current microtask run; a duration, even zero, makes it wait
-  /// for the event loop, so reads that are issued together overlap and one
-  /// awaited after another does not.
-  Duration? readLatency;
+  /// Whether a read waits one turn of the event loop before it reads. False
+  /// (the default) finishes it without leaving the current microtask run; true
+  /// lets reads issued together overlap while one awaited after another does
+  /// not.
+  bool readTakesTurn = false;
 
   int _readsInFlight = 0;
 
@@ -145,6 +207,14 @@ class VolatileFileSystem implements FileSystemOs {
     } else {
       _existenceErrors.remove(path);
     }
+  }
+
+  final Map<String, int> _shortPrefixes = {};
+
+  /// Every [readFilePrefix] of [path] returns at most [bytes] bytes, as reads
+  /// that come back short do, each time: two reads that agree are both short.
+  void shortPrefix(String path, int bytes) {
+    _shortPrefixes[path] = bytes;
   }
 
   // ── Crash states ──
@@ -303,7 +373,7 @@ class VolatileFileSystem implements FileSystemOs {
           ..modified = node.modified,
     };
     final root = _copyFolder(_root, keep, copyNode);
-    return VolatileFileSystem._(root, _now, _folderNow)
+    return VolatileFileSystem._(root, _now, _folderNow, _roundTo)
       ..lockSupported = lockSupported;
   }
 
@@ -327,6 +397,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   /// Make the pending data of the file at [path] durable.
   Future<void> flushFile(String path) async {
+    await eventLoopTurn();
     _mutate();
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
@@ -340,6 +411,7 @@ class VolatileFileSystem implements FileSystemOs {
   /// Make the pending entry operations of the folder at [path] durable, in
   /// order.
   Future<void> flushFolder(String path) async {
+    await eventLoopTurn();
     _mutate();
     final node = _lookup(path);
     if (node is! _Folder) throw _missing(path);
@@ -369,6 +441,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<void> deleteFile(String path) async {
+    await eventLoopTurn();
     _mutate();
     final node = _lookup(path);
     if (node is! _Inode) return;
@@ -377,6 +450,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<void> renameOver(String fromPath, String toPath) async {
+    await eventLoopTurn();
     _mutate();
     final node = _lookup(fromPath);
     if (node is! _Inode) throw _missing(fromPath);
@@ -400,6 +474,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<void> renameFolder(String fromPath, String toPath) async {
+    await eventLoopTurn();
     _mutate();
     final node = _lookup(fromPath);
     final fromParent = _parentOf(fromPath);
@@ -437,6 +512,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<List<String>> createFolder(String path) async {
+    await eventLoopTurn();
     _mutate();
     final made = <String>[];
     final names = _segments(path);
@@ -466,7 +542,9 @@ class VolatileFileSystem implements FileSystemOs {
     required List<String> folders,
     required Durability level,
   }) async {
+    await eventLoopTurn();
     for (final path in files) {
+      flushLog.add(path);
       await flushFile(path);
     }
     for (final path in folders) {
@@ -476,6 +554,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<void> writeFile(String path, Uint8List bytes) async {
+    await eventLoopTurn();
     // Two mutations, as the real call has two: it truncates or creates the
     // file, then writes the data, which stays pending until a flush.
     _mutate();
@@ -493,11 +572,13 @@ class VolatileFileSystem implements FileSystemOs {
     }
     _mutate();
     inode.pending = Uint8List.fromList(bytes);
-    inode.modified = _now();
+    inode.modified = _rounded(_now());
   }
 
   @override
   Future<FileWriter> openWrite(String path) async {
+    await eventLoopTurn();
+    onOpenWrite?.call(path);
     _mutate();
     final parent = _parentOf(path);
     if (parent == null) throw _missing(path);
@@ -505,7 +586,7 @@ class VolatileFileSystem implements FileSystemOs {
     if (existing is _Folder) throw _notAFile(path);
     final inode = existing is _Inode ? existing : _Inode();
     inode.pending = Uint8List(0);
-    inode.modified = _now();
+    inode.modified = _rounded(_now());
     if (existing is! _Inode) {
       parent.pending.add(_Link(_nameOf(path), inode));
     }
@@ -514,10 +595,11 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<void> copyFile(String fromPath, String toPath) async {
+    await eventLoopTurn();
     // Two mutations, as the real call has two: it opens the destination,
     // truncating it or creating it, then copies the data in.
     _mutate();
-    locksHeldAtCopy.add(locksHeld);
+    locksHeldAtCopy.add(heldLockPaths);
     final source = _lookup(fromPath);
     if (source is! _Inode) throw _missing(fromPath);
     final parent = _parentOf(toPath);
@@ -535,7 +617,7 @@ class VolatileFileSystem implements FileSystemOs {
     }
     _mutate();
     inode.pending = Uint8List.fromList(source.visible);
-    inode.modified = _now();
+    inode.modified = _rounded(_now());
     await onCopyFile?.call(fromPath, toPath);
   }
 
@@ -543,10 +625,14 @@ class VolatileFileSystem implements FileSystemOs {
   bool refuseHardLinks = false;
 
   @override
-  Future<HeldFile?> holdOpen(String path) async => null;
+  Future<HeldFile?> holdOpen(String path) async {
+    await eventLoopTurn();
+    return null;
+  }
 
   @override
   Future<void> hardLink(String existingPath, String linkPath) async {
+    await eventLoopTurn();
     _mutate();
     if (refuseHardLinks) {
       throw FileSystemException(
@@ -577,10 +663,10 @@ class VolatileFileSystem implements FileSystemOs {
 
   /// How many locks were held, by any backend on this disk, at each
   /// [copyFile] and at each recursive [deleteFolder], in order.
-  final List<int> locksHeldAtCopy = [];
+  final List<Set<String>> locksHeldAtCopy = [];
 
   /// See [locksHeldAtCopy].
-  final List<int> locksHeldAtRecursiveDelete = [];
+  final List<Set<String>> locksHeldAtRecursiveDelete = [];
 
   /// Called after each [copyFile] has copied its data, with its two paths: a
   /// test changes the source here, as an engine writing during a copy does.
@@ -588,8 +674,9 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<void> deleteFolder(String path, {required bool recursive}) async {
+    await eventLoopTurn();
     _mutate();
-    if (recursive) locksHeldAtRecursiveDelete.add(locksHeld);
+    if (recursive) locksHeldAtRecursiveDelete.add(heldLockPaths);
     final node = _lookup(path);
     final parent = _parentOf(path);
     if (node is! _Folder || parent == null) throw _missing(path);
@@ -601,6 +688,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<String> createTempFolder(String prefix) async {
+    await eventLoopTurn();
     final path = '/tmp/$prefix${_tempCounter++}';
     await createFolder(path);
     return path;
@@ -610,6 +698,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<bool> fileExists(String path) async {
+    await eventLoopTurn();
     _count('fileExists');
     _alive();
     _answerable(path);
@@ -618,6 +707,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<DateTime?> statFolder(String path) async {
+    await eventLoopTurn();
     _count('statFolder');
     _alive();
     _answerable(path);
@@ -627,6 +717,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<bool> sameFile(String pathA, String pathB) async {
+    await eventLoopTurn();
     _count('sameFile');
     _alive();
     final a = _lookup(pathA);
@@ -638,6 +729,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<bool> folderExists(String path) async {
+    await eventLoopTurn();
     _count('folderExists');
     _alive();
     _answerable(path);
@@ -646,9 +738,15 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<FileFacts?> statFile(String path) async {
+    await eventLoopTurn();
     _count('statFile');
     _alive();
     _answerable(path);
+    final before = beforeStat;
+    if (before != null) {
+      beforeStat = null;
+      await before(path);
+    }
     final node = _lookup(path);
     if (node is! _Inode) return null;
     return FileFacts(size: node.visible.length, modified: node.modified);
@@ -656,14 +754,14 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<Uint8List> readFile(String path) async {
+    await eventLoopTurn();
     _count('readFile');
     _alive();
     _readable(path);
     _readsInFlight++;
     if (_readsInFlight > maxReadsInFlight) maxReadsInFlight = _readsInFlight;
     try {
-      final latency = readLatency;
-      if (latency != null) await Future<void>.delayed(latency);
+      if (readTakesTurn) await eventLoopTurn();
       final node = _lookup(path);
       if (node is! _Inode) throw _missing(path);
       return Uint8List.fromList(node.visible);
@@ -674,13 +772,40 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Stream<List<int>> openRead(String path) async* {
+    await eventLoopTurn();
     _count('openRead');
     _alive();
     _readable(path);
+    final run = hook;
+    hook = null;
+    if (run != null) await run();
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
     yield Uint8List.fromList(node.visible);
     _readable(path);
+  }
+
+  @override
+  @override
+  Future<Uint8List> readFilePrefix(String path, {required int max}) async {
+    await eventLoopTurn();
+    _count('readFilePrefix');
+    _alive();
+    _readable(path);
+    _readsInFlight++;
+    if (_readsInFlight > maxReadsInFlight) maxReadsInFlight = _readsInFlight;
+    try {
+      if (readTakesTurn) await eventLoopTurn();
+      final node = _lookup(path);
+      if (node is! _Inode) throw _missing(path);
+      final data = node.visible;
+      final cut = _shortPrefixes[path];
+      final limit = cut == null || max < cut ? max : cut;
+      final to = limit < data.length ? limit : data.length;
+      return Uint8List.fromList(Uint8List.sublistView(data, 0, to));
+    } finally {
+      _readsInFlight--;
+    }
   }
 
   @override
@@ -689,6 +814,7 @@ class VolatileFileSystem implements FileSystemOs {
     required int start,
     required int length,
   }) async {
+    await eventLoopTurn();
     _count('readFileRange');
     _alive();
     _readable(path);
@@ -705,6 +831,7 @@ class VolatileFileSystem implements FileSystemOs {
     String path, {
     required bool recursive,
   }) async* {
+    await eventLoopTurn();
     _count('listFolder');
     listings.add((path: path, recursive: recursive));
     _alive();
@@ -732,6 +859,7 @@ class VolatileFileSystem implements FileSystemOs {
 
   @override
   Future<void> sweepTombstones(String baseDir) async {
+    await eventLoopTurn();
     _alive();
   }
 
@@ -747,6 +875,10 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   bool lockSupported = true;
 
+  /// Whether this disk's system cleans its cache folder file by file.
+  @override
+  bool cacheRootIsCleanedFileByFile = false;
+
   /// While true, [lockFile] holds nothing and waits for nothing: a writer that
   /// is not cellar takes none of its locks.
   bool ignoreLocks = false;
@@ -759,6 +891,9 @@ class VolatileFileSystem implements FileSystemOs {
   /// How many locks are held now.
   int get locksHeld => _lockedPaths.length;
 
+  /// The paths of the locks held now.
+  Set<String> get heldLockPaths => Set.of(_lockedPaths);
+
   /// Creates the file when it is missing, as two mutations at most: the
   /// folders above it, then the file; both are durable at once. The lock waits
   /// as the real one does, in a retry loop that never blocks.
@@ -767,6 +902,7 @@ class VolatileFileSystem implements FileSystemOs {
     String path, {
     Duration wait = storeLockWait,
   }) async {
+    await eventLoopTurn();
     _alive();
     final existing = _lookup(path);
     if (existing is _Folder) throw _notAFile(path);
@@ -810,6 +946,7 @@ class VolatileFileSystem implements FileSystemOs {
   /// until a flush, and a longer file keeps its tail.
   @override
   Future<void> overwriteFile(String path, Uint8List bytes) async {
+    await eventLoopTurn();
     _mutate();
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
@@ -820,27 +957,70 @@ class VolatileFileSystem implements FileSystemOs {
     node.pending = Uint8List(length)
       ..setRange(0, visible.length, visible)
       ..setRange(0, bytes.length, bytes);
-    node.modified = _now();
+    node.modified = _rounded(_now());
   }
 
   @override
   Future<void> setModified(String path, DateTime time) async {
+    await eventLoopTurn();
+    _count('setModified');
     _mutate();
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
-    node.modified = time;
+    node.modified = _rounded(time);
   }
 
   @override
   String systemPath(String path) => path;
 
+  /// What [now] answers when set: a law that must show the backend never reads
+  /// the clock sets this to a function that throws. File times still come from
+  /// the disk's own clock.
+  DateTime Function()? readsClock;
+
   @override
-  DateTime now() => _now();
+  DateTime now() => (readsClock ?? _now)();
+
+  @override
+  Duration monotonic() => systemClock.monotonic();
 
   @override
   Future<bool> excludeFromBackup(String directoryPath) async {
+    await eventLoopTurn();
     _alive();
     return false;
+  }
+
+  /// The folders whose backup exclusion was taken over, in order.
+  final List<String> backupTakeOvers = [];
+
+  /// When set, [takeOverBackupExclusion] throws it; tests use it to make a
+  /// failed takeover.
+  FileSystemException? backupTakeOverFailure;
+
+  /// When set, [removeOwnExclusion] throws it; tests use it to make a failed
+  /// removal.
+  FileSystemException? backupRemovalFailure;
+
+  /// How many times [removeOwnExclusion] was called.
+  int backupRemovals = 0;
+
+  @override
+  Future<void> takeOverBackupExclusion(String directoryPath) async {
+    await eventLoopTurn();
+    _alive();
+    final failure = backupTakeOverFailure;
+    if (failure != null) throw failure;
+    backupTakeOvers.add(directoryPath);
+  }
+
+  @override
+  Future<void> removeOwnExclusion(String directoryPath) async {
+    await eventLoopTurn();
+    _alive();
+    backupRemovals++;
+    final failure = backupRemovalFailure;
+    if (failure != null) throw failure;
   }
 
   // ── Internals ──
@@ -992,6 +1172,7 @@ final class _HeldLock implements StoreLock {
 
   @override
   Future<void> release() async {
+    await eventLoopTurn();
     if (_released) return;
     _released = true;
     _held.remove(_path);
@@ -1013,6 +1194,7 @@ final class _Writer implements FileWriter {
 
   @override
   Future<void> close() async {
+    await eventLoopTurn();
     _disk._mutate();
   }
 }

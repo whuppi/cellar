@@ -1,5 +1,11 @@
 import 'dart:typed_data';
 
+/// The cause of a corrupted-object error when the stored bytes have CRC-32
+/// [actual] but the checksum kept with the object is [kept].
+String crcMismatchCause(int actual, String kept) =>
+    'the stored bytes have CRC-32 ${Crc32.text(actual)}, but the checksum '
+    'kept with the object is $kept';
+
 /// A running CRC-32 (the IEEE polynomial, as zip, gzip and PNG use it).
 ///
 /// Feed the bytes in any number of pieces with [add]; [value] is the

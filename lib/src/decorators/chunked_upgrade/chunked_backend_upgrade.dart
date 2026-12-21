@@ -1,0 +1,691 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:meta/meta.dart';
+
+import 'package:cellar/src/core/backend_capabilities.dart';
+import 'package:cellar/src/core/clock.dart';
+import 'package:cellar/src/core/conditions.dart';
+import 'package:cellar/src/core/crc32.dart';
+import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/leftover_sweeper.dart';
+import 'package:cellar/src/core/list_page.dart';
+import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_ladder.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
+import 'package:cellar/src/event_loop/event_loop.dart';
+
+/// The longest the drain works before it lets the event loop turn: half a
+/// frame at 60 Hz. A choice, not a measurement.
+@visibleForTesting
+Duration chunkedUpgradeSlice = const Duration(milliseconds: 8);
+
+Duration _sliceStart = systemClock.monotonic();
+
+/// Lets the event loop turn when this drain has worked for a slice.
+Future<void> _breathe() async {
+  if (systemClock.monotonic() - _sliceStart < chunkedUpgradeSlice) return;
+  await eventLoopTurn();
+  _sliceStart = systemClock.monotonic();
+}
+
+/// The chunk owner's engine and public decorator: it serves and drains the
+/// objects an old chunk stack left in a plain backend.
+///
+/// It shares no reader with the IndexedDB reader
+/// (`lib/src/backends/indexed_db/format/from_1/indexed_db_from_1_reader.dart`),
+/// because the two records are different formats:
+/// - here the old records are objects in a [StorageBackend]: a manifest's
+///   content type, metadata and date are the `ObjectInfo` of the manifest
+///   object, and a chunk's bytes are the bytes of the object at its chunk
+///   key; an IndexedDB row carries its body and fields in the row itself,
+///   and a manifest row has no body;
+/// - the old manifest metadata is read from `ObjectInfo.metadata`, while the
+///   IndexedDB reader reads a JS row object where a missing number reads as 0;
+/// - this layout takes canonical bounded chunk numbers, and the IndexedDB
+///   reader accepts any digits;
+/// - this engine has no database transaction: it removes old records by exact
+///   key through the old backend, and hides the old record keys from the
+///   current backend's listing by shape when both backends are the same
+///   object.
+///
+/// The reader is frozen in `from_1/chunked_from_1_reader.dart` and reached
+/// through `chunked_ladder.dart`; the engine writes new objects through
+/// `current` and drains the old objects one at a time in the background. A
+/// stack that names it compiles where the old layer stood: put the backend
+/// that held the records as `oldStore` and the backend that holds objects
+/// now as `current`; for a folder that was both, they are the same object.
+///
+/// Retirement: never (a store any released version wrote opens in every later
+/// version).
+class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
+  /// Serves and drains the old chunk records of `oldStore` into `current`.
+  ChunkedBackendUpgrade({
+    required StorageBackend oldStore,
+    required StorageBackend current,
+    void Function(String)? onNotice,
+  }) : _old = oldStore {
+    _current = current;
+    _onNotice = onNotice;
+    _drainFuture = Future<void>.microtask(_drain);
+  }
+
+  final StorageBackend _old;
+  late final OldChunkReader _reader = openChunkedReader();
+  late final StorageBackend _current;
+  late final void Function(String)? _onNotice;
+  Future<void> _drainFuture = Future<void>.value();
+  bool _draining = false;
+  bool _closing = false;
+  bool _loggedRun = false;
+  int _moved = 0;
+
+  bool get _sameStore => identical(_old, _current);
+
+  bool _isReservedKey(String key) => _reader.isReservedKey(key);
+
+  Future<void> _checkReservedWrite(String key) async {
+    if (!_sameStore || !_isReservedKey(key)) return;
+    if (await _oldManifest(key) == null) {
+      throw InvalidKeyError(
+        key,
+        'This key shape belongs to the old chunk layout in this store',
+      );
+    }
+  }
+
+  @override
+  String get disposeLabel => 'ChunkedBackendUpgrade';
+
+  late final _UpgradeLeftovers _leftovers = _UpgradeLeftovers(this);
+
+  @override
+  late final BackendCapabilities capabilities = BackendCapabilities(
+    volumes: _current.capabilities.volumes,
+    mover: null,
+    storedBytes: null,
+    conditions: _current.capabilities.conditions,
+    otherWriters: null,
+    verifier: null,
+    materializer: null,
+    persistence: _current.capabilities.persistence,
+    leftovers: _leftovers,
+    ageStamps: null,
+    clearer: null,
+  );
+
+  // ── Old records ─────────────────────────────────────────────────────
+
+  Future<OldChunkObject?> _oldManifest(String key) =>
+      _reader.manifestOf(_old, key);
+
+  ObjectInfo _oldInfo(String key, OldChunkObject manifest) => ObjectInfo(
+    key: key,
+    size: manifest.size,
+    storedBytes: manifest.size,
+    contentType: manifest.contentType,
+    metadata: manifest.metadata,
+    lastModified: manifest.lastModified,
+    encrypted: false,
+    etag: 't${manifest.lastModified.millisecondsSinceEpoch}',
+    agedFrom: null,
+  );
+
+  /// Whether [recordKey] is one of the old layer's own record keys. In a
+  /// store that is both stores every key of a reserved old shape is the old
+  /// format's: a reserved shape is refused to current writers.
+  Future<bool> _isHiddenRecord(String recordKey) async =>
+      _sameStore && _isReservedKey(recordKey);
+
+  Future<ObjectInfo?> _visibleInfo(String key) async {
+    final currentInfo = await _current.head(key);
+    if (currentInfo != null && !await _isHiddenRecord(key)) return currentInfo;
+    final old = await _oldManifest(key);
+    if (old == null) return null;
+    return _oldInfo(key, old);
+  }
+
+  Future<Uint8List> _oldRead(String key, OldChunkObject manifest) =>
+      _reader.read(_old, manifest);
+
+  Future<Uint8List> _oldReadRange(
+    String key,
+    OldChunkObject manifest,
+    int start,
+    int length,
+  ) => _reader.readRange(_old, manifest, start, length);
+
+  Future<bool> _reapOldChunks(String key, OldChunkObject? manifest) =>
+      _reader.reapChunks(_old, key, named: manifest);
+
+  Future<bool> _removeOldRecords(OldChunkObject manifest) =>
+      _reader.removeManifest(_old, manifest);
+
+  Future<void> _writeOldObject(
+    String key,
+    Uint8List bytes,
+    WriteOptions options,
+    OldChunkObject? previous,
+  ) async {
+    final generation = (previous?.generation ?? -1) + 1;
+    final crc32 = previous?.crc32 == null ? null : Crc32.text(Crc32.of(bytes));
+    const chunkSize = 4 * 1024 * 1024;
+    final chunkCount = bytes.isEmpty
+        ? 0
+        : (bytes.length + chunkSize - 1) ~/ chunkSize;
+    for (var i = 0; i < chunkCount; i++) {
+      final start = i * chunkSize;
+      final end = start + chunkSize < bytes.length
+          ? start + chunkSize
+          : bytes.length;
+      await _old.write(
+        _reader.chunkKey(key, generation, i),
+        Uint8List.sublistView(bytes, start, end),
+        WriteOptions(contentType: options.contentType),
+      );
+      await _breathe();
+    }
+    await _old.write(
+      _reader.manifestKey(key),
+      Uint8List(0),
+      WriteOptions(
+        contentType: options.contentType,
+        metadata: _reader.manifestMetadata(
+          metadata: options.metadata,
+          generation: generation,
+          chunkCount: chunkCount,
+          totalSize: bytes.length,
+          crc32: crc32,
+        ),
+      ),
+    );
+    await _reapOldChunks(
+      key,
+      OldChunkObject(
+        key: key,
+        generation: generation,
+        chunkCount: chunkCount,
+        size: bytes.length,
+        contentType: options.contentType,
+        metadata: options.metadata,
+        lastModified: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        crc32: crc32,
+      ),
+    );
+  }
+
+  // ── The old record keys a listing must hide and the drain must remove ─
+
+  Future<List<String>> _oldManifestKeys(String prefix) async => [
+    for (final manifest in await _reader.manifestsUnder(_old, prefix))
+      manifest.key,
+  ];
+
+  Future<List<String>> _visibleKeys(String prefix) async {
+    final keys = <String>{};
+    await for (final entry in _current.walk(prefix)) {
+      if (!await _isHiddenRecord(entry.key)) keys.add(entry.key);
+    }
+    keys.addAll(await _oldManifestKeys(prefix));
+    return keys.toList()..sort();
+  }
+
+  // ── The drain ───────────────────────────────────────────────────────
+
+  /// Moves one old object to the current backend, checks the copy, and
+  /// removes its old
+  /// records. Answers true when the object is no longer old.
+  Future<bool> _moveNow(String key) async {
+    if (_sameStore && _isReservedKey(key)) return false;
+    final manifest = await _oldManifest(key);
+    if (manifest == null) return true;
+    final existing = await _current.head(key);
+    if (existing != null && !await _isHiddenRecord(key)) {
+      // A new object already replaced it (a crash between the write and the
+      // removal of the old records): the old records are garbage.
+      return await _removeOldRecords(manifest);
+    }
+    final Uint8List bytes;
+    try {
+      bytes = await _oldRead(key, manifest);
+    } on ObjectNotFoundError {
+      return true;
+    }
+    final crc = Crc32.of(bytes);
+    try {
+      await _current.write(
+        key,
+        bytes,
+        WriteOptions(
+          contentType: manifest.contentType,
+          metadata: manifest.metadata,
+        ),
+      );
+    } on StorageFullError catch (error, stack) {
+      Error.throwWithStackTrace(error, stack);
+    }
+    final back = await _current.read(key);
+    if (back.length != bytes.length || Crc32.of(back) != crc) {
+      throw CorruptedObjectError(
+        key,
+        cause: 'the moved copy did not match the bytes read',
+      );
+    }
+    return await _removeOldRecords(manifest);
+  }
+
+  Future<void> _drain() async {
+    if (_draining) return;
+    _draining = true;
+    _sliceStart = systemClock.monotonic();
+    try {
+      final skipped = <String>{};
+      while (!_closing) {
+        final keys = await _oldManifestKeys('');
+        final pending = [
+          for (final key in keys)
+            if (!skipped.contains(key) && !(_sameStore && _isReservedKey(key)))
+              key,
+        ];
+        if (pending.isEmpty) break;
+        if (!_loggedRun) {
+          _loggedRun = true;
+          chunkedUpgradeRungLog.add('chunked');
+        }
+        var movedAny = false;
+        for (final key in pending) {
+          if (_closing) break;
+          if (skipped.contains(key)) continue;
+          try {
+            final moved = await _moveNow(key);
+            if (moved) {
+              movedAny = true;
+              _moved++;
+            }
+          } on StorageFullError {
+            skipped.add(key);
+          } on ObjectNotFoundError {
+            // Another instance moved or removed it.
+          } on StorageError {
+            return;
+          }
+          await _breathe();
+        }
+        if (!movedAny) break;
+      }
+    } on StorageError {
+      // The next open drains what is left.
+    } finally {
+      _draining = false;
+      if (_moved > 0) {
+        _onNotice?.call(
+          'this store held objects in an older layout; $_moved were moved',
+        );
+      }
+    }
+  }
+
+  // ── StorageBackend ──────────────────────────────────────────────────
+
+  void _checkWriteConditions(String key, WriteOptions options) {
+    if (_current.capabilities.conditions) {
+      checkConditionsExclusive(options);
+    } else {
+      refuseWriteConditions(key, options, runtimeType.toString());
+    }
+  }
+
+  void _checkCaller(
+    String key,
+    ObjectInfo? info, {
+    required bool ifAbsent,
+    required String? ifMatch,
+  }) {
+    if (!ifAbsent && ifMatch == null) return;
+    final actual = info?.etag;
+    if (ifAbsent ? info == null : actual == ifMatch) return;
+    throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
+  }
+
+  Future<void> _requireFreeKey(String key) async {
+    if (await _visibleInfo(key) != null) return;
+    final segments = key.split('/');
+    for (var i = 1; i < segments.length; i++) {
+      final ancestor = segments.sublist(0, i).join('/');
+      if (await _visibleInfo(ancestor) != null) {
+        throw KeyConflictError(key, conflictsWith: ancestor);
+      }
+    }
+    final below = await _visibleKeys('$key/');
+    if (below.isNotEmpty) {
+      throw KeyConflictError(key, conflictsWith: below.first);
+    }
+  }
+
+  Future<void> _dropOld(String key) async {
+    final manifest = await _oldManifest(key);
+    if (manifest != null) {
+      await _removeOldRecords(manifest);
+    } else {
+      await _reapOldChunks(key, null);
+    }
+  }
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    checkNotDisposed();
+    await _checkReservedWrite(key);
+    _checkWriteConditions(key, options);
+    final info = await _visibleInfo(key);
+    _checkCaller(
+      key,
+      info,
+      ifAbsent: options.ifAbsent,
+      ifMatch: options.ifMatch,
+    );
+    if (_sameStore && _isReservedKey(key)) {
+      await _writeOldObject(key, bytes, options, await _oldManifest(key));
+      return;
+    }
+    await _requireFreeKey(key);
+    await _current.write(
+      key,
+      bytes,
+      WriteOptions(
+        encrypt: options.encrypt,
+        encryptionKey: options.encryptionKey,
+        contentType: options.contentType,
+        metadata: options.metadata,
+        agedFrom: options.agedFrom,
+      ),
+    );
+    await _dropOld(key);
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    checkNotDisposed();
+    await _checkReservedWrite(key);
+    _checkWriteConditions(key, options);
+    final info = await _visibleInfo(key);
+    _checkCaller(
+      key,
+      info,
+      ifAbsent: options.ifAbsent,
+      ifMatch: options.ifMatch,
+    );
+    if (_sameStore && _isReservedKey(key)) {
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in byteStream) {
+        builder.add(chunk);
+        options.onProgress?.call(builder.length, null);
+      }
+      await _writeOldObject(
+        key,
+        builder.takeBytes(),
+        options,
+        await _oldManifest(key),
+      );
+      return;
+    }
+    await _requireFreeKey(key);
+    await _current.writeStream(
+      key,
+      byteStream,
+      WriteOptions(
+        encrypt: options.encrypt,
+        encryptionKey: options.encryptionKey,
+        contentType: options.contentType,
+        metadata: options.metadata,
+        onProgress: options.onProgress,
+        agedFrom: options.agedFrom,
+      ),
+    );
+    await _dropOld(key);
+  }
+
+  @override
+  Future<Uint8List> read(String key) async {
+    checkNotDisposed();
+    final currentInfo = await _current.head(key);
+    if (currentInfo != null && !await _isHiddenRecord(key)) {
+      return _current.read(key);
+    }
+    final manifest = await _oldManifest(key);
+    if (manifest == null) throw ObjectNotFoundError(key);
+    return _oldRead(key, manifest);
+  }
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    checkNotDisposed();
+    final currentInfo = await _current.head(key);
+    if (currentInfo != null && !await _isHiddenRecord(key)) {
+      yield* _current.readStream(key);
+      return;
+    }
+    final manifest = await _oldManifest(key);
+    if (manifest == null) throw ObjectNotFoundError(key);
+    yield* _reader.body(_old, manifest);
+  }
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    checkNotDisposed();
+    final currentInfo = await _current.head(key);
+    if (currentInfo != null && !await _isHiddenRecord(key)) {
+      return _current.readRange(key, start: start, length: length);
+    }
+    final manifest = await _oldManifest(key);
+    if (manifest == null) throw ObjectNotFoundError(key);
+    return _oldReadRange(key, manifest, start, length);
+  }
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    checkNotDisposed();
+    return _visibleInfo(key);
+  }
+
+  @override
+  Future<bool> exists(String key) async {
+    checkNotDisposed();
+    return await _visibleInfo(key) != null;
+  }
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) async {
+    checkNotDisposed();
+    if (!_current.capabilities.conditions) {
+      refuseMatchCondition(key, ifMatch, runtimeType.toString());
+    }
+    final info = await _visibleInfo(key);
+    if (info == null) {
+      if (ifMatch != null) {
+        throw PreconditionFailedError(key, expected: ifMatch);
+      }
+      await _dropOld(key);
+      return;
+    }
+    if (ifMatch != null && info.etag != ifMatch) {
+      throw PreconditionFailedError(key, expected: ifMatch, actual: info.etag);
+    }
+    final currentInfo = await _current.head(key);
+    if (currentInfo != null && !await _isHiddenRecord(key)) {
+      await _current.delete(
+        key,
+        ifMatch: _current.capabilities.conditions ? currentInfo.etag : null,
+      );
+    }
+    await _dropOld(key);
+  }
+
+  @override
+  Future<void> deletePrefix(String prefix) async {
+    checkNotDisposed();
+    final keys = await _visibleKeys(prefix);
+    for (final key in keys) {
+      await delete(key);
+    }
+  }
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+    bool withInfo = false,
+  }) async {
+    checkNotDisposed();
+    validatePageLimit(limit);
+    final after = cursorKey(cursor, 'u', prefix);
+    final all = await _visibleKeys(prefix);
+    final rest = [
+      for (final key in all)
+        if (after == null || key.compareTo(after) > 0) key,
+    ];
+    final page = rest.take(limit).toList();
+    final entries = <ObjectEntry>[];
+    for (final key in page) {
+      final info = await _visibleInfo(key);
+      if (info == null) continue;
+      entries.add(
+        ObjectEntry(
+          key: key,
+          storedBytes: info.storedBytes,
+          lastModified: info.lastModified,
+          info: withInfo ? info : null,
+        ),
+      );
+    }
+    return ListPage(
+      entries: entries,
+      cursor: rest.length > page.length ? 'u${page.last}' : null,
+    );
+  }
+
+  @override
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
+    checkNotDisposed();
+    String? cursor;
+    do {
+      final page = await listPage(
+        prefix,
+        cursor: cursor,
+        limit: 1000,
+        withInfo: withInfo,
+      );
+      for (final entry in page.entries) {
+        yield entry;
+      }
+      cursor = page.cursor;
+    } while (cursor != null);
+  }
+
+  @override
+  Future<void> copy(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    await _checkReservedWrite(destKey);
+    final info = await head(sourceKey);
+    if (info == null) throw ObjectNotFoundError(sourceKey);
+    await writeStream(
+      destKey,
+      readStream(sourceKey),
+      WriteOptions(contentType: info.contentType, metadata: info.metadata),
+    );
+  }
+
+  @override
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+    String? ifMatch,
+  }) async {
+    checkNotDisposed();
+    if (!_current.capabilities.conditions) {
+      refuseMatchCondition(key, ifMatch, runtimeType.toString());
+    }
+    final info = await _visibleInfo(key);
+    if (info == null) throw ObjectNotFoundError(key);
+    if (ifMatch != null && info.etag != ifMatch) {
+      throw PreconditionFailedError(key, expected: ifMatch, actual: info.etag);
+    }
+    if (_sameStore && _isReservedKey(key)) {
+      final manifest = await _oldManifest(key);
+      if (manifest != null) {
+        final bytes = await _oldRead(key, manifest);
+        await _writeOldObject(
+          key,
+          bytes,
+          WriteOptions(
+            contentType: contentType ?? manifest.contentType,
+            metadata: metadata,
+          ),
+          manifest,
+        );
+        return;
+      }
+    }
+    final currentInfo = await _current.head(key);
+    if (currentInfo == null || await _isHiddenRecord(key)) {
+      if (!await _moveNow(key)) {
+        throw WriteError(key, cause: 'the old object could not be moved');
+      }
+    }
+    final landed = await _current.head(key);
+    await _current.replaceMetadata(
+      key,
+      contentType: contentType,
+      metadata: metadata,
+      ifMatch: _current.capabilities.conditions ? landed?.etag : null,
+    );
+  }
+
+  @override
+  Future<void> dispose() async {
+    _closing = true;
+    await _drainFuture;
+    markDisposed();
+  }
+}
+
+/// The sweeper this upgrade offers as `capabilities.leftovers`.
+final class _UpgradeLeftovers implements LeftoverSweeper {
+  _UpgradeLeftovers(this._upgrade);
+
+  final ChunkedBackendUpgrade _upgrade;
+
+  @override
+  Future<void> sweep({DateTime? deletionNow}) async {
+    await _upgrade._drainFuture;
+    await _upgrade._current.capabilities.leftovers?.sweep(
+      deletionNow: deletionNow,
+    );
+  }
+}
+
+/// The names of the upgrade's rungs that ran in this process, in order.
+@visibleForTesting
+final List<String> chunkedUpgradeRungLog = [];
+
+/// Completes when the upgrade's first drain run has finished. Only the tests
+/// call it, through this library's src path.
+@visibleForTesting
+Future<void> chunkedBackendUpgradeDrained(ChunkedBackendUpgrade upgrade) =>
+    upgrade._drainFuture;

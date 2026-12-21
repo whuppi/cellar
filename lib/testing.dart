@@ -46,6 +46,8 @@ library;
 
 export 'src/testing/conditions_conformance.dart'
     show ConditionsConformance, ConditionsStack;
+export 'src/testing/memory_part_store.dart' show MemoryPartStore;
+export 'src/testing/identity_conformance.dart' show IdentityConformance;
 export 'src/testing/contract_check.dart' show CheckOutcome, ContractCheck;
 export 'src/testing/report.dart'
     show CheckResult, ConformanceFailure, ConformanceReport;

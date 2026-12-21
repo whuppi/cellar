@@ -1,24 +1,23 @@
 import 'dart:typed_data';
 
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/core/key_validation.dart' show stateKey;
 import 'package:cellar/src/core/reserved_metadata.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 
-import '../harness/atomic_backend.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
-import '../harness/planted_objects.dart';
+import '../harness/part_stacks.dart';
 import 'key_namespace_battery.dart';
 import 'legacy_pair_battery.dart';
 
-/// Decorator composition tests. These exercise:
-///   - Encrypted-over-chunked
-///   - Chunked-over-encrypted
-///   - Both combinations stay byte-correct under various sizes
-///   - The Cellar facade wraps these stacks transparently
-/// Full decorator compositions — pure, runs on every platform.
+/// Decorator composition tests: Encrypted over PartStoreBackend,
+/// PartStoreBackend over Encrypted, the Cellar facade over them, caller
+/// metadata, reserved names, volumes and capabilities.
 void runStackBattery() {
   _callerMetadata();
   _reservedNames();
@@ -30,14 +29,14 @@ void runStackBattery() {
     Uint8List seq(int n) =>
         Uint8List.fromList(List.generate(n, (i) => i % 256));
 
-    group('Encrypted over Chunked', () {
-      late InMemoryBackend backing;
+    group('Encrypted over PartStoreBackend', () {
+      late MemoryPartStore store;
       late StorageBackend stack;
 
       setUp(() {
-        backing = InMemoryBackend();
+        store = MemoryPartStore(maxValueBytes: 64 * 1024);
         stack = EncryptedBackend(
-          inner: ChunkedBackend(inner: backing, chunkSize: 64),
+          inner: partStoreBackend(store: store, partSize: 64),
           encryptor: FakeEncryptor(),
           keyResolver: const FixedKeyResolver('test-key'),
           encryptByDefault: true,
@@ -52,51 +51,20 @@ void runStackBattery() {
         }
       });
 
-      test(
-        'inner backend stores chunked ciphertext (multiple records)',
-        () async {
-          await stack.write('a', seq(200));
-          // 200 bytes plaintext → encrypted (slightly larger) → chunked into
-          // 64-byte records. Expect more than one underlying record.
-          expect(backing.objectCount, greaterThan(1));
-        },
-      );
-    });
-
-    group('Chunked over Encrypted', () {
-      late InMemoryBackend backing;
-      late StorageBackend stack;
-
-      setUp(() {
-        backing = InMemoryBackend();
-        stack = ChunkedBackend(
-          inner: EncryptedBackend(
-            inner: backing,
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('test-key'),
-            encryptByDefault: true,
-          ),
-          chunkSize: 64,
-        );
-      });
-
-      test('round-trips bytes across boundary sizes', () async {
-        for (final size in [0, 1, 63, 64, 65, 200, 1024]) {
-          final plain = seq(size);
-          await stack.write('size-$size', plain);
-          expect(await stack.read('size-$size'), plain, reason: 'size=$size');
-        }
+      test('inner backend stores parts (multiple of them)', () async {
+        await stack.write('a', seq(200));
+        expect(store.partCount, greaterThan(1));
       });
     });
 
     group('Cellar facade wraps the stack transparently', () {
-      late InMemoryBackend backing;
+      late MemoryPartStore store;
       late Cellar cellar;
 
       setUp(() async {
-        backing = InMemoryBackend();
+        store = MemoryPartStore(maxValueBytes: 64 * 1024);
         final stack = EncryptedBackend(
-          inner: ChunkedBackend(inner: backing, chunkSize: 64),
+          inner: partStoreBackend(store: store, partSize: 64),
           encryptor: FakeEncryptor(),
           keyResolver: const FixedKeyResolver('test-key'),
           encryptByDefault: true,
@@ -110,7 +78,7 @@ void runStackBattery() {
       });
 
       test(
-        'Cellar.write + Cellar.read round-trips through encrypt+chunk',
+        'Cellar.write + Cellar.read round-trips through encrypt+parts',
         () async {
           final plain = seq(500);
           await cellar.write('photos/sunset', plain);
@@ -118,10 +86,11 @@ void runStackBattery() {
         },
       );
 
-      test('keyPrefix lands on the inner backend (after encryption)', () async {
+      test('keyPrefix lands on the inner backend', () async {
         await cellar.write('a', seq(10));
-        // Backing has chunked records keyed under 'user/alice/a__manifest' etc.
-        final keys = (await backing.list('')).map((i) => i.key).toList();
+        final keys = store.recordKeys
+            .where((k) => !k.contains(stateKey) && !k.startsWith('.'))
+            .toList();
         for (final k in keys) {
           expect(k, startsWith('user/alice/a'));
         }
@@ -142,21 +111,12 @@ void _legacyPairs() {
         readable: true,
       );
     },
-    'Chunked over InMemory': () {
-      final memory = InMemoryBackend();
+    'PartStoreBackend over MemoryPartStore': () {
+      final store = MemoryPartStore(maxValueBytes: 64 * 1024);
       return (
-        stack: ChunkedBackend(inner: memory, chunkSize: 64),
+        stack: partStoreBackend(store: store, partSize: 64),
         plant: (String key, Uint8List bytes) =>
-            plantChunkedObject(memory, key, bytes),
-        readable: true,
-      );
-    },
-    'Chunked over a chunk store': () {
-      final store = AtomicBackend(InMemoryBackend());
-      return (
-        stack: ChunkedBackend(inner: store, chunkSize: 64),
-        plant: (String key, Uint8List bytes) =>
-            plantChunkedObject(store, key, bytes),
+            plantPartObject(store, key, bytes),
         readable: true,
       );
     },
@@ -172,16 +132,16 @@ void _legacyPairs() {
         readable: false,
       );
     },
-    'Encrypted over Chunked': () {
-      final memory = InMemoryBackend();
+    'Encrypted over PartStoreBackend': () {
+      final store = MemoryPartStore(maxValueBytes: 64 * 1024);
       return (
         stack: EncryptedBackend(
-          inner: ChunkedBackend(inner: memory, chunkSize: 64),
+          inner: partStoreBackend(store: store, partSize: 64),
           encryptor: FakeEncryptor(),
           keyResolver: const FixedKeyResolver('test-key'),
         ),
         plant: (String key, Uint8List bytes) =>
-            plantChunkedObject(memory, key, bytes),
+            plantPartObject(store, key, bytes),
         readable: false,
       );
     },
@@ -197,8 +157,7 @@ void _keyNamespace() {
   final stacks = <String, StorageBackend Function()>{
     ..._encryptedStacks,
     'InMemory': InMemoryBackend.new,
-    'Chunked over InMemory': () =>
-        ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
+    'PartStoreBackend over MemoryPartStore': partStoreBackend,
   };
   for (final entry in stacks.entries) {
     runKeyNamespaceBattery(entry.key, entry.value);
@@ -264,22 +223,19 @@ void _forwardingDisposal() {
 }
 
 /// A decorator is not a volume host because it wraps a backend: over a
-/// backend that cannot host one, it must not say it can. The stacks over a
-/// host are pinned in the platform suites, since the hosts are platform
-/// backends.
+/// backend that cannot host one, it must not say it can.
 void _volumeClaims() {
   group('A stack over a backend with no volumes', () {
     final stacks = <String, StorageBackend Function()>{
       'InMemory': InMemoryBackend.new,
-      'Chunked over InMemory': () =>
-          ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
+      'PartStoreBackend over MemoryPartStore': partStoreBackend,
       'Encrypted over InMemory': () => EncryptedBackend(
         inner: InMemoryBackend(),
         encryptor: FakeEncryptor(),
         keyResolver: const FixedKeyResolver('test-key'),
       ),
-      'Encrypted over Chunked over InMemory': () => EncryptedBackend(
-        inner: ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
+      'Encrypted over PartStoreBackend': () => EncryptedBackend(
+        inner: partStoreBackend(),
         encryptor: FakeEncryptor(),
         keyResolver: const FixedKeyResolver('test-key'),
       ),
@@ -291,10 +247,9 @@ void _volumeClaims() {
           expect(entry.value(), isNot(isA<VolumeHost>()));
         });
 
-        test('offers no capability', () {
+        test('offers no volumes', () {
           final capabilities = entry.value().capabilities;
           expect(capabilities.volumes, isNull);
-          expect(capabilities.chunkStore, isNull);
         });
 
         test('refuses every volume call with a typed error, and its bulk '
@@ -334,30 +289,20 @@ void _volumeClaims() {
     test('is offered by every backend and layer that changes objects, and '
         'by no forwarding wrapper that does not pass it on', () {
       final memory = InMemoryBackend();
-      final atomic = AtomicBackend(InMemoryBackend());
-      final chunked = ChunkedBackend(inner: atomic, chunkSize: 64);
+      final engine = partStoreBackend();
       final encrypted = EncryptedBackend(
-        inner: chunked,
+        inner: engine,
         encryptor: FakeEncryptor(),
         keyResolver: const FixedKeyResolver('stack'),
       );
 
       expect(memory.capabilities.storedBytes, isNotNull);
-      expect(atomic.capabilities.storedBytes, isNull);
-      expect(chunked.capabilities.storedBytes, isNotNull);
-      expect(
-        chunked.capabilities.storedBytes,
-        isNot(same(atomic.capabilities.storedBytes)),
-        reason: 'the layer reports objects, never its backing records',
-      );
+      expect(engine.capabilities.storedBytes, isNotNull);
       expect(encrypted.capabilities.storedBytes, isNotNull);
       expect(
-        EncryptedBackend(
-          inner: atomic,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('stack'),
-        ).capabilities.storedBytes,
-        isNull,
+        encrypted.capabilities.storedBytes,
+        isNot(same(engine.capabilities.storedBytes)),
+        reason: 'the encryption layer hides its own mark keys from reports',
       );
       expect(ForwardingBackend(memory).capabilities.storedBytes, isNull);
       expect(CapabilityWrapper(memory).capabilities.storedBytes, isNull);
@@ -370,43 +315,13 @@ void _volumeClaims() {
   });
 
   group('The mover', () {
-    test('is offered by a backend that renames and by no layer that '
-        'rewrites records', () {
+    test('is offered by a backend that renames and by the engine, which '
+        'moves two records and no part', () {
       final memory = InMemoryBackend();
-      final atomic = AtomicBackend(InMemoryBackend());
-      final chunked = ChunkedBackend(inner: memory, chunkSize: 64);
+      final engine = partStoreBackend();
 
       expect(memory.capabilities.mover, same(memory));
-      expect(atomic.capabilities.mover, isNull);
-      // A chunk layer over a backing with no chunk store cannot keep the
-      // time an object was written, so it offers none.
-      expect(chunked.capabilities.mover, isNull);
-      expect(
-        ChunkedBackend(
-          inner: CapabilityWrapper(atomic),
-          chunkSize: 64,
-        ).capabilities.mover,
-        isNull,
-      );
-      expect(
-        ChunkedBackend(inner: atomic, chunkSize: 64).capabilities.mover,
-        isNotNull,
-      );
-    });
-
-    test('is not offered over a backing with no chunk store, and a move '
-        'there takes the time of the copy', () async {
-      final memory = InMemoryBackend();
-      final scope = StorageScope(ChunkedBackend(inner: memory, chunkSize: 64));
-      await scope.write('a', Uint8List.fromList(List.generate(200, (i) => i)));
-      memory.setLastModified(
-        'a${ChunkedBackend.manifestSuffix}',
-        DateTime.utc(2020),
-      );
-
-      await scope.move('a', 'b');
-
-      expect((await scope.head('b'))!.lastModified.year, greaterThan(2020));
+      expect(engine.capabilities.mover, same(engine));
     });
 
     test('is none for a ForwardingBackend until a subclass passes it on', () {
@@ -420,58 +335,6 @@ void _volumeClaims() {
       );
     });
   });
-
-  group('A chunk store', () {
-    test('is offered by the backend that is one and by no layer above', () {
-      final atomic = AtomicBackend(InMemoryBackend());
-      final chunked = ChunkedBackend(inner: atomic, chunkSize: 64);
-      final encrypted = EncryptedBackend(
-        inner: atomic,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('test-key'),
-      );
-
-      expect(atomic.capabilities.chunkStore, same(atomic));
-      expect(chunked.capabilities.chunkStore, isNull);
-      expect(encrypted.capabilities.chunkStore, isNull);
-    });
-
-    test('is hidden by a ForwardingBackend that does not pass it on', () async {
-      final atomic = AtomicBackend(InMemoryBackend());
-      final hidden = CapabilityWrapper(atomic);
-      final chunked = ChunkedBackend(inner: hidden, chunkSize: 64);
-      final bytes = Uint8List.fromList(List.generate(200, (i) => i % 256));
-
-      expect(hidden.capabilities.chunkStore, isNull);
-      expect(hidden.capabilities.volumes, isNull);
-
-      await chunked.write('k', bytes);
-      await chunked.write('k', bytes);
-
-      expect(await chunked.read('k'), bytes);
-      expect(atomic.applied, isEmpty, reason: 'ordered steps, not one step');
-      expect(atomic.writes, isNotEmpty);
-    });
-
-    test(
-      'reaches the chunk layer through a wrapper that passes it on',
-      () async {
-        final atomic = AtomicBackend(InMemoryBackend());
-        final chunked = ChunkedBackend(
-          inner: CapabilityWrapper(atomic, passesOn: true),
-          chunkSize: 64,
-        );
-        final bytes = Uint8List.fromList(List.generate(200, (i) => i % 256));
-
-        await chunked.write('k', bytes);
-        await chunked.write('k', bytes);
-
-        expect(await chunked.read('k'), bytes);
-        expect(atomic.applied, hasLength(2));
-        expect(atomic.writes, isEmpty);
-      },
-    );
-  });
 }
 
 /// Every stack that holds encrypted objects, built fresh each call.
@@ -481,18 +344,10 @@ final Map<String, StorageBackend Function()> _encryptedStacks = {
     encryptor: FakeEncryptor(),
     keyResolver: const FixedKeyResolver('test-key'),
   ),
-  'Encrypted over Chunked': () => EncryptedBackend(
-    inner: ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
+  'Encrypted over PartStoreBackend': () => EncryptedBackend(
+    inner: partStoreBackend(),
     encryptor: FakeEncryptor(),
     keyResolver: const FixedKeyResolver('test-key'),
-  ),
-  'Chunked over Encrypted': () => ChunkedBackend(
-    inner: EncryptedBackend(
-      inner: InMemoryBackend(),
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('test-key'),
-    ),
-    chunkSize: 64,
   ),
 };
 
@@ -637,29 +492,20 @@ void _callerMetadata() {
     group('an object that is not encrypted says so', () {
       final plainStacks = <String, StorageBackend Function()>{
         'InMemory': InMemoryBackend.new,
-        'Chunked over InMemory': () =>
-            ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
+        'PartStoreBackend over MemoryPartStore': partStoreBackend,
         'Encrypted over InMemory, plaintext by default': () => EncryptedBackend(
           inner: InMemoryBackend(),
           encryptor: FakeEncryptor(),
           keyResolver: const FixedKeyResolver('test-key'),
           encryptByDefault: false,
         ),
-        'Encrypted over Chunked, plaintext by default': () => EncryptedBackend(
-          inner: ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('test-key'),
-          encryptByDefault: false,
-        ),
-        'Chunked over Encrypted, plaintext by default': () => ChunkedBackend(
-          inner: EncryptedBackend(
-            inner: InMemoryBackend(),
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('test-key'),
-            encryptByDefault: false,
-          ),
-          chunkSize: 64,
-        ),
+        'Encrypted over PartStoreBackend, plaintext by default': () =>
+            EncryptedBackend(
+              inner: partStoreBackend(),
+              encryptor: FakeEncryptor(),
+              keyResolver: const FixedKeyResolver('test-key'),
+              encryptByDefault: false,
+            ),
       };
       for (final entry in plainStacks.entries) {
         test(entry.key, () async {
@@ -737,17 +583,17 @@ void _callerMetadata() {
   });
 }
 
-/// The names cellar keeps in a stored record (`generation`, `encrypted`,
-/// …) cannot be taken by the application: the facade refuses them, and each
-/// layer refuses its own when a stack is built by hand.
+/// The names cellar keeps in a stored record cannot be taken by the
+/// application; the part-store engine keeps none of its own in a caller's
+/// metadata map, so `generation`, `chunkCount` and `totalSize` are the
+/// caller's again.
 void _reservedNames() {
   final applicationRefused = [...reservedMetadataNames, 'cellar.x'];
   final bytes = Uint8List.fromList(List.generate(200, (i) => i % 256));
   final stacks = <String, StorageBackend Function()>{
     ..._encryptedStacks,
     'InMemory': InMemoryBackend.new,
-    'Chunked over InMemory': () =>
-        ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
+    'PartStoreBackend over MemoryPartStore': partStoreBackend,
   };
 
   group('Reserved metadata names at the facade', () {
@@ -808,11 +654,11 @@ void _reservedNames() {
     }
   });
 
-  group('Each layer refuses only its own names', () {
-    late ChunkedBackend chunked;
+  group('Each layer keeps only its own names in a metadata map', () {
+    late PartStoreBackend engine;
     late EncryptedBackend encrypted;
     setUp(() {
-      chunked = ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64);
+      engine = partStoreBackend();
       encrypted = EncryptedBackend(
         inner: InMemoryBackend(),
         encryptor: FakeEncryptor(),
@@ -820,41 +666,22 @@ void _reservedNames() {
       );
     });
 
-    for (final name in chunkedMetadataNames) {
+    for (final name in ['generation', 'chunkCount', 'totalSize']) {
       test(
-        'ChunkedBackend refuses $name and names the key and itself',
+        '$name is the caller\'s on the engine and under encryption',
         () async {
-          final message = isA<ArgumentError>().having(
-            (e) => e.toString(),
-            'message',
-            allOf(contains(name), contains('a/b'), contains('ChunkedBackend')),
+          await engine.write('a', bytes, WriteOptions(metadata: {name: '7'}));
+          expect((await engine.head('a'))!.metadata, {name: '7'});
+          expect(await engine.read('a'), bytes);
+          await encrypted.write(
+            'a',
+            bytes,
+            WriteOptions(metadata: {name: '7'}),
           );
-          await expectLater(
-            chunked.write('a/b', bytes, WriteOptions(metadata: {name: '7'})),
-            throwsA(message),
-          );
-          await expectLater(
-            chunked.writeStream(
-              'a/b',
-              Stream.value(bytes),
-              WriteOptions(metadata: {name: '7'}),
-            ),
-            throwsA(message),
-          );
-          await chunked.write('a/b', bytes);
-          await expectLater(
-            chunked.replaceMetadata('a/b', metadata: {name: '7'}),
-            throwsA(message),
-          );
-          expect(await chunked.read('a/b'), bytes);
+          expect((await encrypted.head('a'))!.metadata, {name: '7'});
+          expect(await encrypted.read('a'), bytes);
         },
       );
-
-      test('EncryptedBackend accepts $name and returns it', () async {
-        await encrypted.write('a', bytes, WriteOptions(metadata: {name: '7'}));
-        expect((await encrypted.head('a'))!.metadata, {name: '7'});
-        expect(await encrypted.read('a'), bytes);
-      });
     }
 
     for (final name in encryptedMetadataNames) {
@@ -897,27 +724,26 @@ void _reservedNames() {
         },
       );
 
-      test('ChunkedBackend accepts $name and returns it', () async {
-        await chunked.write('a', bytes, WriteOptions(metadata: {name: '7'}));
-        expect((await chunked.head('a'))!.metadata, {name: '7'});
-        expect(await chunked.read('a'), bytes);
+      test('the engine stores and returns $name as the caller\'s', () async {
+        await engine.write('a', bytes, WriteOptions(metadata: {name: '7'}));
+        expect((await engine.head('a'))!.metadata, {name: '7'});
+        expect(await engine.read('a'), bytes);
       });
     }
 
-    test('a hand-built stack refuses a name of any layer', () async {
+    test('a hand-built stack refuses the encryption names only', () async {
       final stack = EncryptedBackend(
-        inner: ChunkedBackend(inner: InMemoryBackend(), chunkSize: 64),
+        inner: partStoreBackend(),
         encryptor: FakeEncryptor(),
         keyResolver: const FixedKeyResolver('test-key'),
       );
-      await expectLater(
-        stack.write(
-          'a',
-          bytes,
-          const WriteOptions(metadata: {'generation': '1'}),
-        ),
-        throwsA(isA<ArgumentError>()),
+      await stack.write(
+        'a',
+        bytes,
+        const WriteOptions(metadata: {'generation': '1'}),
       );
+      expect((await stack.head('a'))!.metadata, {'generation': '1'});
+      await stack.delete('a');
       await expectLater(
         stack.write(
           'a',

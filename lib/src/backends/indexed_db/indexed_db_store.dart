@@ -1,0 +1,2747 @@
+part of 'indexed_db_backend_web.dart';
+
+// The IndexedDB store behind [IndexedDbBackend]: one `objects` record per
+// object and its body as Blob parts in `parts`, keyed `[key, generation, n]`.
+//
+// A write fills the parts of a fresh generation, one part per transaction,
+// under an exclusive Web Lock on that generation's random lease id; its last
+// transaction puts the record that names it. The parts of a generation no
+// record names are swept only under that generation's exclusive lock taken
+// with `ifAvailable`, so a reader, a handle or a writer still holding it is
+// never touched.
+
+/// The fixed size of one stored part: 4 MiB. Measured on the web bench:
+/// 16 MiB wrote small objects three times slower in the first prototype, and
+/// 4 MiB is the default the design was proven at.
+const int _partSize = 4 * 1024 * 1024;
+
+/// One object's record, parsed from the `objects` store.
+typedef _ParsedRecord = IndexedDbObjectRecord;
+
+/// One pinned version of an object: its record, its part Blobs and the shared
+/// lease on its generation, which [release] lets go of.
+final class _ObjectVersion {
+  _ObjectVersion(this.record, this.parts, this.release);
+
+  final _ParsedRecord record;
+  final List<web.Blob> parts;
+  final Future<void> Function() release;
+}
+
+/// One generation's shared Web Lock, counted across the handles and reads of
+/// this backend object that hold it.
+final class _Lease {
+  _Lease(this.lease);
+
+  final String lease;
+  int count = 0;
+  final Completer<void> ready = Completer<void>();
+  Future<void> Function()? release;
+}
+
+final class _LeaseHandle {
+  _LeaseHandle(this.lease);
+
+  final String lease;
+  bool released = false;
+}
+
+class _RawIndexedDbBackend
+    with DisposeGuard
+    implements
+        ObjectMover,
+        StoredBytesReporter,
+        OtherWriters,
+        ObjectVerifier,
+        AgeStamper,
+        OldObjectsHost {
+  _RawIndexedDbBackend({
+    required this._databaseName,
+    required this._durability,
+    required this._clock,
+    required this._checksum,
+    required this._verifyReads,
+    this.onNotice,
+  });
+
+  final String _databaseName;
+  final Durability _durability;
+  final Clock _clock;
+  final bool _checksum;
+  final bool _verifyReads;
+  final void Function(String message)? onNotice;
+
+  /// The bucket's database name — the stem every volume this bucket owns is
+  /// named from.
+  String get databaseName => _databaseName;
+
+  /// Called before the first operation of this store: the opening step of the
+  /// backend that owns it.
+  void Function()? onFirstOperation;
+
+  bool _operationStarted = false;
+
+  web.IDBDatabase? _db;
+
+  /// The commits of this instance that have completed and were counted.
+  int _own = 0;
+
+  final StoredBytesEmitter _reports = StoredBytesEmitter();
+  final KeyQueue _queue = KeyQueue();
+  final Map<String, _Lease> _leases = {};
+  final BackgroundWork background = BackgroundWork();
+
+  /// The engine that serves objects an older layout still holds, or null
+  /// when the store holds none. It is built once, at the opening step.
+  OldObjectsEngine? _older;
+  Future<void>? _olderInit;
+
+  @override
+  String get disposeLabel => 'IndexedDbBackend';
+
+  Future<void> dispose() async {
+    markDisposed();
+    await background.idle;
+    _db?.close();
+    _db = null;
+  }
+
+  /// Asks once whether the store holds objects an older layout still holds,
+  /// and starts serving and draining them when it does.
+  Future<void> ensureOlder() {
+    if (isDisposed) return Future<void>.value();
+    return _olderInit ??= _openOlder();
+  }
+
+  Future<void> _openOlder() async {
+    try {
+      await rungDatabase('');
+      _older = await openOldObjects(this, born: _born);
+      final rung = _older;
+      if (rung != null) {
+        background.add(rung.drain());
+      }
+    } catch (error, stack) {
+      // A store that cannot be asked now is asked at the next operation.
+      _olderInit = null;
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// Whether an older layout still holds objects, for the tests of the rung.
+  bool get holdsOlderObjects => _older != null;
+
+  @override
+  bool get keepsChecksums => _checksum;
+
+  // ── Open and upgrade ────────────────────────────────────────────────
+
+  /// The open connection, opening it first when it is closed. A failure to
+  /// open is what [failed] makes of it: the caller says whether the operation
+  /// is a read or a write of its key.
+  Future<web.IDBDatabase> _getDb(
+    StorageError Function(Object? failure) failed,
+  ) async {
+    checkNotDisposed();
+    if (_db != null) return _db!;
+
+    final completer = Completer<web.IDBDatabase>();
+    final web.IDBOpenDBRequest request;
+    try {
+      request = _indexedDb.open(_databaseName, indexedDbSchemaVersion);
+    } catch (error) {
+      throw _openFailure(error);
+    }
+
+    request.onupgradeneeded = _guarded(
+      completer,
+      failed,
+      (web.IDBVersionChangeEvent event) {
+        if (event.oldVersion == 0) _born = indexedDbFormatVersion;
+        upgradeIndexedDbSchema(
+          request.result as web.IDBDatabase,
+          event.oldVersion,
+        );
+      },
+      // A rung that failed leaves the schema half built: the upgrade must
+      // not commit.
+      onFailure: () => request.transaction?.abort(),
+    ).toJS;
+
+    // A blocked open is not a failure: another connection still has the
+    // database open, and the open proceeds the moment that connection closes.
+    // The application hears of it once, and the wait goes on.
+    var blockedNoticed = false;
+    request.onblocked = ((web.Event event) {
+      if (blockedNoticed) return;
+      blockedNoticed = true;
+      try {
+        onNotice?.call(
+          'another tab of this application runs an older build and holds '
+          'the store "$_databaseName"; this open continues when that tab '
+          'closes or reloads.',
+        );
+      } catch (_) {
+        // A notice is told, never a reason to fail the open.
+      }
+    }).toJS;
+
+    request.onsuccess = ((web.Event event) {
+      final db = request.result as web.IDBDatabase;
+      _closeOnVersionChange(db, onClosed: () => _db = null);
+      unawaited(() async {
+        try {
+          await _checkFormatMark(db);
+          _db = db;
+          if (!_operationStarted) {
+            _operationStarted = true;
+            onFirstOperation?.call();
+          }
+          if (!completer.isCompleted) completer.complete(db);
+        } catch (error, stack) {
+          db.close();
+          if (!completer.isCompleted) {
+            completer.completeError(
+              error is StorageError || error is StateError
+                  ? error
+                  : failed(error),
+              stack,
+            );
+          }
+        }
+      }());
+    }).toJS;
+
+    request.onerror = _guarded(completer, failed, (web.Event event) {
+      final failure = request.error;
+      if (_jsErrorName(failure) == 'VersionError') {
+        unawaited(
+          _newerStoreError().then((error) {
+            if (!completer.isCompleted) completer.completeError(error);
+          }),
+        );
+        return;
+      }
+      completer.completeError(_openFailure(failure));
+    }).toJS;
+
+    return completer.future;
+  }
+
+  /// The refusal for a store newer than this build: `found` is the database's
+  /// version, read by opening it without a version. A browser that says
+  /// nothing gets the first version above this build's.
+  Future<IncompatibleStoreError> _newerStoreError() async {
+    final found = await _openedVersion();
+    return newerIndexedDbSchemaError(
+      found: found ?? indexedDbSchemaVersion + 1,
+      opensNewest: indexedDbSchemaVersion,
+    );
+  }
+
+  Future<int?> _openedVersion() async {
+    final completer = Completer<int?>();
+    final web.IDBOpenDBRequest request;
+    try {
+      request = _indexedDb.open(_databaseName);
+    } catch (_) {
+      return null;
+    }
+    request.onupgradeneeded = ((web.IDBVersionChangeEvent event) {
+      if (event.oldVersion != 0) return;
+      request.transaction?.abort();
+    }).toJS;
+    request.onsuccess = ((web.Event _) {
+      final db = request.result as web.IDBDatabase;
+      final version = db.version;
+      db.close();
+      if (!completer.isCompleted) completer.complete(version);
+    }).toJS;
+    request.onerror = ((web.Event _) {
+      if (!completer.isCompleted) completer.complete(null);
+    }).toJS;
+    return completer.future;
+  }
+
+  /// The error an open that the browser refused is reported as: a
+  /// [StoreOpenError] carrying the browser's own name and message.
+  static StoreOpenError _openFailure(Object? failure) {
+    if (failure != null && failure.isA<JSObject>()) {
+      final name = _jsErrorName(failure);
+      final message = _jsErrorMessage(failure);
+      if (name != null || message != null) {
+        return StoreOpenError(causeName: name, causeMessage: message);
+      }
+    }
+    return StoreOpenError(causeMessage: failure?.toString());
+  }
+
+  Future<web.IDBDatabase> _getDbToRead(String key) =>
+      _getDb((failure) => mapReadFailure(key, failure));
+
+  // ── Write failures and transactions ─────────────────────────────────
+
+  /// The first failure a write reported since a write last committed, kept as
+  /// text. A browser may close every connection of the origin after a
+  /// backing-store error (Chrome was observed to), and the writes that follow
+  /// then fail with an `InvalidStateError` that says nothing about why. The
+  /// failure is forgotten when a write commits: the connection works.
+  String? _firstWriteFailure;
+
+  WriteError _writeFailed(String key, Object? failure) {
+    final mapped = mapWriteFailure(key, failure);
+    final earlier = _firstWriteFailure;
+    if (earlier != null && _jsErrorName(failure) == 'InvalidStateError') {
+      return WriteError(
+        key,
+        cause:
+            'an earlier write failed ($earlier), and this failure might '
+            'follow from it: ${mapped.cause}',
+      );
+    }
+    _firstWriteFailure ??= '${mapped.cause}';
+    return mapped;
+  }
+
+  /// Runs [body] in one read-write transaction over [stores] of this
+  /// bucket's database and completes when the transaction has committed.
+  /// [key] names the object the write is for, in the errors.
+  ///
+  /// A write that [counts] reads the number of commits of the objects store
+  /// first and puts it back raised by one, in the same transaction, so a
+  /// change that commits is counted and one that does not is not.
+  Future<T> _write<T>(
+    List<String> stores,
+    String key,
+    T Function(_WriteTx tx) body, {
+    bool counts = true,
+    bool marks = true,
+    void Function()? onCommitted,
+  }) async {
+    final db = await _getDb((failure) => _writeFailed(key, failure));
+    final writeMark = marks && (!_formatMarked || _writerOutdated);
+    final txStores = <String>{
+      ...stores,
+      if (counts) indexedDbReservedStore,
+      if (writeMark) indexedDbReservedStore,
+    }.toList();
+    final result = await _commit(
+      db,
+      txStores,
+      key,
+      (tx) {
+        if (counts) {
+          final reserved = tx.store(indexedDbReservedStore);
+          tx.read(reserved.get(indexedDbCommitsKey.toJS), (current) {
+            final count = current == null
+                ? 0
+                : wholeNumberOf(current.dartify()) ??
+                      (current as JSNumber).toDartInt;
+            reserved.put((count + 1).toJS, indexedDbCommitsKey.toJS);
+          });
+        }
+        if (writeMark) {
+          tx
+              .store(indexedDbReservedStore)
+              .put(_formatMark(), indexedDbFormatKey.toJS);
+        }
+        return body(tx);
+      },
+      durability: _durability,
+      failed: _writeFailed,
+      onCommitted: () {
+        if (counts) _own++;
+        if (writeMark) {
+          _formatMarked = true;
+          _writerOutdated = false;
+        }
+        onCommitted?.call();
+      },
+    );
+    _firstWriteFailure = null;
+    return result;
+  }
+
+  /// Whether this instance has read or written the current format mark.
+  bool _formatMarked = false;
+
+  /// Whether this instance's version is newer than the mark's writer record,
+  /// so the next write updates it.
+  bool _writerOutdated = false;
+
+  /// Whether this instance has told the user that a newer cellar wrote the
+  /// store.
+  bool _writerNoticed = false;
+
+  /// The format the store was born at; the mark carries it once written.
+  int _born = 1;
+
+  /// Fields of the format mark this build does not know, kept on a rewrite.
+  Map<String, Object?> _markExtra = const {};
+
+  /// The format mark's row in the reserved store: a map with the layout
+  /// version this code writes, the format the store was born at and the
+  /// newest cellar version that wrote it.
+  JSObject _formatMark() =>
+      encodeIndexedDbFormatMark(
+            born: _born,
+            writer: cellarVersion,
+            extra: _markExtra,
+          ).jsify()
+          as JSObject;
+
+  void _noticeWriter(String writer) {
+    if (_writerNoticed) return;
+    _writerNoticed = true;
+    try {
+      onNotice?.call(newerWriterNotice(writer));
+    } catch (_) {
+      // A notice is told, never a reason to fail the open.
+    }
+  }
+
+  /// Reads the format mark and refuses a store newer than this build. A
+  /// missing or unreadable mark reads as version 1, as on the file system.
+  Future<void> _checkFormatMark(web.IDBDatabase db) async {
+    final JSAny? raw;
+    try {
+      final tx = db.transaction(indexedDbReservedStore.toJS, 'readonly');
+      raw = await _readRequest(
+        tx.objectStore(indexedDbReservedStore).get(indexedDbFormatKey.toJS),
+        '',
+      );
+    } on Object {
+      // A store without the reserved store has no mark to read.
+      return;
+    }
+    if (raw == null || !raw.isA<JSObject>()) return;
+    final map = (raw as JSObject).dartify();
+    final mark = readIndexedDbFormatMark(
+      map,
+      key: '$indexedDbReservedStore/$indexedDbFormatKey',
+    );
+    if (mark == null) return;
+    _born = mark.born;
+    _markExtra = mark.extra;
+    if (mark.version >= indexedDbFormatVersion) _formatMarked = true;
+    final writer = mark.writer;
+    if (writer != null && isNewerWriter(writer)) {
+      _writerOutdated = false;
+      _noticeWriter(writer);
+      return;
+    }
+    final order = writer != null
+        ? compareCellarVersions(cellarVersion, writer)
+        : null;
+    _writerOutdated = order == null || order > 0;
+  }
+
+  // ── Other writers ───────────────────────────────────────────────────
+
+  @override
+  Future<int> mark() async {
+    checkNotDisposed();
+    int? count;
+    int? others;
+    await _write<void>(
+      [indexedDbReservedStore],
+      '',
+      (tx) {
+        tx.read(
+          tx.store(indexedDbReservedStore).get(indexedDbCommitsKey.toJS),
+          (current) {
+            count = current == null
+                ? 0
+                : wholeNumberOf(current.dartify()) ??
+                      (current as JSNumber).toDartInt;
+          },
+        );
+      },
+      counts: false,
+      marks: false,
+      onCommitted: () => others = count! - _own,
+    );
+    return others!;
+  }
+
+  @override
+  Future<void> settle() async {
+    checkNotDisposed();
+  }
+
+  @override
+  void Function() listen(void Function(StoredBytesReport report) onReport) =>
+      _reports.listen(onReport);
+
+  // ── Records ─────────────────────────────────────────────────────────
+
+  JSObject _buildRecord({
+    required int size,
+    required String? rev,
+    required String? contentType,
+    required Map<String, String> metadata,
+    required DateTime writtenAt,
+    required DateTime? agedFrom,
+    required String generation,
+    required String lease,
+    required int partCount,
+    required String? crc32,
+    Map<String, Object?> extra = const {},
+  }) =>
+      encodeIndexedDbObjectRecord(
+            size: size,
+            rev: rev,
+            contentType: contentType,
+            metadata: metadata,
+            writtenAt: writtenAt,
+            agedFrom: agedFrom,
+            generation: generation,
+            lease: lease,
+            partCount: partCount,
+            crc32: crc32,
+            extra: extra,
+          ).jsify()
+          as JSObject;
+
+  _ParsedRecord _parseRecord(String key, JSAny raw) =>
+      parseIndexedDbObjectRecord(key, raw.dartify());
+
+  ObjectInfo _infoOf(_ParsedRecord record) => ObjectInfo(
+    key: record.key,
+    size: record.size,
+    storedBytes: record.size,
+    contentType: record.contentType,
+    metadata: record.metadata,
+    lastModified: record.writtenAt,
+    encrypted: false,
+    etag: record.etag,
+    agedFrom: record.agedFrom,
+  );
+
+  Future<_ParsedRecord?> _readRecord(String key) => _reading(key, () async {
+    final db = await _getDbToRead(key);
+    final store = db
+        .transaction(indexedDbObjectsStore.toJS, 'readonly')
+        .objectStore(indexedDbObjectsStore);
+    final raw = await _readRequest(store.get(key.toJS), key);
+    return raw == null ? null : _parseRecord(key, raw);
+  });
+
+  /// Looks [key] up in the current store, then in the rung, asking the
+  /// current store once more when the rung has nothing: a move between the
+  /// two reads leaves the object in the current store and not yet out of the
+  /// rung's view of what it holds.
+  Future<({_ParsedRecord? current, ObjectInfo? old})> _lookup(
+    String key,
+  ) async {
+    final current = await _readRecord(key);
+    if (current != null) return (current: current, old: null);
+    final rung = _older;
+    if (rung == null) return (current: null, old: null);
+    final old = await rung.recordOf(key);
+    if (old != null) return (current: null, old: old);
+    final again = await _readRecord(key);
+    return (current: again, old: null);
+  }
+
+  void _checkCondition(
+    String key,
+    _ParsedRecord? current, {
+    required bool ifAbsent,
+    required String? ifMatch,
+  }) {
+    if (!ifAbsent && ifMatch == null) return;
+    final actual = current?.etag;
+    if (ifAbsent ? actual == null : actual == ifMatch) return;
+    throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
+  }
+
+  static web.IDBKeyRange _generationRange(String key, String generation) =>
+      web.IDBKeyRange.bound(
+        <JSAny>[key.toJS, generation.toJS].toJS,
+        <JSAny>[key.toJS, generation.toJS, <JSAny>[].toJS].toJS,
+      );
+
+  // ── Write ───────────────────────────────────────────────────────────
+
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) => writeStream(key, Stream<List<int>>.value(bytes), options);
+
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    checkNotDisposed();
+    checkConditionsExclusive(options);
+    await ensureOlder();
+    await _writeStream(key, byteStream, options);
+  }
+
+  Future<void> _writeStream(
+    String key,
+    Stream<List<int>> byteStream,
+    WriteOptions options,
+  ) async {
+    await _precheckWrite(key, options);
+    final token = _newIncarnation();
+    final letGo = await _holdWriter(token);
+    var released = false;
+    Future<void> releaseWriter() async {
+      if (released) return;
+      released = true;
+      await letGo?.call();
+    }
+
+    final put = <int>[];
+    var partCount = 0;
+    var size = 0;
+    final crc = _checksum ? Crc32() : null;
+    var pieces = <Uint8List>[];
+    var fill = 0;
+
+    Future<void> flushPart() async {
+      final blob = web.Blob(
+        <web.BlobPart>[for (final piece in pieces) piece.toJS].toJS,
+      );
+      final index = partCount++;
+      put.add(index);
+      await _putPartBlob(key, token, index, blob);
+      pieces = <Uint8List>[];
+      fill = 0;
+    }
+
+    try {
+      await for (final chunk in byteStream) {
+        if (chunk.isEmpty) continue;
+        var offset = 0;
+        while (offset < chunk.length) {
+          final take = min(_partSize - fill, chunk.length - offset);
+          final piece = chunk is Uint8List
+              ? Uint8List.sublistView(chunk, offset, offset + take)
+              : Uint8List.fromList(chunk.sublist(offset, offset + take));
+          pieces.add(piece);
+          crc?.add(piece);
+          fill += take;
+          size += take;
+          offset += take;
+          if (fill == _partSize) await flushPart();
+        }
+        options.onProgress?.call(size, null);
+      }
+      if (fill > 0) await flushPart();
+      final crc32 = crc == null ? null : Crc32.text(crc.value);
+      await _queue.run(key, () async {
+        final before = await _readRecord(key);
+        final beforeSize = before?.size ?? 0;
+        _reports.changing(key, before: beforeSize);
+        _ParsedRecord? replaced;
+        try {
+          replaced = await _commitRecord(
+            key: key,
+            token: token,
+            size: size,
+            partCount: partCount,
+            crc32: crc32,
+            contentType: options.contentType,
+            metadata: options.metadata,
+            agedFrom: options.agedFrom,
+            options: options,
+          );
+          _reports.changed(key, before: beforeSize, after: size);
+        } catch (error, stack) {
+          _reports.changed(key, before: beforeSize, after: beforeSize);
+          Error.throwWithStackTrace(error, stack);
+        }
+        if (replaced != null) {
+          await _sweepGeneration(key, replaced.generation);
+        }
+      });
+    } catch (error, stack) {
+      for (final index in put) {
+        try {
+          await _deletePart(key, token, index);
+        } catch (_) {
+          // The sweep removes what could not be deleted now.
+        }
+      }
+      Error.throwWithStackTrace(error, stack);
+    } finally {
+      await releaseWriter();
+    }
+  }
+
+  Future<_ParsedRecord?> _precheckWrite(String key, WriteOptions options) =>
+      _reading(key, () async {
+        final found = await _lookup(key);
+        final current = found.current;
+        if (current != null) {
+          _checkCondition(
+            key,
+            current,
+            ifAbsent: options.ifAbsent,
+            ifMatch: options.ifMatch,
+          );
+          return current;
+        }
+        final old = found.old;
+        if (old != null) {
+          final actual = old.etag;
+          if (options.ifAbsent ||
+              (options.ifMatch != null && actual != options.ifMatch)) {
+            throw PreconditionFailedError(
+              key,
+              expected: options.ifMatch,
+              actual: actual,
+            );
+          }
+          return null;
+        }
+        _checkCondition(
+          key,
+          null,
+          ifAbsent: options.ifAbsent,
+          ifMatch: options.ifMatch,
+        );
+        final conflict = await _conflictOf(key);
+        if (conflict != null) {
+          throw KeyConflictError(key, conflictsWith: conflict);
+        }
+        return null;
+      });
+
+  /// The key of an object that stands in the way of a new object at [key]:
+  /// its nearest ancestor that is an object, else an object below it.
+  Future<String?> _conflictOf(String key) => _reading(key, () async {
+    final conflict = await _conflictOfObjects(key);
+    if (conflict != null) return conflict;
+    final rung = _older;
+    if (rung == null) return null;
+    for (final ancestor in keyAncestors(key)) {
+      if (await rung.recordOf(ancestor) != null) return ancestor;
+    }
+    final page = await rung.recordsUnder('$key/', limit: 1);
+    if (page.records.isNotEmpty) return page.records.first.key;
+    // A move between the objects and rung views could have carried a
+    // conflicting object into the current store.
+    return _conflictOfObjects(key);
+  });
+
+  Future<String?> _conflictOfObjects(String key) async {
+    final db = await _getDbToRead(key);
+    final ancestors = keyAncestors(key);
+    final prefix = '$key/';
+    final tx = db.transaction(indexedDbObjectsStore.toJS, 'readonly');
+    final objects = tx.objectStore(indexedDbObjectsStore);
+    final counts = [for (final a in ancestors) objects.count(a.toJS)];
+    final cursorReq = objects.openKeyCursor(
+      web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS),
+    );
+    final results = await Future.wait([
+      for (final request in counts) _readRequest(request, key),
+    ]);
+    for (var i = 0; i < ancestors.length; i++) {
+      final count = results[i];
+      if (count != null && count.isA<JSNumber>()) {
+        final under =
+            wholeNumberOf(count.dartify()) ?? (count as JSNumber).toDartInt;
+        if (under > 0) return ancestors[i];
+      }
+    }
+    final cursor = await _readRequest(cursorReq, key);
+    if (cursor != null) {
+      return ((cursor as web.IDBCursor).key! as JSString).toDart;
+    }
+    return null;
+  }
+
+  void _checkKeyRuleInTx(_WriteTx tx, String key, void Function() proceed) {
+    final ancestors = keyAncestors(key);
+    var index = 0;
+    final objects = tx.store(indexedDbObjectsStore);
+    final rung = _older;
+    void checkOldUnder() {
+      if (rung == null) {
+        proceed();
+        return;
+      }
+      rung.firstUnderIn(tx, '$key/', (found) {
+        if (found != null) {
+          tx.fail(KeyConflictError(key, conflictsWith: found));
+          return;
+        }
+        proceed();
+      });
+    }
+
+    void checkUnder() {
+      final prefix = '$key/';
+      tx.read(
+        objects.openKeyCursor(
+          web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS),
+        ),
+        (cursor) {
+          if (cursor != null) {
+            final first = ((cursor as web.IDBCursor).key! as JSString).toDart;
+            tx.fail(KeyConflictError(key, conflictsWith: first));
+            return;
+          }
+          checkOldUnder();
+        },
+      );
+    }
+
+    void next() {
+      if (index >= ancestors.length) {
+        checkUnder();
+        return;
+      }
+      final ancestor = ancestors[index++];
+      tx.read(objects.count(ancestor.toJS), (count) {
+        final under =
+            wholeNumberOf(count?.dartify()) ?? (count! as JSNumber).toDartInt;
+        if (under > 0) {
+          tx.fail(KeyConflictError(key, conflictsWith: ancestor));
+          return;
+        }
+        if (rung == null) {
+          next();
+          return;
+        }
+        rung.recordIn(tx, ancestor, (info) {
+          if (info != null) {
+            tx.fail(KeyConflictError(key, conflictsWith: ancestor));
+            return;
+          }
+          next();
+        });
+      });
+    }
+
+    next();
+  }
+
+  Future<_ParsedRecord?> _commitRecord({
+    required String key,
+    required String token,
+    required int size,
+    required int partCount,
+    required String? crc32,
+    required String? contentType,
+    required Map<String, String> metadata,
+    required DateTime? agedFrom,
+    required WriteOptions options,
+  }) async {
+    _ParsedRecord? replaced;
+    final rung = _older;
+    await _write(
+      [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+      key,
+      (tx) {
+        final objects = tx.store(indexedDbObjectsStore);
+        tx.read(objects.get(key.toJS), (currentRaw) {
+          final current = currentRaw == null
+              ? null
+              : _parseRecord(key, currentRaw);
+          void place() {
+            replaced = current;
+            objects.put(
+              _buildRecord(
+                size: size,
+                rev: newRev(),
+                contentType: contentType,
+                metadata: metadata,
+                writtenAt: _clock.now(), // clock-ok: stamps a date
+                agedFrom: agedFrom,
+                generation: token,
+                lease: token,
+                partCount: partCount,
+                crc32: crc32,
+                extra: current?.extra ?? const {},
+              ),
+              key.toJS,
+            );
+          }
+
+          if (current != null) {
+            _checkCondition(
+              key,
+              current,
+              ifAbsent: options.ifAbsent,
+              ifMatch: options.ifMatch,
+            );
+            place();
+            if (rung != null) rung.reapIn(tx, key);
+            return;
+          }
+          void whenOld(ObjectInfo? old) {
+            if (old != null) {
+              final actual = old.etag;
+              if (options.ifAbsent ||
+                  (options.ifMatch != null && actual != options.ifMatch)) {
+                tx.fail(
+                  PreconditionFailedError(
+                    key,
+                    expected: options.ifMatch,
+                    actual: actual,
+                  ),
+                );
+                return;
+              }
+              place();
+              rung!.removeIn(tx, key);
+              return;
+            }
+            _checkCondition(
+              key,
+              null,
+              ifAbsent: options.ifAbsent,
+              ifMatch: options.ifMatch,
+            );
+            _checkKeyRuleInTx(tx, key, () {
+              place();
+              if (rung != null) rung.reapIn(tx, key);
+            });
+          }
+
+          if (rung == null) {
+            whenOld(null);
+          } else {
+            rung.recordIn(tx, key, whenOld);
+          }
+        });
+      },
+      counts: !isStateKey(key),
+    );
+    return replaced;
+  }
+
+  /// A part Blob with its own copy of [blob]'s bytes: a stored Blob put
+  /// into another record shares the first record's on-disk data on Safari,
+  /// which deleting the first record's rows then takes away.
+  Future<web.Blob> _ownedPart(web.Blob blob) async =>
+      web.Blob(<web.BlobPart>[(await _blobBytes(blob)).toJS].toJS);
+
+  Future<void> _putPartBlob(
+    String key,
+    String token,
+    int index,
+    web.Blob blob,
+  ) => _write([indexedDbPartsStore], key, (tx) {
+    tx
+        .store(indexedDbPartsStore)
+        .put(blob, <JSAny>[key.toJS, token.toJS, index.toJS].toJS);
+  }, counts: false);
+
+  Future<void> _deletePart(String key, String token, int index) =>
+      _write([indexedDbPartsStore], key, (tx) {
+        tx
+            .store(indexedDbPartsStore)
+            .delete(<JSAny>[key.toJS, token.toJS, index.toJS].toJS);
+      }, counts: false);
+
+  /// Deletes the parts of [generation] of [key] when no object record names
+  /// it. The record is read and the parts deleted in one read-write
+  /// transaction, so a commit cannot land between the two. A sweep that cannot
+  /// delete now leaves the generation for the next.
+  Future<void> _deletePartsIfDead(String key, String generation) async {
+    try {
+      await _write([indexedDbObjectsStore, indexedDbPartsStore], key, (tx) {
+        tx.read(tx.store(indexedDbObjectsStore).get(key.toJS), (raw) {
+          if (raw != null) {
+            final record = _parseRecord(key, raw);
+            if (record.generation == generation) return;
+          }
+          tx
+              .store(indexedDbPartsStore)
+              .delete(_generationRange(key, generation));
+        });
+      }, counts: false);
+    } catch (_) {
+      // A sweep that cannot delete now leaves the generation for the next.
+    }
+  }
+
+  // ── The generation lease and the sweep ──────────────────────────────
+
+  Future<Future<void> Function()?> _holdWriter(String token) async {
+    final locks = globalLockManager();
+    if (locks == null) return null;
+    return holdLock(locks, generationLockName(_databaseName, token));
+  }
+
+  Future<_LeaseHandle> _acquireLease(String lease) async {
+    var entry = _leases[lease];
+    if (entry == null) {
+      entry = _Lease(lease);
+      _leases[lease] = entry;
+      final locks = globalLockManager();
+      if (locks == null) {
+        entry.ready.complete();
+      } else {
+        final acquired = entry;
+        unawaited(
+          holdLock(
+            locks,
+            generationLockName(_databaseName, lease),
+            shared: true,
+          ).then(
+            (release) {
+              acquired.release = release;
+              if (!acquired.ready.isCompleted) acquired.ready.complete();
+            },
+            onError: (Object error, StackTrace stack) {
+              if (!acquired.ready.isCompleted) {
+                acquired.ready.completeError(error, stack);
+              }
+            },
+          ),
+        );
+      }
+    }
+    try {
+      await entry.ready.future;
+    } catch (error, stack) {
+      if (identical(_leases[lease], entry) && entry.count == 0) {
+        _leases.remove(lease);
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+    entry.count++;
+    return _LeaseHandle(lease);
+  }
+
+  Future<void> _releaseLease(_LeaseHandle handle) async {
+    if (handle.released) return;
+    handle.released = true;
+    final entry = _leases[handle.lease];
+    if (entry == null) return;
+    entry.count--;
+    if (entry.count > 0) return;
+    if (identical(_leases[handle.lease], entry)) _leases.remove(handle.lease);
+    await entry.release?.call();
+  }
+
+  /// Deletes the parts of [generation] of [key] when no reader or writer holds
+  /// that generation's exclusive lock and no record names it. A generation
+  /// token is new for every write and never reused, and its writer holds the
+  /// lock from before its first part until after its record commits; a sweep
+  /// that holds the lock therefore sees either no writer or a committed
+  /// record, and the recheck under the lock sees that commit. With no Web
+  /// Locks, a generation this instance holds no lease on is rechecked and
+  /// deleted; across instances nothing is proven and the notice already told
+  /// that tabs are not coordinated.
+  Future<void> _sweepGeneration(String key, String generation) async {
+    if (isDisposed) return;
+    final locks = globalLockManager();
+    if (locks == null) {
+      final entry = _leases[generation];
+      if (entry != null && entry.count > 0) return;
+      await _deletePartsIfDead(key, generation);
+      return;
+    }
+    final release = await holdLock(
+      locks,
+      generationLockName(_databaseName, generation),
+      ifAvailable: true,
+    );
+    if (release == null) return;
+    try {
+      await _deletePartsIfDead(key, generation);
+    } finally {
+      await release();
+    }
+  }
+
+  /// Removes the parts of every generation no record names, each under its
+  /// exclusive lock taken with `ifAvailable`. With no Web Locks it does
+  /// nothing: no instance can prove another is gone.
+  Future<void> sweepGenerations() async {
+    if (isDisposed) return;
+    final locks = globalLockManager();
+    if (locks == null) return;
+    final orphans = await _reading('', () async {
+      final db = await _getDbToRead('');
+      final tx = db.transaction(
+        [indexedDbObjectsStore.toJS, indexedDbPartsStore.toJS].toJS,
+        'readonly',
+      );
+      final objects = tx.objectStore(indexedDbObjectsStore);
+      final parts = tx.objectStore(indexedDbPartsStore);
+      final recKeysReq = objects.getAllKeys();
+      final recValsReq = objects.getAll();
+      final partKeysReq = parts.getAllKeys();
+      final recKeys = (await _readRequest(recKeysReq, ''))! as JSArray<JSAny?>;
+      final recVals = (await _readRequest(recValsReq, ''))! as JSArray<JSAny?>;
+      final partKeys =
+          (await _readRequest(partKeysReq, ''))! as JSArray<JSAny?>;
+      final live = <String, String>{};
+      final rk = recKeys.toDart;
+      final rv = recVals.toDart;
+      for (var i = 0; i < rk.length; i++) {
+        final key = (rk[i]! as JSString).toDart;
+        if (key.isEmpty) continue;
+        final value = rv[i];
+        if (value == null) continue;
+        final gen = indexedDbObjectRecordGeneration(value.dartify());
+        if (gen != null) live[key] = gen;
+      }
+      final seen = <String>{};
+      final found = <({String key, String generation})>[];
+      for (final pk in partKeys.toDart) {
+        final cells = (pk!.dartify()! as List).cast<Object?>();
+        final key = cells[0]! as String;
+        final generation = cells[1]! as String;
+        if (live[key] == generation) continue;
+        if (seen.add('$key\u0000$generation')) {
+          found.add((key: key, generation: generation));
+        }
+      }
+      return found;
+    });
+    for (final orphan in orphans) {
+      if (isDisposed) return;
+      await _sweepGeneration(orphan.key, orphan.generation);
+    }
+  }
+
+  // ── Read ────────────────────────────────────────────────────────────
+
+  Future<Uint8List> _blobBytes(web.Blob blob) async =>
+      (await blob.arrayBuffer().toDart).toDart.asUint8List();
+
+  Future<_ObjectVersion> pin(String key) => _reading(key, () async {
+    await ensureOlder();
+    while (true) {
+      final first = await _readRecord(key);
+      if (first == null) throw ObjectNotFoundError(key);
+      final lease = await _acquireLease(first.lease);
+      var keep = false;
+      try {
+        final snapshot = await _readUnderLease(key, first);
+        final still = snapshot.record;
+        final same =
+            still != null &&
+            still.lease == first.lease &&
+            still.generation == first.generation;
+        if (same) {
+          if (!snapshot.complete) {
+            throw CorruptedObjectError(
+              key,
+              cause: 'missing part of generation ${first.generation}',
+            );
+          }
+          keep = true;
+          return _ObjectVersion(
+            still,
+            snapshot.parts,
+            () => _releaseLease(lease),
+          );
+        }
+        if (snapshot.complete) {
+          keep = true;
+          return _ObjectVersion(
+            first,
+            snapshot.parts,
+            () => _releaseLease(lease),
+          );
+        }
+      } finally {
+        if (!keep) await _releaseLease(lease);
+      }
+    }
+  });
+
+  Future<({_ParsedRecord? record, List<web.Blob> parts, bool complete})>
+  _readUnderLease(String key, _ParsedRecord first) => _reading(key, () async {
+    final db = await _getDbToRead(key);
+    final tx = db.transaction(
+      [indexedDbObjectsStore.toJS, indexedDbPartsStore.toJS].toJS,
+      'readonly',
+    );
+    final objects = tx.objectStore(indexedDbObjectsStore);
+    final parts = tx.objectStore(indexedDbPartsStore);
+    final range = _generationRange(key, first.generation);
+    final recReq = objects.get(key.toJS);
+    final valsReq = parts.getAll(range);
+    final keysReq = parts.getAllKeys(range);
+    final recRaw = await _readRequest(recReq, key);
+    final vals = (await _readRequest(valsReq, key))! as JSArray<JSAny?>;
+    final keys = (await _readRequest(keysReq, key))! as JSArray<JSAny?>;
+    final record = recRaw == null ? null : _parseRecord(key, recRaw);
+    final indexed = <int, web.Blob>{};
+    final dartKeys = keys.toDart;
+    final dartVals = vals.toDart;
+    for (var i = 0; i < dartKeys.length; i++) {
+      final cells = (dartKeys[i]!.dartify()! as List).cast<Object?>();
+      final index = wholeNumberOf(cells[2]) ?? (cells[2]! as num).toInt();
+      final value = dartVals[i];
+      if (value == null || !value.isA<JSObject>()) {
+        throw CorruptedObjectError(key, cause: 'part $index is not a Blob');
+      }
+      indexed[index] = value as web.Blob;
+    }
+    final list = <web.Blob>[];
+    var complete = indexed.length == first.partCount;
+    for (var i = 0; i < first.partCount; i++) {
+      final blob = indexed[i];
+      if (blob == null) {
+        complete = false;
+        break;
+      }
+      list.add(blob);
+    }
+    return (record: record, parts: list, complete: complete);
+  });
+
+  void _expectChecksum(String key, String kept, int actual) {
+    if (Crc32.text(actual) == kept) return;
+    throw CorruptedObjectError(key, cause: crcMismatchCause(actual, kept));
+  }
+
+  Future<Uint8List> read(String key) async {
+    checkNotDisposed();
+    await ensureOlder();
+    return _reading(key, () async {
+      for (var attempt = 0; attempt < 4; attempt++) {
+        final found = await _lookup(key);
+        final rec = found.current;
+        final rung = _older;
+        if (rec == null) {
+          final info = found.old;
+          if (rung != null && info != null) {
+            try {
+              return await rung.readRange(key, start: 0, length: info.size);
+            } on ObjectNotFoundError {
+              continue;
+            }
+          }
+          throw ObjectNotFoundError(key);
+        }
+        final v = await pin(key);
+        try {
+          final builder = BytesBuilder(copy: false);
+          for (final blob in v.parts) {
+            builder.add(await _blobBytes(blob));
+          }
+          final bytes = builder.takeBytes();
+          if (_verifyReads && v.record.crc32 != null) {
+            _expectChecksum(key, v.record.crc32!, Crc32.of(bytes));
+          }
+          return bytes;
+        } finally {
+          await v.release();
+        }
+      }
+      throw ObjectNotFoundError(key);
+    });
+  }
+
+  Stream<List<int>> readStream(String key) async* {
+    checkNotDisposed();
+    await ensureOlder();
+    for (var attempt = 0; attempt < 4; attempt++) {
+      final found = await _reading(key, () => _lookup(key));
+      final rec = found.current;
+      final rung = _older;
+      if (rec == null) {
+        final info = found.old;
+        if (rung != null && info != null) {
+          Uint8List bytes;
+          try {
+            bytes = info.size == 0
+                ? Uint8List(0)
+                : await _reading(
+                    key,
+                    () => rung.readRange(key, start: 0, length: info.size),
+                  );
+          } on ObjectNotFoundError {
+            continue;
+          }
+          for (var offset = 0; offset < bytes.length; offset += _partSize) {
+            final end = min(offset + _partSize, bytes.length);
+            yield bytes.sublist(offset, end);
+          }
+          return;
+        }
+        throw ObjectNotFoundError(key);
+      }
+      final v = await pin(key);
+      try {
+        final crc = _verifyReads && v.record.crc32 != null ? Crc32() : null;
+        for (final blob in v.parts) {
+          final JSObject reader = blob.stream().getReader();
+          while (true) {
+            final result = await reader
+                .callMethod<JSPromise<JSObject>>('read'.toJS)
+                .toDart;
+            if (result.getProperty<JSBoolean>('done'.toJS).toDart) break;
+            final bytes =
+                (result.getProperty<JSAny?>('value'.toJS)! as JSUint8Array)
+                    .toDart;
+            crc?.add(bytes);
+            yield bytes;
+          }
+        }
+        if (crc != null) {
+          _expectChecksum(key, v.record.crc32!, crc.value);
+        }
+      } finally {
+        await v.release();
+      }
+      return;
+    }
+    throw ObjectNotFoundError(key);
+  }
+
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    checkNotDisposed();
+    await ensureOlder();
+    return _reading(key, () async {
+      for (var attempt = 0; attempt < 4; attempt++) {
+        final found = await _lookup(key);
+        final rec = found.current;
+        final rung = _older;
+        if (rec == null) {
+          final info = found.old;
+          if (rung != null && info != null) {
+            final end = min(start + length, info.size);
+            if (start >= info.size || end <= start) return Uint8List(0);
+            try {
+              return await rung.readRange(
+                key,
+                start: start,
+                length: end - start,
+              );
+            } on ObjectNotFoundError {
+              continue;
+            }
+          }
+          throw ObjectNotFoundError(key);
+        }
+        final v = await pin(key);
+        try {
+          final size = v.record.size;
+          final end = min(start + length, size);
+          if (start >= size || end <= start) return Uint8List(0);
+          final builder = BytesBuilder(copy: false);
+          for (var n = start ~/ _partSize; n * _partSize < end; n++) {
+            final partStart = n * _partSize;
+            final partEnd = min(partStart + _partSize, size);
+            final lo = max(start, partStart) - partStart;
+            final hi = min(end, partEnd) - partStart;
+            if (n >= v.parts.length) {
+              throw CorruptedObjectError(
+                key,
+                cause: 'missing part $n of generation ${v.record.generation}',
+              );
+            }
+            final buffer = await v.parts[n].slice(lo, hi).arrayBuffer().toDart;
+            builder.add(buffer.toDart.asUint8List());
+          }
+          return builder.takeBytes();
+        } finally {
+          await v.release();
+        }
+      }
+      throw ObjectNotFoundError(key);
+    });
+  }
+
+  Future<ObjectInfo?> head(String key) async {
+    checkNotDisposed();
+    await ensureOlder();
+    return _reading(key, () async {
+      final found = await _lookup(key);
+      if (found.current != null) return _infoOf(found.current!);
+      return found.old;
+    });
+  }
+
+  Future<bool> exists(String key) async {
+    checkNotDisposed();
+    await ensureOlder();
+    return _reading(key, () async {
+      final db = await _getDbToRead(key);
+      final store = db
+          .transaction(indexedDbObjectsStore.toJS, 'readonly')
+          .objectStore(indexedDbObjectsStore);
+      final result = await _readRequest(store.count(key.toJS), key);
+      final found =
+          wholeNumberOf(result?.dartify()) ?? (result! as JSNumber).toDartInt;
+      if (found > 0) return true;
+      final rung = _older;
+      if (rung == null) return false;
+      if (await rung.recordOf(key) != null) return true;
+      return await _readRecord(key) != null;
+    });
+  }
+
+  @override
+  Future<VerifyOutcome> verify(String key) async {
+    checkNotDisposed();
+    await ensureOlder();
+    return _reading(key, () async {
+      final found = await _lookup(key);
+      final rec = found.current;
+      if (rec == null) {
+        if (found.old != null) return VerifyOutcome.noChecksum;
+        throw ObjectNotFoundError(key);
+      }
+      if (rec.crc32 == null) return VerifyOutcome.noChecksum;
+      final v = await pin(key);
+      try {
+        final crc = Crc32();
+        for (final blob in v.parts) {
+          crc.add(await _blobBytes(blob));
+        }
+        _expectChecksum(key, rec.crc32!, crc.value);
+        return VerifyOutcome.verified;
+      } finally {
+        await v.release();
+      }
+    });
+  }
+
+  Future<bool> _tryMoveNow(String key, OldObjectsEngine rung) async {
+    try {
+      return await rung.moveNow(key);
+    } on StorageFullError {
+      return false;
+    } on PreconditionFailedError {
+      return false;
+    }
+  }
+
+  Future<MaterializedUri> materializeKey(String key) async {
+    checkNotDisposed();
+    await ensureOlder();
+    return _reading(key, () async {
+      final rung = _older;
+      final rec = await _readRecord(key);
+      if (rec == null && rung != null) {
+        final info = await rung.recordOf(key);
+        if (info != null) {
+          final moved = await _tryMoveNow(key, rung);
+          if (!moved) {
+            final bytes = info.size == 0
+                ? Uint8List(0)
+                : await rung.readRange(key, start: 0, length: info.size);
+            final blob = info.contentType != null
+                ? web.Blob(
+                    <web.BlobPart>[bytes.toJS].toJS,
+                    web.BlobPropertyBag(type: info.contentType!),
+                  )
+                : web.Blob(<web.BlobPart>[bytes.toJS].toJS);
+            final url = web.URL.createObjectURL(blob);
+            return MaterializedUri(
+              uri: Uri.parse(url),
+              key: key,
+              isSnapshot: true,
+              dispose: () async {
+                web.URL.revokeObjectURL(url);
+              },
+            );
+          }
+        }
+      }
+      final v = await pin(key);
+      try {
+        final blob = v.record.contentType != null
+            ? web.Blob(
+                <web.BlobPart>[for (final p in v.parts) p as web.BlobPart].toJS,
+                web.BlobPropertyBag(type: v.record.contentType!),
+              )
+            : web.Blob(
+                <web.BlobPart>[for (final p in v.parts) p as web.BlobPart].toJS,
+              );
+        final url = web.URL.createObjectURL(blob);
+        var released = false;
+        return MaterializedUri(
+          uri: Uri.parse(url),
+          key: key,
+          isSnapshot: true,
+          dispose: () async {
+            if (released) return;
+            released = true;
+            web.URL.revokeObjectURL(url);
+            await v.release();
+          },
+        );
+      } catch (error, stack) {
+        await v.release();
+        Error.throwWithStackTrace(error, stack);
+      }
+    });
+  }
+
+  // ── Delete and metadata ─────────────────────────────────────────────
+
+  Future<void> delete(String key, {String? ifMatch}) async {
+    checkNotDisposed();
+    await ensureOlder();
+    await _queue.run(key, () async {
+      final found = await _lookup(key);
+      final current = found.current;
+      final rung = _older;
+      if (current == null) {
+        final old = found.old;
+        if (old == null) {
+          if (ifMatch != null) {
+            throw PreconditionFailedError(key, expected: ifMatch, actual: null);
+          }
+          if (rung != null) {
+            await _write([indexedDbObjectsStore, ...rung.spaces], key, (tx) {
+              rung.reapIn(tx, key);
+            }, counts: false);
+          }
+          return;
+        }
+        if (ifMatch != null && old.etag != ifMatch) {
+          throw PreconditionFailedError(
+            key,
+            expected: ifMatch,
+            actual: old.etag,
+          );
+        }
+        final before = old.size;
+        _reports.changing(key, before: before);
+        try {
+          await _write([indexedDbObjectsStore, ...rung!.spaces], key, (tx) {
+            rung.recordIn(tx, key, (info) {
+              if (ifMatch != null && (info == null || info.etag != ifMatch)) {
+                tx.fail(
+                  PreconditionFailedError(
+                    key,
+                    expected: ifMatch,
+                    actual: info?.etag,
+                  ),
+                );
+                return;
+              }
+              rung.removeIn(tx, key);
+            });
+          }, counts: !isStateKey(key));
+          _reports.changed(key, before: before, after: 0);
+        } catch (error, stack) {
+          _reports.changed(key, before: before, after: before);
+          Error.throwWithStackTrace(error, stack);
+        }
+        return;
+      }
+      if (ifMatch != null && current.etag != ifMatch) {
+        throw PreconditionFailedError(
+          key,
+          expected: ifMatch,
+          actual: current.etag,
+        );
+      }
+      final before = current.size;
+      _reports.changing(key, before: before);
+      _ParsedRecord? removed;
+      try {
+        await _write(
+          [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+          key,
+          (tx) {
+            final objects = tx.store(indexedDbObjectsStore);
+            tx.read(objects.get(key.toJS), (raw) {
+              final now = raw == null ? null : _parseRecord(key, raw);
+              if (ifMatch != null) {
+                _checkCondition(key, now, ifAbsent: false, ifMatch: ifMatch);
+              }
+              if (now == null) return;
+              removed = now;
+              objects.delete(key.toJS);
+              if (rung != null) rung.reapIn(tx, key);
+            });
+          },
+          counts: !isStateKey(key),
+        );
+        _reports.changed(key, before: before, after: 0);
+      } catch (error, stack) {
+        _reports.changed(key, before: before, after: before);
+        Error.throwWithStackTrace(error, stack);
+      }
+      if (removed != null) await _sweepGeneration(key, removed!.generation);
+    });
+  }
+
+  Future<void> deletePrefix(String prefix) async {
+    checkNotDisposed();
+    _reports.unknown(prefix);
+    try {
+      await ensureOlder();
+      final rung = _older;
+      await _write(
+        [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+        prefix,
+        (tx) {
+          final range = web.IDBKeyRange.bound(
+            prefix.toJS,
+            '$prefix\uffff'.toJS,
+          );
+          tx.store(indexedDbObjectsStore).delete(range);
+          rung?.removeUnderIn(tx, prefix);
+        },
+      );
+    } finally {
+      _reports.unknown(prefix);
+    }
+    await sweepGenerations();
+  }
+
+  /// Removes every row of every store, writes the current format mark and
+  /// sweeps the parts no record names. A held generation's parts stay for its
+  /// reader and go when it lets go.
+  Future<void> clearStore() async {
+    checkNotDisposed();
+    final db = await _getDb((failure) => _writeFailed('', failure));
+    _reports.unknown('');
+    _born = indexedDbFormatVersion;
+    _markExtra = const {};
+    try {
+      final oldSpaces = [
+        for (final reader in indexedDbReaders) ...reader.spaces,
+      ];
+      await _commit<void>(
+        db,
+        [
+          ...[
+            indexedDbObjectsStore,
+            indexedDbPartsStore,
+            indexedDbReservedStore,
+          ],
+          ...oldSpaces,
+        ],
+        '',
+        (tx) {
+          tx.store(indexedDbObjectsStore).clear();
+          tx.store(indexedDbReservedStore).clear();
+          tx
+              .store(indexedDbReservedStore)
+              .put(_formatMark(), indexedDbFormatKey.toJS);
+          for (final space in oldSpaces) {
+            tx.store(space).clear();
+          }
+        },
+        durability: _durability,
+        failed: _writeFailed,
+      );
+    } finally {
+      _reports.unknown('');
+    }
+    _own = 0;
+    _formatMarked = true;
+    _born = indexedDbFormatVersion;
+    _markExtra = const {};
+    _writerOutdated = false;
+    _older = null;
+    _olderInit = null;
+    await sweepGenerations();
+  }
+
+  /// Deletes the whole database of a store newer than this build. Nothing of
+  /// this build can hold it open, since every open is refused.
+  Future<void> deleteWholeDatabase() => _deleteWholeDatabase();
+
+  Future<void> _deleteWholeDatabase() async {
+    final done = Completer<void>();
+    final web.IDBOpenDBRequest request;
+    try {
+      request = _indexedDb.deleteDatabase(_databaseName);
+    } catch (error) {
+      throw WriteError('', cause: '$error');
+    }
+    request.onsuccess = ((web.Event _) {
+      if (!done.isCompleted) done.complete();
+    }).toJS;
+    request.onerror = ((web.Event _) {
+      if (!done.isCompleted) {
+        done.completeError(
+          WriteError('', cause: 'deleteDatabase: ${request.error}'),
+        );
+      }
+    }).toJS;
+    await done.future;
+  }
+
+  String? _revOf(_ParsedRecord record) =>
+      record.etag.startsWith('r') ? record.etag : null;
+
+  JSObject _recordOfParsed(
+    _ParsedRecord record, {
+    String? contentType,
+    Map<String, String>? metadata,
+    DateTime? agedFrom,
+    required String? rev,
+  }) => _buildRecord(
+    size: record.size,
+    rev: rev,
+    contentType: contentType ?? record.contentType,
+    metadata: metadata ?? record.metadata,
+    writtenAt: record.writtenAt,
+    agedFrom: agedFrom ?? record.agedFrom,
+    generation: record.generation,
+    lease: record.lease,
+    partCount: record.partCount,
+    crc32: record.crc32,
+    extra: record.extra,
+  );
+
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+    String? ifMatch,
+  }) async {
+    checkNotDisposed();
+    await ensureOlder();
+    final rung = _older;
+    final pre = await _lookup(key);
+    if (rung != null && pre.current == null && pre.old != null) {
+      final moved = await rung.moveNow(key);
+      if (!moved) {
+        throw WriteError(key, cause: 'the object is held by a reader');
+      }
+    }
+    await _queue.run(key, () async {
+      final found = await _lookup(key);
+      var current = found.current;
+      if (current == null && found.old != null && rung != null) {
+        if (await rung.moveNow(key)) current = await _readRecord(key);
+      }
+      if (current == null) {
+        if (ifMatch != null) {
+          throw PreconditionFailedError(key, expected: ifMatch, actual: null);
+        }
+        throw ObjectNotFoundError(key);
+      }
+      if (ifMatch != null && current.etag != ifMatch) {
+        throw PreconditionFailedError(
+          key,
+          expected: ifMatch,
+          actual: current.etag,
+        );
+      }
+      final before = current.size;
+      _reports.changing(key, before: before);
+      try {
+        await _write([indexedDbObjectsStore], key, (tx) {
+          final objects = tx.store(indexedDbObjectsStore);
+          tx.read(objects.get(key.toJS), (raw) {
+            final now = raw == null ? null : _parseRecord(key, raw);
+            if (ifMatch != null) {
+              _checkCondition(key, now, ifAbsent: false, ifMatch: ifMatch);
+            }
+            if (now == null) {
+              tx.fail(ObjectNotFoundError(key));
+              return;
+            }
+            objects.put(
+              _buildRecord(
+                size: now.size,
+                rev: newRev(),
+                contentType: contentType,
+                metadata: metadata,
+                writtenAt: now.writtenAt,
+                agedFrom: now.agedFrom,
+                generation: now.generation,
+                lease: now.lease,
+                partCount: now.partCount,
+                crc32: now.crc32,
+                extra: now.extra,
+              ),
+              key.toJS,
+            );
+          });
+        }, counts: !isStateKey(key));
+        _reports.changed(key, before: before, after: before);
+      } catch (error, stack) {
+        _reports.changed(key, before: before, after: before);
+        Error.throwWithStackTrace(error, stack);
+      }
+    });
+  }
+
+  @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) async {
+    checkNotDisposed();
+    await ensureOlder();
+    final rung = _older;
+    final pre = await _lookup(key);
+    if (rung != null && pre.current == null && pre.old != null) {
+      final moved = await rung.moveNow(key);
+      if (!moved) {
+        throw WriteError(key, cause: 'the object is held by a reader');
+      }
+    }
+    await _write([indexedDbObjectsStore], key, (tx) {
+      final objects = tx.store(indexedDbObjectsStore);
+      tx.read(objects.get(key.toJS), (raw) {
+        if (raw == null) {
+          tx.fail(PreconditionFailedError(key, expected: ifMatch));
+          return;
+        }
+        final now = _parseRecord(key, raw);
+        if (now.etag != ifMatch) {
+          tx.fail(
+            PreconditionFailedError(key, expected: ifMatch, actual: now.etag),
+          );
+          return;
+        }
+        objects.put(
+          _recordOfParsed(now, agedFrom: agedFrom, rev: _revOf(now)),
+          key.toJS,
+        );
+      });
+    }, counts: false);
+  }
+
+  // ── List and walk ───────────────────────────────────────────────────
+
+  web.IDBKeyRange _recordRange(String prefix, String? after) => after == null
+      ? web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS)
+      : web.IDBKeyRange.bound(after.toJS, '$prefix\uffff'.toJS, true);
+
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+    bool withInfo = false,
+  }) async {
+    checkNotDisposed();
+    await ensureOlder();
+    return _reading(prefix, () async {
+      validatePageLimit(limit);
+      final rung = _older;
+      String? after;
+      var rungPhase = false;
+      if (cursor != null) {
+        if (cursor.startsWith('o')) {
+          after = cursor.substring(1);
+          if (!after.startsWith(prefix)) {
+            throw ArgumentError.value(
+              cursor,
+              'cursor',
+              'not a cursor this backend made for the prefix "$prefix"',
+            );
+          }
+          rungPhase = true;
+        } else {
+          after = cursorKey(cursor, 'r', prefix);
+        }
+      }
+      if (rungPhase) {
+        final more = await rung!.recordsUnder(
+          prefix,
+          after: after,
+          limit: limit,
+        );
+        return ListPage(
+          entries: [
+            for (final info in more.records)
+              ObjectEntry(
+                key: info.key,
+                storedBytes: info.storedBytes,
+                lastModified: info.lastModified,
+                info: withInfo ? info : null,
+              ),
+          ],
+          cursor: more.next == null ? null : 'o${more.next}',
+        );
+      }
+      final db = await _getDbToRead(prefix);
+      final range = _recordRange(prefix, after);
+      final store = db
+          .transaction(indexedDbObjectsStore.toJS, 'readonly')
+          .objectStore(indexedDbObjectsStore);
+      final keysReq = store.getAllKeys(range, limit);
+      final valuesReq = store.getAll(range, limit);
+      final replies = await Future.wait([
+        _readRequest(keysReq, prefix),
+        _readRequest(valuesReq, prefix),
+      ]);
+      final keys = replies[0]! as JSArray<JSAny?>;
+      final values = replies[1]! as JSArray<JSAny?>;
+      final entries = <ObjectEntry>[];
+      final dartKeys = keys.toDart;
+      final dartValues = values.toDart;
+      for (var i = 0; i < dartKeys.length; i++) {
+        final key = (dartKeys[i]! as JSString).toDart;
+        final info = _infoOf(_parseRecord(key, dartValues[i]!));
+        entries.add(
+          ObjectEntry(
+            key: key,
+            storedBytes: info.size,
+            lastModified: info.lastModified,
+            info: withInfo ? info : null,
+          ),
+        );
+      }
+      if (dartKeys.length == limit) {
+        return ListPage(
+          entries: entries,
+          cursor: 'r${(dartKeys.last! as JSString).toDart}',
+        );
+      }
+      if (rung != null && entries.length < limit) {
+        final more = await rung.recordsUnder(
+          prefix,
+          limit: limit - entries.length,
+        );
+        entries.addAll([
+          for (final info in more.records)
+            ObjectEntry(
+              key: info.key,
+              storedBytes: info.storedBytes,
+              lastModified: info.lastModified,
+              info: withInfo ? info : null,
+            ),
+        ]);
+        return ListPage(
+          entries: entries,
+          cursor: more.next == null ? null : 'o${more.next}',
+        );
+      }
+      return ListPage(entries: entries, cursor: null);
+    });
+  }
+
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
+    checkNotDisposed();
+    await ensureOlder();
+    String? cursor;
+    do {
+      final page = await listPage(
+        prefix,
+        cursor: cursor,
+        limit: 64,
+        withInfo: withInfo,
+      );
+      for (final entry in page.entries) {
+        yield entry;
+      }
+      cursor = page.cursor;
+    } while (cursor != null);
+  }
+
+  // ── Copy ────────────────────────────────────────────────────────────
+
+  Future<void> _precheckDest(String destKey) async {
+    final found = await _lookup(destKey);
+    if (found.current != null || found.old != null) return;
+    final conflict = await _conflictOf(destKey);
+    if (conflict != null) {
+      throw KeyConflictError(destKey, conflictsWith: conflict);
+    }
+  }
+
+  Future<_ParsedRecord?> _commitCopiedRecord({
+    required String destKey,
+    required String token,
+    required int size,
+    required String? contentType,
+    required Map<String, String> metadata,
+    required DateTime writtenAt,
+    required int partCount,
+    required String? crc32,
+    Map<String, Object?> extra = const {},
+  }) async {
+    _ParsedRecord? replaced;
+    final rung = _older;
+    await _write(
+      [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+      destKey,
+      (tx) {
+        final objects = tx.store(indexedDbObjectsStore);
+        tx.read(objects.get(destKey.toJS), (currentRaw) {
+          final current = currentRaw == null
+              ? null
+              : _parseRecord(destKey, currentRaw);
+          void place() {
+            replaced = current;
+            objects.put(
+              _buildRecord(
+                size: size,
+                rev: newRev(),
+                contentType: contentType,
+                metadata: metadata,
+                writtenAt: writtenAt,
+                agedFrom: null,
+                generation: token,
+                lease: token,
+                partCount: partCount,
+                crc32: crc32,
+                extra: {...?current?.extra, ...extra},
+              ),
+              destKey.toJS,
+            );
+          }
+
+          if (current != null) {
+            place();
+            if (rung != null) rung.reapIn(tx, destKey);
+            return;
+          }
+          void whenOld(ObjectInfo? old) {
+            if (old != null) {
+              place();
+              rung!.removeIn(tx, destKey);
+              return;
+            }
+            _checkKeyRuleInTx(tx, destKey, () {
+              place();
+              if (rung != null) rung.reapIn(tx, destKey);
+            });
+          }
+
+          if (rung == null) {
+            whenOld(null);
+          } else {
+            rung.recordIn(tx, destKey, whenOld);
+          }
+        });
+      },
+      counts: !isStateKey(destKey),
+    );
+    return replaced;
+  }
+
+  Future<void> copy(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    await ensureOlder();
+    final rung = _older;
+    final found = await _lookup(sourceKey);
+    final sourceRec = found.current;
+    if (sourceRec == null) {
+      final old = found.old;
+      if (old == null) throw ObjectNotFoundError(sourceKey);
+      final bytes = old.size == 0
+          ? Uint8List(0)
+          : await rung!.readRange(sourceKey, start: 0, length: old.size);
+      final token = _newIncarnation();
+      final letGo = await _holdWriter(token);
+      var released = false;
+      Future<void> releaseWriter() async {
+        if (released) return;
+        released = true;
+        await letGo?.call();
+      }
+
+      final put = <int>[];
+      try {
+        await _precheckDest(destKey);
+        var partCount = 0;
+        for (var offset = 0; offset < bytes.length; offset += _partSize) {
+          final end = min(offset + _partSize, bytes.length);
+          final piece = Uint8List.sublistView(bytes, offset, end);
+          final blob = web.Blob(<web.BlobPart>[piece.toJS].toJS);
+          put.add(partCount);
+          await _putPartBlob(destKey, token, partCount++, blob);
+        }
+        await _queue.run(destKey, () async {
+          final beforeRec = await _readRecord(destKey);
+          final before =
+              beforeRec?.size ??
+              (rung == null ? 0 : (await rung.recordOf(destKey))?.size ?? 0);
+          _reports.changing(destKey, before: before);
+          _ParsedRecord? replaced;
+          try {
+            replaced = await _commitCopiedRecord(
+              destKey: destKey,
+              token: token,
+              size: old.size,
+              contentType: old.contentType,
+              metadata: old.metadata,
+              writtenAt: old.lastModified,
+              partCount: partCount,
+              crc32: null,
+            );
+            _reports.changed(destKey, before: before, after: old.size);
+          } catch (error, stack) {
+            _reports.changed(destKey, before: before, after: before);
+            Error.throwWithStackTrace(error, stack);
+          }
+          if (replaced != null) {
+            await _sweepGeneration(destKey, replaced.generation);
+          }
+        });
+      } catch (error, stack) {
+        for (final i in put) {
+          try {
+            await _deletePart(destKey, token, i);
+          } catch (_) {
+            // The sweep removes what is left.
+          }
+        }
+        Error.throwWithStackTrace(error, stack);
+      } finally {
+        await releaseWriter();
+      }
+      return;
+    }
+    final v = await pin(sourceKey);
+    final token = _newIncarnation();
+    final letGo = await _holdWriter(token);
+    var released = false;
+    Future<void> releaseWriter() async {
+      if (released) return;
+      released = true;
+      await letGo?.call();
+    }
+
+    final put = <int>[];
+    try {
+      await _precheckDest(destKey);
+      for (var i = 0; i < v.parts.length; i++) {
+        put.add(i);
+        await _putPartBlob(destKey, token, i, await _ownedPart(v.parts[i]));
+      }
+      await _queue.run(destKey, () async {
+        final beforeRec = await _readRecord(destKey);
+        final before =
+            beforeRec?.size ??
+            (rung == null ? 0 : (await rung.recordOf(destKey))?.size ?? 0);
+        _reports.changing(destKey, before: before);
+        _ParsedRecord? replaced;
+        try {
+          replaced = await _commitCopiedRecord(
+            destKey: destKey,
+            token: token,
+            size: v.record.size,
+            contentType: v.record.contentType,
+            metadata: v.record.metadata,
+            writtenAt: v.record.writtenAt,
+            partCount: v.record.partCount,
+            crc32: v.record.crc32,
+            extra: v.record.extra,
+          );
+          _reports.changed(destKey, before: before, after: v.record.size);
+        } catch (error, stack) {
+          _reports.changed(destKey, before: before, after: before);
+          Error.throwWithStackTrace(error, stack);
+        }
+        await v.release();
+        if (replaced != null) {
+          await _sweepGeneration(destKey, replaced.generation);
+        }
+      });
+    } catch (error, stack) {
+      for (final i in put) {
+        try {
+          await _deletePart(destKey, token, i);
+        } catch (_) {
+          // The sweep removes what is left.
+        }
+      }
+      Error.throwWithStackTrace(error, stack);
+    } finally {
+      await releaseWriter();
+      await v.release();
+    }
+  }
+
+  // ── Move ────────────────────────────────────────────────────────────
+
+  Future<_ParsedRecord?> _commitMovedRecord({
+    required String sourceKey,
+    required String destKey,
+    required String token,
+    required _ParsedRecord source,
+    required String expectedEtag,
+  }) async {
+    _ParsedRecord? replaced;
+    final rung = _older;
+    await _write(
+      [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+      destKey,
+      (tx) {
+        final objects = tx.store(indexedDbObjectsStore);
+        tx.read(objects.get(sourceKey.toJS), (sourceRaw) {
+          final srcNow = sourceRaw == null
+              ? null
+              : _parseRecord(sourceKey, sourceRaw);
+          if (srcNow == null || srcNow.etag != expectedEtag) {
+            tx.fail(
+              PreconditionFailedError(
+                sourceKey,
+                expected: expectedEtag,
+                actual: srcNow?.etag,
+              ),
+            );
+            return;
+          }
+          tx.read(objects.get(destKey.toJS), (destRaw) {
+            final dest = destRaw == null
+                ? null
+                : _parseRecord(destKey, destRaw);
+            void place() {
+              replaced = dest;
+              objects.put(
+                _buildRecord(
+                  size: source.size,
+                  rev: newRev(),
+                  contentType: source.contentType,
+                  metadata: source.metadata,
+                  writtenAt: source.writtenAt,
+                  agedFrom: source.agedFrom,
+                  generation: token,
+                  lease: token,
+                  partCount: source.partCount,
+                  crc32: source.crc32,
+                  extra: {...?dest?.extra, ...source.extra},
+                ),
+                destKey.toJS,
+              );
+              objects.delete(sourceKey.toJS);
+              if (rung != null) rung.reapIn(tx, sourceKey);
+            }
+
+            if (dest != null) {
+              place();
+              if (rung != null) rung.reapIn(tx, destKey);
+              return;
+            }
+            void whenOld(ObjectInfo? old) {
+              if (old != null) {
+                place();
+                rung!.removeIn(tx, destKey);
+                return;
+              }
+              _checkKeyRuleInTx(tx, destKey, () {
+                place();
+                if (rung != null) rung.reapIn(tx, destKey);
+              });
+            }
+
+            if (rung == null) {
+              whenOld(null);
+            } else {
+              rung.recordIn(tx, destKey, whenOld);
+            }
+          });
+        });
+      },
+      counts: !isStateKey(destKey),
+    );
+    return replaced;
+  }
+
+  @override
+  Future<void> move(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    await ensureOlder();
+    if (sourceKey == destKey) {
+      if (await exists(sourceKey)) return;
+      throw ObjectNotFoundError(sourceKey);
+    }
+    final rung = _older;
+    final pre = await _lookup(sourceKey);
+    if (pre.current == null && pre.old == null) {
+      throw ObjectNotFoundError(sourceKey);
+    }
+    if (rung != null && pre.current == null && pre.old != null) {
+      final moved = await rung.moveNow(sourceKey);
+      if (!moved) {
+        throw WriteError(sourceKey, cause: 'the object is held by a reader');
+      }
+    }
+    for (var attempt = 0; attempt < 32; attempt++) {
+      final first = await _readRecord(sourceKey);
+      if (first == null) throw ObjectNotFoundError(sourceKey);
+      await _precheckDest(destKey);
+      final v = await pin(sourceKey);
+      final token = _newIncarnation();
+      final letGo = await _holdWriter(token);
+      var released = false;
+      Future<void> releaseWriter() async {
+        if (released) return;
+        released = true;
+        await letGo?.call();
+      }
+
+      final put = <int>[];
+      var retry = false;
+      String? replacedGen;
+      try {
+        for (var i = 0; i < v.parts.length; i++) {
+          put.add(i);
+          await _putPartBlob(destKey, token, i, await _ownedPart(v.parts[i]));
+        }
+        await _queue.runAll([sourceKey, destKey], () async {
+          final sourceNow = await _readRecord(sourceKey);
+          if (sourceNow == null || sourceNow.etag != v.record.etag) {
+            retry = true;
+            return;
+          }
+          final destNow = await _readRecord(destKey);
+          final destBefore =
+              destNow?.size ??
+              (rung == null ? 0 : (await rung.recordOf(destKey))?.size ?? 0);
+          final sourceSize = sourceNow.size;
+          _reports.changing(destKey, before: destBefore);
+          _reports.changing(sourceKey, before: sourceSize);
+          _ParsedRecord? replaced;
+          try {
+            replaced = await _commitMovedRecord(
+              sourceKey: sourceKey,
+              destKey: destKey,
+              token: token,
+              source: sourceNow,
+              expectedEtag: v.record.etag,
+            );
+            _reports.changed(destKey, before: destBefore, after: sourceSize);
+            _reports.changed(sourceKey, before: sourceSize, after: 0);
+          } on PreconditionFailedError {
+            _reports.changed(destKey, before: destBefore, after: destBefore);
+            _reports.changed(sourceKey, before: sourceSize, after: sourceSize);
+            retry = true;
+            return;
+          } catch (error, stack) {
+            _reports.changed(destKey, before: destBefore, after: destBefore);
+            _reports.changed(sourceKey, before: sourceSize, after: sourceSize);
+            Error.throwWithStackTrace(error, stack);
+          }
+          replacedGen = replaced?.generation;
+        });
+        await v.release();
+        if (retry) {
+          for (final i in put) {
+            try {
+              await _deletePart(destKey, token, i);
+            } catch (_) {
+              // The sweep removes what is left.
+            }
+          }
+          continue;
+        }
+        final replacedGenNow = replacedGen;
+        if (replacedGenNow != null) {
+          await _sweepGeneration(destKey, replacedGenNow);
+        }
+        await _sweepGeneration(sourceKey, v.record.generation);
+        return;
+      } catch (error, stack) {
+        for (final i in put) {
+          try {
+            await _deletePart(destKey, token, i);
+          } catch (_) {
+            // The sweep removes what is left.
+          }
+        }
+        Error.throwWithStackTrace(error, stack);
+      } finally {
+        await releaseWriter();
+        await v.release();
+      }
+    }
+    throw WriteError(sourceKey, cause: 'the object kept changing');
+  }
+
+  // ── The older-objects host ──────────────────────────────────────────
+
+  Future<web.IDBObjectStore> _readStoreNamed(String name, String key) async {
+    final db = await _getDbToRead(key);
+    return db.transaction(name.toJS, 'readonly').objectStore(name);
+  }
+
+  @override
+  Future<web.IDBDatabase> rungDatabase(String key) => _getDbToRead(key);
+
+  @override
+  Future<T> rungWrite<T>(
+    List<String> stores,
+    String key,
+    T Function(OldTx tx) body, {
+    bool counts = false,
+  }) => _write(stores, key, (tx) => body(tx), counts: counts);
+
+  @override
+  String newToken() => _newIncarnation();
+
+  @override
+  int get partSize => _partSize;
+
+  @override
+  Future<Future<void> Function()?> lockGeneration(String token) async {
+    final locks = globalLockManager();
+    if (locks == null) return () async {};
+    return holdLock(
+      locks,
+      generationLockName(_databaseName, token),
+      ifAvailable: true,
+    );
+  }
+
+  @override
+  Future<Future<void> Function()?> tryExclusive(String lease) async {
+    final locks = globalLockManager();
+    if (locks == null) {
+      final entry = _leases[lease];
+      if (entry != null && entry.count > 0) return null;
+      return () async {};
+    }
+    return holdLock(
+      locks,
+      generationLockName(_databaseName, lease),
+      ifAvailable: true,
+    );
+  }
+
+  @override
+  Future<Future<void> Function()> holdShared(String lease) async {
+    final handle = await _acquireLease(lease);
+    return () => _releaseLease(handle);
+  }
+
+  @override
+  Future<void> putPart(String key, String token, int index, web.Blob blob) =>
+      _putPartBlob(key, token, index, blob);
+
+  @override
+  Future<Uint8List> readParts(String key, String token, int partCount) async {
+    final db = await _getDbToRead(key);
+    final tx = db.transaction(indexedDbPartsStore.toJS, 'readonly');
+    final store = tx.objectStore(indexedDbPartsStore);
+    final requests = [
+      for (var i = 0; i < partCount; i++)
+        store.get(<JSAny>[key.toJS, token.toJS, i.toJS].toJS),
+    ];
+    final replies = await Future.wait([
+      for (final request in requests) _readRequest(request, key),
+    ]);
+    final builder = BytesBuilder(copy: false);
+    for (var i = 0; i < replies.length; i++) {
+      final raw = replies[i];
+      if (raw == null || !raw.isA<JSObject>()) {
+        throw CorruptedObjectError(
+          key,
+          cause: 'part $i missing after the move',
+        );
+      }
+      builder.add(await _blobBytes(raw as web.Blob));
+    }
+    return builder.takeBytes();
+  }
+
+  @override
+  Future<void> sweepGeneration(String key, String generation) =>
+      _sweepGeneration(key, generation);
+
+  @override
+  JSObject currentRecord({
+    required int size,
+    required String? contentType,
+    required Map<String, String> metadata,
+    required DateTime writtenAt,
+    required DateTime? agedFrom,
+    required String generation,
+    required int partCount,
+    required String? crc32,
+    required String? rev,
+  }) => _buildRecord(
+    size: size,
+    rev: rev,
+    contentType: contentType,
+    metadata: metadata,
+    writtenAt: writtenAt,
+    agedFrom: agedFrom,
+    generation: generation,
+    lease: generation,
+    partCount: partCount,
+    crc32: crc32,
+  );
+
+  @override
+  void notice(String message) {
+    try {
+      onNotice?.call(message);
+    } catch (_) {
+      // A notice is told, never a reason to fail the work.
+    }
+  }
+
+  // ── Volume registry ─────────────────────────────────────────────────
+
+  /// The reserved store's key of the volume at [key].
+  String _volumeRowKey(String key) => '$indexedDbVolumesKind$key';
+
+  /// The reserved store's key of the tombstone of the database [name].
+  String _tombstoneRowKey(String name) =>
+      '$indexedDbVolumesKind$indexedDbTombstonePrefix$name';
+
+  Future<_VolumeRecord> volumeCreate(
+    String key,
+    String Function() newName,
+    VolumeForm form,
+  ) async {
+    _VolumeRecord? made;
+    final rowKey = _volumeRowKey(key);
+    await _write<void>([indexedDbReservedStore], key, (tx) {
+      final store = tx.store(indexedDbReservedStore);
+      tx.read(store.get(rowKey.toJS), (current) {
+        if (current != null) {
+          made = _parseVolumeRecord(key, current);
+          return;
+        }
+        final fresh = (
+          name: newName(),
+          form: form,
+          extra: const <String, Object?>{},
+        );
+        made = fresh;
+        store.put(_volumeRecord(fresh.name, fresh.form), rowKey.toJS);
+      });
+    }, counts: false);
+    return made!;
+  }
+
+  Future<_VolumeRecord?> volumeName(String key) => _reading(key, () async {
+    final store = await _readStoreNamed(indexedDbReservedStore, key);
+    final result = await _readRequest(store.get(_volumeRowKey(key).toJS), key);
+    return result == null ? null : _parseVolumeRecord(key, result);
+  });
+
+  Future<List<String>> volumeKeys(String prefix) => _reading(prefix, () async {
+    final range = web.IDBKeyRange.bound(
+      _volumeRowKey(prefix.isEmpty ? '0' : prefix).toJS,
+      '${_volumeRowKey(prefix)}\uffff'.toJS,
+    );
+    final store = await _readStoreNamed(indexedDbReservedStore, prefix);
+    final keys = await _readRequest(store.getAllKeys(range), prefix);
+    return [
+      for (final key in (keys! as JSArray<JSAny?>).toDart)
+        (key! as JSString).toDart.substring(indexedDbVolumesKind.length),
+    ];
+  });
+
+  Future<_VolumeRecord?> deleteVolume(String key) async {
+    _VolumeRecord? deleted;
+    final rowKey = _volumeRowKey(key);
+    await _write<void>([indexedDbReservedStore], key, (tx) {
+      final store = tx.store(indexedDbReservedStore);
+      tx.read(store.get(rowKey.toJS), (current) {
+        if (current == null) return;
+        final found = _parseVolumeRecord(key, current);
+        deleted = found;
+        store.delete(rowKey.toJS);
+        store.put(
+          _tombstoneRecord(found.name, _deleteKind, found.form),
+          _tombstoneRowKey(found.name).toJS,
+        );
+      });
+    }, counts: false);
+    return deleted;
+  }
+
+  Future<void> moveVolume(String key, String destKey) => _write<void>(
+    [indexedDbReservedStore],
+    key,
+    (tx) {
+      final store = tx.store(indexedDbReservedStore);
+      final rowKey = _volumeRowKey(key);
+      final destRowKey = _volumeRowKey(destKey);
+      tx.read(store.get(rowKey.toJS), (current) {
+        if (current == null) {
+          tx.fail(ObjectNotFoundError(key));
+          return;
+        }
+        final found = _parseVolumeRecord(key, current);
+        tx.read(store.count(destRowKey.toJS), (taken) {
+          final present =
+              wholeNumberOf(taken?.dartify()) ?? (taken! as JSNumber).toDartInt;
+          if (present > 0) {
+            tx.fail(KeyConflictError(destKey, conflictsWith: destKey));
+            return;
+          }
+          store.delete(rowKey.toJS);
+          store.put(
+            _volumeRecord(found.name, found.form, extra: found.extra),
+            destRowKey.toJS,
+          );
+        });
+      });
+    },
+    counts: false,
+  );
+
+  Future<void> putTombstone(String name, String key, VolumeForm form) =>
+      _write<void>([indexedDbReservedStore], key, (tx) {
+        tx
+            .store(indexedDbReservedStore)
+            .put(
+              _tombstoneRecord(name, _copyKind, form),
+              _tombstoneRowKey(name).toJS,
+            );
+      }, counts: false);
+
+  Future<void> removeTombstone(String name) =>
+      _write<void>([indexedDbReservedStore], name, (tx) {
+        tx.store(indexedDbReservedStore).delete(_tombstoneRowKey(name).toJS);
+      }, counts: false);
+
+  Future<void> commitVolumeCopy(
+    String key,
+    String name,
+    VolumeForm form, {
+    Map<String, Object?> extra = const {},
+  }) => _write<void>([indexedDbReservedStore], key, (tx) {
+    final store = tx.store(indexedDbReservedStore);
+    final rowKey = _volumeRowKey(key);
+    final tombstoneKey = _tombstoneRowKey(name);
+    tx.read(store.count(tombstoneKey.toJS), (present) {
+      final tombstones =
+          wholeNumberOf(present?.dartify()) ?? (present! as JSNumber).toDartInt;
+      if (tombstones == 0) {
+        tx.fail(
+          WriteError(
+            key,
+            cause:
+                'the copy was removed before it committed: its '
+                'tombstone is gone',
+          ),
+        );
+        return;
+      }
+      tx.read(store.count(rowKey.toJS), (taken) {
+        final present =
+            wholeNumberOf(taken?.dartify()) ?? (taken! as JSNumber).toDartInt;
+        if (present > 0) {
+          tx.fail(KeyConflictError(key, conflictsWith: key));
+          return;
+        }
+        store.put(_volumeRecord(name, form, extra: extra), rowKey.toJS);
+        store.delete(tombstoneKey.toJS);
+      });
+    });
+  }, counts: false);
+
+  Future<List<({String name, bool copy, DateTime putAt, VolumeForm form})>>
+  tombstones() => _reading('', () async {
+    final prefix = _tombstoneRowKey('');
+    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+    final store = await _readStoreNamed(indexedDbReservedStore, '');
+    final keys =
+        (await _readRequest(store.getAllKeys(range), ''))! as JSArray<JSAny?>;
+    final values =
+        (await _readRequest(store.getAll(range), ''))! as JSArray<JSAny?>;
+    final dartKeys = keys.toDart;
+    final dartValues = values.toDart;
+    return [
+      for (var i = 0; i < dartKeys.length; i++)
+        _parseTombstone(
+          (dartKeys[i]! as JSString).toDart.substring(prefix.length),
+          dartValues[i]!,
+        ),
+    ];
+  });
+
+  Future<bool> hasTombstone(String name) => _reading('', () async {
+    final store = await _readStoreNamed(indexedDbReservedStore, '');
+    final count =
+        (await _readRequest(store.count(_tombstoneRowKey(name).toJS), ''))!
+            as JSNumber;
+    return (wholeNumberOf(count.dartify()) ?? count.toDartInt) > 0;
+  });
+
+  ({String name, bool copy, DateTime putAt, VolumeForm form}) _parseTombstone(
+    String name,
+    JSAny record,
+  ) {
+    final entry = record as _VolumeIdbRecord;
+    final kind = entry.kind;
+    final putAt = entry.putAt;
+    return (
+      name: name,
+      copy: kind.isA<JSString>() && (kind! as JSString).toDart == _copyKind,
+      putAt: putAt.isA<JSNumber>()
+          ? DateTime.fromMillisecondsSinceEpoch(
+              wholeNumberOf(putAt.dartify()) ?? (putAt! as JSNumber).toDartInt,
+              isUtc: true,
+            )
+          : DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      form: _formOf(name, entry.form),
+    );
+  }
+
+  static const String _copyKind = 'copy';
+  static const String _deleteKind = 'delete';
+
+  JSObject _volumeRecord(
+    String name,
+    VolumeForm form, {
+    Map<String, Object?> extra = const {},
+  }) =>
+      <String, Object?>{
+            ...extra,
+            'databaseName': name,
+            if (form == VolumeForm.directory) 'form': _opfsForm,
+          }.jsify()
+          as JSObject;
+
+  JSObject _tombstoneRecord(String name, String kind, VolumeForm form) =>
+      <String, Object?>{
+            'databaseName': name,
+            'kind': kind,
+            'putAt': _clock
+                .now() // clock-ok: stamps a date
+                .toUtc()
+                .millisecondsSinceEpoch,
+            if (form == VolumeForm.directory) 'form': _opfsForm,
+          }.jsify()
+          as JSObject;
+
+  static VolumeForm _formOf(String key, JSAny? word) {
+    if (word.isUndefinedOrNull) return VolumeForm.indexedDb;
+    if (word!.isA<JSString>()) {
+      final text = (word as JSString).toDart;
+      if (text == _idbForm) return VolumeForm.indexedDb;
+      if (text == _opfsForm) return VolumeForm.directory;
+    }
+    throw CorruptedMetadataError(
+      key,
+      cause: 'Volume registry record has an unknown form',
+    );
+  }
+
+  _VolumeRecord _parseVolumeRecord(String key, JSAny record) {
+    final entry = record as _VolumeIdbRecord;
+    final databaseName = entry.databaseName;
+    if (!databaseName.isA<JSString>()) {
+      throw CorruptedObjectError(
+        key,
+        cause: 'Volume registry record missing databaseName',
+      );
+    }
+    final extra = <String, Object?>{};
+    final whole = record.dartify();
+    if (whole is Map) {
+      for (final field in whole.entries) {
+        final name = field.key;
+        if (name is String && name != 'databaseName' && name != 'form') {
+          extra[name] = wholeNumberOf(field.value) ?? field.value;
+        }
+      }
+    }
+    return (
+      name: (databaseName! as JSString).toDart,
+      form: _formOf(key, entry.form),
+      extra: extra,
+    );
+  }
+
+  static const String _idbForm = 'idb';
+  static const String _opfsForm = 'opfs';
+}

@@ -1,0 +1,32 @@
+{
+  "form": "indexed_db_objects_row",
+  "shape": "current row with rev",
+  "source": "IndexedDbBackend.write('doc', [1,2,3,4,5], text/plain, {k:v}) on this tree, raw objects row",
+  "key": "doc",
+  "record": {
+    "size": 5,
+    "rev": "r78658033ce85e5c135820c0a8a7e900b",
+    "contentType": "text/plain",
+    "metadata": {"k": "v"},
+    "writtenAt": 1797726457083,
+    "agedFrom": null,
+    "generation": "a40cf6f52fa0d272",
+    "lease": "a40cf6f52fa0d272",
+    "partCount": 1,
+    "crc32": null
+  },
+  "expect": {
+    "key": "doc",
+    "size": 5,
+    "etag": "r78658033ce85e5c135820c0a8a7e900b",
+    "contentType": "text/plain",
+    "metadata": {"k": "v"},
+    "writtenAt": 1797726457083,
+    "agedFrom": null,
+    "generation": "a40cf6f52fa0d272",
+    "lease": "a40cf6f52fa0d272",
+    "partCount": 1,
+    "crc32": null,
+    "extra": {}
+  }
+}

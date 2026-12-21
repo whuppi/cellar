@@ -48,7 +48,7 @@ jobs:
         with:
           persist-credentials: false
       - id: decide
-        uses: whuppi/ci/actions/plan@v11.0.3
+        uses: whuppi/ci/actions/plan@v13.0.2
         with:
           event: ${{ github.event_name }}
           action: ${{ github.event.action }}
@@ -58,13 +58,15 @@ jobs:
           pull-number: ${{ github.event.pull_request.number }}
           variables: ${{ toJSON(vars) }}
           # support:begin runner-labels
-          runner-labels: 'macos-15 ubuntu-24.04 ubuntu-24.04-arm windows-2025-vs2026'
+          runner-labels: 'macos-15 macos-15-intel ubuntu-24.04 ubuntu-24.04-arm windows-11-arm windows-2025-vs2026'
           # support:end runner-labels
           # support:begin unread
           unread: |
-            *.md
-            docs/
-            LICENSE
+            .github/PULL_REQUEST_TEMPLATE.md
+            CONTRIBUTING.md
+            SECURITY.md
+            test_app/README.md
+            test_app/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md
           # support:end unread
 
   # The static jobs: each runs on the plentiful Linux runner, boots nothing, and
@@ -97,13 +99,27 @@ jobs:
         shell: bash
         run: make test-tools
 
+  words-guard:
+    name: "static: Words guard"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Words guard
+        shell: bash
+        run: make words-guard
+
   # The reusable pr-checks of whuppi/ci: the title, the promotion chain, the
   # changelog versions and the workflow lint of this repository's pull requests.
   pull-request-checks:
     name: "static: Pull request checks"
     permissions:
       contents: read
-    uses: whuppi/ci/.github/workflows/pr-checks.yml@v11.0.3
+    uses: whuppi/ci/.github/workflows/pr-checks.yml@v13.0.2
 
   # Every row of tool/support.yaml: each check on each system it serves, the way
   # a package runs a row. The jobs between the markers are generated whole by
@@ -113,7 +129,7 @@ jobs:
   rows-base:
     name: ${{ matrix.name }}
     needs: [plan]
-    if: always() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-base')
+    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-base') }}
     permissions:
       contents: read  # reads the checkout the row runs in
     # The contexts reference, "Context availability", has the row
@@ -129,19 +145,23 @@ jobs:
           - { name: "pkg: Guards (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-guards, timeout_minutes: 15, class: base }
           - { name: "pkg: Support file (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: support, timeout_minutes: 10, class: base }
           - { name: "pkg: Unit (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: base }
+          - { name: "pkg: Downgrade law (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-downgrade, chrome: true, timeout_minutes: 20, class: base }
           - { name: "pkg: Unit Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 26, hung: test-hung, class: base }
-          - { name: "pkg: Web (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SLOWDOWN=6", chrome: true, timeout_minutes: 36, hung: test-hung, class: base }
-          - { name: "pkg: Web Firefox (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox SLOWDOWN=6", firefox: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SLOWDOWN=6", chrome: true, headless-display: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Firefox (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox SLOWDOWN=6", firefox: true, headless-display: true, timeout_minutes: 36, hung: test-hung, class: base }
           - { name: "pkg: Web Safari (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=safari SLOWDOWN=6", safari: true, timeout_minutes: 36, hung: test-hung, class: base }
-          - { name: "pkg: Web 92 (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SLOWDOWN=6", chrome: "92", timeout_minutes: 36, hung: test-hung, class: base }
-          - { name: "pkg: Web Firefox, 126 (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox SLOWDOWN=6", firefox: "126", timeout_minutes: 36, hung: test-hung, class: base }
-          - { name: "pkg: Web iPhone Safari (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari SLOWDOWN=12", ios-simulator: true, timeout_minutes: 57, hung: test-hung, class: base }
+          - { name: "pkg: Web 92 (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SLOWDOWN=48", chrome: "92", headless-display: true, timeout_minutes: 78, hung: test-hung, class: base }
+          - { name: "pkg: Web Firefox, 111 (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox SLOWDOWN=6", firefox: "111", headless-display: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web iPhone Safari (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari SLOWDOWN=12", ios-simulator: true, ios-simulator-runtime: "26.2", ios-simulator-model: "iPhone 16", timeout_minutes: 57, hung: test-hung, class: base }
           - { name: "pkg: Web iPhone Safari, 15.4 (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari SLOWDOWN=12", ios-simulator: true, ios-simulator-runtime: "15.4", ios-simulator-model: "iPhone 13", timeout_minutes: 72, hung: test-hung, class: base }
-          - { name: "pkg: Web Android Chrome (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=android-chrome SLOWDOWN=12", android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: "google_apis", android-emulator-reconcile: false, timeout_minutes: 57, hung: test-hung, class: base }
-          - { name: "pkg: Web Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SDK=floor SLOWDOWN=6", chrome: true, fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: base }
-          - { name: "pkg: Web Firefox, Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox SDK=floor SLOWDOWN=6", firefox: true, fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Android Chrome (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=android-chrome SLOWDOWN=12", android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: "google_apis", android-emulator-reconcile: false, headless-display: true, timeout_minutes: 57, hung: test-hung, class: base }
+          - { name: "pkg: Web Android Firefox (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=android-firefox SLOWDOWN=12", android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: "google_apis", android-emulator-firefox: true, android-emulator-reconcile: false, headless-display: true, timeout_minutes: 57, hung: test-hung, class: base }
+          - { name: "pkg: Web dart2wasm (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "COMPILER=dart2wasm SLOWDOWN=6", chrome: true, headless-display: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Firefox, dart2wasm (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox COMPILER=dart2wasm SLOWDOWN=6", firefox: true, headless-display: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SDK=floor SLOWDOWN=6", chrome: true, headless-display: true, fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: base }
+          - { name: "pkg: Web Firefox, Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox SDK=floor SLOWDOWN=6", firefox: true, headless-display: true, fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: base }
           - { name: "pkg: Web Safari, Dart floor (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=safari SDK=floor SLOWDOWN=6", safari: true, fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: base }
-          - { name: "pkg: Web iPhone Safari, Dart floor (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari SDK=floor SLOWDOWN=12", ios-simulator: true, fvm-floor: true, timeout_minutes: 57, hung: test-hung, class: base }
+          - { name: "pkg: Web iPhone Safari, Dart floor (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari SDK=floor SLOWDOWN=12", ios-simulator: true, ios-simulator-runtime: "26.2", ios-simulator-model: "iPhone 16", fvm-floor: true, timeout_minutes: 57, hung: test-hung, class: base }
           - { name: "int: CLI example (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-example, args: "SLOWDOWN=6", timeout_minutes: 21, hung: test-hung, class: base }
           - { name: "int: CLI example Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-example, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 21, hung: test-hung, class: base }
           - { name: "verify: Compile exe (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: verify-example, args: "SLOWDOWN=6", timeout_minutes: 21, hung: test-hung, class: base }
@@ -155,14 +175,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0  # full history and tags: the format guards read release tags
       - name: Run the row
-        uses: whuppi/ci/actions/row@v11.0.3
+        uses: whuppi/ci/actions/row@v13.0.2
         with:
           row: ${{ toJSON(matrix) }}
   rows-pairwise:
     name: ${{ matrix.name }}
     needs: [plan, rows-base]
-    if: always() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-pairwise') && (github.event_name == 'pull_request' && needs.rows-base.result == 'success' || github.event_name != 'pull_request' && needs.rows-base.result != 'cancelled')
+    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-pairwise') && (github.event_name == 'pull_request' && needs.rows-base.result == 'success' || github.event_name != 'pull_request' && needs.rows-base.result != 'cancelled') }}
     permissions:
       contents: read  # reads the checkout the row runs in
     # The contexts reference, "Context availability", has the row
@@ -172,7 +193,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "pkg: Web 92, Dart floor (ubuntu-x64) [pairwise]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SDK=floor SLOWDOWN=6", chrome: "92", fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: pairwise }
+          - { name: "pkg: Web 92, Dart floor (ubuntu-x64) [pairwise]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SDK=floor SLOWDOWN=48", chrome: "92", headless-display: true, fvm-floor: true, timeout_minutes: 78, hung: test-hung, class: pairwise }
           - { name: "pkg: Phone iPhone simulator, arm64 (macos-arm64) [pairwise]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-device, args: "SLOWDOWN=6", ios-simulator: true, timeout_minutes: 36, hung: test-hung, class: pairwise }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout_minutes }}
@@ -182,14 +203,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0  # full history and tags: the format guards read release tags
       - name: Run the row
-        uses: whuppi/ci/actions/row@v11.0.3
+        uses: whuppi/ci/actions/row@v13.0.2
         with:
           row: ${{ toJSON(matrix) }}
   rows-portability:
     name: ${{ matrix.name }}
     needs: [plan]
-    if: always() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-portability')
+    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-portability') }}
     permissions:
       contents: read  # reads the checkout the row runs in
     # The contexts reference, "Context availability", has the row
@@ -220,14 +242,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0  # full history and tags: the format guards read release tags
       - name: Run the row
-        uses: whuppi/ci/actions/row@v11.0.3
+        uses: whuppi/ci/actions/row@v13.0.2
         with:
           row: ${{ toJSON(matrix) }}
   rows-sample:
     name: ${{ matrix.name }}
     needs: [plan, rows-base]
-    if: always() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-sample') && (github.event_name == 'pull_request' && needs.rows-base.result == 'success' || github.event_name != 'pull_request' && needs.rows-base.result != 'cancelled')
+    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.jobs), 'rows-sample') && (github.event_name == 'pull_request' && needs.rows-base.result == 'success' || github.event_name != 'pull_request' && needs.rows-base.result != 'cancelled') }}
     permissions:
       contents: read  # reads the checkout the row runs in
     # The contexts reference, "Context availability", has the row
@@ -237,10 +260,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "pkg: Web no-writable-files (ubuntu-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "VARIANT=no-writable-files SLOWDOWN=6", chrome: true, timeout_minutes: 36, hung: test-hung, class: sample }
-          - { name: "pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox VARIANT=no-writable-files SLOWDOWN=6", firefox: true, timeout_minutes: 36, hung: test-hung, class: sample }
+          - { name: "pkg: Web no-writable-files (ubuntu-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "VARIANT=no-writable-files SLOWDOWN=6", chrome: true, headless-display: true, timeout_minutes: 36, hung: test-hung, class: sample }
+          - { name: "pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox VARIANT=no-writable-files SLOWDOWN=6", firefox: true, headless-display: true, timeout_minutes: 36, hung: test-hung, class: sample }
           - { name: "pkg: Web Safari, no-writable-files (macos-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=safari VARIANT=no-writable-files SLOWDOWN=6", safari: true, timeout_minutes: 36, hung: test-hung, class: sample }
-          - { name: "pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari VARIANT=no-writable-files SLOWDOWN=12", ios-simulator: true, timeout_minutes: 57, hung: test-hung, class: sample }
+          - { name: "pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari VARIANT=no-writable-files SLOWDOWN=12", ios-simulator: true, ios-simulator-runtime: "26.2", ios-simulator-model: "iPhone 16", timeout_minutes: 57, hung: test-hung, class: sample }
+          - { name: "pkg: Unit (macos-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15-intel'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: sample }
+          - { name: "pkg: Unit Dart floor (macos-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15-intel'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 26, hung: test-hung, class: sample }
+          - { name: "pkg: Unit (windows-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-11-arm'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 41, hung: test-hung, class: sample }
+          - { name: "pkg: Unit Dart floor (windows-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-11-arm'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 41, hung: test-hung, class: sample }
+          - { name: "int: CLI example (macos-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15-intel'] }}", make: test-example, args: "SLOWDOWN=6", timeout_minutes: 21, hung: test-hung, class: sample }
+          - { name: "int: CLI example (windows-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-11-arm'] }}", make: test-example, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: sample }
+          - { name: "verify: Compile exe (macos-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15-intel'] }}", make: verify-example, args: "SLOWDOWN=6", timeout_minutes: 21, hung: test-hung, class: sample }
+          - { name: "verify: Compile exe (windows-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-11-arm'] }}", make: verify-example, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: sample }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout_minutes }}
     steps:
@@ -249,8 +280,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0  # full history and tags: the format guards read release tags
       - name: Run the row
-        uses: whuppi/ci/actions/row@v11.0.3
+        uses: whuppi/ci/actions/row@v13.0.2
         with:
           row: ${{ toJSON(matrix) }}
 # support:end rows
@@ -260,15 +292,19 @@ jobs:
   gate:
     name: "gate: Checks"
     # support:begin gate-needs
-    needs: [plan, pull-request-checks, rows-base, rows-pairwise, rows-portability, rows-sample, shell-lint, tool-tests]
+    needs: [plan, pull-request-checks, rows-base, rows-pairwise, rows-portability, rows-sample, shell-lint, tool-tests, words-guard]
     # support:end gate-needs
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read    # the checkout holds the plan table the gate judges by
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Judge the needed jobs
-        uses: whuppi/ci/actions/gate@v11.0.3
+        uses: whuppi/ci/actions/gate@v13.0.2
         with:
           needs: ${{ toJSON(needs) }}
           jobs: ${{ needs.plan.outputs.jobs }}

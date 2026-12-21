@@ -90,7 +90,7 @@ Future<void> _forEveryState({
   Future<(FileSystemBackend, VolatileFileSystem)> arranged() async {
     _clock = DateTime.utc(2026, 3, 1);
     final disk = VolatileFileSystem(now: () => _clock);
-    final backend = FileSystemBackend(_root, os: disk);
+    final backend = fileSystemBackendWithSeams(_root, os: disk);
     await _arrange(backend, disk);
     disk.settle();
     return (backend, disk);
@@ -126,14 +126,14 @@ DateTime _clock = DateTime.utc(2026, 3, 1);
 /// the state did not already have.
 Future<void> _expectSweptAtOpen(VolatileFileSystem state) async {
   final volumes = await _volumes(state);
-  final backend = FileSystemBackend(_root, os: state);
-  await backend.sweepTombstones();
+  final backend = fileSystemBackendWithSeams(_root, os: state);
+  await backend.capabilities.leftovers!.sweep();
   expect([
     for (final path in await _leftovers(state))
       if (path.contains('/trash/')) path,
   ], isEmpty);
   _clock = _clock.add(const Duration(days: 2));
-  await backend.sweepTombstones();
+  await backend.capabilities.leftovers!.sweep();
   expect(await _leftovers(state), isEmpty);
   expect(await _volumes(state), volumes, reason: 'the sweep touched a volume');
 }

@@ -1,5 +1,5 @@
-/// A write temp that a crash left behind is removed by the sweep at open once
-/// it is a day old, and never before.
+/// A write temp that a crash left behind goes by the sweep when its owner's
+/// lock is free, and stays while its owner lives.
 library;
 
 import 'dart:typed_data';
@@ -11,41 +11,92 @@ import '../../harness/volatile_file_system.dart';
 
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
+/// A disk that records whether a stripe lock was held while a watched file
+/// was deleted.
+final class _DeleteProbeDisk extends VolatileFileSystem {
+  String? watching;
+  bool? stripeHeldAtDelete;
+
+  @override
+  Future<void> deleteFile(String path) async {
+    if (path == watching) {
+      stripeHeldAtDelete = heldLockPaths.any(
+        (held) => held.contains('/.cellar/locks/'),
+      );
+    }
+    await super.deleteFile(path);
+  }
+}
+
 void registerFileSystemWriteTempTests() {
   group('the write temp sweep', () {
-    test('an old write temp goes, a fresh one and a user file stay', () async {
-      var clock = DateTime.now().subtract(const Duration(days: 3));
-      final disk = VolatileFileSystem(now: () => clock);
-      final backend = FileSystemBackend('/store', os: disk);
+    test('a write temp of a dead owner goes, one of a live owner and a user '
+        'file stay', () async {
+      final disk = VolatileFileSystem();
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
       const suffix = FileSystemBackend.writeTempSuffix;
+      const dead = '0123456789abcdef';
+      const live = 'fedcba9876543210';
 
       await disk.createFolder('/store/sub');
-      await disk.writeFile('/store/sub/a${suffix}0123456789abcdef', bytes('x'));
-      await disk.writeFile('/store/b${suffix}fedcba9876543210', bytes('y'));
+      await disk.writeFile(
+        '/store/sub/a$suffix${dead}1111111111111111',
+        bytes('x'),
+      );
+      await disk.writeFile(
+        '/store/b$suffix${dead}2222222222222222',
+        bytes('y'),
+      );
       await disk.writeFile('/store/user', bytes('z'));
-      clock = DateTime.now().subtract(const Duration(hours: 1));
-      await disk.writeFile('/store/sub/c${suffix}1111111111111111', bytes('w'));
+      await disk.writeFile(
+        '/store/sub/c$suffix${live}3333333333333333',
+        bytes('w'),
+      );
+      final lock = await disk.lockFile('/store/.cellar/owners/$live');
+      addTearDown(lock.release);
 
-      await backend.sweepTombstones();
+      await backend.capabilities.leftovers!.sweep();
 
       expect(
-        await disk.fileExists('/store/sub/a${suffix}0123456789abcdef'),
+        await disk.fileExists('/store/sub/a$suffix${dead}1111111111111111'),
         isFalse,
       );
       expect(
-        await disk.fileExists('/store/b${suffix}fedcba9876543210'),
+        await disk.fileExists('/store/b$suffix${dead}2222222222222222'),
         isFalse,
       );
       expect(
-        await disk.fileExists('/store/sub/c${suffix}1111111111111111'),
+        await disk.fileExists('/store/sub/c$suffix${live}3333333333333333'),
         isTrue,
       );
       expect(await disk.fileExists('/store/user'), isTrue);
     });
 
+    test('a legacy write temp is deleted while the key\'s stripe lock is '
+        'held', () async {
+      final disk = _DeleteProbeDisk();
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      const temp = '/store/x.cellar_write.0123456789abcdef';
+      await disk.createFolder('/store');
+      await disk.writeFile(temp, bytes('half'));
+      disk.watching = temp;
+
+      await backend.capabilities.leftovers!.sweep();
+
+      expect(await disk.fileExists(temp), isFalse);
+      expect(
+        disk.stripeHeldAtDelete,
+        isTrue,
+        reason: 'the sweep holds the key\'s stripe lock while deleting',
+      );
+    });
+
     test('sweeping a store that does not exist yet does nothing', () async {
       final disk = VolatileFileSystem();
-      await FileSystemBackend('/store', os: disk).sweepTombstones();
+      await fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+      ).capabilities.leftovers!.sweep();
       expect(disk.mutations, 0);
     });
   });

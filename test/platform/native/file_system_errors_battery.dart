@@ -12,6 +12,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';
@@ -209,7 +210,7 @@ final writePaths = <WritePath>[
         b.capabilities.volumes!.moveTo('src', b.capabilities.volumes!, 'dst'),
     key: 'src',
     // The rename is the move: removing the source's empty folders after it
-    // is best effort, and a failure there does not fail the move.
+    // may fail, and a failure there does not fail the move.
     partial: true,
   ),
 ];
@@ -223,7 +224,7 @@ void registerFileSystemErrorsTests() {
           Matcher thrown,
         ) async {
           final probe = VolatileFileSystem();
-          final probed = FileSystemBackend('/store', os: probe);
+          final probed = fileSystemBackendWithSeams('/store', os: probe);
           await path.arrange(probed);
           final before = await lines(probed);
           await path.act(probed);
@@ -292,7 +293,7 @@ void registerFileSystemErrorsTests() {
           'fails ${path.name} with a WriteError, which is not retried',
           () async {
             final disk = _FailingFlush(ioError());
-            final backend = FileSystemBackend('/store', os: disk);
+            final backend = fileSystemBackendWithSeams('/store', os: disk);
             await path.arrange(backend);
             disk.failing = true;
             await expectLater(
@@ -311,7 +312,7 @@ void registerFileSystemErrorsTests() {
 
       test('a flush that runs out of room is a StorageFullError', () async {
         final disk = _FailingFlush(noSpace());
-        final backend = FileSystemBackend('/store', os: disk);
+        final backend = fileSystemBackendWithSeams('/store', os: disk);
         disk.failing = true;
         await expectLater(
           backend.write('k', newBody),
@@ -320,26 +321,28 @@ void registerFileSystemErrorsTests() {
       });
     });
 
-    test('sweepTombstones fails with a WriteError', () async {
-      final disk = VolatileFileSystem();
-      final backend = FileSystemBackend('/store', os: disk);
+    test('the leftover sweep fails with a WriteError', () async {
+      // The temp is a day older than the disk's clock: a leftover of a crash.
+      final now = DateTime.utc(2026, 12, 16);
+      final disk = VolatileFileSystem(now: () => now);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
       await backend.write('k', oldBody);
-      await disk.writeFile('/store/k.cellar_write.0000000000000000', oldBody);
+      const leftover = '/store/k.cellar_write.0000000000000000';
+      await disk.writeFile(leftover, oldBody);
+      await disk.setModified(leftover, DateTime.utc(2000));
       final before = disk.mutations;
-      await backend.sweepTombstones();
+      await backend.capabilities.leftovers!.sweep();
       final points = disk.mutations - before;
       expect(points, greaterThan(0));
       for (var n = 1; n <= points; n++) {
-        final fresh = VolatileFileSystem();
-        final target = FileSystemBackend('/store', os: fresh);
+        final fresh = VolatileFileSystem(now: () => now);
+        final target = fileSystemBackendWithSeams('/store', os: fresh);
         await target.write('k', oldBody);
-        await fresh.writeFile(
-          '/store/k.cellar_write.0000000000000000',
-          oldBody,
-        );
+        await fresh.writeFile(leftover, oldBody);
+        await fresh.setModified(leftover, DateTime.utc(2000));
         fresh.throwAt(n, noSpace());
         await expectLater(
-          target.sweepTombstones(),
+          target.capabilities.leftovers!.sweep(),
           throwsA(isA<StorageFullError>()),
           reason: 'failure at mutation $n of $points',
         );
@@ -353,7 +356,7 @@ void registerFileSystemErrorsTests() {
 
       setUp(() async {
         disk = VolatileFileSystem();
-        backend = FileSystemBackend('/store', os: disk);
+        backend = fileSystemBackendWithSeams('/store', os: disk);
         await backend.write('k', oldBody, withMeta);
       });
 
@@ -417,9 +420,13 @@ void registerFileSystemErrorsTests() {
         return expectLater(backend.list(''), throwsA(readError('')));
       });
 
-      test('list is a ReadError when an object cannot be described', () {
+      test('list leaves an object whose sidecar cannot be read without its '
+          'information, and head of it is a ReadError', () async {
         disk.throwOnRead('/store/k.meta.json', denied('/store/k.meta.json'));
-        return expectLater(backend.list(''), throwsA(isA<ReadError>()));
+        final infos = await backend.list('');
+        expect(infos.map((info) => info.key), ['k']);
+        expect(infos.single.metadata, isEmpty);
+        await expectLater(backend.head('k'), throwsA(readError('k')));
       });
 
       test('materialize is a ReadError when the disk fails', () {
@@ -427,37 +434,40 @@ void registerFileSystemErrorsTests() {
         return expectLater(backend.materialize('k'), throwsA(readError('k')));
       });
 
-      test('the existence check of exclusive materialize is a ReadError', () {
+      test('the existence check of privateCopy materialize is a ReadError', () {
         disk.throwOnRead('/store/k', denied('/store/k'), existence: true);
         return expectLater(
-          backend.materialize('k', exclusive: true),
+          backend.materialize('k', privateCopy: true),
           throwsA(readError('k')),
         );
       });
     });
 
-    group('the temp copy of exclusive materialize is a write', () {
+    group('the temp copy of privateCopy materialize is a write', () {
       late VolatileFileSystem disk;
       late FileSystemBackend backend;
 
       setUp(() async {
         disk = VolatileFileSystem();
-        backend = FileSystemBackend('/store', os: disk);
+        backend = fileSystemBackendWithSeams('/store', os: disk);
         await backend.write('k', oldBody);
       });
 
       test('a full disk at any mutation is a StorageFullError naming the '
           'key', () async {
+        // The first handle of an instance makes the shared handles folder,
+        // which later handles find in place (plan A8, group 2). The warm-up
+        // makes it, so the probe and every run below start from one state.
+        await (await backend.materialize('k', privateCopy: true)).dispose();
         final probe = disk.mutations;
-        final probed = await backend.materialize('k', exclusive: true);
+        final probed = await backend.materialize('k', privateCopy: true);
         final points = disk.mutations - probe;
-        // The first handle makes the lease; each run below must make it too.
         await probed.dispose();
         expect(points, greaterThan(0));
         for (var n = 1; n <= points; n++) {
           disk.throwAt(n, noSpace());
           await expectLater(
-            backend.materialize('k', exclusive: true),
+            backend.materialize('k', privateCopy: true),
             throwsA(isA<StorageFullError>().having((e) => e.key, 'key', 'k')),
             reason: 'failure at mutation $n of $points',
           );
@@ -467,7 +477,7 @@ void registerFileSystemErrorsTests() {
       test('another failure is a WriteError that is not a full disk', () async {
         disk.throwAt(2, denied());
         await expectLater(
-          backend.materialize('k', exclusive: true),
+          backend.materialize('k', privateCopy: true),
           throwsA(
             allOf(
               isA<WriteError>().having((e) => e.key, 'key', 'k'),
@@ -479,7 +489,7 @@ void registerFileSystemErrorsTests() {
 
       test('a missing key is still a ObjectNotFoundError', () {
         return expectLater(
-          backend.materialize('nope', exclusive: true),
+          backend.materialize('nope', privateCopy: true),
           throwsA(isA<ObjectNotFoundError>()),
         );
       });
@@ -491,7 +501,7 @@ void registerFileSystemErrorsTests() {
 
       setUp(() {
         disk = VolatileFileSystem();
-        backend = FileSystemBackend('/store', os: disk);
+        backend = fileSystemBackendWithSeams('/store', os: disk);
       });
 
       test('whatever exception the read raised', () async {
@@ -546,7 +556,10 @@ void registerFileSystemErrorsTests() {
 
     group('what is not a storage failure is not converted', () {
       test('a use after dispose is a StateError', () async {
-        final backend = FileSystemBackend('/store', os: VolatileFileSystem());
+        final backend = fileSystemBackendWithSeams(
+          '/store',
+          os: VolatileFileSystem(),
+        );
         await backend.dispose();
         await expectLater(backend.read('k'), throwsStateError);
         await expectLater(backend.write('k', newBody), throwsStateError);
@@ -554,7 +567,10 @@ void registerFileSystemErrorsTests() {
       });
 
       test('a StorageError raised inside a call passes through unchanged', () {
-        final backend = FileSystemBackend('/store', os: VolatileFileSystem());
+        final backend = fileSystemBackendWithSeams(
+          '/store',
+          os: VolatileFileSystem(),
+        );
         return expectLater(
           backend.capabilities.volumes!.copyTo(
             'nope',

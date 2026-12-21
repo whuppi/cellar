@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 
 import '../../harness/temp_dir.dart';
 
@@ -17,6 +17,7 @@ void registerFileSystemPartialStateTests() {
     });
 
     tearDown(() async {
+      await backend.dispose();
       if (tempDir.existsSync()) await tempDir.delete(recursive: true);
     });
 

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 
 import 'package:cellar/src/cellar/volumes.dart';
+import 'package:cellar/src/core/age_stamper.dart';
 import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
@@ -20,6 +21,21 @@ import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/volume.dart';
 import 'package:cellar/src/core/volume_host.dart';
 import 'package:cellar/src/core/write_options.dart';
+
+/// Clears the whole store of [backend] for `Cellar.clearBucket` and
+/// `Lifecycle.clearOnOpen`: every object and the whole reserved space,
+/// strangers included, when the backend offers `capabilities.clearer`; else
+/// the objects and the known volumes.
+@internal
+Future<void> clearStore(StorageBackend backend) async {
+  final clearer = backend.capabilities.clearer;
+  if (clearer != null) {
+    await clearer.clear();
+    return;
+  }
+  await backend.deletePrefix('');
+  await StorageScope(backend).deleteVolumesUnder('');
+}
 
 /// Tenant-scoping wrapper around a [StorageBackend].
 ///
@@ -58,7 +74,7 @@ import 'package:cellar/src/core/write_options.dart';
 // One job: validate keys + prepend the tenant prefix, and strip it again from
 // the keys of results and errors. No encryption
 // decisions, no key resolution, no content-type guessing. Those live
-// in decorators (EncryptedBackend, ChunkedBackend) or in the caller.
+// in decorators (EncryptedBackend, PartStoreBackend) or in the caller.
 // If you're tempted to add behavior here, it almost always belongs in
 // a new decorator instead.
 class StorageScope {
@@ -67,7 +83,11 @@ class StorageScope {
   /// [keyPrefix] is an optional tenant prefix prepended to every key.
   /// Use it to isolate data contexts (per-user, per-profile, per-device).
   /// Pass null for no prefixing (keys used as-is).
-  StorageScope(this._backend, {this.keyPrefix});
+  ///
+  /// [cacheRootBucket] is the name of the bucket this scope is, when the
+  /// cellar placed that bucket under its cache root; such a bucket takes no
+  /// volume (see [Volumes.create]).
+  StorageScope(this._backend, {this.keyPrefix, this.cacheRootBucket});
   final StorageBackend _backend;
 
   /// Optional tenant prefix applied to every key. Null = no prefix.
@@ -75,6 +95,39 @@ class StorageScope {
   /// When set, every operation goes to the backend at
   /// `'$keyPrefix/$key'`. When null, keys reach the backend unchanged.
   final String? keyPrefix;
+
+  /// The time a new object of this scope ages from, or null when the scope
+  /// has no age rule behind it; set by the lifecycle runner that registered
+  /// the bucket. Its writes and copies fill `WriteOptions.agedFrom` with it.
+  DateTime? Function()? _writeStamp;
+
+  /// Sets the source of the age stamp a write or a copy of this scope gets,
+  /// or clears it. The lifecycle runner calls this when it registers the
+  /// bucket.
+  @internal
+  set writeStamp(DateTime? Function()? stamp) => _writeStamp = stamp;
+
+  /// [options] with the scope's write stamp as its `agedFrom` when it names
+  /// none.
+  WriteOptions _stamped(WriteOptions options) {
+    if (options.agedFrom != null) return options;
+    final stamp = _writeStamp?.call();
+    if (stamp == null) return options;
+    return WriteOptions(
+      encrypt: options.encrypt,
+      encryptionKey: options.encryptionKey,
+      contentType: options.contentType,
+      metadata: options.metadata,
+      onProgress: options.onProgress,
+      ifAbsent: options.ifAbsent,
+      ifMatch: options.ifMatch,
+      agedFrom: stamp,
+    );
+  }
+
+  /// The bucket's name when the cellar placed it under its cache root, where
+  /// the system may delete files one at a time; null otherwise.
+  final String? cacheRootBucket;
 
   /// The underlying backend (for advanced or raw operations that need
   /// to bypass the prefix layer).
@@ -104,6 +157,11 @@ class StorageScope {
   /// What checks one object's stored bytes against its checksum, or null when
   /// the backend keeps none.
   ObjectVerifier? get verifier => _backend.capabilities.verifier;
+
+  /// What writes the time an object of this scope ages from, or null when its
+  /// backend keeps no stamps: the objects then have no `ObjectInfo.agedFrom`
+  /// and an age rule counts them from `ObjectInfo.lastModified`.
+  AgeStamper? get ageStamps => _backend.capabilities.ageStamps;
 
   /// What hands out a stored object as a platform-local handle, or null when
   /// the backend has no file or URL to point at.
@@ -191,7 +249,9 @@ class StorageScope {
   ]) {
     validateKeyForWrite(key);
     validateMetadata(options.metadata);
-    return _forCaller(() => _backend.write(backendKey(key), bytes, options));
+    return _forCaller(
+      () => _backend.write(backendKey(key), bytes, _stamped(options)),
+    );
   }
 
   /// Streaming variant of [write] — constant memory for any size.
@@ -203,7 +263,8 @@ class StorageScope {
     validateKeyForWrite(key);
     validateMetadata(options.metadata);
     return _forCaller(
-      () => _backend.writeStream(backendKey(key), byteStream, options),
+      () =>
+          _backend.writeStream(backendKey(key), byteStream, _stamped(options)),
     );
   }
 
@@ -305,7 +366,8 @@ class StorageScope {
   Future<void> patchMetadata(
     String key, {
     Map<String, String> set = const {},
-    Iterable<String> remove = const {},
+    Iterable<String> remove =
+        const {}, // words-ok: Map.remove names the entry a patch deletes
     String? ifMatch,
   }) async {
     validateKeyForWrite(key);
@@ -370,30 +432,56 @@ class StorageScope {
     return _forCaller(() => _backend.delete(backendKey(key), ifMatch: ifMatch));
   }
 
-  /// Delete every scoped object under [prefix] (raw string prefix), and
-  /// then every volume under it. A volume that refuses (see
-  /// [VolumeInUseError]) does not stop the others: the rest are removed, and
-  /// one error names those that stayed.
+  /// Delete every scoped object under [prefix] (raw string prefix). Volumes
+  /// under the prefix are left alone: only a bucket-wide clear removes the
+  /// reserved space.
   Future<void> deletePrefix(String prefix) async {
     validatePrefix(prefix);
     await _forCaller(() => _backend.deletePrefix(backendPrefix(prefix)));
-    await deleteVolumesUnder(prefix);
   }
 
   // ══════════════════════════════════════════════════════════════════════════
   // LIST
   // ══════════════════════════════════════════════════════════════════════════
 
-  /// List every scoped key under [prefix] (raw string prefix).
+  /// Every scoped key under [prefix] (raw string prefix), with its metadata: the
+  /// walk of [listPage] with information. A corrupt encrypted object is listed
+  /// with the size it is stored at, and `encrypted` true: [head] names the
+  /// corruption.
   Future<List<ObjectInfo>> list(String prefix) async {
     validatePrefix(prefix);
-    final objects = await _forCaller(
-      () => _backend.list(backendPrefix(prefix)),
-    );
-    return [
-      for (final info in objects)
-        if (!isStateKey(info.key)) _unscoped(info),
-    ];
+    final infos = <ObjectInfo>[];
+    await for (final entry in walk(prefix, withInfo: true)) {
+      infos.add(entry.info ?? _storedInfo(entry));
+    }
+    return infos;
+  }
+
+  /// The information of a listed object whose own cannot be read: its key, the
+  /// size it is stored at, and `encrypted` true.
+  ObjectInfo _storedInfo(ObjectEntry entry) => ObjectInfo(
+    key: entry.key,
+    size: entry.storedBytes,
+    storedBytes: entry.storedBytes,
+    lastModified: entry.lastModified,
+    encrypted: true,
+  );
+
+  /// The scoped keys under [prefix] (raw string prefix) in one pass: see
+  /// [StorageBackend.walk]. Keys are scope-relative, and state records are
+  /// left out.
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
+    validatePrefix(prefix);
+    return _backend
+        .walk(backendPrefix(prefix), withInfo: withInfo)
+        .where((entry) => !isStateKey(entry.key))
+        .map(_unscopedEntry)
+        .handleError((Object error, StackTrace stack) {
+          if (error is StorageError) {
+            Error.throwWithStackTrace(_callers(error, const {}, this), stack);
+          }
+          Error.throwWithStackTrace(error, stack);
+        });
   }
 
   /// One page of the scoped keys under [prefix] (raw string prefix): see
@@ -403,6 +491,7 @@ class StorageScope {
     String prefix, {
     String? cursor,
     required int limit,
+    bool withInfo = false,
   }) async {
     validatePrefix(prefix);
     final page = await _forCaller(
@@ -410,6 +499,7 @@ class StorageScope {
         backendPrefix(prefix),
         cursor: cursor,
         limit: limit,
+        withInfo: withInfo,
       ),
     );
     return ListPage(
@@ -422,35 +512,67 @@ class StorageScope {
   }
 
   ObjectEntry _unscopedEntry(ObjectEntry entry) {
-    final p = keyPrefix;
-    if (p == null) return entry;
-    final scoped = '$p/';
-    if (!entry.key.startsWith(scoped)) return entry;
+    final info = entry.info;
     return ObjectEntry(
-      key: entry.key.substring(scoped.length),
+      key: _unscopedKey(entry.key),
       storedBytes: entry.storedBytes,
       lastModified: entry.lastModified,
+      info: info == null ? null : _unscoped(info),
     );
   }
 
-  /// Like [list] but returns just the keys.
+  String _unscopedKey(String key) {
+    final p = keyPrefix;
+    if (p == null) return key;
+    final scoped = '$p/';
+    return key.startsWith(scoped) ? key.substring(scoped.length) : key;
+  }
+
+  /// Like [list] but returns just the keys: the walk alone, with no metadata
+  /// read.
   Future<List<String>> listKeys(String prefix) async {
     validatePrefix(prefix);
-    final objects = await list(prefix);
-    return objects.map((o) => o.key).toList();
+    final keys = <String>[];
+    await for (final entry in walk(prefix)) {
+      keys.add(entry.key);
+    }
+    return keys;
   }
 
   // ══════════════════════════════════════════════════════════════════════════
   // COPY
   // ══════════════════════════════════════════════════════════════════════════
 
-  /// Copy within this scope, metadata included.
-  Future<void> copy(String fromKey, String toKey) {
+  /// Copy within this scope, metadata included. A copy is a new object: it
+  /// takes a new age stamp, as a write does.
+  Future<void> copy(String fromKey, String toKey) async {
     validateKey(fromKey);
     validateKeyForWrite(toKey);
-    return _forCaller(
+    await _forCaller(
       () => _backend.copy(backendKey(fromKey), backendKey(toKey)),
     );
+    await _stampDestination(backendKey(toKey));
+  }
+
+  /// Writes a new age stamp on the object at [key] (a copy's destination)
+  /// when this scope has a write stamp and its backend keeps stamps. A change
+  /// of the key that landed between the copy and the stamp wins: its stamp is
+  /// the one that counts.
+  Future<void> _stampDestination(String key) async {
+    final stamp = _writeStamp?.call();
+    if (stamp == null) return;
+    final stamper = _backend.capabilities.ageStamps;
+    if (stamper == null) return;
+    final info = await _forCaller(() => _backend.head(key));
+    final etag = info?.etag;
+    if (etag == null) return;
+    try {
+      await _forCaller(
+        () => stamper.stamp(key, agedFrom: stamp, ifMatch: etag),
+      );
+    } on PreconditionFailedError {
+      // Another change of the key won the race.
+    }
   }
 
   /// Move within this scope, metadata included.
@@ -458,7 +580,8 @@ class StorageScope {
   /// A backend that offers `capabilities.mover` renames the object, which
   /// costs no copy of its bytes, and the object keeps the time it was written.
   /// Any other backend copies, then deletes the source, and a crash between
-  /// the two steps leaves both: the time is then the copy's.
+  /// the two steps leaves both: the copy's time is then its own. Either way a
+  /// move keeps the object's age stamp.
   ///
   /// A move onto the same key does nothing to the object: it stays as it
   /// is, and a missing object still throws `ObjectNotFoundError`.
@@ -479,20 +602,40 @@ class StorageScope {
       await _forCaller(() => mover.move(source, dest));
       return;
     }
+    final carried = (await _forCaller(() => _backend.head(source)))?.agedFrom;
     await _forCaller(() => _backend.copy(source, dest));
+    final stamper = _backend.capabilities.ageStamps;
+    if (carried != null && stamper != null) {
+      final etag = (await _forCaller(() => _backend.head(dest)))?.etag;
+      if (etag != null) {
+        try {
+          await _forCaller(
+            () => stamper.stamp(dest, agedFrom: carried, ifMatch: etag),
+          );
+        } on PreconditionFailedError {
+          // Another change of the destination won the race.
+        }
+      }
+    }
     await _forCaller(() => _backend.delete(source));
   }
 
   /// Copy into another scope — the backends must share a
-  /// substrate (same underlying store) for the raw copy to land.
-  Future<void> copyToScope(String fromKey, StorageScope dest, String toKey) {
+  /// substrate (same underlying store) for the raw copy to land. A copy is a
+  /// new object: it takes a new age stamp from [dest], as a write does.
+  Future<void> copyToScope(
+    String fromKey,
+    StorageScope dest,
+    String toKey,
+  ) async {
     validateKey(fromKey);
     validateKeyForWrite(toKey);
-    return _forCaller(
+    await _forCaller(
       () => _backend.copy(backendKey(fromKey), dest.backendKey(toKey)),
       known: {backendKey(fromKey): fromKey, dest.backendKey(toKey): toKey},
       owner: dest,
     );
+    await dest._stampDestination(dest.backendKey(toKey));
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -508,6 +651,20 @@ class StorageScope {
     }
     return this;
   });
+
+  /// Throws the refusal of a volume when this scope's bucket is under the
+  /// cache root. Nothing is checked on the substrate first.
+  @internal
+  void refuseVolume() {
+    final bucket = cacheRootBucket;
+    if (bucket == null) return;
+    throw ArgumentError.value(
+      bucket,
+      'bucket',
+      'is under the cache root, where the system may delete files one at a '
+          'time; a volume needs a bucket outside it',
+    );
+  }
 
   VolumeHost _volumeHost({String? key}) {
     final host = _backend.capabilities.volumes;
@@ -526,10 +683,13 @@ class StorageScope {
   /// nothing is done when it exists. Its `key` is
   /// scope-relative again, like every other result this scope hands back.
   @internal
-  Future<Volume> volumeCreate(String key) async {
+  Future<Volume> volumeCreate(String key, VolumeForm? form) async {
     validateKeyForWrite(key);
+    refuseVolume();
     final host = _volumeHost(key: key);
-    final volume = await _forCaller(() => host.create(backendKey(key)));
+    final volume = await _forCaller(
+      () => host.create(backendKey(key), form: form),
+    );
     return switch (volume) {
       VolumeDirectory(path: final native) => VolumeDirectory(
         key: key,
@@ -539,7 +699,18 @@ class StorageScope {
         key: key,
         databaseName: databaseName,
       ),
+      VolumeOpfsDirectory(:final path) => VolumeOpfsDirectory(
+        key: key,
+        path: path,
+      ),
     };
+  }
+
+  /// The forms this store can host for the scope's bucket.
+  @internal
+  Future<Set<VolumeForm>> volumeForms() async {
+    final host = _volumeHost();
+    return _forCaller(() => host.forms());
   }
 
   /// The scoped keys that have a volume and begin with [prefix], sorted.
@@ -581,6 +752,7 @@ class StorageScope {
   ) async {
     validateKey(fromKey);
     validateKeyForWrite(toKey);
+    dest.refuseVolume();
     final sourceHost = _volumeHost(key: fromKey);
     final destHost = dest._volumeHost(key: toKey);
     await _forCaller(
@@ -604,6 +776,7 @@ class StorageScope {
   ) async {
     validateKey(fromKey);
     validateKeyForWrite(toKey);
+    dest.refuseVolume();
     final sourceHost = _volumeHost(key: fromKey);
     final destHost = dest._volumeHost(key: toKey);
     await _forCaller(
@@ -722,11 +895,11 @@ class StorageScope {
       return await call();
     } on StorageError catch (error, stack) {
       final named = _callers(error, known, owner);
-      if (identical(named, error)) rethrow;
+      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
       Error.throwWithStackTrace(named, stack);
     } on CapabilityMissingError catch (error, stack) {
       final named = _callersCapability(error, known, owner);
-      if (identical(named, error)) rethrow;
+      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
       Error.throwWithStackTrace(named, stack);
     }
   }
@@ -752,11 +925,11 @@ class StorageScope {
       }
     } on StorageError catch (error, stack) {
       final named = _callers(error, known, owner);
-      if (identical(named, error)) rethrow;
+      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
       Error.throwWithStackTrace(named, stack);
     } on CapabilityMissingError catch (error, stack) {
       final named = _callersCapability(error, known, owner);
-      if (identical(named, error)) rethrow;
+      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
       Error.throwWithStackTrace(named, stack);
     }
   }
@@ -803,7 +976,7 @@ class StorageScope {
   Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,
-    bool exclusive = false,
+    bool privateCopy = false,
   }) {
     validateKey(key);
     final materializer = this.materializer;
@@ -819,7 +992,7 @@ class StorageScope {
       () => materializer.materialize(
         backendKey(key),
         decrypt: decrypt,
-        exclusive: exclusive,
+        privateCopy: privateCopy,
       ),
     );
   }

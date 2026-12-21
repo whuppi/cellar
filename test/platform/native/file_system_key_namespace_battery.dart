@@ -6,12 +6,12 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart'
+import 'package:cellar/backend.dart'
     show
-        ChunkedBackend,
         EncryptedBackend,
         ObjectNotFoundError,
         KeyConflictError,
+        StorageBackend,
         StorageScope,
         WriteError,
         WriteOptions;
@@ -29,6 +29,11 @@ Future<List<String>> filesOf(VolatileFileSystem disk) async => [
     if (entry.isFile && !entry.path.startsWith('/s/.cellar/')) entry.path,
 ]..sort();
 
+T tracked<T extends StorageBackend>(T backend) {
+  addTearDown(backend.dispose);
+  return backend;
+}
+
 void registerFileSystemKeyNamespaceTests() {
   group('key namespace on the filesystem', () {
     late Directory tempRoot;
@@ -38,7 +43,7 @@ void registerFileSystemKeyNamespaceTests() {
       try {
         await tempRoot.delete(recursive: true);
       } on FileSystemException {
-        // Best-effort cleanup of a temp folder.
+        // A failed delete is ignored: the folder is left in the temp area.
       }
     });
 
@@ -49,42 +54,62 @@ void registerFileSystemKeyNamespaceTests() {
 
       setUp(() {
         disk = VolatileFileSystem();
-        backend = FileSystemBackend('/s', os: disk);
+        backend = fileSystemBackendWithSeams('/s', os: disk);
+        addTearDown(() => backend.dispose());
       });
 
-      test(
-        'a write at depth 4 asks the disk for nothing the rule needs',
-        () async {
-          await backend.write('d1/d2/d3/k', one);
+      test('a write at depth 4 asks the disk for nothing the rule needs', () async {
+        // The opening step is its own: the write is counted after it.
+        await backend.exists('probe');
+        disk.resetCounts();
+        await backend.write('d1/d2/d3/k', one);
 
-          // The one read of a file is the bucket's clock.
-          expect(disk.calls, {'statFile': 2, 'fileExists': 1, 'readFile': 1});
-          // The ten of the write, and the five of its commit's lock: the folder
-          // of the lock files, the stripe's file, the clock's file, the clock's
-          // write, and the time set on the body's temp.
-          expect(disk.mutations, 15);
-          expect(disk.listings, isEmpty);
-        },
-      );
+        // The reads: the bucket's clock (readFile 1), and the file lookups of
+        // the write (statFile 2, fileExists 1). The folder look is new: the
+        // sidecar's folder is checked before it is flushed (folderExists 1).
+        // No listing: the commit needs no walk.
+        // The owner (plan A8, group 2) is taken at the write's first temp: the
+        // folder check of the reserved folder and of the owners folder, both
+        // missing on this fresh disk (+2 folderExists), and the write's own
+        // store format mark checks the bucket folder once more (+1).
+        expect(disk.calls, {
+          'statFile': 2,
+          'fileExists': 1,
+          'readFile': 1,
+          'folderExists': 4,
+        });
+        // Derived from the commit's mutations, one per call the fake counts (a
+        // write is two). Before: the ten of the write and the five of its lock,
+        // with the time set on the body's temp among them. The time set is gone
+        // (-1). New: the sidecar's temp written (+2), flushed (+1), renamed over
+        // the sidecar (+1), and its folder flushed (+1). 15 - 1 + 5 = 19.
+        // Traced on the group 1 commit (19) and on this code (22): the owner
+        // adds three mutations, its reserved folder `.cellar` (createFolder,
+        // since the owners folder needs it), its `owners` folder (createFolder),
+        // and its lock file (lockFile creates it). The lock path costs the same
+        // 2 mutations as before, since the fake makes `.cellar/locks` inside it.
+        // The store's format mark is the first write's one more file: 22 + 2.
+        expect(disk.mutations, 24);
+        expect(disk.listings, isEmpty);
+      });
 
-      test('a folder that holds a file no object owns, one that a writer may '
-          'still be filling, is not removed, and the write fails as a '
-          'write', () async {
-        // The fake's default clock stamps files at the start of 1970, which
-        // is a leftover; a writer in flight stamps them now.
+      test('a folder that holds a file a writer may still be filling is not '
+          'removed, and the write fails as a write', () async {
+        await backend.dispose();
         disk = VolatileFileSystem(now: DateTime.now);
-        backend = FileSystemBackend('/s', os: disk);
+        backend = fileSystemBackendWithSeams('/s', os: disk);
         await disk.createFolder('/s/a');
-        await disk.writeFile('/s/a/x.cellar_write.0123456789abcdef', one);
+        const owner = '0123456789abcdef';
+        const temp = '/s/a/x.cellar_write.${owner}fedcba9876543210';
+        await disk.writeFile(temp, one);
+        final lock = await disk.lockFile('/s/.cellar/owners/$owner');
+        addTearDown(lock.release);
 
         await expectLater(
           backend.write('a', one),
           throwsA(allOf(isA<WriteError>(), isNot(isA<KeyConflictError>()))),
         );
-        expect(
-          await disk.fileExists('/s/a/x.cellar_write.0123456789abcdef'),
-          isTrue,
-        );
+        expect(await disk.fileExists(temp), isTrue);
       });
 
       test(
@@ -119,7 +144,7 @@ void registerFileSystemKeyNamespaceTests() {
             FileSystemException('No space left on device', '/tmp'),
           );
           await expectLater(
-            scope.materialize('present', exclusive: true),
+            scope.materialize('present', privateCopy: true),
             throwsA(isA<WriteError>().having((e) => e.key, 'key', 'present')),
           );
         },
@@ -162,23 +187,28 @@ void registerFileSystemKeyNamespaceTests() {
             if (entry.isFile && !entry.path.startsWith('/s/.cellar/'))
               entry.path,
         ];
-        expect(files, unorderedEquals(['/s/a', '/s/d/x']));
+        // Each object holds its body and its sidecar (every object has one);
+        // the two refused writes add nothing.
+        expect(
+          files,
+          unorderedEquals([
+            '/s/a',
+            '/s/a.meta.json',
+            '/s/d/x',
+            '/s/d/x.meta.json',
+          ]),
+        );
       });
     });
 
     runKeyNamespaceBattery(
       'FileSystemBackend',
-      () => FileSystemBackend('${tempRoot.path}/${counter++}'),
+      () => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
     );
     runKeyNamespaceBattery(
       'FileSystemBackend over VolatileFileSystem',
-      () =>
-          FileSystemBackend('/volatile/${counter++}', os: VolatileFileSystem()),
-    );
-    runKeyNamespaceBattery(
-      'ChunkedBackend over FileSystemBackend',
-      () => ChunkedBackend(
-        inner: FileSystemBackend(
+      () => tracked(
+        fileSystemBackendWithSeams(
           '/volatile/${counter++}',
           os: VolatileFileSystem(),
         ),
@@ -186,26 +216,32 @@ void registerFileSystemKeyNamespaceTests() {
     );
     runKeyNamespaceBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => EncryptedBackend(
-        inner: FileSystemBackend(
-          '/volatile/${counter++}',
-          os: VolatileFileSystem(),
+      () => tracked(
+        EncryptedBackend(
+          inner: tracked(
+            fileSystemBackendWithSeams(
+              '/volatile/${counter++}',
+              os: VolatileFileSystem(),
+            ),
+          ),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('namespace-key'),
         ),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('namespace-key'),
       ),
     );
 
     runMoveBucketBattery(
       'FileSystemBackend',
-      () => FileSystemBackend('${tempRoot.path}/${counter++}'),
+      () => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
     );
     runMoveBucketBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => EncryptedBackend(
-        inner: FileSystemBackend('${tempRoot.path}/${counter++}'),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('namespace-key'),
+      () => tracked(
+        EncryptedBackend(
+          inner: tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('namespace-key'),
+        ),
       ),
     );
   });

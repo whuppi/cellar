@@ -3,10 +3,15 @@
 /// before its cursor, and `list` reads many objects' metadata at once.
 library;
 
+import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
@@ -14,12 +19,70 @@ import '../../harness/volatile_file_system.dart';
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
 void registerFileSystemListPageTests() {
+  group('listing order on the filesystem', () {
+    // Names that sit around `/` in plain order: `-`, `.`, `_` and digits
+    // sort before it, letters and uppercase after, and non-ASCII names
+    // sort by their code units.
+    const names = [
+      'a',
+      'a-b',
+      'a.b',
+      'a_b',
+      'a0',
+      'a/',
+      'A',
+      'a\u00e9',
+      'a\u{1F600}',
+      'b',
+      'ab',
+    ];
+
+    for (final seed in [1, 2, 3]) {
+      test(
+        'a walk of generated keys yields them in plain code-unit order, seed '
+        '$seed',
+        () async {
+          final disk = VolatileFileSystem();
+          final backend = fileSystemBackendWithSeams('/store', os: disk);
+          final random = Random(seed);
+          final written = <String>{};
+          for (var i = 0; i < 120; i++) {
+            final depth = 1 + random.nextInt(3);
+            final segments = [
+              for (var d = 0; d < depth; d++)
+                names[random.nextInt(names.length)].replaceAll('/', ''),
+            ];
+            final key = segments.where((s) => s.isNotEmpty).join('/');
+            if (key.isEmpty) continue;
+            try {
+              await backend.write(key, bytes(key));
+              written.add(key);
+            } on KeyConflictError {
+              // A key cannot be an object and a folder of objects at once.
+            }
+          }
+
+          final walked = <String>[];
+          String? cursor;
+          do {
+            final page = await backend.listPage('', cursor: cursor, limit: 7);
+            walked.addAll(page.entries.map((entry) => entry.key));
+            cursor = page.cursor;
+          } while (cursor != null);
+
+          final plain = written.toList()..sort((a, b) => a.compareTo(b));
+          expect(walked, plain);
+        },
+      );
+    }
+  });
+
   group('listing cost on the filesystem', () {
     late VolatileFileSystem disk;
     late FileSystemBackend backend;
     setUp(() {
       disk = VolatileFileSystem();
-      backend = FileSystemBackend('/store', os: disk);
+      backend = fileSystemBackendWithSeams('/store', os: disk);
     });
 
     /// Ten folders of ten folders of ten objects: `g00/s00/o0` to `g09/s09/o9`,
@@ -53,6 +116,37 @@ void registerFileSystemListPageTests() {
         disk.resetCounts();
       });
 
+      test('a sidecar that cannot be read leaves its entry with no info, and '
+          'the other nine whole', () async {
+        final unreadable = keys[5];
+        disk.throwOnRead(
+          '/store/$unreadable$sidecarSuffix',
+          const FileSystemException('denied'),
+        );
+
+        final page = await backend.listPage('', limit: 10, withInfo: true);
+
+        expect(page.entries.map((entry) => entry.key), keys.take(10));
+        expect(
+          page.entries.where((entry) => entry.info == null).map((e) => e.key),
+          [unreadable],
+        );
+        expect(page.entries.where((entry) => entry.info != null), hasLength(9));
+        await expectLater(backend.head(unreadable), throwsA(isA<ReadError>()));
+      });
+
+      test('a sidecar whose reads all come back short, and so do not parse, is '
+          'read whole once before it counts as none', () async {
+        final key = keys[7];
+        disk.shortPrefix('/store/$key$sidecarSuffix', 3);
+
+        final page = await backend.listPage('', limit: 10, withInfo: true);
+
+        final entry = page.entries.singleWhere((entry) => entry.key == key);
+        expect(entry.info?.metadata, {'k': 'v'});
+        expect(entry.info?.contentType, 'text/plain');
+      });
+
       test('a page of 10 stats 10 files and reads no sidecar', () async {
         final page = await backend.listPage('', limit: 10);
 
@@ -62,6 +156,131 @@ void registerFileSystemListPageTests() {
         expect(disk.calls['openRead'], isNull);
         expect(disk.calls['fileExists'], isNull);
         expect(page.cursor, isNotNull);
+      });
+
+      test(
+        'a page with information stats each body once and reads each sidecar '
+        'once',
+        () async {
+          final page = await backend.listPage('', limit: 10, withInfo: true);
+
+          expect(page.entries.map((entry) => entry.key), keys.take(10));
+          // Ten bodies: one stat each. Ten sidecars, which the folder listing
+          // showed: one read each, with no stat of the sidecar.
+          expect(disk.calls['statFile'], 10);
+          expect(disk.calls['readFilePrefix'], 10);
+          expect(disk.calls['readFile'], isNull);
+          expect(disk.calls['openRead'], isNull);
+          expect(page.entries.map((entry) => entry.info?.key), keys.take(10));
+        },
+      );
+
+      test('a sidecar replaced between its read and its stat never gives an '
+          'entry built from two sidecars', () async {
+        await backend.write(
+          'w/1',
+          Uint8List(10),
+          WriteOptions(metadata: {'v': 'old'}),
+        );
+        await backend.write(
+          'w/2',
+          Uint8List(11),
+          WriteOptions(metadata: {'v': 'other'}),
+        );
+        await backend.write(
+          'w/3',
+          Uint8List(12),
+          WriteOptions(metadata: {'v': 'three'}),
+        );
+        // w/1 (10 bytes) carries the sidecar of w/2 (11 bytes): the weak form,
+        // and that sidecar's metadata. Its replace is the sidecar of w/3.
+        await disk.writeFile(
+          '/store/w/1.meta.json',
+          await disk.readFile('/store/w/2.meta.json'),
+        );
+        final replacement = await disk.readFile('/store/w/3.meta.json');
+        late Future<void> Function(String path) replace;
+        replace = (path) async {
+          if (path != '/store/w/1.meta.json') {
+            disk.beforeStat = replace;
+            return;
+          }
+          await disk.writeFile('/store/w/1.meta.json', replacement);
+        };
+        disk.beforeStat = replace;
+
+        final page = await backend.listPage('w/', limit: 1000, withInfo: true);
+
+        final listed = page.entries
+            .singleWhere((entry) => entry.key == 'w/1')
+            .info!;
+        final head = (await backend.head('w/1'))!;
+        // The entry is the replacement's, whole: its metadata and its etag
+        // both come from the sidecar that is there now.
+        expect(listed.metadata, {'v': 'three'});
+        expect(listed.metadata, head.metadata);
+        expect(listed.etag, head.etag);
+      });
+
+      test('a sidecar longer than the prefix read is read whole, and its entry '
+          'is head\'s', () async {
+        await backend.write(
+          'huge/1',
+          Uint8List(10),
+          WriteOptions(metadata: {'big': 'x' * 4500}),
+        );
+        final head = (await backend.head('huge/1'))!;
+        disk.resetCounts();
+
+        final page = await backend.listPage('huge/', limit: 10, withInfo: true);
+
+        final listed = page.entries.single.info!;
+        expect(listed.metadata, head.metadata);
+        expect(listed.etag, head.etag);
+        // One body stat; the sidecar, which is longer than 4,096 bytes, read by
+        // its first 4,096 and then whole.
+        expect(disk.calls['statFile'], 1);
+        expect(disk.calls['readFilePrefix'], 1);
+        expect(disk.calls['readFile'], 1);
+      });
+
+      test('a sidecar that names another body gives the weak form, and only '
+          'then is its time read', () async {
+        // p/0 is 10 bytes, and p/1 to p/9 are 11: the sidecar of p/1 describes
+        // p/1 only, so p/0 with it is not the body it describes.
+        await backend.write(
+          'p/0',
+          Uint8List(10),
+          const WriteOptions(metadata: {'k': '0'}),
+        );
+        for (var i = 1; i < 10; i++) {
+          await backend.write(
+            'p/$i',
+            Uint8List(11),
+            WriteOptions(metadata: {'k': '$i'}),
+          );
+        }
+        final head = await backend.head('p/0');
+        await disk.writeFile(
+          '/store/p/0.meta.json',
+          await disk.readFile('/store/p/1.meta.json'),
+        );
+        disk.resetCounts();
+
+        final page = await backend.listPage('p/', limit: 1000, withInfo: true);
+
+        final weak = page.entries.singleWhere((entry) => entry.key == 'p/0');
+        expect(
+          weak.info?.etag,
+          isNot(head?.etag),
+          reason: 'the weak form of the body',
+        );
+        // Ten bodies, one stat each. Ten sidecars read once each, the nine that
+        // describe their bodies with no stat; the one that does not is read,
+        // stated for its time, and read again to check the bytes: 2 reads.
+        // 9 + 2 = 11 prefix reads, and 10 + 1 = 11 stats.
+        expect(disk.calls['statFile'], 11);
+        expect(disk.calls['readFilePrefix'], 11);
       });
 
       test('the first page lists the root, then one folder per level and one '
@@ -138,7 +357,7 @@ void registerFileSystemListPageTests() {
           }
           disk
             ..resetCounts()
-            ..readLatency = Duration.zero;
+            ..readTakesTurn = true;
 
           final infos = await backend.list('');
 
@@ -147,7 +366,10 @@ void registerFileSystemListPageTests() {
             {for (final info in infos) info.key: info.metadata['i']},
             {for (var i = 0; i < 200; i++) 'many/k$i': '$i'},
           );
-          expect(disk.calls['readFile'], 200);
+          // 200 objects, each with a sidecar under 4,096 bytes: one prefix read
+          // of each, and no whole-file read.
+          expect(disk.calls['readFilePrefix'], 200);
+          expect(disk.calls['readFile'], isNull);
           expect(disk.maxReadsInFlight, greaterThan(1));
           expect(disk.maxReadsInFlight, lessThanOrEqualTo(32));
           expect(disk.listings.every((listing) => !listing.recursive), isTrue);

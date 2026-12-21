@@ -3,9 +3,9 @@ import 'package:cellar/src/core/reserved_metadata.dart';
 /// Validate the metadata an application gives to a write.
 ///
 /// Throws an [ArgumentError] naming the first key that is one of the names
-/// cellar keeps in a stored record (`generation`, `chunkCount`, `totalSize`,
-/// `encrypted`, `originalSize`) or that begins with `cellar.`, which is
-/// reserved for names cellar adds (`cellar.encryptionChunkSize` is the first).
+/// cellar keeps in a stored record (`encrypted`, `originalSize`) or that
+/// begins with `cellar.`, which is reserved for names cellar adds
+/// (`cellar.encryptionChunkSize` is the first).
 /// Rename the key: the check is the
 /// same on every platform, so an app that passes it on one passes on all.
 ///

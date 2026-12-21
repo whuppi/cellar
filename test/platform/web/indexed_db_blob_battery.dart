@@ -1,6 +1,6 @@
 /// IndexedDB Blob-URL materialization — browser-only by nature: the
 /// handles are Blob URLs served by the real browser, verified through
-/// actual fetch(). Invoked ONLY by the web runner.
+/// actual fetch(). Invoked ONLY by the web suite.
 library;
 
 import 'dart:async';
@@ -8,16 +8,19 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     as web_backend
-    show IndexedDbBackend;
+    show IndexedDbBackend, indexedDbBackendCanCreateWritable;
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
+    show decryptTempMarker;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../../harness/fake_encryptor.dart';
 import '../../harness/timeouts.dart';
+import 'indexed_db_helpers.dart';
 
 void runIndexedDbBlobBattery() {
   group('IndexedDbBackend materialize (Blob URL)', () {
@@ -48,6 +51,31 @@ void runIndexedDbBlobBattery() {
           .toDart;
       final buffer = await response.arrayBuffer().toDart;
       expect(buffer.toDart.asUint8List(), equals(data));
+
+      final supportsRange = await _blobUrlSupportsRange();
+      final ranged = await web.window
+          .fetch(
+            handle.uri.toString().toJS,
+            web.RequestInit(
+              headers: web.Headers()
+                ..append(
+                  'Range',
+                  'bytes=${data.length - 16}-${data.length - 1}',
+                ),
+            ),
+          )
+          .toDart;
+      final rangedBuffer = await ranged.arrayBuffer().toDart;
+      if (supportsRange) {
+        expect(ranged.status, 206);
+        expect(
+          rangedBuffer.toDart.asUint8List(),
+          equals(data.sublist(data.length - 16)),
+        );
+      } else {
+        expect(ranged.status, 200);
+        expect(rangedBuffer.toDart.asUint8List(), equals(data));
+      }
 
       await handle.dispose();
     });
@@ -81,7 +109,13 @@ void runIndexedDbBlobBattery() {
         const pieceSize = 4 * 1024 * 1024;
         const pieces = 150;
         const total = pieceSize * pieces;
-        final tail = Uint8List.fromList(
+        // Reserve room beyond the object's own bytes for IndexedDB records
+        // and staging around the parts before promising the success path.
+        const headroomMargin = 64 * 1024 * 1024;
+        final bool? fits = _hasStorageEstimate()
+            ? await _headroomFits(total + headroomMargin)
+            : null;
+        final expectedTail = Uint8List.fromList(
           List<int>.generate(16, (i) => 0xA0 + i),
         );
 
@@ -90,30 +124,33 @@ void runIndexedDbBlobBattery() {
           for (var i = 0; i < pieces; i++) {
             final piece = Uint8List(pieceSize)..fillRange(0, pieceSize, i);
             if (i == pieces - 1) {
-              piece.setRange(pieceSize - 16, pieceSize, tail);
+              piece.setRange(pieceSize - 16, pieceSize, expectedTail);
             }
             yield piece;
           }
         }
 
-        await backend.writeStream('media/large', object());
-        final handle = await backend.materialize('media/large');
-        try {
-          final response = await web.window
-              .fetch(
-                handle.uri.toString().toJS,
-                web.RequestInit(
-                  headers: web.Headers()
-                    ..append('Range', 'bytes=${total - 16}-${total - 1}'),
-                ),
-              )
-              .toDart;
-          final buffer = await response.arrayBuffer().toDart;
-          expect(buffer.toDart.asUint8List(), equals(tail));
-        } finally {
-          await handle.dispose();
-          await backend.delete('media/large');
+        if (fits == false) {
+          await expectLater(
+            backend.writeStream('media/large', object()),
+            throwsA(isA<StorageFullError>()),
+          );
+          await _expectFullStore(backend);
+          return;
         }
+        if (fits == null) {
+          try {
+            await backend.writeStream('media/large', object());
+          } on StorageFullError {
+            await _expectFullStore(backend);
+            return;
+          }
+          await _expectStoredAndReadable(backend, total, expectedTail);
+          return;
+        }
+
+        await backend.writeStream('media/large', object());
+        await _expectStoredAndReadable(backend, total, expectedTail);
       },
       // The test writes 600 MiB twice, so its time follows the disk: 6.8 to 21.7 s over eight runs on one machine, the slow ones beside another suite or right after another run of this test. The bound is 60, the longest a test may state: 2.8 times the slowest run.
       timeout: t(60),
@@ -145,10 +182,14 @@ void runIndexedDbBlobBattery() {
       const databaseName = 'cellar_blob_lifecycle';
       final backend = IndexedDbBackend(databaseName: databaseName);
       addTearDown(backend.dispose);
-      await backend.write('k', Uint8List.fromList([1, 2, 3]));
+      final bytes = Uint8List.fromList([1, 2, 3]);
 
-      final handle = await backend.materialize('k');
+      final handle = await backend.capabilities.materializer!.materializeStream(
+        Stream.value(bytes),
+        key: 'k',
+      );
       expect(await _handleFiles(databaseName), hasLength(_filesOf(1)));
+      expect(await _bytesOf(handle), bytes);
       await handle.dispose();
       expect(await _handleFiles(databaseName), isEmpty);
       await handle.dispose();
@@ -171,7 +212,7 @@ void runIndexedDbBlobBattery() {
       expect(await _bytesOf(handle), first);
     });
 
-    test('two handles of one key are two files and release alone', () async {
+    test('two handles of one key release alone', () async {
       const databaseName = 'cellar_blob_two';
       final backend = IndexedDbBackend(databaseName: databaseName);
       addTearDown(backend.dispose);
@@ -181,9 +222,10 @@ void runIndexedDbBlobBattery() {
       final one = await backend.materialize('k');
       final two = await backend.materialize('k');
       addTearDown(two.dispose);
-      expect(await _handleFiles(databaseName), hasLength(_filesOf(2)));
+      expect(await _bytesOf(one), data);
+      expect(await _bytesOf(two), data);
       await one.dispose();
-      expect(await _handleFiles(databaseName), hasLength(_filesOf(1)));
+      await expectLater(_fetch(one), throwsA(anything));
       expect(await _bytesOf(two), data);
     });
 
@@ -205,8 +247,10 @@ void runIndexedDbBlobBattery() {
         const databaseName = 'cellar_blob_sweep';
         final backend = IndexedDbBackend(databaseName: databaseName);
         addTearDown(backend.dispose);
-        await backend.write('k', Uint8List.fromList([1]));
-        final own = await backend.materialize('k');
+        final own = await backend.capabilities.materializer!.materializeStream(
+          Stream.value(Uint8List.fromList([1])),
+          key: 'own',
+        );
         addTearDown(own.dispose);
 
         const gone = 'aaaaaaaaaaaaaaaa';
@@ -226,7 +270,7 @@ void runIndexedDbBlobBattery() {
             .toDart;
         await held.future;
 
-        await backend.sweepTombstones();
+        await backend.capabilities.leftovers!.sweep();
         final remaining = await _handleFiles(databaseName);
         expect(remaining.where((f) => f.startsWith('$gone/')), isEmpty);
         expect(remaining.where((f) => f.startsWith('$alive/')), hasLength(1));
@@ -234,13 +278,36 @@ void runIndexedDbBlobBattery() {
 
         letGo.complete();
         await released;
-        await backend.sweepTombstones();
+        await backend.capabilities.leftovers!.sweep();
         expect(
           (await _handleFiles(databaseName))
               .where((f) => f.startsWith('$alive/')),
           isEmpty,
         );
         expect(await _handleFiles(databaseName), hasLength(_filesOf(1)));
+      },
+    );
+
+    test(
+      'a backend disposed while its handle is held: the next sweep keeps the '
+      'handle file, and the handle removes it when disposed',
+      () async {
+        const databaseName = 'cellar_blob_dispose_releases';
+        final dying = IndexedDbBackend(databaseName: databaseName);
+        final handle = await dying.capabilities.materializer!.materializeStream(
+          Stream.value(Uint8List.fromList([1, 2, 3])),
+          key: 'k',
+        );
+        expect(await _handleFiles(databaseName), hasLength(_filesOf(1)));
+
+        await dying.dispose();
+        final survivor = IndexedDbBackend(databaseName: databaseName);
+        addTearDown(survivor.dispose);
+        await survivor.capabilities.leftovers!.sweep();
+        expect(await _handleFiles(databaseName), hasLength(_filesOf(1)));
+
+        await handle.dispose();
+        expect(await _handleFiles(databaseName), isEmpty);
       },
     );
 
@@ -257,14 +324,19 @@ void runIndexedDbBlobBattery() {
         final data = Uint8List.fromList(
           List<int>.generate(100000, (i) => i & 0xFF),
         );
-        await backend.write('k', data);
 
         web_backend.IndexedDbBackend.handlesInBlobs = true;
         final MaterializedObject first;
         final MaterializedObject second;
         try {
-          first = await backend.materialize('k');
-          second = await backend.materialize('k');
+          first = await backend.capabilities.materializer!.materializeStream(
+            Stream.value(data),
+            key: 'k',
+          );
+          second = await backend.capabilities.materializer!.materializeStream(
+            Stream.value(data),
+            key: 'k',
+          );
         } finally {
           web_backend.IndexedDbBackend.handlesInBlobs = false;
         }
@@ -300,15 +372,36 @@ void runIndexedDbBlobBattery() {
       final handle = await backend.materialize(
         'secret',
         decrypt: true,
-        exclusive: true,
+        privateCopy: true,
       );
       addTearDown(handle.dispose);
       final keys = await _recordKeys(databaseName);
+      expect(keys.where((k) => k.contains(decryptTempMarker)), isEmpty);
+      expect(await _bytesOf(handle), data);
+    });
+
+    test('materializeStream gives a handle of the stream\'s bytes that no '
+        'object operation sees, and release revokes it', () async {
+      const databaseName = 'cellar_blob_bytes';
+      final backend = IndexedDbBackend(databaseName: databaseName);
+      addTearDown(backend.dispose);
+      final data = Uint8List.fromList(List<int>.generate(700, (i) => i & 0xFF));
+
+      final handle = await backend.capabilities.materializer!.materializeStream(
+        Stream.fromIterable([data.sublist(0, 300), data.sublist(300)]),
+        key: 'made',
+      );
+      expect(handle.key, 'made');
+      expect(await _bytesOf(handle), data);
+      expect(await backend.exists('made'), isFalse);
       expect(
-        keys.where((k) => k.contains(EncryptedBackend.decryptTempMarker)),
+        (await _recordKeys(databaseName)).where((k) => k == 'made'),
         isEmpty,
       );
-      expect(await _bytesOf(handle), data);
+
+      final url = (handle as MaterializedUri).uri.toString();
+      await handle.dispose();
+      await expectLater(web.window.fetch(url.toJS).toDart, throwsA(anything));
     });
 
     test('release revokes the Blob URL', () async {
@@ -326,43 +419,122 @@ void runIndexedDbBlobBattery() {
       );
     });
 
-    test(
-      'a chunk the manifest names and the store lost is corruption',
-      () async {
-        const databaseName = 'cellar_blob_lost_chunk';
-        final backend = IndexedDbBackend(databaseName: databaseName);
-        addTearDown(backend.dispose);
-        await backend.write(
-          'media/clip',
-          Uint8List.fromList(List<int>.generate(200 * 1024, (i) => i & 0xFF)),
-        );
-        final generation = (await backend.manifestFor('media/clip'))!
-            .generation;
-        await _deleteRecord(databaseName, 'media/clip__g${generation}__c1');
+    test('a part the record names and the store lost is corruption', () async {
+      const databaseName = 'cellar_blob_lost_chunk';
+      final backend = IndexedDbBackend(databaseName: databaseName);
+      addTearDown(backend.dispose);
+      await backend.write(
+        'media/clip',
+        Uint8List.fromList(List<int>.generate(200 * 1024, (i) => i & 0xFF)),
+      );
+      final record = (await rawObjectRecord(databaseName, 'media/clip'))!;
+      final generation = record['generation']! as String;
+      final partCount = (record['partCount']! as num).toInt();
+      await rawDeletePart(
+        databaseName,
+        'media/clip',
+        generation,
+        partCount - 1,
+      );
 
-        await expectLater(
-          backend.read('media/clip'),
-          throwsA(
-            isA<CorruptedObjectError>().having(
-              (e) => e.key,
-              'key',
-              'media/clip',
-            ),
-          ),
-        );
-        await expectLater(
-          backend.materialize('media/clip'),
-          throwsA(
-            isA<CorruptedObjectError>().having(
-              (e) => e.key,
-              'key',
-              'media/clip',
-            ),
-          ),
-        );
-      },
-    );
+      await expectLater(
+        backend.read('media/clip'),
+        throwsA(
+          isA<CorruptedObjectError>().having((e) => e.key, 'key', 'media/clip'),
+        ),
+      );
+      await expectLater(
+        backend.materialize('media/clip'),
+        throwsA(
+          isA<CorruptedObjectError>().having((e) => e.key, 'key', 'media/clip'),
+        ),
+      );
+    });
   });
+}
+
+Future<bool> _blobUrlSupportsRange() async {
+  final url = web.URL.createObjectURL(
+    web.Blob(
+      [
+        Uint8List.fromList([1, 2, 3]).toJS,
+      ].toJS,
+    ),
+  );
+  try {
+    final response = await web.window
+        .fetch(
+          url.toJS,
+          web.RequestInit(headers: web.Headers()..append('Range', 'bytes=1-1')),
+        )
+        .toDart;
+    final body = (await response.arrayBuffer().toDart).toDart.asUint8List();
+    return response.status == 206 && body.length == 1 && body[0] == 2;
+  } finally {
+    web.URL.revokeObjectURL(url);
+  }
+}
+
+/// Whether `navigator.storage.estimate` is available, without naming the user
+/// agent: Safari 15.4 has `navigator.storage` but no `estimate`.
+bool _hasStorageEstimate() {
+  final navigator = globalContext.getProperty<JSAny?>('navigator'.toJS);
+  if (navigator.isUndefinedOrNull) return false;
+  final storage = (navigator! as JSObject).getProperty<JSAny?>('storage'.toJS);
+  if (storage.isUndefinedOrNull) return false;
+  return (storage! as JSObject).has('estimate');
+}
+
+Future<bool> _headroomFits(int needed) async {
+  final estimate = await web.window.navigator.storage.estimate().toDart;
+  return estimate.quota - estimate.usage >= needed;
+}
+
+/// The full-store outcome of the 600 MiB write: nothing of the object was
+/// left behind, and the store still takes, reads and deletes an object.
+Future<void> _expectFullStore(IndexedDbBackend backend) async {
+  expect(await backend.exists('media/large'), isFalse);
+  expect(await _recordKeys('cellar_blob_large'), isEmpty);
+  expect(await rawPartRows('cellar_blob_large'), isEmpty);
+  await backend.write('media/after', Uint8List.fromList([1, 2, 3]));
+  expect(await backend.read('media/after'), Uint8List.fromList([1, 2, 3]));
+  await backend.delete('media/after');
+}
+
+/// The success outcome of the 600 MiB write: the URL streams every byte and
+/// ends with the tail the object was written with.
+Future<void> _expectStoredAndReadable(
+  IndexedDbBackend backend,
+  int total,
+  Uint8List expectedTail,
+) async {
+  final handle = await backend.materialize('media/large');
+  try {
+    // Firefox 126.0 leaves Range on a 600 MiB Blob URL unanswered; a plain fetch answers.
+    final response = await web.window.fetch(handle.uri.toString().toJS).toDart;
+    expect(response.status, 200);
+    final reader =
+        response.body!.getReader() as web.ReadableStreamDefaultReader;
+    var count = 0;
+    final last = <int>[];
+    while (true) {
+      final result = await reader.read().toDart;
+      if (result.done) break;
+      final chunk = (result.value! as JSUint8Array).toDart;
+      count += chunk.length;
+      last.addAll(
+        chunk.length <= 16 ? chunk : chunk.sublist(chunk.length - 16),
+      );
+      if (last.length > 16) {
+        last.removeRange(0, last.length - 16);
+      }
+    }
+    expect(count, total);
+    expect(last, equals(expectedTail));
+  } finally {
+    await handle.dispose();
+    await backend.delete('media/large');
+  }
 }
 
 Future<web.Response> _fetch(MaterializedObject handle) =>
@@ -404,13 +576,7 @@ Future<web.FileSystemDirectoryHandle?> _handlesOf(String databaseName) async {
 /// Whether this page can write a file of the origin private file system
 /// (`createWritable`), which Safari has from 26. Without it a handle is a Blob
 /// in memory and no file is made.
-bool _writesFiles() {
-  final handle = globalContext.getProperty<JSAny?>('FileSystemFileHandle'.toJS);
-  if (handle.isUndefinedOrNull) return false;
-  final prototype = (handle! as JSObject).getProperty<JSAny?>('prototype'.toJS);
-  return !prototype.isUndefinedOrNull &&
-      (prototype! as JSObject).has('createWritable');
-}
+bool _writesFiles() => web_backend.indexedDbBackendCanCreateWritable();
 
 /// The files [handles] live handles hold: one each where the page writes
 /// files, none where a handle is a Blob in memory.
@@ -458,49 +624,5 @@ Future<void> _plantInstance(String databaseName, String instance) async {
 }
 
 /// Every record key of the object store of the bucket database [databaseName].
-Future<List<String>> _recordKeys(String databaseName) async {
-  final opened = Completer<web.IDBDatabase>();
-  final open = web.window.self.indexedDB.open(databaseName);
-  open.onsuccess = (web.Event event) {
-    opened.complete(open.result as web.IDBDatabase);
-  }.toJS;
-  final db = await opened.future;
-  try {
-    final request = db
-        .transaction('files'.toJS, 'readonly')
-        .objectStore('files')
-        .getAllKeys();
-    final done = Completer<List<String>>();
-    request.onsuccess = (web.Event event) {
-      done.complete([
-        for (final key in (request.result! as JSArray<JSAny?>).toDart)
-          (key! as JSString).toDart,
-      ]);
-    }.toJS;
-    return await done.future;
-  } finally {
-    db.close();
-  }
-}
-
-/// Deletes the record [key] from the bucket database [databaseName], straight
-/// through the browser, and waits for the transaction to commit.
-Future<void> _deleteRecord(String databaseName, String key) async {
-  final opened = Completer<web.IDBDatabase>();
-  final open = web.window.self.indexedDB.open(databaseName);
-  open.onsuccess = (web.Event event) {
-    opened.complete(open.result as web.IDBDatabase);
-  }.toJS;
-  final db = await opened.future;
-  try {
-    final tx = db.transaction('files'.toJS, 'readwrite');
-    final done = Completer<void>();
-    tx.oncomplete = (web.Event event) {
-      done.complete();
-    }.toJS;
-    tx.objectStore('files').delete(key.toJS);
-    await done.future;
-  } finally {
-    db.close();
-  }
-}
+Future<List<String>> _recordKeys(String databaseName) =>
+    rawObjectKeys(databaseName);

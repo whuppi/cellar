@@ -4,8 +4,8 @@ import 'dart:typed_data';
 ///
 /// Cellar ships no encryption implementation — encryption is fully
 /// optional. If you want it, implement this interface over the crypto
-/// library of your choice (AES via Web Crypto, libsodium, a Flutter
-/// crypto plugin, etc.) and pass the implementation in via
+/// library of your choice (AES, libsodium, a Flutter crypto plugin, etc.)
+/// and pass the implementation in via
 /// `CellarEncryption`.
 ///
 /// ## File format the implementation must produce

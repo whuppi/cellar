@@ -8,11 +8,12 @@
 @TestOn('browser')
 library;
 
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
 import 'web_batteries.dart';
@@ -38,8 +39,11 @@ void main() {
         onNotice: notices.add,
       );
       addTearDown(backend.dispose);
-      await backend.write('media/clip', Uint8List.fromList([1, 2, 3]));
-      final materialized = await backend.materialize('media/clip');
+      final materialized = await backend.capabilities.materializer!
+          .materializeStream(
+            Stream.value(Uint8List.fromList([1, 2, 3])),
+            key: 'media/clip',
+          );
       addTearDown(materialized.dispose);
       expect(notices, hasLength(1));
       expect(notices.single, contains('Blob in memory'));

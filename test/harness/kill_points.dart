@@ -21,20 +21,32 @@ Future<void> forEveryKillPoint({
   required Future<void> Function(FileSystemBackend fresh, int killedAt) check,
 }) async {
   final probe = VolatileFileSystem();
-  final probed = FileSystemBackend(_root, os: probe, checksum: checksum);
+  final probed = fileSystemBackendWithSeams(
+    _root,
+    os: probe,
+    checksum: checksum,
+  );
   await arrange(probed);
   final before = probe.mutations;
   await act(probed);
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'act performed no mutation');
   await check(
-    FileSystemBackend(_root, os: probe.afterKill(), checksum: checksum),
+    fileSystemBackendWithSeams(
+      _root,
+      os: probe.afterKill(),
+      checksum: checksum,
+    ),
     0,
   );
 
   for (var kill = 1; kill <= points; kill++) {
     final disk = VolatileFileSystem();
-    final backend = FileSystemBackend(_root, os: disk, checksum: checksum);
+    final backend = fileSystemBackendWithSeams(
+      _root,
+      os: disk,
+      checksum: checksum,
+    );
     await arrange(backend);
     disk.failAt(kill);
     await expectLater(
@@ -43,7 +55,11 @@ Future<void> forEveryKillPoint({
       reason: 'act survived a kill at mutation $kill of $points',
     );
     await check(
-      FileSystemBackend(_root, os: disk.afterKill(), checksum: checksum),
+      fileSystemBackendWithSeams(
+        _root,
+        os: disk.afterKill(),
+        checksum: checksum,
+      ),
       kill,
     );
   }
@@ -71,7 +87,11 @@ Future<void> forEveryThrowPoint({
   check,
 }) async {
   final probe = VolatileFileSystem();
-  final probed = FileSystemBackend(_root, os: probe, checksum: checksum);
+  final probed = fileSystemBackendWithSeams(
+    _root,
+    os: probe,
+    checksum: checksum,
+  );
   await arrange(probed);
   final before = probe.mutations;
   await act(probed);
@@ -80,7 +100,11 @@ Future<void> forEveryThrowPoint({
 
   for (var point = 1; point <= points; point++) {
     final disk = VolatileFileSystem();
-    final backend = FileSystemBackend(_root, os: disk, checksum: checksum);
+    final backend = fileSystemBackendWithSeams(
+      _root,
+      os: disk,
+      checksum: checksum,
+    );
     await arrange(backend);
     disk.throwAt(point, error);
     Object? failure;
@@ -100,7 +124,7 @@ Future<void> forEveryThrowPoint({
     }
     final left = disk.afterKill();
     await check(
-      FileSystemBackend(_root, os: left, checksum: checksum),
+      fileSystemBackendWithSeams(_root, os: left, checksum: checksum),
       left,
       point,
     );
@@ -129,7 +153,11 @@ Future<void> forEveryCrashState({
   required Future<void> Function(FileSystemBackend fresh, bool returned) check,
 }) async {
   final probe = VolatileFileSystem(now: now);
-  final probed = FileSystemBackend(_root, os: probe, checksum: checksum);
+  final probed = fileSystemBackendWithSeams(
+    _root,
+    os: probe,
+    checksum: checksum,
+  );
   await arrange(probed);
   await arrangeOnDisk?.call(probe);
   probe.settle();
@@ -138,12 +166,19 @@ Future<void> forEveryCrashState({
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'act performed no mutation');
   for (final state in probe.crashStates()) {
-    await check(FileSystemBackend(_root, os: state, checksum: checksum), true);
+    await check(
+      fileSystemBackendWithSeams(_root, os: state, checksum: checksum),
+      true,
+    );
   }
 
   for (var kill = 1; kill <= points; kill++) {
     final disk = VolatileFileSystem(now: now);
-    final backend = FileSystemBackend(_root, os: disk, checksum: checksum);
+    final backend = fileSystemBackendWithSeams(
+      _root,
+      os: disk,
+      checksum: checksum,
+    );
     await arrange(backend);
     await arrangeOnDisk?.call(disk);
     disk.settle();
@@ -155,7 +190,7 @@ Future<void> forEveryCrashState({
     );
     for (final state in disk.crashStates()) {
       await check(
-        FileSystemBackend(_root, os: state, checksum: checksum),
+        fileSystemBackendWithSeams(_root, os: state, checksum: checksum),
         false,
       );
     }

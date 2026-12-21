@@ -2,10 +2,13 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
+
+import 'package:cellar/testing.dart' show MemoryPartStore;
 
 import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/part_stacks.dart';
 
 /// StorageScope key-prefixing — pure, runs on every platform.
 void runScopeBattery() {
@@ -220,17 +223,46 @@ void runScopeBattery() {
     // A move gives one result whether the stack renames or copies: each
     // case runs over a stack of each kind and checks what the move stores
     // and what a read finds, not only what it returns.
-    final moveStacks = <String, StorageBackend Function()>{
-      'InMemoryBackend': InMemoryBackend.new,
-      'ChunkedBackend over InMemoryBackend': () =>
-          ChunkedBackend(inner: InMemoryBackend(), chunkSize: 4),
-    };
-    for (final MapEntry(key: label, value: create) in moveStacks.entries) {
+    late MemoryPartStore partStore;
+    Future<void> restampInMemory(
+      StorageBackend stack,
+      String key,
+      DateTime when,
+    ) async {
+      (stack as InMemoryBackend).setLastModified(key, when);
+    }
+
+    StorageBackend createPart() {
+      partStore = MemoryPartStore(maxValueBytes: 64 * 1024);
+      return partStoreBackend(partSize: 4, store: partStore);
+    }
+
+    Future<void> restampPart(StorageBackend stack, String key, DateTime when) =>
+        restampPartObject(partStore, key, when);
+
+    final moveStacks =
+        <
+          String,
+          ({
+            StorageBackend Function() create,
+            Future<void> Function(StorageBackend, String, DateTime) restamp,
+          })
+        >{
+          'InMemoryBackend': (
+            create: InMemoryBackend.new,
+            restamp: restampInMemory,
+          ),
+          'PartStoreBackend over MemoryPartStore': (
+            create: createPart,
+            restamp: restampPart,
+          ),
+        };
+    for (final MapEntry(key: label, value: build) in moveStacks.entries) {
       group('move over $label', () {
         late StorageBackend stack;
         late StorageScope scope;
         setUp(() {
-          stack = create();
+          stack = build.create();
           scope = StorageScope(stack, keyPrefix: 'test');
         });
 
@@ -283,8 +315,10 @@ void runScopeBattery() {
             return;
           }
           await seed('a', [1, 2], 'c/t', {'k': 'v'});
+          final old = DateTime.utc(2020, 1, 1);
+          await build.restamp(stack, 'test/a', old);
           final written = (await scope.head('a'))!.lastModified;
-          await Future<void>.delayed(const Duration(milliseconds: 25));
+          expect(written, old);
           await scope.move('a', 'b');
           expect((await scope.head('b'))!.lastModified, written);
         });
@@ -409,7 +443,7 @@ void runScopeBattery() {
 
       test('refuses a name cellar keeps, and changes nothing', () async {
         await expectLater(
-          scope.patchMetadata('a', set: {'generation': '1'}, remove: ['drop']),
+          scope.patchMetadata('a', set: {'encrypted': '1'}, remove: ['drop']),
           throwsA(isA<ArgumentError>()),
         );
         await expectLater(
@@ -571,7 +605,7 @@ void _errorKeys() {
           throwsA(named<ObjectNotFoundError>('missing')),
         );
         await expectLater(
-          scope.materialize('missing', exclusive: true),
+          scope.materialize('missing', privateCopy: true),
           throwsA(named<ObjectNotFoundError>('missing')),
         );
       });
@@ -686,7 +720,7 @@ void _errorKeys() {
         await scope.write('present', one);
         faulty.failMaterialize();
         await expectLater(
-          scope.materialize('present', exclusive: true),
+          scope.materialize('present', privateCopy: true),
           throwsA(named<WriteError>('present', cause: 'injected')),
         );
       });
@@ -819,16 +853,18 @@ class _NoWholeList extends ForwardingBackend {
   int pages = 0;
 
   @override
-  Future<List<ObjectInfo>> list(String prefix) =>
-      throw StateError('list must not be called');
-
-  @override
   Future<ListPage> listPage(
     String prefix, {
     String? cursor,
     required int limit,
+    bool withInfo = false,
   }) {
     pages++;
-    return super.listPage(prefix, cursor: cursor, limit: limit);
+    return super.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
+    );
   }
 }

@@ -1,6 +1,6 @@
 /// Two `IndexedDbBackend`s on one database, coordinated through Web Locks, in a
-/// real browser: the cases of two tabs on one store, and a writer in a worker
-/// whose death releases its generation. Invoked ONLY by the web runner.
+/// real browser: a writer in a worker whose death releases its generation, and
+/// a page with no Web Locks. Invoked ONLY by the web suite.
 library;
 
 import 'dart:async';
@@ -9,34 +9,21 @@ import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart' show Cellar;
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
+    show indexedDbBackendOpening, indexedDbBackendSettled;
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
+import 'package:cellar/src/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../batteries/chunk_coordination_battery.dart';
+import '../../harness/step_log.dart';
+import '../../harness/timeouts.dart';
+import 'indexed_db_helpers.dart';
 
 var _databases = 0;
 
 const Duration _bound = Duration(seconds: 20);
-
-TwoInstanceStack _twoTabsStack([String? database]) {
-  final name = database ?? 'cellar_two_tabs_${_databases++}';
-  final a = IndexedDbBackend(databaseName: name, chunkSize: 64);
-  final b = IndexedDbBackend(databaseName: name, chunkSize: 64);
-  final raw = a.inner;
-  return (
-    a: a,
-    b: b,
-    records: () async =>
-        (await raw.capabilities.chunkStore!.listKeys('')).toSet(),
-    plant: (recordKey) => raw.write(recordKey, Uint8List(8)),
-    close: () async {
-      await a.dispose();
-      await b.dispose();
-    },
-  );
-}
 
 /// A worker made from a Blob URL that takes the exclusive Web Lock [name]
 /// and tells the page it holds it, then never lets go.
@@ -63,67 +50,166 @@ self.onmessage = (event) => {
     if (!held.isCompleted) held.completeError(StateError('the worker failed'));
   }).toJS;
   worker.postMessage(name.toJS);
-  await held.future.timeout(_bound);
+  await held.future.boundedStep(_bound, 'the held call completes');
   web.URL.revokeObjectURL(url);
   return worker;
 }
 
+/// Every part row of [databaseName] as `key/generation/index`.
+Future<Set<String>> _partIds(String databaseName) async => {
+  for (final row in await rawPartRows(databaseName))
+    '${row[0]}/${row[1]}/${row[2]}',
+};
+
 /// Two instances of `IndexedDbBackend` on one database, and a worker.
 void runIndexedDbTwoInstancesBattery() {
-  runTwoInstanceStreamCases({'over IndexedDbBackend': _twoTabsStack});
-
   group('a writer in a worker', () {
     test('holds its generation while it lives, and a commit and a sweep leave '
-        'its chunks; after it ends they remove them', () async {
+        'its parts; after it ends they remove them', () async {
       final databaseName = 'cellar_worker_${_databases++}';
-      final stack = _twoTabsStack(databaseName);
-      addTearDown(stack.close);
-      const generation = 999999999999999;
-      final planted = [
-        stack.a.chunkKeyFor('k', generation, 0),
-        stack.a.chunkKeyFor('k', generation, 1),
-      ];
-      for (final record in planted) {
-        await stack.plant(record);
-      }
+      await ensureStoreSchema(databaseName);
+      const generation = '0123456789abcdef';
       final worker = await _workerHolding(
-        fillLockName(databaseName, 'k', generation),
+        generationLockName(databaseName, generation),
       );
       addTearDown(() => worker.terminate());
+      final a = IndexedDbBackend(databaseName: databaseName);
+      final b = IndexedDbBackend(databaseName: databaseName);
+      addTearDown(() async {
+        await a.dispose();
+        await b.dispose();
+      });
+      final planted = ['k/$generation/0', 'k/$generation/1'];
+      await rawPutPart(databaseName, 'k', generation, 0, Uint8List(8));
+      await rawPutPart(databaseName, 'k', generation, 1, Uint8List(8));
 
-      await stack.b.write('k', Uint8List(100));
-      await stack.a.sweep();
-      expect(await stack.records(), containsAll(planted));
+      await b.write('k', Uint8List(100));
+      await a.capabilities.leftovers!.sweep();
+      expect(await _partIds(databaseName), containsAll(planted));
 
       worker.terminate();
-      final stop = DateTime.now().add(_bound);
-      while ((await stack.records()).any(planted.contains)) {
-        if (DateTime.now().isAfter(stop)) {
-          fail('the chunks of the ended worker were never removed');
-        }
-        await stack.a.sweep();
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      expect(await stack.b.read('k'), Uint8List(100));
+      final release = await holdLock(
+        globalLockManager()!,
+        generationLockName(databaseName, generation),
+      ).boundedStep(_bound, 'the ended worker\'s lock is free');
+      await release!().boundedStep(_bound, 'the lock request ends');
+      await a.capabilities.leftovers!.sweep().boundedStep(
+        _bound,
+        'the sweep removes the ended worker\'s parts',
+      );
+      expect((await _partIds(databaseName)).any(planted.contains), isFalse);
+      expect(await b.read('k'), Uint8List(100));
     });
   });
 
-  group('a page with no Web Locks', () {
-    const orphan = 'orphan__g999999999999999__c0';
+  group('the sweep rechecks the record under the generation lock', () {
+    tearDown(_restorePatches);
 
-    /// A database that holds one chunk record no object names.
+    test('a sweep never removes a part of a generation an object\'s record '
+        'names, whatever moment its snapshot was taken', () async {
+      final databaseName = 'cellar_sweep_${_databases++}';
+      await ensureStoreSchema(databaseName);
+      final writer = IndexedDbBackend(databaseName: databaseName);
+      final sweeper = IndexedDbBackend(databaseName: databaseName);
+      addTearDown(() async {
+        await writer.dispose();
+        await sweeper.dispose();
+      });
+      await indexedDbBackendOpening(writer);
+      await indexedDbBackendOpening(sweeper);
+
+      final partCommitted = Completer<void>();
+      _patchPartPutCompletions(() {
+        if (!partCommitted.isCompleted) partCommitted.complete();
+      });
+      final probeReached = Completer<void>();
+      JSFunction? pendingProceed;
+      _gateIfAvailableLockRequests((proceed) {
+        pendingProceed = proceed;
+        if (!probeReached.isCompleted) probeReached.complete();
+      });
+
+      final controller = StreamController<Uint8List>();
+      final writeFuture = writer.writeStream('k', controller.stream);
+      const total = 4 * 1024 * 1024;
+      controller.add(Uint8List(total));
+      await partCommitted.future.boundedStep(_bound, 'the part commits');
+
+      final sweepFuture = sweeper.capabilities.leftovers!.sweep();
+      await probeReached.future.boundedStep(
+        _bound,
+        'the sweep reaches its generation lock',
+      );
+
+      await controller.close();
+      await writeFuture.boundedStep(_bound, 'the write commits');
+      pendingProceed!.callAsFunction(null);
+      await sweepFuture.boundedStep(_bound, 'the sweep finishes');
+
+      final record = await rawObjectRecord(databaseName, 'k');
+      expect(record, isNotNull);
+      final rows = await rawPartRows(databaseName);
+      expect(
+        rows.where((row) => row[1] == record!['generation']),
+        isNotEmpty,
+        reason: 'the sweep removed the parts the record names',
+      );
+      expect(await writer.read('k'), hasLength(total));
+    }, timeout: t(30));
+  });
+
+  group('dispose joins the work the backend started', () {
+    tearDown(_restorePatches);
+
+    test('dispose waits for the opening sweep to stop', () async {
+      final databaseName = 'cellar_dispose_${_databases++}';
+      await ensureStoreSchema(databaseName);
+      await rawPutPart(databaseName, 'k', '0123456789abcdef', 0, Uint8List(8));
+      final probeReached = Completer<void>();
+      JSFunction? proceed;
+      _gateIfAvailableLockRequests((pending) {
+        proceed = pending;
+        if (!probeReached.isCompleted) probeReached.complete();
+      });
+      final backend = IndexedDbBackend(databaseName: databaseName);
+      var released = false;
+      addTearDown(() async {
+        if (!released) {
+          released = true;
+          proceed?.callAsFunction(null);
+        }
+        await backend.dispose();
+      });
+      expect(await backend.exists('__probe__'), isFalse);
+      await probeReached.future.boundedStep(
+        _bound,
+        'the opening sweep reaches its generation lock',
+      );
+      var disposed = false;
+      final disposing = backend.dispose().then((_) => disposed = true);
+      await eventLoopTurn();
+      expect(
+        disposed,
+        isFalse,
+        reason: 'dispose waits for the opening sweep it started',
+      );
+      released = true;
+      proceed!.callAsFunction(null);
+      await disposing.boundedStep(_bound, 'dispose finishes');
+      expect(disposed, isTrue);
+    }, timeout: t(30));
+  });
+
+  group('a page with no Web Locks', () {
+    const orphanId = 'gone/9999999999999999/0';
+
+    /// A database that holds one part row no object names.
     Future<String> databaseWithGarbage(String prefix) async {
       final name = '${prefix}_${_databases++}';
-      final planter = IndexedDbBackend(databaseName: name, chunkSize: 64);
-      await planter.inner.write(orphan, Uint8List(8));
-      await planter.dispose();
+      await ensureStoreSchema(name);
+      await rawPutPart(name, 'gone', '9999999999999999', 0, Uint8List(8));
       return name;
     }
-
-    Future<Set<String>> recordsOf(StorageBackend backend) async =>
-        (await (backend as IndexedDbBackend).inner.capabilities.chunkStore!
-                .listKeys(''))
-            .toSet();
 
     tearDown(() {
       _restoreLocks();
@@ -142,7 +228,6 @@ void runIndexedDbTwoInstancesBattery() {
 
       final backend = IndexedDbBackend(
         databaseName: 'cellar_no_locks_${_databases++}',
-        chunkSize: 64,
         onNotice: notices.add,
       );
       addTearDown(backend.dispose);
@@ -151,7 +236,7 @@ void runIndexedDbTwoInstancesBattery() {
       await backend.delete('k');
 
       expect(notices, hasLength(1));
-      expect(backend.coordination.acrossInstances, isFalse);
+      expect(notices.single, contains('Web Locks'));
     });
 
     test('Cellar(onNotice:) hears once for the bucket, and a callback that '
@@ -191,32 +276,70 @@ void runIndexedDbTwoInstancesBattery() {
     });
 
     test(
-      'initDefaultBackend starts a sweep with locks, and none without',
+      'a sweep without Web Locks leaves another instance\'s fill alone',
       () async {
-        final swept = await databaseWithGarbage('cellar_swept');
-        final backend = await initDefaultBackend(name: swept);
-        addTearDown(backend.dispose);
-        final stop = DateTime.now().add(_bound);
-        while ((await recordsOf(backend)).contains(orphan)) {
-          if (DateTime.now().isAfter(stop)) {
-            fail('the sweep with locks never removed the garbage');
-          }
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-        }
-
-        final kept = await databaseWithGarbage('cellar_unswept');
         _shadowLocks();
         expect(globalLockManager(), isNull);
-        final bare = await initDefaultBackend(name: kept);
-        addTearDown(bare.dispose);
-        // Opening the database is what a sweep would have started with; the
-        // wait is longer than the sweep above took to finish.
-        expect(await bare.exists('anything'), isFalse);
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-
-        expect(await recordsOf(bare), contains(orphan));
+        final databaseName = 'cellar_sweep_no_locks_${_databases++}';
+        await ensureStoreSchema(databaseName);
+        final writer = IndexedDbBackend(databaseName: databaseName);
+        final sweeper = IndexedDbBackend(databaseName: databaseName);
+        addTearDown(() async {
+          await writer.dispose();
+          await sweeper.dispose();
+        });
+        await indexedDbBackendOpening(writer);
+        await indexedDbBackendOpening(sweeper);
+        addTearDown(_restorePatches);
+        final partCommitted = Completer<void>();
+        _patchPartPutCompletions(() {
+          if (!partCommitted.isCompleted) partCommitted.complete();
+        });
+        final controller = StreamController<Uint8List>();
+        final writeFuture = writer.writeStream('k', controller.stream);
+        const total = 4 * 1024 * 1024;
+        controller.add(Uint8List(total));
+        await partCommitted.future.boundedStep(_bound, 'the part commits');
+        expect(await rawObjectRecord(databaseName, 'k'), isNull);
+        expect(await rawPartRows(databaseName), hasLength(1));
+        await sweeper.capabilities.leftovers!.sweep();
+        expect(
+          await rawPartRows(databaseName),
+          hasLength(1),
+          reason: 'a sweep without Web Locks removed another instance\'s part',
+        );
+        await controller.close();
+        await writeFuture.boundedStep(_bound, 'the write commits');
+        expect(
+          (await rawObjectRecord(databaseName, 'k'))?['generation'],
+          isNotNull,
+        );
+        expect(await writer.read('k'), hasLength(total));
       },
+      timeout: t(30),
     );
+
+    test('a backend\'s first operation starts a sweep with locks, and none '
+        'without', () async {
+      final swept = await databaseWithGarbage('cellar_swept');
+      final backend = await initDefaultBackend(name: swept);
+      addTearDown(backend.dispose);
+      // The opening step starts at the backend's first operation.
+      expect(await backend.exists('anything'), isFalse);
+      await indexedDbBackendSettled(backend);
+      expect(await _partIds(swept), isNot(contains(orphanId)));
+
+      final kept = await databaseWithGarbage('cellar_unswept');
+      _shadowLocks();
+      expect(globalLockManager(), isNull);
+      final bare = await initDefaultBackend(name: kept);
+      addTearDown(bare.dispose);
+      // Opening the database is what a sweep would have started with; with
+      // no locks the sweep leaves the orphan in place.
+      expect(await bare.exists('anything'), isFalse);
+      await indexedDbBackendSettled(bare);
+      expect(await _partIds(kept), contains(orphanId));
+    });
   });
 }
 
@@ -242,3 +365,90 @@ void _restoreLocks() {
 
 JSObject get _navigator =>
     globalContext.getProperty<JSObject>('navigator'.toJS);
+
+JSObject _prototype(String className) => globalContext
+    .getProperty<JSObject>(className.toJS)
+    .getProperty<JSObject>('prototype'.toJS);
+
+final _originals = <(JSObject, String), JSAny?>{};
+
+void _patch(JSObject prototype, String method, JSAny? replacement) {
+  _originals.putIfAbsent((
+    prototype,
+    method,
+  ), () => prototype.getProperty<JSAny?>(method.toJS));
+  prototype.setProperty(method.toJS, replacement);
+}
+
+void _restorePatches() {
+  _originals.forEach((target, original) {
+    target.$1.setProperty(target.$2.toJS, original);
+  });
+  _originals.clear();
+}
+
+JSFunction _afterCall(
+  JSFunction original,
+  void Function(JSObject self, JSAny? result, JSObject args) hook,
+) {
+  final factory = globalContext
+      .getProperty<JSFunction>('Function'.toJS)
+      .callAsConstructor<JSFunction>(
+        'original'.toJS,
+        'hook'.toJS,
+        'return function () {'
+                ' var result = original.apply(this, arguments);'
+                ' hook(this, result, arguments);'
+                ' return result; };'
+            .toJS,
+      );
+  return factory.callAsFunction(null, original, hook.toJS)! as JSFunction;
+}
+
+/// Calls [onCommit] when the transaction of a put on the `parts` store commits.
+void _patchPartPutCompletions(void Function() onCommit) {
+  final proto = _prototype('IDBObjectStore');
+  _patch(
+    proto,
+    'put',
+    _afterCall(proto.getProperty<JSFunction>('put'.toJS), (self, result, args) {
+      if ((self as web.IDBObjectStore).name != 'parts' || result == null) {
+        return;
+      }
+      final tx = (result as web.IDBRequest).transaction;
+      tx?.callMethod(
+        'addEventListener'.toJS,
+        'complete'.toJS,
+        ((web.Event _) => onCommit()).toJS,
+      );
+    }),
+  );
+}
+
+/// Holds every `ifAvailable` Web Lock request before it reaches the browser,
+/// handing its proceed function to [onHeld].
+void _gateIfAvailableLockRequests(void Function(JSFunction proceed) onHeld) {
+  final locks = _navigator.getProperty<JSObject>('locks'.toJS);
+  final proto = globalContext
+      .getProperty<JSObject>('Object'.toJS)
+      .callMethod<JSObject>('getPrototypeOf'.toJS, locks);
+  final original = proto.getProperty<JSFunction>('request'.toJS);
+  final factory = globalContext
+      .getProperty<JSFunction>('Function'.toJS)
+      .callAsConstructor<JSFunction>(
+        'original'.toJS,
+        'hook'.toJS,
+        'return function(name, options, callback) {'
+                ' if (!(options && options.ifAvailable)) {'
+                '   return original.apply(this, arguments); }'
+                ' var self = this, args = arguments;'
+                ' return new Promise(function(resolve, reject) {'
+                '   hook(function() { try {'
+                '     resolve(original.apply(self, args));'
+                '   } catch (e) { reject(e); } });'
+                ' });'
+                '};'
+            .toJS,
+      );
+  _patch(proto, 'request', factory.callAsFunction(null, original, onHeld.toJS));
+}

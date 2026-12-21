@@ -1,32 +1,30 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 /// A stack built for [runMoveTimeBattery], with what the battery cannot reach
 /// through the contract.
 typedef MoveTimeStack = ({
   StorageBackend stack,
+  MemoryPartStore store,
 
   /// Stores [key]'s object as written at [when], without touching its bytes.
   Future<void> Function(String key, DateTime when) restamp,
-
-  /// Every record key the stack keeps in its store, chunk records included.
-  Future<List<String>> Function() records,
 });
 
-/// A move on a chunked stack keeps the time the object was written, reads back
-/// whole, and leaves no record under the source's names or the destination's
-/// old ones.
-///
-/// Platform-blind, so every runner calls it with the stacks it can build.
+/// A move on a part-store stack keeps the time the object was written, reads
+/// back whole, copies no part, and leaves no record or part of the replaced
+/// destination behind.
 void runMoveTimeBattery(String label, MoveTimeStack Function() create) {
-  group('a move on a chunked stack — $label', () {
+  group('a move on a part-store stack — $label', () {
     late MoveTimeStack built;
     late StorageScope scope;
-    // Several chunks at the default chunk size.
+    // Several parts long.
     final data = Uint8List.fromList(
-      List.generate(ChunkedBackend.defaultChunkSize * 2 + 100, (i) => i % 251),
+      List.generate(64 * 1024 * 2 + 100, (i) => i % 251),
     );
     final old = DateTime.utc(2020, 1, 1);
 
@@ -41,6 +39,13 @@ void runMoveTimeBattery(String label, MoveTimeStack Function() create) {
       const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
     );
 
+    Future<(String, int)> recordOf(String key) async {
+      final record = await built.store.readRecord(key);
+      final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
+          .cast<String, Object?>();
+      return (raw['generation']! as String, raw['partCount']! as int);
+    }
+
     test('keeps the time the object was written', () async {
       await seed('a', data);
       await built.restamp('u/a', old);
@@ -54,41 +59,37 @@ void runMoveTimeBattery(String label, MoveTimeStack Function() create) {
       expect(info.metadata, {'m': '1'});
     });
 
-    test('reads back whole, and leaves no record under the source', () async {
+    test('reads back whole, copies no part, and leaves no record under the '
+        'source', () async {
       await seed('a', data);
+      final (generation, parts) = await recordOf('u/a');
+      final puts = built.store.partPuts;
 
       await scope.move('a', 'b');
 
       expect(await scope.read('b'), data);
       expect(await scope.exists('a'), isFalse);
-      final records = await built.records();
+      expect(built.store.partPuts, puts, reason: 'a move copies no part');
+      final records = built.store.recordKeys;
       expect(records.where((k) => k.startsWith('u/a')), isEmpty);
-      expect(records.where((k) => k.startsWith('u/b')), isNotEmpty);
+      expect(records, contains('u/b'));
+      expect(await recordOf('u/b'), (generation, parts));
     });
 
-    test('a replaced destination leaves none of its old records', () async {
+    test('a replaced destination leaves none of its old parts', () async {
       await seed('a', data);
       await seed('b', Uint8List.fromList([1, 2, 3]));
-      final sourceChunks = (await built.records())
-          .where((k) => k.startsWith('u/a${ChunkedBackend.generationPrefix}'))
-          .length;
-      expect(sourceChunks, greaterThan(1));
+      final (genA, partsA) = await recordOf('u/a');
+      final (genB, _) = await recordOf('u/b');
+      expect(partsA, greaterThan(1));
 
       await scope.move('a', 'b');
 
       expect(await scope.read('b'), data);
-      final records = await built.records();
-      final destination = records.where((k) => k.startsWith('u/b')).toList();
-      final chunks = destination.where((k) => !k.endsWith('__manifest'));
-      expect(chunks, hasLength(sourceChunks));
-      // One generation only: the new one.
-      expect(
-        chunks
-            .map((k) => k.substring(0, k.indexOf(ChunkedBackend.chunkPrefix)))
-            .toSet(),
-        hasLength(1),
-      );
-      expect(destination, hasLength(sourceChunks + 1));
+      expect(await recordOf('u/b'), (genA, partsA));
+      expect(built.store.hasPart(genB, 0), isFalse);
+      expect(built.store.partGenerations, {genA});
+      expect(built.store.partIndices(genA), hasLength(partsA));
     });
   });
 }

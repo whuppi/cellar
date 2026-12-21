@@ -1,3 +1,9 @@
+import 'dart:async';
+
+import 'errors.dart';
+import 'object_info.dart';
+import 'storage_backend.dart';
+
 /// One page of a listing, as returned by `StorageBackend.listPage`.
 final class ListPage {
   /// A page holding [entries], and the [cursor] that continues the walk.
@@ -23,6 +29,84 @@ void validatePageLimit(int limit) {
   }
 }
 
+/// The walk of [backend] for a backend with no walk of its own: its pages,
+/// read one after another, from [cursor] on. [cursor] is a page cursor the
+/// backend made.
+Stream<ObjectEntry> walkOfPages(
+  StorageBackend backend,
+  String prefix, {
+  String? cursor,
+  required bool withInfo,
+}) async* {
+  var next = cursor;
+  do {
+    final page = await backend.listPage(
+      prefix,
+      cursor: next,
+      limit: _walkPage,
+      withInfo: withInfo,
+    );
+    for (final entry in page.entries) {
+      yield entry;
+    }
+    next = page.cursor;
+  } while (next != null);
+}
+
+/// Entries a [walkOfPages] asks its backend for at once.
+const int _walkPage = 1000;
+
+/// Entries read at once by [fillInfo]: bounded, so a large page never opens
+/// thousands of reads together.
+const int _infoBatch = 32;
+
+/// [page] with the [ObjectEntry.info] of each entry, read by [head] in batches
+/// of [_infoBatch] at once. For a backend that has no information at hand when
+/// it walks. An entry whose object [head] no longer finds is left out; one
+/// whose information cannot be read ([CorruptedObjectError]) stays with a null
+/// info, and the walk goes on.
+Future<ListPage> fillInfo(
+  ListPage page,
+  Future<ObjectInfo?> Function(String key) head,
+) async {
+  final entries = <ObjectEntry>[];
+  final all = page.entries;
+  for (var i = 0; i < all.length; i += _infoBatch) {
+    final batch = all.skip(i).take(_infoBatch).toList();
+    final answers = await Future.wait([
+      for (final entry in batch) _readInfo(head, entry.key),
+    ]);
+    for (var j = 0; j < batch.length; j++) {
+      final answer = answers[j];
+      if (!answer.present) continue;
+      // The entry is built from the one read that answered it, so it describes
+      // one version: the listing's own fields may be those of an older one.
+      final info = answer.info;
+      entries.add(
+        ObjectEntry(
+          key: batch[j].key,
+          storedBytes: info?.storedBytes ?? batch[j].storedBytes,
+          lastModified: info?.lastModified ?? batch[j].lastModified,
+          info: info,
+        ),
+      );
+    }
+  }
+  return ListPage(entries: entries, cursor: page.cursor);
+}
+
+Future<({bool present, ObjectInfo? info})> _readInfo(
+  Future<ObjectInfo?> Function(String key) head,
+  String key,
+) async {
+  try {
+    final info = await head(key);
+    return (present: info != null, info: info);
+  } on CorruptedObjectError {
+    return (present: true, info: null);
+  }
+}
+
 /// The key a cursor of [tag] stands for, or null when [cursor] is null (the
 /// start of a walk).
 ///
@@ -42,14 +126,16 @@ String? cursorKey(String? cursor, String tag, String prefix) {
   );
 }
 
-/// One object of a [ListPage]: what a walk or a count needs, without the
-/// metadata that makes `list` slow.
+/// One object of a [ListPage].
 final class ObjectEntry {
-  /// An entry for the object at [key].
+  /// An entry for the object at [key]. [info] is null unless the page was
+  /// asked for information, and then null only for an object whose
+  /// information cannot be read.
   const ObjectEntry({
     required this.key,
     required this.storedBytes,
     required this.lastModified,
+    this.info,
   });
 
   /// The object's key.
@@ -57,11 +143,17 @@ final class ObjectEntry {
 
   /// The bytes this object occupies in the store, without its metadata. For
   /// an encrypted object this is the size as stored, not the plaintext size;
-  /// `head` gives the plaintext size.
+  /// [info] gives the plaintext size.
   final int storedBytes;
 
   /// When the object last changed (UTC).
   final DateTime lastModified;
+
+  /// What `head` answers for this object, produced in the same pass as the
+  /// entry. Present exactly when the page was asked for information, and null
+  /// for an object whose information cannot be read: `head` of [key] names the
+  /// error.
+  final ObjectInfo? info;
 
   @override
   bool operator ==(Object other) =>
@@ -69,10 +161,11 @@ final class ObjectEntry {
       other is ObjectEntry &&
           key == other.key &&
           storedBytes == other.storedBytes &&
-          lastModified == other.lastModified;
+          lastModified == other.lastModified &&
+          info == other.info;
 
   @override
-  int get hashCode => Object.hash(key, storedBytes, lastModified);
+  int get hashCode => Object.hash(key, storedBytes, lastModified, info);
 
   @override
   String toString() => 'ObjectEntry($key, ${storedBytes}B)';

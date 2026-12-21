@@ -2,120 +2,154 @@
 // (native VM tests, native production builds). Conditional imports
 // resolve to the real implementation on web.
 //
-// The stub extends [ChunkedBackend] to match the real backend's
-// type hierarchy — `backend is ChunkedBackend` returns the same answer
-// on every platform. The constructor throws, so the stub is observable
-// as "wrong platform" the moment you try to instantiate it; every
-// method on it also throws.
+// The constructor throws, so the stub is observable as "wrong platform" the
+// moment you try to instantiate it; every method on it also throws.
 
 import 'dart:typed_data';
 
 import 'package:cellar/src/core/backend_capabilities.dart';
-import 'package:cellar/src/decorators/chunked/chunked_backend.dart';
+import 'package:cellar/src/core/clock.dart';
+import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/leftover_sweeper.dart';
 import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_materializer.dart';
+import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/core/store_clearer.dart';
 import 'package:cellar/src/core/write_options.dart';
 
 /// Native stub for the web-only IndexedDB backend — constructor throws.
-class IndexedDbBackend extends ChunkedBackend implements ObjectMaterializer {
+class IndexedDbBackend
+    with DisposeGuard
+    implements
+        StorageBackend,
+        ObjectMaterializer,
+        LeftoverSweeper,
+        StoreClearer {
   /// Throws [UnsupportedError]: IndexedDB requires a browser.
   IndexedDbBackend({
     required String databaseName,
     Durability durability = Durability.relaxed,
-    super.chunkSize = ChunkedBackend.defaultChunkSize,
-    super.checksum,
-    super.verifyReads,
+    bool checksum = false,
+    bool verifyReads = false,
     void Function(String message)? onNotice,
-  }) : super(inner: const _UnreachableBacking()) {
+    Clock? clock,
+  }) {
     throw UnsupportedError(
       'IndexedDbBackend("$databaseName", durability: ${durability.name}, '
-      'onNotice: ${onNotice == null ? 'none' : 'set'}) requires dart:js_interop and is web-only. '
+      'checksum: $checksum, verifyReads: $verifyReads, '
+      'onNotice: ${onNotice == null ? 'none' : 'set'}, '
+      'clock: ${clock == null ? 'none' : 'set'}) requires dart:js_interop and is web-only. '
       'On native, construct a Cellar with the default constructor — it '
       'selects the correct backend automatically — or use FileSystemBackend '
-      'directly from cellar_lowlevel.dart.',
+      'directly from backend.dart.',
     );
   }
+
+  /// The web variant's test switch for Blob handles. Never read on native.
+  static bool handlesInBlobs = false;
+
+  Never _webOnly() => throw UnsupportedError('IndexedDbBackend is web-only.');
+
+  @override
+  BackendCapabilities get capabilities => _webOnly();
+
+  /// The label the dispose error names.
+  @override
+  String get disposeLabel => 'IndexedDbBackend';
 
   @override
   Future<MaterializedUri> materialize(
     String key, {
     bool decrypt = true,
-    bool exclusive = false,
-  }) => throw UnsupportedError('IndexedDbBackend is web-only.');
+    bool privateCopy = false,
+  }) => _webOnly();
 
   @override
-  Future<void> dispose() =>
-      throw UnsupportedError('IndexedDbBackend is web-only.');
+  Future<MaterializedUri> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) => _webOnly();
 
-  /// Throws [UnsupportedError] — see the web variant.
-  Future<void> sweepTombstones() =>
-      throw UnsupportedError('IndexedDbBackend is web-only.');
-}
-
-/// A StorageBackend that throws on every call. Exists solely to
-/// satisfy the `ChunkedBackend(inner: ...)` requirement in
-/// the stub's super-call; the stub's own constructor throws before any
-/// method on this could be reached.
-class _UnreachableBacking implements StorageBackend {
-  const _UnreachableBacking();
-
-  Never _unreachable() => throw StateError(
-    'IndexedDbBackend stub backing should never be reached.',
-  );
+  @override
+  Future<void> sweep({DateTime? deletionNow}) => _webOnly();
 
   @override
   Future<void> write(
     String key,
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
-  ]) => _unreachable();
+  ]) => _webOnly();
+
   @override
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
-  ]) => _unreachable();
+  ]) => _webOnly();
+
   @override
-  Stream<List<int>> readStream(String key) => _unreachable();
+  Stream<List<int>> readStream(String key) => _webOnly();
+
   @override
-  Future<Uint8List> read(String key) => _unreachable();
+  Future<Uint8List> read(String key) => _webOnly();
+
   @override
   Future<Uint8List> readRange(
     String key, {
     required int start,
     required int length,
-  }) => _unreachable();
+  }) => _webOnly();
+
   @override
-  Future<ObjectInfo?> head(String key) => _unreachable();
+  Future<ObjectInfo?> head(String key) => _webOnly();
+
   @override
-  Future<bool> exists(String key) => _unreachable();
+  Future<bool> exists(String key) => _webOnly();
+
   @override
-  Future<void> delete(String key, {String? ifMatch}) => _unreachable();
+  Future<void> delete(String key, {String? ifMatch}) => _webOnly();
+
   @override
-  Future<void> deletePrefix(String prefix) => _unreachable();
-  @override
-  Future<List<ObjectInfo>> list(String prefix) => _unreachable();
+  Future<void> deletePrefix(String prefix) => _webOnly();
+
   @override
   Future<ListPage> listPage(
     String prefix, {
     String? cursor,
     required int limit,
-  }) => _unreachable();
+    bool withInfo = false,
+  }) => _webOnly();
+
   @override
-  Future<void> copy(String sourceKey, String destKey) => _unreachable();
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) =>
+      _webOnly();
+
+  @override
+  Future<void> copy(String sourceKey, String destKey) => _webOnly();
+
   @override
   Future<void> replaceMetadata(
     String key, {
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
-  }) => _unreachable();
+  }) => _webOnly();
+
   @override
-  BackendCapabilities get capabilities => const BackendCapabilities.none();
+  Future<void> clear() => _webOnly();
+
   @override
-  Future<void> dispose() => _unreachable();
+  Future<void> dispose() => _webOnly();
 }
+
+/// Throws [UnsupportedError]: a read failure is mapped by the web backend.
+ReadError mapReadFailure(String key, Object? failure) =>
+    throw UnsupportedError('IndexedDbBackend is web-only.');
+
+/// Throws [UnsupportedError]: a write failure is mapped by the web backend.
+WriteError mapWriteFailure(String key, Object? failure) =>
+    throw UnsupportedError('IndexedDbBackend is web-only.');

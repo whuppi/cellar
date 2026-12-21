@@ -3,12 +3,15 @@
 library;
 
 import '../harness/fake_encryptor.dart';
+import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/part_stacks.dart';
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
 void runCellarBattery() {
@@ -37,6 +40,29 @@ Future<Cellar> _build({
 
 void _facade() {
   group('Cellar', () {
+    test('refuses both conditions at once and writes nothing', () async {
+      final cellar = await _build();
+      await expectLater(
+        cellar.write(
+          'a',
+          Uint8List.fromList([1]),
+          ifAbsent: true,
+          ifMatch: 'x-y',
+        ),
+        throwsArgumentError,
+      );
+      await expectLater(
+        cellar.writeStream(
+          'a',
+          Stream.value(Uint8List.fromList([1])),
+          ifAbsent: true,
+          ifMatch: 'x-y',
+        ),
+        throwsArgumentError,
+      );
+      expect(await cellar.head('a'), isNull);
+    });
+
     group('introspection', () {
       test('bucketNames lists every bucket', () async {
         final cellar = await _build(
@@ -131,7 +157,8 @@ void _facade() {
         expect(await alice.read('notes/draft'), Uint8List.fromList([1]));
         expect(await bob.read('notes/draft'), Uint8List.fromList([2]));
         // The shared backend has both keys with the prefixed names.
-        expect(shared.objectCount, 2);
+        expect(shared.sizeOf('user/alice/notes/draft'), isNotNull);
+        expect(shared.sizeOf('user/bob/notes/draft'), isNotNull);
       });
 
       test('keyPrefix applies inside every bucket', () async {
@@ -291,8 +318,8 @@ void _facade() {
       });
     });
 
-    group('wipeBucket + moveBucket', () {
-      test('wipeBucket clears a bucket entirely (cross-tenant)', () async {
+    group('clearBucket + moveBucket', () {
+      test('clearBucket clears a bucket entirely (cross-tenant)', () async {
         final shared = InMemoryBackend();
         final alice = await _build(
           backends: {'cache': shared},
@@ -306,11 +333,13 @@ void _facade() {
         );
         await alice.write('thumb/a', Uint8List(1));
         await bob.write('thumb/b', Uint8List(1));
-        expect(shared.objectCount, 2);
+        expect(shared.sizeOf('user/alice/thumb/a'), isNotNull);
+        expect(shared.sizeOf('user/bob/thumb/b'), isNotNull);
 
-        await alice.wipeBucket('cache');
-        // Bob's key is gone too — wipe ignores keyPrefix.
-        expect(shared.objectCount, 0);
+        await alice.clearBucket('cache');
+        // Bob's key is gone too — clear ignores keyPrefix.
+        expect(shared.sizeOf('user/alice/thumb/a'), isNull);
+        expect(shared.sizeOf('user/bob/thumb/b'), isNull);
       });
 
       test('deletePrefix honors keyPrefix (per-tenant cleanup)', () async {
@@ -345,8 +374,10 @@ void _facade() {
         await cellar.write('b', Uint8List.fromList([2]), bucket: 'src');
 
         await cellar.moveBucket(fromBucket: 'src', toBucket: 'dst');
-        expect(src.objectCount, 0);
-        expect(dst.objectCount, 2);
+        expect(src.sizeOf('a'), isNull);
+        expect(src.sizeOf('b'), isNull);
+        expect(dst.sizeOf('a'), isNotNull);
+        expect(dst.sizeOf('b'), isNotNull);
         expect(await cellar.read('a', bucket: 'dst'), Uint8List.fromList([1]));
         expect(await cellar.read('b', bucket: 'dst'), Uint8List.fromList([2]));
       });
@@ -385,7 +416,9 @@ void _facade() {
         expect(await cellar.exists('img/a', bucket: 'src'), isFalse);
         expect(await cellar.exists('img/b', bucket: 'src'), isFalse);
         expect(await cellar.exists('audio/c', bucket: 'src'), isTrue);
-        expect(dst.objectCount, 2);
+        expect(dst.sizeOf('img/a'), isNotNull);
+        expect(dst.sizeOf('img/b'), isNotNull);
+        expect(dst.sizeOf('audio/c'), isNull);
       });
 
       group('under a key prefix', () {
@@ -410,8 +443,10 @@ void _facade() {
           expect(await cellar.read('x', bucket: 'two'), [1]);
           expect(await cellar.read('u/x', bucket: 'two'), [2]);
           expect(await cellar.listKeys('', bucket: 'one'), isEmpty);
-          expect(src.objectCount, 0);
-          expect(dst.objectCount, 2);
+          expect(src.sizeOf('u/x'), isNull);
+          expect(src.sizeOf('u/u/x'), isNull);
+          expect(dst.sizeOf('u/x'), isNotNull);
+          expect(dst.sizeOf('u/u/x'), isNotNull);
         });
 
         test('the filter receives the key the caller wrote', () async {
@@ -463,10 +498,10 @@ void _facade() {
 
         expect(src.listCalls, 0, reason: 'list reads every object whole');
         expect(src.listPageCalls, greaterThan(2), reason: 'several pages');
-        expect(src.objectCount, 0);
-        expect(dst.objectCount, count);
         for (var i = 0; i < count; i++) {
           final key = 'k/${i % 7}/n$i';
+          expect(src.sizeOf(key), isNull, reason: 'moved out: $key');
+          expect(dst.sizeOf(key), isNotNull, reason: 'moved in: $key');
           expect(await cellar.read(key, bucket: 'dst'), [i % 256, i ~/ 256]);
           expect((await cellar.head(key, bucket: 'dst'))!.metadata, {
             'i': '$i',
@@ -793,9 +828,9 @@ void _facade() {
     });
 
     group('writeStream onProgress', () {
-      test('facade forwards progress from a chunked stack', () async {
+      test('facade forwards progress from a part-store stack', () async {
         final cellar = Cellar.withBackends({
-          'default': ChunkedBackend(inner: InMemoryBackend()),
+          'default': partStoreBackend(),
         }, defaultBucket: 'default');
         await cellar.open();
         final calls = <int>[];
@@ -819,14 +854,14 @@ void _facade() {
 
     group('open', () {
       test('concurrent open() calls share a single build', () async {
-        // wipeOnOpen gives open() an observable side effect: exactly one
+        // clearOnOpen gives open() an observable side effect: exactly one
         // deletePrefix('') per real build. Unguarded concurrent opens
-        // would both pass the _opened check and wipe (and build) twice.
+        // would both pass the _opened check and clear (and build) twice.
         final counting = _DeleteCountingBackend(InMemoryBackend());
         final cellar = Cellar.withBackends(
           {'scratch': counting},
           defaultBucket: 'scratch',
-          lifecycles: {'scratch': const Lifecycle(wipeOnOpen: true)},
+          lifecycles: {'scratch': const Lifecycle(clearOnOpen: true)},
         );
         await Future.wait([cellar.open(), cellar.open(), cellar.open()]);
         expect(counting.deletePrefixCalls, 1);
@@ -839,48 +874,56 @@ void _facade() {
         expect(cellar.open, throwsStateError);
       });
 
-      test('withBackends: an open that fails in the wipe of a later bucket '
+      test('withBackends: an open that fails in the clear of a later bucket '
           'rethrows that error, leaves no runner behind and no backend of '
           'the caller disposed, and open can be called again', () async {
         final first = InMemoryBackend();
         for (var i = 0; i < 3; i++) {
           await first.write('k$i', Uint8List(10));
         }
-        final second = _WipeFailsBackend(InMemoryBackend());
-        final cellar = Cellar.withBackends(
-          {'cache': first, 'scratch': second},
-          defaultBucket: 'cache',
-          lifecycles: {
-            'cache': const Lifecycle(
-              maxBytes: 10,
-              runInterval: Duration(milliseconds: 20),
-            ),
-            'scratch': const Lifecycle.scratch(),
-          },
-        );
+        await runFakeTime((time) async {
+          final second = _ClearFailsBackend(InMemoryBackend());
+          final cellar = Cellar.withBackends(
+            {'cache': first, 'scratch': second},
+            defaultBucket: 'cache',
+            lifecycles: {
+              'cache': const Lifecycle(
+                maxBytes: 10,
+                runInterval: Duration(milliseconds: 20),
+              ),
+              'scratch': const Lifecycle.scratch(),
+            },
+          );
 
-        await expectLater(
-          cellar.open(),
-          throwsA(
+          Object? failure;
+          try {
+            await cellar.open();
+          } on Object catch (error) {
+            failure = error;
+          }
+          expect(
+            failure,
             isA<StateError>().having(
               (e) => e.message,
               'message',
-              'the wipe failed',
+              'the clear failed',
             ),
-          ),
-        );
-        // A runner left running would evict the first bucket down to 10.
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-        expect(first.totalBytes, 30);
-        expect(cellar.isOpen, isFalse);
-        await first.write('still-mine', Uint8List(1));
+          );
+          expect(time.pendingTimers, isEmpty, reason: 'no runner left behind');
+          // A runner left running would evict the first bucket down to 10.
+          await time.elapse(const Duration(days: 60));
+          expect(first.totalBytes, 30);
+          expect(cellar.isOpen, isFalse);
+          await first.write('still-mine', Uint8List(1));
 
-        second.failing = false;
-        await cellar.open();
-        addTearDown(cellar.dispose);
-        expect(cellar.isOpen, isTrue);
-        await cellar.runLifecycle(bucket: 'cache');
-        expect(await cellar.listKeys(''), ['still-mine']);
+          second.failing = false;
+          await cellar.open();
+          expect(cellar.isOpen, isTrue);
+          await cellar.runLifecycle(bucket: 'cache');
+          expect(await cellar.listKeys(''), ['still-mine']);
+          await cellar.dispose();
+          expect(time.pendingTimers, isEmpty);
+        });
       });
     });
 
@@ -918,7 +961,7 @@ void _facade() {
   });
 }
 
-/// Counts deletePrefix calls — the observable side effect of a wipeOnOpen
+/// Counts deletePrefix calls — the observable side effect of a clearOnOpen
 /// build, used to prove concurrent open() shares one build.
 class _DeleteCountingBackend extends ForwardingBackend {
   _DeleteCountingBackend(super.inner);
@@ -932,15 +975,15 @@ class _DeleteCountingBackend extends ForwardingBackend {
   }
 }
 
-/// A backend whose wipe throws while [failing] is set.
-class _WipeFailsBackend extends ForwardingBackend {
-  _WipeFailsBackend(super.inner);
+/// A backend whose clear throws while [failing] is set.
+class _ClearFailsBackend extends ForwardingBackend {
+  _ClearFailsBackend(super.inner);
 
   bool failing = true;
 
   @override
   Future<void> deletePrefix(String prefix) {
-    if (failing) throw StateError('the wipe failed');
+    if (failing) throw StateError('the clear failed');
     return super.deletePrefix(prefix);
   }
 }
@@ -1049,8 +1092,8 @@ void _lifecycleConfig() {
       const l = Lifecycle();
       expect(l.maxBytes, isNull);
       expect(l.maxAge, isNull);
-      expect(l.wipeOnOpen, isFalse);
-      expect(l.inCacheRoot, isFalse);
+      expect(l.clearOnOpen, isFalse);
+      expect(l.purgeable, isFalse);
       expect(l.runInterval, const Duration(hours: 1));
       expect(l.hasRules, isFalse);
     });
@@ -1058,28 +1101,28 @@ void _lifecycleConfig() {
     test('hasRules: true when any rule is set', () {
       expect(const Lifecycle(maxBytes: 1).hasRules, isTrue);
       expect(const Lifecycle(maxAge: Duration(seconds: 1)).hasRules, isTrue);
-      expect(const Lifecycle(wipeOnOpen: true).hasRules, isTrue);
+      expect(const Lifecycle(clearOnOpen: true).hasRules, isTrue);
     });
 
     group('Lifecycle.cache factory', () {
-      test('inCacheRoot defaults to true', () {
+      test('purgeable defaults to true', () {
         const l = Lifecycle.cache();
-        expect(l.inCacheRoot, isTrue);
-        expect(l.wipeOnOpen, isFalse);
+        expect(l.purgeable, isTrue);
+        expect(l.clearOnOpen, isFalse);
       });
 
-      test('honors maxBytes / maxAge / runInterval / inCacheRoot: false', () {
+      test('honors maxBytes / maxAge / runInterval / purgeable: false', () {
         const l = Lifecycle.cache(
           maxBytes: 100,
           maxAge: Duration(days: 7),
           runInterval: Duration(minutes: 30),
-          inCacheRoot: false,
+          purgeable: false,
         );
         expect(l.maxBytes, 100);
         expect(l.maxAge, const Duration(days: 7));
         expect(l.runInterval, const Duration(minutes: 30));
-        expect(l.inCacheRoot, isFalse);
-        expect(l.wipeOnOpen, isFalse);
+        expect(l.purgeable, isFalse);
+        expect(l.clearOnOpen, isFalse);
       });
 
       test('hasRules false with no maxBytes / maxAge', () {
@@ -1089,17 +1132,17 @@ void _lifecycleConfig() {
     });
 
     group('Lifecycle.scratch factory', () {
-      test('wipeOnOpen is true', () {
+      test('clearOnOpen is true', () {
         const l = Lifecycle.scratch();
-        expect(l.wipeOnOpen, isTrue);
+        expect(l.clearOnOpen, isTrue);
         expect(l.hasRules, isTrue);
       });
 
-      test('inCacheRoot defaults to true; can be overridden', () {
+      test('purgeable defaults to true; can be overridden', () {
         const a = Lifecycle.scratch();
-        expect(a.inCacheRoot, isTrue);
-        const b = Lifecycle.scratch(inCacheRoot: false);
-        expect(b.inCacheRoot, isFalse);
+        expect(a.purgeable, isTrue);
+        const b = Lifecycle.scratch(purgeable: false);
+        expect(b.purgeable, isFalse);
       });
 
       test('no maxBytes or maxAge', () {
@@ -1177,12 +1220,24 @@ void _lifecycleEviction() {
         backend.setLastModified('old', now.subtract(const Duration(days: 30)));
         backend.setLastModified('new', now);
 
+        // The first run of a bucket saves its stamp and ages nothing by it.
         await cellar.runLifecycle();
-
-        expect(await cellar.exists('old'), isFalse);
-        expect(await cellar.exists('new'), isTrue);
-
+        expect(await cellar.exists('old'), isTrue, reason: 'no stamp yet');
         await cellar.dispose();
+
+        // The next run ages against the stamp that first run saved (P1).
+        final next = Cellar.withBackends(
+          {'cache': backend},
+          defaultBucket: 'cache',
+          lifecycles: {'cache': const Lifecycle(maxAge: Duration(days: 7))},
+        );
+        await next.open();
+        await next.runLifecycle();
+
+        expect(await next.exists('old'), isFalse);
+        expect(await next.exists('new'), isTrue);
+
+        await next.dispose();
       });
 
       test('no eviction when all items younger than maxAge', () async {
@@ -1205,22 +1260,22 @@ void _lifecycleEviction() {
       });
     });
 
-    group('wipeOnOpen', () {
-      test('wipes the bucket during cellar.open()', () async {
+    group('clearOnOpen', () {
+      test('clears the bucket during cellar.open()', () async {
         final backend = InMemoryBackend();
         // Pre-populate the backend before opening the Cellar.
         await backend.write('leftover', Uint8List(1));
-        expect(backend.objectCount, 1);
+        expect(backend.sizeOf('leftover'), isNotNull);
 
         final cellar = Cellar.withBackends(
           {'scratch': backend},
           defaultBucket: 'scratch',
-          lifecycles: {'scratch': const Lifecycle(wipeOnOpen: true)},
+          lifecycles: {'scratch': const Lifecycle(clearOnOpen: true)},
         );
-        // open() runs wipeOnOpen before any user calls land.
+        // open() runs clearOnOpen before any user calls land.
         await cellar.open();
 
-        expect(backend.objectCount, 0);
+        expect(backend.sizeOf('leftover'), isNull);
 
         await cellar.dispose();
       });
@@ -1246,8 +1301,8 @@ void _lifecycleEviction() {
         await cellar.runLifecycle();
 
         // Cache was over cap → evicted. Main has no rules → untouched.
-        expect(cacheB.objectCount, 0);
-        expect(mainB.objectCount, 1);
+        expect(cacheB.sizeOf('a'), isNull);
+        expect(mainB.sizeOf('b'), isNotNull);
 
         await cellar.dispose();
       });
@@ -1293,9 +1348,26 @@ void _lifecycleEviction() {
         DateTime.now().toUtc().subtract(const Duration(days: 8)),
       );
 
+      // The first run saves its stamp; the next run ages against it (P1).
       await cellar.runLifecycle();
-      expect(await cellar.exists('old'), isFalse);
-      expect(await cellar.exists('fresh'), isTrue);
+      expect(await cellar.exists('old'), isTrue, reason: 'no stamp yet');
+      await cellar.dispose();
+
+      final next = Cellar.withBackends(
+        {'cache': backing},
+        defaultBucket: 'cache',
+        lifecycles: {
+          'cache': const Lifecycle(
+            maxAge: Duration(days: 7),
+            runInterval: Duration(days: 1),
+          ),
+        },
+      );
+      await next.open();
+      await next.runLifecycle();
+      expect(await next.exists('old'), isFalse);
+      expect(await next.exists('fresh'), isTrue);
+      await next.dispose();
     });
 
     test('size eviction removes oldest first until under the cap', () async {
@@ -1386,18 +1458,18 @@ class ListCountingMemory extends InMemoryBackend {
   int listPageCalls = 0;
 
   @override
-  Future<List<ObjectInfo>> list(String prefix) {
-    listCalls++;
-    return super.list(prefix);
-  }
-
-  @override
   Future<ListPage> listPage(
     String prefix, {
     String? cursor,
     required int limit,
+    bool withInfo = false,
   }) {
     listPageCalls++;
-    return super.listPage(prefix, cursor: cursor, limit: limit);
+    return super.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
+    );
   }
 }

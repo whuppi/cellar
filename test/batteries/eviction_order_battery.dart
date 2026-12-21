@@ -6,14 +6,16 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:cellar/src/cellar/eviction_marks.dart';
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
+import 'package:cellar/src/core/clock.dart';
 import 'package:cellar/src/core/key_hash.dart';
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/step_log.dart';
 
 const _bound = Duration(seconds: 10);
 
@@ -21,21 +23,27 @@ String _key(int i) => 'k${i.toString().padLeft(3, '0')}';
 
 /// A store that counts the walks started on it.
 final class _Counting extends CapabilityWrapper {
-  _Counting({bool reports = true})
+  _Counting({bool reports = true, this.beforeHead})
     : super(InMemoryBackend(), passesOn: reports);
+
+  /// Runs before each head, with the key it asks about: a test replaces an
+  /// object here, between the walk that listed it and the head that judges it.
+  final Future<void> Function(String key)? beforeHead;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    await beforeHead?.call(key);
+    return super.head(key);
+  }
 
   InMemoryBackend get memory => inner as InMemoryBackend;
 
   int walks = 0;
 
   @override
-  Future<ListPage> listPage(
-    String prefix, {
-    String? cursor,
-    required int limit,
-  }) {
-    if (cursor == null) walks++;
-    return super.listPage(prefix, cursor: cursor, limit: limit);
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
+    walks++;
+    return super.walk(prefix, withInfo: withInfo);
   }
 }
 
@@ -46,12 +54,11 @@ final class _Rig {
   _Rig(
     Lifecycle lifecycle, {
     DateTime Function()? now,
-    int pageSize = 4,
     bool reports = true,
-  }) : store = _Counting(reports: reports) {
+    Future<void> Function(String key)? beforeHead,
+  }) : store = _Counting(reports: reports, beforeHead: beforeHead) {
     scope = StorageScope(store);
     runner = LifecycleRunner(
-      pageSize: pageSize,
       now: now ?? DateTime.now,
       onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
     );
@@ -83,7 +90,8 @@ final class _Rig {
 
   void read(int i) => runner.noteRead('b', _key(i));
 
-  Future<void> pass() => runner.evaluate('b').timeout(_bound);
+  Future<void> pass() =>
+      runner.evaluate('b').boundedStep(_bound, 'the evaluation finishes');
 
   Future<List<String>> keys() async =>
       (await scope.listKeys('')).toList()..sort();
@@ -102,7 +110,328 @@ final class _Rig {
   fail('no two keys shared a bit');
 }
 
+/// The laws of a clock that moves while a bucket is kept (plan A8, group 4):
+/// objects age against the earlier of the clock and the time the last pass
+/// saved, so a clock set forward is believed one pass late.
+void _clockMoves() {
+  group('Lifecycle pass: the clock moves', () {
+    final t0 = DateTime.utc(2026, 12, 16);
+    const maxAge = Duration(days: 1);
+    const interval = Duration(days: 1);
+    const hour = Duration(hours: 1);
+
+    late InMemoryBackend memory;
+    late StorageScope scope;
+    late _DeviceClock clock;
+    late LifecycleRunner runner;
+    final evicted = <String>[];
+
+    /// A runner over the bucket's store that reads [clock]. A new one reads
+    /// the record the last one saved, as a reopened app does, and starts its
+    /// monotonic reading at zero: a new process.
+    Future<void> open() async {
+      runner = LifecycleRunner(
+        clock: clock,
+        onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+      );
+      runner.register(
+        'b',
+        scope,
+        const Lifecycle(maxAge: maxAge, runInterval: interval),
+      );
+      await runner.loadStates();
+      await runner.passesIdle;
+    }
+
+    Future<void> putAt(String key, DateTime at) async {
+      await scope.write(key, Uint8List(10));
+      memory.setLastModified(key, at);
+    }
+
+    /// A pass that is not the interval timer's: a write's, a caller's.
+    Future<void> pass() =>
+        runner.evaluate('b').boundedStep(_bound, 'the pass finishes');
+
+    /// The interval timer's pass: the monotonic reading has gone one measured
+    /// interval on since the last pass, as the timer measures it.
+    Future<void> timerPass() {
+      clock.elapse(interval);
+      return runner
+          .evaluate('b', fromTimer: true)
+          .boundedStep(_bound, 'the timer pass finishes');
+    }
+
+    setUp(() {
+      memory = InMemoryBackend();
+      scope = StorageScope(memory);
+      clock = _DeviceClock(t0);
+      evicted.clear();
+    });
+    tearDown(() => runner.dispose());
+
+    test('a clock set a year forward while the app runs: passes that are not '
+        'the timer\'s evict nothing by age, and the timer pass one measured '
+        'interval later does', () async {
+      await open();
+      await pass();
+      await putAt('c', t0.add(const Duration(hours: 6)));
+      clock.wall = t0.add(const Duration(days: 365));
+      await pass();
+      await pass();
+      expect(
+        evicted,
+        isEmpty,
+        reason: 'a pass that is not the timer\'s moves no stamp',
+      );
+      await timerPass();
+      expect(
+        evicted,
+        isEmpty,
+        reason: 'the timer pass ages against the stamp before the jump',
+      );
+      clock.wall = clock.wall.add(hour);
+      await timerPass();
+      expect(evicted, ['c']);
+    });
+
+    test('a clock set forward while the app is closed: the reopened bucket '
+        'evicts nothing by age on the open pass or a pass that is not the '
+        'timer\'s, and the timer pass one interval later believes the reading '
+        'the open saved', () async {
+      await open();
+      await pass();
+      await putAt('c', t0.add(const Duration(hours: 6)));
+      await runner.dispose();
+      clock = _DeviceClock(t0.add(const Duration(days: 365)));
+      await open();
+      await pass();
+      expect(
+        evicted,
+        isEmpty,
+        reason: 'the reopened bucket aged against its saved stamp',
+      );
+      await timerPass();
+      expect(evicted, [
+        'c',
+      ], reason: 'the second observation of this run believes the first one');
+    });
+
+    test('a clock set back evicts nothing early, and an object goes at the '
+        'timer pass after the clock has carried it past its maxAge', () async {
+      await open();
+      await pass();
+      await putAt('x', t0.subtract(const Duration(hours: 12)));
+      clock.wall = t0.subtract(const Duration(days: 365));
+      await pass();
+      expect(
+        evicted,
+        isEmpty,
+        reason: 'a clock set back evicts nothing by itself',
+      );
+      for (
+        var at = clock.wall;
+        at.isBefore(t0.add(const Duration(days: 2)));
+        at = at.add(const Duration(hours: 6))
+      ) {
+        clock.wall = at;
+        await pass();
+      }
+      expect(
+        evicted,
+        isEmpty,
+        reason:
+            'passes that are not the timer\'s move no stamp, so none evicts '
+            'by age while the clock catches up',
+      );
+      await timerPass();
+      expect(evicted, isEmpty, reason: 'the stamp still reads before t0');
+      clock.wall = clock.wall.add(hour);
+      await timerPass();
+      expect(evicted, ['x']);
+    });
+
+    test('an object dated ahead of now is never evicted by age while it is '
+        'ahead', () async {
+      await open();
+      await pass();
+      await putAt('x', t0.add(const Duration(days: 1)));
+      await pass();
+      expect(evicted, isEmpty);
+    });
+
+    test('a device that sleeps between passes: an object that expires in the '
+        'sleep goes on the second timer pass after waking, never before its maxAge', () async {
+      await open();
+      await pass();
+      await putAt('c', t0.subtract(const Duration(hours: 20)));
+      clock.wall = t0.add(const Duration(hours: 8));
+      await timerPass();
+      expect(
+        evicted,
+        isEmpty,
+        reason:
+            'the first timer pass after waking ages against the stamp from '
+            'before the sleep',
+      );
+      clock.wall = clock.wall.add(hour);
+      await timerPass();
+      expect(evicted, ['c']);
+    });
+
+    test(
+      'a bucket with no saved pass deletes nothing by age on its first pass, '
+      'and the next run ages against the stamp that pass saved',
+      () async {
+        await putAt('old', t0.subtract(const Duration(days: 2)));
+        await open();
+        await pass();
+        expect(evicted, isEmpty, reason: 'a single reading is never believed');
+
+        await runner.dispose();
+        await open();
+        expect(evicted, ['old'], reason: 'the stamp of the earlier run');
+      },
+    );
+  });
+}
+
+/// A device clock a test moves: its wall time is set by the test, and its
+/// monotonic reading moves only when [elapse] says time went by.
+final class _DeviceClock implements Clock {
+  _DeviceClock(this.wall);
+
+  DateTime wall;
+  Duration _monotonic = Duration.zero;
+
+  /// Moves the monotonic reading on by [by], as the time between two timer
+  /// ticks does.
+  void elapse(Duration by) => _monotonic += by;
+
+  @override
+  DateTime now() => wall;
+
+  @override
+  Duration monotonic() => _monotonic;
+}
+
+/// One run of the application: a runner on [store] that loads the record, lets
+/// its open passes finish, and is disposed (the run ends). Returns the keys
+/// the run evicted.
+Future<List<String>> _run(
+  InMemoryBackend store,
+  _DeviceClock clock,
+  Lifecycle lifecycle,
+) async {
+  final evicted = <String>[];
+  final runner = LifecycleRunner(
+    clock: clock,
+    now: () => clock.now(),
+    onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+  );
+  runner.register('b', StorageScope(store), lifecycle);
+  await runner.loadStates();
+  // Open passes are not awaited by open; the law waits for them to end.
+  await runner.passesIdle;
+  await runner.dispose();
+  return evicted;
+}
+
+void _ageRule() {
+  final base = DateTime.utc(2026, 1, 1);
+  final sevenDays = Lifecycle(
+    maxAge: const Duration(days: 7),
+    runInterval: const Duration(days: 30),
+  );
+
+  group('maxAge: the claim and its observations', () {
+    test('thirty short runs over simulated days expire an object past maxAge '
+        'by the second run after it is old', () async {
+      final store = InMemoryBackend();
+      final clock = _DeviceClock(base);
+      final scope = StorageScope(store);
+      for (var day = 0; day < 30; day++) {
+        clock.wall = base.add(Duration(days: day));
+        await scope.write('o$day', Uint8List(10));
+        store.setLastModified('o$day', clock.wall);
+        await _run(store, clock, sevenDays);
+        // After run [day], the objects written before the day before minus
+        // seven days are gone, and no other.
+        for (var d = 0; d <= day; d++) {
+          final gone = d < day - 8;
+          expect(
+            await store.exists('o$d'),
+            !gone,
+            reason: 'run on day $day, object o$d',
+          );
+        }
+      }
+    });
+
+    test(
+      'a clock set forward for one open and put back deletes nothing',
+      () async {
+        final store = InMemoryBackend();
+        final clock = _DeviceClock(base);
+        final scope = StorageScope(store);
+        await scope.write('o1', Uint8List(10));
+        store.setLastModified('o1', base);
+        await _run(store, clock, sevenDays);
+
+        clock.wall = base.add(const Duration(days: 400));
+        await _run(store, clock, sevenDays);
+        clock.wall = base.add(const Duration(days: 1));
+        await _run(store, clock, sevenDays);
+
+        expect(await store.exists('o1'), isTrue);
+      },
+    );
+
+    test('a clock left forward across two opens is believed', () async {
+      final store = InMemoryBackend();
+      final clock = _DeviceClock(base);
+      final scope = StorageScope(store);
+      await scope.write('o1', Uint8List(10));
+      store.setLastModified('o1', base.add(const Duration(days: 5)));
+      await _run(store, clock, sevenDays);
+
+      clock.wall = base.add(const Duration(days: 400));
+      await _run(store, clock, sevenDays);
+      expect(await store.exists('o1'), isTrue, reason: 'one reading');
+
+      await _run(store, clock, sevenDays);
+      expect(await store.exists('o1'), isFalse, reason: 'two observations');
+    });
+
+    test(
+      'a bucket with no stamp deletes nothing by age on its first pass',
+      () async {
+        final store = InMemoryBackend();
+        final clock = _DeviceClock(base);
+        final scope = StorageScope(store);
+        await scope.write('o1', Uint8List(10));
+        store.setLastModified('o1', base.subtract(const Duration(days: 30)));
+        final evicted = <String>[];
+        final runner = LifecycleRunner(
+          clock: clock,
+          now: () => clock.now(),
+          onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+        );
+        runner.register('b', scope, sevenDays);
+        await runner.loadStates();
+
+        await runner.evaluate('b');
+        await runner.dispose();
+
+        expect(evicted, isEmpty);
+        expect(await store.exists('o1'), isTrue);
+      },
+    );
+  });
+}
+
 void runEvictionOrderBattery() {
+  _ageRule();
+  _clockMoves();
   _order();
   _turns();
   _rules();
@@ -169,6 +498,90 @@ void _order() {
 
       expect(rig.evicted, ['plain1', 'plain2']);
       expect(await rig.keys(), [first, second]..sort());
+    });
+
+    test('objects that share one modification time go in key order, the same '
+        'on every run', () async {
+      Future<List<String>> oneRun() async {
+        final rig = _Rig(
+          const Lifecycle(maxBytes: 70, runInterval: Duration(days: 30)),
+        );
+        // Written out of key order, so no insertion order can stand in for the
+        // key: the heap keeps what it is given in the order it was given.
+        for (final i in [5, 0, 9, 2, 7, 1, 8, 3, 6, 4]) {
+          await rig.scope.write(_key(i), Uint8List(10));
+          rig.store.memory.setLastModified(_key(i), DateTime.utc(2020));
+        }
+        await rig.pass();
+        return rig.evicted;
+      }
+
+      final first = await oneRun();
+      final second = await oneRun();
+
+      expect(first, [_key(0), _key(1), _key(2)]);
+      expect(second, first);
+    });
+
+    test('the candidates that share one time keep the lowest keys, whatever '
+        'order they are offered in', () {
+      final candidates = EvictionCandidates(3);
+      for (final i in [5, 0, 9, 2, 7, 1, 8, 3, 6, 4]) {
+        candidates.add(
+          ObjectEntry(
+            key: _key(i),
+            storedBytes: 10,
+            lastModified: DateTime.utc(2020),
+          ),
+        );
+      }
+      candidates.finish();
+
+      expect(
+        [for (var i = 0; i < 3; i++) candidates.takeOldest().key],
+        [_key(0), _key(1), _key(2)],
+      );
+    });
+
+    test('canEvict is asked about the version the delete names: the head read '
+        'after the walk', () async {
+      final seen = <ObjectEntry>[];
+      final stamp = DateTime.utc(2020);
+      var replaced = false;
+      late _Rig rig;
+      rig = _Rig(
+        Lifecycle(
+          maxBytes: 15,
+          runInterval: const Duration(days: 30),
+          canEvict: (entry) async {
+            seen.add(entry);
+            return true;
+          },
+        ),
+        beforeHead: (key) async {
+          if (replaced || key != _key(0)) return;
+          replaced = true;
+          // Another size under the same time: the walk listed the old one.
+          await rig.store.write(_key(0), Uint8List(20));
+          rig.store.memory.setLastModified(_key(0), stamp);
+        },
+      );
+      await rig.store.write(_key(0), Uint8List(10));
+      rig.store.memory.setLastModified(_key(0), stamp);
+      await rig.store.write(_key(1), Uint8List(10));
+      rig.store.memory.setLastModified(
+        _key(1),
+        stamp.add(const Duration(days: 1)),
+      );
+
+      await rig.pass();
+
+      expect(seen, isNotEmpty);
+      expect(
+        seen.first.storedBytes,
+        20,
+        reason: 'the entry canEvict judges is the version the delete names',
+      );
     });
   });
 }
@@ -247,7 +660,12 @@ void _turns() {
 
       // 90 bytes evicted, against a turnover of 100: no turn, however small
       // the size asked for.
-      expect(await rig.runner.shrinkTo('b', 10).timeout(_bound), 10);
+      expect(
+        await rig.runner
+            .shrinkTo('b', 10)
+            .boundedStep(_bound, 'the shrink to the limit finishes'),
+        10,
+      );
       expect(rig.evicted, [for (var i = 1; i < 10; i++) _key(i)]);
 
       for (var i = 10; i < 20; i++) {
@@ -308,7 +726,12 @@ void _turns() {
       rig.read(0);
 
       // 90 of the 100 bytes the pass began with: no turn.
-      expect(await rig.runner.shrinkTo('b', 10).timeout(_bound), 10);
+      expect(
+        await rig.runner
+            .shrinkTo('b', 10)
+            .boundedStep(_bound, 'the shrink to the limit finishes'),
+        10,
+      );
       expect(rig.evicted, [for (var i = 1; i < 10; i++) _key(i)]);
 
       for (var i = 10; i < 19; i++) {
@@ -318,7 +741,12 @@ void _turns() {
       // The pass began with 100 bytes again, and has 90 evicted before it:
       // the turn comes at the first eviction, and k000 only moves to
       // `previous`.
-      expect(await rig.runner.shrinkTo('b', 10).timeout(_bound), 10);
+      expect(
+        await rig.runner
+            .shrinkTo('b', 10)
+            .boundedStep(_bound, 'the shrink to the limit finishes'),
+        10,
+      );
       expect(rig.evicted, [for (var i = 10; i < 19; i++) _key(i)]);
       expect(await rig.scope.exists(_key(0)), isTrue);
 
@@ -327,12 +755,16 @@ void _turns() {
         await rig.put(i);
       }
       rig.evicted.clear();
-      await rig.runner.shrinkTo('b', 10).timeout(_bound);
+      await rig.runner
+          .shrinkTo('b', 10)
+          .boundedStep(_bound, 'the shrink to the limit finishes');
       for (var i = 28; i < 37; i++) {
         await rig.put(i);
       }
       rig.evicted.clear();
-      await rig.runner.shrinkTo('b', 10).timeout(_bound);
+      await rig.runner
+          .shrinkTo('b', 10)
+          .boundedStep(_bound, 'the shrink to the limit finishes');
       expect(rig.evicted.first, _key(0));
     });
 
@@ -414,7 +846,29 @@ void _rules() {
       rig.read(0);
       rig.read(15);
 
+      // The first run only saves the stamp: a bucket with no stamp ages nothing.
       await rig.pass();
+      expect(rig.evicted, isEmpty);
+      await rig.runner.dispose();
+
+      // The next run ages against the stamp that run saved.
+      final next = LifecycleRunner(
+        now: () => now,
+        onEvicted: (bucket, entry, reason) => rig.evicted.add(entry.key),
+      );
+      next.register(
+        'b',
+        rig.scope,
+        const Lifecycle(
+          maxBytes: 1000,
+          maxAge: Duration(days: 12),
+          order: EvictionOrder.unreadFirst,
+          runInterval: Duration(days: 30),
+        ),
+      );
+      await next.loadStates();
+      await next.passesIdle;
+      await next.dispose();
 
       // Objects 0 to 6 are older than twelve days at the fake now, marked or
       // not; the marked 15 is not old.
@@ -435,7 +889,9 @@ void _rules() {
         rig.read(i);
       }
 
-      final left = await rig.runner.shrinkTo('b', 50).timeout(_bound);
+      final left = await rig.runner
+          .shrinkTo('b', 50)
+          .boundedStep(_bound, 'the shrink to the limit finishes');
 
       expect(left, 50);
       expect(rig.evicted, [for (var i = 5; i < 10; i++) _key(i)]);
@@ -485,11 +941,19 @@ void _reads() {
       // goes first, then the marks turn and the rest follow, oldest first.
       // What matters here is that k4 went first.
       final evicted = <String>[];
+      final marker = Completer<void>();
       final sub = cellar.changes.listen((change) {
-        if (change is KeyChanged) evicted.add(change.key);
+        if (change is KeyChanged) {
+          if (change.key == 'barrier') {
+            if (!marker.isCompleted) marker.complete();
+          } else {
+            evicted.add(change.key);
+          }
+        }
       });
       await cellar.runLifecycle(bucket: 'cache');
-      await pumpEventQueue();
+      await cellar.write('barrier', Uint8List(0));
+      await marker.future.boundedStep(_bound, 'the announced changes arrive');
       await sub.cancel();
       expect(evicted.first, 'k4');
     });
@@ -521,11 +985,19 @@ void _reads() {
       await cellar.listPage('', limit: 10);
 
       final evicted = <String>[];
+      final marker = Completer<void>();
       final sub = cellar.changes.listen((change) {
-        if (change is KeyChanged) evicted.add(change.key);
+        if (change is KeyChanged) {
+          if (change.key == 'barrier') {
+            if (!marker.isCompleted) marker.complete();
+          } else {
+            evicted.add(change.key);
+          }
+        }
       });
       await cellar.runLifecycle(bucket: 'cache');
-      await pumpEventQueue();
+      await cellar.write('barrier', Uint8List(0));
+      await marker.future.boundedStep(_bound, 'the announced changes arrive');
       await sub.cancel();
 
       expect(evicted, ['k0', 'k1', 'k2', 'k3']);

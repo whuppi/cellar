@@ -1,8 +1,9 @@
 /// Cross-platform object storage in pure Dart: no Flutter SDK, no plugins.
 ///
 /// Construct a `Cellar`, open it, use it. The same API works on every
-/// platform — the native filesystem under the folders you give it, IndexedDB
-/// on web — and your app code never branches on platform. Flutter apps use
+/// platform, and the caller never asks which one it runs on: a store keeps
+/// bytes where the caller's roots say it may. A consumer that needs a path
+/// or a URI asks for a handle with `materialize`. Flutter apps use
 /// `cellar_flutter`, which finds the folders.
 ///
 /// ```dart
@@ -11,8 +12,8 @@
 /// final cellar = Cellar(
 ///   name: 'my_app',
 ///   roots: StorageRoots(
-///     support: '/var/lib/my_app',
-///     cache: '/var/cache/my_app',
+///     persistent: '/var/lib/my_app',
+///     purgeable: '/var/cache/my_app',
 ///   ),
 /// );
 /// await cellar.open();
@@ -23,9 +24,9 @@
 /// // Need a path or a URI to hand to non-Dart code? Materialize it.
 /// final handle = await cellar.materialize('photos/sunset');
 /// switch (handle) {
-///   case MaterializedFile(:final path): // native: a filesystem path
+///   case MaterializedFile(:final path): // a file path
 ///     print(path);
-///   case MaterializedUri(:final uri): // web: a blob URL
+///   case MaterializedUri(:final uri): // a URI
 ///     print(uri);
 /// }
 /// await handle.dispose();
@@ -60,18 +61,14 @@
 /// await cellar.write('thumb/x', smallBytes, bucket: 'image_cache');
 /// ```
 ///
-/// ## Custom native path
-///
-/// Use `Cellar.atPath` when you need a path the standard constructor
-/// doesn't resolve itself (Downloads, external storage, iOS Library).
-/// Native-only — throws on web.
-///
 /// ## Custom backend stacks
 ///
-/// `import 'package:cellar/cellar_lowlevel.dart';` exposes the raw
+/// `import 'package:cellar/backend.dart';` exposes the raw
 /// backends and decorators (`FileSystemBackend`, `EncryptedBackend`,
-/// `ChunkedBackend`, `StorageScope`). Compose your own stack and pass
-/// it to `Cellar.withBackends`.
+/// `PartStoreBackend`, `StorageScope`). Compose your own stack and pass
+/// it to `Cellar.withBackends`, including a folder of your own: a
+/// `FileSystemBackend` per bucket, an `EncryptedBackend` with a
+/// `plaintextMaterializer` where the bucket is encrypted.
 library;
 
 // ── The class ──────────────────────────────────────────────────────
@@ -91,7 +88,13 @@ export 'src/core/object_verifier.dart' show VerifyOutcome;
 export 'src/core/list_page.dart' show ListPage, ObjectEntry;
 export 'src/core/materialized_object.dart'
     show MaterializedFile, MaterializedObject, MaterializedUri;
-export 'src/core/volume.dart' show Volume, VolumeDirectory, VolumeIndexedDb;
+export 'src/core/volume.dart'
+    show
+        Volume,
+        VolumeDirectory,
+        VolumeIndexedDb,
+        VolumeOpfsDirectory,
+        VolumeForm;
 export 'src/cellar/volumes.dart' show Volumes;
 export 'src/core/durability.dart' show Durability;
 export 'src/core/storage_persistence.dart' show StoragePersistence;

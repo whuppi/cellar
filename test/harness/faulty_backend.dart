@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/core/key_validation.dart' show isStateKey;
 
 import 'hold.dart';
 
@@ -14,7 +15,6 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
   @override
   BackendCapabilities get capabilities => BackendCapabilities(
     volumes: null,
-    chunkStore: null,
     mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
@@ -22,6 +22,9 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     verifier: null,
     materializer: this,
     persistence: null,
+    leftovers: null,
+    ageStamps: inner.capabilities.ageStamps,
+    clearer: null,
   );
 
   int _writes = 0;
@@ -40,11 +43,6 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
 
   /// Every prefix a [deletePrefix] call was made with.
   final List<String> deletedPrefixes = [];
-
-  /// Runs once, right after the next `head` of a manifest record returns and
-  /// before the caller sees its result: another operation can complete in
-  /// the gap between a read and the write that depends on it.
-  Future<void> Function()? afterManifestHead;
 
   /// Whether every [write] that carries a condition fails it, as a store
   /// that another writer keeps changing does.
@@ -96,14 +94,18 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
 
   Hold? _writeStreamEndHold;
   int _writeStreamArrivals = 0;
+  Completer<void>? _writeStreamSecondArrival;
+  int _writeStreamSecondBase = 0;
 
   /// Holds the next [writeStream] open after the inner backend has stored the
-  /// object and before the call returns. `arrivals` counts the [writeStream]
-  /// calls that have arrived since, the held one included.
-  ({Hold hold, int Function() arrivals}) holdNextWriteStreamEnd() {
+  /// object and before the call returns. `secondArrival` completes when a
+  /// second [writeStream] call has arrived at this backend since.
+  ({Hold hold, Future<void> secondArrival}) holdNextWriteStreamEnd() {
     final hold = _writeStreamEndHold = Hold();
-    final base = _writeStreamArrivals;
-    return (hold: hold, arrivals: () => _writeStreamArrivals - base);
+    final second = Completer<void>();
+    _writeStreamSecondArrival = second;
+    _writeStreamSecondBase = _writeStreamArrivals;
+    return (hold: hold, secondArrival: second.future);
   }
 
   bool Function(String key)? _failWriteOf;
@@ -134,7 +136,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     _failReadAt = n;
   }
 
-  /// Fails the [n]th [list] or [listPage] from now on (1 is the next one)
+  /// Fails the [n]th page of a listing from now on (1 is the next one)
   /// with a [ReadError] naming the prefix.
   void failListAt(int n) {
     _lists = 0;
@@ -171,6 +173,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
 
   @override
   Future<Uint8List> read(String key) async {
+    if (isStateKey(key)) return inner.read(key);
     _reads++;
     if (_reads == _failReadAt) throw ReadError(key, cause: 'injected');
     final hold = _readHold;
@@ -226,6 +229,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
   ]) async {
+    if (isStateKey(key)) return inner.write(key, bytes, options);
     _writes++;
     writtenKeys.add(key);
     if (_writes == _failWriteAt) throw WriteError(key, cause: 'injected');
@@ -257,8 +261,16 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
   ]) async {
+    if (isStateKey(key)) return inner.writeStream(key, byteStream, options);
     _writes++;
     _writeStreamArrivals++;
+    final second = _writeStreamSecondArrival;
+    if (second != null &&
+        _writeStreamArrivals - _writeStreamSecondBase >= 2 &&
+        !second.isCompleted) {
+      _writeStreamSecondArrival = null;
+      second.complete();
+    }
     if (_writes == _failWriteAt) throw WriteError(key, cause: 'injected');
     final hold = _writeStreamEndHold;
     _writeStreamEndHold = null;
@@ -267,10 +279,12 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
   }
 
   @override
-  Future<List<ObjectInfo>> list(String prefix) async {
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
     _lists++;
-    if (_lists == _failListAt) throw ReadError(prefix, cause: 'injected');
-    return inner.list(prefix);
+    if (_lists == _failListAt) {
+      return Stream.error(ReadError(prefix, cause: 'injected'));
+    }
+    return inner.walk(prefix, withInfo: withInfo);
   }
 
   @override
@@ -278,10 +292,16 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     String prefix, {
     String? cursor,
     required int limit,
+    bool withInfo = false,
   }) async {
     _lists++;
     if (_lists == _failListAt) throw ReadError(prefix, cause: 'injected');
-    return inner.listPage(prefix, cursor: cursor, limit: limit);
+    return inner.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
+    );
   }
 
   @override
@@ -297,7 +317,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
   Future<MaterializedFile> materialize(
     String key, {
     bool decrypt = true,
-    bool exclusive = false,
+    bool privateCopy = false,
   }) async {
     if (!await inner.exists(key)) throw ObjectNotFoundError(key);
     if (_failMaterialize) {
@@ -310,6 +330,18 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
       isSnapshot: false,
       dispose: () async {},
     );
+  }
+
+  /// A fill of a handle is a write: it counts as one, so [failWriteAt] stops it
+  /// as it stops a write of the same count.
+  @override
+  Future<MaterializedFile> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) async {
+    _writes++;
+    if (_writes == _failWriteAt) throw WriteError(key, cause: 'injected');
+    throw UnsupportedError('FaultyBackend makes no handle of bytes');
   }
 
   @override
@@ -338,13 +370,5 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
   }
 
   @override
-  Future<ObjectInfo?> head(String key) async {
-    final info = await inner.head(key);
-    final hook = afterManifestHead;
-    if (hook != null && key.endsWith(ChunkedBackend.manifestSuffix)) {
-      afterManifestHead = null;
-      await hook();
-    }
-    return info;
-  }
+  Future<ObjectInfo?> head(String key) => inner.head(key);
 }

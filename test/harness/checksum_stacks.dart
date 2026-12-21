@@ -1,35 +1,45 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
-import 'package:cellar/src/decorators/chunked/chunk_records.dart';
+import 'package:cellar/backend.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 
 import '../batteries/checksum_battery.dart';
-import 'atomic_backend.dart';
 import 'fake_encryptor.dart';
-import 'faulty_backend.dart';
-import 'in_memory_backend.dart';
+import 'hold.dart';
 
-/// The chunk size the stacks use, so an object of a few hundred bytes is
-/// several chunks long.
+/// The part size the stacks use, so an object of a few hundred bytes is
+/// several parts long.
 const int checksumChunkSize = 64;
 
-/// Changes one byte of the last chunk record of [key] in [records], the store
-/// under a chunk layer, and nothing else: a damaged sector under one chunk.
-Future<void> flipChunkRecord(StorageBackend records, String key) async {
-  String? last;
-  var lastIndex = -1;
-  for (final info in await records.list('')) {
-    final owner = chunkRecordOwner(info.key);
-    if (owner == null || owner.key != key) continue;
-    if (owner.index > lastIndex) {
-      lastIndex = owner.index;
-      last = info.key;
+/// Changes one byte of the last part of [key], the store under the engine,
+/// and nothing else: a damaged sector under one part.
+Future<void> flipPartOf(MemoryPartStore store, String key) async {
+  final record = await store.readRecord(key);
+  if (record == null) throw StateError('$key has no record to damage');
+  final raw = (jsonDecode(utf8.decode(record.value)) as Map)
+      .cast<String, Object?>();
+  final generation = raw['generation']! as String;
+  final partCount = raw['partCount']! as int;
+  if (partCount == 0) throw StateError('$key has no part to damage');
+  store.flipPartByte(generation, partCount - 1);
+}
+
+/// A [MemoryPartStore] whose next part read can be held open.
+final class _ChecksumPartStore extends MemoryPartStore {
+  _ChecksumPartStore() : super(maxValueBytes: 64 * 1024);
+
+  Hold? nextHold;
+
+  @override
+  Future<Uint8List?> readPart(String generation, int index) async {
+    final hold = nextHold;
+    if (hold != null) {
+      nextHold = null;
+      await hold.arrive();
     }
+    return super.readPart(generation, index);
   }
-  if (last == null) throw StateError('$key has no chunk record to damage');
-  final bytes = Uint8List.fromList(await records.read(last));
-  bytes[bytes.length ~/ 2] ^= 0xFF;
-  await records.write(last, bytes);
 }
 
 /// A stack that needs no platform, with the name its battery gets.
@@ -46,43 +56,38 @@ EncryptedBackend encryptedForChecksum(StorageBackend inner) => EncryptedBackend(
   keyResolver: const FixedKeyResolver('checksum'),
 );
 
-/// A [ChunkedBackend] over an [InMemoryBackend], or over an [AtomicBackend]
-/// when [atomic] is set, under the encryption layer when [encrypted] is set.
-ChecksumStack chunkedChecksumStack({
-  required bool atomic,
-  required bool encrypted,
-}) {
-  final memory = InMemoryBackend();
-  final FaultyBackend backing = atomic
-      ? AtomicBackend(memory)
-      : FaultyBackend(memory);
+/// A [PartStoreBackend] over one shared [MemoryPartStore], under the
+/// encryption layer when [encrypted] is set.
+ChecksumStack chunkedChecksumStack({required bool encrypted}) {
+  final store = _ChecksumPartStore();
   return (
     open: ({required checksum, required verifyReads}) {
-      final chunked = ChunkedBackend(
-        inner: backing,
-        chunkSize: checksumChunkSize,
+      final chunked = PartStoreBackend(
+        store: store,
+        partSize: checksumChunkSize,
         checksum: checksum,
         verifyReads: verifyReads,
       );
       return encrypted ? encryptedForChecksum(chunked) : chunked;
     },
-    corrupt: (key) => flipChunkRecord(memory, key),
-    holdNextBodyRead: () =>
-        backing.holdNextRead((k) => !k.endsWith(ChunkedBackend.manifestSuffix)),
+    corrupt: (key) => flipPartOf(store, key),
+    holdNextBodyRead: () {
+      final hold = Hold();
+      store.nextHold = hold;
+      return hold;
+    },
   );
 }
 
-/// Every stack of the chunk layer that needs no platform: the runners of both
-/// worlds run the checksum battery over each.
+/// Every stack of the part-store engine that needs no platform: the runners
+/// of both worlds run the checksum battery over each.
 final List<PureChecksumStack> pureChecksumStacks = [
   for (final encrypted in [false, true])
-    for (final atomic in [false, true])
-      (
-        label:
-            '${encrypted ? 'EncryptedBackend over ' : ''}ChunkedBackend over '
-            '${atomic ? 'a chunk store' : 'InMemory'}',
-        create: () =>
-            chunkedChecksumStack(atomic: atomic, encrypted: encrypted),
-        encrypts: encrypted,
-      ),
+    (
+      label:
+          '${encrypted ? 'EncryptedBackend over ' : ''}PartStoreBackend over '
+          'MemoryPartStore',
+      create: () => chunkedChecksumStack(encrypted: encrypted),
+      encrypts: encrypted,
+    ),
 ];

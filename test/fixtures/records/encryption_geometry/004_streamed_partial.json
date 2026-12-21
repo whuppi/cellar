@@ -1,0 +1,23 @@
+{
+  "form": "encryption_geometry",
+  "shape": "streamed partial write (short final unit)",
+  "source": "test/fixtures/stores/chunked/format_1/at_1.0.0/encrypted-fs-streamed/partial__manifest.meta.json and fixture.dart's FixtureEncryptor header layout; plain object size 150",
+  "record": {
+    "header": {"originalSize": 0, "chunkSize": 64, "chunkCount": 0},
+    "headerSize": 32,
+    "macSize": 4,
+    "storedSize": 194,
+    "metadata": {
+      "encrypted": "true",
+      "originalSize": "150"
+    }
+  },
+  "expect": {
+    "namedSize": 150,
+    "resolved": {
+      "originalSize": 150,
+      "chunkCount": 3,
+      "source": "framed"
+    }
+  }
+}

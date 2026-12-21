@@ -1,5 +1,7 @@
 // vm-only: extends VolatileFileSystem, whose port file imports dart:io.
-import 'package:cellar/cellar_lowlevel.dart' show Durability;
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart' show Durability;
 
 import 'hold.dart';
 import 'volatile_file_system.dart';
@@ -12,11 +14,19 @@ final class HoldingDisk extends VolatileFileSystem {
   Hold? _delete;
   Hold? _flush;
   bool Function(List<String> files)? _flushMatches;
+  Hold? _write;
+  bool Function(String path)? _writeMatches;
 
   /// Holds the first flush whose files [matches] is true for.
   Hold holdNextFlush(bool Function(List<String> files) matches) {
     _flushMatches = matches;
     return _flush = Hold();
+  }
+
+  /// Holds the first [writeFile] for which [matches] is true after it writes.
+  Hold holdNextWrite(bool Function(String path) matches) {
+    _writeMatches = matches;
+    return _write = Hold();
   }
 
   /// Holds the first rename for which [matches] is true.
@@ -64,6 +74,16 @@ final class HoldingDisk extends VolatileFileSystem {
       await hold.arrive();
     }
     await super.renameOver(fromPath, toPath);
+  }
+
+  @override
+  Future<void> writeFile(String path, Uint8List bytes) async {
+    await super.writeFile(path, bytes);
+    final hold = _write;
+    if (hold != null && _writeMatches!(path)) {
+      _write = null;
+      await hold.arrive();
+    }
   }
 
   @override

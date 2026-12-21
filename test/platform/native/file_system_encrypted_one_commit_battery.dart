@@ -18,7 +18,7 @@ void registerFileSystemEncryptedOneCommitTests() {
       try {
         await tempRoot.delete(recursive: true);
       } on FileSystemException {
-        // Best-effort cleanup of a scratch folder.
+        // A failed delete is ignored: the folder is left in the temp area.
       }
     });
 

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/core/key_validation.dart' show isStateKey;
 
 import 'hold.dart';
 
@@ -51,7 +52,7 @@ final class CountingBackend extends ForwardingBackend {
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
   ]) {
-    calls.add('write');
+    if (!isStateKey(key)) calls.add('write');
     return super.write(key, bytes, options);
   }
 
@@ -61,7 +62,7 @@ final class CountingBackend extends ForwardingBackend {
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
   ]) async {
-    calls.add('writeStream');
+    if (!isStateKey(key)) calls.add('writeStream');
     final fault = _fault;
     if (fault != null) {
       _fault = null;
@@ -84,7 +85,7 @@ final class CountingBackend extends ForwardingBackend {
     Map<String, String> metadata = const {},
     String? ifMatch,
   }) {
-    calls.add('replaceMetadata');
+    if (!isStateKey(key)) calls.add('replaceMetadata');
     return super.replaceMetadata(
       key,
       contentType: contentType,
@@ -95,25 +96,25 @@ final class CountingBackend extends ForwardingBackend {
 
   @override
   Future<void> copy(String sourceKey, String destKey) {
-    calls.add('copy');
+    if (!isStateKey(sourceKey) && !isStateKey(destKey)) calls.add('copy');
     return super.copy(sourceKey, destKey);
   }
 
   @override
   Future<void> delete(String key, {String? ifMatch}) {
-    calls.add('delete');
+    if (!isStateKey(key)) calls.add('delete');
     return super.delete(key, ifMatch: ifMatch);
   }
 
   @override
   Future<Uint8List> read(String key) {
-    reads.add('read');
+    if (!isStateKey(key)) reads.add('read');
     return super.read(key);
   }
 
   @override
   Stream<List<int>> readStream(String key) {
-    reads.add('readStream');
+    if (!isStateKey(key)) reads.add('readStream');
     return super.readStream(key);
   }
 
@@ -123,7 +124,7 @@ final class CountingBackend extends ForwardingBackend {
     required int start,
     required int length,
   }) {
-    reads.add('readRange');
+    if (!isStateKey(key)) reads.add('readRange');
     return super.readRange(key, start: start, length: length);
   }
 }

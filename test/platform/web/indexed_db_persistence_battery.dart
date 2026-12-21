@@ -1,11 +1,11 @@
 /// What a browser says of the origin's storage, read straight from the Storage
-/// API and through cellar. Invoked ONLY by the web runner.
+/// API and through cellar. Invoked ONLY by the web suite.
 library;
 
 import 'dart:js_interop';
 
 import 'package:cellar/cellar.dart' show Cellar, StoragePersistence;
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 

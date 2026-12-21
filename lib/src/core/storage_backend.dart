@@ -55,7 +55,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// readRange              — partial read (byte range)
 /// head / exists          — metadata / presence without body
 /// delete / deletePrefix  — remove by key or prefix
-/// list / listPage        — enumerate keys under prefix, whole / a page
+/// listPage               — enumerate keys under prefix, a page at a time
 /// copy                   — duplicate from one key to another
 /// replaceMetadata        — change content-type / metadata in place
 /// dispose                — end the backend, and only what it built
@@ -66,7 +66,7 @@ import 'package:cellar/src/core/write_options.dart';
 /// - `FileSystemBackend` — `dart:io` filesystem (native)
 /// - `IndexedDbBackend` — IndexedDB (web)
 /// - `EncryptedBackend` — transparent encryption decorator
-/// - `ChunkedBackend` — chunk-and-manifest decorator
+/// - `PartStoreBackend` — splits objects over a store that caps a value
 //
 // DESIGN NOTES — read before modifying this interface.
 //
@@ -179,37 +179,53 @@ abstract interface class StorageBackend {
 
   // ── List ──
 
-  /// List every object whose key starts with [prefix], with full metadata.
-  ///
-  /// Same RAW string-prefix rule as [deletePrefix]: `list('photos')`
-  /// matches `photos/a`, `photos_old/b`, and `photos2`; `list('photos/')`
-  /// matches only `photos/*`. The empty prefix lists everything.
-  Future<List<ObjectInfo>> list(String prefix);
-
   /// Up to [limit] objects whose key begins with [prefix] (the raw prefix
-  /// rule of [list]), and a cursor for the rest. Pass the cursor back, with
-  /// the same [prefix], to continue; a null cursor in the answer means the
-  /// walk is complete. This is the way to enumerate a large bucket: a page
-  /// holds at most [limit] entries, so a walk never holds the whole bucket.
+  /// rule of [deletePrefix]), and a cursor for the rest. This is the way to
+  /// enumerate a large bucket: a page holds at most [limit] entries, so a walk
+  /// never holds the whole bucket. Pass the cursor back, with the same
+  /// [prefix], to continue; a null cursor in the answer means the walk is
+  /// complete.
   ///
   /// The cursor is opaque: it means something only to the backend that made
   /// it, for the same prefix. A [limit] below 1, or a cursor this backend
   /// cannot read, throws [ArgumentError].
   ///
   /// An object that exists for the whole walk is returned exactly once. One
-  /// written, replaced or deleted while the walk runs may be seen or missed.
-  /// No order is promised. A page may hold fewer than [limit] entries, and
-  /// may hold none while its cursor is not null.
+  /// written, replaced or deleted while the walk runs may be seen or missed,
+  /// and an entry for one that is replaced may carry either version's facts,
+  /// or none of its metadata. No order is promised. A page may hold fewer than
+  /// [limit] entries, and may hold none while its cursor is not null.
   ///
   /// An entry carries the bytes the object occupies in the store, not its
-  /// logical size, and no metadata, so a page costs no read of an object's
-  /// metadata: use [head] for one object's size and metadata, or [list] for
-  /// a small bucket with metadata.
+  /// logical size. With [withInfo] false, the page carries no information and
+  /// no read of an object's metadata: each entry's `info` is null. With
+  /// [withInfo] true, each entry's `info` is what [head] answers for the object
+  /// the entry describes (same size, content type, metadata, time, `encrypted`
+  /// and etag), produced in the same pass as the entry:
+  ///
+  /// - `info.key` equals the entry's key;
+  /// - the cursor and the set of entries do not depend on [withInfo];
+  /// - an object gone between the walk and the read of its information is
+  ///   left out of the page;
+  /// - an object whose information cannot be read keeps its entry, with a null
+  ///   `info`; [head] of its key names the error. It is the only null under
+  ///   [withInfo].
   Future<ListPage> listPage(
     String prefix, {
     String? cursor,
     required int limit,
+    bool withInfo = false,
   });
+
+  /// The objects under [prefix] (raw string prefix) in one pass, in no
+  /// promised order: each folder of the store is read once, however many
+  /// entries the caller takes. A walk is not resumable; [listPage] is the
+  /// resumable form. `Cellar.list` sorts.
+  ///
+  /// The entries follow the same rules as [listPage], and [withInfo] is as
+  /// there. Nothing is held between two entries: a walk the caller has paused
+  /// holds no lock and no open folder, and cancelling it stops the reads.
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false});
 
   // ── Copy ──
 
@@ -262,10 +278,11 @@ abstract interface class StorageBackend {
 
   /// Release the resources this backend itself constructed (database
   /// connections, HTTP clients). Idempotent — safe to call twice. Every
-  /// method except [dispose] throws [StateError] afterwards.
+  /// method except [dispose] throws [StateError] afterwards. It completes
+  /// after the work this backend started by itself has stopped.
   ///
   /// Ownership rule: a backend disposes ONLY what it created. Decorators
-  /// (`EncryptedBackend`, `ChunkedBackend`) never dispose the backend
+  /// (`EncryptedBackend`, `PartStoreBackend`) never dispose the backend
   /// they wrap — whoever constructed the inner backend disposes it.
   /// `Cellar.dispose()` follows the same rule: it disposes the backends it
   /// built, and leaves `Cellar.withBackends`-provided ones to the caller.

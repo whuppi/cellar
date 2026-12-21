@@ -33,7 +33,7 @@ jobs:
     permissions:
       contents: write       # pushes the chore/flutter-sdk + chore/lockfiles branches
       pull-requests: write  # opens / edits the upgrade PRs
-    uses: whuppi/ci/.github/workflows/upgrade-check.yml@v11.0.3
+    uses: whuppi/ci/.github/workflows/upgrade-check.yml@v13.0.2
     with:
       branch: dev
       sweepActions: true

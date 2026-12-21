@@ -1,4 +1,4 @@
-// vm-only: the showcase writes to a real directory through Cellar.atPath.
+// vm-only: the showcase writes to a real directory through Cellar.withBackends.
 //
 // Runs the pub.dev showcase (example/main.dart) and pins its output — every
 // claim on the Example tab stays proven. When the showcase gains a section,
@@ -46,9 +46,9 @@ void registerExampleTests() {
     expect(lines['stream.size'], '65536');
   });
 
-  test('buckets — lifecycle eviction and wipeBucket', () {
+  test('buckets — lifecycle eviction and clearBucket', () {
     expect(lines['buckets.evicted'], 'true');
-    expect(lines['buckets.wiped'], 'true');
+    expect(lines['buckets.cleared'], 'true');
     expect(lines['buckets.mainSurvives'], 'true');
   });
 

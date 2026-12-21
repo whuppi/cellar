@@ -127,8 +127,8 @@ class InvalidKeyError extends StorageError {
 ///
 /// An object is stored where its key says, so `a` and `a/x` cannot both hold
 /// an object: a store that keeps an object as a file at its key's path has
-/// one file named `a` or one folder named `a`, not both. Every platform
-/// applies the same limit, so an app that works in a browser works on a phone.
+/// one file named `a` or one folder named `a`, not both. Every store applies
+/// the same limit, so an app that works in one works in the other.
 /// The write did not happen and both objects are as they were. Delete one of
 /// them, or choose another key.
 class KeyConflictError extends StorageError {
@@ -162,9 +162,8 @@ class WriteError extends StorageError {
 /// A write failed because the store has no room left for it.
 ///
 /// The write did not happen: the object holds what it held before, or does
-/// not exist. Free space, or tell the user, then write again. On web this
-/// is the browser refusing the write because the origin's storage quota is
-/// used up.
+/// not exist. Free space, or tell the user, then write again. A store may
+/// also refuse the write because its quota is used up.
 class StorageFullError extends WriteError {
   /// [key] is the object whose write was refused; [cause] the underlying
   /// failure.
@@ -178,7 +177,7 @@ class StorageFullError extends WriteError {
 /// A read operation failed: the store could not be read.
 ///
 /// Thrown when the store itself refuses or fails the read: permission
-/// denied, a device error, a browser connection that was closed. A key that
+/// denied, a device error, a connection to the store that was closed. A key that
 /// is not there is never this: that is [ObjectNotFoundError], decided by
 /// whether the key exists, not by the kind of failure the store reported.
 class ReadError extends StorageError {
@@ -192,6 +191,62 @@ class ReadError extends StorageError {
   @override
   String toString() =>
       'ReadError($key${cause != null ? ', cause: $cause' : ''})';
+}
+
+/// The store could not be opened.
+///
+/// The store itself refused to open: the system or the page gave an error
+/// with its own name and message before any object could be read. Nothing was
+/// read or written. [causeName] and [causeMessage] hold the system's own
+/// words, when it gave them.
+class StoreOpenError extends StorageError {
+  /// [key] names the store when one is named; [causeName] and [causeMessage]
+  /// are the system's own words for the failure, when it gave them.
+  const StoreOpenError({super.key, this.causeName, this.causeMessage})
+    : super('Store could not be opened');
+
+  /// The name the system gave the failure, or null when it gave none.
+  final String? causeName;
+
+  /// The message the system gave the failure, or null when it gave none.
+  final String? causeMessage;
+
+  @override
+  String toString() =>
+      'StoreOpenError${key != null ? '($key)' : ''}'
+      '${causeName != null || causeMessage != null ? ', cause: $causeName: $causeMessage' : ''}';
+}
+
+/// The store is newer than this build of cellar.
+///
+/// Thrown when a build opens a store that carries a format version above the
+/// versions this build knows: an old tab beside a newer one, or a downgrade.
+/// Nothing in the store was read or changed.
+class IncompatibleStoreError extends StorageError {
+  /// [found] is the store's format version; this build opens versions
+  /// [opensOldest] to [opensNewest]. [key] names the mark or key when one is
+  /// known.
+  const IncompatibleStoreError({
+    super.key,
+    required this.found,
+    required this.opensOldest,
+    required this.opensNewest,
+  }) : super('Store is newer than this build');
+
+  /// The store's format version.
+  final int found;
+
+  /// The oldest format version this build opens.
+  final int opensOldest;
+
+  /// The newest format version this build opens.
+  final int opensNewest;
+
+  @override
+  String toString() =>
+      'IncompatibleStoreError${key != null ? '($key)' : ''}: the store is at '
+      'version $found, newer than $opensOldest..$opensNewest which this code '
+      'opens';
 }
 
 /// A change was made conditional on the state of an object, and the object
@@ -265,12 +320,12 @@ final class CapabilityMissingError extends Error {
       '${needed == null ? '' : ' ($needed)'}';
 }
 
-/// A volume cannot be removed from under the engine that holds it open.
+/// A volume cannot be deleted from under the engine that holds it open.
 ///
 /// Thrown by a delete or a move of a volume when the system refuses to rename
-/// the volume's folder because files in it are open (Windows does). Nothing
-/// was changed: the volume is whole and usable at its place. Close the engine,
-/// then ask again. A bulk operation removes every volume that does not refuse
+/// the volume's folder because files in it are open. Nothing was changed:
+/// the volume is whole and usable at its place. Close the engine,
+/// then ask again. A bulk operation deletes every volume that does not refuse
 /// and then throws one of these naming those that did.
 class VolumeInUseError extends StorageError {
   /// [keys] are the volumes that refused, at least one. [key] is the first.
@@ -283,4 +338,30 @@ class VolumeInUseError extends StorageError {
 
   @override
   String toString() => 'VolumeInUseError(${keys.join(', ')})';
+}
+
+/// Thrown by `Cellar.dispose` when a bucket's lifecycle pass does not stop
+/// within the bound its runner was given. The store is slow or stuck; the
+/// program is not wrong, so this is a storage error, catchable as one. [step]
+/// is what the pass was doing when the bound ran out.
+class LifecycleStopTimeoutError extends StorageError {
+  /// [bucket] is the bucket whose pass did not stop, [step] what it was doing,
+  /// and [bound] the time it was given.
+  LifecycleStopTimeoutError({
+    required this.bucket,
+    required this.step,
+    required this.bound,
+  }) : super(
+         'the lifecycle of bucket "$bucket" did not stop its pass within '
+         '$bound; the pass was $step',
+       );
+
+  /// The bucket whose pass did not stop.
+  final String bucket;
+
+  /// What the pass was doing when the bound ran out.
+  final String step;
+
+  /// The time the runner gave the pass to stop.
+  final Duration bound;
 }

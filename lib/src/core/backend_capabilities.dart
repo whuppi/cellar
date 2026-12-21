@@ -1,9 +1,11 @@
-import 'package:cellar/src/core/chunk_store.dart';
+import 'package:cellar/src/core/age_stamper.dart';
+import 'package:cellar/src/core/leftover_sweeper.dart';
 import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/storage_persistence.dart';
+import 'package:cellar/src/core/store_clearer.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/volume_host.dart';
 
@@ -23,7 +25,6 @@ final class BackendCapabilities {
   /// it does not.
   const BackendCapabilities({
     required this.volumes,
-    required this.chunkStore,
     required this.mover,
     required this.storedBytes,
     required this.conditions,
@@ -31,6 +32,9 @@ final class BackendCapabilities {
     required this.verifier,
     required this.materializer,
     required this.persistence,
+    required this.leftovers,
+    required this.ageStamps,
+    required this.clearer,
   });
 
   /// A backend that offers nothing beyond the contract.
@@ -40,22 +44,20 @@ final class BackendCapabilities {
   /// compiling when cellar adds a capability.
   const BackendCapabilities.none()
     : volumes = null,
-      chunkStore = null,
       mover = null,
       storedBytes = null,
       conditions = false,
       otherWriters = null,
       verifier = null,
       materializer = null,
-      persistence = null;
+      persistence = null,
+      leftovers = null,
+      ageStamps = null,
+      clearer = null;
 
   /// The host of volumes, or null when this backend cannot hold a space an
   /// engine opens in place.
   final VolumeHost? volumes;
-
-  /// The atomic record steps the chunk layer uses over this backend, or null
-  /// when the layer must do the same work in ordered single-record steps.
-  final ChunkStore? chunkStore;
 
   /// The mover that moves an object to another key as one step of its store,
   /// or null when a move must copy the object and delete the source.
@@ -83,6 +85,18 @@ final class BackendCapabilities {
   /// object, unchanged.
   final OtherWriters? otherWriters;
 
+  /// What removes the leftovers of dead work during a long run, or null when
+  /// the backend has nothing to prove dead. A wrapper offers its inner
+  /// backend's object, unchanged: it does not change what the store holds.
+  final LeftoverSweeper? leftovers;
+
+  /// What writes the time an object ages from, or null when the backend keeps
+  /// no stamp: its objects have no `ObjectInfo.agedFrom` and an age rule
+  /// counts them from `ObjectInfo.lastModified`. A wrapper offers its inner
+  /// backend's object only when it changes neither the keys nor the stored
+  /// bytes of the objects it describes.
+  final AgeStamper? ageStamps;
+
   /// What checks one object's stored bytes against the checksum kept with
   /// it, or null when this backend keeps none. A wrapper offers its inner
   /// backend's verifier only when the bytes it stores are the inner ones.
@@ -100,4 +114,11 @@ final class BackendCapabilities {
   /// wrapper offers its inner backend's object, unchanged: it does not change
   /// where the bytes live.
   final PersistencePermission? persistence;
+
+  /// What removes every object and the whole reserved space of this store,
+  /// strangers included, leaving an empty store a fresh open treats as new,
+  /// or null when this backend cannot: `Cellar.clearBucket` then removes the
+  /// objects and the known volumes, and its doc says so. A wrapper offers its
+  /// inner backend's object, unchanged.
+  final StoreClearer? clearer;
 }

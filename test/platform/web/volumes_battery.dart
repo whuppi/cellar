@@ -1,6 +1,6 @@
 /// Volumes on IndexedDB: a database cellar names for the key, registered in a
 /// store no object operation reads, deleted by tombstone so that no call waits
-/// for an engine. Browser-only; invoked ONLY by the web runner.
+/// for an engine. Browser-only; invoked ONLY by the web suite.
 library;
 
 import 'dart:async';
@@ -9,21 +9,115 @@ import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart' show IndexedDbBackend, VolumeHost;
+import 'package:cellar/backend.dart' show IndexedDbBackend, VolumeHost;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show volumeCopyBeforeCommit;
+    show
+        indexedDbBackendCanCreateWritable,
+        indexedDbBackendSettled,
+        volumeCopyBeforeCommit;
+import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart'
+    show copyLockName, globalLockManager, holdLock;
+import 'package:cellar/src/core/clock.dart';
+import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
+
+import '../../harness/step_log.dart';
+import 'indexed_db_helpers.dart' show rawGet, rawPut;
+
+import '../../harness/timeouts.dart';
 
 const _bound = Duration(seconds: 10);
 
 var _databases = 0;
+final _knownDatabases = <String>{};
 
 web.IDBFactory get _factory => web.window.self.indexedDB;
 
 Future<List<String>> _databaseNames() async {
-  final infos = await _factory.databases().toDart;
-  return [for (final info in infos.toDart) info.name];
+  final names = <String>{..._knownDatabases};
+  for (final database in [..._knownDatabases]) {
+    names.addAll(await _reservedDatabaseNames(database));
+  }
+  final existing = <String>[];
+  for (final name in names) {
+    if (await _databaseExists(name)) {
+      existing.add(name);
+    }
+  }
+  return existing;
+}
+
+Future<bool> _databaseExists(String name) async {
+  final opened = Completer<bool>();
+  final request = _factory.open(name);
+  var missing = false;
+  request.onupgradeneeded = ((web.Event event) {
+    missing = true;
+    request.transaction?.abort();
+  }).toJS;
+  request.onsuccess = ((web.Event event) {
+    (request.result as web.IDBDatabase).close();
+    if (!opened.isCompleted) opened.complete(!missing);
+  }).toJS;
+  request.onerror = ((web.Event event) {
+    if (!opened.isCompleted) opened.complete(!missing);
+  }).toJS;
+  return opened.future.boundedStep(_bound, 'the database lookup completes');
+}
+
+Future<List<String>> _reservedDatabaseNames(String name) async {
+  // A database that is gone is never created by looking: the upgrade a
+  // missing name would run is aborted, and it holds no names.
+  final opened = Completer<web.IDBDatabase?>();
+  final request = _factory.open(name);
+  var missing = false;
+  request.onupgradeneeded = ((web.Event event) {
+    missing = true;
+    request.transaction?.abort();
+  }).toJS;
+  request.onsuccess = ((web.Event event) {
+    opened.complete(request.result as web.IDBDatabase);
+  }).toJS;
+  request.onerror = ((web.Event event) {
+    if (opened.isCompleted) return;
+    if (missing) {
+      opened.complete(null);
+    } else {
+      opened.completeError('the database could not open');
+    }
+  }).toJS;
+  final db = await opened.future.boundedStep(_bound, 'the database opens');
+  if (db == null) return const [];
+  if (!db.objectStoreNames.contains('reserved')) {
+    db.close();
+    return const [];
+  }
+  try {
+    final request = db
+        .transaction('reserved'.toJS)
+        .objectStore('reserved')
+        .getAll();
+    final done = Completer<List<String>>();
+    request.onsuccess = ((web.Event event) {
+      final names = <String>[];
+      for (final value in (request.result! as JSArray<JSAny?>).toDart) {
+        final record = value.dartify();
+        if (record is Map<Object?, Object?> &&
+            record['databaseName'] is String) {
+          names.add(record['databaseName'] as String);
+        }
+      }
+      done.complete(names);
+    }).toJS;
+    request.onerror = ((web.Event event) {
+      done.completeError('the database records could not be read');
+    }).toJS;
+    return await done.future.boundedStep(_bound, 'the records read');
+  } finally {
+    db.close();
+  }
 }
 
 /// The records the engine still reads through its open connection [db]. A
@@ -39,7 +133,7 @@ Future<int> _engineCounts(web.IDBDatabase db) async {
   request.onerror = (web.Event event) {
     done.completeError('the engine could not read its database');
   }.toJS;
-  return done.future.timeout(_bound);
+  return done.future.boundedStep(_bound, 'the call completes');
 }
 
 /// What an engine does: creates the database [name] with one store, puts
@@ -47,6 +141,7 @@ Future<int> _engineCounts(web.IDBDatabase db) async {
 /// The connection does not close on a version change, so a delete of the
 /// database waits for it.
 Future<web.IDBDatabase> _engineOpens(String name, {int bytes = 10}) async {
+  _knownDatabases.add(name);
   final opened = Completer<web.IDBDatabase>();
   final request = _factory.open(name, 1);
   request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
@@ -58,14 +153,14 @@ Future<web.IDBDatabase> _engineOpens(String name, {int bytes = 10}) async {
   request.onerror = (web.Event event) {
     opened.completeError('the engine could not open $name');
   }.toJS;
-  final db = await opened.future.timeout(_bound);
+  final db = await opened.future.boundedStep(_bound, 'the database opens');
   final tx = db.transaction('records'.toJS, 'readwrite');
   final done = Completer<void>();
   tx.oncomplete = (web.Event event) {
     done.complete();
   }.toJS;
   tx.objectStore('records').put(Uint8List(bytes).toJS, 'k'.toJS);
-  await done.future.timeout(_bound);
+  await done.future.boundedStep(_bound, 'the call completes');
   return db;
 }
 
@@ -77,7 +172,7 @@ Future<int> _engineReads(String name) async {
   request.onsuccess = (web.Event event) {
     opened.complete(request.result as web.IDBDatabase);
   }.toJS;
-  final db = await opened.future.timeout(_bound);
+  final db = await opened.future.boundedStep(_bound, 'the database opens');
   try {
     final get = db
         .transaction('records'.toJS, 'readonly')
@@ -87,7 +182,7 @@ Future<int> _engineReads(String name) async {
     get.onsuccess = (web.Event event) {
       done.complete((get.result! as JSUint8Array).toDart.lengthInBytes);
     }.toJS;
-    return await done.future.timeout(_bound);
+    return await done.future.boundedStep(_bound, 'the call completes');
   } finally {
     db.close();
   }
@@ -100,7 +195,7 @@ Future<List<String>> _storeKeys(String databaseName, String store) async {
   request.onsuccess = (web.Event event) {
     opened.complete(request.result as web.IDBDatabase);
   }.toJS;
-  final db = await opened.future.timeout(_bound);
+  final db = await opened.future.boundedStep(_bound, 'the database opens');
   try {
     final keys = db
         .transaction(store.toJS, 'readonly')
@@ -113,7 +208,7 @@ Future<List<String>> _storeKeys(String databaseName, String store) async {
           (key! as JSString).toDart,
       ]);
     }.toJS;
-    return await done.future.timeout(_bound);
+    return await done.future.boundedStep(_bound, 'the call completes');
   } finally {
     db.close();
   }
@@ -133,28 +228,40 @@ Future<void> _plantTombstone(
   request.onsuccess = (web.Event event) {
     opened.complete(request.result as web.IDBDatabase);
   }.toJS;
-  final db = await opened.future.timeout(_bound);
+  final db = await opened.future.boundedStep(_bound, 'the database opens');
   try {
-    final tx = db.transaction('volumes'.toJS, 'readwrite');
+    final tx = db.transaction('reserved'.toJS, 'readwrite');
     final done = Completer<void>();
     tx.oncomplete = (web.Event event) {
       done.complete();
     }.toJS;
     tx
-        .objectStore('volumes')
+        .objectStore('reserved')
         .put(
           {
             'databaseName': name,
             'kind': kind,
             'putAt': (putAt ?? DateTime.now()).toUtc().millisecondsSinceEpoch,
           }.jsify(),
-          '.tombstone/$name'.toJS,
+          'volumes/.tombstone/$name'.toJS,
         );
-    await done.future.timeout(_bound);
+    await done.future.boundedStep(_bound, 'the call completes');
   } finally {
     db.close();
   }
 }
+
+/// Every row of the reserved store of [databaseName] under the volumes
+/// kind, with the kind prefix stripped.
+Future<List<String>> _reservedVolumeKeys(String databaseName) async => [
+  for (final key in await _storeKeys(databaseName, 'reserved'))
+    if (key.startsWith('volumes/')) key.substring('volumes/'.length),
+];
+
+/// Deletes the volume record [key] of the reserved store of [databaseName]
+/// straight through the browser.
+Future<void> _deleteVolumeRecord(String databaseName, String key) =>
+    _deleteRecord(databaseName, 'reserved', 'volumes/$key');
 
 /// Deletes the record [key] of the object store [store] of the bucket
 /// database [databaseName] straight through the browser.
@@ -168,7 +275,7 @@ Future<void> _deleteRecord(
   request.onsuccess = (web.Event event) {
     opened.complete(request.result as web.IDBDatabase);
   }.toJS;
-  final db = await opened.future.timeout(_bound);
+  final db = await opened.future.boundedStep(_bound, 'the database opens');
   try {
     final tx = db.transaction(store.toJS, 'readwrite');
     final done = Completer<void>();
@@ -176,7 +283,7 @@ Future<void> _deleteRecord(
       done.complete();
     }.toJS;
     tx.objectStore(store).delete(key.toJS);
-    await done.future.timeout(_bound);
+    await done.future.boundedStep(_bound, 'the call completes');
   } finally {
     db.close();
   }
@@ -189,7 +296,7 @@ Future<(int, List<String>)> _shapeOf(String name) async {
   request.onsuccess = (web.Event event) {
     opened.complete(request.result as web.IDBDatabase);
   }.toJS;
-  final db = await opened.future.timeout(_bound);
+  final db = await opened.future.boundedStep(_bound, 'the database opens');
   try {
     return (
       db.version,
@@ -221,7 +328,7 @@ Future<void> _makeOldDatabase(
   request.onsuccess = (web.Event event) {
     opened.complete(request.result as web.IDBDatabase);
   }.toJS;
-  final db = await opened.future.timeout(_bound);
+  final db = await opened.future.boundedStep(_bound, 'the database opens');
   try {
     final tx = db.transaction(
       [for (final store in stores) store.toJS].toJS,
@@ -234,20 +341,54 @@ Future<void> _makeOldDatabase(
     for (final store in stores) {
       tx.objectStore(store).put('old'.toJS, 'k'.toJS);
     }
-    await done.future.timeout(_bound);
+    await done.future.boundedStep(_bound, 'the call completes');
   } finally {
     db.close();
   }
 }
 
-/// Waits, for at most five seconds, until [condition] holds.
-Future<void> _eventually(Future<bool> Function() condition, String what) async {
-  for (var i = 0; i < 100; i++) {
-    if (await condition()) return;
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-  }
-  fail('$what did not happen within five seconds');
+/// The tombstone keys of the bucket database [databaseName].
+Future<List<String>> _tombstoneKeys(String databaseName) async =>
+    (await _reservedVolumeKeys(databaseName))
+        .where((key) => key.startsWith('.tombstone/'))
+        .toList();
+
+/// A device clock a test moves: its wall time is fixed and its monotonic
+/// reading stands still.
+final class _DeviceClock implements Clock {
+  _DeviceClock(this.wall);
+
+  final DateTime wall;
+
+  @override
+  DateTime now() => wall;
+
+  @override
+  Duration monotonic() => Duration.zero;
 }
+
+/// Makes `navigator.locks` undefined with an own property, as a page that is
+/// not a secure context has it.
+void _shadowLocks() {
+  final descriptor = JSObject()
+    ..setProperty('value'.toJS, globalContext.getProperty('undefined'.toJS))
+    ..setProperty('configurable'.toJS, true.toJS);
+  globalContext.getProperty<JSObject>('Object'.toJS).callMethodVarArgs(
+    'defineProperty'.toJS,
+    [_navigator, 'locks'.toJS, descriptor],
+  );
+}
+
+/// Removes the shadow over `navigator.locks`: `delete navigator.locks`.
+void _restoreLocks() {
+  globalContext.getProperty<JSObject>('Reflect'.toJS).callMethodVarArgs(
+    'deleteProperty'.toJS,
+    [_navigator, 'locks'.toJS],
+  );
+}
+
+JSObject get _navigator =>
+    globalContext.getProperty<JSObject>('navigator'.toJS);
 
 void runVolumesBattery() {
   group('Volumes on IndexedDB', () {
@@ -257,6 +398,7 @@ void runVolumesBattery() {
     final held = <web.IDBDatabase>[];
 
     IndexedDbBackend open(String name) {
+      _knownDatabases.add(name);
       final made = IndexedDbBackend(databaseName: name);
       addTearDown(made.dispose);
       return made;
@@ -287,6 +429,447 @@ void runVolumesBattery() {
       return db;
     }
 
+    group('the folder form, beside an open engine', () {
+      tearDown(() async {
+        await _removeFolder(
+          'cellar-volumes/d-${Uri.encodeComponent(databaseName)}',
+        );
+      });
+
+      test('law 4: a delete with the engine closed removes the folder, and the '
+          'next create is another folder', () async {
+        final first = await volumes.create(
+          'f/a',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        expect(await _folderAt(first.path), isNotNull);
+
+        await volumes.delete('f/a');
+        await indexedDbBackendSettled(backend);
+        expect(await _folderAt(first.path), isNull);
+        expect(await volumes.keys('f/'), isEmpty);
+        final second = await volumes.create(
+          'f/a',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        expect(second.path, isNot(first.path));
+      }, timeout: t(10));
+
+      test('law 5: a delete with a synchronous handle open in a worker returns '
+          'without waiting; after the worker closes, a sweep removes the old '
+          'folder, whether the first removal succeeded or was refused', () async {
+        final worker = _holdingWorker();
+        addTearDown(() => worker.terminate());
+        if (await _workerAsk(worker, _message('probe')) != 'yes') {
+          markTestSkipped(
+            'this browser has no FileSystemFileHandle.createSyncAccessHandle '
+            'in a worker, so no engine can hold a synchronous handle open here',
+          );
+          return;
+        }
+        final first = await volumes.create(
+          'f/b',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        expect(await _workerAsk(worker, _message('open', first.path)), 'open');
+
+        await volumes
+            .delete('f/b')
+            .boundedStep(
+              _bound,
+              'the delete returns without waiting for the open handle',
+            );
+
+        expect(await volumes.keys('f/'), isEmpty);
+        final second = await volumes.create(
+          'f/b',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        expect(second.path, isNot(first.path));
+        expect(await _workerAsk(worker, _message('close')), 'closed');
+
+        await backend.capabilities.leftovers!.sweep();
+        expect(await _folderAt(first.path), isNull);
+      }, timeout: t(20));
+
+      test('law 6: a copy fills the destination; a second instance sweeping '
+          'meanwhile leaves it alone; a copy that fails before its commit is '
+          'removed by the next sweep', () async {
+        final source = await volumes.create(
+          'src',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        if (!indexedDbBackendCanCreateWritable()) {
+          await expectLater(
+            volumes.copyTo('src', volumes, 'dst'),
+            throwsA(isA<CapabilityMissingError>()),
+          );
+          expect(await volumes.keys('dst'), isEmpty);
+          expect(await volumes.keys('src'), ['src']);
+          return;
+        }
+        await _writeFile(source.path, 'data', [1, 2, 3]);
+        final other = open(databaseName);
+        addTearDown(other.dispose);
+        var folders = <String>[];
+        volumeCopyBeforeCommit = (destKey) async {
+          folders = await _incarnationFolders(databaseName);
+          await other.capabilities.leftovers!.sweep();
+          expect(
+            await _incarnationFolders(databaseName),
+            folders,
+            reason: 'the sweep left the copy filling its folder alone',
+          );
+        };
+        addTearDown(() => volumeCopyBeforeCommit = null);
+
+        await volumes.copyTo('src', volumes, 'dst');
+
+        expect(folders.length, 2, reason: 'the source and the copy filling');
+        expect(await volumes.keys('dst'), ['dst']);
+        final destination = await volumes.create(
+          'dst',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        expect(await _readFile(destination.path, 'data'), [1, 2, 3]);
+
+        volumeCopyBeforeCommit = (destKey) async {
+          throw StateError('the copy died before its commit');
+        };
+        await expectLater(
+          volumes.copyTo('src', volumes, 'dead'),
+          throwsA(isA<StateError>()),
+        );
+        expect(await volumes.keys('dead'), isEmpty);
+        await backend.capabilities.leftovers!.sweep();
+        expect(await _incarnationFolders(databaseName), hasLength(2));
+      }, timeout: t(20));
+
+      test(
+        'law 7: a file of the source that changes while the copy runs fails '
+        'the copy with VolumeInUseError, and no destination exists',
+        () async {
+          final source = await volumes.create(
+            'net',
+            form: VolumeForm.directory,
+          ) as VolumeOpfsDirectory;
+          if (!indexedDbBackendCanCreateWritable()) {
+            await expectLater(
+              volumes.copyTo('net', volumes, 'net2'),
+              throwsA(isA<CapabilityMissingError>()),
+            );
+            expect(await volumes.keys('net2'), isEmpty);
+            return;
+          }
+          await _writeFile(source.path, 'data', [1, 2, 3]);
+          volumeCopyBeforeCommit = (destKey) async {
+            await _writeFile(source.path, 'data', [1, 2, 3, 4]);
+          };
+          addTearDown(() => volumeCopyBeforeCommit = null);
+
+          await expectLater(
+            volumes.copyTo('net', volumes, 'net2'),
+            throwsA(isA<VolumeInUseError>()),
+          );
+          expect(await volumes.keys('net2'), isEmpty);
+          await backend.capabilities.leftovers!.sweep();
+          expect(await _incarnationFolders(databaseName), hasLength(1));
+        },
+        timeout: t(20),
+      );
+
+      test(
+        'B4: a copy of a folder volume holding a 256 MB file moves no byte '
+        'through the page, and leaves its heap within 16 MB of where it started',
+        () async {
+          final source = await volumes.create(
+            'big',
+            form: VolumeForm.directory,
+          ) as VolumeOpfsDirectory;
+          if (!indexedDbBackendCanCreateWritable()) {
+            await expectLater(
+              volumes.copyTo('big', volumes, 'big2'),
+              throwsA(isA<CapabilityMissingError>()),
+            );
+            expect(await volumes.keys('big2'), isEmpty);
+            return;
+          }
+          final chunk = Uint8List(4 * 1024 * 1024);
+          final folder = await _folderAt(source.path);
+          final file = await folder!
+              .getFileHandle('data', web.FileSystemGetFileOptions(create: true))
+              .toDart;
+          final writable = await file.createWritable().toDart;
+          for (var i = 0; i < 64; i++) {
+            await writable.write(chunk.toJS).toDart;
+          }
+          await writable.close().toDart;
+
+          // The copy is the browser's pipe from file to file: a byte that
+          // reached the page went through one of the calls [_PageBytes]
+          // counts. The heap is read once before and once after the copy, each
+          // quiet (see [_quietHeapBytes]): a collection forced while the pipe
+          // runs killed Chromium 92's page, so none is forced during the copy.
+          // Chrome runs with --enable-precise-memory-info (dart_test.yaml):
+          // without it, one collection can leave `performance.memory` on the
+          // same bucket, so a single read after one collection is stale.
+          final start = _quietHeapBytes('before the copy');
+          final pageBytes = _PageBytes();
+          try {
+            await volumes.copyTo('big', volumes, 'big2');
+          } finally {
+            pageBytes.restore();
+          }
+          final end = _quietHeapBytes('after the copy');
+
+          expect(
+            pageBytes.calls,
+            isEmpty,
+            reason: 'the copy moved bytes through the page',
+          );
+          expect(
+            end - start,
+            lessThan(16 * 1024 * 1024),
+            reason: 'the copy left the file, or part of it, in the page',
+          );
+        },
+        timeout: t(60),
+        skip: _noGcReason(),
+      );
+
+      test(
+        'B5: a write that fails mid-copy aborts its writer, so the sweep from '
+        'the same page removes the half copy',
+        () async {
+          final source = await volumes.create(
+            'wr',
+            form: VolumeForm.directory,
+          ) as VolumeOpfsDirectory;
+          if (!indexedDbBackendCanCreateWritable()) {
+            await expectLater(
+              volumes.copyTo('wr', volumes, 'wr2'),
+              throwsA(isA<CapabilityMissingError>()),
+            );
+            expect(await volumes.keys('wr2'), isEmpty);
+            return;
+          }
+          await _writeFile(
+            source.path,
+            'data',
+            List.filled(9 * 1024 * 1024, 7),
+          );
+          final failing = _FailRead();
+          try {
+            await expectLater(
+              volumes.copyTo('wr', volumes, 'wr2'),
+              throwsA(anything),
+            );
+          } finally {
+            failing.restore();
+          }
+
+          await backend.capabilities.leftovers!.sweep();
+          expect(
+            await _incarnationFolders(databaseName),
+            hasLength(1),
+            reason:
+                'only the source remains: a writer left open would keep the '
+                'half copy',
+          );
+        },
+        timeout: t(60),
+      );
+
+      test('N3: a source record whose folder is missing is damage: the copy throws '
+          'naming the key and commits nothing', () async {
+        final source = await volumes.create(
+          'gone',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        await _removeFolder(source.path);
+
+        if (!indexedDbBackendCanCreateWritable()) {
+          await expectLater(
+            volumes.copyTo('gone', volumes, 'gone2'),
+            throwsA(isA<CapabilityMissingError>()),
+          );
+        } else {
+          await expectLater(
+            volumes.copyTo('gone', volumes, 'gone2'),
+            throwsA(
+              isA<CorruptedMetadataError>().having(
+                (error) => error.key,
+                'key',
+                'gone',
+              ),
+            ),
+          );
+        }
+        expect(await volumes.keys('gone2'), isEmpty);
+      }, timeout: t(20));
+
+      test('law 8: moveBucket carries a folder volume and deletePrefix leaves '
+          'it alone, while clearBucket removes it', () async {
+        final cellar = Cellar(
+          name: '${databaseName}_carry',
+          buckets: {
+            'main': const BucketConfig(),
+            'other': const BucketConfig(),
+          },
+          defaultBucket: 'main',
+        );
+        await cellar.open();
+        addTearDown(cellar.dispose);
+        await cellar.volumes.create('p/a', form: VolumeForm.directory);
+        await cellar.volumes.create('p/b', form: VolumeForm.directory);
+
+        if (!indexedDbBackendCanCreateWritable()) {
+          await expectLater(
+            cellar.moveBucket(fromBucket: 'main', toBucket: 'other'),
+            throwsA(isA<CapabilityMissingError>()),
+          );
+          expect(await cellar.volumes.list(), ['p/a', 'p/b']);
+          expect(await cellar.volumes.list(bucket: 'other'), isEmpty);
+          return;
+        }
+
+        await cellar.moveBucket(fromBucket: 'main', toBucket: 'other');
+        expect(await cellar.volumes.list(bucket: 'other'), ['p/a', 'p/b']);
+        expect(await cellar.volumes.list(), isEmpty);
+
+        await cellar.deletePrefix('p/', bucket: 'other');
+        expect(await cellar.volumes.list(bucket: 'other'), ['p/a', 'p/b']);
+
+        await cellar.clearBucket('other');
+        expect(await cellar.volumes.list(bucket: 'other'), isEmpty);
+      }, timeout: t(20));
+
+      test('law 9: with getDirectory hidden a folder create throws '
+          'CapabilityMissingError and puts no record', () async {
+        final storage = globalContext
+            .getProperty<JSObject>('navigator'.toJS)
+            .getProperty<JSObject>('storage'.toJS);
+        final original = storage.getProperty<JSAny?>('getDirectory'.toJS);
+        storage.setProperty('getDirectory'.toJS, null);
+        try {
+          await expectLater(
+            volumes.create('hidden', form: VolumeForm.directory),
+            throwsA(isA<CapabilityMissingError>()),
+          );
+        } finally {
+          storage.setProperty('getDirectory'.toJS, original);
+        }
+        expect(await volumes.keys('hidden'), isEmpty);
+      }, timeout: t(10));
+
+      test('law 10: a registry record with an unknown form is a '
+          'CorruptedMetadataError naming the key, not a crash', () async {
+        // The backend opens its database, and with it the registry store, on
+        // first use: the raw open below must find the database made.
+        await volumes.keys('');
+        final opened = Completer<web.IDBDatabase>();
+        final request = _factory.open(databaseName);
+        request.onsuccess = (web.Event event) {
+          opened.complete(request.result as web.IDBDatabase);
+        }.toJS;
+        final db = await opened.future.boundedStep(
+          _bound,
+          'the raw registry database opens',
+        );
+        final tx = db.transaction('reserved'.toJS, 'readwrite');
+        final done = Completer<void>();
+        tx.oncomplete = (web.Event event) {
+          done.complete();
+        }.toJS;
+        final record = JSObject()
+          ..setProperty('databaseName'.toJS, 'x'.toJS)
+          ..setProperty('form'.toJS, 'weird'.toJS);
+        tx.objectStore('reserved').put(record, 'volumes/odd'.toJS);
+        await done.future.boundedStep(_bound, 'the registry record commits');
+        db.close();
+
+        await expectLater(
+          volumes.size('odd'),
+          throwsA(
+            isA<CorruptedMetadataError>().having(
+              (error) => error.key,
+              'key',
+              'odd',
+            ),
+          ),
+        );
+      }, timeout: t(10));
+    });
+
+    group('forms', () {
+      JSObject storageManager() => globalContext
+          .getProperty<JSObject>('navigator'.toJS)
+          .getProperty<JSObject>('storage'.toJS);
+
+      test('on Chrome both forms are hosted', () async {
+        expect(await volumes.forms(), {
+          VolumeForm.indexedDb,
+          VolumeForm.directory,
+        });
+      });
+
+      test('with getDirectory absent only IndexedDB is hosted', () async {
+        final storage = storageManager();
+        final original = storage.getProperty<JSAny?>('getDirectory'.toJS);
+        storage.setProperty('getDirectory'.toJS, null);
+        try {
+          expect(await volumes.forms(), {VolumeForm.indexedDb});
+        } finally {
+          storage.setProperty('getDirectory'.toJS, original);
+        }
+      });
+
+      test('with getDirectory refusing, as in a private window, only IndexedDB '
+          'is hosted', () async {
+        final storage = storageManager();
+        final original = storage.getProperty<JSAny?>('getDirectory'.toJS);
+        storage.setProperty(
+          'getDirectory'.toJS,
+          (() => Future<JSAny?>.error(StateError('refused')).toJS).toJS,
+        );
+        try {
+          expect(await volumes.forms(), {VolumeForm.indexedDb});
+        } finally {
+          storage.setProperty('getDirectory'.toJS, original);
+        }
+      });
+    });
+
+    group('the cache root', () {
+      test('a bucket with purgeable is not refused a volume on web, where the '
+          'flag changes nothing', () async {
+        final cellar = Cellar(
+          name: '${databaseName}_cache',
+          buckets: {
+            'main': const BucketConfig(),
+            'thumbs': BucketConfig(
+              lifecycle: const Lifecycle.cache(maxBytes: 1024),
+            ),
+          },
+          defaultBucket: 'main',
+        );
+        await cellar.open();
+        addTearDown(cellar.dispose);
+
+        final volume = await cellar.volumes.create('db/a', bucket: 'thumbs');
+
+        expect(volume, isA<VolumeIndexedDb>());
+        expect(await cellar.volumes.list(bucket: 'thumbs'), ['db/a']);
+        await cellar.volumes.copy(
+          'db/a',
+          'db/b',
+          bucket: 'thumbs',
+          toBucket: 'thumbs',
+        );
+        expect(await cellar.volumes.list(bucket: 'thumbs'), ['db/a', 'db/b']);
+      });
+    });
+
     group('the operations', () {
       test('at answers the same database for the same key, and another for '
           'another key and for another bucket', () async {
@@ -308,7 +891,7 @@ void runVolumesBattery() {
             final answers = await Future.wait([
               volumes.create(key),
               other.capabilities.volumes!.create(key),
-            ]).timeout(_bound);
+            ]).boundedStep(_bound, 'every concurrent call finishes');
             expect(answers[0], answers[1], reason: 'round $i made two volumes');
           }
         },
@@ -341,6 +924,50 @@ void runVolumesBattery() {
         expect(await volumes.keys(''), ['k']);
         expect(await backend.list(''), isEmpty);
       });
+
+      test('F3: a volume record keeps a property this build does not know '
+          'through a move and a copy', () async {
+        final source = await volumes.create('src') as VolumeIndexedDb;
+        await engineOpens(source.databaseName);
+        final planted =
+            ((await rawGet(
+                      databaseName,
+                      'reserved',
+                      'volumes/src'.toJS,
+                    ))!.dartify()!
+                    as Map)
+                .cast<String, Object?>()
+              ..['futureField'] = 'kept';
+        await rawPut(
+          databaseName,
+          'reserved',
+          'volumes/src'.toJS,
+          planted.jsify() as JSObject,
+        );
+
+        await volumes.moveTo('src', volumes, 'moved');
+        final moved =
+            ((await rawGet(
+                      databaseName,
+                      'reserved',
+                      'volumes/moved'.toJS,
+                    ))!.dartify()!
+                    as Map)
+                .cast<String, Object?>();
+        expect(moved['futureField'], 'kept', reason: 'move');
+        expect(moved['databaseName'], source.databaseName);
+
+        await volumes.copyTo('moved', volumes, 'copied');
+        final copied =
+            ((await rawGet(
+                      databaseName,
+                      'reserved',
+                      'volumes/copied'.toJS,
+                    ))!.dartify()!
+                    as Map)
+                .cast<String, Object?>();
+        expect(copied['futureField'], 'kept', reason: 'copy');
+      }, timeout: t(30));
 
       for (final (label, toOther) in [
         ('in a bucket', false),
@@ -421,10 +1048,8 @@ void runVolumesBattery() {
           );
           expect(await _databaseNames(), unorderedEquals(before));
           expect(
-            (await _storeKeys(
-              databaseName,
-              'volumes',
-            )).where((key) => key.startsWith('.tombstone/')),
+            (await _reservedVolumeKeys(databaseName))
+                .where((key) => key.startsWith('.tombstone/')),
             isEmpty,
           );
         },
@@ -445,29 +1070,64 @@ void runVolumesBattery() {
         final first = await volumes.create('db/a') as VolumeIndexedDb;
         final engine = await engineOpens(first.databaseName);
 
-        await volumes.delete('db/a').timeout(_bound);
+        await volumes.delete('db/a').boundedStep(_bound, 'the delete finishes');
 
         final second = await volumes.create('db/a') as VolumeIndexedDb;
         expect(second.databaseName, isNot(first.databaseName));
         expect(
-          await _storeKeys(databaseName, 'volumes'),
+          await _reservedVolumeKeys(databaseName),
           contains('.tombstone/${first.databaseName}'),
         );
         expect(await _engineCounts(engine), 1);
 
         engine.close();
         held.remove(engine);
-        await _eventually(
-          () async => !(await _databaseNames()).contains(first.databaseName),
-          'the removal of the database once the connection closed',
+        await indexedDbBackendSettled(backend);
+        expect(await _databaseNames(), isNot(contains(first.databaseName)));
+        expect(await _tombstoneKeys(databaseName), isEmpty);
+      });
+
+      test('size answers for the deleted key and another live volume while '
+          'the delete is blocked', () async {
+        final blocked = await volumes.create('db/blocked') as VolumeIndexedDb;
+        final blocker = await engineOpens(blocked.databaseName);
+        final live = await volumes.create('db/live') as VolumeIndexedDb;
+        await engineOpens(live.databaseName, bytes: 25);
+
+        await volumes
+            .delete('db/blocked')
+            .boundedStep(_bound, 'the delete finishes');
+
+        expect(
+          await volumes
+              .size('db/blocked')
+              .boundedStep(_bound, 'the deleted key answers'),
+          0,
         );
-        await _eventually(
-          () async => !(await _storeKeys(
-            databaseName,
-            'volumes',
-          )).any((key) => key.startsWith('.tombstone/')),
-          'the removal of the tombstone',
+        expect(
+          await volumes
+              .size('db/live')
+              .boundedStep(_bound, 'the live key answers'),
+          25,
         );
+        expect(await _engineCounts(blocker), 1);
+      });
+
+      test('copy of a live volume answers while a delete is blocked', () async {
+        final blocked = await volumes.create('db/blocked') as VolumeIndexedDb;
+        await engineOpens(blocked.databaseName);
+        final live = await volumes.create('db/live') as VolumeIndexedDb;
+        await engineOpens(live.databaseName, bytes: 12);
+
+        await volumes
+            .delete('db/blocked')
+            .boundedStep(_bound, 'the delete finishes');
+
+        await volumes
+            .copyTo('db/live', volumes, 'db/copy')
+            .boundedStep(_bound, 'the copy finishes');
+        final copy = await volumes.create('db/copy') as VolumeIndexedDb;
+        expect(await _engineReads(copy.databaseName), 12);
       });
 
       test('the sweep of a reopen removes the database a tombstone names, '
@@ -478,31 +1138,75 @@ void runVolumesBattery() {
         await _plantTombstone(databaseName, volume.databaseName);
 
         final reopened = open(databaseName);
-        await reopened.sweepTombstones().timeout(_bound);
+        await reopened.capabilities.leftovers!.sweep().boundedStep(
+          _bound,
+          'the tombstone sweep finishes',
+        );
         expect(await _engineCounts(engine), 1);
         expect(
-          await _storeKeys(databaseName, 'volumes'),
+          await _reservedVolumeKeys(databaseName),
           contains('.tombstone/${volume.databaseName}'),
         );
 
         engine.close();
         held.remove(engine);
-        await _eventually(
-          () async => !(await _databaseNames()).contains(volume.databaseName),
-          'the removal of the database',
-        );
-        await _eventually(
-          () async => !(await _storeKeys(
-            databaseName,
-            'volumes',
-          )).any((key) => key.startsWith('.tombstone/')),
-          'the removal of the tombstone',
-        );
+        await indexedDbBackendSettled(reopened);
+        expect(await _databaseNames(), isNot(contains(volume.databaseName)));
+        expect(await _tombstoneKeys(databaseName), isEmpty);
       });
 
+      test(
+        'a sweep that meets a blocked database leaves its removal tracked',
+        () async {
+          final volume = await volumes.create('db/a') as VolumeIndexedDb;
+          final engine = await engineOpens(volume.databaseName);
+          await backend.dispose();
+          await _plantTombstone(databaseName, volume.databaseName);
+          final reopened = open(databaseName);
+          await reopened.capabilities.leftovers!.sweep().boundedStep(
+            _bound,
+            'the sweep returns while the database is blocked',
+          );
+          expect(
+            await _reservedVolumeKeys(databaseName),
+            contains('.tombstone/${volume.databaseName}'),
+          );
+          final settled = indexedDbBackendSettled(reopened);
+          var isSettled = false;
+          unawaited(settled.then((_) => isSettled = true));
+          await eventLoopTurn();
+          expect(
+            isSettled,
+            isFalse,
+            reason: 'the removal settled while the delete was blocked',
+          );
+
+          final probe = _TombstoneDeleteProbe(databaseName);
+          try {
+            engine.close();
+            held.remove(engine);
+            await settled.boundedStep(_bound, 'the removal settles');
+            expect(
+              probe.hit,
+              isTrue,
+              reason: 'settled returned before the tombstone was deleted',
+            );
+            expect(
+              await _databaseNames(),
+              isNot(contains(volume.databaseName)),
+            );
+            expect(await _tombstoneKeys(databaseName), isEmpty);
+          } finally {
+            probe.restore();
+          }
+        },
+      );
+
       test('delete of a key with none is no error', () async {
-        await volumes.delete('nothing/here').timeout(_bound);
-        expect(await _storeKeys(databaseName, 'volumes'), isEmpty);
+        await volumes
+            .delete('nothing/here')
+            .boundedStep(_bound, 'the delete finishes');
+        expect(await _reservedVolumeKeys(databaseName), isEmpty);
       });
     });
 
@@ -527,23 +1231,38 @@ void runVolumesBattery() {
           other.capabilities.volumes!,
           'db/copy',
         );
-        await reached.future.timeout(_bound);
-        final tombstones = (await _storeKeys(
-          otherName,
-          'volumes',
-        )).where((key) => key.startsWith('.tombstone/'));
+        await reached.future.boundedStep(
+          _bound,
+          'the held call reaches its hold',
+        );
+        final tombstones = (await _reservedVolumeKeys(otherName))
+            .where((key) => key.startsWith('.tombstone/'));
         expect(tombstones, hasLength(1));
         final half = tombstones.single.substring('.tombstone/'.length);
+        // The copy is alive, and its tombstone is two days old: a copy's life
+        // is its Web Lock, never the age of its tombstone (plan A8, group 2).
+        await _plantTombstone(
+          otherName,
+          half,
+          kind: 'copy',
+          putAt: DateTime.now().subtract(const Duration(days: 2)),
+        );
 
-        await open(otherName).sweepTombstones().timeout(_bound);
-        expect(await _databaseNames(), contains(half));
+        await open(otherName).capabilities.leftovers!
+            .sweep()
+            .boundedStep(_bound, 'the tombstone sweep finishes');
         expect(
-          await _storeKeys(otherName, 'volumes'),
+          await _databaseNames(),
+          contains(half),
+          reason: 'a live copy whose tombstone is old is not swept',
+        );
+        expect(
+          await _reservedVolumeKeys(otherName),
           contains('.tombstone/$half'),
         );
 
         release.complete();
-        await copy.timeout(_bound);
+        await copy.boundedStep(_bound, 'the copy finishes');
         final made = await other.capabilities.volumes!.create(
           'db/copy',
         ) as VolumeIndexedDb;
@@ -560,9 +1279,9 @@ void runVolumesBattery() {
         final other = open(otherName);
         volumeCopyBeforeCommit = (destKey) async {
           volumeCopyBeforeCommit = null;
-          for (final key in await _storeKeys(otherName, 'volumes')) {
+          for (final key in await _reservedVolumeKeys(otherName)) {
             if (key.startsWith('.tombstone/')) {
-              await _deleteRecord(otherName, 'volumes', key);
+              await _deleteVolumeRecord(otherName, key);
             }
           }
         };
@@ -574,13 +1293,13 @@ void runVolumesBattery() {
         );
 
         expect(await other.capabilities.volumes!.keys(''), isEmpty);
-        expect(await _storeKeys(otherName, 'volumes'), isEmpty);
+        expect(await _reservedVolumeKeys(otherName), isEmpty);
       });
     });
 
     group('the sweep of tombstones', () {
-      test('removes a delete\'s at once and a copy\'s only when it is a day '
-          'old', () async {
+      test('removes a delete\'s at once, and a copy\'s when no instance holds '
+          'its lock, however old its tombstone', () async {
         Future<String> leftover(String key) async {
           final volume = await volumes.create(key) as VolumeIndexedDb;
           final engine = await engineOpens(volume.databaseName);
@@ -591,12 +1310,25 @@ void runVolumesBattery() {
 
         final oldCopy = await leftover('x/oldcopy');
         final youngCopy = await leftover('x/youngcopy');
+        final liveCopy = await leftover('x/livecopy');
         final freshDelete = await leftover('x/delete');
         await backend.dispose();
-        await _deleteRecord(databaseName, 'volumes', 'x/oldcopy');
-        await _deleteRecord(databaseName, 'volumes', 'x/youngcopy');
-        await _deleteRecord(databaseName, 'volumes', 'x/delete');
+        await _deleteVolumeRecord(databaseName, 'x/oldcopy');
+        await _deleteVolumeRecord(databaseName, 'x/youngcopy');
+        await _deleteVolumeRecord(databaseName, 'x/livecopy');
+        await _deleteVolumeRecord(databaseName, 'x/delete');
         final now = DateTime.now();
+        await _plantTombstone(
+          databaseName,
+          liveCopy,
+          kind: 'copy',
+          putAt: now.subtract(const Duration(days: 2)),
+        );
+        // The copy runs in this tab: its lock is held, however old its tombstone.
+        final liveLock = await holdLock(
+          globalLockManager()!,
+          copyLockName(databaseName, liveCopy),
+        );
         await _plantTombstone(
           databaseName,
           oldCopy,
@@ -611,42 +1343,178 @@ void runVolumesBattery() {
         );
         await _plantTombstone(databaseName, freshDelete);
 
-        await open(databaseName).sweepTombstones().timeout(_bound);
+        await open(databaseName).capabilities.leftovers!
+            .sweep()
+            .boundedStep(_bound, 'the tombstone sweep finishes');
 
-        await _eventually(
-          () async {
-            final names = await _databaseNames();
-            return !names.contains(oldCopy) &&
-                !names.contains(freshDelete) &&
-                names.contains(youngCopy);
+        final names = await _databaseNames();
+        expect(names, isNot(contains(oldCopy)));
+        expect(names, isNot(contains(freshDelete)));
+        expect(names, isNot(contains(youngCopy)));
+        expect(names, contains(liveCopy));
+        expect(
+          (await _reservedVolumeKeys(databaseName))
+              .where((key) => key.startsWith('.tombstone/')),
+          ['.tombstone/$liveCopy'],
+        );
+        await liveLock!();
+      });
+
+      test(
+        'law 11: the copy retention and the leftover sweeps read the '
+        'trusted time, so a copy in flight survives a device clock at 2030',
+        () async {
+          final volume = await volumes.create('x/incopy') as VolumeIndexedDb;
+          final engine = await engineOpens(volume.databaseName);
+          engine.close();
+          held.remove(engine);
+          await backend.dispose();
+          await _deleteVolumeRecord(databaseName, 'x/incopy');
+          final today = DateTime.now().toUtc();
+          await _plantTombstone(
+            databaseName,
+            volume.databaseName,
+            kind: 'copy',
+            putAt: today,
+          );
+
+          _shadowLocks();
+          addTearDown(_restoreLocks);
+          expect(globalLockManager(), isNull);
+          final ahead = IndexedDbBackend(
+            databaseName: databaseName,
+            clock: _DeviceClock(DateTime.utc(2030, 1, 1)),
+          );
+          addTearDown(ahead.dispose);
+          await ahead.capabilities.leftovers!
+              .sweep(deletionNow: today)
+              .boundedStep(_bound, 'the tombstone sweep finishes');
+
+          expect(
+            await _databaseNames(),
+            contains(volume.databaseName),
+            reason: 'the trusted time is today; the copy started today',
+          );
+          expect(
+            (await _reservedVolumeKeys(databaseName))
+                .where((key) => key.startsWith('.tombstone/')),
+            ['.tombstone/${volume.databaseName}'],
+          );
+
+          // A sweep with no time keeps what would need one, whatever the
+          // device clock says.
+          await ahead.capabilities.leftovers!.sweep().boundedStep(
+            _bound,
+            'the tombstone sweep finishes',
+          );
+          expect(
+            await _databaseNames(),
+            contains(volume.databaseName),
+            reason: 'no time: a copy tombstone is kept',
+          );
+
+          // Two days after the copy started, the retention takes it.
+          await ahead.capabilities.leftovers!
+              .sweep(deletionNow: today.add(const Duration(days: 2)))
+              .boundedStep(_bound, 'the tombstone sweep finishes');
+          expect(await _databaseNames(), isNot(contains(volume.databaseName)));
+        },
+      );
+
+      test('law 12: a caller-built IndexedDbBackend under Cellar.withBackends '
+          'keeps a fresh copy tombstone when the facade has trustedNow and the '
+          'device clock is four years ahead', () async {
+        final volume = await volumes.create('x/trusted') as VolumeIndexedDb;
+        final engine = await engineOpens(volume.databaseName);
+        engine.close();
+        held.remove(engine);
+        await backend.dispose();
+        await _deleteVolumeRecord(databaseName, 'x/trusted');
+        final today = DateTime.now().toUtc();
+        await _plantTombstone(
+          databaseName,
+          volume.databaseName,
+          kind: 'copy',
+          putAt: today,
+        );
+
+        _shadowLocks();
+        addTearDown(_restoreLocks);
+        expect(globalLockManager(), isNull);
+        final ahead = IndexedDbBackend(
+          databaseName: databaseName,
+          clock: _DeviceClock(today.add(const Duration(days: 1460))),
+        );
+        addTearDown(ahead.dispose);
+        var sourceNow = today;
+        var askAfterAdvance = false;
+        final advancedAsked = Completer<void>();
+        final evicted = Completer<void>();
+        final nextEviction = Completer<void>();
+        final cellar = Cellar.withBackends(
+          {'main': ahead},
+          defaultBucket: 'main',
+          lifecycles: {
+            'main': Lifecycle(
+              maxBytes: 10,
+              runInterval: const Duration(milliseconds: 20),
+              onEvicted: (bucket, entry, reason) {
+                if (!evicted.isCompleted) {
+                  evicted.complete();
+                } else if (!nextEviction.isCompleted) {
+                  nextEviction.complete();
+                }
+              },
+            ),
           },
-          'the removal of the old copy and of the delete, and not of the young copy',
+          trustedNow: () async {
+            if (askAfterAdvance && !advancedAsked.isCompleted) {
+              advancedAsked.complete();
+            }
+            return sourceNow;
+          },
+        );
+        await cellar.open();
+        addTearDown(cellar.dispose);
+        await cellar.write('k1', Uint8List(10));
+        await cellar.write('k2', Uint8List(10));
+        await evicted.future.boundedStep(
+          const Duration(seconds: 5),
+          'the timer tick evicts',
+        );
+
+        expect(
+          await _databaseNames(),
+          contains(volume.databaseName),
+          reason: 'the trusted time is today; the copy started today',
         );
         expect(
-          (await _storeKeys(
-            databaseName,
-            'volumes',
-          )).where((key) => key.startsWith('.tombstone/')),
-          ['.tombstone/$youngCopy'],
+          (await _reservedVolumeKeys(databaseName))
+              .where((key) => key.startsWith('.tombstone/')),
+          contains('.tombstone/${volume.databaseName}'),
+        );
+
+        sourceNow = today.add(const Duration(days: 2));
+        askAfterAdvance = true;
+        await advancedAsked.future.boundedStep(
+          const Duration(seconds: 5),
+          'trustedNow asks after the advance',
+        );
+        await cellar.write('k3', Uint8List(10));
+        await nextEviction.future.boundedStep(
+          const Duration(seconds: 5),
+          'the next timer tick evicts',
+        );
+        await indexedDbBackendSettled(ahead);
+        expect(
+          await _databaseNames(),
+          isNot(contains(volume.databaseName)),
+          reason: 'the trusted time two days later removes the copy session',
         );
       });
     });
 
     group('the schema', () {
-      test('a database a development build made at version 2 loses its '
-          'registry store, and takes volumes', () async {
-        await _makeOldDatabase(databaseName, 2, ['files', 'engines']);
-        final fresh = open(databaseName);
-
-        final volume = await fresh.capabilities.volumes!.create('db/a');
-
-        expect(volume, isA<VolumeIndexedDb>());
-        final (version, stores) = await _shapeOf(databaseName);
-        expect(version, 3);
-        expect(stores, ['files', 'volumes']);
-        expect(await fresh.capabilities.volumes!.keys(''), ['db/a']);
-      });
-
       test('a database made by 1.0.0, at version 1, opens and takes '
           'volumes', () async {
         await _makeOldDatabase(databaseName, 1, ['files']);
@@ -655,8 +1523,8 @@ void runVolumesBattery() {
         await fresh.capabilities.volumes!.create('db/a');
 
         final (version, stores) = await _shapeOf(databaseName);
-        expect(version, 3);
-        expect(stores, ['files', 'volumes']);
+        expect(version, 2);
+        expect(stores, ['files', 'objects', 'parts', 'reserved']);
       });
     });
 
@@ -678,33 +1546,24 @@ void runVolumesBattery() {
         failing.restore();
 
         expect(await other.capabilities.volumes!.keys(''), isEmpty);
-        final tombstones = (await _storeKeys(
-          otherName,
-          'volumes',
-        )).where((key) => key.startsWith('.tombstone/'));
+        final tombstones = (await _reservedVolumeKeys(otherName))
+            .where((key) => key.startsWith('.tombstone/'));
         expect(tombstones, hasLength(1));
         final half = tombstones.single.substring('.tombstone/'.length);
         expect(await _databaseNames(), contains(half));
 
-        // A copy's tombstone is left alone for a day, since a tab may still be
-        // filling the database.
-        await other.sweepTombstones().timeout(_bound);
-        expect(await _databaseNames(), contains(half));
-        await _plantTombstone(
-          otherName,
-          half,
-          kind: 'copy',
-          putAt: DateTime.now().subtract(const Duration(days: 2)),
+        // A copy that failed has released its Web Lock by the time its call
+        // returned, so one sweep removes the half copy.
+        await other.capabilities.leftovers!.sweep().boundedStep(
+          _bound,
+          'the tombstone sweep finishes',
         );
-        await other.sweepTombstones().timeout(_bound);
-        await _eventually(
-          () async => !(await _databaseNames()).contains(half),
-          'the removal of the half copy',
+        expect(
+          await _databaseNames(),
+          isNot(contains(half)),
+          reason: 'one sweep removes the half copy of a copy that returned',
         );
-        await _eventually(
-          () async => (await _storeKeys(otherName, 'volumes')).isEmpty,
-          'the removal of the tombstone',
-        );
+        expect(await _reservedVolumeKeys(otherName), isEmpty);
         expect(await _databaseNames(), contains(source.databaseName));
       });
     });
@@ -718,10 +1577,8 @@ void runVolumesBattery() {
           await volumes.delete('tombstone/x');
           await volumes.create('tombstone/y');
           expect(
-            (await _storeKeys(
-              databaseName,
-              'volumes',
-            )).where((key) => key.startsWith('.tombstone/')),
+            (await _reservedVolumeKeys(databaseName))
+                .where((key) => key.startsWith('.tombstone/')),
             isNotEmpty,
           );
 
@@ -764,8 +1621,11 @@ void runVolumesBattery() {
 /// A host of another substrate than IndexedDB.
 final class _OtherHost implements VolumeHost {
   @override
-  Future<Volume> create(String key) async =>
+  Future<Volume> create(String key, {VolumeForm? form}) async =>
       const VolumeDirectory(key: 'k', path: '/p');
+
+  @override
+  Future<Set<VolumeForm>> forms() async => const {};
 
   @override
   Future<List<String>> keys(String prefix) async => const [];
@@ -783,9 +1643,47 @@ final class _OtherHost implements VolumeHost {
   Future<void> moveTo(String key, VolumeHost dest, String destKey) async {}
 }
 
+/// Records whether a delete of the tombstone row of [name] was called.
+final class _TombstoneDeleteProbe {
+  _TombstoneDeleteProbe(this.name) {
+    _proto = globalContext
+        .getProperty<JSObject>('IDBObjectStore'.toJS)
+        .getProperty<JSObject>('prototype'.toJS);
+    _original = _proto.getProperty<JSFunction>('delete'.toJS);
+    final state = JSObject()..setProperty('hit'.toJS, false.toJS);
+    _state = state;
+    final factory = globalContext
+        .getProperty<JSFunction>('Function'.toJS)
+        .callAsConstructor<JSFunction>(
+          'original'.toJS,
+          'state'.toJS,
+          'return function (key) {'
+                  ' if (this.name === "reserved" &&'
+                  '     String(key).indexOf("volumes/.tombstone/$name") === 0) {'
+                  '   state.hit = true;'
+                  ' }'
+                  ' return original.apply(this, arguments); };'
+              .toJS,
+        );
+    _proto.setProperty(
+      'delete'.toJS,
+      factory.callAsFunction(null, _original, state) as JSFunction,
+    );
+  }
+
+  final String name;
+  late final JSObject _proto;
+  late final JSFunction _original;
+  late final JSObject _state;
+
+  bool get hit => (_state.getProperty<JSBoolean>('hit'.toJS)).toDart;
+
+  void restore() => _proto.setProperty('delete'.toJS, _original);
+}
+
 /// Makes the transaction that commits the copy to [key] abort, by patching
-/// `IDBObjectStore.put` of the page to throw for that key in the registry
-/// alone, until [restore].
+/// `IDBObjectStore.put` of the page to throw for that key in the reserved
+/// store alone, until [restore].
 final class _FailCommit {
   _FailCommit(this.key) {
     final proto = globalContext
@@ -797,7 +1695,7 @@ final class _FailCommit {
         .callAsConstructor<JSFunction>(
           'original'.toJS,
           'return function (value, key) {'
-                  ' if (key === "$key" && this.name === "volumes") {'
+                  ' if (key === "volumes/$key" && this.name === "reserved") {'
                   ' throw new DOMException("simulated", "DataError"); }'
                   ' return original.apply(this, arguments); };'
               .toJS,
@@ -815,4 +1713,263 @@ final class _FailCommit {
 
   /// Puts the browser's own `put` back; harmless when called again.
   void restore() => _proto.setProperty('put'.toJS, _original);
+}
+
+/// Counts every call that moves bytes between the page and a stream, a file
+/// or a Blob (a stream reader's `read`, a writer's `write`, a file stream's
+/// `write`, a Blob's `arrayBuffer` and `text`), until [restore].
+final class _PageBytes {
+  _PageBytes() {
+    _state = JSObject()..setProperty('calls'.toJS, <JSAny?>[].toJS);
+    final factory = globalContext
+        .getProperty<JSFunction>('Function'.toJS)
+        .callAsConstructor<JSFunction>(
+          'original'.toJS,
+          'name'.toJS,
+          'state'.toJS,
+          'return function () { state.calls.push(name);'
+                  ' return original.apply(this, arguments); };'
+              .toJS,
+        );
+    for (final (type, method) in const [
+      ('ReadableStreamDefaultReader', 'read'),
+      ('WritableStreamDefaultWriter', 'write'),
+      ('FileSystemWritableFileStream', 'write'),
+      ('Blob', 'arrayBuffer'),
+      ('Blob', 'text'),
+    ]) {
+      final constructor = globalContext.getProperty<JSObject?>(type.toJS);
+      if (constructor == null) continue;
+      final proto = constructor.getProperty<JSObject>('prototype'.toJS);
+      final original = proto.getProperty<JSFunction>(method.toJS);
+      proto.setProperty(
+        method.toJS,
+        factory.callAsFunction(null, original, '$type.$method'.toJS, _state)
+            as JSFunction,
+      );
+      _patched.add((proto, method, original));
+    }
+  }
+
+  late final JSObject _state;
+  final List<(JSObject, String, JSFunction)> _patched = [];
+
+  /// The calls made since the patch, by type and method.
+  List<String> get calls => [
+    for (final name
+        in _state.getProperty<JSArray<JSString>>('calls'.toJS).toDart)
+      name.toDart,
+  ];
+
+  /// Puts the browser's own methods back; harmless when called again.
+  void restore() {
+    for (final (proto, method, original) in _patched) {
+      proto.setProperty(method.toJS, original);
+    }
+  }
+}
+
+/// Forces a collection of the page's heap. Only called where [_noGcReason] is
+/// null: a page without `gc` cannot tell garbage from held bytes.
+void _collectGarbage() => globalContext.callMethod<JSAny?>('gc'.toJS);
+
+/// Why the heap law is not applicable here: null where the page exposes `gc`
+/// (Chrome, with `--js-flags=--expose-gc` from dart_test.yaml), and the reason
+/// otherwise.
+String? _noGcReason() => globalContext.has('gc')
+    ? null
+    : 'the page exposes no gc, so the heap counts garbage as well as held bytes: '
+          'this browser cannot tell them apart';
+
+/// Collections [_quietHeapBytes] makes at most before it fails.
+const int _quietCollections = 10;
+
+/// The page's heap once it is quiet: a collection, then a read, repeated until
+/// two reads in a row are equal. Each read is a new collection, so a number
+/// that stays the same means the heap has stopped moving. [when] names the
+/// point of the test in a failure. Fails when the heap does not settle within
+/// [_quietCollections] collections.
+double _quietHeapBytes(String when) {
+  var previous = double.nan;
+  for (var i = 0; i < _quietCollections; i++) {
+    _collectGarbage();
+    final now = _heapBytes();
+    if (now == previous) return now;
+    previous = now;
+  }
+  fail(
+    'the heap did not settle within $_quietCollections collections $when '
+    '(the last read was $previous bytes)',
+  );
+}
+
+/// The page's JavaScript heap in bytes, from `performance.memory` (Chrome).
+double _heapBytes() {
+  final memory = globalContext
+      .getProperty<JSObject>('performance'.toJS)
+      .getProperty<JSObject>('memory'.toJS);
+  return memory.getProperty<JSNumber>('usedJSHeapSize'.toJS).toDartDouble;
+}
+
+/// Makes every file of the page fail to stream after its first chunk, with an
+/// unreadable error, until `restore`: a copy that fails while it writes.
+final class _FailRead {
+  _FailRead() {
+    final proto = globalContext
+        .getProperty<JSObject>('File'.toJS)
+        .getProperty<JSObject>('prototype'.toJS);
+    _original = proto.getProperty<JSFunction>('stream'.toJS);
+    final factory = globalContext
+        .getProperty<JSFunction>('Function'.toJS)
+        .callAsConstructor<JSFunction>(
+          'original'.toJS,
+          'return function () {'
+                  ' const reader = original.apply(this, arguments).getReader();'
+                  ' let reads = 0;'
+                  ' return new ReadableStream({ async pull(controller) {'
+                  ' const part = await reader.read();'
+                  ' if (part.done) { controller.close(); return; }'
+                  ' reads += 1;'
+                  ' if (reads === 2) {'
+                  ' controller.error(new DOMException("simulated", "NotReadableError"));'
+                  ' return; }'
+                  ' controller.enqueue(part.value); } }); };'
+              .toJS,
+        );
+    proto.setProperty(
+      'stream'.toJS,
+      factory.callAsFunction(null, _original) as JSFunction,
+    );
+    _proto = proto;
+  }
+
+  late final JSObject _proto;
+  late final JSFunction _original;
+
+  /// Puts the browser's own `stream` back; harmless when called again.
+  void restore() => _proto.setProperty('stream'.toJS, _original);
+}
+
+/// The folder at [path] below the origin's root, or null when there is none.
+Future<web.FileSystemDirectoryHandle?> _folderAt(String path) async {
+  var folder = await web.window.navigator.storage.getDirectory().toDart;
+  for (final segment in path.split('/')) {
+    try {
+      folder = await folder.getDirectoryHandle(segment).toDart;
+    } catch (_) {
+      return null;
+    }
+  }
+  return folder;
+}
+
+/// Removes the folder at [path] below the origin's root, when it is there.
+Future<void> _removeFolder(String path) async {
+  final parts = path.split('/');
+  final parent = await _folderAt(parts.sublist(0, parts.length - 1).join('/'));
+  if (parent == null) return;
+  try {
+    await parent
+        .removeEntry(parts.last, web.FileSystemRemoveOptions(recursive: true))
+        .toDart;
+  } catch (_) {
+    // A folder a worker still holds stays; the sweep takes it later.
+  }
+}
+
+/// The names of the incarnation folders the bucket database [databaseName]
+/// has under the folder volumes, sorted.
+Future<List<String>> _incarnationFolders(String databaseName) async {
+  final folder = await _folderAt(
+    'cellar-volumes/d-${Uri.encodeComponent(databaseName)}',
+  );
+  if (folder == null) return [];
+  final names = <String>[];
+  // The folder's async iterator, read through JavaScript: package:web does not
+  // type `values()` on the handle yet.
+  final entries = folder.callMethod<JSObject>('values'.toJS);
+  while (true) {
+    final next = await entries
+        .callMethod<JSPromise<JSObject>>('next'.toJS)
+        .toDart;
+    if ((next.getProperty<JSBoolean>('done'.toJS)).toDart) break;
+    final handle = next.getProperty<JSObject>('value'.toJS);
+    names.add((handle.getProperty<JSString>('name'.toJS)).toDart);
+  }
+  names.sort();
+  return names;
+}
+
+/// Writes [bytes] as the file [name] of the folder at [path].
+Future<void> _writeFile(String path, String name, List<int> bytes) async {
+  final folder = await _folderAt(path);
+  final file = await folder!
+      .getFileHandle(name, web.FileSystemGetFileOptions(create: true))
+      .toDart;
+  final writable = await file.createWritable().toDart;
+  await writable.write(Uint8List.fromList(bytes).toJS).toDart;
+  await writable.close().toDart;
+}
+
+/// The bytes of the file [name] of the folder at [path].
+Future<List<int>> _readFile(String path, String name) async {
+  final folder = await _folderAt(path);
+  final file = await folder!.getFileHandle(name).toDart;
+  final blob = await file.getFile().toDart;
+  final buffer = await blob.arrayBuffer().toDart;
+  return buffer.toDart.asUint8List();
+}
+
+/// A worker that opens a synchronous handle on a file of a folder and holds it
+/// until told to close it. Plain JavaScript, so no Dart worker is compiled.
+const _holdingWorkerSource = r'''
+self.onmessage = async (e) => {
+  try {
+    if (e.data.op === 'probe') {
+      const has =
+        typeof self.FileSystemFileHandle !== 'undefined' &&
+        typeof self.FileSystemFileHandle.prototype.createSyncAccessHandle ===
+          'function';
+      self.postMessage(has ? 'yes' : 'no');
+    } else if (e.data.op === 'open') {
+      let dir = await navigator.storage.getDirectory();
+      for (const seg of e.data.path.split('/')) {
+        dir = await dir.getDirectoryHandle(seg);
+      }
+      const fh = await dir.getFileHandle('data', { create: true });
+      self.handle = await fh.createSyncAccessHandle();
+      self.postMessage('open');
+    } else if (e.data.op === 'close') {
+      self.handle.close();
+      self.postMessage('closed');
+    }
+  } catch (err) {
+    self.postMessage('error: ' + err.name + ' ' + err.message);
+  }
+};
+''';
+
+web.Worker _holdingWorker() {
+  final blob = web.Blob(
+    [_holdingWorkerSource.toJS].toJS,
+    web.BlobPropertyBag(type: 'text/javascript'),
+  );
+  return web.Worker(web.URL.createObjectURL(blob).toJS);
+}
+
+/// Posts [message] to [worker] and answers its one reply.
+Future<String> _workerAsk(web.Worker worker, JSObject message) {
+  final reply = Completer<String>();
+  worker.onmessage = (web.MessageEvent event) {
+    if (!reply.isCompleted) reply.complete((event.data! as JSString).toDart);
+  }.toJS;
+  worker.postMessage(message);
+  return reply.future.boundedStep(_bound, 'the worker answers its reply');
+}
+
+JSObject _message(String op, [String? path]) {
+  final message = JSObject();
+  message.setProperty('op'.toJS, op.toJS);
+  if (path != null) message.setProperty('path'.toJS, path.toJS);
+  return message;
 }

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 
 import 'contract_check.dart';
 import 'expect.dart';
@@ -43,10 +43,18 @@ final class SameKeyConformance {
     required this.create,
     required this.serialisesStreams,
     this.reportsProgress = true,
+    this.checkBound = defaultCheckBound,
+    this.timeFactor = 1,
   });
 
   /// A fresh, empty stack for each check.
   final FutureOr<SameKeyStack> Function() create;
+
+  /// How long one check may run before it fails naming itself, at a desk.
+  final Duration checkBound;
+
+  /// Multiplies [checkBound], for a machine slower than a desk.
+  final double timeFactor;
 
   /// Whether the stack holds a key from the start of a streamed write to its
   /// end, so that a second write of the key waits for the first one's stream
@@ -59,8 +67,8 @@ final class SameKeyConformance {
   final bool serialisesStreams;
 
   /// Whether the stack's `writeStream` calls `onProgress`. False for a
-  /// backend that does not; the checks then give a write a few turns of the
-  /// event queue to take a chunk in, instead of waiting for its report.
+  /// backend that does not; [StreamedWrite.feedFirstHalf] still returns once
+  /// the writer has asked for the next chunk, without waiting for its report.
   final bool reportsProgress;
 
   /// Every check, in order.
@@ -75,6 +83,7 @@ final class SameKeyConformance {
       serialisesStreams: serialisesStreams,
       reportsProgress: reportsProgress,
     ),
+    bound: checkBound * timeFactor,
   );
 
   /// Runs every check and reports; asserts nothing.
@@ -106,7 +115,7 @@ final class StreamedWrite {
     outcome = backend
         .writeStream(
           key,
-          _controller.stream,
+          _body(),
           WriteOptions(
             contentType: type,
             metadata: metadata,
@@ -123,11 +132,18 @@ final class StreamedWrite {
   /// What the write sends in all.
   final Uint8List bytes;
 
-  /// Whether the backend reports progress; when not, [feedFirstHalf] waits a
-  /// few turns of the event queue instead.
+  /// Whether the backend reports progress; when not, [feedFirstHalf] returns
+  /// once the writer has asked for more, without waiting for its report.
   final bool reportsProgress;
 
-  final StreamController<List<int>> _controller = StreamController();
+  /// Asked for a feed or a finish.
+  final Completer<void> _begin = Completer<void>();
+
+  /// Asked for the finish.
+  final Completer<void> _rest = Completer<void>();
+
+  /// The writer has asked for the chunk after the first half.
+  final Completer<void> _askedForMore = Completer<void>();
 
   /// The error the write ended with, or null; completes when the write ends.
   late final Future<Object?> outcome;
@@ -135,18 +151,30 @@ final class StreamedWrite {
   Completer<void>? _wake;
 
   int get _half => bytes.length ~/ 2;
-  bool _firstHalfSent = false;
+  bool _halved = false;
 
-  /// Sends the first half and returns once the writer has taken it in.
-  Future<void> feedFirstHalf() async {
-    _firstHalfSent = true;
-    _controller.add(bytes.sublist(0, _half));
-    if (!reportsProgress) {
-      for (var i = 0; i < 20; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+  Stream<List<int>> _body() async* {
+    await _begin.future;
+    if (!_halved) {
+      yield bytes;
       return;
     }
+    yield bytes.sublist(0, _half);
+    // Runs only once the writer wants the next chunk: a writer that holds its
+    // subscription paused while it works keeps this generator at the yield.
+    if (!_askedForMore.isCompleted) _askedForMore.complete();
+    await _rest.future;
+    yield bytes.sublist(_half);
+  }
+
+  /// Sends the first half and returns once the writer has been given it and
+  /// has asked for more, or the write ended on the first half.
+  Future<void> feedFirstHalf() async {
+    _halved = true;
+    _begin.complete();
+    await Future.any<void>([_askedForMore.future, outcome.then<void>((_) {})])
+        .timeout(sameKeyBound);
+    if (!reportsProgress) return;
     while (_seen < _half) {
       _wake = Completer<void>();
       await _wake!.future.timeout(sameKeyBound);
@@ -160,8 +188,8 @@ final class StreamedWrite {
   /// Sends what is left and ends the stream, and returns the future of the
   /// write's outcome: for a write that cannot end yet.
   Future<Object?> finishLater() {
-    _controller.add(bytes.sublist(_firstHalfSent ? _half : 0));
-    unawaited(_controller.close());
+    if (!_begin.isCompleted) _begin.complete();
+    if (!_rest.isCompleted) _rest.complete();
     return outcome;
   }
 }
@@ -251,7 +279,6 @@ void sameKeyChecks(
           await expectWriter(older, 'a');
         }
       },
-      seconds: 15,
     );
 
     s.check(
@@ -273,27 +300,22 @@ void sameKeyChecks(
           await expectWriter(older, 'a');
         }
       },
-      seconds: 15,
     );
 
-    s.check(
-      'the streamed write that commits last wins, whoever started first',
-      () async {
-        final a = streamed(older, 'a');
-        final b = streamed(newer, 'b');
-        await a.feedFirstHalf();
-        if (serialisesStreams) {
-          expect(await a.finish(), isNull);
-          expect(await b.finish(), isNull);
-        } else {
-          await b.feedFirstHalf();
-          expect(await a.finish(), isNull);
-          expect(await b.finish(), isNull);
-        }
-        await expectWriter(newer, 'b');
-      },
-      seconds: 15,
-    );
+    s.check('the streamed write that commits last wins when the later start commits later', () async {
+      final a = streamed(older, 'a');
+      final b = streamed(newer, 'b');
+      await a.feedFirstHalf();
+      if (serialisesStreams) {
+        expect(await a.finish(), isNull);
+        expect(await b.finish(), isNull);
+      } else {
+        await b.feedFirstHalf();
+        expect(await a.finish(), isNull);
+        expect(await b.finish(), isNull);
+      }
+      await expectWriter(newer, 'b');
+    });
 
     s.check('three writers in turn leave the one that commits last', () async {
       final a = streamed(older, 'a');
@@ -313,7 +335,7 @@ void sameKeyChecks(
         expect(await a.finish(), isNull);
         await expectWriter(older, 'a');
       }
-    }, seconds: 15);
+    });
 
     s.check(
       'eight buffered writes started together leave one writer whole',
@@ -349,7 +371,6 @@ void sameKeyChecks(
           );
         }
       },
-      seconds: 15,
     );
   });
 
@@ -401,7 +422,7 @@ void sameKeyChecks(
       expect(result.error, isNull);
       expect(result.bytes, older);
       await expectWriter(newer, 'b');
-    }, seconds: 15);
+    });
 
     s.check('a read that has started finishes on the object it started on when '
         'the key is deleted', () async {
@@ -414,7 +435,7 @@ void sameKeyChecks(
       expect(result.error, isNull);
       expect(result.bytes, older);
       expect(await backend.exists(key), isFalse);
-    }, seconds: 15);
+    });
 
     s.check('a read that has started never meets a missing chunk when a prefix '
         'that covers the key is deleted', () async {
@@ -430,7 +451,7 @@ void sameKeyChecks(
         expect(result.error, isA<ObjectNotFoundError>());
       }
       expect(await backend.exists(key), isFalse);
-    }, seconds: 15);
+    });
 
     s.check('a read and a range read issued before an overwrite completes give '
         'one whole object', () async {
@@ -451,7 +472,7 @@ void sameKeyChecks(
         anyOf([equals(older.sublist(10, 210)), equals(newer.sublist(10, 210))]),
       );
       await expectWriter(newer, 'b');
-    }, seconds: 15);
+    });
   });
 
   s.group('deletes while a write is filling', () {
@@ -474,7 +495,6 @@ void sameKeyChecks(
           await expectWriter(newer, 'b');
         }
       },
-      seconds: 15,
     );
 
     s.check('a prefix delete that completes while a write fills leaves no '
@@ -494,6 +514,6 @@ void sameKeyChecks(
       }
       await backend.write(key, older, const WriteOptions());
       expect(await backend.read(key), older);
-    }, seconds: 15);
+    });
   });
 }

@@ -1,14 +1,20 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
+import 'package:cellar/src/decorators/encrypted/encrypted_geometry.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
+    show isDecryptedTempKey, runEncryptedOpening;
 import 'package:cellar/src/core/backend_capabilities.dart';
-import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/key_queue.dart';
+import 'package:cellar/src/core/key_validation.dart'
+    show encryptedStateKey, isStateKey;
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/materialized_object.dart';
 import 'package:cellar/src/core/metadata_validation.dart';
@@ -16,6 +22,7 @@ import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/reserved_metadata.dart';
+import 'package:cellar/src/core/store_clearer.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/write_options.dart';
 
@@ -93,25 +100,37 @@ class EncryptedBackend
   /// Wrap `inner` with transparent encryption via `encryptor`, resolving
   /// per-object keys through `keyResolver` (or explicit per-write keys).
   ///
-  /// Throws [ArgumentError] for a [decryptCache] whose
-  /// `capabilities.materializer` is null: a decrypted handle is a handle of
-  /// the cache's entry, so the cache must be able to hand one out.
+  /// Throws [ArgumentError] for a [plaintextMaterializer] whose
+  /// `capabilities.materializer` is null: a decrypted handle is made by the
+  /// store, so the store must be able to hand one out.
   EncryptedBackend({
     required this._inner,
     required this._encryptor,
     this._keyResolver,
-    StorageBackend? decryptCache,
+    StorageBackend? plaintextMaterializer,
     this.encryptByDefault = true,
-  }) : _decryptCache = decryptCache,
-       _decryptMaterializer = _materializerOfCache(decryptCache);
+  }) : _plaintextStore = plaintextMaterializer,
+       _plaintextMaterializer = _materializerOfPlaintextStore(
+         plaintextMaterializer,
+       );
 
-  static ObjectMaterializer? _materializerOfCache(StorageBackend? cache) {
+  /// The store the layer decrypts handles into, or null without one.
+  final StorageBackend? _plaintextStore;
+
+  /// The layer's opening step finished, run or running. Package-internal: the
+  /// facade waits for it at open.
+  @internal
+  Future<void> get openingDone => _openingStep();
+
+  static ObjectMaterializer? _materializerOfPlaintextStore(
+    StorageBackend? cache,
+  ) {
     if (cache == null) return null;
     final materializer = cache.capabilities.materializer;
     if (materializer == null) {
       throw ArgumentError.value(
         cache,
-        'decryptCache',
+        'plaintextMaterializer',
         'must offer capabilities.materializer: a decrypted handle is a handle '
             'of the cache entry',
       );
@@ -125,17 +144,17 @@ class EncryptedBackend
     // does not encrypt them: the inner host is offered as it is.
     volumes: _inner.capabilities.volumes,
     // An encryption layer is not a chunk store.
-    chunkStore: null,
     // The ciphertext is not bound to the storage key, so an object whose key
     // is the same on both sides moves as it is; see [_move].
     mover: switch (_inner.capabilities.mover) {
       final inner? => _EncryptedMover(this, inner),
       null => null,
     },
-    // The listing is the inner backend's with the decrypt temps hidden, so
-    // its reports are too, and a size is the stored ciphertext's.
+    // A size is the stored ciphertext's, as the inner backend reports it,
+    // with the layer's own hidden mark left out as the scope leaves out the
+    // bucket's records.
     storedBytes: switch (_inner.capabilities.storedBytes) {
-      final inner? => _VisibleStoredBytes(inner),
+      final inner? => _HiddenMarkStoredBytes(inner),
       null => null,
     },
     // A condition goes to the inner commit, and the etag a caller reads is
@@ -148,25 +167,22 @@ class EncryptedBackend
     verifier: _inner.capabilities.verifier,
     // A handle of an unencrypted or raw object is the inner backend's, and a
     // decrypted one is a handle of a plaintext entry: both need the inner
-    // backend (or the decrypt cache) to hand out handles.
+    // backend (or the plaintext store) to hand out handles.
     materializer: _inner.capabilities.materializer == null ? null : this,
     // The bytes live where the inner backend puts them.
     persistence: _inner.capabilities.persistence,
+    // The leftovers are the inner backend's.
+    leftovers: _inner.capabilities.leftovers,
+    // The age stamp is the inner record's: this layer changes neither the
+    // key nor the etag of the object it describes.
+    ageStamps: _inner.capabilities.ageStamps,
+    // Clearing goes to the inner store's own clear; the layer also removes
+    // its own mark and forgets its opening step.
+    clearer: switch (_inner.capabilities.clearer) {
+      final inner? => _EncryptedClearer(this, inner),
+      null => null,
+    },
   );
-
-  /// Reserved marker for one-shot plaintext temps written by [materialize].
-  /// Keys containing this marker are hidden from [list] and swept on the
-  /// first materialize after a crash — do not use it in your own key names
-  /// (same reservation idea as ChunkedBackend's `__manifest` suffix).
-  static const String decryptTempMarker = '.__decrypted.';
-
-  /// Marker separating the escaped object key from the version tag in
-  /// reusable decrypt-cache entries.
-  static const String _cacheEntryMarker = '.dec.';
-
-  /// Monotonic disambiguator so concurrent fresh decrypts of the same key
-  /// in the same microsecond never collide.
-  static int _freshCounter = 0;
 
   final StorageBackend _inner;
 
@@ -176,44 +192,55 @@ class EncryptedBackend
   final ObjectEncryptor _encryptor;
   final EncryptionKeyResolver? _keyResolver;
 
-  /// In-flight decrypt-cache fills keyed by cache key. Concurrent
-  /// materialize calls for the same object version share one decrypt
-  /// instead of racing writes to the same cache entry (a torn read for
-  /// whoever materializes the half-written entry).
-  final Map<String, Future<void>> _cacheFills = {};
+  /// The decrypted handles this instance shares, by object key and etag: one
+  /// per version that a caller holds. Its decrypt is this instance's alone.
+  final Map<(String, String), _SharedPlaintext> _shared = {};
 
-  /// Live shared handles per cache key. The entry is removed when the count
-  /// returns to zero; the count is read and changed inside `_queue.run` of
-  /// the cache key.
-  final Map<String, int> _cacheHolds = {};
+  /// How often a shared materialize refills after the object changed under it.
+  static const int _fillRounds = 3;
 
-  /// How often a shared materialize fills an entry that another instance
-  /// removed between the check and the handle.
-  static const int _cacheFillRounds = 3;
+  /// The opening step's rung runs once per instance.
+  Future<void>? _opening;
 
-  /// Memoized crash-leftover sweep — see [_sweepDecryptTemps].
-  Future<void>? _tempSweep;
+  /// Whether old temp keys are hidden from this instance's listings: true
+  /// while the opening rung could not remove every leftover.
+  bool _hidesOldTemps = false;
 
-  /// Optional store for decrypted plaintext. When provided,
-  /// [materialize] with `decrypt: true, exclusive: false` writes the
-  /// decrypted bytes here keyed by `{key}+{mtime}`; calls for the same file
-  /// version share the entry while a handle of it is held, and the last
-  /// dispose removes it. When null, every materialize call decrypts fresh
-  /// into a temp via the inner backend.
-  ///
-  /// The cache is itself a [StorageBackend] — typically a
-  /// `FileSystemBackend` rooted at a cache directory on native, or a
-  /// dedicated `IndexedDbBackend` database on web.
-  final StorageBackend? _decryptCache;
+  /// The one-time opening step, awaited by every operation. A failure clears
+  /// the step so the next operation tries again.
+  Future<void> _openingStep() => _opening ??= _runOpening();
 
-  /// What hands out handles of the entries of [_decryptCache], present
-  /// exactly when the cache is.
-  final ObjectMaterializer? _decryptMaterializer;
+  Future<void> _runOpening() async {
+    try {
+      _hidesOldTemps = !await runEncryptedOpening(
+        inner: _inner,
+        plaintext: _plaintextStore,
+      );
+    } catch (error, stack) {
+      _opening = null;
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  bool _hides(String key) =>
+      isStateKey(key) || (_hidesOldTemps && isDecryptedTempKey(key));
+
+  /// The plaintext store's materializer, null without a plaintext store.
+  final ObjectMaterializer? _plaintextMaterializer;
 
   /// Default encryption policy when [WriteOptions.encrypt] is null.
   final bool encryptByDefault;
 
   // ── Write ──
+
+  void _refuseTempKey(String key) {
+    if (isDecryptedTempKey(key)) {
+      throw InvalidKeyError(
+        key,
+        'This key shape belongs to the decrypted temp layout',
+      );
+    }
+  }
 
   @override
   Future<void> write(
@@ -222,6 +249,8 @@ class EncryptedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseTempKey(key);
+    await _openingStep();
     _refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
@@ -243,6 +272,7 @@ class EncryptedBackend
       },
       ifAbsent: options.ifAbsent,
       ifMatch: options.ifMatch,
+      agedFrom: options.agedFrom,
     );
     return _queue.run(key, () => _inner.write(key, encrypted, encOptions));
   }
@@ -254,6 +284,8 @@ class EncryptedBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseTempKey(key);
+    await _openingStep();
     _refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
@@ -328,6 +360,7 @@ class EncryptedBackend
           },
           ifAbsent: options.ifAbsent,
           ifMatch: options.ifMatch,
+          agedFrom: options.agedFrom,
         ),
       );
     } finally {
@@ -377,6 +410,7 @@ class EncryptedBackend
   @override
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
+    await _openingStep();
     final raw = await _inner.read(key);
     if (!_encryptor.isEncrypted(raw)) return raw;
 
@@ -404,8 +438,28 @@ class EncryptedBackend
   /// object stays the one it started on, whatever happens to the key
   /// meanwhile. Whether the bytes are encrypted is read from the bytes.
   @override
-  Stream<List<int>> readStream(String key) async* {
+  Stream<List<int>> readStream(String key) {
+    return _readStreamWhenReady(key, _openingForStream());
+  }
+
+  /// Starts the opening step before a stream-returning operation returns. A
+  /// disposed backend answers null, and the stream reports the error when it
+  /// is listened to.
+  Future<void>? _openingForStream() {
+    try {
+      checkNotDisposed();
+      return _openingStep();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Stream<List<int>> _readStreamWhenReady(
+    String key,
+    Future<void>? ready,
+  ) async* {
     checkNotDisposed();
+    if (ready != null) await ready;
     yield* _decrypting(key, _inner.readStream(key));
   }
 
@@ -505,6 +559,7 @@ class EncryptedBackend
     required int length,
   }) async {
     checkNotDisposed();
+    await _openingStep();
     Object? earlier;
     for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
       final before = await _inner.head(key);
@@ -515,15 +570,19 @@ class EncryptedBackend
       try {
         result = await _readRangeOnce(key, before, start, length);
       } on Object catch (error, stack) {
-        if (!_mayBeAChange(error)) rethrow;
+        if (!_mayBeAChange(error)) Error.throwWithStackTrace(error, stack);
         failure = error;
         failureStack = stack;
       }
       final after = await _inner.head(key);
+      // The identity of a version is its etag. A time and a size only stand in
+      // for it on a backend that keeps no etags.
       final unchanged =
           after != null &&
-          after.size == before.size &&
-          after.lastModified == before.lastModified;
+          (before.etag != null && after.etag != null
+              ? after.etag == before.etag
+              : after.size == before.size &&
+                    after.lastModified == before.lastModified);
       if (failure == null) {
         if (unchanged) return result!;
         continue;
@@ -626,47 +685,65 @@ class EncryptedBackend
   @override
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
-    final info = await _inner.head(key);
-    if (info == null) return null;
-
-    // For encrypted files, report the PLAINTEXT size — ObjectInfo.size is
-    // a logical-size guarantee. The metadata first (no byte reads): the
-    // size a buffered write stored, else the size that follows from the
-    // chunk size a streamed write stored; otherwise resolve from the header
-    // / ciphertext framing. A header that can't even parse means the object
-    // can't be decrypted at all — surface that as corruption instead of
-    // quietly reporting ciphertext size.
-    if (info.metadata[metaEncrypted] == 'true') {
-      final named = _namedSize(info, strict: true);
-      if (named != null) return _asSeen(info, size: named);
-      final g = await _resolveGeometry(key, info);
-      return _asSeen(info, size: g.originalSize);
+    await _openingStep();
+    for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
+      final before = await _inner.head(key);
+      if (before == null) return null;
+      if (!_needsHeader(before)) return _asSeenInfo(before);
+      final seen = await _seenInfoOf(before);
+      if (seen != null) return seen;
     }
+    throw ReadError(key, cause: 'the object kept changing while it was read');
+  }
 
-    return info;
+  /// Whether the plaintext size of [info] comes from a header read: an
+  /// encrypted object whose metadata names no size.
+  bool _needsHeader(ObjectInfo info) =>
+      info.metadata[metaEncrypted] == 'true' &&
+      _namedSize(info, strict: true) == null;
+
+  /// The information of the version [listed] describes, its plaintext size read
+  /// from the header. Both inner heads must name that version around the read,
+  /// so the size is of that version; null when the key holds another one.
+  Future<ObjectInfo?> _seenInfoOf(ObjectInfo listed) async {
+    final before = await _inner.head(listed.key);
+    if (before == null || before.etag != listed.etag) return null;
+    final geometry = await _resolveGeometry(listed.key, before);
+    final after = await _inner.head(listed.key);
+    if (after == null || after.etag != listed.etag) return null;
+    return _asSeen(before, size: geometry.originalSize);
+  }
+
+  /// [info] of an object as a caller sees it. For encrypted files, the
+  /// PLAINTEXT size: `ObjectInfo.size` is a logical-size guarantee. The
+  /// metadata first (no byte reads): the size a buffered write stored, else
+  /// the size that follows from the chunk size a streamed write stored;
+  /// otherwise resolve from the header / ciphertext framing. A header that
+  /// can't even parse means the object can't be decrypted at all — surface
+  /// that as corruption instead of quietly reporting ciphertext size.
+  Future<ObjectInfo> _asSeenInfo(ObjectInfo info) async {
+    if (info.metadata[metaEncrypted] != 'true') return info;
+    final named = _namedSize(info, strict: true);
+    if (named != null) return _asSeen(info, size: named);
+    final g = await _resolveGeometry(info.key, info);
+    return _asSeen(info, size: g.originalSize);
   }
 
   /// The plaintext size the metadata of the encrypted object [info] names,
-  /// with no byte read: [metaOriginalSize] (a buffered write, and a streamed
-  /// one an older version stored), else the size that follows from
-  /// [metaEncryptionChunkSize] and the stored length. Null when it names
-  /// neither. A chunk size over a stored length shorter than its own framing
-  /// throws [CorruptedObjectError] when [strict], and names nothing otherwise.
+  /// with no byte read: [metaOriginalSize] when present, else the size that
+  /// follows from [metaEncryptionChunkSize] and the stored length. Null when
+  /// it names neither. A chunk size over a stored length shorter than its own
+  /// framing throws [CorruptedObjectError] when [strict], and names nothing
+  /// otherwise.
   int? _namedSize(ObjectInfo info, {required bool strict}) {
-    final original = int.tryParse(info.metadata[metaOriginalSize] ?? '');
-    if (original != null) return original;
-    final chunkSize = int.tryParse(
-      info.metadata[metaEncryptionChunkSize] ?? '',
-    );
-    if (chunkSize == null || chunkSize <= 0) return null;
-    final geometry = _framedGeometry(
+    final named = namedEncryptedGeometrySize(
+      metadata: info.metadata,
       storedSize: info.size,
-      chunkSize: chunkSize,
       headerSize: _encryptor.headerSize,
       macSize: _encryptor.chunkMacSize,
     );
-    if (geometry != null) return geometry.originalSize;
-    if (!strict) return null;
+    if (named.originalSize != null) return named.originalSize;
+    if (!named.invalidFraming || !strict) return null;
     throw CorruptedObjectError(
       info.key,
       cause: 'ciphertext shorter than its own framing',
@@ -701,84 +778,134 @@ class EncryptedBackend
       );
 
   @override
-  Future<bool> exists(String key) {
+  Future<bool> exists(String key) async {
     checkNotDisposed();
+    await _openingStep();
     return _inner.exists(key);
   }
 
   // ── Delete ──
 
   @override
-  Future<void> delete(String key, {String? ifMatch}) {
+  Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
+    await _openingStep();
     return _queue.run(key, () => _inner.delete(key, ifMatch: ifMatch));
   }
 
   @override
-  Future<void> deletePrefix(String prefix) {
+  Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
+    await _openingStep();
     return _inner.deletePrefix(prefix);
   }
 
   // ── List ──
 
-  /// Lists with PLAINTEXT sizes where the metadata carries them: the size a
-  /// buffered write stored, or the one that follows from the chunk size a
-  /// streamed write stored.
-  ///
-  /// Unlike [head], list() never probes file headers — one byte-read per
-  /// entry would make directory listings O(total content). The rare
-  /// crash-window entry that names neither, and an entry whose stored length
-  /// is shorter than its own framing, report their ciphertext size here;
-  /// call [head] on it for the derived exact size, or the corruption.
+  /// A page of the inner backend's. An entry's
+  /// [ObjectEntry.storedBytes] is what the inner backend stores, ciphertext
+  /// included. With [withInfo], each entry's information is the inner one made
+  /// as [head] makes it: the plaintext size, this layer's own metadata names
+  /// removed, `encrypted` true. An object whose information cannot be read
+  /// keeps its entry with a null info.
   @override
-  Future<List<ObjectInfo>> list(String prefix) async {
-    checkNotDisposed();
-    final objects = await _inner.list(prefix);
-
-    return objects
-        // One-shot plaintext temps are internal bookkeeping, not user
-        // objects — a crash can leave one behind until the next sweep.
-        .where((info) => !info.key.contains(decryptTempMarker))
-        // Correct sizes for encrypted files using their metadata.
-        .map((info) {
-          if (info.metadata[metaEncrypted] == 'true') {
-            return _asSeen(
-              info,
-              size: _namedSize(info, strict: false) ?? info.size,
-            );
-          }
-          return info;
-        })
-        .toList();
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
+    return _walkWhenReady(
+      prefix,
+      withInfo: withInfo,
+      ready: _openingForStream(),
+    );
   }
 
-  /// A page of the inner backend's, with the same keys hidden as in [list].
-  /// An entry's [ObjectEntry.storedBytes] is what the inner backend stores,
-  /// ciphertext included: reading the plaintext size takes the object's
-  /// metadata, which a page does not read.
+  Stream<ObjectEntry> _walkWhenReady(
+    String prefix, {
+    required bool withInfo,
+    required Future<void>? ready,
+  }) async* {
+    checkNotDisposed();
+    if (ready != null) await ready;
+    yield* _inner
+        .walk(prefix, withInfo: withInfo)
+        .where((entry) => !_hides(entry.key))
+        .asyncExpand((entry) async* {
+          final listed = withInfo ? await _listedEntry(entry) : entry;
+          if (listed != null) yield listed;
+        });
+  }
+
   @override
   Future<ListPage> listPage(
     String prefix, {
     String? cursor,
     required int limit,
+    bool withInfo = false,
   }) async {
     checkNotDisposed();
-    final page = await _inner.listPage(prefix, cursor: cursor, limit: limit);
-    return ListPage(
-      entries: [
-        for (final entry in page.entries)
-          if (!entry.key.contains(decryptTempMarker)) entry,
-      ],
-      cursor: page.cursor,
+    await _openingStep();
+    final page = await _inner.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
     );
+    final entries = <ObjectEntry>[];
+    for (final entry in page.entries) {
+      if (_hides(entry.key)) continue;
+      final listed = withInfo ? await _listedEntry(entry) : entry;
+      if (listed != null) entries.add(listed);
+    }
+    return ListPage(entries: entries, cursor: page.cursor);
   }
+
+  /// [entry] with its information, as a listing gives it. The entry describes
+  /// the version its information describes: the plaintext size of an object
+  /// whose metadata names none comes from a header read pinned to the listed
+  /// etag ([_seenInfoOf]). When the key holds another version by then, the
+  /// whole entry is rebuilt from [head], and dropped when the key is gone. A
+  /// corrupt object is listed with a null info, and `head` names the error.
+  Future<ObjectEntry?> _listedEntry(ObjectEntry entry) async {
+    final listed = entry.info;
+    if (listed == null) return entry;
+    try {
+      if (!_needsHeader(listed)) {
+        return _entryWith(entry, await _asSeenInfo(listed));
+      }
+      final seen = await _seenInfoOf(listed);
+      if (seen != null) return _entryWith(entry, seen);
+    } on CorruptedObjectError {
+      return _entryWith(entry, null);
+    } on ObjectNotFoundError {
+      // The object went between the listing and its header read: judged below
+      // as a replacement, which head then answers.
+    }
+    try {
+      final now = await head(entry.key);
+      if (now == null) return null;
+      return ObjectEntry(
+        key: entry.key,
+        storedBytes: now.storedBytes,
+        lastModified: now.lastModified,
+        info: now,
+      );
+    } on CorruptedObjectError {
+      return _entryWith(entry, null);
+    }
+  }
+
+  ObjectEntry _entryWith(ObjectEntry entry, ObjectInfo? info) => ObjectEntry(
+    key: entry.key,
+    storedBytes: entry.storedBytes,
+    lastModified: entry.lastModified,
+    info: info,
+  );
 
   // ── Copy ──
 
   @override
-  Future<void> copy(String sourceKey, String destKey) {
+  Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
+    _refuseTempKey(destKey);
+    await _openingStep();
     return _queue.run(destKey, () => _copy(sourceKey, destKey));
   }
 
@@ -839,8 +966,14 @@ class EncryptedBackend
   /// The inner moves keep the time the object was written; the re-encrypting
   /// move writes new bytes, so the destination takes a new time. It is the one
   /// move that does not keep it.
-  Future<void> _move(String sourceKey, String destKey, ObjectMover inner) {
+  Future<void> _move(
+    String sourceKey,
+    String destKey,
+    ObjectMover inner,
+  ) async {
     checkNotDisposed();
+    _refuseTempKey(destKey);
+    await _openingStep();
     return _queue.runAll([
       sourceKey,
       destKey,
@@ -885,6 +1018,7 @@ class EncryptedBackend
     String? ifMatch,
   }) async {
     checkNotDisposed();
+    await _openingStep();
     _refuseOwnNames(key, metadata);
     // Preserve the internal encryption names. metadata is REPLACED, not
     // merged, so passing only user metadata would strip
@@ -922,11 +1056,8 @@ class EncryptedBackend
   ///
   /// Truth chain:
   /// 1. The file header's `originalSize`, when > 0 (buffered writes).
-  /// 2. The metadata's `originalSize` (a streamed write of an older
-  ///    version, after the metadata patch that ended it).
-  /// 3. Derived from the ciphertext length and the header's chunk size,
-  ///    which every streamed object of this version, and an older one whose
-  ///    metadata patch never ran, is read by. The framing is
+  /// 2. Derived from the ciphertext length and the header's chunk size,
+  ///    which every streamed object is read by. The framing is
   ///    header + N×(chunk + MAC) with a short final unit, so the length
   ///    determines the geometry exactly. (This is why
   ///    ObjectEncryptor.parseHeader's chunkSize and nonce must be final at
@@ -947,36 +1078,23 @@ class EncryptedBackend
       length: _encryptor.headerSize,
     );
     final header = _encryptor.parseHeader(headerBytes);
-
-    var originalSize = header.originalSize > 0
-        ? header.originalSize
-        : int.tryParse(info.metadata[metaOriginalSize] ?? '') ?? 0;
-    var chunkCount = originalSize > 0
-        ? (originalSize + header.chunkSize - 1) ~/ header.chunkSize
-        : header.chunkCount;
-
-    if (originalSize == 0 &&
-        header.chunkSize > 0 &&
-        info.size - header.headerSize > 0) {
-      final derived = _framedGeometry(
-        storedSize: info.size,
-        chunkSize: header.chunkSize,
-        headerSize: header.headerSize,
-        macSize: _encryptor.chunkMacSize,
+    final geometry = resolveEncryptedGeometry(
+      headerOriginalSize: header.originalSize,
+      headerChunkSize: header.chunkSize,
+      headerChunkCount: header.chunkCount,
+      headerSize: header.headerSize,
+      storedSize: info.size,
+      macSize: _encryptor.chunkMacSize,
+    );
+    if (geometry == null) {
+      throw CorruptedObjectError(
+        key,
+        cause: 'ciphertext shorter than its own framing',
       );
-      if (derived == null) {
-        throw CorruptedObjectError(
-          key,
-          cause: 'ciphertext shorter than its own framing',
-        );
-      }
-      originalSize = derived.originalSize;
-      chunkCount = derived.chunkCount;
     }
-
     return (
-      originalSize: originalSize,
-      chunkCount: chunkCount,
+      originalSize: geometry.originalSize,
+      chunkCount: geometry.chunkCount,
       chunkSize: header.chunkSize,
       headerSize: header.headerSize,
       nonce: header.nonce,
@@ -995,9 +1113,10 @@ class EncryptedBackend
   Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,
-    bool exclusive = false,
+    bool privateCopy = false,
   }) async {
     checkNotDisposed();
+    await _openingStep();
     final innerMaterializer = _inner.capabilities.materializer;
     if (innerMaterializer == null) {
       throw CapabilityMissingError(
@@ -1022,201 +1141,139 @@ class EncryptedBackend
       return innerMaterializer.materialize(
         key,
         decrypt: decrypt,
-        exclusive: exclusive,
+        privateCopy: privateCopy,
       );
     }
 
-    // Encrypted + decrypt=true. Plaintext doesn't live on disk — we must
-    // stream-decrypt to a platform-local location. Two paths:
+    // Encrypted + decrypt=true: the plaintext is a handle the plaintext store
+    // makes (the inner backend's, when there is none), so this layer stores
+    // no object and no key of its own.
     //
-    // 1. _decryptCache present → shared entries are content-addressed by
-    //    {key, mtime, size}, shared while a handle holds them and deleted at
-    //    the last dispose; exclusive entries are
-    //    one-shot keys the caller owns, deleted on dispose. Either way the
-    //    plaintext lands in the cache — the one store the app designated
-    //    for plaintext-at-rest — never in the primary store.
-    //
-    // 2. _decryptCache absent → one-shot plaintext temp in the INNER
-    //    backend under the reserved [decryptTempMarker] namespace (hidden
-    //    from list(), crash leftovers swept on the next materialize).
-    //    Every call re-decrypts. Correct, just not reused.
-    final cache = _decryptCache;
-    final cacheMaterializer = _decryptMaterializer;
-    try {
-      await _sweepDecryptTemps();
-      if (cache != null && cacheMaterializer != null && !exclusive) {
-        return await _materializeViaCache(cache, cacheMaterializer, key, info);
-      }
-      return await _materializeFresh(key, innerMaterializer);
-    } on StorageError catch (error, stack) {
-      // The plaintext copy lives under a key of this layer's own (a cache
-      // key, a temp under the reserved marker); the caller asked for [key].
-      if (error.key == null || error.key == key) rethrow;
-      Error.throwWithStackTrace(rekeyed(error, key), stack);
+    // A shared handle is one decrypt of one version, held by this instance's
+    // callers; an privateCopy one is a copy the caller owns.
+    // An object with no etag has no version to share by, so it is decrypted
+    // on each call and never shared.
+    if (!privateCopy && info.etag != null) {
+      final shared = await _materializeShared(key, info);
+      if (shared != null) return shared;
     }
+    return materializeStream(readStream(key), key: key);
   }
 
-  /// Stream-decrypt into [cache] at a content-addressed key and materialize
-  /// from the cache. While a handle of the same {key, mtime, size} is held,
-  /// further calls reuse the entry — no re-decrypt. The entry is removed at
-  /// the last dispose, so no plaintext stays at rest.
-  Future<MaterializedObject> _materializeViaCache(
-    StorageBackend cache,
-    ObjectMaterializer cacheMaterializer,
+  /// A handle of [stream] from the plaintext store, or from the inner backend
+  /// when there is none: the bytes are the caller's, and this layer stores
+  /// nothing under [key].
+  @override
+  Future<MaterializedObject> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) async {
+    checkNotDisposed();
+    await _openingStep();
+    final store = _plaintextMaterializer ?? _inner.capabilities.materializer;
+    if (store == null) {
+      throw CapabilityMissingError(
+        key: key,
+        capability: 'materializer',
+        backend: _inner.runtimeType.toString(),
+        needed: 'a handle of bytes needs a store that hands one out',
+      );
+    }
+    return store.materializeStream(stream, key: key);
+  }
+
+  /// A shared handle of the version [info] is the etag of, or null when the
+  /// object changed while the handle was made, after [_fillRounds] attempts;
+  /// the caller then decrypts it on its own.
+  ///
+  /// The handle is filled from the bytes the object held when the fill read
+  /// it. A write that lands between the head and that read makes the bytes
+  /// newer than the version, so the object is headed again after the fill:
+  /// when its etag is the version's, the handle holds what the version names.
+  Future<MaterializedObject?> _materializeShared(
     String key,
     ObjectInfo info,
   ) async {
-    final cacheKey = _decryptCacheKey(key, info);
+    var seen = info;
+    for (var round = 1; round <= _fillRounds; round++) {
+      final handle = await _holdShared(key, seen);
+      final after = await _inner.head(key);
+      if (after?.etag == seen.etag) return handle;
+      await handle.dispose();
+      if (after == null) throw ObjectNotFoundError(key);
+      seen = after;
+    }
+    return null;
+  }
+
+  /// Takes one caller's hold on the shared handle of [info]'s version,
+  /// decrypting it first when this instance holds none. The hold ends with the
+  /// returned handle's dispose.
+  ///
+  /// A caller that joined a fill which failed is not failed by it: it tries
+  /// once more, as a fill of its own. The caller whose fill it was gets the
+  /// error.
+  Future<MaterializedObject> _holdShared(
+    String key,
+    ObjectInfo info, {
+    bool retried = false,
+  }) async {
+    final id = (key, info.etag!);
+    final joined = _shared[id];
+    final live = joined ?? _startShared(id, key);
+    live.holds++;
     final MaterializedObject handle;
     try {
-      handle = await _queue.run(cacheKey, () async {
-        _cacheHolds[cacheKey] = (_cacheHolds[cacheKey] ?? 0) + 1;
-        for (var round = 1; ; round++) {
-          if (!await cache.exists(cacheKey)) {
-            // Single-flight: concurrent misses for the same version share
-            // one fill. Without this, the second caller can see exists()
-            // flip true while the first is still streaming and materialize
-            // a torn entry.
-            await (_cacheFills[cacheKey] ??=
-                _fillDecryptCache(
-                  cache,
-                  key,
-                  cacheKey,
-                  // The cleanup must not hand the removed future back to
-                  // whenComplete: whenComplete AWAITS a future returned by
-                  // its callback, and Map.remove returns the very future
-                  // being completed — this future would wait on itself,
-                  // forever.
-                ).whenComplete(() {
-                  unawaited(_cacheFills.remove(cacheKey));
-                }));
-          }
-          try {
-            return await cacheMaterializer.materialize(
-              cacheKey,
-              exclusive: false,
-            );
-          } on ObjectNotFoundError {
-            // Another instance removed the entry between the check and the
-            // call: fill it again.
-            if (round == _cacheFillRounds) rethrow;
-          }
-        }
-      });
-    } catch (_) {
-      await _releaseCacheHold(cache, cacheKey);
-      rethrow;
-    }
-    // What the cache hands out for its entry, a snapshot or its own file: the
-    // entry itself is reaped by a rewrite of the object and removed at the
-    // last dispose.
-    return _plaintextOf(handle, key, isSnapshot: handle.isSnapshot, () async {
-      await handle.dispose();
-      await _releaseCacheHold(cache, cacheKey);
-    });
-  }
-
-  /// Takes one hold off [cacheKey]; at zero the entry is removed. A failed
-  /// delete is left to the sweep at the next open.
-  Future<void> _releaseCacheHold(StorageBackend cache, String cacheKey) =>
-      _queue.run(cacheKey, () async {
-        final holds = (_cacheHolds[cacheKey] ?? 1) - 1;
-        if (holds > 0) {
-          _cacheHolds[cacheKey] = holds;
-          return;
-        }
-        _cacheHolds.remove(cacheKey);
-        try {
-          await cache.delete(cacheKey);
-        } on StorageError {
-          // Best-effort — the sweep at open removes what is left.
-        }
-      });
-
-  /// Removes every plaintext entry of the decrypt cache: what a process that
-  /// died left there. Does nothing without a cache. A handle that another
-  /// live instance holds is not disturbed where the cache hands out snapshots
-  /// (`MaterializedObject.isSnapshot`); that instance decrypts again at its
-  /// next `materialize`.
-  Future<void> sweepDecryptCache() async {
-    checkNotDisposed();
-    await _decryptCache?.deletePrefix('');
-  }
-
-  /// Reap superseded cache entries for [key], then stream-decrypt the
-  /// current version into [cacheKey].
-  ///
-  /// The reap is what bounds cache growth: the version tag changes on
-  /// every rewrite of the object, and nothing else ever deletes the
-  /// entries for older versions.
-  Future<void> _fillDecryptCache(
-    StorageBackend cache,
-    String key,
-    String cacheKey,
-  ) async {
-    await cache.deletePrefix(_decryptCacheNamespace(key));
-    await cache.writeStream(
-      cacheKey,
-      readStream(key), // transparent decrypt
-      const WriteOptions(encrypt: false, metadata: {'source': 'decrypt-cache'}),
-    );
-  }
-
-  /// Stream-decrypt into a one-shot plaintext entry the caller owns.
-  /// The entry is deleted as soon as the store's handle is a snapshot, else
-  /// on dispose, so no decrypted bytes linger.
-  ///
-  /// The entry goes to the decrypt cache when one is configured (the
-  /// app's designated plaintext area); only when there is no cache does
-  /// it fall back to the inner store, under the reserved
-  /// [decryptTempMarker] namespace.
-  Future<MaterializedObject> _materializeFresh(
-    String key,
-    ObjectMaterializer innerMaterializer,
-  ) async {
-    final store = _decryptCache ?? _inner;
-    final freshKey = _freshDecryptKey(key, flat: _decryptCache != null);
-    await store.writeStream(
-      freshKey,
-      readStream(key),
-      const WriteOptions(encrypt: false, metadata: {'source': 'decrypt-fresh'}),
-    );
-    // Zero-copy handle: freshKey is unique and known only to this call, so
-    // the entry is exclusive by construction — asking the store for an
-    // exclusive materialize would just write the plaintext to disk a
-    // second time.
-    final handle = await (_decryptMaterializer ?? innerMaterializer)
-        .materialize(
-          freshKey,
-          decrypt: false, // we just wrote plaintext directly
-          exclusive: false,
-        );
-    // A file of its own, under a key nothing else writes: a snapshot.
-    //
-    // A snapshot keeps its bytes when the entry goes, so the entry goes now
-    // and the plaintext is in the store only for the length of this call.
-    // Any other handle needs the entry until it is disposed.
-    //
-    // These are one-shot temps never meant to outlive the caller's use; if a
-    // delete fails the sweep on the next materialize reclaims it.
-    Future<void> deleteEntry() async {
-      try {
-        await store.delete(freshKey);
-      } on StorageError {
-        // Best-effort — the crash sweep is the safety net.
+      handle = await live.handle;
+    } catch (error, stack) {
+      await _releaseShared(id, live);
+      if (joined != null && !retried) {
+        return _holdShared(key, info, retried: true);
       }
+      Error.throwWithStackTrace(error, stack);
     }
-
-    if (handle.isSnapshot) {
-      await deleteEntry();
-      return _plaintextOf(handle, key, isSnapshot: true, handle.dispose);
-    }
-    // The entry is this handle's file: the sweep of another instance of the
-    // layer can remove it, so it is no snapshot.
-    return _plaintextOf(handle, key, isSnapshot: false, () async {
-      await handle.dispose();
-      await deleteEntry();
+    var released = false;
+    return _plaintextOf(handle, key, isSnapshot: true, () async {
+      if (released) return;
+      released = true;
+      await _releaseShared(id, live);
     });
+  }
+
+  /// Starts the fill of the shared handle of [id] and registers it. A failed
+  /// fill is removed as it fails, so no later caller joins it.
+  _SharedPlaintext _startShared((String, String) id, String key) {
+    late final _SharedPlaintext live;
+    live = _SharedPlaintext(
+      materializeStream(readStream(key), key: key).onError<Object>((
+        error,
+        stack,
+      ) {
+        if (identical(_shared[id], live)) _shared.remove(id);
+        Error.throwWithStackTrace(error, stack);
+      }),
+    );
+    _shared[id] = live;
+    return live;
+  }
+
+  /// Takes one caller's hold off [live]. The last one removes the entry and
+  /// disposes its handle.
+  Future<void> _releaseShared(
+    (String, String) id,
+    _SharedPlaintext live,
+  ) async {
+    live.holds--;
+    if (live.holds > 0) return;
+    if (identical(_shared[id], live)) _shared.remove(id);
+    final MaterializedObject handle;
+    try {
+      handle = await live.handle;
+    } catch (_) {
+      // The fill failed, so there is no handle to dispose.
+      return;
+    }
+    await handle.dispose();
   }
 
   /// The plaintext that [handle] names in a store of plaintext, as the
@@ -1243,75 +1300,6 @@ class EncryptedBackend
     };
   }
 
-  /// Delete crash leftovers under the [decryptTempMarker] namespace, in the
-  /// decrypt cache and, when there is one, in the inner store too: where a
-  /// layer without a cache left its one-shot temps.
-  ///
-  /// Runs once per backend instance, on the first materialize (apps that
-  /// never materialize pay nothing). Memoized as a future so a concurrent
-  /// first-materialize waits for the sweep instead of racing it — a temp
-  /// written mid-sweep could otherwise be reclaimed while still in use.
-  Future<void> _sweepDecryptTemps() => _tempSweep ??= () async {
-    // By pages of keys: the walk reads no object's metadata, whatever the
-    // store holds.
-    for (final store in [?_decryptCache, _inner]) {
-      String? cursor;
-      do {
-        final page = await store.listPage(
-          '',
-          cursor: cursor,
-          limit: _tempSweepPage,
-        );
-        for (final entry in page.entries) {
-          if (!entry.key.contains(decryptTempMarker)) continue;
-          try {
-            await store.delete(entry.key);
-          } on StorageError {
-            // Best-effort — an undeletable leftover is retried on the
-            // next instance's sweep.
-          }
-        }
-        cursor = page.cursor;
-      } while (cursor != null);
-    }
-  }();
-
-  /// Keys read at once by [_sweepDecryptTemps].
-  static const int _tempSweepPage = 500;
-
-  /// Content-addressed cache key — stable across calls for the same file
-  /// version, superseded (and reaped) when the file is rewritten.
-  ///
-  /// The object key is folded into a single flat segment via an injective
-  /// escape (`_` → `__`, then `/` → `_s`): distinct keys can never share
-  /// a cache entry (`a/b` → `a_sb`, `a_b` → `a__b`), and all versions of
-  /// one key share a reap-able namespace prefix.
-  String _decryptCacheKey(String key, ObjectInfo info) {
-    final version = '${info.lastModified.microsecondsSinceEpoch}-${info.size}';
-    return '${_decryptCacheNamespace(key)}$version';
-  }
-
-  /// The cache-key prefix shared by every version of [key]'s entries.
-  String _decryptCacheNamespace(String key) =>
-      '${_escapeKey(key)}$_cacheEntryMarker';
-
-  /// Injective flat-segment escape. `__` in the output can only come from
-  /// a literal `_`, and `_s` only from `/`, so decoding is unambiguous —
-  /// no two storage keys map to the same escaped form.
-  String _escapeKey(String key) =>
-      key.replaceAll('_', '__').replaceAll('/', '_s');
-
-  /// Unique one-shot plaintext key for a single materialize call.
-  ///
-  /// [flat] callers (decrypt cache) get the escaped single-segment form;
-  /// inner-store temps stay a sibling of the original key so they live
-  /// next to it on disk.
-  String _freshDecryptKey(String key, {required bool flat}) {
-    final base = flat ? _escapeKey(key) : key;
-    final ts = DateTime.now().microsecondsSinceEpoch;
-    return '$base$decryptTempMarker$ts-${_freshCounter++}';
-  }
-
   // ── Lifecycle ──
 
   @override
@@ -1319,39 +1307,41 @@ class EncryptedBackend
 
   @override
   Future<void> dispose() async {
-    // Ownership rule: inner and decryptCache are caller-provided, so
+    // Ownership rule: inner and plaintextMaterializer are caller-provided, so
     // their creators dispose them — this layer only arms its own guard.
     markDisposed();
-    _cacheFills.clear();
-    _cacheHolds.clear();
+    _shared.clear();
   }
 }
 
-/// The plaintext size and chunk count of an object stored as `header + N ×
-/// (chunk + MAC)` with a short final unit, from its [storedSize] alone.
-///
-/// A final unit of exactly one MAC is a legal empty final chunk — the
-/// encoding of a zero-byte file, since every file carries at least one chunk.
-/// Null when [storedSize] is shorter than the header and one MAC, or ends
-/// inside the MAC of its last unit: the object is shorter than its own
-/// framing. Truncation forgery is not this check's job; chunk MAC
-/// verification catches it. [chunkSize] must be above zero.
-({int originalSize, int chunkCount})? _framedGeometry({
-  required int storedSize,
-  required int chunkSize,
-  required int headerSize,
-  required int macSize,
-}) {
-  final payload = storedSize - headerSize;
-  if (payload < macSize) return null;
-  final unit = chunkSize + macSize;
-  final chunkCount = (payload + unit - 1) ~/ unit;
-  final lastUnit = payload - (chunkCount - 1) * unit;
-  if (lastUnit < macSize) return null;
-  return (
-    originalSize: (chunkCount - 1) * chunkSize + (lastUnit - macSize),
-    chunkCount: chunkCount,
-  );
+/// The inner backend's stored-bytes reports with cellar's hidden records left
+/// out.
+final class _HiddenMarkStoredBytes implements StoredBytesReporter {
+  _HiddenMarkStoredBytes(this._inner);
+
+  final StoredBytesReporter _inner;
+
+  @override
+  void Function() listen(void Function(StoredBytesReport report) onReport) {
+    return _inner.listen((report) {
+      switch (report) {
+        case StoredBytesChanged():
+          if (!isStateKey(report.key)) onReport(report);
+        case StoredBytesChanging():
+          if (!isStateKey(report.key)) onReport(report);
+        case StoredBytesUnknown():
+          onReport(report);
+      }
+    });
+  }
+}
+
+/// Completes when [count] jobs wait in [backend]'s key queue on [key]'s lane.
+/// Only the tests call it, through this library's src path.
+@visibleForTesting
+Future<void> encryptedBackendQueued(Object backend, String key, int count) {
+  final target = backend as EncryptedBackend;
+  return keyQueueWhenWaiting(target._queue, key, count);
 }
 
 /// A range read that returned fewer bytes than the object it was made on
@@ -1360,30 +1350,36 @@ final class _ShortRange implements Exception {
   const _ShortRange();
 }
 
-/// The reports of an inner backend, without the notices and changes of keys that
-/// [EncryptedBackend.listPage] hides.
-final class _VisibleStoredBytes implements StoredBytesReporter {
-  _VisibleStoredBytes(this._inner);
+/// A decrypted handle one instance shares among the callers of one version of
+/// an object. [handle] completes when the fill does; [holds] counts the
+/// callers that hold it.
+final class _SharedPlaintext {
+  _SharedPlaintext(this.handle);
 
-  final StoredBytesReporter _inner;
-
-  @override
-  void Function() listen(void Function(StoredBytesReport report) onReport) {
-    return _inner.listen((report) {
-      final key = switch (report) {
-        StoredBytesChanged() => report.key,
-        StoredBytesChanging() => report.key,
-        StoredBytesUnknown() => null,
-      };
-      if (key != null && key.contains(EncryptedBackend.decryptTempMarker)) {
-        return;
-      }
-      onReport(report);
-    });
-  }
+  final Future<MaterializedObject> handle;
+  int holds = 0;
 }
 
 /// The mover [EncryptedBackend] offers over an inner backend that has one.
+/// Clears the inner store and removes the encryption layer's own mark, so a
+/// fresh opening runs the layer's rung again.
+final class _EncryptedClearer implements StoreClearer {
+  _EncryptedClearer(this._backend, this._inner);
+
+  final EncryptedBackend _backend;
+  final StoreClearer _inner;
+
+  @override
+  Future<void> clear() async {
+    await _inner.clear();
+    if (await _backend._inner.exists(encryptedStateKey)) {
+      await _backend._inner.delete(encryptedStateKey);
+    }
+    _backend._opening = null;
+    _backend._hidesOldTemps = false;
+  }
+}
+
 final class _EncryptedMover implements ObjectMover {
   _EncryptedMover(this._backend, this._inner);
 

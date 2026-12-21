@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
 import '../harness/hold.dart';
 import '../harness/timeouts.dart';
+import '../harness/step_log.dart';
 
 /// A stack under test, and what the battery needs to look behind it.
 typedef ChecksumStack = ({
@@ -87,7 +88,9 @@ void runChecksumBattery(
     }
 
     Future<VerifyOutcome> verify(StorageBackend backend, String key) =>
-        _verifier(backend).verify(key).timeout(_bound);
+        _verifier(backend)
+            .verify(key)
+            .boundedStep(_bound, 'the checksum check finishes');
 
     setUp(() => stack = createStack());
 
@@ -372,7 +375,10 @@ void runChecksumBattery(
           await backend.write('k', data);
           final hold = stack.holdNextBodyRead!();
           final pending = verify(backend, 'k');
-          await hold.reached.timeout(_bound);
+          await hold.reached.boundedStep(
+            _bound,
+            'the held call reaches its hold',
+          );
           await backend.write('k', other);
           hold.release();
           expect(await pending, VerifyOutcome.verified);
@@ -383,11 +389,14 @@ void runChecksumBattery(
           await backend.write('k', data);
           final hold = stack.holdNextBodyRead!();
           final pending = backend.read('k');
-          await hold.reached.timeout(_bound);
+          await hold.reached.boundedStep(
+            _bound,
+            'the held call reaches its hold',
+          );
           await backend.write('k', other);
           hold.release();
           expect(
-            await pending.timeout(_bound),
+            await pending.boundedStep(_bound, 'the pending call finishes'),
             anyOf(equals(data), equals(other)),
           );
         }, timeout: _testTimeout);
@@ -398,10 +407,13 @@ void runChecksumBattery(
           final hold = stack.holdNextBodyRead!();
           final seen = <int>[];
           final pending = _drain(backend.readStream('k'), seen);
-          await hold.reached.timeout(_bound);
+          await hold.reached.boundedStep(
+            _bound,
+            'the held call reaches its hold',
+          );
           await backend.write('k', other);
           hold.release();
-          await pending.timeout(_bound);
+          await pending.boundedStep(_bound, 'the pending call finishes');
           expect(seen, anyOf(equals(data), equals(other)));
         }, timeout: _testTimeout);
       });

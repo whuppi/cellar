@@ -6,7 +6,7 @@ enum StoragePersistence {
   /// The system may delete the bytes without asking, to free space.
   bestEffort,
 
-  /// Cellar cannot tell: a backend it did not place, or a browser without the
+  /// Cellar cannot tell: a backend it did not place, or a store without the
   /// Storage API.
   unknown,
 }

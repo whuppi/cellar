@@ -1,8 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 
 import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
@@ -18,6 +19,7 @@ void registerFileSystemBackendTests() {
     });
 
     tearDown(() async {
+      await backend.dispose();
       if (tempDir.existsSync()) {
         await tempDir.delete(recursive: true);
       }
@@ -280,10 +282,10 @@ void registerFileSystemBackendTests() {
 
       group('materialize', () {
         test(
-          'exclusive: false returns a hard link of the file (no copy)',
+          'privateCopy: false returns a hard link of the file (no copy)',
           () async {
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
-            final handle = await backend.materialize('a', exclusive: false);
+            final handle = await backend.materialize('a', privateCopy: false);
             expect(
               handle.path,
               startsWith(systemPath('${tempDir.path}/.cellar/handles/')),
@@ -302,10 +304,10 @@ void registerFileSystemBackendTests() {
         );
 
         test(
-          'exclusive: true returns a temp copy that release deletes',
+          'privateCopy: true returns a temp copy that release deletes',
           () async {
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
-            final handle = await backend.materialize('a', exclusive: true);
+            final handle = await backend.materialize('a', privateCopy: true);
             expect(handle.path, isNot(systemPath('${tempDir.path}/a')));
             expect(File(handle.path).existsSync(), isTrue);
             await handle.dispose();

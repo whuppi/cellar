@@ -48,6 +48,7 @@ class WriteOptions {
     this.onProgress,
     this.ifAbsent = false,
     this.ifMatch,
+    this.agedFrom,
   }) : assert(
          !ifAbsent || ifMatch == null,
          'ifAbsent and ifMatch cannot be given together',
@@ -60,6 +61,7 @@ class WriteOptions {
     this.onProgress,
     this.ifAbsent = false,
     this.ifMatch,
+    this.agedFrom,
   }) : encrypt = false,
        encryptionKey = null,
        assert(
@@ -74,6 +76,7 @@ class WriteOptions {
     this.onProgress,
     this.ifAbsent = false,
     this.ifMatch,
+    this.agedFrom,
   }) : encrypt = true,
        encryptionKey = null,
        assert(
@@ -133,4 +136,13 @@ class WriteOptions {
   /// Only meaningful for `StorageBackend.writeStream`.
   /// Ignored for `StorageBackend.write` (single buffer, no progress).
   final void Function(int bytesWritten, int? totalBytes)? onProgress;
+
+  /// The time the object ages from, in UTC, stored with the object as its
+  /// `ObjectInfo.agedFrom`, or null when it gets no stamp and ages from its
+  /// last-modified time.
+  ///
+  /// A write through `Cellar` or a bucket's `StorageScope` gets it from the
+  /// bucket's age rule; a caller that writes a backend directly leaves it
+  /// null unless it stamps the object itself.
+  final DateTime? agedFrom;
 }

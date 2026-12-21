@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
@@ -33,71 +34,11 @@ final class _RecordingDisk extends VolatileFileSystem {
 }
 
 void registerFileSystemClockTests() {
-  group('the times a bucket issues', () {
-    test('rise by at least a microsecond when the system clock is frozen, '
-        'and when it is set back an hour', () async {
-      var current = DateTime.utc(2026, 6, 1, 12);
-      final disk = VolatileFileSystem(now: () => current);
-      final backend = FileSystemBackend('/store', os: disk);
-      final times = <DateTime>[];
-      Future<void> commit(String key) async {
-        await backend.write(key, _bytes(10, 1));
-        times.add((await backend.head(key))!.lastModified);
-      }
-
-      for (var i = 0; i < 5; i++) {
-        await commit('k$i');
-      }
-      current = current.subtract(const Duration(hours: 1));
-      for (var i = 5; i < 10; i++) {
-        await commit('k$i');
-      }
-      for (var i = 1; i < times.length; i++) {
-        expect(
-          times[i].difference(times[i - 1]),
-          greaterThanOrEqualTo(const Duration(microseconds: 1)),
-          reason: 'commit $i is later than commit ${i - 1}',
-        );
-      }
-    });
-
-    test('are all different over a thousand writes, deletes and writes of one '
-        'key while the clock is frozen', () async {
-      final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
-      final backend = FileSystemBackend('/store', os: disk);
-      final seen = <int>{};
-      for (var i = 0; i < 1000; i++) {
-        await backend.write('k', _bytes(10, i));
-        seen.add(
-          (await backend.head('k'))!.lastModified.microsecondsSinceEpoch,
-        );
-        await backend.delete('k');
-        await backend.write('k', _bytes(10, i));
-        seen.add(
-          (await backend.head('k'))!.lastModified.microsecondsSinceEpoch,
-        );
-      }
-      expect(seen, hasLength(2000));
-    });
-
-    test(
-      'differ for an overwrite of the same size while the clock is frozen',
-      () async {
-        final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
-        final backend = FileSystemBackend('/store', os: disk);
-        await backend.write('k', _bytes(10, 1));
-        final first = (await backend.head('k'))!.lastModified;
-        await backend.write('k', _bytes(10, 2));
-        final second = (await backend.head('k'))!.lastModified;
-        expect(second, isNot(first));
-        expect(second.isAfter(first), isTrue);
-      },
-    );
-
+  group('an object rewritten in place', () {
     test('keep the lifecycle runner from deleting an object that was rewritten '
         'with the same size since its walk', () async {
       final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
-      final backend = FileSystemBackend('/store', os: disk);
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
       var rewritten = false;
       final cellar = Cellar.withBackends(
         {'cache': backend},
@@ -139,10 +80,10 @@ void registerFileSystemClockTests() {
 
     setUp(() {
       disk = VolatileFileSystem();
-      backend = FileSystemBackend('/store', os: disk);
+      backend = fileSystemBackendWithSeams('/store', os: disk);
     });
 
-    Future<int> commits() async => (await backend.readClock()).commits;
+    Future<int> commits() => fileSystemBackendReadClock(backend);
 
     Future<void> expectDelta(
       String what,
@@ -159,9 +100,7 @@ void registerFileSystemClockTests() {
     }
 
     test('a bucket that was never written has none', () async {
-      final clock = await backend.readClock();
-      expect(clock.commits, 0);
-      expect(clock.last, DateTime.fromMicrosecondsSinceEpoch(0, isUtc: true));
+      expect(await fileSystemBackendReadClock(backend), 0);
       expect(await disk.folderExists('/store'), isFalse);
     });
 
@@ -220,39 +159,29 @@ void registerFileSystemClockTests() {
       expect(await backend.exists('broken'), isFalse);
     });
 
-    test('and the last time issued is the time of the last commit', () async {
+    test('start again from zero when the commit counter is deleted', () async {
       await backend.write('a', _bytes(5, 1));
       await backend.write('b', _bytes(5, 1));
-      final clock = await backend.readClock();
-      expect(clock.last, (await backend.head('b'))!.lastModified);
+      await disk.deleteFile(_clock);
+      disk.settle();
+
+      await backend.write('c', _bytes(5, 1));
+
+      expect(await fileSystemBackendReadClock(backend), 1);
+      expect(await backend.read('c'), _bytes(5, 1));
     });
 
     test(
-      'start again from now and zero when the clock file is deleted',
-      () async {
-        await backend.write('a', _bytes(5, 1));
-        await backend.write('b', _bytes(5, 1));
-        await disk.deleteFile(_clock);
-        disk.settle();
-
-        await backend.write('c', _bytes(5, 1));
-
-        expect((await backend.readClock()).commits, 1);
-        expect(await backend.read('c'), _bytes(5, 1));
-      },
-    );
-
-    test(
-      'start again from now and zero when the clock file is cut short',
+      'start again from zero when the commit counter is cut short',
       () async {
         await backend.write('a', _bytes(5, 1));
         await disk.writeFile(_clock, _bytes(9, 255));
 
         await backend.write('b', _bytes(5, 1));
 
-        expect((await backend.readClock()).commits, 1);
+        expect(await fileSystemBackendReadClock(backend), 1);
         await backend.write('c', _bytes(5, 1));
-        expect((await backend.readClock()).commits, 2);
+        expect(await fileSystemBackendReadClock(backend), 2);
       },
     );
   });
@@ -260,26 +189,32 @@ void registerFileSystemClockTests() {
   group('the temp of a body at each durability', () {
     Future<int> bodyFlushes(Durability level) async {
       final disk = _RecordingDisk();
-      final backend = FileSystemBackend('/store', os: disk, durability: level);
+      final backend = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        durability: level,
+      );
       await backend.write('k', _bytes(10, 1));
       return disk.flushedFiles
           .where(
-            (files) =>
-                files.length == 1 &&
-                files.single.contains(FileSystemBackend.writeTempSuffix) &&
-                !files.single.contains('.meta.json'),
+            (files) => files.any(
+              (file) =>
+                  file.contains(FileSystemBackend.writeTempSuffix) &&
+                  !file.contains('.meta.json'),
+            ),
           )
           .length;
     }
 
-    test(
-      'is flushed again after its time is set at the strict level',
-      () async {
-        expect(await bodyFlushes(Durability.strict), 2);
-      },
-    );
+    // Derived: the body's temp is flushed once, in the commit's one file
+    // flush with its sidecar's temp, at every level.
+    test('is flushed once, in the commit\'s one file flush, at the strict '
+        'level', () async {
+      expect(await bodyFlushes(Durability.strict), 1);
+    });
 
-    test('is flushed once, before the commit, at the relaxed level', () async {
+    test('is flushed once, in the commit\'s one file flush, at the relaxed '
+        'level', () async {
       expect(await bodyFlushes(Durability.relaxed), 1);
     });
   });

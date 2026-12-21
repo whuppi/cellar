@@ -1,15 +1,18 @@
 /// A size limit kept as writes happen, over a real folder, through
-/// `Cellar.atPath`: `enforceOnWrite` keeps the bucket within its limit and
-/// announces each eviction.
+/// `Cellar.withBackends` over a `FileSystemBackend`: `enforceOnWrite` keeps the
+/// bucket within its limit and announces each eviction.
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
+import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
+import 'cellar_at_path.dart';
 
 Uint8List _bytes(int n) => Uint8List.fromList(List<int>.filled(n, 7));
 
@@ -47,7 +50,7 @@ void registerFileSystemEnforceOnWriteTests() {
       final evicted = <String>[];
       final reasons = <EvictionReason>[];
       final errors = <String?>[];
-      final cellar = Cellar.atPath(
+      final cellar = cellarAtPath(
         tempDir.path,
         name: 'enforce',
         buckets: {
@@ -69,19 +72,26 @@ void registerFileSystemEnforceOnWriteTests() {
       await cellar.open();
       addTearDown(cellar.dispose);
       final announced = <String>[];
+      final done = Completer<void>();
       final sub = cellar.changes.listen((change) {
         if (change is KeyChanged) announced.add(change.key);
-      });
+      }, onDone: done.complete);
 
       for (var i = 0; i < 60; i++) {
         await cellar.write(_key(i), _bytes(20));
         expect(await cellar.storedBytes(), lessThanOrEqualTo(600));
       }
-      await Future<void>.delayed(Duration.zero);
+      final listed = await _listed(cellar);
+      final stored = await cellar.storedBytes();
+      await cellar.dispose();
+      await done.future.boundedStep(
+        const Duration(seconds: 10),
+        'the changes stream ends',
+      );
       await sub.cancel();
 
-      expect(await _listed(cellar), await cellar.storedBytes());
-      expect(await _listed(cellar), lessThanOrEqualTo(600));
+      expect(listed, stored);
+      expect(listed, lessThanOrEqualTo(600));
       expect(evicted, isNotEmpty);
       expect(reasons.every((r) => r == EvictionReason.maxBytes), isTrue);
       expect(errors, isEmpty);

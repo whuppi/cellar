@@ -2,15 +2,14 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
-import '../harness/atomic_backend.dart';
-import '../harness/faulty_backend.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
-import '../harness/slow_backend.dart';
+import '../harness/part_stacks.dart';
 import '../harness/timeouts.dart';
+import '../harness/step_log.dart';
 
 /// A stack under test: the backend, and a scope over it when the reports are
 /// to be read through the scope.
@@ -174,7 +173,7 @@ Future<void> _step(
   final seen = recorder.reports.length;
   Object? error;
   try {
-    await action().timeout(_bound);
+    await action().boundedStep(_bound, 'the action finishes');
   } on Object catch (e) {
     error = e;
   }
@@ -469,7 +468,7 @@ void runStoredBytesBattery(
       addTearDown(rec.stop);
       await Future.wait([
         for (var i = 0; i < 8; i++) _write(s, 'k', _bytes(20 + i * 17, i)),
-      ]).timeout(_bound);
+      ]).boundedStep(_bound, 'every concurrent call finishes');
       expect(rec.chainErrors, isEmpty);
       expect(rec.reports.whereType<StoredBytesChanged>(), hasLength(8));
       expect(rec.reports.whereType<StoredBytesChanging>(), hasLength(8));
@@ -550,7 +549,7 @@ void runStoredBytesScopeBattery() {
 
     test('a backend without a reporter gives a scope without one', () {
       expect(
-        StorageScope(AtomicBackend(memory), keyPrefix: 'p').storedBytes,
+        StorageScope(ForwardingBackend(memory), keyPrefix: 'p').storedBytes,
         isNull,
       );
     });
@@ -594,8 +593,6 @@ List<(String, StoredBytesStack Function())> pureStoredBytesStacks() => [
 
 /// The backends that need no platform, each as a stack with no scope.
 List<(String, StoredBytesStack Function())> pureStoredBytesBackends() {
-  ChunkedBackend chunked(StorageBackend backing, {bool checksum = false}) =>
-      ChunkedBackend(inner: backing, chunkSize: 64, checksum: checksum);
   EncryptedBackend encrypted(StorageBackend inner) => EncryptedBackend(
     inner: inner,
     encryptor: FakeEncryptor(streamChunkSize: 64),
@@ -604,53 +601,32 @@ List<(String, StoredBytesStack Function())> pureStoredBytesBackends() {
   final inners = <(String, StoredBytesStack Function())>[
     ('InMemoryBackend', () => plainStack(InMemoryBackend())),
     (
-      'ChunkedBackend over InMemory',
+      'PartStoreBackend over MemoryPartStore',
       () {
-        final faulty = FaultyBackend(InMemoryBackend());
+        final store = FaultyPartStore();
         return plainStack(
-          chunked(faulty),
-          failNextWrite: () => faulty.failNextWriteOf(
-            (key) => key.endsWith(ChunkedBackend.manifestSuffix),
-          ),
+          PartStoreBackend(store: store, partSize: 64),
+          failNextWrite: store.failNextWrite,
+        );
+      },
+    ),
+    // The checksum in the record is no object's bytes: no report moves.
+    (
+      'PartStoreBackend over MemoryPartStore with a checksum',
+      () {
+        final store = FaultyPartStore();
+        return plainStack(
+          PartStoreBackend(store: store, partSize: 64, checksum: true),
+          failNextWrite: store.failNextWrite,
         );
       },
     ),
     (
-      'ChunkedBackend over a chunk store',
+      'PartStoreBackend over a slow part store',
       () {
-        final atomic = AtomicBackend(InMemoryBackend());
-        return plainStack(chunked(atomic), failNextWrite: atomic.failNextApply);
-      },
-    ),
-    // The checksum in the manifest is no object's bytes: no report moves.
-    (
-      'ChunkedBackend over InMemory with a checksum',
-      () {
-        final faulty = FaultyBackend(InMemoryBackend());
+        final slow = FaultyPartStore();
         return plainStack(
-          chunked(faulty, checksum: true),
-          failNextWrite: () => faulty.failNextWriteOf(
-            (key) => key.endsWith(ChunkedBackend.manifestSuffix),
-          ),
-        );
-      },
-    ),
-    (
-      'ChunkedBackend over a chunk store with a checksum',
-      () {
-        final atomic = AtomicBackend(InMemoryBackend());
-        return plainStack(
-          chunked(atomic, checksum: true),
-          failNextWrite: atomic.failNextApply,
-        );
-      },
-    ),
-    (
-      'ChunkedBackend over a slow backing',
-      () {
-        final slow = SlowBackend(InMemoryBackend());
-        return plainStack(
-          chunked(slow),
+          PartStoreBackend(store: slow, partSize: 64),
           reseed: (seed) {
             final random = Random(seed);
             slow.turns = () => random.nextInt(6);

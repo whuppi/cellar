@@ -40,8 +40,8 @@ trust memory or docs):
 |---|---|---|
 | Native roots are caller-supplied — `initBackendForBucket` throws without them; the core reads no environment | `default_backend_native.dart` | if anyone proposes re-adding convention guessing: autos live in cellar_flutter, never here |
 | `package:web` IndexedDB surface (`indexedDB.open/deleteDatabase`, request event model) | `indexed_db_backend_web.dart` | any package:web major |
-| `indexedDB.databases()` reports every database of the origin — how a volume's copy and size answer "does this exist yet" without opening (and creating) it | `indexed_db_backend_web.dart`, volume helpers | any package:web major; a browser that drops or gates the method would need an existence check that does not create the database as a side effect |
-| `kCFURLIsExcludedFromBackupKey` via `CFURLSetResourcePropertyForKey` (iOS and macOS, FFI) as the backup-exclusion mechanism; on macOS it writes `com.apple.metadata:com_apple_backup_excludeItem`, the attribute `tmutil addexclusion` writes — the raw `com.apple.MobileBackup` xattr is deprecated since iOS 5.1 and must never come back | `os/apple_backup_exclusion.dart` | OS majors; both halves are observed end-to-end (roadmap) |
+| `indexedDB.open(name)` without a version opens an existing database at its current version, and fires `upgradeneeded` with `oldVersion == 0` when absent, which is aborted so nothing is created — how volume existence, copy and a newer store's version are read; `indexedDB.databases()` is never called, since Firefox 126 does not answer it while a delete is blocked | `indexed_db_backend_web.dart`, `indexed_db_store.dart` | any package:web major or browser change to open, abort or `upgradeneeded` |
+| `kCFURLIsExcludedFromBackupKey` as the backup-exclusion promise, stored in the raw `com.apple.metadata:com_apple_backup_excludeItem` attribute with the value the system's own property layer writes (61-byte plist on macOS, 22 ASCII bytes `com.apple.MobileBackup` on iOS) and read back through the property layer; the deprecated raw attribute whose *name* is `com.apple.MobileBackup` is never used | `os/apple_backup_exclusion` | OS majors; both halves are observed end-to-end (roadmap) |
 | Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/windows_file_system_os.dart` tombstones | never expected to change; the CI Windows leg would catch it |
 | Windows refuses a rename of a folder that holds an open file (`ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`), and POSIX renames it and keeps the open files working | `os/windows_file_system_os.dart` `isFolderInUse`, the volume fence test | never expected to change; the CI Windows leg runs the fence test and accepts either outcome |
 | dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in lib, example, and test | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
@@ -122,7 +122,7 @@ file and a README, with no platform folders to compare.
 2. `cellar/` and `core/` are not touched. If the backend needs a
    BYO seam (a transport or client interface), the interface lives in the backend's
    own folder.
-3. Entrypoint: export from `cellar_lowlevel.dart`, or give it its own
+3. Entrypoint: export from `backend.dart`, or give it its own
    `lib/cellar_<name>.dart` barrel when its deps shouldn't ride along.
 4. **Its first test is one `runStorageBackendConformance` invocation in
    each runner** (`test/runners/`). Backend-specific behavior gets its
@@ -181,9 +181,9 @@ object store cannot, and stays a plain backend.
    whole: a rename in one step on a filesystem, one transaction on a
    store. What a crash leaves behind (a trash folder, a half copy) is
    removed by a sweep at open that never slows the open. What a delete left
-   goes at once; what a copy is filling goes only when it is a day old, since
-   another instance may be running it, and a copy swept late fails instead of
-   committing. No lock is held across a copy or a removal.
+   goes at once; what a copy is filling goes only when no instance holds its
+   lock (a day old where there are no locks), since another instance may be
+   running it, and a copy swept late fails instead of committing. No lock is held across a copy or a removal.
 6. The stub mirrors the surface, so the analyzer resolves real
    signatures on every platform.
 7. Battery under `test/platform/<world>/`, invoked from that world's
@@ -200,7 +200,7 @@ A capability is something only some backends can do, offered as a field of
 `BackendCapabilities` (see **Capabilities** in `ARCHITECTURE.md`).
 
 1. Define the interface the caller will use, in `lib/src/core/`, and export
-   it from `cellar_lowlevel.dart`.
+   it from `backend.dart`.
 2. Add a required field of that type, nullable, to `BackendCapabilities`
    and to its `none()` constructor. Do not add a default to the full
    constructor: the compile errors that follow are the list of every
@@ -280,7 +280,10 @@ the failure table.
    mechanics**, "Preview the pub.dev changelog").
 4. Run `make test-guards`: it checks the entry's shape and its
    migration section.
-5. Follow the prerelease or the stable steps in **Release mechanics**.
+5. Run `make ask-mutation`: every ask test must be killed and none may
+   survive. It is too slow for `make check`, so it runs here, before a
+   release.
+6. Follow the prerelease or the stable steps in **Release mechanics**.
    The gate is `make check` green on the pull request.
 
 ---
@@ -309,7 +312,7 @@ dependency; local co-development uses its `pubspec_overrides.yaml`.
 
 ## S8 — Add a browser to the web rows
 
-The web runner is one file and the browser is a variable
+The web suite is one file and the browser is a variable
 (`docs/ARCHITECTURE.md`, **Browsers**). A new browser is a new group of
 rows, never a new test file.
 
@@ -407,6 +410,8 @@ the heading's version into the tagged commit only.
    GitHub release, then `git-install-note` adds the git install snippet.
 4. Manual: approve the `dev` environment. The publish job runs
    `dart pub publish` and adds the pub.dev install snippet.
+5. After publish: run `make verify-fixture-birth`. If it fails, retract the
+   published version on pub.dev within seven days of publication.
 
 ### Stable
 
@@ -420,6 +425,20 @@ the heading's version into the tagged commit only.
 3. Automatic: the push to `prod` touches `CHANGELOG.md`, so `Release`
    starts and runs the same gate, `discover` and `git-install-note`.
 4. Manual: approve the `prod` environment; publish runs.
+5. After publish: run `make verify-fixture-birth`. If it fails, retract the
+   published version on pub.dev within seven days of publication.
+
+Wall 8 (`make verify-fixture-birth`) runs after publishing because it pulls
+the published package from pub.dev and rebuilds each fixture born at that
+release. Dart's publishing page states the retraction window:
+
+> To prevent new package consumers from adopting a published version of your
+> package within a seven-day window, you can retract that package version
+> within seven days of publication. The retracted version can be restored
+> again within seven days of retraction.
+
+Source: [Publishing packages, "Retract a package version"](https://dart.dev/tools/pub/publishing#retract-a-package-version),
+read on 2026-12-20.
 
 After a promotion the merge commit exists on `prod` only, so `prod` is one
 commit ahead of `dev`.
@@ -482,8 +501,8 @@ The stamped file is `CHANGELOG.md` in the copy.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Web runner fails with `Uint64 accessor not supported by dart2js` | A 64-bit `ByteData` accessor slipped in | Write the value as two 32-bit halves; the `test-guards` target rejects `setUint64`/`getUint64` before Chrome ever sees them |
-| `StateError: cellar: Cellar(name:) on native platforms needs roots` | The default constructor opened without `roots:` | By design — pass `StorageRoots(support:, cache:)`, use `Cellar.atPath`, or (Flutter apps) `package:cellar_flutter`'s `openCellar` |
+| Web suite fails with `Uint64 accessor not supported by dart2js` | A 64-bit `ByteData` accessor slipped in | Write the value as two 32-bit halves; the `test-guards` target rejects `setUint64`/`getUint64` before Chrome ever sees them |
+| `StateError: cellar: Cellar(name:) on native platforms needs roots` | The default constructor opened without `roots:` | By design — pass `StorageRoots(persistent:, purgeable:)`, use `Cellar.withBackends` over a `FileSystemBackend`, or (Flutter apps) `package:cellar_flutter`'s `openCellar` |
 | A battery passes on VM but fails on Chrome | Backend behavior diverged between worlds | The conformance battery is the contract — fix the backend, never fork the battery per platform |
 | `git mv` of a case-only rename does nothing on macOS | Case-insensitive filesystem | Two-step rename: `git mv name tmp && git mv tmp Name` |
 | `make analyze` clean locally, red in CI | Analysis ran against a stale `.dart_tool` | `dart pub get` first; `make check` does this ordering for you |

@@ -1,0 +1,701 @@
+/// The 1.0.0 downgrade law: for each native store shape the current build
+/// writes or drains, cellar 1.0.0 from pub.dev
+/// (`test/downgrade_100`) opens the store and is held to what that released
+/// build actually does, then the current 2.0.0 build opens it again.
+///
+/// What 1.0.0 does on native, asserted here: `listKeys('')` contains names
+/// under `.cellar/`; `list('')` throws `InvalidKeyError`; `list` under a
+/// prefix that holds objects works; its lifecycle pass evicts nothing; by
+/// key it reads every object byte for byte with its content type and
+/// metadata, and writes, replaces and deletes. Then 2.0.0 opens the store:
+/// every object 1.0.0 did not delete or replace is byte for byte, 1.0.0's
+/// writes are there, a volume's files are byte for byte, the etags of the
+/// objects 1.0.0 rewrote are the weak form, and there is no error.
+///
+/// Not asserted (it holds from 2.0 on, never in 1.0.0): that no cellar-owned
+/// name is listed. 1.0.0's `listKeys('')` is expected to name `.cellar/`.
+///
+/// On the web 1.0.0's `open` fails with its `StateError` (the browser refuses
+/// the version 2 database); this VM package runs the native law.
+///
+/// The 2.x downgrade law uses this package shape against the previous
+/// release P from the registry beside the current release N, run at
+/// every release from 2.0.1 on, for each fixture on each backend. For 2.0.0
+/// the previous release is 1.0.0, and this package is that law.
+///
+/// usage: `dart tool/downgrade_driver.dart <old-package-dir> <work-dir> -- <dart> [args...]`
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
+    show chunkedBackendUpgradeDrained;
+
+import '../test/fixtures/stores/chunked/format_1/at_1.0.0/fixture.dart';
+
+Uint8List _bytes(int n, int salt) =>
+    Uint8List.fromList([for (var i = 0; i < n; i++) (i * 7 + salt) % 251]);
+
+final class _Expected {
+  const _Expected(this.bytes, this.contentType, this.metadata);
+  final Uint8List bytes;
+  final String? contentType;
+  final Map<String, String> metadata;
+}
+
+bool _sameBytes(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+bool _sameMeta(Map<String, Object?> a, Map<String, String> b) =>
+    a.length == b.length && b.entries.every((e) => a[e.key] == e.value);
+
+const String _volumeKey = 'vol/db';
+final Map<String, Uint8List> _volumeFiles = {
+  'f.dat': _bytes(50, 21),
+  'nested/journal.dat': _bytes(70, 22),
+};
+
+Future<void> main(List<String> args) async {
+  final dash = args.indexOf('--');
+  if (args.length < 4 || dash != 2 || dash == args.length - 1) {
+    stderr.writeln(
+      'usage: downgrade_driver <old-package-dir> <work-dir> -- <dart> [args...]',
+    );
+    exit(2);
+  }
+  final oldDir = args[0];
+  final work = Directory(args[1])..createSync(recursive: true);
+  final dart = args.sublist(dash + 1);
+  final failures = <String>[];
+
+  final plainObjects = <String, _Expected>{
+    'photos/sunset': _Expected(_bytes(30, 1), 'image/png', {'album': 'trip'}),
+    'notes/a': _Expected(_bytes(12, 2), 'text/plain', const {}),
+    'notes/b': _Expected(_bytes(40, 3), null, {'n': '1'}),
+    'data/replaced': _Expected(_bytes(21, 4), 'c/old', {'m': 'old'}),
+    'data/deleted': _Expected(_bytes(9, 5), null, const {}),
+  };
+
+  await _plainShape(
+    dart: dart,
+    oldDir: oldDir,
+    work: work,
+    objects: plainObjects,
+    deleteKey: 'data/deleted',
+    replaceKey: 'data/replaced',
+    prefixes: const ['photos/', 'data/'],
+    failures: failures,
+  );
+  await _chunkedFixtureShape(
+    dart: dart,
+    oldDir: oldDir,
+    work: work,
+    deleteKey: 'b',
+    replaceKey: 'a.txt',
+    prefixes: const ['a/'],
+    failures: failures,
+  );
+
+  if (failures.isEmpty) {
+    stdout.writeln('downgrade law: PASS');
+    return;
+  }
+  stderr.writeln('downgrade law: FAILED');
+  for (final failure in failures) {
+    stderr.writeln(' - $failure');
+  }
+  exit(1);
+}
+
+Future<void> _writeVolume(Cellar cellar) async {
+  final volume = await cellar.volumes.create(_volumeKey) as VolumeDirectory;
+  for (final entry in _volumeFiles.entries) {
+    final file = File('${volume.path}/${entry.key}');
+    file.parent.createSync(recursive: true);
+    file.writeAsBytesSync(entry.value);
+  }
+}
+
+Future<void> _prepareNative(
+  Directory root,
+  Map<String, _Expected> objects,
+) async {
+  final appRoot = Directory('${root.path}/app')..createSync(recursive: true);
+  final storeDir = Directory('${appRoot.path}/default');
+  final backend = FileSystemBackend(storeDir.path);
+  final cellar = Cellar.withBackends(
+    {'default': backend},
+    defaultBucket: 'default',
+    lifecycles: {
+      'default': const Lifecycle(
+        maxBytes: 1 << 30,
+        runInterval: Duration(days: 30),
+      ),
+    },
+  );
+  await cellar.open();
+  try {
+    for (final entry in objects.entries) {
+      await cellar.write(
+        entry.key,
+        entry.value.bytes,
+        contentType: entry.value.contentType,
+        metadata: entry.value.metadata,
+      );
+    }
+    await _writeVolume(cellar);
+    await cellar.runLifecycle();
+    await backend.capabilities.leftovers!.sweep();
+  } finally {
+    await cellar.dispose();
+    await backend.dispose();
+  }
+}
+
+/// The shape the current native default stack writes: a `Cellar(name: 'app')`
+/// over a fresh root, written by the current build.
+Future<void> _plainShape({
+  required List<String> dart,
+  required String oldDir,
+  required Directory work,
+  required Map<String, _Expected> objects,
+  required String deleteKey,
+  required String replaceKey,
+  required List<String> prefixes,
+  required List<String> failures,
+}) async {
+  final root = Directory('${work.path}/plain')..createSync(recursive: true);
+  await _prepareNative(root, objects);
+  await _runShape(
+    label: 'current native store',
+    dart: dart,
+    oldDir: oldDir,
+    work: work,
+    root: root,
+    original: objects,
+    deleteKey: deleteKey,
+    replaceKey: replaceKey,
+    prefixes: prefixes,
+    failures: failures,
+  );
+}
+
+/// The 1.0.0 chunk fixture over the file system, drained by the current
+/// build's [ChunkedBackendUpgrade] into plain files before 1.0.0 opens it.
+Future<void> _chunkedFixtureShape({
+  required List<String> dart,
+  required String oldDir,
+  required Directory work,
+  required String deleteKey,
+  required String replaceKey,
+  required List<String> prefixes,
+  required List<String> failures,
+}) async {
+  final root = Directory('${work.path}/chunked')..createSync(recursive: true);
+  final appRoot = Directory('${root.path}/app')..createSync(recursive: true);
+  final storeDir = Directory('${appRoot.path}/default')
+    ..createSync(recursive: true);
+  _copyTree(
+    Directory('test/fixtures/stores/chunked/format_1/at_1.0.0/fs'),
+    storeDir,
+  );
+
+  final oldStore = FileSystemBackend(storeDir.path);
+  final currentStore = FileSystemBackend(storeDir.path);
+  final upgrade = ChunkedBackendUpgrade(
+    oldStore: oldStore,
+    current: currentStore,
+  );
+  try {
+    await chunkedBackendUpgradeDrained(upgrade);
+  } finally {
+    await upgrade.dispose();
+    await oldStore.dispose();
+    await currentStore.dispose();
+  }
+
+  final objects = <String, _Expected>{};
+  final backend = FileSystemBackend(storeDir.path);
+  final cellar = Cellar.withBackends(
+    {'default': backend},
+    defaultBucket: 'default',
+    lifecycles: {
+      'default': const Lifecycle(
+        maxBytes: 1 << 30,
+        runInterval: Duration(days: 30),
+      ),
+    },
+  );
+  await cellar.open();
+  try {
+    for (final expected in chunkedFileSystemObjects) {
+      final bytes = await backend.read(expected.key);
+      final info = (await backend.head(expected.key))!;
+      if (bytes.length != expected.size ||
+          info.contentType != expected.contentType ||
+          !_sameMeta(
+            info.metadata.map((k, v) => MapEntry(k, v as Object?)),
+            expected.metadata,
+          )) {
+        failures.add(
+          'chunked fixture: the drain changed ${expected.key} before 1.0.0 saw '
+          'it',
+        );
+      }
+      objects[expected.key] = _Expected(
+        bytes,
+        expected.contentType,
+        expected.metadata,
+      );
+    }
+    await _writeVolume(cellar);
+    await cellar.runLifecycle();
+    await backend.capabilities.leftovers!.sweep();
+  } finally {
+    await cellar.dispose();
+    await backend.dispose();
+  }
+
+  await _runShape(
+    label: 'drained chunked 1.0.0 fixture',
+    dart: dart,
+    oldDir: oldDir,
+    work: work,
+    root: root,
+    original: objects,
+    deleteKey: deleteKey,
+    replaceKey: replaceKey,
+    prefixes: prefixes,
+    failures: failures,
+  );
+}
+
+/// Every file under [root] whose store-relative path starts with [prefix],
+/// with its bytes as base64.
+Map<String, String> _fileBytes(Directory root, {String prefix = ''}) => {
+  for (final file in root.listSync(recursive: true).whereType<File>())
+    if (file.path
+        .substring(root.path.length + 1)
+        .replaceAll(r'\', '/')
+        .startsWith(prefix))
+      file.path
+              .substring(root.path.length + 1)
+              .replaceAll(r'\', '/'):
+          base64Encode(file.readAsBytesSync()),
+};
+
+/// A 64-bit FNV-1a digest of [files] by relative path and bytes.
+String _treeDigest(Map<String, String> files) {
+  final keys = files.keys.toList()..sort();
+  var hash = BigInt.parse('cbf29ce484222325', radix: 16);
+  final prime = BigInt.parse('100000001b3', radix: 16);
+  final mask = (BigInt.one << 64) - BigInt.one;
+  void add(Iterable<int> bytes) {
+    for (final byte in bytes) {
+      hash = ((hash ^ BigInt.from(byte)) * prime) & mask;
+    }
+  }
+
+  for (final key in keys) {
+    add(utf8.encode(key));
+    add(const [0]);
+    add(base64Decode(files[key]!));
+    add(const [0]);
+  }
+  return hash.toRadixString(16).padLeft(16, '0');
+}
+
+bool _sameFileBytes(Map<String, String> a, Map<String, String> b) {
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    if (b[entry.key] != entry.value) return false;
+  }
+  return true;
+}
+
+Future<void> _runShape({
+  required String label,
+  required List<String> dart,
+  required String oldDir,
+  required Directory work,
+  required Directory root,
+  required Map<String, _Expected> original,
+  required String deleteKey,
+  required String replaceKey,
+  required List<String> prefixes,
+  required List<String> failures,
+}) async {
+  const writeKey = '100/written';
+  final written = _Expected(
+    _bytes(48, 9),
+    'text/plain',
+    const {'by': '1.0.0'},
+  );
+  final replaced = _Expected(
+    _bytes(33, 11),
+    'c/from-100',
+    const {'m': '100'},
+  );
+  final present = original.keys.toList()..sort();
+  final plan = {
+    'read': present,
+    'listPrefixes': prefixes,
+    'writes': [
+      {
+        'key': replaceKey,
+        'bytes': base64Encode(replaced.bytes),
+        'contentType': replaced.contentType,
+        'metadata': replaced.metadata,
+      },
+      {
+        'key': writeKey,
+        'bytes': base64Encode(written.bytes),
+        'contentType': written.contentType,
+        'metadata': written.metadata,
+      },
+    ],
+    'deletes': [deleteKey],
+  };
+  final planFile = File('${work.path}/plan-${_slug(label)}.json')
+    ..writeAsStringSync(jsonEncode(plan));
+  final reportFile = File('${work.path}/report-${_slug(label)}.json');
+  final appRoot = Directory('${root.path}/app');
+  final storeDir = Directory('${appRoot.path}/default');
+  final cellarBefore = _fileBytes(storeDir, prefix: '.cellar/');
+  final cellarDigestBefore = _treeDigest(cellarBefore);
+
+  final result = await Process.run(
+    dart.first,
+    [
+      ...dart.skip(1),
+      'run',
+      'bin/old_app.dart',
+      appRoot.path,
+      planFile.path,
+      reportFile.path,
+    ],
+    workingDirectory: oldDir,
+  );
+  if (result.exitCode != 0) {
+    failures.add(
+      '$label: the 1.0.0 app failed (exit ${result.exitCode}): ${result.stderr}',
+    );
+    return;
+  }
+  final Map<String, Object?> report;
+  try {
+    report = (jsonDecode(reportFile.readAsStringSync()) as Map)
+        .cast<String, Object?>();
+  } catch (error) {
+    failures.add('$label: the 1.0.0 app wrote no report: $error');
+    return;
+  }
+
+  // What cellar 1.0.0 listed as keys: the objects, and cellar's own `.cellar/`
+  // names. Not asserted here: that no cellar-owned name is listed — that
+  // holds from 2.0 on, never in 1.0.0.
+  final listed = (report['listed']! as List).cast<String>();
+  for (final key in original.keys) {
+    if (!listed.contains(key)) {
+      failures.add('$label: 1.0.0 listKeys did not contain $key');
+    }
+  }
+  if (!listed.any((key) => key.startsWith('.cellar/'))) {
+    failures.add('$label: 1.0.0 listKeys named no .cellar/ name');
+  }
+
+  // 1.0.0's list('') succeeds too and names the `.cellar/` entries as
+  // objects: its `head` never validates a key. Measured truth, not report
+  // 59's reading.
+  final listError = report['listError'] as String?;
+  final listedWithInfo = report['listedWithInfo'];
+  if (listError != null || listedWithInfo is! List) {
+    failures.add(
+      '$label: 1.0.0 list(\'\') failed: $listError ${report['listedWithInfo']}',
+    );
+  } else {
+    final infoKeys = listedWithInfo.cast<String>();
+    if (!infoKeys.any((key) => key.startsWith('.cellar/'))) {
+      failures.add('$label: 1.0.0 list(\'\') named no .cellar/ name');
+    }
+    final byList = listed.toSet();
+    final byInfo = infoKeys.toSet();
+    if (byList.length != listed.length ||
+        byInfo.length != infoKeys.length ||
+        !byList.containsAll(byInfo) ||
+        !byInfo.containsAll(byList)) {
+      failures.add(
+        '$label: 1.0.0 list(\'\') keys differ from listKeys(\'\'): '
+        '${infoKeys.length} vs ${listed.length}',
+      );
+    }
+  }
+
+  // A prefix list works under a prefix that holds objects.
+  final prefixLists =
+      (report['prefixLists'] as Map?)?.cast<String, Object?>() ?? const {};
+  for (final prefix in prefixes) {
+    final got = prefixLists[prefix];
+    if (got is! List) {
+      failures.add('$label: 1.0.0 list("$prefix") failed: $got');
+      continue;
+    }
+    final byKey = {
+      for (final infos in got.cast<Map<Object?, Object?>>())
+        infos['key'] as String: infos.cast<String, Object?>(),
+    };
+    final expectedKeys = [
+      for (final entry in original.entries)
+        if (entry.key.startsWith(prefix)) entry.key,
+    ]..sort();
+    final gotKeys = byKey.keys.toList()..sort();
+    if (gotKeys.join(',') != expectedKeys.join(',')) {
+      failures.add(
+        '$label: 1.0.0 list("$prefix") returned $gotKeys, expected '
+        '$expectedKeys',
+      );
+    }
+    for (final key in expectedKeys) {
+      final expected = original[key]!;
+      final row = byKey[key]!;
+      if (row['size'] != expected.bytes.length) {
+        failures.add(
+          '$label: 1.0.0 list("$prefix") size of $key was ${row['size']}, '
+          'expected ${expected.bytes.length}',
+        );
+      }
+      if (row['contentType'] != expected.contentType) {
+        failures.add(
+          '$label: 1.0.0 list("$prefix") contentType of $key was '
+          '${row['contentType']}, expected ${expected.contentType}',
+        );
+      }
+      final meta = (row['metadata'] as Map?)?.cast<String, Object?>() ?? const {};
+      if (!_sameMeta(meta, expected.metadata)) {
+        failures.add(
+          '$label: 1.0.0 list("$prefix") metadata of $key was $meta, '
+          'expected ${expected.metadata}',
+        );
+      }
+    }
+  }
+
+  // A lifecycle limit above the store's total evicts nothing and reports no
+  // error; every original object is then read back whole below.
+  final hugeLifecycleError = report['hugeLifecycleError'] as String?;
+  if (hugeLifecycleError != null) {
+    failures.add(
+      '$label: 1.0.0 lifecycle pass with a limit above the total failed: '
+      '$hugeLifecycleError',
+    );
+  }
+  final hugeErrors = (report['hugeErrors'] as List?) ?? const [];
+  if (hugeErrors.isNotEmpty) {
+    failures.add(
+      '$label: 1.0.0 lifecycle pass with a limit above the total reported '
+      'errors: $hugeErrors',
+    );
+  }
+
+  // Every object it read came back whole, with its content type and metadata.
+  final read = (report['read']! as Map).cast<String, Object?>();
+  for (final entry in original.entries) {
+    final expected = entry.value;
+    final got = (read[entry.key] as Map?)?.cast<String, Object?>();
+    if (got == null || got['error'] != null) {
+      failures.add(
+        '$label: 1.0.0 could not read ${entry.key}: ${got?['error']}',
+      );
+      continue;
+    }
+    if (!_sameBytes(base64Decode(got['bytes']! as String), expected.bytes)) {
+      failures.add('$label: 1.0.0 read different bytes for ${entry.key}');
+    }
+    if (got['size'] != expected.bytes.length) {
+      failures.add(
+        '$label: 1.0.0 head size of ${entry.key} was ${got['size']}, '
+        'expected ${expected.bytes.length}',
+      );
+    }
+    if (got['contentType'] != expected.contentType) {
+      failures.add(
+        '$label: 1.0.0 read contentType ${got['contentType']} for '
+        '${entry.key}, expected ${expected.contentType}',
+      );
+    }
+    final gotMeta =
+        (got['metadata'] as Map?)?.cast<String, Object?>() ?? const {};
+    if (!_sameMeta(gotMeta, expected.metadata)) {
+      failures.add(
+        '$label: 1.0.0 read metadata $gotMeta for ${entry.key}, '
+        'expected ${expected.metadata}',
+      );
+    }
+  }
+
+  final writes = (report['writes']! as Map).cast<String, Object?>();
+  for (final key in [replaceKey, writeKey]) {
+    if (writes[key] != 'ok') {
+      failures.add('$label: 1.0.0 could not write $key: ${writes[key]}');
+    }
+  }
+  final deletes = (report['deletes']! as Map).cast<String, Object?>();
+  if (deletes[deleteKey] != 'ok') {
+    failures.add(
+      '$label: 1.0.0 could not delete $deleteKey: ${deletes[deleteKey]}',
+    );
+  }
+  final listedAfter = (report['listedAfter'] as List).cast<String>();
+  for (final key in [...original.keys.where((k) => k != deleteKey), writeKey]) {
+    if (!listedAfter.contains(key)) {
+      failures.add('$label: 1.0.0 listKeys after writes lacks $key');
+    }
+  }
+  if (listedAfter.contains(deleteKey)) {
+    failures.add('$label: 1.0.0 listKeys after delete still has $deleteKey');
+  }
+
+  // The tight-limit phase: every `.cellar/` entry's delete is refused with
+  // InvalidKeyError and reaches onEvictionError; nothing under `.cellar/`
+  // changes; volume files are byte for byte; only objects are evicted.
+  final tightLifecycleError = report['tightLifecycleError'] as String?;
+  if (tightLifecycleError != null) {
+    failures.add(
+      '$label: 1.0.0 lifecycle pass with a tight limit threw: '
+      '$tightLifecycleError',
+    );
+  }
+  final tightErrors = (report['tightErrors'] as List?) ?? const [];
+  final errorKeys = <String>{};
+  for (final raw in tightErrors) {
+    final map = (raw as Map).cast<String, Object?>();
+    final key = map['key'] as String?;
+    final error = '${map['error']}';
+    if (key == null || !key.startsWith('.cellar/')) {
+      failures.add('$label: tight lifecycle tried a non-.cellar key $key');
+      continue;
+    }
+    errorKeys.add(key);
+    if (!error.startsWith('InvalidKeyError')) {
+      failures.add(
+        '$label: tight lifecycle delete of $key failed with $error, not '
+        'InvalidKeyError',
+      );
+    }
+  }
+  final expectedCellarKeys = cellarBefore.keys.toSet();
+  for (final key in expectedCellarKeys.difference(errorKeys)) {
+    failures.add('$label: tight lifecycle did not attempt .cellar key $key');
+  }
+  for (final key in errorKeys.difference(expectedCellarKeys)) {
+    failures.add('$label: tight lifecycle attempted unknown .cellar key $key');
+  }
+
+  final cellarAfter = _fileBytes(storeDir, prefix: '.cellar/');
+  final cellarDigestAfter = _treeDigest(cellarAfter);
+  if (cellarDigestAfter != cellarDigestBefore ||
+      !_sameFileBytes(cellarAfter, cellarBefore)) {
+    failures.add(
+      '$label: .cellar changed under 1.0.0: digest '
+      '$cellarDigestBefore -> $cellarDigestAfter',
+    );
+  }
+  final volumeDir = Directory('${storeDir.path}/.cellar/volumes/$_volumeKey');
+  final incarnations = volumeDir.existsSync()
+      ? volumeDir.listSync().whereType<Directory>().toList()
+      : <Directory>[];
+  if (incarnations.length != 1) {
+    failures.add(
+      '$label: the volume folder has ${incarnations.length} incarnations '
+      'after 1.0.0',
+    );
+  } else {
+    for (final entry in _volumeFiles.entries) {
+      final file = File('${incarnations.single.path}/${entry.key}');
+      if (!file.existsSync() ||
+          !_sameBytes(file.readAsBytesSync(), entry.value)) {
+        failures.add(
+          '$label: volume file ${entry.key} changed under 1.0.0',
+        );
+      }
+    }
+  }
+  // Only objects (and their sidecars) were evicted: no file outside
+  // `.cellar/` remains after the tight pass.
+  final outsideAfter = _fileBytes(storeDir)
+    ..removeWhere((key, _) => key.startsWith('.cellar/'));
+  if (outsideAfter.isNotEmpty) {
+    failures.add(
+      '$label: files outside .cellar survived the tight pass: '
+      '${outsideAfter.keys.toList()..sort()}',
+    );
+  }
+
+  // The current build opens the store again: every object 1.0.0 did not
+  // delete is intact (none: the tight pass evicted every object it read),
+  // the volume's files are byte for byte, and its state is unchanged.
+  final storeRoot = root.path;
+  final cellar = Cellar(
+    name: 'app',
+    roots: StorageRoots(persistent: storeRoot, purgeable: '$storeRoot-purge'),
+  );
+  try {
+    await cellar.open();
+    final after = (await cellar.listKeys('')).toSet();
+    if (after.isNotEmpty) {
+      failures.add(
+        '$label: after 1.0.0 the tight pass evicted every object, but the '
+        'current build lists $after',
+      );
+    }
+    final volume = await cellar.volumes.create(_volumeKey) as VolumeDirectory;
+    for (final entry in _volumeFiles.entries) {
+      final file = File('${volume.path}/${entry.key}');
+      if (!file.existsSync() ||
+          !_sameBytes(file.readAsBytesSync(), entry.value)) {
+        failures.add(
+          '$label: the volume file ${entry.key} did not survive 1.0.0',
+        );
+      }
+    }
+    final cellarNow = _fileBytes(storeDir, prefix: '.cellar/');
+    if (_treeDigest(cellarNow) != cellarDigestBefore) {
+      failures.add(
+        '$label: .cellar changed after the current build reopened the store',
+      );
+    }
+    final again = _bytes(20, 13);
+    await cellar.write('current/after', again);
+    if (!_sameBytes(await cellar.read('current/after'), again)) {
+      failures.add('$label: the current build cannot write after 1.0.0');
+    }
+  } on Object catch (error) {
+    failures.add('$label: the current build failed to reopen the store: $error');
+  } finally {
+    await cellar.dispose();
+  }
+}
+
+String _slug(String label) => label.replaceAll(RegExp(r'[^a-z0-9]+'), '-');
+
+void _copyTree(Directory from, Directory to) {
+  for (final entity in from.listSync(recursive: true)) {
+    final name = entity.path.substring(from.path.length + 1);
+    final target = '${to.path}/$name';
+    if (entity is Directory) {
+      Directory(target).createSync(recursive: true);
+    } else if (entity is File) {
+      File(target).parent.createSync(recursive: true);
+      entity.copySync(target);
+    }
+  }
+}

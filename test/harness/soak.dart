@@ -2,7 +2,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar_lowlevel.dart'
+import 'package:cellar/backend.dart'
     show ObjectNotFoundError, ObjectInfo, PreconditionFailedError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 
@@ -25,41 +25,45 @@ Future<void> runSoakWriter({
 }) async {
   final backend = FileSystemBackend(root);
   final random = Random(seed);
-  for (var round = 0; round < rounds; round++) {
-    final key = soakKeys[random.nextInt(soakKeys.length)];
-    final roll = random.nextInt(100);
-    try {
-      if (roll < 60) {
-        final sig = (writer << 20) | round;
-        final length = 8 + random.nextInt(300);
-        final bytes = Uint8List(length)..fillRange(4, length, sig & 0xff);
-        for (var i = 0; i < 4; i++) {
-          bytes[i] = (sig >> (8 * i)) & 0xff;
+  try {
+    for (var round = 0; round < rounds; round++) {
+      final key = soakKeys[random.nextInt(soakKeys.length)];
+      final roll = random.nextInt(100);
+      try {
+        if (roll < 60) {
+          final sig = (writer << 20) | round;
+          final length = 8 + random.nextInt(300);
+          final bytes = Uint8List(length)..fillRange(4, length, sig & 0xff);
+          for (var i = 0; i < 4; i++) {
+            bytes[i] = (sig >> (8 * i)) & 0xff;
+          }
+          await backend.write(
+            key,
+            bytes,
+            WriteOptions(
+              contentType: 'type/$sig',
+              metadata: {'sig': '$sig', 'len': '$length'},
+            ),
+          );
+        } else if (roll < 72) {
+          await backend.delete(key);
+        } else if (roll < 86) {
+          await backend.replaceMetadata(
+            key,
+            contentType: 'type/upd',
+            metadata: {'upd': '$writer-$round'},
+          );
+        } else {
+          var other = soakKeys[random.nextInt(soakKeys.length)];
+          if (other == key) other = soakKeys[(soakKeys.indexOf(key) + 1) % 8];
+          await backend.move(key, other);
         }
-        await backend.write(
-          key,
-          bytes,
-          WriteOptions(
-            contentType: 'type/$sig',
-            metadata: {'sig': '$sig', 'len': '$length'},
-          ),
-        );
-      } else if (roll < 72) {
-        await backend.delete(key);
-      } else if (roll < 86) {
-        await backend.replaceMetadata(
-          key,
-          contentType: 'type/upd',
-          metadata: {'upd': '$writer-$round'},
-        );
-      } else {
-        var other = soakKeys[random.nextInt(soakKeys.length)];
-        if (other == key) other = soakKeys[(soakKeys.indexOf(key) + 1) % 8];
-        await backend.move(key, other);
+      } on ObjectNotFoundError {
+        // The key was deleted or moved by another writer first.
       }
-    } on ObjectNotFoundError {
-      // The key was deleted or moved by another writer first.
     }
+  } finally {
+    await backend.dispose();
   }
 }
 
@@ -98,7 +102,7 @@ String? soakProblem(ObjectInfo head, Uint8List bytes) {
 
 /// One look at every soak key through [backend]: the problems it found, and
 /// how many keys it could check. A key that changed between the reads, which
-/// its time shows, is skipped.
+/// its etag shows (its size and time where the store has none), is skipped.
 Future<({List<String> problems, int checked})> sampleSoak(
   FileSystemBackend backend,
 ) async {
@@ -114,7 +118,12 @@ Future<({List<String> problems, int checked})> sampleSoak(
       continue;
     }
     final second = await backend.head(key);
-    if (second == null || second.lastModified != first.lastModified) continue;
+    if (second == null) continue;
+    final unchanged = first.etag != null || second.etag != null
+        ? first.etag == second.etag
+        : first.size == second.size &&
+              first.lastModified == second.lastModified;
+    if (!unchanged) continue;
     checked++;
     final problem = soakProblem(first, bytes);
     if (problem != null) problems.add(problem);
@@ -141,39 +150,45 @@ Future<int> runCounterWriter({
   final backend = FileSystemBackend(root);
   var failed = 0;
   var attempts = 0;
-  for (var round = 0; round < rounds; round++) {
-    var added = false;
-    while (!added) {
-      if (++attempts > maxAttempts) {
-        throw StateError('the counter needed more than $maxAttempts attempts');
-      }
-      // The etag is read before the bytes: bytes that are newer than their
-      // etag only make the write fail.
-      final head = await backend.head(counterKey);
-      try {
-        if (head == null) {
-          await backend.write(
-            counterKey,
-            _counterBytes(1),
-            WriteOptions(ifAbsent: conditional),
-          );
-        } else {
-          final value = int.parse(
-            String.fromCharCodes(await backend.read(counterKey)),
-          );
-          await backend.write(
-            counterKey,
-            _counterBytes(value + 1),
-            WriteOptions(ifMatch: conditional ? head.etag : null),
+  try {
+    for (var round = 0; round < rounds; round++) {
+      var added = false;
+      while (!added) {
+        if (++attempts > maxAttempts) {
+          throw StateError(
+            'the counter needed more than $maxAttempts attempts',
           );
         }
-        added = true;
-      } on PreconditionFailedError {
-        failed++;
-      } on ObjectNotFoundError {
-        // Cannot happen: nothing deletes the counter. Read again.
+        // The etag is read before the bytes: bytes that are newer than their
+        // etag only make the write fail.
+        final head = await backend.head(counterKey);
+        try {
+          if (head == null) {
+            await backend.write(
+              counterKey,
+              _counterBytes(1),
+              WriteOptions(ifAbsent: conditional),
+            );
+          } else {
+            final value = int.parse(
+              String.fromCharCodes(await backend.read(counterKey)),
+            );
+            await backend.write(
+              counterKey,
+              _counterBytes(value + 1),
+              WriteOptions(ifMatch: conditional ? head.etag : null),
+            );
+          }
+          added = true;
+        } on PreconditionFailedError {
+          failed++;
+        } on ObjectNotFoundError {
+          // Cannot happen: nothing deletes the counter. Read again.
+        }
       }
     }
+  } finally {
+    await backend.dispose();
   }
   return failed;
 }
@@ -181,20 +196,25 @@ Future<int> runCounterWriter({
 Uint8List _counterBytes(int value) => Uint8List.fromList('$value'.codeUnits);
 
 /// [count] writes of one small object each under keys of its own, from a
-/// backend of its own on [root]; answers the modification time of each, in
-/// microseconds, as `head` reported it right after the write.
-Future<List<int>> runClockWriter({
+/// backend of its own on [root], which [open] builds when given; answers the
+/// rev (the etag) of each, as `head` reported it right after the write.
+Future<List<String>> runClockWriter({
   required String root,
   required int writer,
   required int count,
+  FileSystemBackend Function(String root)? open,
 }) async {
-  final backend = FileSystemBackend(root);
-  final times = <int>[];
+  final backend = open?.call(root) ?? FileSystemBackend(root);
+  final revs = <String>[];
   final body = Uint8List.fromList([1, 2, 3, 4]);
-  for (var i = 0; i < count; i++) {
-    final key = 'clock/w$writer-$i';
-    await backend.write(key, body);
-    times.add((await backend.head(key))!.lastModified.microsecondsSinceEpoch);
+  try {
+    for (var i = 0; i < count; i++) {
+      final key = 'clock/w$writer-$i';
+      await backend.write(key, body);
+      revs.add((await backend.head(key))!.etag!);
+    }
+  } finally {
+    await backend.dispose();
   }
-  return times;
+  return revs;
 }

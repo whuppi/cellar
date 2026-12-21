@@ -62,9 +62,10 @@ enum EvictionOrder {
 /// timer per `Cellar` instance; on each tick it evaluates each bucket's
 /// lifecycle and evicts items that violate the rules.
 ///
-/// All rules run on every backend (local, IndexedDB, custom, atPath) — the
-/// same evaluation logic. This is the load-bearing eviction story; OS-level
-/// eviction (of a bucket in the cache folder on iOS/Android) is a bonus on top.
+/// All rules run on every backend (local, IndexedDB, custom) — the
+/// same evaluation logic. This is the load-bearing eviction story; a system
+/// may also delete a bucket whose place lets the system free space, and
+/// `Cellar.persistence()` reports what a bucket's place allows.
 ///
 /// ## Common patterns — use the factory shortcuts
 ///
@@ -75,7 +76,7 @@ enum EvictionOrder {
 ///
 /// For custom rules, use the base constructor directly.
 class Lifecycle {
-  /// A policy with no [maxBytes], [maxAge], or [wipeOnOpen] has no rules
+  /// A policy with no [maxBytes], [maxAge], or [clearOnOpen] has no rules
   /// and never evicts.
   ///
   /// [enforceOnWrite] needs a [maxBytes]; [evictTo] needs one too and may not
@@ -84,9 +85,9 @@ class Lifecycle {
   const Lifecycle({
     this.maxBytes,
     this.maxAge,
-    this.wipeOnOpen = false,
+    this.clearOnOpen = false,
     this.runInterval = const Duration(hours: 1),
-    this.inCacheRoot = false,
+    this.purgeable = false,
     this.canEvict,
     this.onEvicted,
     this.enforceOnWrite = false,
@@ -103,12 +104,12 @@ class Lifecycle {
        );
 
   /// Cache-style lifecycle. Bounded by [maxBytes] and/or [maxAge]; the bucket
-  /// lives in the cache folder by default.
+  /// lives under `StorageRoots.purgeable` by default.
   ///
   /// ```dart
   /// Lifecycle.cache(maxBytes: 100 * 1024 * 1024)            // 100MB cap
   /// Lifecycle.cache(maxAge: Duration(days: 7))              // age cap
-  /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, inCacheRoot: false)  // in the support folder
+  /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, purgeable: false)  // in the persistent root
   /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, enforceOnWrite: true)  // kept as written
   /// Lifecycle.cache(maxBytes: 50 * 1024 * 1024, order: EvictionOrder.unreadFirst)  // keeps what is read
   /// ```
@@ -116,13 +117,13 @@ class Lifecycle {
     this.maxBytes,
     this.maxAge,
     this.runInterval = const Duration(hours: 1),
-    this.inCacheRoot = true,
+    this.purgeable = true,
     this.canEvict,
     this.onEvicted,
     this.enforceOnWrite = false,
     this.evictTo,
     this.order = EvictionOrder.oldestFirst,
-  }) : wipeOnOpen = false,
+  }) : clearOnOpen = false,
        assert(
          !enforceOnWrite || maxBytes != null,
          'enforceOnWrite needs a maxBytes',
@@ -133,12 +134,12 @@ class Lifecycle {
          'evictTo needs a maxBytes, and must lie between 0 and it',
        );
 
-  /// Scratch-style lifecycle. Wipes the bucket every time `Cellar.open`
+  /// Scratch-style lifecycle. Clears the bucket every time `Cellar.open`
   /// runs. For in-progress work that should never survive an app restart.
-  const Lifecycle.scratch({this.inCacheRoot = true})
+  const Lifecycle.scratch({this.purgeable = true})
     : maxBytes = null,
       maxAge = null,
-      wipeOnOpen = true,
+      clearOnOpen = true,
       runInterval = const Duration(hours: 1),
       canEvict = null,
       onEvicted = null,
@@ -208,7 +209,7 @@ class Lifecycle {
   /// The marks of that order, and the bucket's size as the runner last knew
   /// it, are saved in one small object of the bucket's own, under a name no
   /// caller can use: `list`, `listPage`, `storedBytes` and every size the cellar
-  /// reports leave it out, and `Cellar.deletePrefix('')` removes it like the
+  /// reports leave it out, and `Cellar.deletePrefix('')` deletes it like the
   /// rest. A bucket with [enforceOnWrite] saves the same record, so the next
   /// open does not count it again. The record is a hint, saved at `Cellar.dispose`
   /// and a few minutes after a change: a process that dies without closing
@@ -221,27 +222,25 @@ class Lifecycle {
   /// Null means no age cap.
   final Duration? maxAge;
 
-  /// Wipe the whole bucket when `Cellar.open` runs. Useful for
+  /// Clear the whole bucket when `Cellar.open` runs. Useful for
   /// scratch / temp buckets that should never survive an app restart.
-  final bool wipeOnOpen;
+  final bool clearOnOpen;
 
   /// How often the lifecycle runner checks the bucket. Default: 1 hour.
   /// Multiple buckets share a single timer that fires at the shortest
   /// `runInterval` across configured buckets.
   final Duration runInterval;
 
-  /// Whether the bucket's folder is under `StorageRoots.cache` (true) or
-  /// under `StorageRoots.support` (false), on every native platform.
+  /// Whether the bucket's folder is under `StorageRoots.purgeable` (true) or
+  /// under `StorageRoots.persistent` (false). A place where the system may
+  /// free space may lose files one at a time when space runs low, so the
+  /// caller asks for a bucket it can rebuild; `Cellar.persistence()` reports
+  /// what the bucket's place allows, which may be `bestEffort` even without
+  /// the flag. With `Cellar.withBackends` there are no roots to choose from.
   ///
-  /// What the system does with its cache folder is the platform's: iOS and
-  /// Android may delete it under storage pressure, so a bucket there can lose
-  /// objects that cellar's own rules did not evict. With `Cellar.atPath`,
-  /// `Cellar.withBackends` and on the web the flag changes nothing: there is
-  /// no roots pair to choose from.
-  ///
-  /// Cellar's lifecycle rules ([maxBytes], [maxAge], [wipeOnOpen]) run on
+  /// Cellar's lifecycle rules ([maxBytes], [maxAge], [clearOnOpen]) run on
   /// every backend regardless.
-  final bool inCacheRoot;
+  final bool purgeable;
 
   /// Asked before an object is evicted, for any reason; answering false
   /// keeps it. A kept object still counts toward [maxBytes], so a bucket
@@ -265,5 +264,5 @@ class Lifecycle {
 
   /// True if any rule is configured. Used internally to skip the runner
   /// for buckets with no policy.
-  bool get hasRules => maxBytes != null || maxAge != null || wipeOnOpen;
+  bool get hasRules => maxBytes != null || maxAge != null || clearOnOpen;
 }

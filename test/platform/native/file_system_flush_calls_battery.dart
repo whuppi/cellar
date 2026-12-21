@@ -1,5 +1,6 @@
-/// The flushes a write makes, in order: the temp's data once, the rename,
-/// then the folders, each at the bucket's level.
+/// The flushes a write makes, in order: the body and sidecar temps together
+/// in one file flush, the renames, then the folders, each at the bucket's
+/// level.
 library;
 
 import 'dart:io' show FileSystemException;
@@ -8,6 +9,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/key_validation.dart' show sidecarSuffix;
 import 'package:cellar/src/core/write_options.dart';
 import 'package:test/test.dart';
 
@@ -29,7 +31,7 @@ class RecordingDisk extends VolatileFileSystem {
 
   @override
   Future<void> renameOver(String fromPath, String toPath) {
-    events.add('rename');
+    events.add('rename $toPath');
     return super.renameOver(fromPath, toPath);
   }
 }
@@ -45,16 +47,18 @@ void registerFileSystemFlushCallsTests() {
       late FileSystemBackend backend;
       setUp(() {
         disk = RecordingDisk();
-        backend = FileSystemBackend(
+        backend = fileSystemBackendWithSeams(
           '/store',
           os: disk,
           durability: level,
+          ownerId: 'fedcba9876543210',
           tempName: () => '0123456789abcdef',
         );
       });
 
-      final temp =
-          '/store/d/k${FileSystemBackend.writeTempSuffix}0123456789abcdef';
+      // A temp's name is the owner's 16 hex, then the nonce's 16 (fixed above).
+      const ownedName = 'fedcba98765432100123456789abcdef';
+      final temp = '/store/d/k${FileSystemBackend.writeTempSuffix}$ownedName';
 
       /// [folders] is the key's folder, then the parent of each folder the
       /// write created.
@@ -64,13 +68,17 @@ void registerFileSystemFlushCallsTests() {
       ) async {
         await act();
         final name = level.name;
+        // Every commit writes the body's temp and its sidecar: one flush
+        // writes both temps, the sidecar's temp is renamed over the sidecar,
+        // and its folder is flushed before the body is renamed over the key.
+        // Then the folders the commit created or changed are flushed.
+        const sidecarTemp =
+            '/store/d/k.meta.json${FileSystemBackend.writeTempSuffix}$ownedName';
         expect(disk.events, [
-          'flush $name files=[$temp] folders=[]',
-          // The time of the commit is set on the temp after the fill, and at
-          // the strict level the temp is flushed again with it.
-          if (level == Durability.strict)
-            'flush $name files=[$temp] folders=[]',
-          'rename',
+          'flush $name files=[$temp, $sidecarTemp] folders=[]',
+          'rename /store/d/k$sidecarSuffix',
+          'flush $name files=[] folders=[/store/d]',
+          'rename /store/d/k',
           'flush $name files=[] folders=[$folders]',
         ]);
       }
@@ -112,11 +120,51 @@ void registerFileSystemFlushCallsTests() {
         },
       );
 
+      test('a write with metadata flushes the sidecar and its folder after '
+          'the sidecar rename, then the body and its folder after the body '
+          'rename', () async {
+        const options = WriteOptions(contentType: 'a/a');
+        await backend.write('d/k', bytes('x'), options);
+        disk.events.clear();
+        await backend.write('d/k', bytes('y'), options);
+        final sidecarTemp =
+            '/store/d/k$sidecarSuffix${FileSystemBackend.writeTempSuffix}$ownedName';
+        final name = level.name;
+        expect(disk.events, [
+          'flush $name files=[$temp, $sidecarTemp] folders=[]',
+          'rename /store/d/k$sidecarSuffix',
+          'flush $name files=[] folders=[/store/d]',
+          'rename /store/d/k',
+          'flush $name files=[] folders=[/store/d]',
+        ]);
+      });
+
+      test('a move writes the sidecar of the new key, renames the body, then '
+          'flushes the folders of the new key and of the old one', () async {
+        await backend.write('d/src', bytes('x'));
+        await backend.write('e/other', bytes('y'));
+        disk.events.clear();
+        await backend.move('d/src', 'e/dst');
+        final sidecarTemp =
+            '/store/e/dst$sidecarSuffix${FileSystemBackend.writeTempSuffix}$ownedName';
+        expect(disk.events, [
+          'flush ${level.name} files=[$sidecarTemp] folders=[]',
+          'rename /store/e/dst$sidecarSuffix',
+          'flush ${level.name} files=[] folders=[/store/e]',
+          'rename /store/e/dst',
+          'flush ${level.name} files=[] folders=[/store/e, /store/d]',
+        ]);
+      });
+
       test('delete flushes the folder of the key', () async {
         await backend.write('d/k', bytes('x'));
         disk.events.clear();
         await backend.delete('d/k');
+        // The body is removed and then its sidecar, and the key's folder is
+        // flushed after each removal: one flush for each file the delete
+        // removes (the body and its sidecar, every object having one).
         expect(disk.events, [
+          'flush ${level.name} files=[] folders=[/store/d]',
           'flush ${level.name} files=[] folders=[/store/d]',
         ]);
       });
@@ -171,7 +219,7 @@ void registerFileSystemFlushCallsTests() {
 
       test('a failed flush fails the write and removes the temp', () async {
         final failing = _FailingFlush();
-        final b = FileSystemBackend(
+        final b = fileSystemBackendWithSeams(
           '/store',
           os: failing,
           durability: level,
