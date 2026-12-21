@@ -5,20 +5,23 @@
 /// never change; every other place that needs one imports it from here.
 library;
 
+import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
+    show encryptedName, encryptionChunkSizeName, originalSizeName;
+
 /// The checksum of an object's whole stored body: eight lower-case hex
 /// digits. The name carries the algorithm, so a stronger checksum is another
 /// name and an old object is never misread.
 const String metaCrc32 = 'cellar.crc32';
 
 /// The encryption layer's marker for an object it stored encrypted.
-const String metaEncrypted = 'encrypted';
+const String metaEncrypted = encryptedName;
 
 /// The encryption layer's plaintext size.
-const String metaOriginalSize = 'originalSize';
+const String metaOriginalSize = originalSizeName;
 
 /// The encryption layer's plaintext chunk size of a streamed object: the
 /// size its header carries, from which the plaintext size follows exactly.
-const String metaEncryptionChunkSize = 'cellar.encryptionChunkSize';
+const String metaEncryptionChunkSize = encryptionChunkSizeName;
 
 /// The names `EncryptedBackend` keeps in an object's metadata.
 const Set<String> encryptedMetadataNames = {

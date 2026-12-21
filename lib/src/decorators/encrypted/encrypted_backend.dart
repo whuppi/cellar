@@ -23,6 +23,10 @@ import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/core/store_clearer.dart';
+import 'package:cellar/src/format/record_check.dart'
+    show buildRecord, decodeRecord;
+import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
+    show encryptedObjectMetadata2_0;
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/write_options.dart';
 
@@ -267,8 +271,10 @@ class EncryptedBackend
       contentType: options.contentType,
       metadata: {
         ...options.metadata,
-        metaEncrypted: 'true',
-        metaOriginalSize: bytes.length.toString(),
+        ..._ownNames({
+          metaEncrypted: 'true',
+          metaOriginalSize: bytes.length.toString(),
+        }),
       },
       ifAbsent: options.ifAbsent,
       ifMatch: options.ifMatch,
@@ -355,8 +361,10 @@ class EncryptedBackend
           contentType: options.contentType,
           metadata: {
             ...options.metadata,
-            metaEncrypted: 'true',
-            if (chunkSize > 0) metaEncryptionChunkSize: chunkSize.toString(),
+            ..._ownNames({
+              metaEncrypted: 'true',
+              if (chunkSize > 0) metaEncryptionChunkSize: chunkSize.toString(),
+            }),
           },
           ifAbsent: options.ifAbsent,
           ifMatch: options.ifMatch,
@@ -1038,17 +1046,33 @@ class EncryptedBackend
       return _inner.replaceMetadata(
         key,
         contentType: contentType,
-        metadata: {
-          ...metadata,
-          for (final name in encryptedMetadataNames)
-            if (info.metadata[name] case final value?) name: value,
-        },
+        metadata: {...metadata, ..._copiedNames(info.metadata)},
         ifMatch: ifMatch,
       );
     });
   }
 
   // ── Private helpers ──
+
+  /// The metadata names this layer writes on an encrypted object, built through
+  /// the encrypted object metadata spec: a name the spec does not list is refused.
+  Map<String, String> _ownNames(Map<String, String> names) => {
+    for (final entry in buildRecord(
+      encryptedObjectMetadata2_0,
+      names,
+    ).map.entries)
+      entry.key: entry.value! as String,
+  };
+
+  /// The three names a replace carries forward from the inner head: decoded
+  /// through the spec, which keeps the names it lists, and built again.
+  Map<String, String> _copiedNames(Map<String, String> head) => _ownNames({
+    for (final entry in decodeRecord(
+      encryptedObjectMetadata2_0,
+      head,
+    ).known.entries)
+      entry.key: entry.value! as String,
+  });
 
   /// Resolve the chunk geometry (plaintext size + chunk count) of the
   /// encrypted object at [key]. [info] is the INNER head — `info.size`

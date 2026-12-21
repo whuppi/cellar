@@ -168,9 +168,11 @@ lint-shell:
 #                    - dart:io only in test/platform/native/,
 #                      test/stress/, the runners, test/guards/, or a
 #                      file marked 'vm-only: <reason>'
-#                    - the five metadata names a layer keeps in a record
-#                      written as a string only in
-#                      lib/src/core/reserved_metadata.dart
+#                    - the metadata names a layer keeps in a record written
+#                      as a string only in lib/src/core/reserved_metadata.dart
+#                      or a format spec under lib/src/format/specs/, the one
+#                      home of a stored name (the core file takes its values
+#                      from the spec)
 #                    - no type test, cast or pattern (`case`, a switch
 #                      arm, an object pattern) naming VolumeHost,
 #                      ChunkStore or StoredBytesReporter in lib/
@@ -311,7 +313,8 @@ test-guards: words-guard
 	  echo "stress battery/runner violation:"; \
 	  printf "$$bad"; exit 1; fi
 	@bad=$$(grep -rlE "['\"](encrypted|originalSize)['\"]" lib/ --include="*.dart" \
-	  | grep -v "^lib/src/core/reserved_metadata.dart$$" || true); \
+	  | grep -v "^lib/src/core/reserved_metadata.dart$$" \
+	  | grep -v "^lib/src/format/specs/" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "a reserved metadata name written as a string outside"; \
 	  echo "lib/src/core/reserved_metadata.dart — import the constant:"; \

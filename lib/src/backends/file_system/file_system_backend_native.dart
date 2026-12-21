@@ -7,7 +7,10 @@ import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
     show fileSystemFormatVersion, formatMarkTempName, writeFileSystemFormatMark;
 import 'package:cellar/src/backends/file_system/format/file_system_steps.dart'
     show isCellarOwnedSidecar, runFileSystemSchemaRungs;
+import 'package:cellar/src/format/binary_layout.dart';
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
+import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
+    show fileSystemClockLayout2_0;
 import 'package:cellar/src/format/name_check.dart' show ruleFor;
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
@@ -493,7 +496,6 @@ class FileSystemBackend
   /// The commit counter's file is sixteen bytes: the first eight are unused
   /// and zero, and the second eight hold the number of commits, least
   /// significant first. Frozen: stored files carry this shape.
-  static const int _clockBytes = 16;
 
   /// Counts one commit in the commit counter, which another writer reads
   /// through [mark]. The caller holds its stripe locks. A commit that [counts]
@@ -505,10 +507,9 @@ class FileSystemBackend
         try {
           final commits = (await _readClockFile()).commits;
           final raised = counts ? commits + 1 : commits;
-          final bytes = Uint8List(_clockBytes);
-          for (var i = 0; i < 8; i++) {
-            bytes[8 + i] = (raised >> (8 * i)) & 0xff;
-          }
+          final bytes = encodeLayout(fileSystemClockLayout2_0, {
+            'commits': raised,
+          });
           try {
             await _os.overwriteFile(_clockPath, bytes);
           } on FileSystemException catch (error, stack) {
@@ -581,12 +582,8 @@ class FileSystemBackend
       }
       return (commits: 0);
     }
-    if (bytes.length < _clockBytes) return (commits: 0);
-    var commits = 0;
-    for (var i = 0; i < 8; i++) {
-      commits |= bytes[8 + i] << (8 * i);
-    }
-    return (commits: commits);
+    if (bytes.length < fileSystemClockLayout2_0.length!) return (commits: 0);
+    return (commits: decodeLayout(fileSystemClockLayout2_0, bytes)['commits']!);
   }
 
   /// How many commits this bucket has had, as its counter holds them. Another

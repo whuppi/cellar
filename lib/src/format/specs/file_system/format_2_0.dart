@@ -92,6 +92,9 @@ const _formatMark = RecordSpec(
 );
 
 // The commit counter `.cellar/clock`: sixteen bytes, the first eight unused.
+/// The clock file `.cellar/clock`, as the commit counter reads and writes it.
+const fileSystemClockLayout2_0 = _clockFile;
+
 const _clockFile = BinaryLayout(
   'clock file',
   length: 16,

@@ -9,8 +9,46 @@ library;
 
 import 'package:cellar/src/format/spec_types.dart';
 
+/// The stored name of the encryption layer's marker on an encrypted object.
+const encryptedName = 'encrypted';
+
+/// The stored name of an encrypted object's plaintext size.
+const originalSizeName = 'originalSize';
+
+/// The stored name of an encrypted streamed object's chunk size.
+const encryptionChunkSizeName = 'cellar.encryptionChunkSize';
+
 /// The state mark `.cellar-state-encrypted`, as the encryption layer builds it.
 const encryptionStateMark2_0 = _stateMark;
+
+/// The three metadata names the encryption layer writes on an encrypted object,
+/// as the layer builds them. The caller's own names are not part of it.
+const encryptedObjectMetadata2_0 = RecordSpec(
+  'encrypted object metadata',
+  fields: [
+    FieldSpec(
+      encryptedName,
+      types: {JsonType.string},
+      presence: Presence.optional,
+      absentMeans: 'the object is stored in plain text',
+      pattern: r'^true$',
+    ),
+    FieldSpec(
+      originalSizeName,
+      types: {JsonType.string},
+      presence: Presence.optional,
+      absentMeans: 'a streamed object: the size follows from the stored length and the chunk size',
+      pattern: r'^(0|[1-9][0-9]*)$',
+    ),
+    FieldSpec(
+      encryptionChunkSizeName,
+      types: {JsonType.string},
+      presence: Presence.optional,
+      absentMeans: 'a buffered object, or a chunk size of 0',
+      pattern: r'^[1-9][0-9]*$',
+    ),
+  ],
+);
 
 // The state mark `.cellar-state-encrypted` (encrypted_format.dart).
 const _stateMark = RecordSpec(
