@@ -1289,6 +1289,29 @@ class _WriteTx implements OldTx {
     objectStore.put(value);
   }
 
+  /// Writes a row copied from a store of a volume, whatever the store's key path:
+  /// an out-of-line row at [key], an inline row at the key its own key path gives.
+  /// In a volume the spec says only what the store is, `databases/<volume>/<store>`,
+  /// so the check is at that level and the row is never named; the bucket's own
+  /// database keeps the row check.
+  void putCopied(String store, JSAny? value, JSAny? key) {
+    if (isVolumeDatabase(_database)) {
+      checkIndexedDbStore(_database, store, call: 'put');
+      final objectStore = _tx.objectStore(store);
+      if (key == null) {
+        objectStore.put(value);
+      } else {
+        objectStore.put(value, key);
+      }
+      return;
+    }
+    if (key == null) {
+      putInline(store, value);
+    } else {
+      put(store, value, key);
+    }
+  }
+
   /// Deletes the row at [key] of [store], after its name passes the spec.
   @override
   void delete(String store, JSAny key) {
@@ -1741,11 +1764,11 @@ Future<void> _writeAllRecords(
     key,
     (tx) {
       for (final record in records) {
-        if (store.hasInlineKeys) {
-          tx.putInline(store.name, record.value);
-        } else {
-          tx.put(store.name, record.value, record.key!);
-        }
+        tx.putCopied(
+          store.name,
+          record.value,
+          store.hasInlineKeys ? null : record.key!,
+        );
       }
     },
     durability: durability,

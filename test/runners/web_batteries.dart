@@ -63,6 +63,7 @@ import '../platform/web/ask_law_battery.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_plaintext_handles_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
+import '../platform/web/indexed_db_volume_key_path_battery.dart';
 import '../platform/web/indexed_db_conditions_battery.dart';
 import '../platform/web/indexed_db_helpers.dart';
 import '../platform/web/indexed_db_migrations_battery.dart';
@@ -522,6 +523,7 @@ void runWebBatteries() {
   runIndexedDbBlobBattery();
   runIndexedDbPlaintextHandlesBattery();
   runIndexedDbCommitBattery();
+  runIndexedDbVolumeKeyPathBattery();
   runIndexedDbConditionsBattery();
   runIndexedDbTwoInstancesBattery();
   runIndexedDbOtherWritersBattery();
