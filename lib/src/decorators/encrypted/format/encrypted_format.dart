@@ -10,7 +10,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/core/errors.dart'
-    show IncompatibleStoreError, StorageError;
+    show CorruptedMetadataError, IncompatibleStoreError, StorageError;
 import 'package:cellar/src/core/key_validation.dart' show encryptedStateKey;
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/write_options.dart';
@@ -51,23 +51,35 @@ const EncryptedFormatMark _absent = EncryptedFormatMark(
   present: false,
 );
 
-/// Reads the encryption state mark from [inner]. An absent or unparseable
-/// mark reads as version 1 and born 1; a mark newer than this build refuses.
+/// Reads the encryption state mark from [inner]. An absent mark is version 1
+/// and born 1. A present mark that is not a JSON map with a whole version of 1
+/// or more throws [CorruptedMetadataError]: no build wrote such a mark. A mark
+/// newer than this build refuses.
 Future<EncryptedFormatMark> readEncryptedFormatMark(
   StorageBackend inner,
 ) async {
   if (!await inner.exists(encryptedStateKey)) return _absent;
   final bytes = await inner.read(encryptedStateKey);
-  final Map<String, Object?> raw;
+  final Object? json;
   try {
-    final json = jsonDecode(utf8.decode(bytes));
-    if (json is! Map) return _absent;
-    raw = json.cast<String, Object?>();
-  } on FormatException {
-    return _absent;
+    json = jsonDecode(utf8.decode(bytes));
+  } on FormatException catch (error) {
+    throw CorruptedMetadataError(encryptedStateKey, cause: error);
   }
+  if (json is! Map) {
+    throw CorruptedMetadataError(
+      encryptedStateKey,
+      cause: 'the mark is not a JSON map',
+    );
+  }
+  final raw = json.cast<String, Object?>();
   final version = raw[_versionField];
-  if (version is! int || version < 1) return _absent;
+  if (version is! int || version < 1) {
+    throw CorruptedMetadataError(
+      encryptedStateKey,
+      cause: 'the mark has no whole version of 1 or more',
+    );
+  }
   if (version > encryptedStoreVersion) {
     throw IncompatibleStoreError(
       key: encryptedStateKey,

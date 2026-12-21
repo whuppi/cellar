@@ -4,7 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
-    show fileSystemFormatVersion, writeFileSystemFormatMark;
+    show fileSystemFormatVersion, formatMarkTempName, writeFileSystemFormatMark;
 import 'package:cellar/src/backends/file_system/format/file_system_steps.dart'
     show isCellarOwnedSidecar, runFileSystemSchemaRungs;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
@@ -306,8 +306,9 @@ class FileSystemBackend
 
   /// Runs the schema rungs on an existing store and says whether it already
   /// carries the current format mark. A folder that does not exist yet gets
-  /// its mark at its first write. A mark that cannot be read leaves the store
-  /// at its old version, and opening, reading and deleting need no room.
+  /// its mark at its first write. A present mark that cannot be read throws
+  /// CorruptedMetadataError: the opening fails and the next operation retries
+  /// it, and nothing is written.
   Future<void> _runSchemaRungs() async {
     if (!await _os.folderExists(_baseDir)) return;
     try {
@@ -324,8 +325,8 @@ class FileSystemBackend
       _onNotice?.call(
         'cellar: could not take over the backup exclusion at $_baseDir: $error',
       );
-      // A mark that cannot be read, or a takeover that failed, leaves the
-      // store at its old version for the next open to try again.
+      // A takeover that failed leaves the store at its old version for the
+      // next open to try again.
     }
   }
 
@@ -340,6 +341,7 @@ class FileSystemBackend
         _reservedFolder,
         version: fileSystemFormatVersion,
         born: _storeBorn ?? fileSystemFormatVersion,
+        durability: durability,
         extra: _storeExtra,
       );
       _formatMarked = true;
@@ -979,6 +981,29 @@ class FileSystemBackend
     await _sweepWriteTemps(atOpen: atOpen);
     await _sweepVolumeSpaces(atOpen: atOpen);
     await _sweepHandles(atOpen: atOpen);
+    if (atOpen) await _sweepMarkTemps();
+  }
+
+  /// Removes the format mark temps a crash left in the reserved folder. Only
+  /// the opening runs it, before any write of this instance's mark.
+  Future<void> _sweepMarkTemps() async {
+    if (!await _os.folderExists(_reservedFolder)) return;
+    final temps = [
+      await for (final entry in _os.listFolder(
+        _reservedFolder,
+        recursive: false,
+      ))
+        if (entry.isFile &&
+            formatMarkTempName.hasMatch(entry.path.split('/').last))
+          entry.path,
+    ];
+    for (final path in temps) {
+      try {
+        await _os.deleteFile(path);
+      } on FileSystemException {
+        // Left for the next open.
+      }
+    }
   }
 
   /// Walks the objects' files, never the folder of cellar's own files: what an
@@ -2117,6 +2142,7 @@ class FileSystemBackend
           _reservedFolder,
           version: fileSystemFormatVersion,
           born: fileSystemFormatVersion,
+          durability: durability,
         ),
       );
       _formatMarked = true;

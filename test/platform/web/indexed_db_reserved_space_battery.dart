@@ -290,6 +290,33 @@ void runIndexedDbReservedSpaceBattery() {
         'future': 'keep',
       });
     }, timeout: t(30));
+
+    test('a format row that is a map with no v, or is not a map, throws '
+        'CorruptedMetadataError when the store opens', () async {
+      for (final row in <Object>[
+        {'born': 2},
+        'not a map',
+      ]) {
+        final name = _name('format_corrupt');
+        final seed = IndexedDbBackend(databaseName: name);
+        try {
+          await seed.write('k', _bytes(4));
+        } finally {
+          await seed.dispose();
+        }
+        await _putReserved(name, 'format', row);
+
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          await expectLater(
+            backend.exists('k'),
+            throwsA(isA<CorruptedMetadataError>()),
+          );
+        } finally {
+          await backend.dispose();
+        }
+      }
+    }, timeout: t(30));
   });
 
   group('S5: no caller key can enter the reserved space', () {

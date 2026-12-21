@@ -88,8 +88,10 @@ void registerFileSystemKeyNamespaceTests() {
         // since the owners folder needs it), its `owners` folder (createFolder),
         // and its lock file (lockFile creates it). The lock path costs the same
         // 2 mutations as before, since the fake makes `.cellar/locks` inside it.
-        // The store's format mark is the first write's one more file: 22 + 2.
-        expect(disk.mutations, 24);
+        // The store's format mark is written by temp and rename on the first
+        // write: its temp is written (+2), flushed (+1), renamed over the mark
+        // (+1), and the reserved folder is flushed (+1). 22 + 5 = 27.
+        expect(disk.mutations, 27);
         expect(disk.listings, isEmpty);
       });
 

@@ -6,7 +6,8 @@
 /// rewrite.
 library;
 
-import 'package:cellar/src/core/errors.dart' show IncompatibleStoreError;
+import 'package:cellar/src/core/errors.dart'
+    show CorruptedMetadataError, IncompatibleStoreError;
 
 /// The store layout version this code reads and writes, the map at the
 /// reserved store's `format` row. It rises only in the release that first
@@ -46,15 +47,23 @@ int? _whole(Object? value) {
   return null;
 }
 
-/// Reads a stored mark map. Answers null when the map has no readable
-/// version; refuses a version newer than this build at [key].
-IndexedDbFormatMark? readIndexedDbFormatMark(
+/// Reads a stored mark map. A map with no whole version of 1 or more, or a
+/// value that is not a map, throws [CorruptedMetadataError] at [key]: no build
+/// wrote such a row. A version newer than this build refuses.
+IndexedDbFormatMark readIndexedDbFormatMark(
   Object? raw, {
   required String key,
 }) {
-  if (raw is! Map) return null;
+  if (raw is! Map) {
+    throw CorruptedMetadataError(key, cause: 'the mark is not a map');
+  }
   final version = _whole(raw[_versionField]);
-  if (version == null || version < 1) return null;
+  if (version == null || version < 1) {
+    throw CorruptedMetadataError(
+      key,
+      cause: 'the mark has no whole version of 1 or more',
+    );
+  }
   if (version > indexedDbFormatVersion) {
     throw IncompatibleStoreError(
       key: key,

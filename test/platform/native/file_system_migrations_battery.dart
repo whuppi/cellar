@@ -1,7 +1,7 @@
 /// The filesystem store's ladder over the volatile disk: the format mark file
-/// (absent reads as version 1; the first write writes version 2), the
-/// backup-exclusion takeover once per folder, and a store that already
-/// carries the current mark runs no rung.
+/// (absent reads as version 1; the first write writes version 2; a present
+/// mark that cannot be read throws), the backup-exclusion takeover once per
+/// folder, and a store that already carries the current mark runs no rung.
 library;
 
 import 'dart:convert';
@@ -10,7 +10,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_steps.dart';
-import 'package:cellar/src/core/errors.dart' show IncompatibleStoreError;
+import 'package:cellar/src/core/errors.dart'
+    show CorruptedMetadataError, IncompatibleStoreError;
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
@@ -29,11 +30,24 @@ Future<Map<String, Object?>> _markOf(
 final class _RefusesFormatDisk extends VolatileFileSystem {
   @override
   Future<void> writeFile(String path, Uint8List bytes) async {
-    if (path.endsWith('/$formatMarkName')) {
+    if (path.endsWith('/$formatMarkName') ||
+        formatMarkTempName.hasMatch(path.split('/').last)) {
       throw FileSystemException('no room for the mark', path);
     }
     return super.writeFile(path, bytes);
   }
+}
+
+/// Every file under [root], with its bytes.
+Future<Map<String, Uint8List>> _filesUnder(
+  VolatileFileSystem disk,
+  String root,
+) async {
+  final files = <String, Uint8List>{};
+  await for (final entry in disk.listFolder(root, recursive: true)) {
+    if (entry.isFile) files[entry.path] = await disk.readFile(entry.path);
+  }
+  return files;
 }
 
 void registerFileSystemMigrationsTests() {
@@ -102,12 +116,10 @@ void registerFileSystemMigrationsTests() {
       },
     );
 
-    test('an absent or unparseable mark reads as 1 and the next write '
-        'rewrites it', () async {
+    test('an absent mark reads as 1 and the next write writes it', () async {
       final disk = VolatileFileSystem();
       await disk.createFolder('/store');
       await disk.createFolder('/store/.cellar');
-      await disk.writeFile(_mark, Uint8List.fromList('{not json'.codeUnits));
       final os = disk;
       expect(await readFileSystemFormatVersion(os, '/store/.cellar'), 1);
 
@@ -119,6 +131,77 @@ void registerFileSystemMigrationsTests() {
         await readFileSystemFormatVersion(os, '/store/.cellar'),
         fileSystemFormatVersion,
       );
+    });
+
+    test('a present mark that cannot be read throws CorruptedMetadataError on '
+        'every operation, and the store stays byte for byte', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      await disk.createFolder('/store/.cellar');
+      await disk.writeFile(_mark, Uint8List.fromList('{not json'.codeUnits));
+      await disk.writeFile('/store/k', _bytes(3));
+      final before = await _filesUnder(disk, '/store');
+
+      await expectLater(
+        readFileSystemFormatVersion(disk, '/store/.cellar'),
+        throwsA(isA<CorruptedMetadataError>()),
+      );
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      await expectLater(
+        backend.write('k2', _bytes(3)),
+        throwsA(isA<CorruptedMetadataError>()),
+      );
+      await expectLater(
+        backend.exists('k'),
+        throwsA(isA<CorruptedMetadataError>()),
+      );
+      await backend.dispose();
+
+      expect(await _filesUnder(disk, '/store'), before);
+    });
+
+    test('a stale mark temp beside a valid mark is removed by the next open, '
+        'and the mark is unchanged', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      await disk.createFolder('/store/.cellar');
+      await disk.writeFile(
+        _mark,
+        Uint8List.fromList(utf8.encode('{"v":2,"born":1}')),
+      );
+      const temp = '/store/.cellar/format.0123456789abcdef.tmp';
+      await disk.writeFile(
+        temp,
+        Uint8List.fromList(utf8.encode('{"v":2,"born":2}')),
+      );
+
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      expect(await backend.exists('missing'), isFalse);
+      await backend.dispose();
+
+      expect(await disk.fileExists(temp), isFalse);
+      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1});
+    });
+
+    test('a mark temp written and never renamed leaves the old mark in force: '
+        'the store opens at its old version', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      await disk.createFolder('/store/.cellar');
+      await disk.writeFile(_mark, Uint8List.fromList(utf8.encode('{"v":1}')));
+      const temp = '/store/.cellar/format.fedcba9876543210.tmp';
+      await disk.writeFile(
+        temp,
+        Uint8List.fromList(utf8.encode('{"v":2,"born":2}')),
+      );
+
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      expect(await backend.exists('missing'), isFalse);
+      await backend.dispose();
+
+      expect(await disk.fileExists(temp), isFalse);
+      expect(await _markOf(disk, _mark), {'v': 1});
+      expect(await readFileSystemFormatVersion(disk, '/store/.cellar'), 1);
     });
 
     test('a mark that cannot be written leaves write, read and delete '

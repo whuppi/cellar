@@ -376,7 +376,8 @@ class _RawIndexedDbBackend
           as JSObject;
 
   /// Reads the format mark and refuses a store newer than this build. A
-  /// missing or unreadable mark reads as version 1, as on the file system.
+  /// missing mark reads as version 1, as on the file system; a present row
+  /// that cannot be read throws CorruptedMetadataError.
   Future<void> _checkFormatMark(web.IDBDatabase db) async {
     final JSAny? raw;
     try {
@@ -389,13 +390,15 @@ class _RawIndexedDbBackend
       // A store without the reserved store has no mark to read.
       return;
     }
-    if (raw == null || !raw.isA<JSObject>()) return;
-    final map = (raw as JSObject).dartify();
-    final mark = readIndexedDbFormatMark(
-      map,
-      key: '$indexedDbReservedStore/$indexedDbFormatKey',
-    );
-    if (mark == null) return;
+    if (raw == null) return;
+    const key = '$indexedDbReservedStore/$indexedDbFormatKey';
+    if (!raw.isA<JSObject>()) {
+      throw const CorruptedMetadataError(
+        key,
+        cause: 'the row is not an object',
+      );
+    }
+    final mark = readIndexedDbFormatMark((raw as JSObject).dartify(), key: key);
     _born = mark.born;
     _markExtra = mark.extra;
     if (mark.version >= indexedDbFormatVersion) _formatMarked = true;

@@ -64,8 +64,9 @@ void registerFileSystemFlushCallsTests() {
       /// write created.
       Future<void> expectOneStoredWrite(
         Future<void> Function() act,
-        String folders,
-      ) async {
+        String folders, {
+        bool firstWrite = false,
+      }) async {
         await act();
         final name = level.name;
         // Every commit writes the body's temp and its sidecar: one flush
@@ -74,12 +75,25 @@ void registerFileSystemFlushCallsTests() {
         // Then the folders the commit created or changed are flushed.
         const sidecarTemp =
             '/store/d/k.meta.json${FileSystemBackend.writeTempSuffix}$ownedName';
+        // A first write also writes the format mark by temp and rename: its
+        // temp is flushed, renamed over the mark, and the reserved folder is
+        // flushed. The temp's name is random, so the flush names it by pattern.
         expect(disk.events, [
           'flush $name files=[$temp, $sidecarTemp] folders=[]',
           'rename /store/d/k$sidecarSuffix',
           'flush $name files=[] folders=[/store/d]',
           'rename /store/d/k',
           'flush $name files=[] folders=[$folders]',
+          if (firstWrite) ...[
+            matches(
+              RegExp(
+                '^flush $name files=\\[/store/\\.cellar/format\\.[0-9a-f]{16}'
+                '\\.tmp\\] folders=\\[\\]\$',
+              ),
+            ),
+            'rename /store/.cellar/format',
+            'flush $name files=[] folders=[/store/.cellar]',
+          ],
         ]);
       }
 
@@ -87,6 +101,7 @@ void registerFileSystemFlushCallsTests() {
         return expectOneStoredWrite(
           () => backend.write('d/k', bytes('x')),
           '/store/d, /, /store',
+          firstWrite: true,
         );
       });
 
@@ -95,6 +110,7 @@ void registerFileSystemFlushCallsTests() {
         return expectOneStoredWrite(
           () => backend.writeStream('d/k', oneChunk()),
           '/store/d, /, /store',
+          firstWrite: true,
         );
       });
 

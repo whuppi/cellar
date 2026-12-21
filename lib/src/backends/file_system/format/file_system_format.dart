@@ -2,14 +2,19 @@
 ///
 /// The mark is a JSON map: `v` is the layout version, `born` is the format
 /// the store was created at (absent means 1; written once and never
-/// rewritten), and every other field is kept on a rewrite.
+/// rewritten), and every other field is kept on a rewrite. A mark is written
+/// to a temp beside it and renamed over it, so a crash leaves the old mark in
+/// force and a temp the open sweep removes.
 library;
 
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/core/errors.dart' show IncompatibleStoreError;
+import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/errors.dart'
+    show CorruptedMetadataError, IncompatibleStoreError;
+import 'package:cellar/src/core/random_hex.dart';
 
 /// The format version this code writes.
 const int fileSystemFormatVersion = 2;
@@ -17,6 +22,10 @@ const int fileSystemFormatVersion = 2;
 /// The format mark's name under the store's reserved folder. Frozen: stored
 /// files carry it.
 const String formatMarkName = 'format';
+
+/// The name of a mark's temp while it is written: `format.` and sixteen hex
+/// digits and `.tmp`. The open sweep removes every file of this name.
+final RegExp formatMarkTempName = RegExp(r'^format\.[0-9a-f]{16}\.tmp$');
 
 const String _versionField = 'v';
 const String _bornField = 'born';
@@ -51,41 +60,48 @@ const FileSystemFormatMark _absent = FileSystemFormatMark(
   present: false,
 );
 
-/// Reads the format mark at [reservedFolder]. An absent or unparseable mark,
-/// and one without a readable version, reads as version 1 and born 1.
+/// Reads the format mark at [reservedFolder]. An absent mark is format 1 and
+/// born 1. A present mark that is not a JSON map with a whole version of 1 or
+/// more throws [CorruptedMetadataError]: no build wrote such a mark, so it is
+/// damage, never format 1.
 Future<FileSystemFormatMark> readFileSystemFormatMark(
   FileSystemOs os,
   String reservedFolder,
 ) async {
   final path = '$reservedFolder/$formatMarkName';
   if (!await os.fileExists(path)) return _absent;
+  final Object? json;
   try {
-    final json = jsonDecode(utf8.decode(await os.readFile(path)));
-    if (json is Map) {
-      final map = json.cast<String, Object?>();
-      final v = map[_versionField];
-      if (v is int && v >= 1) {
-        final born = map[_bornField];
-        return FileSystemFormatMark(
-          version: v,
-          born: born is int && born >= 1 ? born : 1,
-          extra: {
-            for (final entry in map.entries)
-              if (entry.key != _versionField && entry.key != _bornField)
-                entry.key: entry.value,
-          },
-          present: true,
-        );
-      }
-    }
-  } on FormatException {
-    return _absent;
+    json = jsonDecode(utf8.decode(await os.readFile(path)));
+  } on FormatException catch (error) {
+    throw CorruptedMetadataError(path, cause: error);
   }
-  return _absent;
+  if (json is! Map) {
+    throw CorruptedMetadataError(path, cause: 'the mark is not a JSON map');
+  }
+  final map = json.cast<String, Object?>();
+  final v = map[_versionField];
+  if (v is! int || v < 1) {
+    throw CorruptedMetadataError(
+      path,
+      cause: 'the mark has no whole version of 1 or more',
+    );
+  }
+  final born = map[_bornField];
+  return FileSystemFormatMark(
+    version: v,
+    born: born is int && born >= 1 ? born : 1,
+    extra: {
+      for (final entry in map.entries)
+        if (entry.key != _versionField && entry.key != _bornField)
+          entry.key: entry.value,
+    },
+    present: true,
+  );
 }
 
-/// Reads the store's format version. An absent mark, or one that does not
-/// parse, reads as version 1, so the ladder runs and writes the mark again.
+/// Reads the store's format version. An absent mark reads as version 1, so
+/// the ladder runs and writes the mark again; a present unreadable mark throws.
 Future<int> readFileSystemFormatVersion(
   FileSystemOs os,
   String reservedFolder,
@@ -108,12 +124,16 @@ void refuseNewerFileSystemFormatMark(
 
 /// Writes the format mark of [version] at the reserved folder the store
 /// already has, with no read first: the caller carries the [born] and unknown
-/// [extra] fields it keeps.
+/// [extra] fields it keeps. The bytes go to a temp beside the mark, which is
+/// flushed, renamed over the mark and then the reserved folder is flushed, at
+/// the bucket's [durability] as an object commit is. A failed step removes the
+/// temp and rethrows.
 Future<void> writeFileSystemFormatMark(
   FileSystemOs os,
   String reservedFolder, {
   required int version,
   required int born,
+  required Durability durability,
   Map<String, Object?> extra = const {},
 }) async {
   final map = <String, Object?>{
@@ -121,21 +141,37 @@ Future<void> writeFileSystemFormatMark(
     _versionField: version,
     _bornField: born,
   };
-  await os.writeFile(
-    '$reservedFolder/$formatMarkName',
-    Uint8List.fromList(utf8.encode(jsonEncode(map))),
-  );
+  final path = '$reservedFolder/$formatMarkName';
+  final temp = '$reservedFolder/$formatMarkName.${randomHex16()}.tmp';
+  final bytes = Uint8List.fromList(utf8.encode(jsonEncode(map)));
+  try {
+    await os.writeFile(temp, bytes);
+    await os.flush(files: [temp], folders: const [], level: durability);
+    await os.renameOver(temp, path);
+    await os.flush(
+      files: const [],
+      folders: [reservedFolder],
+      level: durability,
+    );
+  } on Object catch (error, stack) {
+    try {
+      await os.deleteFile(temp);
+    } on Object {
+      // The open sweep removes the temp on the next open.
+    }
+    Error.throwWithStackTrace(error, stack);
+  }
 }
 
 /// Writes the format mark of [version] at the reserved folder the store
 /// already has. An existing mark's `born` and unknown fields are kept; a new
 /// mark takes [born], or [version] when [born] is absent. A crash mid-write
-/// leaves a mark that does not parse, which reads as version 1; the next
-/// write writes the mark again.
+/// leaves the old mark in force and a temp the open sweep removes.
 Future<void> writeFileSystemFormatVersion(
   FileSystemOs os,
   String reservedFolder,
   int version, {
+  required Durability durability,
   int? born,
 }) async {
   final existing = await readFileSystemFormatMark(os, reservedFolder);
@@ -144,6 +180,7 @@ Future<void> writeFileSystemFormatVersion(
     reservedFolder,
     version: version,
     born: existing.present ? existing.born : (born ?? version),
+    durability: durability,
     extra: existing.present ? existing.extra : const {},
   );
 }

@@ -69,7 +69,8 @@ class CorruptedObjectError extends StorageError {
 /// by re-reading the object's header (for encrypted objects) or re-writing
 /// the metadata.
 class CorruptedMetadataError extends StorageError {
-  /// [key] is the object whose sidecar failed to parse.
+  /// [key] is the object whose sidecar, or the store whose format mark, failed
+  /// to parse.
   const CorruptedMetadataError(String key, {this.cause})
     : super('Metadata corrupted', key: key);
 

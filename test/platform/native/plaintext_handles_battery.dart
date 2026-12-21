@@ -719,6 +719,40 @@ void registerPlaintextHandlesTests() {
         await inner.dispose();
         await plain.dispose();
       });
+
+      test(
+        'a present state mark that cannot be read throws '
+        'CorruptedMetadataError and leaves the inner store unchanged',
+        () async {
+          final disk = VolatileFileSystem();
+          final inner = fileSystemBackendWithSeams('/data', os: disk);
+          await inner.write(
+            keys.encryptedStateKey,
+            _text('{"v":2,'),
+            const WriteOptions(encrypt: false),
+          );
+          final keysBefore = [for (final o in await listAll(inner, '')) o.key];
+          final markBefore = await inner.read(keys.encryptedStateKey);
+          final layer = EncryptedBackend(
+            inner: inner,
+            encryptor: FakeEncryptor(),
+            keyResolver: const FixedKeyResolver('key'),
+          );
+          await expectLater(
+            layer.exists('k'),
+            throwsA(isA<CorruptedMetadataError>()),
+          );
+          await expectLater(
+            layer.write('k', _text('data')),
+            throwsA(isA<CorruptedMetadataError>()),
+          );
+          expect([for (final o in await listAll(inner, '')) o.key], keysBefore);
+          expect(await inner.read(keys.encryptedStateKey), markBefore);
+          expect(await inner.exists('k'), isFalse);
+          await layer.dispose();
+          await inner.dispose();
+        },
+      );
     },
   );
 }
