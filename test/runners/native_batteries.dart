@@ -14,6 +14,7 @@ import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
 import '../batteries/conditions_battery.dart';
+import '../batteries/compat_driver_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
@@ -148,6 +149,7 @@ void registerNativeBatteries() {
   }, seeds: 10);
   runPartStoreBattery();
   registerPartStoreSpecTests();
+  registerCompatSharedTests();
   registerStoreValidatorTests();
   registerRecordBuildTests();
   registerNameCheckTests();

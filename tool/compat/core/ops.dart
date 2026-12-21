@@ -1,0 +1,363 @@
+/// The operations a seeded run applies, described by numbers: a body is
+/// [bodyOf] of a size and a salt, never stored bytes.
+library;
+
+import 'dart:typed_data';
+
+import 'rng.dart';
+
+/// The keys a run draws from. Their alphabet is the intersection of what both
+/// API generations accept, so the generator never makes a key either refuses:
+/// today's `validateKey` (`lib/src/core/key_validation.dart`, line 16 and lines
+/// 43 to 66) and 1.0.0's (`scratch/t-1185/snapshot-1.0.0/lib/src/core/
+/// key_validation.dart`, line 12 and from line 39) both take a segment of
+/// `[a-zA-Z0-9][a-zA-Z0-9._-]*`, never `.` or `..`, joined by single `/`.
+/// Today's write path also refuses a segment that ends in `.meta.json` or
+/// contains `.cellar_write.` or `.cellar_tombstone.`
+/// (`fileSystemOwnedSegmentRefusal`, `lib/src/backends/file_system/format/`
+/// `file_system_keys.dart`), so the pool never uses them. The chunked
+/// layer's shapes (`__manifest`, `__g<n>__c<n>`) are reserved, so no key holds
+/// `__`. Each segment is 1 to 8 characters and a key has at most three.
+///
+/// Several keys nest (`a` and `a/b`), so the writes collide the way a folder
+/// does, and some use `.`, `-` and `_`, where escaping goes wrong.
+const List<String> keyPool = [
+  'a',
+  'b',
+  'c',
+  'k1',
+  'k2',
+  'k3',
+  'k4',
+  'k5',
+  'a.b',
+  'k-1',
+  'x_y',
+  'a/b',
+  'a/c',
+  'b/k1',
+  'b/k2',
+  'c.d/e-f',
+  'c/d.e',
+  'a/b/c',
+  'a/b_d',
+  'k1/x.y',
+  'x1/y2',
+  'z9',
+  'dir.sub/sub2',
+  'd1-2',
+  'e2',
+  'k10/k11',
+];
+
+/// The content types a run picks from, null included.
+const List<String?> contentTypes = [
+  null,
+  'text/plain',
+  'application/octet-stream',
+  'image/png',
+];
+
+/// The metadata names and values a run picks from.
+const List<String> metadataNames = ['color', 'owner', 'note'];
+const List<String> metadataValues = ['red', 'blue', '7', 'ab'];
+
+/// The bytes of a body of [size] with [salt]: byte `i` is `(131 * i + salt)`
+/// modulo 251, so a body is recomputed from its numbers.
+Uint8List bodyOf(int size, int salt) {
+  final bytes = Uint8List(size);
+  for (var i = 0; i < size; i++) {
+    bytes[i] = (131 * i + salt) % 251;
+  }
+  return bytes;
+}
+
+/// One operation of a run.
+sealed class Op {
+  const Op();
+
+  /// The operation as one line of text: the same text for the same op on every
+  /// compiler, so a pinned run can be compared.
+  String describe();
+}
+
+/// A write of [bodyOf] of [size] and [salt] to [key].
+final class WriteOp extends Op {
+  const WriteOp(
+    this.key,
+    this.size,
+    this.salt,
+    this.contentType,
+    this.metadata,
+  );
+
+  final String key;
+  final int size;
+  final int salt;
+  final String? contentType;
+  final Map<String, String> metadata;
+
+  @override
+  String describe() =>
+      'write $key size=$size salt=$salt ${_typeMeta(contentType, metadata)}';
+}
+
+/// A write of the same body as [WriteOp], as chunks of [chunk] bytes.
+final class WriteStreamOp extends Op {
+  const WriteStreamOp(
+    this.key,
+    this.size,
+    this.salt,
+    this.chunk,
+    this.contentType,
+    this.metadata,
+  );
+
+  final String key;
+  final int size;
+  final int salt;
+  final int chunk;
+  final String? contentType;
+  final Map<String, String> metadata;
+
+  @override
+  String describe() =>
+      'writeStream $key size=$size salt=$salt chunk=$chunk '
+      '${_typeMeta(contentType, metadata)}';
+}
+
+/// A read of [key].
+final class ReadOp extends Op {
+  const ReadOp(this.key);
+
+  final String key;
+
+  @override
+  String describe() => 'read $key';
+}
+
+/// A head of [key].
+final class HeadOp extends Op {
+  const HeadOp(this.key);
+
+  final String key;
+
+  @override
+  String describe() => 'head $key';
+}
+
+/// A delete of [key].
+final class DeleteOp extends Op {
+  const DeleteOp(this.key);
+
+  final String key;
+
+  @override
+  String describe() => 'delete $key';
+}
+
+/// A copy of [from] to [to].
+final class CopyOp extends Op {
+  const CopyOp(this.from, this.to);
+
+  final String from;
+  final String to;
+
+  @override
+  String describe() => 'copy $from $to';
+}
+
+/// A move of [from] to [to].
+final class MoveOp extends Op {
+  const MoveOp(this.from, this.to);
+
+  final String from;
+  final String to;
+
+  @override
+  String describe() => 'move $from $to';
+}
+
+/// A replacement of all of [key]'s metadata and content type.
+final class ReplaceMetadataOp extends Op {
+  const ReplaceMetadataOp(this.key, this.contentType, this.metadata);
+
+  final String key;
+  final String? contentType;
+  final Map<String, String> metadata;
+
+  @override
+  String describe() =>
+      'replaceMetadata $key ${_typeMeta(contentType, metadata)}';
+}
+
+/// A listing of the keys under [prefix].
+final class ListKeysOp extends Op {
+  const ListKeysOp(this.prefix);
+
+  final String prefix;
+
+  @override
+  String describe() => 'listKeys "$prefix"';
+}
+
+String _typeMeta(String? contentType, Map<String, String> metadata) {
+  final names = metadata.keys.toList()..sort();
+  final pairs = [for (final name in names) '$name=${metadata[name]}'];
+  return 'type=${contentType ?? '-'} meta={${pairs.join(',')}}';
+}
+
+/// The weights of each kind of op in a run. A kind weighted 0 never comes up.
+final class OpMix {
+  const OpMix({
+    this.write = 20,
+    this.writeStream = 5,
+    this.read = 25,
+    this.head = 10,
+    this.delete = 5,
+    this.copy = 6,
+    this.move = 5,
+    this.replaceMetadata = 6,
+    this.listKeys = 8,
+  });
+
+  final int write;
+  final int writeStream;
+  final int read;
+  final int head;
+  final int delete;
+  final int copy;
+  final int move;
+  final int replaceMetadata;
+  final int listKeys;
+
+  /// The kind of the next op, by the weights, from [rng].
+  String pick(Rng rng) {
+    final weights = <String, int>{
+      'write': write,
+      'writeStream': writeStream,
+      'read': read,
+      'head': head,
+      'delete': delete,
+      'copy': copy,
+      'move': move,
+      'replaceMetadata': replaceMetadata,
+      'listKeys': listKeys,
+    };
+    final total = weights.values.fold(0, (sum, w) => sum + w);
+    var ticket = rng.below(total);
+    for (final entry in weights.entries) {
+      if (ticket < entry.value) return entry.key;
+      ticket -= entry.value;
+    }
+    throw StateError('an OpMix with no weight');
+  }
+}
+
+/// The op list of a run: [count] ops drawn from [seed] by [mix]. A key that
+/// the run has written and not removed is picked most of the time, so copies,
+/// moves and deletes mostly hit a key that exists.
+List<Op> generateOps(int seed, int count, {OpMix mix = const OpMix()}) {
+  final rng = Rng(seed);
+  final existing = <String>{};
+  final ops = <Op>[];
+  for (var i = 0; i < count; i++) {
+    final op = _op(mix.pick(rng), rng, existing);
+    ops.add(op);
+    switch (op) {
+      case WriteOp(:final key):
+      case WriteStreamOp(:final key):
+        existing.add(key);
+      case DeleteOp(:final key):
+        existing.remove(key);
+      case CopyOp(:final to):
+        existing.add(to);
+      case MoveOp(:final from, :final to):
+        existing.remove(from);
+        existing.add(to);
+      case ReadOp() || HeadOp() || ReplaceMetadataOp() || ListKeysOp():
+    }
+  }
+  return ops;
+}
+
+Op _op(String kind, Rng rng, Set<String> existing) {
+  switch (kind) {
+    case 'write':
+      return WriteOp(
+        _anyKey(rng),
+        _size(rng),
+        rng.below(251),
+        rng.pick(contentTypes),
+        _metadata(rng),
+      );
+    case 'writeStream':
+      return WriteStreamOp(
+        _anyKey(rng),
+        _size(rng),
+        rng.below(251),
+        rng.pick(const [1, 7, 64, 65536]),
+        rng.pick(contentTypes),
+        _metadata(rng),
+      );
+    case 'read':
+      return ReadOp(_keyOf(rng, existing));
+    case 'head':
+      return HeadOp(_keyOf(rng, existing));
+    case 'delete':
+      return DeleteOp(_keyOf(rng, existing));
+    case 'copy':
+      {
+        final from = _keyOf(rng, existing);
+        return CopyOp(from, _other(rng, from));
+      }
+    case 'move':
+      {
+        final from = _keyOf(rng, existing);
+        return MoveOp(from, _other(rng, from));
+      }
+    case 'replaceMetadata':
+      return ReplaceMetadataOp(
+        _keyOf(rng, existing),
+        rng.pick(contentTypes),
+        _metadata(rng),
+      );
+    case 'listKeys':
+      return ListKeysOp(rng.pick(const ['', 'a', 'a/', 'k', 'b/', 'dir/']));
+  }
+  throw StateError('no op kind $kind');
+}
+
+String _anyKey(Rng rng) => rng.pick(keyPool);
+
+/// A key that likely exists, or one from the pool, one time in seven.
+String _keyOf(Rng rng, Set<String> existing) {
+  if (existing.isEmpty || rng.chance(15)) return _anyKey(rng);
+  final sorted = existing.toList()..sort();
+  return rng.pick(sorted);
+}
+
+String _other(Rng rng, String from) {
+  while (true) {
+    final to = _anyKey(rng);
+    if (to != from) return to;
+  }
+}
+
+/// A size from the boundaries a run must hit: 0, 1, small, around the 64 KiB
+/// chunk, and rarely around the 4 MiB part.
+int _size(Rng rng) {
+  final band = rng.below(100);
+  if (band < 70) return rng.pick(const [0, 1, 7, 64, 300]);
+  if (band < 98) return rng.pick(const [65535, 65536, 65537, 100000]);
+  return rng.pick(const [4194303, 4194304, 4194305]);
+}
+
+Map<String, String> _metadata(Rng rng) {
+  final count = rng.below(4);
+  final map = <String, String>{};
+  for (var i = 0; i < count; i++) {
+    map[rng.pick(metadataNames)] = rng.pick(metadataValues);
+  }
+  return map;
+}

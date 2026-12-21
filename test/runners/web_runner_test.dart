@@ -14,6 +14,7 @@ import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../harness/hidden_spans.dart';
+import '../platform/web/compat_driver_web.dart';
 import 'web_batteries.dart';
 
 void main() {
@@ -69,4 +70,5 @@ void main() {
   });
 
   runWebBatteries();
+  registerCompatIndexedDbTests();
 }
