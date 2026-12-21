@@ -4,7 +4,6 @@ import 'dart:typed_data';
 // (the switch's analyzer view resolves to the web stub, which cannot
 // carry the io-typed `os:` parameter).
 import 'dart:async';
-import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -16,7 +15,6 @@ import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:cellar/src/testing/list_all.dart';
-import 'package:ffi/ffi.dart';
 import 'package:test/test.dart';
 
 import '../../harness/real_time.dart';
@@ -28,85 +26,6 @@ import '../../harness/timeouts.dart';
 // injection. (POSIX can't simulate Windows' sharing violations, so
 // these prove the happy paths and the wiring — the violation branch is
 // covered by the Windows CI leg.)
-/// The Windows calls for a handle that shares delete access. `dart:io` opens
-/// no such handle, so the holder is made here with the same call a virus
-/// scanner or an indexer makes.
-final DynamicLibrary _kernel32 = DynamicLibrary.open('kernel32.dll');
-
-final int Function(Pointer<Utf16>, int, int, Pointer<Void>, int, int, int)
-_createFileShared = _kernel32
-    .lookupFunction<
-      IntPtr Function(
-        Pointer<Utf16>,
-        Uint32,
-        Uint32,
-        Pointer<Void>,
-        Uint32,
-        Uint32,
-        IntPtr,
-      ),
-      int Function(Pointer<Utf16>, int, int, Pointer<Void>, int, int, int)
-    >('CreateFileW');
-
-final int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)
-_readFileShared = _kernel32
-    .lookupFunction<
-      Int32 Function(
-        IntPtr,
-        Pointer<Uint8>,
-        Uint32,
-        Pointer<Uint32>,
-        Pointer<Void>,
-      ),
-      int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)
-    >('ReadFile');
-
-final int Function(int) _closeHandleShared = _kernel32
-    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
-
-/// A handle of this process to [path] that shares read, write and delete
-/// access, so a rename over the file goes through while it is open.
-int _openSharingDelete(String path) {
-  const genericRead = 0x80000000;
-  const shareReadWriteDelete = 0x7;
-  const openExisting = 3;
-  const attributeNormal = 0x80;
-  final name = path.toNativeUtf16();
-  try {
-    final handle = _createFileShared(
-      name,
-      genericRead,
-      shareReadWriteDelete,
-      nullptr,
-      openExisting,
-      attributeNormal,
-      0,
-    );
-    if (handle == -1) {
-      throw FileSystemException('CreateFileW refused the handle', path);
-    }
-    return handle;
-  } finally {
-    calloc.free(name);
-  }
-}
-
-/// The first byte the open handle [handle] reads, from its start.
-int _firstByteOf(int handle) {
-  final buffer = calloc<Uint8>();
-  final read = calloc<Uint32>();
-  try {
-    if (_readFileShared(handle, buffer, 1, read, nullptr) == 0 ||
-        read.value != 1) {
-      throw FileSystemException('ReadFile read no byte', '$handle');
-    }
-    return buffer.value;
-  } finally {
-    calloc.free(buffer);
-    calloc.free(read);
-  }
-}
-
 /// A [WindowsFlushCalls] that records the call made for each path without
 /// calling ntdll, so the flush order runs on every host.
 final class _RecordingWindowsFlush implements WindowsFlushCalls {
@@ -323,9 +242,34 @@ void registerFileSystemOsTests() {
         final from = File('${dir.path}\\from');
         final to = File('${dir.path}\\to');
         await from.writeAsBytes([9, 9]);
-        await to.writeAsBytes([1]);
-        final holder = _openSharingDelete(to.path);
-        addTearDown(() => _closeHandleShared(holder));
+        // Two read chunks of the old file, so the holder still has bytes to
+        // read after the rename.
+        await to.writeAsBytes(List.filled(2 * 65536, 1));
+        // The seam's own streamed read holds a handle with delete sharing,
+        // as a virus scanner or an indexer does; paused after its first
+        // chunk, it keeps the file open.
+        final held = <int>[];
+        final firstChunk = Completer<void>();
+        final holderDone = Completer<void>();
+        late final StreamSubscription<List<int>> holder;
+        holder = WindowsFileSystemOs()
+            .openRead(to.path)
+            .listen(
+              (chunk) {
+                held.addAll(chunk);
+                if (!firstChunk.isCompleted) {
+                  holder.pause();
+                  firstChunk.complete();
+                }
+              },
+              onDone: holderDone.complete,
+              onError: holderDone.completeError,
+            );
+        addTearDown(holder.cancel);
+        await firstChunk.future.boundedStep(
+          const Duration(seconds: 5),
+          'the holder reads its first chunk',
+        );
         // Every change of a name in the folder, as Windows reports it: a
         // destination moved aside first shows as a change of a tombstone.
         final changes = <String>[];
@@ -356,10 +300,16 @@ void registerFileSystemOsTests() {
           isEmpty,
           reason: 'the old file was never moved aside',
         );
+        holder.resume();
+        await holderDone.future.boundedStep(
+          const Duration(seconds: 5),
+          'the holder reads to the end',
+        );
+        expect(held.length, 2 * 65536, reason: 'the holder read the old file');
         expect(
-          _firstByteOf(holder),
-          1,
-          reason: 'the holder reads the old file',
+          held.every((byte) => byte == 1),
+          isTrue,
+          reason: 'the holder reads the old file, never the new one',
         );
         expect(
           [for (final entity in dir.listSync()) entity.uri.pathSegments.last],
