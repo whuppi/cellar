@@ -25,7 +25,7 @@ String compatFileSystemReplay(int seed) =>
 void registerCompatFileSystemTests() {
   registerCompatDriverTests(
     label: 'FileSystemBackend',
-    seeds: compatSeedsFromEnvironment(),
+    selection: () async => compatSeedsFromEnvironment(),
     replay: compatFileSystemReplay,
     make: (seed) async {
       final folder = await Directory.systemTemp.createTemp(

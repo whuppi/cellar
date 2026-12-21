@@ -21,6 +21,14 @@ import '../harness/timeouts.dart';
 /// The ops each seed runs.
 const int compatOpCount = 300;
 
+/// The highest seed a run may name. Every seed up to it is registered, and a
+/// seed outside the run's set is skipped, since a browser suite learns its set
+/// only once its tests run. A seed above this is refused by [parseCompatSeeds].
+const int compatMaxSeed = 200;
+
+/// The seed set a suite holds, read when its tests run.
+typedef CompatSelection = Future<List<int>> Function();
+
 /// The seeds a run holds when no spec is given: 1 to 4, and the rotating seed
 /// when one is given.
 const List<int> compatDefaultSeeds = [1, 2, 3, 4];
@@ -49,6 +57,11 @@ int _seed(String part, String spec) {
   if (value == null || value < 1) {
     throw FormatException(
       '"$part" is not a seed (a whole number from 1) in "$spec"',
+    );
+  }
+  if (value > compatMaxSeed) {
+    throw FormatException(
+      '"$part" is above the highest seed, $compatMaxSeed, in "$spec"',
     );
   }
   return value;
@@ -123,20 +136,34 @@ Future<void> runCompatSeed({
   }
 }
 
-/// Registers one test per seed in [seeds] for [label], the backend [make]
+/// Registers one test per seed up to [compatMaxSeed] for [label], the backend [make]
 /// builds.
 void registerCompatDriverTests({
   required String label,
-  required List<int> seeds,
+  required CompatSelection selection,
   required CompatBackendMaker make,
   required CompatReplay replay,
 }) {
   group('compat driver on $label', () {
-    for (final seed in seeds) {
+    late List<int> selected;
+    setUpAll(() async {
+      selected = await selection();
+    });
+    for (var seed = 1; seed <= compatMaxSeed; seed++) {
       test(
         'seed $seed: $compatOpCount ops agree with the model and the final dumps match',
-        () =>
-            runCompatSeed(label: label, seed: seed, make: make, replay: replay),
+        () async {
+          if (!selected.contains(seed)) {
+            markTestSkipped('seed $seed is not in this run\'s seed set');
+            return;
+          }
+          await runCompatSeed(
+            label: label,
+            seed: seed,
+            make: make,
+            replay: replay,
+          );
+        },
         timeout: t(60),
       );
     }
@@ -209,16 +236,16 @@ final class _DroppingMetadataStore implements CompatStore {
   Future<void> dispose() => _inner.dispose();
 }
 
-/// The tests every runner holds: the in-memory backend over [seeds], the pinned
+/// The tests every runner holds: the in-memory backend over the selected seeds, the pinned
 /// text of seed 1's first ops, the hash vectors, the seed parser, and the red
 /// samples. [replay] names the command for an in-memory failure.
 void registerCompatSharedTests({
-  required List<int> seeds,
+  required CompatSelection selection,
   required CompatReplay replay,
 }) {
   registerCompatDriverTests(
     label: 'InMemoryBackend',
-    seeds: seeds,
+    selection: selection,
     make: (seed) async => (backend: InMemoryBackend(), cleanUp: () async {}),
     replay: replay,
   );
@@ -262,6 +289,7 @@ void registerCompatSharedTests({
       expect(() => parseCompatSeeds('0'), throwsFormatException);
       expect(() => parseCompatSeeds('5..3'), throwsFormatException);
       expect(() => parseCompatSeeds('x'), throwsFormatException);
+      expect(() => parseCompatSeeds('201'), throwsFormatException);
       expect(() => parseCompatSeeds('1..2..3'), throwsFormatException);
       expect(
         () => compatSeedSet(spec: '', rotating: '0'),

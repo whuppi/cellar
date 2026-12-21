@@ -151,7 +151,7 @@ void registerNativeBatteries() {
   runPartStoreBattery();
   registerPartStoreSpecTests();
   registerCompatSharedTests(
-    seeds: compatSeedsFromEnvironment(),
+    selection: () async => compatSeedsFromEnvironment(),
     replay: (seed) =>
         'CELLAR_COMPAT_SEEDS=$seed dart test '
         'test/runners/native_runner_test.dart -n compat',

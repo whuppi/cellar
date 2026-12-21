@@ -351,7 +351,8 @@ test-guards: words-guard
 #                  1 to 200 (CELLAR_COMPAT_SEEDS=1..200). Without a seed spec
 #                  the driver runs seeds 1 to 4, plus CELLAR_COMPAT_ROTATING
 #                  when that is set; CELLAR_COMPAT_SEEDS takes N, a..b or a,b.
-#                  The browser runner has no seed input yet.
+#                  The browser suite reads the same settings through a hybrid
+#                  file (test/platform/web/compat_seeds_hybrid.dart).
 # ═══════════════════════════════════════════════════════════════════
 
 test: test-unit test-web
@@ -359,6 +360,7 @@ test: test-unit test-web
 test-compat-long:
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -n compat
+	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart -n compat
 
 # Every offline test of the tool scripts: each *_test.sh under tool/ that git
 # lists (tracked or new), in path order, one at a time; the first failure stops.

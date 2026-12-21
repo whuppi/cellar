@@ -88,10 +88,8 @@ import 'package:cellar/testing.dart' show MemoryPartStore;
 
 void runWebBatteries() {
   registerCompatSharedTests(
-    seeds: compatSeedsFromDefines(),
-    replay: (seed) =>
-        'dart test -p chrome --define CELLAR_COMPAT_SEEDS=$seed '
-        'test/runners/web_runner_test.dart -n compat',
+    selection: compatSeedsFromHybrid,
+    replay: compatWebReplay,
   );
   // ── The same contract runs, byte-identical to the VM ──
   runStorageBackendConformance('InMemoryBackend', create: InMemoryBackend.new);
