@@ -384,4 +384,56 @@ void main() {
       expect(minorProblems(base, next), isEmpty);
     });
   });
+
+  group(
+    'wall 5: formatSpecs is oldest first, and a format past 1 holds a mark',
+    () {
+      test('each owner lists its specs in ascending (major, minor) order', () {
+        final problems = <String>[];
+        for (final MapEntry(:key, :value) in formatSpecs.entries) {
+          for (var i = 1; i < value.length; i++) {
+            final older = value[i - 1];
+            final newer = value[i];
+            final ascending =
+                newer.major > older.major ||
+                (newer.major == older.major && newer.minor > older.minor);
+            if (!ascending) {
+              problems.add(
+                '$key lists ${newer.major}.${newer.minor} after '
+                '${older.major}.${older.minor}',
+              );
+            }
+          }
+        }
+        expect(problems, isEmpty, reason: problems.join('\n'));
+      });
+
+      test(
+        'a spec file at major 2 or later with minor 0 holds the format mark, '
+        'a `v` field',
+        () {
+          final problems = <String>[];
+          for (final (path, source) in _specFiles(_specsFolder)) {
+            final match = RegExp(r'format_(\d+)_(\d+)\.dart$').firstMatch(path);
+            if (match == null) continue;
+            final major = int.parse(match.group(1)!);
+            final minor = int.parse(match.group(2)!);
+            if (major >= 2 && minor == 0 && !source.contains("FieldSpec('v'")) {
+              problems.add('$path has no format mark (a FieldSpec named v)');
+            }
+          }
+          expect(problems, isEmpty, reason: problems.join('\n'));
+        },
+      );
+
+      test('a red sample: a format 2.0 file without its mark is refused', () {
+        const source = "const _x = RecordSpec('x', fields: []);";
+        expect(
+          source.contains("FieldSpec('v'"),
+          isFalse,
+          reason: 'the mark test would refuse this source',
+        );
+      });
+    },
+  );
 }

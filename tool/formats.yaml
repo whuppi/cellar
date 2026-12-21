@@ -124,6 +124,7 @@ formats:
     still_current:
       - generation
       - chunkCount
+      - totalSize
       - cellar.crc32
       - "^[0-9a-f]{8}$"
 
