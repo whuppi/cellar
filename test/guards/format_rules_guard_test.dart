@@ -22,7 +22,7 @@ import 'formats_table.dart';
 ///   every stored name and the fixture lock pins every old byte
 ///   (`test/fixtures/stores/lock.sha256`), and the F3 laws prove a record
 ///   with an added field still parses.
-/// - F3 code that rewrites a record keeps the fields it does not know, on
+/// - F3 code that changes a record in place keeps the fields it does not know, on
 ///   every record form that holds truth: the file-system sidecar (a marked
 ///   sidecar, plus the unmarked 1.0.0 shape still recognised;
 ///   `Sidecar identity and unknown fields (F3)` and

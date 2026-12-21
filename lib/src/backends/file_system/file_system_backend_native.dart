@@ -1097,7 +1097,6 @@ class FileSystemBackend
     bool reportChanges = true,
     bool ifAbsent = false,
     String? ifMatch,
-    Map<String, Object?> extra = const {},
   }) {
     Future<void> replace({required bool held}) => _fillAndCommit(
       path,
@@ -1109,7 +1108,6 @@ class FileSystemBackend
       reportChanges: reportChanges,
       ifAbsent: ifAbsent,
       ifMatch: ifMatch,
-      extra: extra,
     );
     if (holdWhileFilling) return _queue.run(path, () => replace(held: true));
     // A fill that holds no key still starts after what holds the key now: a
@@ -1128,7 +1126,6 @@ class FileSystemBackend
     required bool reportChanges,
     required bool ifAbsent,
     required String? ifMatch,
-    Map<String, Object?> extra = const {},
   }) async {
     final created = await _createFolderOf(path);
     final temps = <String>[];
@@ -1161,7 +1158,6 @@ class FileSystemBackend
       reportChanges: reportChanges,
       ifAbsent: ifAbsent,
       ifMatch: ifMatch,
-      extra: extra,
     );
     await (held ? commit() : _queue.run(path, commit));
   }
@@ -1195,7 +1191,6 @@ class FileSystemBackend
     required bool reportChanges,
     required bool ifAbsent,
     required String? ifMatch,
-    Map<String, Object?> extra = const {},
   }) async {
     var locked = false;
     try {
@@ -1215,7 +1210,6 @@ class FileSystemBackend
           ifAbsent: ifAbsent,
           ifMatch: ifMatch,
           agedFrom: agedFrom,
-          incomingExtra: extra,
         );
       });
     } catch (error, stack) {
@@ -1277,10 +1271,10 @@ class FileSystemBackend
           ? await _readEntry(path, oldFacts)
           : null;
       final old = oldRead?.entry ?? SidecarEntry.none;
-      // Fields a later build wrote into the old sidecar: the top-level ones
-      // stay at the top level, and the entry's own go with it into `previous`.
-      final oldExtra = oldRead?.extra ?? const <String, Object?>{};
-      final carriedExtra = <String, Object?>{...oldExtra, ...incomingExtra};
+      // The new object carries only the unknown fields its caller brings: a
+      // replace brings none, and a move brings the source's. The replaced
+      // object's own fields go with it into `previous`.
+      final carriedExtra = incomingExtra;
       await _countCommit(counts: !keys.isStateKey(_keyOfPath(path)));
       final rev = newRev();
       if (movedFacts != null) {
@@ -2491,13 +2485,13 @@ class FileSystemBackend
     checkNotDisposed();
     final dest = _file(destKey);
     final source = _file(sourceKey);
-    final (sourceFacts, entry, extra) = await _reading(
+    final (sourceFacts, entry) = await _reading(
       sourceKey,
       () => _readingPair(sourceKey, () async {
         final sourceFacts = await _os.statFile(source);
         if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
         final read = await _readEntry(source, sourceFacts);
-        return (sourceFacts, read.entry, read.extra);
+        return (sourceFacts, read.entry);
       }, ifAbsent: () => throw ObjectNotFoundError(sourceKey)),
     );
     final sourceCrc = _crcIfSame(entry, sourceFacts);
@@ -2520,7 +2514,6 @@ class FileSystemBackend
         }),
         contentType: entry.contentType,
         metadata: entry.metadata,
-        extra: extra,
       );
     });
   }

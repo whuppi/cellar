@@ -828,7 +828,7 @@ class _RawIndexedDbBackend
                 lease: token,
                 partCount: partCount,
                 crc32: crc32,
-                extra: current?.extra ?? const {},
+                extra: const {},
               ),
               key.toJS,
             );
@@ -1924,7 +1924,6 @@ class _RawIndexedDbBackend
     required DateTime writtenAt,
     required int partCount,
     required String? crc32,
-    Map<String, Object?> extra = const {},
   }) async {
     _ParsedRecord? replaced;
     final rung = _older;
@@ -1951,7 +1950,7 @@ class _RawIndexedDbBackend
                 lease: token,
                 partCount: partCount,
                 crc32: crc32,
-                extra: {...?current?.extra, ...extra},
+                extra: const {},
               ),
               destKey.toJS,
             );
@@ -2093,7 +2092,6 @@ class _RawIndexedDbBackend
             writtenAt: v.record.writtenAt,
             partCount: v.record.partCount,
             crc32: v.record.crc32,
-            extra: v.record.extra,
           );
           _reports.changed(destKey, before: before, after: v.record.size);
         } catch (error, stack) {
@@ -2168,7 +2166,7 @@ class _RawIndexedDbBackend
                   lease: token,
                   partCount: source.partCount,
                   crc32: source.crc32,
-                  extra: {...?dest?.extra, ...source.extra},
+                  extra: source.extra,
                 ),
                 destKey.toJS,
               );

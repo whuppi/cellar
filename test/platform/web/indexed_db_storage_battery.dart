@@ -1214,9 +1214,50 @@ void runIndexedDbStorageBattery() {
   });
 
   group('F3: a record field this build does not know', () {
-    test('stays in the objects row through replaceMetadata, stamp, copy, '
-        'move and a write', () async {
-      final name = _name('f3');
+    test(
+      'stays in the objects row through replaceMetadata and stamp',
+      () async {
+        final name = _name('f3');
+        final backend = IndexedDbBackend(databaseName: name);
+        addTearDown(backend.dispose);
+        await backend.write(
+          'k',
+          _bytes(10),
+          const WriteOptions(contentType: 'text/plain', metadata: {'m': '1'}),
+        );
+        final planted = (await rawObjectRecord(name, 'k'))!
+          ..['futureField'] = 'kept';
+        await rawPut(name, 'objects', 'k'.toJS, planted.jsify() as JSObject);
+
+        await backend.replaceMetadata(
+          'k',
+          contentType: 'text/plain',
+          metadata: const {'m': '2'},
+        );
+        expect(
+          (await rawObjectRecord(name, 'k'))!['futureField'],
+          'kept',
+          reason: 'replaceMetadata dropped the field',
+        );
+
+        final etag = (await backend.head('k'))!.etag!;
+        await backend.capabilities.ageStamps!.stamp(
+          'k',
+          agedFrom: DateTime.utc(2025),
+          ifMatch: etag,
+        );
+        expect(
+          (await rawObjectRecord(name, 'k'))!['futureField'],
+          'kept',
+          reason: 'stamp dropped the field',
+        );
+      },
+      timeout: t(30),
+    );
+
+    test('a write over the key drops the field: a new object is born with '
+        'none', () async {
+      final name = _name('f3_write');
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
       await backend.write(
@@ -1228,49 +1269,63 @@ void runIndexedDbStorageBattery() {
         ..['futureField'] = 'kept';
       await rawPut(name, 'objects', 'k'.toJS, planted.jsify() as JSObject);
 
-      await backend.replaceMetadata(
-        'k',
-        contentType: 'text/plain',
-        metadata: const {'m': '2'},
-      );
+      await backend.write('k', _bytes(12));
       expect(
-        (await rawObjectRecord(name, 'k'))!['futureField'],
-        'kept',
-        reason: 'replaceMetadata dropped the field',
+        (await rawObjectRecord(name, 'k'))!.containsKey('futureField'),
+        isFalse,
+        reason: 'a write over the record kept the field',
       );
+    }, timeout: t(30));
 
-      final etag = (await backend.head('k'))!.etag!;
-      await backend.capabilities.ageStamps!.stamp(
+    test('a copy starts with none, and the source keeps its own', () async {
+      final name = _name('f3_copy');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      await backend.write(
         'k',
-        agedFrom: DateTime.utc(2025),
-        ifMatch: etag,
+        _bytes(10),
+        const WriteOptions(contentType: 'text/plain', metadata: {'m': '1'}),
       );
-      expect(
-        (await rawObjectRecord(name, 'k'))!['futureField'],
-        'kept',
-        reason: 'stamp dropped the field',
-      );
+      final planted = (await rawObjectRecord(name, 'k'))!
+        ..['futureField'] = 'kept';
+      await rawPut(name, 'objects', 'k'.toJS, planted.jsify() as JSObject);
 
       await backend.copy('k', 'copied');
       expect(
-        (await rawObjectRecord(name, 'copied'))!['futureField'],
-        'kept',
-        reason: 'copy dropped the field',
+        (await rawObjectRecord(name, 'copied'))!.containsKey('futureField'),
+        isFalse,
+        reason: 'copy gave the copy the source\'s field',
       );
-
-      await backend.capabilities.mover!.move('copied', 'moved');
-      expect(
-        (await rawObjectRecord(name, 'moved'))!['futureField'],
-        'kept',
-        reason: 'move dropped the field',
-      );
-
-      await backend.write('k', _bytes(12));
       expect(
         (await rawObjectRecord(name, 'k'))!['futureField'],
         'kept',
-        reason: 'a write over the record dropped the field',
+        reason: 'copy took the source\'s field away',
       );
+    }, timeout: t(30));
+
+    test('a move carries the source\'s field and none of the destination\'s, '
+        'onto a key that already holds an object', () async {
+      final name = _name('f3_move');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      await backend.write(
+        'src',
+        _bytes(10),
+        const WriteOptions(contentType: 'text/plain', metadata: {'m': '1'}),
+      );
+      final source = (await rawObjectRecord(name, 'src'))!
+        ..['futureField'] = 'kept';
+      await rawPut(name, 'objects', 'src'.toJS, source.jsify() as JSObject);
+      await backend.write('dst', _bytes(3));
+      final dest = (await rawObjectRecord(name, 'dst'))!..['other'] = 2;
+      await rawPut(name, 'objects', 'dst'.toJS, dest.jsify() as JSObject);
+
+      await backend.capabilities.mover!.move('src', 'dst');
+
+      final moved = (await rawObjectRecord(name, 'dst'))!;
+      expect(moved['futureField'], 'kept');
+      expect(moved.containsKey('other'), isFalse);
+      expect(await rawObjectRecord(name, 'src'), isNull);
     }, timeout: t(30));
   });
 

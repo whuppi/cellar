@@ -737,8 +737,7 @@ void registerFileSystemSidecarTests() {
       );
     }
 
-    test('stays at the top level through replaceMetadata, stamp and '
-        'write', () async {
+    test('stays at the top level through replaceMetadata and stamp', () async {
       await backend.write(
         'k',
         oldBody,
@@ -759,17 +758,27 @@ void registerFileSystemSidecarTests() {
         ifMatch: (await backend.head('k'))!.etag!,
       );
       expect((await sidecarJson('k'))['futureField'], 'kept');
+    });
+
+    test('a write over the key drops the field: a new object is born with '
+        'none', () async {
+      await backend.write(
+        'k',
+        oldBody,
+        const WriteOptions(contentType: oldType, metadata: oldMeta),
+      );
+      await plantFuture('k');
 
       await backend.write(
         'k',
         newBody,
         const WriteOptions(contentType: newType, metadata: newMeta),
       );
-      expect((await sidecarJson('k'))['futureField'], 'kept');
+      expect((await sidecarJson('k')).containsKey('futureField'), isFalse);
       expect((await backend.head('k'))!.metadata, newMeta);
     });
 
-    test('follows the object through copy and move', () async {
+    test('a copy starts with none, and the source keeps its own', () async {
       await backend.write(
         'src',
         oldBody,
@@ -778,11 +787,36 @@ void registerFileSystemSidecarTests() {
       await plantFuture('src');
 
       await backend.copy('src', 'copied');
-      expect((await sidecarJson('copied'))['futureField'], 'kept');
+      expect((await sidecarJson('copied')).containsKey('futureField'), isFalse);
+      expect((await sidecarJson('src'))['futureField'], 'kept');
+    });
 
-      await backend.move('copied', 'moved');
-      expect((await sidecarJson('moved'))['futureField'], 'kept');
-      expect(await disk.fileExists('/store/copied.meta.json'), isFalse);
+    test('a move carries the source\'s field and none of the destination\'s, '
+        'onto a key that already holds an object', () async {
+      await backend.write(
+        'src',
+        oldBody,
+        const WriteOptions(contentType: oldType, metadata: oldMeta),
+      );
+      await plantFuture('src');
+      await backend.write(
+        'dst',
+        newBody,
+        const WriteOptions(contentType: newType, metadata: newMeta),
+      );
+      final dst = await sidecarJson('dst');
+      dst['other'] = 2;
+      await disk.writeFile(
+        '/store/dst.meta.json',
+        Uint8List.fromList(utf8.encode(jsonEncode(dst))),
+      );
+
+      await backend.move('src', 'dst');
+
+      final moved = await sidecarJson('dst');
+      expect(moved['futureField'], 'kept');
+      expect(moved.containsKey('other'), isFalse);
+      expect(await disk.fileExists('/store/src.meta.json'), isFalse);
     });
 
     test(

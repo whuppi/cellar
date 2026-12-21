@@ -1482,8 +1482,8 @@ An `objects` record is a JS object map of named fields (F1): `size`, `rev`
 (the record's etag, new on every change; `t` + `writtenAt` when absent),
 `contentType`, `metadata`, `writtenAt` (ms-epoch UTC), `agedFrom` (microseconds
 since the epoch UTC, absent when it has none), `generation`, `lease`,
-`partCount`, and `crc32`. A property a later build adds is kept through a
-rewrite (F3). The `reserved` store holds the kinds `volumes/<key>` (a record
+`partCount`, and `crc32`. A property a later build adds is kept through an
+in-place change (F3) and dropped by a write over the key. The `reserved` store holds the kinds `volumes/<key>` (a record
 with `databaseName` and, for a directory volume, `form`), `volumes/.tombstone/
 <name>` (with `kind` and `putAt`), `commits` (the commit counter), and `format`
 (the format mark `{"v": 2, "born": 2}`). A later version adds a
@@ -1719,7 +1719,7 @@ law for every converter.
 |---|---|---|
 | F1 | Every record is a map of named fields; a binary form begins with a mark and a version byte. | `frozen: what lands on disk` (sidecar, part-store record, format marks), the IndexedDB objects row field-name pin, the format-rules guard |
 | F2 | Add only: a new field is optional and has a stated meaning when absent; a field's meaning and type never change; a name is never reused. | the F3 laws, the pinned stored names, the fixture lock |
-| F3 | Code that rewrites a record keeps the fields it does not know (a format mark keeps `born` and its unknown fields). | laws on every record form: the sidecar, the IndexedDB `objects` and `volumes` rows, the part-store record; the bucket state record is a hint and is dropped on mismatch (G8) |
+| F3 | Code that changes a record in place keeps the fields it does not know; a write over a key or a copy starts with none, and a move carries the source's own (a format mark keeps `born` and its unknown fields). | laws on every record form: the sidecar, the IndexedDB `objects` and `volumes` rows, the part-store record; the bucket state record is a hint and is dropped on mismatch (G8) |
 | F4 | Everything needed to read a record is in the record: sizes, counts, the name of an algorithm. | the part-store record carries its part size; the sidecar carries the body's size, time and checksum; the encryption header carries its sizes and chunk size |
 | F5 | A new layout gets a new space; an old space is never written again. | after a fixture's drain, new writes leave no old-layout name (the `F5:` laws in the chunk and IndexedDB migration batteries) |
 | F6 | Cellar's own names live in a reserved space: the `cellar.` prefix for metadata, the `.cellar` reserved folder for files, the `reserved` IndexedDB store for rows that are not objects or parts. | the format-rules guard: reserved metadata names begin `cellar.` (or are the frozen 1.0.0 pair `encrypted`, `originalSize`) and are spelled only in `reserved_metadata.dart`; `reservedFolderName` is `.cellar`; the S3 guard keeps the names outside a reserved space closed |
