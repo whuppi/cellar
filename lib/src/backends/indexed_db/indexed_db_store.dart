@@ -1637,31 +1637,6 @@ class _RawIndexedDbBackend
     await sweepGenerations();
   }
 
-  /// Deletes the whole database of a store newer than this build. Nothing of
-  /// this build can hold it open, since every open is refused.
-  Future<void> deleteWholeDatabase() => _deleteWholeDatabase();
-
-  Future<void> _deleteWholeDatabase() async {
-    final done = Completer<void>();
-    final web.IDBOpenDBRequest request;
-    try {
-      request = _indexedDb.deleteDatabase(_databaseName);
-    } catch (error) {
-      throw WriteError('', cause: '$error');
-    }
-    request.onsuccess = ((web.Event _) {
-      if (!done.isCompleted) done.complete();
-    }).toJS;
-    request.onerror = ((web.Event _) {
-      if (!done.isCompleted) {
-        done.completeError(
-          WriteError('', cause: 'deleteDatabase: ${request.error}'),
-        );
-      }
-    }).toJS;
-    await done.future;
-  }
-
   String? _revOf(_ParsedRecord record) =>
       record.etag.startsWith('r') ? record.etag : null;
 

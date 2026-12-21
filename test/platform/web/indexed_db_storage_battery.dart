@@ -1355,7 +1355,7 @@ void runIndexedDbStorageBattery() {
 
   group('a store newer than this build', () {
     test('is refused with IncompatibleStoreError, nothing changes, and '
-        'clearing the bucket still works', () async {
+        'clearing the bucket is refused too', () async {
       final name = _name('newer');
       await _plantNewerDatabase(name, 3);
       final backend = IndexedDbBackend(databaseName: name);
@@ -1376,15 +1376,10 @@ void runIndexedDbStorageBattery() {
       expect(await rawGet(name, 'future', 'row'.toJS), isNotNull);
       expect((await _databaseNames()).contains(name), isTrue);
 
-      // clearBucket goes through the clearer capability and still works.
-      await backend.capabilities.clearer!.clear();
-      expect((await _databaseNames()).contains(name), isFalse);
-
-      // The cleared store takes this build's format.
-      final again = IndexedDbBackend(databaseName: name);
-      addTearDown(again.dispose);
-      await again.write('k', _bytes(4));
-      expect(await again.read('k'), _bytes(4));
+      // clearBucket goes through the clearer capability and is refused too.
+      await expectLater(backend.capabilities.clearer!.clear(), refused);
+      expect(await rawGet(name, 'future', 'row'.toJS), isNotNull);
+      expect((await _databaseNames()).contains(name), isTrue);
     }, timeout: t(30));
   });
 }

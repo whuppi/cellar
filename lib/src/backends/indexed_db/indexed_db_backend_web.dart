@@ -163,21 +163,14 @@ class IndexedDbBackend
   }
 
   /// Removes every object, volume and the whole reserved store, strangers
-  /// included, leaving the database at this build's format mark. Works on a
-  /// store whose format mark is newer than this build.
+  /// included, leaving the database at this build's format mark. A database
+  /// whose format is newer than this build is refused with
+  /// [IncompatibleStoreError] before anything changes: this build does not know
+  /// what a newer major keeps in the reserved store.
   @override
   Future<void> clear() async {
     checkNotDisposed();
-    var newer = false;
-    try {
-      await _raw.ensureOlder();
-    } on IncompatibleStoreError {
-      newer = true;
-    }
-    if (newer) {
-      await _raw.deleteWholeDatabase();
-      return;
-    }
+    await _raw.ensureOlder();
     final keys = await _raw.volumeKeys('');
     final tombstones = await _raw.tombstones();
     for (final key in keys) {
