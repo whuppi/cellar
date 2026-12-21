@@ -45,9 +45,12 @@ import 'dart:io';
 void main(List<String> args) {
   final dir = Directory(args.isEmpty ? 'test-results' : args.first);
   final files = dir.existsSync()
-      ? (dir.listSync().whereType<File>().where(
-          (f) => f.path.endsWith('.json'),
-        ).toList()..sort((a, b) => a.path.compareTo(b.path)))
+      ? (dir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.json'))
+            .toList()
+          ..sort((a, b) => a.path.compareTo(b.path)))
       : <File>[];
   if (files.isEmpty) {
     stdout.writeln('test-hung: no json reporter files in ${dir.path}');

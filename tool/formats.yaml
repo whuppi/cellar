@@ -20,8 +20,6 @@
 #   number           the format number, per owner
 #   mark             where this format's version mark lives
 #   reason           F9: why F1 to F4 cannot carry this layout's change
-#   reads_since      the release that first reads this format
-#   writes_since     the release that first writes this format
 #   reader           the folder holding this format's reader; null when the
 #                    format is current only or has no reader
 #   fixtures         fixture folders under test/fixtures/stores/ holding a
@@ -81,8 +79,6 @@ formats:
       The initial 1.0.0 file-system layout, written before the format mark
       existed: plain files with sidecars, which F1 to F4 carry unchanged.
       The absence of a mark is itself format 1.
-    reads_since: "1.0.0"
-    writes_since: "1.0.0"
     reader: null
     fixtures: []
     allowed_imports: []
@@ -94,15 +90,12 @@ formats:
       The file-system store had no format mark (1.0.0 wrote none) and the
       backup-exclusion takeover runs once per folder: a mark and a schema
       rung, neither a data field to add.
-    reads_since: "2.0.0-dev.0"
-    writes_since: "2.0.0-dev.0"
     reader: lib/src/backends/file_system/format
     fixtures: []
     allowed_imports:
       - dart:*
       - package:meta/meta.dart
       - lib/src/backends/file_system/os/file_system_os.dart
-      - lib/src/core/cellar_version.dart
       - lib/src/core/errors.dart
 
   - owner: indexed_db
@@ -113,8 +106,6 @@ formats:
       records named <key>__manifest and <key>__g<N>__c<i>); 2.0.0 keeps an
       objects row and 4 MiB parts in a new space. The body layout moved,
       which no added field carries.
-    reads_since: "1.0.0"
-    writes_since: "1.0.0"
     reader: lib/src/backends/indexed_db/format/from_1
     fixtures:
       - test/fixtures/stores/indexed_db/format_1/at_1.0.0
@@ -135,8 +126,6 @@ formats:
     reason: >-
       The body layout moved from one `files` record to an `objects` row with
       4 MiB parts in a new space; no added field carries a moved body layout.
-    reads_since: "2.0.0-dev.0"
-    writes_since: "2.0.0-dev.0"
     reader: lib/src/backends/indexed_db/format
     fixtures: []
     allowed_imports:
@@ -151,8 +140,6 @@ formats:
       1.0.0 knew no encryption state mark and left decrypted cache entries
       and temp objects in the plaintext and inner stores; removing what a
       1.0.0 build wrote is a sweep of the old names, not a field to add.
-    reads_since: "1.0.0"
-    writes_since: "1.0.0"
     reader: lib/src/decorators/encrypted/format/from_1
     fixtures: []
     allowed_imports:
@@ -167,8 +154,6 @@ formats:
       The encryption state mark records the leftovers sweep's completion;
       1.0.0 wrote no mark, and the sweep of old temp and cache names is not
       a field to add.
-    reads_since: "2.0.0-dev.0"
-    writes_since: "2.0.0-dev.0"
     reader: null
     fixtures: []
     allowed_imports: []
@@ -180,8 +165,6 @@ formats:
       The part-store record space and its format mark are new in 2.0.0;
       1.0.0 kept each object in one record, not parts, so no added field
       carries the new record layout.
-    reads_since: "2.0.0-dev.0"
-    writes_since: "2.0.0-dev.0"
     reader: null
     fixtures: []
     allowed_imports: []
@@ -194,8 +177,6 @@ formats:
       and <key>__g<N>__c<i> records in whatever backend was wrapped; 2.0.0
       writes an object plainly (or through PartStore). The layout and the
       space differ, so F1 to F4 cannot carry it.
-    reads_since: "1.0.0"
-    writes_since: "1.0.0"
     reader: lib/src/decorators/chunked_upgrade/from_1
     fixtures:
       - test/fixtures/stores/chunked/format_1/at_1.0.0

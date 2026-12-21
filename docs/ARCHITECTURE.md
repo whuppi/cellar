@@ -1486,7 +1486,7 @@ since the epoch UTC, absent when it has none), `generation`, `lease`,
 rewrite (F3). The `reserved` store holds the kinds `volumes/<key>` (a record
 with `databaseName` and, for a directory volume, `form`), `volumes/.tombstone/
 <name>` (with `kind` and `putAt`), `commits` (the commit counter), and `format`
-(the format mark `{"v": 2, "writer": "2.0.0-dev.0"}`). A later version adds a
+(the format mark `{"v": 2, "born": 2}`). A later version adds a
 kind with no database version change; an unknown kind is left byte for byte,
 never listed and never deleted.
 
@@ -1497,8 +1497,7 @@ stamp, copy or delete changes records only; the parts of a generation no
 record names are swept under that generation's exclusive lock with
 `ifAvailable`. A connection closes itself on `versionchange`; operations
 reopen lazily, so a `blocked` open is not an error. Opening checks the
-`format` row's version: a higher one refuses with `IncompatibleStoreError`; a
-newer `writer` gives one notice and never refuses.
+`format` row's version: a higher one refuses with `IncompatibleStoreError`.
 
 Three rules govern how that schema moves and how tabs share it:
 
@@ -1576,7 +1575,7 @@ It never writes an old space again (F5).
 no guard keeps its own list. Each owner row names the mark field that carries
 `born`, the constant holding its current format number, its one refusal site
 and its ladder. Each format row names the owner, the format number, where the
-version mark lives, the F9 reason, `reads_since`, `writes_since`, its reader
+version mark lives, the F9 reason, its reader
 folder, its fixture folders, the imports its reader may use and the words that
 remain current in code. A format with no reader has a null reader.
 
@@ -1618,7 +1617,7 @@ format number above the one this code knows (a format mark, the IndexedDB
 database version or a reserved format row, or a record whose `v` is above it).
 The store is refused with `found`, `opensOldest` and `opensNewest`, nothing in
 it is read or changed, and `capabilities.clearer.clear()` (`clearBucket`) still
-works. A newer **writer record** never refuses: it is a hint (below).
+works.
 
 ### What an older build sees: the reserved-space standard
 
@@ -1666,7 +1665,7 @@ sweep; the previous build opens and either refuses with `IncompatibleStoreError`
 and the store's hash is unchanged, or lists exactly the objects, reads them,
 writes, replaces, deletes, runs a lifecycle pass and a sweep; the newer build
 reopens and finds every object it did not have replaced or deleted, the
-volume's files, and one notice when the writer record was newer.
+volume's files.
 
 **The 1.0.0 law** (`tool/downgrade_driver.dart`, `test/downgrade_100`, pinned
 to 1.0.0 from pub.dev) asserts what 1.0.0 is, measured:
@@ -1698,12 +1697,7 @@ Cellar stores things in three classes:
 - **Hint**: cellar can do without it or rebuild it. A hint of another version
   is dropped, never migrated: the bucket state record (size estimate, read
   marks, the age rule's saved time) is a hint, and a record of another version
-  or garbage is dropped and the bucket counted again (G8). **The writer
-  record** is a hint too: `writer`, a field of the format mark, is the newest
-  cellar version that wrote the store (`cellarVersion`, compared by semantic
-  version precedence). A build that opens for writing and is newer updates
-  it; absent is legal; a newer value gives one `onNotice` per open and never a
-  refusal.
+  or garbage is dropped and the bucket counted again (G8).
 - **Leftover**: it matters only while one operation or one run lasts; after a
   crash it is swept, and a leftover of another version is discarded, never
   read (temps, tombstones, staging, handles, unfinished write sessions).
@@ -1729,11 +1723,10 @@ law for every converter.
 | F4 | Everything needed to read a record is in the record: sizes, counts, the name of an algorithm. | the part-store record carries its part size; the sidecar carries the body's size, time and checksum; the encryption header carries its sizes and chunk size |
 | F5 | A new layout gets a new space; an old space is never written again. | after a fixture's drain, new writes leave no old-layout name (the `F5:` laws in the chunk and IndexedDB migration batteries) |
 | F6 | Cellar's own names live in a reserved space: the `cellar.` prefix for metadata, the `.cellar` reserved folder for files, the `reserved` IndexedDB store for rows that are not objects or parts. | the format-rules guard: reserved metadata names begin `cellar.` (or are the frozen 1.0.0 pair `encrypted`, `originalSize`) and are spelled only in `reserved_metadata.dart`; `reservedFolderName` is `.cellar`; the S3 guard keeps the names outside a reserved space closed |
-| F7 | A store carries a version number, one number in a map (the feature list is deferred). | each mark is a JSON map with `v`: the filesystem format mark (`{"v": 2, "born": 2, "writer": ...}`), the IndexedDB reserved `format` row (`{"v": 2, "born": 2, "writer": ...}`), the encryption state mark (`{"v": 2, "born": 2}`), the part-store mark (`{"v": 1, "born": 1}`); the IndexedDB database version; a newer mark refuses with `IncompatibleStoreError` |
+| F7 | A store carries a version number, one number in a map (the feature list is deferred). | each mark is a JSON map with `v`: the filesystem format mark (`{"v": 2, "born": 2}`), the IndexedDB reserved `format` row (`{"v": 2, "born": 2}`), the encryption state mark (`{"v": 2, "born": 2}`), the part-store mark (`{"v": 1, "born": 1}`); the IndexedDB database version; a newer mark refuses with `IncompatibleStoreError` |
 | F8 | Derived data is dropped, never migrated. | the G8 state-record law; a hint or leftover of another version is discarded |
 | F9 | A new layout needs a written reason why F1 to F4 cannot carry the change, in the same change as its reader and fixture; the list of truths is four. | `tool/formats.yaml`: every format row states its reason, every `from_N/` folder is a row's reader, and a new one fails wall 1 until added with its reason |
 | F10 | A fixture is taken at every stable major release for every owner that writes a current format, with its `birth.dart` builder, and at every change of a format version. | `test/guards/format_rules_guard_test.dart`, `test/fixtures/stores/lock.sha256`, and wall 8 (`make verify-fixture-birth`) |
-| F11 | Read before write: a new layout is understood one release before it is written. Formats first written at or before 2.0.0 are the baseline. | wall 16 in `test/guards/format_walls_guard_test.dart`, with the cutoff constant `2.0.0`; the downgrade laws in `make test-downgrade` |
 | F12 | A converter deletes or hides a record only when it can prove the record is the old format's: the old format's own index names it, or the converter keeps the old format's key shapes reserved in that store, so that no current writer can make one. It deletes only under the guard the old writer held while it wrote, rechecked in the same atomic step as the delete, or, where the old store has no such guard, only by the old format's own reclaim rule. A record it cannot prove is the old format's is left where it is and shown as what it is. A leftover is a cost; lost or hidden data is a failure. | `test/batteries/chunk_rung_battery.dart`, wall 14 in `test/platform/native/chunk_upgrade_battery.dart` and `test/platform/web/indexed_db_migrations_battery.dart` |
 
 ### The walls
@@ -1756,7 +1749,6 @@ The format walls, by number, each with the file that holds it:
 | 13 | Record corpus: every file in `test/fixtures/records/` parses to its expected value and survives a rewrite with unknown fields kept; the corpus only grows. | `test/guards/record_corpus_guard_test.dart`, over the codecs `sidecar.dart`, `layout/indexed_db_record.dart` and `encrypted_geometry.dart` |
 | 14 | F12 per fixture: for each store fixture, caller objects whose keys look like old records are byte for byte after the drain. | `test/batteries/chunk_rung_battery.dart`, `test/platform/native/chunk_upgrade_battery.dart`, `test/platform/web/indexed_db_migrations_battery.dart` |
 | 15 | Three layouts at once: a store holding objects in every registered reader's space plus the current one opens, drains and passes the store contract. A second reader joins by being listed in `indexedDbReaders` and its seeder map. | `test/platform/web/indexed_db_migrations_battery.dart`, reading `indexedDbReaders` from `format/indexed_db_ladder.dart` |
-| 16 | F11: a format first written after 2.0.0 has `reads_since` earlier than `writes_since`; rows first written at or before 2.0.0 are the baseline. The cutoff is one constant with its reason. | `test/guards/format_walls_guard_test.dart` and `make test-downgrade` |
 | 17 | One refusal site per owner: `IncompatibleStoreError` is raised only for a format number, at each owner's listed site. | `test/guards/format_rules_guard_test.dart`, reading `tool/formats.yaml` |
 
 There is no wall 6: the fixtures prove each reader, not a hash lock; a change
@@ -1797,8 +1789,7 @@ The older gates and laws remain beside them:
   `test/platform/web/indexed_db_stranger_battery.dart` and
   `test/platform/native/file_system_stranger_battery.dart` (the stranger test:
   unknown files and rows survive every enumerating operation and `clearBucket`
-  deletes them). `test/guards/cellar_version_guard_test.dart` pins the writer
-  constant to the package version; `test/guards/format_rules_guard_test.dart`
+  deletes them). `test/guards/format_rules_guard_test.dart`
   pins `IncompatibleStoreError` to format-number sites only (wall 17).
 - **The downgrade laws**: `make test-downgrade` runs
   `tool/downgrade_law.sh`, which runs `tool/downgrade_driver.dart` (native
@@ -1816,8 +1807,7 @@ ladder, and `from_1/` with the leftovers reader);
 ladder, and `from_1/` with the 1.0.0 chunk reader).
 
 The format marks are: `<bucket>/.cellar/format`, the map
-`{"v": 2, "born": 2, "writer": "2.0.0-dev.0"}` (an absent mark reads as
-version 1; 2.0.0 writes 2 and this build's version as the newest writer); the
+`{"v": 2, "born": 2}` (an absent mark reads as version 1; 2.0.0 writes 2); the
 IndexedDB `reserved` store's `format` row, the same map; the encryption state
 mark `.cellar-state-encrypted` in the inner backend, `{"v": 2, "born": 2}`;
 the part-store mark at the reserved record `.cellar/format`,

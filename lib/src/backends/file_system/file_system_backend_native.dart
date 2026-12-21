@@ -11,7 +11,6 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/native_io.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
 import 'package:cellar/src/core/age_stamper.dart';
-import 'package:cellar/src/core/cellar_version.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/leftover_sweeper.dart';
 import 'package:cellar/src/core/conditions.dart';
@@ -288,14 +287,6 @@ class FileSystemBackend
   /// Unknown fields of the mark its opening read, kept on a rewrite.
   Map<String, Object?> _storeExtra = const {};
 
-  /// Whether this instance's version is newer than the mark's writer record,
-  /// so the next write updates it.
-  bool _writerOutdated = false;
-
-  /// Whether this instance has told the user that a newer cellar wrote the
-  /// store.
-  bool _writerNoticed = false;
-
   Future<void> _startOpening() => _opening ??= _runOpening();
 
   /// Runs the schema rungs, the open sweep and applies the backup setting,
@@ -328,7 +319,6 @@ class FileSystemBackend
       _formatMarked = rungs.marked;
       _storeBorn = rungs.born;
       _storeExtra = rungs.extra;
-      _noteWriter(rungs.writer);
     } on FileSystemException catch (error) {
       _rungsFailed = true;
       _onNotice?.call(
@@ -339,33 +329,10 @@ class FileSystemBackend
     }
   }
 
-  /// Reads the writer record of the format mark: a newer writer is told once
-  /// through onNotice and never refused; an older or absent record is updated
-  /// by the next write.
-  void _noteWriter(String? writer) {
-    if (writer != null && isNewerWriter(writer)) {
-      _writerOutdated = false;
-      if (!_writerNoticed) {
-        _writerNoticed = true;
-        try {
-          _onNotice?.call(newerWriterNotice(writer));
-        } catch (_) {
-          // A notice is told, never a reason to fail the open.
-        }
-      }
-      return;
-    }
-    final order = writer == null
-        ? null
-        : compareCellarVersions(cellarVersion, writer);
-    _writerOutdated = order == null || order > 0;
-  }
-
-  /// Writes the current format mark on a folder the first write created, and
-  /// updates its writer record when this build is newer than the mark's.
+  /// Writes the current format mark on a folder the first write created.
   Future<void> _ensureFormatMark() async {
     if (_rungsFailed) return;
-    if (_formatMarked && !_writerOutdated) return;
+    if (_formatMarked) return;
     if (!await _os.folderExists(_baseDir)) return;
     try {
       await writeFileSystemFormatMark(
@@ -376,7 +343,6 @@ class FileSystemBackend
         extra: _storeExtra,
       );
       _formatMarked = true;
-      _writerOutdated = false;
     } on FileSystemException {
       // No room for the mark: the store stays at its old version.
     }
@@ -2156,7 +2122,6 @@ class FileSystemBackend
       _formatMarked = true;
       _storeBorn = fileSystemFormatVersion;
       _storeExtra = const {};
-      _writerOutdated = false;
     }
     if (refused.isNotEmpty) throw VolumeInUseError(refused);
   }

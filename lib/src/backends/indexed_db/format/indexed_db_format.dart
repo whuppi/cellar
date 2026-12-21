@@ -2,8 +2,8 @@
 ///
 /// The mark is the `format` row of the reserved store: `v` is the layout
 /// version, `born` is the format the store was created at (absent means 1;
-/// written once and never rewritten), `writer` is the newest cellar version
-/// that wrote the store, and every other field is kept on a rewrite.
+/// written once and never rewritten), and every other field is kept on a
+/// rewrite.
 library;
 
 import 'package:cellar/src/core/errors.dart' show IncompatibleStoreError;
@@ -15,7 +15,6 @@ const int indexedDbFormatVersion = 2;
 
 const String _versionField = 'v';
 const String _bornField = 'born';
-const String _writerField = 'writer';
 
 /// One IndexedDB format mark as read from the reserved row.
 final class IndexedDbFormatMark {
@@ -23,7 +22,6 @@ final class IndexedDbFormatMark {
   const IndexedDbFormatMark({
     required this.version,
     required this.born,
-    required this.writer,
     required this.extra,
   });
 
@@ -32,9 +30,6 @@ final class IndexedDbFormatMark {
 
   /// The format the store was born at; 1 when the mark lacks it.
   final int born;
-
-  /// The newest cellar version that wrote the store, or null.
-  final String? writer;
 
   /// Fields of the mark this build does not know, kept on a rewrite.
   final Map<String, Object?> extra;
@@ -68,17 +63,13 @@ IndexedDbFormatMark? readIndexedDbFormatMark(
       opensNewest: indexedDbFormatVersion,
     );
   }
-  final writer = raw[_writerField];
   final born = _whole(raw[_bornField]);
   return IndexedDbFormatMark(
     version: version,
     born: born != null && born >= 1 ? born : 1,
-    writer: writer is String ? writer : null,
     extra: {
       for (final entry in raw.entries)
-        if (entry.key != _versionField &&
-            entry.key != _bornField &&
-            entry.key != _writerField)
+        if (entry.key != _versionField && entry.key != _bornField)
           entry.key.toString(): entry.value,
     },
   );
@@ -94,15 +85,9 @@ IncompatibleStoreError newerIndexedDbSchemaError({
   opensNewest: opensNewest,
 );
 
-/// Encodes the mark row for writing: this build's version, [born], [writer],
-/// and every unknown field of the existing mark.
+/// Encodes the mark row for writing: this build's version, [born], and every
+/// unknown field of the existing mark.
 Map<String, Object?> encodeIndexedDbFormatMark({
   required int born,
-  required String writer,
   Map<String, Object?> extra = const {},
-}) => {
-  ...extra,
-  _versionField: indexedDbFormatVersion,
-  _bornField: born,
-  _writerField: writer,
-};
+}) => {...extra, _versionField: indexedDbFormatVersion, _bornField: born};

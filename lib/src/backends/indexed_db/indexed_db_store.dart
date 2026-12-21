@@ -319,7 +319,7 @@ class _RawIndexedDbBackend
     void Function()? onCommitted,
   }) async {
     final db = await _getDb((failure) => _writeFailed(key, failure));
-    final writeMark = marks && (!_formatMarked || _writerOutdated);
+    final writeMark = marks && !_formatMarked;
     final txStores = <String>{
       ...stores,
       if (counts) indexedDbReservedStore,
@@ -351,10 +351,7 @@ class _RawIndexedDbBackend
       failed: _writeFailed,
       onCommitted: () {
         if (counts) _own++;
-        if (writeMark) {
-          _formatMarked = true;
-          _writerOutdated = false;
-        }
+        if (writeMark) _formatMarked = true;
         onCommitted?.call();
       },
     );
@@ -365,14 +362,6 @@ class _RawIndexedDbBackend
   /// Whether this instance has read or written the current format mark.
   bool _formatMarked = false;
 
-  /// Whether this instance's version is newer than the mark's writer record,
-  /// so the next write updates it.
-  bool _writerOutdated = false;
-
-  /// Whether this instance has told the user that a newer cellar wrote the
-  /// store.
-  bool _writerNoticed = false;
-
   /// The format the store was born at; the mark carries it once written.
   int _born = 1;
 
@@ -381,24 +370,10 @@ class _RawIndexedDbBackend
 
   /// The format mark's row in the reserved store: a map with the layout
   /// version this code writes, the format the store was born at and the
-  /// newest cellar version that wrote it.
+  /// fields of the mark this build does not know.
   JSObject _formatMark() =>
-      encodeIndexedDbFormatMark(
-            born: _born,
-            writer: cellarVersion,
-            extra: _markExtra,
-          ).jsify()
+      encodeIndexedDbFormatMark(born: _born, extra: _markExtra).jsify()
           as JSObject;
-
-  void _noticeWriter(String writer) {
-    if (_writerNoticed) return;
-    _writerNoticed = true;
-    try {
-      onNotice?.call(newerWriterNotice(writer));
-    } catch (_) {
-      // A notice is told, never a reason to fail the open.
-    }
-  }
 
   /// Reads the format mark and refuses a store newer than this build. A
   /// missing or unreadable mark reads as version 1, as on the file system.
@@ -424,16 +399,6 @@ class _RawIndexedDbBackend
     _born = mark.born;
     _markExtra = mark.extra;
     if (mark.version >= indexedDbFormatVersion) _formatMarked = true;
-    final writer = mark.writer;
-    if (writer != null && isNewerWriter(writer)) {
-      _writerOutdated = false;
-      _noticeWriter(writer);
-      return;
-    }
-    final order = writer != null
-        ? compareCellarVersions(cellarVersion, writer)
-        : null;
-    _writerOutdated = order == null || order > 0;
   }
 
   // ── Other writers ───────────────────────────────────────────────────
@@ -1642,7 +1607,6 @@ class _RawIndexedDbBackend
     _formatMarked = true;
     _born = indexedDbFormatVersion;
     _markExtra = const {};
-    _writerOutdated = false;
     _older = null;
     _olderInit = null;
     await sweepGenerations();

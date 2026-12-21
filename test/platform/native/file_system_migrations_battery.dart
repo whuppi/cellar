@@ -10,7 +10,6 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_steps.dart';
-import 'package:cellar/src/core/cellar_version.dart';
 import 'package:cellar/src/core/errors.dart' show IncompatibleStoreError;
 import 'package:test/test.dart';
 
@@ -75,11 +74,7 @@ void registerFileSystemMigrationsTests() {
       await writer.write('k', _bytes(4));
       await writer.dispose();
       expect(await disk.fileExists(_mark), isTrue);
-      expect(await _markOf(disk, _mark), {
-        'v': 2,
-        'born': 1,
-        'writer': cellarVersion,
-      });
+      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1});
       final takeOvers = disk.backupTakeOvers.length;
 
       // A later open finds the current mark and runs no rung.
@@ -103,11 +98,7 @@ void registerFileSystemMigrationsTests() {
         expect(fileSystemSchemaRungLog, isEmpty);
         expect(disk.backupTakeOvers, isEmpty);
         expect(await disk.fileExists(_mark), isTrue);
-        expect(await _markOf(disk, _mark), {
-          'v': 2,
-          'born': 2,
-          'writer': cellarVersion,
-        });
+        expect(await _markOf(disk, _mark), {'v': 2, 'born': 2});
       },
     );
 
@@ -123,11 +114,7 @@ void registerFileSystemMigrationsTests() {
       final backend = fileSystemBackendWithSeams('/store', os: disk);
       await backend.write('k', _bytes(3));
       await backend.dispose();
-      expect(await _markOf(disk, _mark), {
-        'v': 2,
-        'born': 1,
-        'writer': cellarVersion,
-      });
+      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1});
       expect(
         await readFileSystemFormatVersion(os, '/store/.cellar'),
         fileSystemFormatVersion,
@@ -147,77 +134,22 @@ void registerFileSystemMigrationsTests() {
       await backend.dispose();
     });
 
-    test('a newer writer record is a hint: the store opens, onNotice tells '
-        'once per open, and no write takes the newer record back', () async {
+    test('a current mark without born is never rewritten, by a read or a '
+        'write', () async {
       final disk = VolatileFileSystem();
       await disk.createFolder('/store');
       await disk.createFolder('/store/.cellar');
-      await disk.writeFile(
-        _mark,
-        Uint8List.fromList(
-          utf8.encode(jsonEncode({'v': 2, 'writer': '9.0.0'})),
-        ),
-      );
-      final firstNotices = <String>[];
-      final first = fileSystemBackendWithSeams(
-        '/store',
-        os: disk,
-        onNotice: firstNotices.add,
-      );
-      await first.exists('missing');
-      await first.exists('missing');
-      expect(firstNotices, [newerWriterNotice('9.0.0')]);
-      await first.write('k', _bytes(3));
-      expect(await first.read('k'), _bytes(3));
-      await first.dispose();
+      await disk.writeFile(_mark, Uint8List.fromList(utf8.encode('{"v":2}')));
+      final reader = fileSystemBackendWithSeams('/store', os: disk);
+      await reader.exists('missing');
+      await reader.dispose();
+      expect(await _markOf(disk, _mark), {'v': 2});
 
-      expect(await _markOf(disk, _mark), {'v': 2, 'writer': '9.0.0'});
-
-      final secondNotices = <String>[];
-      final second = fileSystemBackendWithSeams(
-        '/store',
-        os: disk,
-        onNotice: secondNotices.add,
-      );
-      expect(await second.read('k'), _bytes(3));
-      expect(secondNotices, [newerWriterNotice('9.0.0')]);
-      await second.dispose();
+      final writer = fileSystemBackendWithSeams('/store', os: disk);
+      await writer.write('k', _bytes(3));
+      await writer.dispose();
+      expect(await _markOf(disk, _mark), {'v': 2});
     });
-
-    test(
-      'an older or absent writer is updated by a write, not by a read',
-      () async {
-        for (final mark in [
-          {'v': 2, 'writer': '1.0.0'},
-          {'v': 2},
-        ]) {
-          final disk = VolatileFileSystem();
-          await disk.createFolder('/store');
-          await disk.createFolder('/store/.cellar');
-          await disk.writeFile(
-            _mark,
-            Uint8List.fromList(utf8.encode(jsonEncode(mark))),
-          );
-          final reader = fileSystemBackendWithSeams('/store', os: disk);
-          await reader.exists('missing');
-          await reader.dispose();
-          expect(
-            await _markOf(disk, _mark),
-            mark,
-            reason: 'a read writes nothing',
-          );
-
-          final writer = fileSystemBackendWithSeams('/store', os: disk);
-          await writer.write('k', _bytes(3));
-          await writer.dispose();
-          expect(await _markOf(disk, _mark), {
-            'v': 2,
-            'born': 1,
-            'writer': cellarVersion,
-          });
-        }
-      },
-    );
 
     test('a mark keeps its born and unknown fields on a rewrite', () async {
       final disk = VolatileFileSystem();
@@ -226,25 +158,13 @@ void registerFileSystemMigrationsTests() {
       await disk.writeFile(
         _mark,
         Uint8List.fromList(
-          utf8.encode(
-            jsonEncode({
-              'v': 2,
-              'born': 1,
-              'writer': '1.0.0',
-              'future': 'keep',
-            }),
-          ),
+          utf8.encode(jsonEncode({'v': 2, 'born': 1, 'future': 'keep'})),
         ),
       );
       final writer = fileSystemBackendWithSeams('/store', os: disk);
       await writer.write('k', _bytes(3));
       await writer.dispose();
-      expect(await _markOf(disk, _mark), {
-        'v': 2,
-        'born': 1,
-        'writer': cellarVersion,
-        'future': 'keep',
-      });
+      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1, 'future': 'keep'});
     });
 
     test('a mark of a newer version refuses the store, changes nothing, and '
@@ -274,11 +194,7 @@ void registerFileSystemMigrationsTests() {
       // clearBucket goes through the clearer capability and still works.
       await backend.capabilities.clearer!.clear();
       expect(await disk.fileExists('/store/k'), isFalse);
-      expect(await _markOf(disk, _mark), {
-        'v': 2,
-        'born': 2,
-        'writer': cellarVersion,
-      });
+      expect(await _markOf(disk, _mark), {'v': 2, 'born': 2});
 
       // The cleared store takes this build's format.
       await backend.write('k', _bytes(4));

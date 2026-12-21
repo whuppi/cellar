@@ -21,7 +21,6 @@ import 'package:cellar/src/backends/indexed_db/whole_number.dart';
 import 'package:cellar/src/core/age_stamper.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/background_work.dart';
-import 'package:cellar/src/core/cellar_version.dart';
 import 'package:cellar/src/core/clock.dart';
 import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/crc32.dart';

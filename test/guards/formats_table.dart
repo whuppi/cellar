@@ -52,8 +52,6 @@ class FormatRow {
     required this.number,
     required this.mark,
     required this.reason,
-    required this.readsSince,
-    required this.writesSince,
     required this.reader,
     required this.fixtures,
     required this.allowedImports,
@@ -64,8 +62,6 @@ class FormatRow {
   final int number;
   final String mark;
   final String reason;
-  final String readsSince;
-  final String writesSince;
   final String? reader;
   final List<String> fixtures;
   final List<String> allowedImports;
@@ -184,8 +180,6 @@ FormatRow _row(Object? value, int index) {
     'number',
     'mark',
     'reason',
-    'reads_since',
-    'writes_since',
     'reader',
     'fixtures',
     'allowed_imports',
@@ -198,8 +192,6 @@ FormatRow _row(Object? value, int index) {
     number: number,
     mark: _string(map['mark'], '$where.mark'),
     reason: _text(map['reason'], '$where.reason'),
-    readsSince: _string(map['reads_since'], '$where.reads_since'),
-    writesSince: _string(map['writes_since'], '$where.writes_since'),
     reader: _nullableString(map['reader'], '$where.reader'),
     fixtures: _strings(map['fixtures'], '$where.fixtures'),
     allowedImports: _strings(map['allowed_imports'], '$where.allowed_imports'),

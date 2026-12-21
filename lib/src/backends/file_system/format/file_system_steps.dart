@@ -30,11 +30,11 @@ const List<int> fileSystemSchemaRungVersions = [1, 2];
 final List<String> fileSystemSchemaRungLog = [];
 
 /// Runs the schema rungs a store below the current version has not run yet.
-/// Answers whether the store already carries the current mark, the writer
-/// its mark names, and the format the store was born at. A read-only open
-/// runs the rungs' side effects (the backup exclusion takeover) but writes
-/// no mark: the first write through the store writes it.
-Future<({bool marked, String? writer, int born, Map<String, Object?> extra})>
+/// Answers whether the store already carries the current mark and the format
+/// the store was born at. A read-only open runs the rungs' side effects (the
+/// backup exclusion takeover) but writes no mark: the first write through the
+/// store writes it.
+Future<({bool marked, int born, Map<String, Object?> extra})>
 runFileSystemSchemaRungs({
   required FileSystemOs os,
   required String folder,
@@ -44,12 +44,7 @@ runFileSystemSchemaRungs({
   refuseNewerFileSystemFormatMark(mark, reservedFolder);
   final version = mark.version;
   if (version >= fileSystemFormatVersion) {
-    return (
-      marked: true,
-      writer: mark.writer,
-      born: mark.born,
-      extra: mark.extra,
-    );
+    return (marked: true, born: mark.born, extra: mark.extra);
   }
   for (final to in fileSystemSchemaRungVersions) {
     if (to <= version) continue;
@@ -60,10 +55,5 @@ runFileSystemSchemaRungs({
   }
   // A read-only open runs the rung's side effects and changes no file; the
   // first write through the store writes the mark.
-  return (
-    marked: false,
-    writer: mark.writer,
-    born: mark.born,
-    extra: mark.extra,
-  );
+  return (marked: false, born: mark.born, extra: mark.extra);
 }

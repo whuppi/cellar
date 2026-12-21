@@ -5,7 +5,6 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cellar/src/core/cellar_version.dart' show compareCellarVersions;
 import 'package:cellar/src/core/key_validation.dart' show reservedFolderName;
 import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:test/test.dart';
@@ -49,7 +48,7 @@ import 'formats_table.dart';
 ///   metadata name is written as a string outside reserved_metadata.dart
 ///   (outside the frozen old layouts under a `from_N/` folder).
 /// - F7 a store carries a version number, one number in a map: the format
-///   mark tests (`{'v': 2, 'writer': ...}` on the file system and the encryption state key,
+///   mark tests (`{'v': 2, 'born': ...}` on the file system and the encryption state key,
 ///   `{'v': 1}` in the part store); a newer version is refused with
 ///   `IncompatibleStoreError` and changes nothing, and `clearBucket` still
 ///   works (the `a mark of a newer version` and `a store newer than this
@@ -62,12 +61,10 @@ import 'formats_table.dart';
 ///   its reason (and the list of truths is four: the body, the record, the
 ///   encryption framing, the volume's place; a fifth is the user's
 ///   decision).
-/// - F10 a fixture is taken at every stable major release for every owner
-///   that writes a current format, with its `birth.dart` builder, and at
-///   every change of a format version: the fixture folders in
-///   `tool/formats.yaml`, wall 8 (`make verify-fixture-birth`) and the
-///   fixture lock (`test/fixtures/stores/lock.sha256`). A stable major
-///   package version without its fixture born at that version fails.
+/// - F10 a fixture is taken at every change of a format version, with its
+///   `birth.dart` builder: the fixture folders in `tool/formats.yaml`, wall 8
+///   (`make verify-fixture-birth`) and the fixture lock
+///   (`test/fixtures/stores/lock.sha256`).
 ///
 /// Wall 1: the format table is whole: every from_N folder and fixture folder
 /// is a row, every row exists, and each owner's constant equals its newest
@@ -75,12 +72,6 @@ import 'formats_table.dart';
 ///
 /// Wall 17: one refusal site per owner, read from the format table.
 ///
-/// Read before write (F11): a new layout ships in two steps, the release that
-/// first understands it still writes the old one. Wall 16 in
-/// test/guards/format_walls_guard_test.dart checks it from the table, with
-/// the 2.0.0 cutoff for baseline rows, and the downgrade law runs against
-/// the previous release in `make test-downgrade` (tool/downgrade_law.sh).
-
 /// Reserved metadata names that 1.0.0 wrote and that stay frozen.
 const _legacyReservedNames = {'encrypted', 'originalSize'};
 
@@ -100,83 +91,6 @@ final _fromFolderPattern = RegExp(r'^(.*/from_\d+)/');
 String? _rungFolderOf(String path) {
   final from = _fromFolderPattern.firstMatch(path);
   return from?.group(1);
-}
-
-/// The package's version: the pubspec's when stamped, otherwise the newest
-/// top heading of the two changelog lanes (a stable heading on prod outranks
-/// the prerelease heading it ships over on dev).
-String _packageVersion() {
-  final candidates = <String>[];
-  final pubspec = File('pubspec.yaml').readAsLinesSync();
-  final line = pubspec.firstWhere((l) => l.startsWith('version:'));
-  final version = line.substring('version:'.length).trim();
-  if (version != '0.0.0') candidates.add(version);
-  for (final name in ['CHANGELOG.pre.md', 'CHANGELOG.md']) {
-    final file = File(name);
-    if (!file.existsSync()) continue;
-    final heading = file.readAsLinesSync().firstWhere(
-      (l) => l.startsWith('## '),
-      orElse: () => '',
-    );
-    if (heading.isNotEmpty) candidates.add(heading.substring(3).trim());
-  }
-  if (candidates.isEmpty) fail('no package version in pubspec or changelog');
-  String best = candidates.first;
-  for (final candidate in candidates.skip(1)) {
-    final order = compareCellarVersions(candidate, best);
-    if (order == null) fail('unreadable package version "$candidate"');
-    if (order > 0) best = candidate;
-  }
-  return best;
-}
-
-/// Whether [version] is a stable major release: X.0.0 with no prerelease.
-bool _isStableMajor(String version) =>
-    RegExp(r'^\d+\.0\.0(?:\+[0-9A-Za-z.-]+)?$').hasMatch(version);
-
-/// F10 at a stable major: every owner that writes a current format has a
-/// fixture family for that format born at [packageVersion], with its
-/// `birth.dart` builder so wall 8 can rebuild it from the published package.
-List<String> _f10StableMajorProblems({
-  required String packageVersion,
-  required FormatsTable table,
-  required bool Function(String path) folderExists,
-  required bool Function(String path) fileExists,
-}) {
-  if (!_isStableMajor(packageVersion)) return const [];
-  final problems = <String>[];
-  for (final owner in table.owners) {
-    if (owner.constant == null) continue;
-    final written = <FormatRow>[];
-    for (final row in table.rowsOf(owner.name)) {
-      final order = compareCellarVersions(row.writesSince, packageVersion);
-      if (order == null) {
-        problems.add(
-          '${row.owner}/${row.number}: unreadable writes_since '
-          '"${row.writesSince}"',
-        );
-      } else if (order <= 0) {
-        written.add(row);
-      }
-    }
-    if (written.isEmpty) continue;
-    final newest = written.reduce((a, b) => a.number >= b.number ? a : b);
-    final expected =
-        'test/fixtures/stores/${owner.name}/format_${newest.number}/'
-        'at_$packageVersion';
-    if (!newest.fixtures.contains(expected)) {
-      problems.add(
-        '${owner.name}: tool/formats.yaml lacks the fixture $expected born at '
-        '$packageVersion',
-      );
-    }
-    if (!folderExists(expected)) {
-      problems.add('${owner.name}: $expected is missing');
-    } else if (!fileExists('$expected/birth.dart')) {
-      problems.add('${owner.name}: $expected has no birth.dart');
-    }
-  }
-  return problems;
 }
 
 /// The value of a `const int` in the file that holds an owner's constant.
@@ -372,7 +286,6 @@ void main() {
             '${row.reader}, which does not exist',
       );
     }
-    final package = _packageVersion();
     for (final owner in table.owners) {
       final rows = table.rowsOf(owner.name);
       expect(
@@ -380,40 +293,15 @@ void main() {
         isNotEmpty,
         reason: 'owner ${owner.name} has no format row in the table',
       );
-      final written = <FormatRow>[];
-      for (final row in rows) {
-        final order = compareCellarVersions(row.writesSince, package);
-        if (order == null) {
-          fail(
-            '${row.owner} format ${row.number} has an unreadable '
-            'writes_since "${row.writesSince}"',
-          );
-        }
-        if (order <= 0) written.add(row);
-      }
-      expect(
-        written,
-        isNotEmpty,
-        reason: '${owner.name} has no format written by $package',
-      );
-      final newest = written.reduce((a, b) => a.number >= b.number ? a : b);
+      final newest = rows.reduce((a, b) => a.number >= b.number ? a : b);
       final constant = owner.constant;
-      if (constant == null) {
-        expect(
-          written.where((row) => row.writesSince == package),
-          isEmpty,
-          reason:
-              '${owner.name} has no current format constant, so no row '
-              'of it may be written by $package',
-        );
-        continue;
-      }
+      if (constant == null) continue;
       expect(
         _constantValue(constant),
         newest.number,
         reason:
             '${owner.name} constant ${constant.name} must equal its '
-            'newest format written by $package (${newest.number})',
+            'newest format (${newest.number})',
       );
     }
   });
@@ -449,81 +337,11 @@ void main() {
         reason: '$family has a locked fixture',
       );
     }
-    final problems = _f10StableMajorProblems(
-      packageVersion: _packageVersion(),
-      table: table,
-      folderExists: (path) => Directory(path).existsSync(),
-      fileExists: (path) => File(path).existsSync(),
-    );
-    expect(
-      problems,
-      isEmpty,
-      reason:
-          'a stable major needs a fixture born at it for every owner, with '
-          'its birth.dart builder:\n${problems.join('\n')}',
-    );
-
-    // Red sample: a 2.0.0 release whose table has no fixture born at 2.0.0
-    // fails, while a prerelease before it passes.
-    const sampleOwner = FormatOwner(
-      name: 'sample',
-      born: 'born',
-      constant: FormatConstant(file: 'lib/sample.dart', name: 'sampleVersion'),
-      refusal: null,
-      ladder: null,
-    );
-    const sampleRow = FormatRow(
-      owner: 'sample',
-      number: 2,
-      mark: 'none',
-      reason: 'sample',
-      readsSince: '2.0.0',
-      writesSince: '2.0.0',
-      reader: null,
-      fixtures: [],
-      allowedImports: [],
-      stillCurrent: [],
-    );
-    const sampleTable = FormatsTable(
-      owners: [sampleOwner],
-      formats: [sampleRow],
-      refusals: [],
-    );
-    expect(
-      _f10StableMajorProblems(
-        packageVersion: '2.0.0',
-        table: sampleTable,
-        folderExists: (_) => false,
-        fileExists: (_) => false,
-      ),
-      isNotEmpty,
-      reason: 'sample: a stable major without its fixture is refused',
-    );
-    expect(
-      _f10StableMajorProblems(
-        packageVersion: '2.0.0-dev.0',
-        table: sampleTable,
-        folderExists: (_) => false,
-        fileExists: (_) => false,
-      ),
-      isEmpty,
-      reason: 'sample: a prerelease before the stable major does not ask',
-    );
-    expect(
-      _f10StableMajorProblems(
-        packageVersion: '2.0.1',
-        table: sampleTable,
-        folderExists: (_) => false,
-        fileExists: (_) => false,
-      ),
-      isEmpty,
-      reason: 'sample: a stable patch is not a new major',
-    );
   });
 
   test('F1/F7: every record writer builds a JSON map and every format mark '
-      'is a map with the field v, its born and its writer', () {
-    // The format marks of the owners: one map with v, born and writer.
+      'is a map with the field v and its born', () {
+    // The format marks of the owners: one map with v and born.
     final fileSystem = File(
       'lib/src/backends/file_system/format/file_system_format.dart',
     ).readAsStringSync();

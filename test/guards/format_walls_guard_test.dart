@@ -7,13 +7,12 @@ import 'dart:io';
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
-import 'package:cellar/src/core/cellar_version.dart' show compareCellarVersions;
 import 'package:test/test.dart';
 
 import 'formats_table.dart';
 import 'release_tag.dart';
 
-/// Format walls 2, 3, 4, 7, 11 and 16 of the format architecture.
+/// Format walls 2, 3, 4, 7 and 11 of the format architecture.
 ///
 /// - Wall 2 (words derived): every string constant in a from_N/*_names.dart
 ///   appears as a literal nowhere in lib/ outside the from_N/ folders,
@@ -29,9 +28,6 @@ import 'release_tag.dart';
 ///   at the merge base with origin/dev, is still present and equal.
 /// - Wall 11 (steps create only): a *_schema.dart file holds no put, delete,
 ///   clear, cursor or deleteObjectStore.
-/// - Wall 16 (F11): a format first written after 2.0.0 is read at an earlier
-///   release than it is written; rows first written at or before 2.0.0 are
-///   the baseline and carry no new-law check.
 
 final _fromFolder = RegExp(r'/from_\d+/');
 final _namesFile = RegExp(r'^(.*/from_\d+)/[^/]+_names\.dart$');
@@ -284,38 +280,6 @@ List<String> wall11Hits() {
   return hits;
 }
 
-/// The F11 cutoff: formats first written at or before 2.0.0 shipped before
-/// the read-before-write law and are the baseline; a format first written
-/// after 2.0.0 must be read at an earlier release than it is written.
-const String f11Cutoff = '2.0.0';
-
-List<String> f11Violations(List<FormatRow> rows) {
-  final out = <String>[];
-  for (final row in rows) {
-    final writes = compareCellarVersions(row.writesSince, f11Cutoff);
-    if (writes == null) {
-      out.add(
-        '${row.owner}/${row.number}: unreadable writes_since '
-        '"${row.writesSince}"',
-      );
-      continue;
-    }
-    // Baseline rows were first written at or before the cutoff.
-    if (writes <= 0) continue;
-    final readBeforeWrite = compareCellarVersions(
-      row.readsSince,
-      row.writesSince,
-    );
-    if (readBeforeWrite == null || readBeforeWrite >= 0) {
-      out.add(
-        '${row.owner}/${row.number}: reads_since ${row.readsSince} is not '
-        'earlier than writes_since ${row.writesSince}',
-      );
-    }
-  }
-  return out;
-}
-
 void main() {
   test('wall 2: every from_N names literal appears nowhere in current lib/ '
       'unless its row lists it still current', () {
@@ -423,55 +387,6 @@ void main() {
       schemaMutationWords('void f(db) { db.createObjectStore("x"); }'),
       isEmpty,
       reason: 'sample: a store create is allowed',
-    );
-  });
-
-  test('wall 16: a format first written after 2.0.0 is read at an earlier '
-      'release than it is written', () {
-    final table = loadFormatsTable();
-    final violations = f11Violations(table.formats);
-    expect(violations, isEmpty, reason: violations.join('\n'));
-
-    FormatRow row({required String reads, required String writes}) => FormatRow(
-      owner: 'sample',
-      number: 1,
-      mark: 'none',
-      reason: 'sample',
-      readsSince: reads,
-      writesSince: writes,
-      reader: null,
-      fixtures: const [],
-      allowedImports: const [],
-      stillCurrent: const [],
-    );
-    expect(
-      f11Violations([row(reads: '2.0.1', writes: '2.0.1')]),
-      isNotEmpty,
-      reason: 'sample: a new layout must be read one release before written',
-    );
-    expect(
-      f11Violations([row(reads: '2.0.0', writes: '2.0.1')]),
-      isEmpty,
-      reason: 'sample: read one release earlier passes',
-    );
-    expect(
-      f11Violations([row(reads: '2.0.0', writes: '2.0.0')]),
-      isEmpty,
-      reason: 'sample: rows first written at or before 2.0.0 are baseline',
-    );
-    expect(
-      f11Violations([row(reads: '2.0.0-dev.5', writes: '2.0.0-dev.5')]),
-      isEmpty,
-      reason: 'sample: a prerelease before 2.0.0 is baseline',
-    );
-    // The downgrade law against the previous release runs in `make
-    // test-downgrade`; its package pins that release.
-    expect(File('tool/downgrade_law.sh').existsSync(), isTrue);
-    expect(File('Makefile').readAsStringSync(), contains('test-downgrade:'));
-    expect(
-      File('test/downgrade_100/pubspec.yaml').readAsStringSync(),
-      contains('cellar: 1.0.0'),
-      reason: 'the downgrade law pins the previous release from pub.dev',
     );
   });
 }

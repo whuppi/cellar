@@ -287,9 +287,7 @@ Map<String, String> _fileBytes(Directory root, {String prefix = ''}) => {
         .substring(root.path.length + 1)
         .replaceAll(r'\', '/')
         .startsWith(prefix))
-      file.path
-              .substring(root.path.length + 1)
-              .replaceAll(r'\', '/'):
+      file.path.substring(root.path.length + 1).replaceAll(r'\', '/'):
           base64Encode(file.readAsBytesSync()),
 };
 
@@ -335,16 +333,8 @@ Future<void> _runShape({
   required List<String> failures,
 }) async {
   const writeKey = '100/written';
-  final written = _Expected(
-    _bytes(48, 9),
-    'text/plain',
-    const {'by': '1.0.0'},
-  );
-  final replaced = _Expected(
-    _bytes(33, 11),
-    'c/from-100',
-    const {'m': '100'},
-  );
+  final written = _Expected(_bytes(48, 9), 'text/plain', const {'by': '1.0.0'});
+  final replaced = _Expected(_bytes(33, 11), 'c/from-100', const {'m': '100'});
   final present = original.keys.toList()..sort();
   final plan = {
     'read': present,
@@ -373,18 +363,14 @@ Future<void> _runShape({
   final cellarBefore = _fileBytes(storeDir, prefix: '.cellar/');
   final cellarDigestBefore = _treeDigest(cellarBefore);
 
-  final result = await Process.run(
-    dart.first,
-    [
-      ...dart.skip(1),
-      'run',
-      'bin/old_app.dart',
-      appRoot.path,
-      planFile.path,
-      reportFile.path,
-    ],
-    workingDirectory: oldDir,
-  );
+  final result = await Process.run(dart.first, [
+    ...dart.skip(1),
+    'run',
+    'bin/old_app.dart',
+    appRoot.path,
+    planFile.path,
+    reportFile.path,
+  ], workingDirectory: oldDir);
   if (result.exitCode != 0) {
     failures.add(
       '$label: the 1.0.0 app failed (exit ${result.exitCode}): ${result.stderr}',
@@ -479,7 +465,8 @@ Future<void> _runShape({
           '${row['contentType']}, expected ${expected.contentType}',
         );
       }
-      final meta = (row['metadata'] as Map?)?.cast<String, Object?>() ?? const {};
+      final meta =
+          (row['metadata'] as Map?)?.cast<String, Object?>() ?? const {};
       if (!_sameMeta(meta, expected.metadata)) {
         failures.add(
           '$label: 1.0.0 list("$prefix") metadata of $key was $meta, '
@@ -623,9 +610,7 @@ Future<void> _runShape({
       final file = File('${incarnations.single.path}/${entry.key}');
       if (!file.existsSync() ||
           !_sameBytes(file.readAsBytesSync(), entry.value)) {
-        failures.add(
-          '$label: volume file ${entry.key} changed under 1.0.0',
-        );
+        failures.add('$label: volume file ${entry.key} changed under 1.0.0');
       }
     }
   }
@@ -679,7 +664,9 @@ Future<void> _runShape({
       failures.add('$label: the current build cannot write after 1.0.0');
     }
   } on Object catch (error) {
-    failures.add('$label: the current build failed to reopen the store: $error');
+    failures.add(
+      '$label: the current build failed to reopen the store: $error',
+    );
   } finally {
     await cellar.dispose();
   }

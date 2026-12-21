@@ -14,7 +14,6 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/whole_number.dart';
-import 'package:cellar/src/core/cellar_version.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
@@ -134,7 +133,6 @@ void runIndexedDbReservedSpaceBattery() {
       expect(format, {
         'v': indexedDbSchemaVersion,
         'born': indexedDbSchemaVersion,
-        'writer': cellarVersion,
       });
 
       final volume = await _reservedMap(name, 'volumes/db/a');
@@ -207,7 +205,6 @@ void runIndexedDbReservedSpaceBattery() {
         expect(await _reservedMap(name, 'format'), {
           'v': indexedDbSchemaVersion,
           'born': indexedDbSchemaVersion,
-          'writer': cellarVersion,
         });
         expect(await _databaseVersion(name), indexedDbSchemaVersion);
         expect(await rawStringKeys(name, 'files'), isEmpty);
@@ -240,95 +237,36 @@ void runIndexedDbReservedSpaceBattery() {
     );
   });
 
-  group('the writer record', () {
-    test('a newer writer is a hint: the store opens, onNotice tells once per '
-        'open, and no write takes the newer record back', () async {
-      final name = _name('writer_newer');
+  group('the format mark', () {
+    test('a current mark is never rewritten, by a read or a write', () async {
+      final name = _name('format_current');
       final seed = IndexedDbBackend(databaseName: name);
       try {
         await seed.write('k', _bytes(4));
       } finally {
         await seed.dispose();
       }
-      await _putReserved(name, 'format', {
-        'v': indexedDbSchemaVersion,
-        'writer': '9.0.0',
-      });
+      await _putReserved(name, 'format', {'v': indexedDbSchemaVersion});
 
-      final notices = <String>[];
-      final backend = IndexedDbBackend(
-        databaseName: name,
-        onNotice: notices.add,
-      );
+      final reader = IndexedDbBackend(databaseName: name);
       try {
-        await backend.exists('missing');
-        await backend.exists('missing');
-        expect(notices, [newerWriterNotice('9.0.0')]);
-        await backend.write('k2', _bytes(3));
-        expect(await backend.read('k2'), _bytes(3));
+        await reader.exists('missing');
       } finally {
-        await backend.dispose();
+        await reader.dispose();
       }
-      expect(await _reservedMap(name, 'format'), {
-        'v': indexedDbSchemaVersion,
-        'writer': '9.0.0',
-      });
+      expect(await _reservedMap(name, 'format'), {'v': indexedDbSchemaVersion});
 
-      final secondNotices = <String>[];
-      final second = IndexedDbBackend(
-        databaseName: name,
-        onNotice: secondNotices.add,
-      );
+      final writer = IndexedDbBackend(databaseName: name);
       try {
-        expect(await second.read('k'), _bytes(4));
-        expect(secondNotices, [newerWriterNotice('9.0.0')]);
+        await writer.write('k2', _bytes(3));
       } finally {
-        await second.dispose();
+        await writer.dispose();
       }
+      expect(await _reservedMap(name, 'format'), {'v': indexedDbSchemaVersion});
     }, timeout: t(30));
 
-    test(
-      'an older or absent writer is updated by a write, not by a read',
-      () async {
-        for (final row in [
-          {'v': indexedDbSchemaVersion, 'writer': '1.0.0'},
-          {'v': indexedDbSchemaVersion},
-        ]) {
-          final name = _name('writer_older');
-          final seed = IndexedDbBackend(databaseName: name);
-          try {
-            await seed.write('k', _bytes(4));
-          } finally {
-            await seed.dispose();
-          }
-          await _putReserved(name, 'format', row);
-
-          final reader = IndexedDbBackend(databaseName: name);
-          try {
-            await reader.exists('missing');
-          } finally {
-            await reader.dispose();
-          }
-          expect(await _reservedMap(name, 'format'), row);
-
-          final writer = IndexedDbBackend(databaseName: name);
-          try {
-            await writer.write('k2', _bytes(3));
-          } finally {
-            await writer.dispose();
-          }
-          expect(await _reservedMap(name, 'format'), {
-            'v': indexedDbSchemaVersion,
-            'born': 1,
-            'writer': cellarVersion,
-          });
-        }
-      },
-      timeout: t(30),
-    );
-
     test('a rewrite keeps born and unknown fields', () async {
-      final name = _name('writer_extra');
+      final name = _name('format_extra');
       final seed = IndexedDbBackend(databaseName: name);
       try {
         await seed.write('k', _bytes(4));
@@ -338,7 +276,6 @@ void runIndexedDbReservedSpaceBattery() {
       await _putReserved(name, 'format', {
         'v': indexedDbSchemaVersion,
         'born': 1,
-        'writer': '1.0.0',
         'future': 'keep',
       });
       final writer = IndexedDbBackend(databaseName: name);
@@ -350,7 +287,6 @@ void runIndexedDbReservedSpaceBattery() {
       expect(await _reservedMap(name, 'format'), {
         'v': indexedDbSchemaVersion,
         'born': 1,
-        'writer': cellarVersion,
         'future': 'keep',
       });
     }, timeout: t(30));
