@@ -50,8 +50,8 @@ import 'formats_table.dart';
 /// - F7 a store carries a version number, one number in a map: the format
 ///   mark tests (`{'v': 2, 'born': ...}` on the file system and the encryption state key,
 ///   `{'v': 1}` in the part store); a newer version is refused with
-///   `IncompatibleStoreError` and changes nothing, and `clearBucket` still
-///   works (the `a mark of a newer version` and `a store newer than this
+///   `IncompatibleStoreError` and changes nothing, and `clearBucket` refuses
+///   it too (the `a mark of a newer version` and `a store newer than this
 ///   build` tests).
 /// - F8 derived data is dropped, never migrated: the G8 state-record law.
 /// - F9 a new layout needs a written reason why F1 to F4 cannot carry the

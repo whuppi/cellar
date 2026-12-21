@@ -664,7 +664,7 @@ void registerPlaintextHandlesTests() {
       });
 
       test('a mark of a newer version refuses the store, changes nothing, and '
-          'clearing the bucket still works', () async {
+          'clearing the bucket is refused too', () async {
         final disk = VolatileFileSystem();
         final inner = fileSystemBackendWithSeams('/data', os: disk);
         final plain = fileSystemBackendWithSeams('/plain', os: disk);
@@ -696,25 +696,14 @@ void registerPlaintextHandlesTests() {
         );
         expect(await inner.exists('k'), isFalse);
 
-        // clearBucket clears the inner store and the newer mark with it.
-        await inner.deletePrefix('');
-        expect(await inner.exists(keys.encryptedStateKey), isFalse);
+        // clearBucket is refused too: the inner store keeps its files and the
+        // newer state mark.
+        await expectLater(layer.capabilities.clearer!.clear(), refused);
         expect(await inner.exists('k'), isFalse);
-
-        // The cleared store opens under this build's layer.
-        final again = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-          plaintextMaterializer: plain,
-        );
-        await again.write('k', _text('data'));
-        expect(await again.read('k'), _text('data'));
         expect(
           utf8.decode(await inner.read(keys.encryptedStateKey)),
-          '{"v":2,"born":2,"minor":0}',
+          '{"v":3}',
         );
-        await again.dispose();
         await layer.dispose();
         await inner.dispose();
         await plain.dispose();

@@ -370,7 +370,7 @@ final backend = ChunkedBackendUpgrade(
 
 **`StoreOpenError`** — A new `StorageError` carrying the browser's own name and message when an IndexedDB database cannot be opened; nothing was read or written.
 
-**`IncompatibleStoreError`** — A new `StorageError` for a store newer than this build: a format mark or database version above the one this code knows, or a part-store record whose `v` is above it. It carries `found`, `opensOldest` and `opensNewest`; nothing in the store is read or changed, and `clearBucket` still works. Add a case for both new errors to any exhaustive `switch` over `StorageError`.
+**`IncompatibleStoreError`** — A new `StorageError` for a store newer than this build: a format mark or database version above the one this code knows, or a part-store record whose `v` is above it. It carries `found`, `opensOldest` and `opensNewest`; nothing in the store is read or changed, and `clearBucket` refuses it too. The one ways to reset such a store are a build that knows its format or deleting its folder outside cellar. Add a case for both new errors to any exhaustive `switch` over `StorageError`.
 
 **`FileSystemOs`** — Custom implementations of the seam also see `removeOwnExclusion` (takes off only the exclusion cellar set on the folder).
 

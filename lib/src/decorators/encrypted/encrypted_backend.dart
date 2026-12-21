@@ -1395,6 +1395,7 @@ final class _EncryptedClearer implements StoreClearer {
 
   @override
   Future<void> clear() async {
+    await _backend._openingStep();
     await _inner.clear();
     if (await _backend._inner.exists(encryptedStateKey)) {
       await _backend._inner.delete(encryptedStateKey);

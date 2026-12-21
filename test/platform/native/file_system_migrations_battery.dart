@@ -357,14 +357,11 @@ void registerFileSystemMigrationsTests() {
       expect(await _markOf(disk, _mark), {'v': 3});
       expect(await disk.readFile('/store/k'), _bytes(3));
 
-      // clearBucket goes through the clearer capability and still works.
-      await backend.capabilities.clearer!.clear();
-      expect(await disk.fileExists('/store/k'), isFalse);
-      expect(await _markOf(disk, _mark), {'v': 2, 'born': 2, 'minor': 0});
-
-      // The cleared store takes this build's format.
-      await backend.write('k', _bytes(4));
-      expect(await backend.read('k'), _bytes(4));
+      // clearBucket goes through the clearer capability and is refused too:
+      // nothing is removed and the mark stays.
+      await expectLater(backend.capabilities.clearer!.clear(), refused);
+      expect(await disk.readFile('/store/k'), _bytes(3));
+      expect(await _markOf(disk, _mark), {'v': 3});
       await backend.dispose();
     });
 

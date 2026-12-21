@@ -2122,26 +2122,21 @@ class FileSystemBackend
   /// Removes every object and the whole reserved space, strangers included,
   /// and leaves the bucket at this build's format mark. A volume that cannot
   /// be removed stays and is named in one [VolumeInUseError] after everything
-  /// else is gone. Works on a store whose format mark is newer than this
-  /// build too.
+  /// else is gone. A store whose format mark is newer than this build is
+  /// refused with [IncompatibleStoreError] before anything changes: this build
+  /// does not know what a newer major keeps in the reserved folder, so it would
+  /// leave those files beside its own mark.
   @override
   Future<void> clear() async {
     checkNotDisposed();
     if (!await _os.folderExists(_baseDir)) return;
-    var newer = false;
-    try {
-      await _startOpening();
-    } on IncompatibleStoreError {
-      newer = true;
-    }
+    await _startOpening();
     final refused = <String>[];
-    if (!newer) {
-      for (final key in await _volumeKeys('')) {
-        try {
-          await _volumeDelete(key);
-        } on VolumeInUseError catch (error) {
-          refused.addAll(error.keys);
-        }
+    for (final key in await _volumeKeys('')) {
+      try {
+        await _volumeDelete(key);
+      } on VolumeInUseError catch (error) {
+        refused.addAll(error.keys);
       }
     }
     await _writeTyped('', () async {
