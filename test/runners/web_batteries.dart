@@ -7,7 +7,9 @@ import 'dart:typed_data';
 
 import '../batteries/capability_law_battery.dart';
 import '../batteries/compat_driver_battery.dart';
+import '../batteries/idb_dump_codec_battery.dart';
 import '../batteries/pack_battery.dart';
+import '../platform/web/idb_dump_battery.dart';
 import '../platform/web/compat_driver_web.dart';
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
@@ -89,6 +91,8 @@ import 'package:cellar/testing.dart' show MemoryPartStore;
 
 void runWebBatteries() {
   registerPackTests();
+  registerIdbDumpCodecTests();
+  registerIdbDumpTests();
   registerCompatSharedTests(
     selection: compatSeedsFromHybrid,
     replay: compatWebReplay,
