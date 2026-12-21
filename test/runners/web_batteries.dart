@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import '../batteries/capability_law_battery.dart';
 import '../batteries/compat_driver_battery.dart';
+import '../batteries/pack_battery.dart';
 import '../platform/web/compat_driver_web.dart';
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
@@ -87,6 +88,7 @@ import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
 import 'package:cellar/testing.dart' show MemoryPartStore;
 
 void runWebBatteries() {
+  registerPackTests();
   registerCompatSharedTests(
     selection: compatSeedsFromHybrid,
     replay: compatWebReplay,

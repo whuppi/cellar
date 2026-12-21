@@ -15,6 +15,7 @@ import '../batteries/changes_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/compat_driver_battery.dart';
+import '../batteries/pack_battery.dart';
 import '../platform/native/compat_driver_native.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
@@ -150,6 +151,7 @@ void registerNativeBatteries() {
   }, seeds: 10);
   runPartStoreBattery();
   registerPartStoreSpecTests();
+  registerPackTests();
   registerCompatSharedTests(
     selection: () async => compatSeedsFromEnvironment(),
     replay: (seed) =>
