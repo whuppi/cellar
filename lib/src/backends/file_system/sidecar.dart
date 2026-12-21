@@ -1,6 +1,10 @@
 import 'dart:convert';
 
 import 'package:cellar/src/core/crc32.dart';
+import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/format/spec_types.dart' show RecordSpec;
+import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
+    show fileSystemBody2_0, fileSystemPreviousEntry2_0, fileSystemSidecar2_0;
 
 /// The etag of an object: an opaque token that a commit changes, and that
 /// `ifMatch` compares for equality only.
@@ -60,7 +64,7 @@ final class BodyIdentity {
     required this.size,
     required this.modified,
     this.crc32,
-    this.extra = const {},
+    this.carried = Carried.none,
   });
 
   /// Length in bytes.
@@ -75,23 +79,23 @@ final class BodyIdentity {
 
   /// Fields of this identity that this build does not know, kept so a rewrite
   /// writes them back.
-  final Map<String, Object?> extra;
+  final Carried carried;
 
   /// Whether a body of [size] bytes last modified at [modified] is this one.
   bool matches(int size, int modified) =>
       this.size == size && this.modified == modified;
 
-  /// The identity as the JSON object a sidecar stores.
-  Map<String, Object?> toJson() => {
+  /// The identity as a record checked against the body spec, for the sidecar
+  /// that holds it.
+  BuiltRecord built() => buildRecord(fileSystemBody2_0, {
     'size': size,
     'modified': modified,
     if (crc32 case final crc?) 'crc32': Crc32.text(crc),
-    ...extra,
-  };
+  }, carried: carried);
 
   static final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
 
-  /// Whether [raw] is null or an identity as [toJson] writes it: `size` and
+  /// Whether [raw] is null or an identity as [built] writes it: `size` and
   /// `modified` integers, and `crc32` absent or eight lower-case hex digits.
   /// An identity inside a marked sidecar may carry fields this build does not
   /// know.
@@ -109,27 +113,17 @@ final class BodyIdentity {
         (!raw.containsKey('crc32') || crc is String && _crcText.hasMatch(crc));
   }
 
-  static BodyIdentity? _parse(Object? raw) {
-    if (raw is! Map) return null;
-    final size = raw['size'];
-    final modified = raw['modified'];
+  static BodyIdentity? _parse(DecodedRecord? decoded) {
+    if (decoded == null) return null;
+    final size = decoded.known['size'];
+    final modified = decoded.known['modified'];
     if (size is! int || modified is! int) return null;
-    final crc = raw['crc32'];
-    final extra = <String, Object?>{};
-    for (final entry in raw.entries) {
-      final key = entry.key;
-      if (key is String &&
-          key != 'size' &&
-          key != 'modified' &&
-          key != 'crc32') {
-        extra[key] = entry.value;
-      }
-    }
+    final crc = decoded.known['crc32'];
     return BodyIdentity(
       size: size,
       modified: modified,
       crc32: crc is String ? int.tryParse(crc, radix: 16) : null,
-      extra: extra,
+      carried: decoded.carried,
     );
   }
 }
@@ -144,7 +138,7 @@ final class SidecarEntry {
     this.body,
     this.rev,
     this.agedFrom,
-    this.extra = const {},
+    this.carried = Carried.none,
   });
 
   /// What a key without a sidecar has.
@@ -174,21 +168,26 @@ final class SidecarEntry {
 
   /// Fields of this entry (or of the sidecar at its top level) that this build
   /// does not know, kept so a rewrite writes them back.
-  final Map<String, Object?> extra;
+  final Carried carried;
 
   /// Whether this entry says nothing: no content type and no metadata.
   bool get isEmpty => contentType == null && metadata.isEmpty;
 
-  Map<String, Object?> _toJson() => {
+  /// The fields this build knows, as the entry writes them, with its body
+  /// already built.
+  Map<String, Object?> _fields(BuiltRecord? body) => {
     sidecarMarkField: sidecarMarkVersion,
     'contentType': contentType,
     'metadata': metadata,
-    'body': body?.toJson(),
+    'body': body,
     if (rev case final rev?) 'rev': rev,
     if (agedFrom case final agedFrom?)
       'agedFrom': agedFrom.toUtc().microsecondsSinceEpoch,
-    ...extra,
   };
+
+  /// The entry as a checked record of [spec], its body built first.
+  BuiltRecord built(RecordSpec spec) =>
+      buildRecord(spec, _fields(body?.built()), carried: carried);
 
   /// Whether [raw] is an entry as cellar writes one: `contentType` and
   /// `metadata` present and typed, `body` null or absent or a [BodyIdentity]
@@ -217,28 +216,12 @@ final class SidecarEntry {
         (!raw.containsKey('agedFrom') || raw['agedFrom'] is int);
   }
 
-  static SidecarEntry _parse(
-    Map<Object?, Object?> raw, {
-    Set<String> skip = const {},
-  }) {
-    final contentType = raw['contentType'];
-    final metadata = raw['metadata'];
-    final rev = raw['rev'];
-    final agedFrom = raw['agedFrom'];
-    final extra = <String, Object?>{};
-    for (final entry in raw.entries) {
-      final key = entry.key;
-      if (key is String &&
-          key != sidecarMarkField &&
-          key != 'contentType' &&
-          key != 'metadata' &&
-          key != 'body' &&
-          key != 'rev' &&
-          key != 'agedFrom' &&
-          !skip.contains(key)) {
-        extra[key] = entry.value;
-      }
-    }
+  static SidecarEntry _parse(DecodedRecord decoded) {
+    final known = decoded.known;
+    final contentType = known['contentType'];
+    final metadata = known['metadata'];
+    final rev = known['rev'];
+    final agedFrom = known['agedFrom'];
     return SidecarEntry(
       contentType: contentType is String ? contentType : null,
       // Entries that are not strings are dropped one by one, so a corrupt
@@ -250,12 +233,12 @@ final class SidecarEntry {
                   e.key as String: e.value as String,
             }
           : const {},
-      body: BodyIdentity._parse(raw['body']),
+      body: BodyIdentity._parse(decoded.nested('body')),
       rev: rev is String ? rev : null,
       agedFrom: agedFrom is int
           ? DateTime.fromMicrosecondsSinceEpoch(agedFrom, isUtc: true)
           : null,
-      extra: extra,
+      carried: decoded.carried,
     );
   }
 }
@@ -298,10 +281,11 @@ final class Sidecar {
         }
       }
     }
-    final previous = decoded['previous'];
+    final top = decodeRecord(fileSystemSidecar2_0, decoded);
+    final previous = top.nested('previous');
     return Sidecar(
-      current: SidecarEntry._parse(decoded, skip: const {'previous'}),
-      previous: previous is Map ? SidecarEntry._parse(previous) : null,
+      current: SidecarEntry._parse(top),
+      previous: previous == null ? null : SidecarEntry._parse(previous),
     );
   }
 
@@ -332,12 +316,14 @@ final class Sidecar {
   }
 
   /// The sidecar as the bytes of its file.
-  List<int> encode() => utf8.encode(
-    jsonEncode({
-      ...current._toJson(),
-      if (previous case final previous?) 'previous': previous._toJson(),
-    }),
-  );
+  List<int> encode() {
+    final built = buildRecord(fileSystemSidecar2_0, {
+      ...current._fields(current.body?.built()),
+      if (previous case final previous?)
+        'previous': previous.built(fileSystemPreviousEntry2_0),
+    }, carried: current.carried);
+    return utf8.encode(jsonEncode(built.map));
+  }
 
   /// The entry that belongs to the body of [size] bytes last modified at
   /// [modified]. A body that matches both generations reads as current: a

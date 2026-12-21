@@ -9,6 +9,9 @@ library;
 import 'package:cellar/src/core/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
+import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
+    show indexedDbFormatMark2_0;
 
 /// The store layout version this code reads and writes, the map at the
 /// reserved store's `format` row. It rises only in the release that first
@@ -26,7 +29,7 @@ final class IndexedDbFormatMark {
     required this.version,
     required this.born,
     required this.minor,
-    required this.extra,
+    required this.carried,
   });
 
   /// The layout version the mark states.
@@ -39,7 +42,7 @@ final class IndexedDbFormatMark {
   final int minor;
 
   /// Fields of the mark this build does not know, kept on a rewrite.
-  final Map<String, Object?> extra;
+  final Carried carried;
 }
 
 int? _whole(Object? value) {
@@ -92,13 +95,9 @@ IndexedDbFormatMark readIndexedDbFormatMark(
     version: version,
     born: born != null && born >= 1 ? born : 1,
     minor: minor ?? 0,
-    extra: {
-      for (final entry in raw.entries)
-        if (entry.key != _versionField &&
-            entry.key != _bornField &&
-            entry.key != _minorField)
-          entry.key.toString(): entry.value,
-    },
+    carried: decodeRecord(indexedDbFormatMark2_0, {
+      for (final entry in raw.entries) entry.key.toString(): entry.value,
+    }).carried,
   );
 }
 
@@ -113,18 +112,17 @@ IncompatibleStoreError newerIndexedDbSchemaError({
 );
 
 /// Encodes the mark row for writing: this build's version, [born], the [minor]
-/// the caller computes (never below the store's own), and every unknown field
+/// the caller computes (never below the store's own), and the carried fields
 /// of the existing mark.
 Map<String, Object?> encodeIndexedDbFormatMark({
   required int born,
   required int minor,
-  Map<String, Object?> extra = const {},
-}) => {
-  ...extra,
+  Carried carried = Carried.none,
+}) => buildRecord(indexedDbFormatMark2_0, {
   _versionField: indexedDbFormatVersion,
   _bornField: born,
   _minorField: minor,
-};
+}, carried: carried).map;
 
 /// The minor a mark this build writes records, given the minor the store's own
 /// mark holds: never below either.

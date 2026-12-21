@@ -13,6 +13,9 @@ import 'dart:typed_data';
 import 'package:cellar/src/core/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
+import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
+    show partStoreFormatMark1_0;
 
 /// The format version this engine writes in its store's format mark and in
 /// each record.
@@ -33,7 +36,7 @@ final class PartStoreFormatMark {
     required this.version,
     required this.born,
     required this.minor,
-    required this.extra,
+    required this.carried,
   });
 
   /// The layout version the mark states.
@@ -46,7 +49,7 @@ final class PartStoreFormatMark {
   final int minor;
 
   /// Fields of the mark this build does not know, kept on a rewrite.
-  final Map<String, Object?> extra;
+  final Carried carried;
 }
 
 /// Decodes the format mark record's bytes at [key]. A mark whose minor is
@@ -82,13 +85,7 @@ PartStoreFormatMark decodePartStoreFormatMark(
     version: version,
     born: born is int && born >= 1 ? born : 1,
     minor: minor is int ? minor : 0,
-    extra: {
-      for (final entry in raw.entries)
-        if (entry.key != _versionField &&
-            entry.key != _bornField &&
-            entry.key != _minorField)
-          entry.key: entry.value,
-    },
+    carried: decodeRecord(partStoreFormatMark1_0, raw).carried,
   );
 }
 
@@ -128,11 +125,10 @@ Uint8List encodePartStoreFormatMark({
       : (born ?? partStoreFormatVersion);
   final buildMinor = buildMinorOf('part_store');
   final storeMinor = existing?.minor ?? 0;
-  final map = <String, Object?>{
-    if (existing != null) ...existing.extra,
+  final map = buildRecord(partStoreFormatMark1_0, {
     _versionField: partStoreFormatVersion,
     _bornField: chosenBorn,
     _minorField: storeMinor > buildMinor ? storeMinor : buildMinor,
-  };
-  return Uint8List.fromList(utf8.encode(jsonEncode(map)));
+  }, carried: existing?.carried ?? Carried.none);
+  return Uint8List.fromList(utf8.encode(jsonEncode(map.map)));
 }

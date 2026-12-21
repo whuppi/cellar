@@ -18,6 +18,9 @@ import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_record.dart';
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/whole_number.dart';
+import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
+    show indexedDbTombstoneRow2_0, indexedDbVolumeRow2_0;
 import 'package:cellar/src/core/age_stamper.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/background_work.dart';
@@ -766,7 +769,7 @@ class IndexedDbBackend
         destKey,
         name,
         form,
-        extra: source.extra,
+        carried: source.carried,
       );
     } finally {
       await release?.call();
@@ -1326,11 +1329,7 @@ void Function(E) _guarded<E>(
 };
 
 @JS()
-typedef _VolumeRecord = ({
-  String name,
-  VolumeForm form,
-  Map<String, Object?> extra,
-});
+typedef _VolumeRecord = ({String name, VolumeForm form, Carried carried});
 
 extension type _VolumeIdbRecord._(JSObject _) implements JSObject {
   external JSAny? get databaseName;

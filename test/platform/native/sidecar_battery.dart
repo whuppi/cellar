@@ -198,7 +198,7 @@ void registerSidecarTests() {
             current: SidecarEntry(
               contentType: 'c/t',
               metadata: {'m': '1'},
-              rev: 'r01',
+              rev: 'r00000000000000000000000000000001',
             ),
             previous: SidecarEntry(contentType: null, metadata: {'p': '2'}),
           ),
@@ -210,7 +210,7 @@ void registerSidecarTests() {
         Sidecar(current: sidecar.current, previous: sidecar.previous),
       );
       expect(again['laterField'], {'nested': true});
-      expect(again['rev'], 'r01');
+      expect(again['rev'], 'r00000000000000000000000000000001');
     });
   });
 }

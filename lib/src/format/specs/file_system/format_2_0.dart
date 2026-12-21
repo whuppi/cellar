@@ -13,6 +13,7 @@ import 'package:cellar/src/format/spec_types.dart';
 // BodyIdentity.toJson).
 const _bodyRecord = RecordSpec(
   'body identity',
+  carriedLast: true,
   fields: [
     FieldSpec('size', types: {JsonType.integer}),
     FieldSpec('modified', types: {JsonType.integer}, volatile: true),
@@ -55,12 +56,17 @@ const _entryFields = [
   ),
 ];
 
-const _previousEntry = RecordSpec('previous entry', fields: _entryFields);
+const _previousEntry = RecordSpec(
+  'previous entry',
+  carriedLast: true,
+  fields: _entryFields,
+);
 
 // The sidecar `<key>.meta.json`: the current entry at the top level, and the
 // replaced entry under `previous`.
 const _sidecar = RecordSpec(
   'sidecar',
+  carriedLast: true,
   fields: [
     ..._entryFields,
     FieldSpec(
@@ -108,6 +114,19 @@ const _tombstoneName =
     r'^(?!\.cellar(?:/|$)).+\.cellar_tombstone\.[0-9a-f]{16}$';
 
 /// The file system backend at 2.0.
+/// The sidecar record, as the code builds and reads it.
+const fileSystemSidecar2_0 = _sidecar;
+
+/// The entry a sidecar keeps under `previous`.
+const fileSystemPreviousEntry2_0 = _previousEntry;
+
+/// The body identity a sidecar entry holds.
+const fileSystemBody2_0 = _bodyRecord;
+
+/// The format mark `.cellar/format`.
+const fileSystemFormatMark2_0 = _formatMark;
+
+/// The file-system store's spec at format 2.0.
 const fileSystemFormat2_0 = StoreSpec(
   owner: 'file_system',
   major: 2,

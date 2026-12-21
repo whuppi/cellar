@@ -34,11 +34,11 @@ Map<String, Object?> _entryJson(SidecarEntry entry) => {
           'size': entry.body!.size,
           'modified': entry.body!.modified,
           'crc32': _crcText(entry.body!.crc32),
-          'extra': entry.body!.extra,
+          'extra': entry.body!.carried.fields,
         },
   'rev': entry.rev,
   'agedFrom': entry.agedFrom?.microsecondsSinceEpoch,
-  'extra': entry.extra,
+  'extra': entry.carried.fields,
 };
 
 Map<String, Object?> _sidecarJson(Sidecar sidecar) => {
@@ -58,7 +58,7 @@ Map<String, Object?> _recordJson(IndexedDbObjectRecord record) => {
   'lease': record.lease,
   'partCount': record.partCount,
   'crc32': record.crc32,
-  'extra': record.extra,
+  'extra': record.carried.fields,
 };
 
 /// Parses the record at [path] through its form's codec.

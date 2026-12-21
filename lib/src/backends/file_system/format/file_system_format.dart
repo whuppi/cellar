@@ -16,6 +16,9 @@ import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
+import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
+    show fileSystemFormatMark2_0;
 
 /// The format version this code writes.
 const int fileSystemFormatVersion = 2;
@@ -42,7 +45,7 @@ final class FileSystemFormatMark {
     required this.version,
     required this.born,
     required this.minor,
-    required this.extra,
+    required this.carried,
     required this.present,
   });
 
@@ -56,7 +59,7 @@ final class FileSystemFormatMark {
   final int minor;
 
   /// Fields of the mark this build does not know, kept on a rewrite.
-  final Map<String, Object?> extra;
+  final Carried carried;
 
   /// Whether a readable mark was found.
   final bool present;
@@ -66,7 +69,7 @@ const FileSystemFormatMark _absent = FileSystemFormatMark(
   version: 1,
   born: 1,
   minor: 0,
-  extra: {},
+  carried: Carried.none,
   present: false,
 );
 
@@ -110,13 +113,7 @@ Future<FileSystemFormatMark> readFileSystemFormatMark(
     version: v,
     born: born is int && born >= 1 ? born : 1,
     minor: minor is int ? minor : 0,
-    extra: {
-      for (final entry in map.entries)
-        if (entry.key != _versionField &&
-            entry.key != _bornField &&
-            entry.key != _minorField)
-          entry.key: entry.value,
-    },
+    carried: decodeRecord(fileSystemFormatMark2_0, map).carried,
     present: true,
   );
 }
@@ -145,8 +142,8 @@ void refuseNewerFileSystemFormatMark(
 
 /// Writes the format mark of [version] at the reserved folder the store
 /// already has, with no read first: the caller carries the [born], the [minor]
-/// it writes (never below the store's own) and the unknown [extra] fields it
-/// keeps. The bytes go to a temp beside the mark, named by [tempName], the
+/// it writes (never below the store's own) and the unknown fields it keeps,
+/// given as [carried]. The bytes go to a temp beside the mark, named by [tempName], the
 /// owner and nonce the backend names its object temps with. The temp is
 /// flushed, renamed over the mark and then the reserved folder is flushed, at
 /// the bucket's [durability] as an object commit is. A failed step removes the
@@ -159,14 +156,13 @@ Future<void> writeFileSystemFormatMark(
   required String tempName,
   required int minor,
   required Durability durability,
-  Map<String, Object?> extra = const {},
+  Carried carried = Carried.none,
 }) async {
-  final map = <String, Object?>{
-    ...extra,
+  final map = buildRecord(fileSystemFormatMark2_0, {
     _versionField: version,
     _bornField: born,
     _minorField: minor,
-  };
+  }, carried: carried).map;
   final path = '$reservedFolder/$formatMarkName';
   final temp = '$reservedFolder/$formatMarkName.$tempName.tmp';
   final bytes = Uint8List.fromList(utf8.encode(jsonEncode(map)));
@@ -212,6 +208,6 @@ Future<void> writeFileSystemFormatVersion(
     tempName: tempName,
     minor: existing.minor > buildMinor ? existing.minor : buildMinor,
     durability: durability,
-    extra: existing.present ? existing.extra : const {},
+    carried: existing.present ? existing.carried : Carried.none,
   );
 }

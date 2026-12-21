@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/cellar/eviction_marks.dart';
+import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/format/specs/cellar_state/format_1_0.dart'
+    show cellarStateRecord1_0;
 
 /// What the runner saves about a bucket in the record under
 /// `stateKey`: the marks, the bytes evicted since the last turn,
@@ -72,18 +75,20 @@ class BucketState {
   /// The record as the bytes to store.
   Uint8List toBytes() => Uint8List.fromList(
     utf8.encode(
-      jsonEncode({
-        'v': version,
-        'bits': bits,
-        'current': base64Encode(current),
-        'previous': base64Encode(previous),
-        'turnBytes': turnBytes,
-        'estimate': estimate,
-        'objects': objects,
-        'lastPassAt': lastPassAt?.toUtc().millisecondsSinceEpoch,
-        'witnessed': witnessed,
-        'believed': believed?.toUtc().microsecondsSinceEpoch,
-      }),
+      jsonEncode(
+        buildRecord(cellarStateRecord1_0, {
+          'v': version,
+          'bits': bits,
+          'current': base64Encode(current),
+          'previous': base64Encode(previous),
+          'turnBytes': turnBytes,
+          'estimate': estimate,
+          'objects': objects,
+          'lastPassAt': lastPassAt?.toUtc().millisecondsSinceEpoch,
+          'witnessed': witnessed,
+          'believed': believed?.toUtc().microsecondsSinceEpoch,
+        }).map,
+      ),
     ),
   );
 

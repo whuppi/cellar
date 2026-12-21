@@ -4,6 +4,9 @@
 library;
 
 import 'package:cellar/src/core/errors.dart' show CorruptedObjectError;
+import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
+    show indexedDbObjectsRow2_0;
 
 /// One `objects` row as the current store reads it.
 final class IndexedDbObjectRecord {
@@ -21,7 +24,7 @@ final class IndexedDbObjectRecord {
     required this.lease,
     required this.partCount,
     required this.crc32,
-    this.extra = const {},
+    this.carried = Carried.none,
   });
 
   /// The object's key.
@@ -61,7 +64,7 @@ final class IndexedDbObjectRecord {
   final String? crc32;
 
   /// Fields of the row this build does not know, kept on a rewrite.
-  final Map<String, Object?> extra;
+  final Carried carried;
 }
 
 final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
@@ -77,27 +80,14 @@ int? _whole(Object? value) {
   return null;
 }
 
-Map<String, Object?> _unknownOf(Map<Object?, Object?> raw) {
-  final out = <String, Object?>{};
-  for (final entry in raw.entries) {
-    final name = entry.key;
-    if (name is! String) continue;
-    if (name == 'size' ||
-        name == 'rev' ||
-        name == 'contentType' ||
-        name == 'metadata' ||
-        name == 'writtenAt' ||
-        name == 'agedFrom' ||
-        name == 'generation' ||
-        name == 'lease' ||
-        name == 'partCount' ||
-        name == 'crc32') {
-      continue;
-    }
-    out[name] = _whole(entry.value) ?? entry.value;
-  }
-  return out;
-}
+/// The row's fields this build does not know, with whole numbers read as
+/// integers: the row's own form, which the carried fields keep.
+Carried _carriedOf(Map<Object?, Object?> raw) =>
+    decodeRecord(indexedDbObjectsRow2_0, {
+      for (final entry in raw.entries)
+        if (entry.key is String)
+          entry.key as String: _whole(entry.value) ?? entry.value,
+    }).carried;
 
 /// Parses one stored `objects` row at [key].
 IndexedDbObjectRecord parseIndexedDbObjectRecord(String key, Object? raw) {
@@ -159,11 +149,11 @@ IndexedDbObjectRecord parseIndexedDbObjectRecord(String key, Object? raw) {
     lease: lease,
     partCount: partCount,
     crc32: crc32,
-    extra: _unknownOf(raw.cast<Object?, Object?>()),
+    carried: _carriedOf(raw),
   );
 }
 
-/// Encodes one `objects` row; [extra] fields are written with it.
+/// Encodes one `objects` row; the [carried] fields are written with it.
 Map<String, Object?> encodeIndexedDbObjectRecord({
   required int size,
   required String? rev,
@@ -175,9 +165,8 @@ Map<String, Object?> encodeIndexedDbObjectRecord({
   required String lease,
   required int partCount,
   required String? crc32,
-  Map<String, Object?> extra = const {},
-}) => <String, Object?>{
-  ...extra,
+  Carried carried = Carried.none,
+}) => buildRecord(indexedDbObjectsRow2_0, {
   'size': size,
   if (rev != null) 'rev': rev,
   'contentType': contentType,
@@ -188,7 +177,7 @@ Map<String, Object?> encodeIndexedDbObjectRecord({
   'lease': lease,
   'partCount': partCount,
   'crc32': crc32,
-};
+}, carried: carried).map;
 
 /// Rewrites a parsed objects row, keeping its fields and its unknown fields.
 Map<String, Object?> rewriteIndexedDbObjectRecord(
@@ -204,7 +193,7 @@ Map<String, Object?> rewriteIndexedDbObjectRecord(
   lease: record.lease,
   partCount: record.partCount,
   crc32: record.crc32,
-  extra: record.extra,
+  carried: record.carried,
 );
 
 /// The generation string of a raw objects row, or null when it has none.

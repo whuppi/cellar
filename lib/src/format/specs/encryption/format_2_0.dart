@@ -9,6 +9,9 @@ library;
 
 import 'package:cellar/src/format/spec_types.dart';
 
+/// The state mark `.cellar-state-encrypted`, as the encryption layer builds it.
+const encryptionStateMark2_0 = _stateMark;
+
 // The state mark `.cellar-state-encrypted` (encrypted_format.dart).
 const _stateMark = RecordSpec(
   'state mark',

@@ -16,6 +16,9 @@ import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/format/mark_law.dart'
     show buildMinorOf, encryptionOwner;
+import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
+    show encryptionStateMark2_0;
 
 /// The version of the encryption layer's leftovers this code handles.
 const int encryptedStoreVersion = 2;
@@ -31,7 +34,7 @@ final class EncryptedFormatMark {
     required this.version,
     required this.born,
     required this.minor,
-    required this.extra,
+    required this.carried,
     required this.present,
   });
 
@@ -45,7 +48,7 @@ final class EncryptedFormatMark {
   final int minor;
 
   /// Fields of the mark this build does not know, kept on a rewrite.
-  final Map<String, Object?> extra;
+  final Carried carried;
 
   /// Whether a readable mark was found.
   final bool present;
@@ -55,7 +58,7 @@ const EncryptedFormatMark _absent = EncryptedFormatMark(
   version: 1,
   born: 1,
   minor: 0,
-  extra: {},
+  carried: Carried.none,
   present: false,
 );
 
@@ -109,13 +112,7 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
     version: version,
     born: born is int && born >= 1 ? born : 1,
     minor: minor is int ? minor : 0,
-    extra: {
-      for (final entry in raw.entries)
-        if (entry.key != _versionField &&
-            entry.key != _bornField &&
-            entry.key != _minorField)
-          entry.key: entry.value,
-    },
+    carried: decodeRecord(encryptionStateMark2_0, raw).carried,
     present: true,
   );
 }
@@ -134,12 +131,11 @@ Future<void> writeEncryptedFormatMark(
   final chosenBorn = kept?.born ?? born ?? (fresh ? encryptedStoreVersion : 1);
   final buildMinor = buildMinorOf(encryptionOwner);
   final storeMinor = kept?.minor ?? 0;
-  final map = <String, Object?>{
-    if (kept != null) ...kept.extra,
+  final map = buildRecord(encryptionStateMark2_0, {
     _versionField: encryptedStoreVersion,
     _bornField: chosenBorn,
     _minorField: storeMinor > buildMinor ? storeMinor : buildMinor,
-  };
+  }, carried: kept?.carried ?? Carried.none).map;
   try {
     await inner.write(
       encryptedStateKey,

@@ -366,7 +366,7 @@ class _RawIndexedDbBackend
   int _born = 1;
 
   /// Fields of the format mark this build does not know, kept on a rewrite.
-  Map<String, Object?> _markExtra = const {};
+  Carried _markCarried = Carried.none;
 
   /// The minor the format mark read at open records; 0 when it has none.
   int _markMinor = 0;
@@ -378,7 +378,7 @@ class _RawIndexedDbBackend
       encodeIndexedDbFormatMark(
             born: _born,
             minor: indexedDbMarkMinor(_markMinor),
-            extra: _markExtra,
+            carried: _markCarried,
           ).jsify()
           as JSObject;
 
@@ -408,7 +408,7 @@ class _RawIndexedDbBackend
     final mark = readIndexedDbFormatMark((raw as JSObject).dartify(), key: key);
     _born = mark.born;
     _markMinor = mark.minor;
-    _markExtra = mark.extra;
+    _markCarried = mark.carried;
     if (mark.version >= indexedDbFormatVersion) _formatMarked = true;
   }
 
@@ -462,7 +462,7 @@ class _RawIndexedDbBackend
     required String lease,
     required int partCount,
     required String? crc32,
-    Map<String, Object?> extra = const {},
+    Carried carried = Carried.none,
   }) =>
       encodeIndexedDbObjectRecord(
             size: size,
@@ -475,7 +475,7 @@ class _RawIndexedDbBackend
             lease: lease,
             partCount: partCount,
             crc32: crc32,
-            extra: extra,
+            carried: carried,
           ).jsify()
           as JSObject;
 
@@ -836,7 +836,7 @@ class _RawIndexedDbBackend
                 lease: token,
                 partCount: partCount,
                 crc32: crc32,
-                extra: const {},
+                carried: Carried.none,
               ),
               key.toJS,
             );
@@ -1582,7 +1582,7 @@ class _RawIndexedDbBackend
     final db = await _getDb((failure) => _writeFailed('', failure));
     _reports.unknown('');
     _born = indexedDbFormatVersion;
-    _markExtra = const {};
+    _markCarried = Carried.none;
     try {
       final oldSpaces = [
         for (final reader in indexedDbReaders) ...reader.spaces,
@@ -1617,7 +1617,7 @@ class _RawIndexedDbBackend
     _own = 0;
     _formatMarked = true;
     _born = indexedDbFormatVersion;
-    _markExtra = const {};
+    _markCarried = Carried.none;
     _older = null;
     _olderInit = null;
     await sweepGenerations();
@@ -1668,7 +1668,7 @@ class _RawIndexedDbBackend
     lease: record.lease,
     partCount: record.partCount,
     crc32: record.crc32,
-    extra: record.extra,
+    carried: record.carried,
   );
 
   Future<void> replaceMetadata(
@@ -1732,7 +1732,7 @@ class _RawIndexedDbBackend
                 lease: now.lease,
                 partCount: now.partCount,
                 crc32: now.crc32,
-                extra: now.extra,
+                carried: now.carried,
               ),
               key.toJS,
             );
@@ -1958,7 +1958,7 @@ class _RawIndexedDbBackend
                 lease: token,
                 partCount: partCount,
                 crc32: crc32,
-                extra: const {},
+                carried: Carried.none,
               ),
               destKey.toJS,
             );
@@ -2174,7 +2174,7 @@ class _RawIndexedDbBackend
                   lease: token,
                   partCount: source.partCount,
                   crc32: source.crc32,
-                  extra: source.extra,
+                  carried: source.carried,
                 ),
                 destKey.toJS,
               );
@@ -2469,11 +2469,7 @@ class _RawIndexedDbBackend
           made = _parseVolumeRecord(key, current);
           return;
         }
-        final fresh = (
-          name: newName(),
-          form: form,
-          extra: const <String, Object?>{},
-        );
+        final fresh = (name: newName(), form: form, carried: Carried.none);
         made = fresh;
         store.put(_volumeRecord(fresh.name, fresh.form), rowKey.toJS);
       });
@@ -2541,7 +2537,7 @@ class _RawIndexedDbBackend
           }
           store.delete(rowKey.toJS);
           store.put(
-            _volumeRecord(found.name, found.form, extra: found.extra),
+            _volumeRecord(found.name, found.form, carried: found.carried),
             destRowKey.toJS,
           );
         });
@@ -2569,7 +2565,7 @@ class _RawIndexedDbBackend
     String key,
     String name,
     VolumeForm form, {
-    Map<String, Object?> extra = const {},
+    Carried carried = Carried.none,
   }) => _write<void>([indexedDbReservedStore], key, (tx) {
     final store = tx.store(indexedDbReservedStore);
     final rowKey = _volumeRowKey(key);
@@ -2595,7 +2591,7 @@ class _RawIndexedDbBackend
           tx.fail(KeyConflictError(key, conflictsWith: key));
           return;
         }
-        store.put(_volumeRecord(name, form, extra: extra), rowKey.toJS);
+        store.put(_volumeRecord(name, form, carried: carried), rowKey.toJS);
         store.delete(tombstoneKey.toJS);
       });
     });
@@ -2655,17 +2651,16 @@ class _RawIndexedDbBackend
   JSObject _volumeRecord(
     String name,
     VolumeForm form, {
-    Map<String, Object?> extra = const {},
+    Carried carried = Carried.none,
   }) =>
-      <String, Object?>{
-            ...extra,
+      buildRecord(indexedDbVolumeRow2_0, {
             'databaseName': name,
             if (form == VolumeForm.directory) 'form': _opfsForm,
-          }.jsify()
+          }, carried: carried).map.jsify()
           as JSObject;
 
   JSObject _tombstoneRecord(String name, String kind, VolumeForm form) =>
-      <String, Object?>{
+      buildRecord(indexedDbTombstoneRow2_0, {
             'databaseName': name,
             'kind': kind,
             'putAt': _clock
@@ -2673,7 +2668,7 @@ class _RawIndexedDbBackend
                 .toUtc()
                 .millisecondsSinceEpoch,
             if (form == VolumeForm.directory) 'form': _opfsForm,
-          }.jsify()
+          }).map.jsify()
           as JSObject;
 
   static VolumeForm _formOf(String key, JSAny? word) {
@@ -2698,20 +2693,18 @@ class _RawIndexedDbBackend
         cause: 'Volume registry record missing databaseName',
       );
     }
-    final extra = <String, Object?>{};
     final whole = record.dartify();
-    if (whole is Map) {
-      for (final field in whole.entries) {
-        final name = field.key;
-        if (name is String && name != 'databaseName' && name != 'form') {
-          extra[name] = wholeNumberOf(field.value) ?? field.value;
-        }
-      }
-    }
+    final carried = whole is Map
+        ? decodeRecord(indexedDbVolumeRow2_0, {
+            for (final field in whole.entries)
+              if (field.key is String)
+                field.key as String: wholeNumberOf(field.value) ?? field.value,
+          }).carried
+        : Carried.none;
     return (
       name: (databaseName! as JSString).toDart,
       form: _formOf(key, entry.form),
-      extra: extra,
+      carried: carried,
     );
   }
 

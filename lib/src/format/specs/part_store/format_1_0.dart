@@ -14,6 +14,12 @@ library;
 
 import 'package:cellar/src/format/spec_types.dart';
 
+/// The object record, as the engine builds and reads it.
+const partStoreObjectRecord1_0 = _objectRecord;
+
+/// The format mark `.cellar/format`, as the engine builds and reads it.
+const partStoreFormatMark1_0 = _formatMark;
+
 // One object record (part_store_backend.dart, _newRecord).
 const _objectRecord = RecordSpec(
   'object record',

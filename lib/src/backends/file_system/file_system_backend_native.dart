@@ -8,6 +8,7 @@ import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
 import 'package:cellar/src/backends/file_system/format/file_system_steps.dart'
     show isCellarOwnedSidecar, runFileSystemSchemaRungs;
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
+import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/native_io.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
@@ -296,7 +297,7 @@ class FileSystemBackend
   }
 
   /// Unknown fields of the mark its opening read, kept on a rewrite.
-  Map<String, Object?> _storeExtra = const {};
+  Carried _storeCarried = Carried.none;
 
   Future<void> _startOpening() => _opening ??= _runOpening();
 
@@ -331,7 +332,7 @@ class FileSystemBackend
       _formatMarked = rungs.marked;
       _storeBorn = rungs.born;
       _storeMinor = rungs.minor;
-      _storeExtra = rungs.extra;
+      _storeCarried = rungs.carried;
     } on FileSystemException catch (error) {
       _rungsFailed = true;
       _onNotice?.call(
@@ -361,7 +362,7 @@ class FileSystemBackend
       tempName: _tempName(),
       minor: _markMinor,
       durability: durability,
-      extra: _storeExtra,
+      carried: _storeCarried,
     );
     _formatMarked = true;
   }
@@ -1278,7 +1279,7 @@ class FileSystemBackend
     String? ifMatch,
     DateTime? agedFrom,
     bool sourceHasSidecar = false,
-    Map<String, Object?> incomingExtra = const {},
+    Carried incomingCarried = Carried.none,
   }) async {
     final folder = _parentOf(path);
     final sidecarPath = _sidecarOf(path);
@@ -1310,7 +1311,6 @@ class FileSystemBackend
       // The new object carries only the unknown fields its caller brings: a
       // replace brings none, and a move brings the source's. The replaced
       // object's own fields go with it into `previous`.
-      final carriedExtra = incomingExtra;
       await _countCommit(counts: !keys.isStateKey(_keyOfPath(path)));
       final rev = newRev();
       if (movedFacts != null) {
@@ -1345,7 +1345,7 @@ class FileSystemBackend
           body: _identityOf(bodyFacts, crc32: crc),
           rev: rev,
           agedFrom: agedFrom?.toUtc(),
-          extra: carriedExtra,
+          carried: incomingCarried,
         ),
         previous: SidecarEntry(
           contentType: old.contentType,
@@ -1355,7 +1355,7 @@ class FileSystemBackend
               : _identityOf(oldFacts, crc32: _crcIfSame(old, oldFacts)),
           rev: old.rev,
           agedFrom: old.agedFrom,
-          extra: old.extra,
+          carried: old.carried,
         ),
       );
       await _commitSidecar(
@@ -1472,7 +1472,7 @@ class FileSystemBackend
   Future<String?> _etagAt(String path) async {
     final body = await _os.statFile(path);
     if (body == null) return null;
-    final (:entry, :sidecarModified, extra: _) = await _readEntry(path, body);
+    final (:entry, :sidecarModified, carried: _) = await _readEntry(path, body);
     return _etagOf(body, entry, sidecarModified);
   }
 
@@ -2014,7 +2014,7 @@ class FileSystemBackend
     FileFacts stat, {
     bool? sidecarListed,
   }) async {
-    final (:entry, :sidecarModified, extra: _) = await _readEntry(
+    final (:entry, :sidecarModified, carried: _) = await _readEntry(
       path,
       stat,
       sidecarListed: sidecarListed,
@@ -2180,7 +2180,7 @@ class FileSystemBackend
       _formatMarked = true;
       _storeMinor = _markMinor;
       _storeBorn = fileSystemFormatVersion;
-      _storeExtra = const {};
+      _storeCarried = Carried.none;
     }
     if (refused.isNotEmpty) throw VolumeInUseError(refused);
   }
@@ -2585,7 +2585,7 @@ class FileSystemBackend
           {_stripeOf(sourceKey), _stripeOf(destKey)},
           ifAbsent: () => throw ObjectNotFoundError(sourceKey),
           () async {
-            final (facts, entry, sourceExtra, sourceSidecar) = await _reading(
+            final (facts, entry, sourceCarried, sourceSidecar) = await _reading(
               sourceKey,
               () async {
                 final sourceFacts = await _os.statFile(source);
@@ -2594,7 +2594,7 @@ class FileSystemBackend
                 return (
                   sourceFacts,
                   read.entry,
-                  read.extra,
+                  read.carried,
                   read.sidecarModified != null,
                 );
               },
@@ -2613,7 +2613,7 @@ class FileSystemBackend
               reportChanges: true,
               agedFrom: entry.agedFrom,
               sourceHasSidecar: sourceSidecar,
-              incomingExtra: sourceExtra,
+              incomingCarried: sourceCarried,
             );
           },
         ),
@@ -2711,7 +2711,7 @@ class FileSystemBackend
                     body: entry.body,
                     rev: entry.rev,
                     agedFrom: agedFrom.toUtc(),
-                    extra: seen.extra,
+                    carried: seen.carried,
                   ),
                 ),
                 temps,
@@ -2744,7 +2744,7 @@ class FileSystemBackend
   ///
   /// The entry's body is the identity the sidecar gave the answer by: the
   /// body's own when it matched, else the current entry's. The returned
-  /// `extra` is the top-level fields of the sidecar's record that this build
+  /// `carried` is the top-level fields of the sidecar's record that this build
   /// does not know. It also answers the modification time of the sidecar it
   /// read, in microseconds since the epoch, null when there is none.
   ///
@@ -2758,15 +2758,13 @@ class FileSystemBackend
   /// the entry starts again. That keeps the time and the entry's metadata from
   /// two different sidecars. A bounded number of rounds, then a [_Contended]
   /// that the read's caller answers ([_readingPair]).
-  Future<
-    ({SidecarEntry entry, int? sidecarModified, Map<String, Object?> extra})
-  >
+  Future<({SidecarEntry entry, int? sidecarModified, Carried carried})>
   _readEntry(String path, FileFacts facts, {bool? sidecarListed}) async {
     if (sidecarListed == false) {
       return (
         entry: SidecarEntry.none,
         sidecarModified: null,
-        extra: const <String, Object?>{},
+        carried: Carried.none,
       );
     }
     final sidecarPath = _sidecarOf(path);
@@ -2776,7 +2774,7 @@ class FileSystemBackend
         return (
           entry: SidecarEntry.none,
           sidecarModified: null,
-          extra: const <String, Object?>{},
+          carried: Carried.none,
         );
       }
       // A read that comes back short does not parse, and would count as no
@@ -2790,7 +2788,7 @@ class FileSystemBackend
             );
       // The fields of the sidecar's top-level record that this build does
       // not know, whoever its current entry is.
-      final extra = sidecar?.current.extra ?? const <String, Object?>{};
+      final carried = sidecar?.current.carried ?? Carried.none;
       final describes =
           entry.rev != null &&
           (entry.body?.matches(
@@ -2799,14 +2797,18 @@ class FileSystemBackend
               ) ??
               false);
       if (describes) {
-        return (entry: entry, sidecarModified: null, extra: extra);
+        return (entry: entry, sidecarModified: null, carried: carried);
       }
       final sidecarModified = (await _os.statFile(sidecarPath))
           ?.modified
           .microsecondsSinceEpoch;
       final again = await _readSidecarOnce(sidecarPath);
       if (again != null && _sameBytes(raw, again)) {
-        return (entry: entry, sidecarModified: sidecarModified, extra: extra);
+        return (
+          entry: entry,
+          sidecarModified: sidecarModified,
+          carried: carried,
+        );
       }
       if (round == _weakRounds) {
         throw _Contended(
@@ -2891,7 +2893,7 @@ class FileSystemBackend
             body: _identityOf(facts, crc32: _committedCrc(current)),
             rev: newRev(),
             agedFrom: current.agedFrom,
-            extra: read?.extra ?? const <String, Object?>{},
+            carried: read?.carried ?? Carried.none,
           ),
         ),
         temps,

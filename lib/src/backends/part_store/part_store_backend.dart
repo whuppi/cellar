@@ -15,6 +15,9 @@ import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/error_keys.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
+    show partStoreObjectRecord1_0;
 import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/leftover_sweeper.dart';
@@ -214,6 +217,7 @@ class PartStoreBackend
       throw CorruptedObjectError(key, cause: 'unreadable record: $error');
     }
     refuseNewerPartStoreRecord(key, raw[_fVersion]);
+    final decodedRecord = decodeRecord(partStoreObjectRecord1_0, raw);
     final generation = raw[_fGeneration];
     final partCount = raw[_fPartCount];
     final recordPartSize = raw[_fPartSize];
@@ -250,7 +254,8 @@ class PartStoreBackend
     return _Rec(
       key: key,
       storeRev: stored.etag,
-      raw: raw,
+      known: decodedRecord.known,
+      carried: decodedRecord.carried,
       rev: rev,
       etag: _conditional ? rev : null,
       generation: generation,
@@ -265,8 +270,17 @@ class PartStoreBackend
     );
   }
 
-  Uint8List _encode(Map<String, Object?> raw) =>
-      Uint8List.fromList(utf8.encode(jsonEncode(raw)));
+  Uint8List _bytesOf(BuiltRecord record) =>
+      Uint8List.fromList(utf8.encode(jsonEncode(record.map)));
+
+  /// The bytes of [rec] with [overrides] applied: its known fields as stored,
+  /// and its unknown fields kept.
+  Uint8List _rewritten(_Rec rec, Map<String, Object?> overrides) => _bytesOf(
+    buildRecord(partStoreObjectRecord1_0, {
+      ...rec.known,
+      ...overrides,
+    }, carried: rec.carried),
+  );
 
   void _checkRecordSize(String key, int length) {
     final limit = _store.maxValueBytes;
@@ -290,19 +304,22 @@ class PartStoreBackend
     DateTime? agedFrom,
     int? crc32,
   }) {
-    final bytes = _encode({
-      _fVersion: partStoreFormatVersion,
-      _fRev: _newRev(),
-      _fGeneration: generation,
-      _fPartCount: partCount,
-      _fPartSize: recordPartSize,
-      _fSize: size,
-      _fContentType: contentType,
-      _fMetadata: metadata,
-      _fWrittenAt: writtenAt.toUtc().millisecondsSinceEpoch,
-      if (agedFrom != null) _fAgedFrom: agedFrom.toUtc().microsecondsSinceEpoch,
-      if (crc32 != null) _fCrc32: Crc32.text(crc32),
-    });
+    final bytes = _bytesOf(
+      buildRecord(partStoreObjectRecord1_0, {
+        _fVersion: partStoreFormatVersion,
+        _fRev: _newRev(),
+        _fGeneration: generation,
+        _fPartCount: partCount,
+        _fPartSize: recordPartSize,
+        _fSize: size,
+        _fContentType: contentType,
+        _fMetadata: metadata,
+        _fWrittenAt: writtenAt.toUtc().millisecondsSinceEpoch,
+        if (agedFrom != null)
+          _fAgedFrom: agedFrom.toUtc().microsecondsSinceEpoch,
+        if (crc32 != null) _fCrc32: Crc32.text(crc32),
+      }),
+    );
     _checkRecordSize(key, bytes.length);
     return bytes;
   }
@@ -314,18 +331,20 @@ class PartStoreBackend
     String? contentType,
     Map<String, String> metadata,
   ) {
-    final bytes = _encode({
-      _fVersion: partStoreFormatVersion,
-      _fRev: 'r${'0' * 24}',
-      _fGeneration: '0' * 32,
-      _fPartCount: 999999999999999,
-      _fPartSize: partSize,
-      _fSize: 999999999999999,
-      _fContentType: contentType,
-      _fMetadata: metadata,
-      _fWrittenAt: 999999999999999,
-      if (checksum) _fCrc32: '00000000',
-    });
+    final bytes = _bytesOf(
+      buildRecord(partStoreObjectRecord1_0, {
+        _fVersion: partStoreFormatVersion,
+        _fRev: 'r${'0' * 24}',
+        _fGeneration: '0' * 32,
+        _fPartCount: 999999999999999,
+        _fPartSize: partSize,
+        _fSize: 999999999999999,
+        _fContentType: contentType,
+        _fMetadata: metadata,
+        _fWrittenAt: 999999999999999,
+        if (checksum) _fCrc32: '00000000',
+      }),
+    );
     if (bytes.length <= _store.maxValueBytes) return;
     throw WriteError(
       key,
@@ -949,11 +968,11 @@ class PartStoreBackend
         final rec = await _readRec(key);
         _checkCaller(key, rec, ifAbsent: false, ifMatch: ifMatch);
         if (rec == null) throw ObjectNotFoundError(key);
-        final raw = Map<String, Object?>.of(rec.raw);
-        raw[_fRev] = _newRev();
-        raw[_fContentType] = contentType;
-        raw[_fMetadata] = metadata;
-        final bytes = _encode(raw);
+        final bytes = _rewritten(rec, {
+          _fRev: _newRev(),
+          _fContentType: contentType,
+          _fMetadata: metadata,
+        });
         _checkRecordSize(key, bytes.length);
         try {
           if (_conditional) {
@@ -1177,9 +1196,7 @@ class PartStoreBackend
         if (sourceKey == destKey) return;
         await _requireFreeKey(destKey);
         final destOld = await _readRec(destKey);
-        final raw = Map<String, Object?>.of(source.raw);
-        raw[_fRev] = _newRev();
-        final bytes = _encode(raw);
+        final bytes = _rewritten(source, {_fRev: _newRev()});
         _checkRecordSize(destKey, bytes.length);
         final destBefore = destOld?.size ?? 0;
         _reports.changing(sourceKey, before: source.size);
@@ -1254,9 +1271,9 @@ class PartStoreBackend
             actual: rec?.etag,
           );
         }
-        final raw = Map<String, Object?>.of(rec.raw);
-        raw[_fAgedFrom] = agedFrom.toUtc().microsecondsSinceEpoch;
-        final bytes = _encode(raw);
+        final bytes = _rewritten(rec, {
+          _fAgedFrom: agedFrom.toUtc().microsecondsSinceEpoch,
+        });
         try {
           await _store.writeRecord(key, bytes, ifRev: rec.storeRev);
           return;
@@ -1364,7 +1381,8 @@ final class _Rec {
   _Rec({
     required this.key,
     required this.storeRev,
-    required this.raw,
+    required this.known,
+    required this.carried,
     required this.rev,
     required this.etag,
     required this.generation,
@@ -1380,7 +1398,10 @@ final class _Rec {
 
   final String key;
   final String? storeRev;
-  final Map<String, Object?> raw;
+  final Map<String, Object?> known;
+
+  /// The fields of the stored record this build does not know.
+  final Carried carried;
   final String rev;
 
   /// The etag the engine exposes, or null when its store has no conditions.

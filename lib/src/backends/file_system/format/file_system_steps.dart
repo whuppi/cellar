@@ -14,6 +14,7 @@ import 'package:meta/meta.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
+import 'package:cellar/src/format/record_check.dart' show Carried;
 
 export 'file_system_format.dart';
 
@@ -34,7 +35,7 @@ final List<String> fileSystemSchemaRungLog = [];
 /// store was born at and the minor its mark records. A read-only open runs the
 /// rungs' side effects (the backup exclusion takeover) but writes no mark: the
 /// first write through the store writes it.
-Future<({bool marked, int born, int minor, Map<String, Object?> extra})>
+Future<({bool marked, int born, int minor, Carried carried})>
 runFileSystemSchemaRungs({
   required FileSystemOs os,
   required String folder,
@@ -48,7 +49,7 @@ runFileSystemSchemaRungs({
       marked: true,
       born: mark.born,
       minor: mark.minor,
-      extra: mark.extra,
+      carried: mark.carried,
     );
   }
   for (final to in fileSystemSchemaRungVersions) {
@@ -60,5 +61,10 @@ runFileSystemSchemaRungs({
   }
   // A read-only open runs the rung's side effects and changes no file; the
   // first write through the store writes the mark.
-  return (marked: false, born: mark.born, minor: mark.minor, extra: mark.extra);
+  return (
+    marked: false,
+    born: mark.born,
+    minor: mark.minor,
+    carried: mark.carried,
+  );
 }

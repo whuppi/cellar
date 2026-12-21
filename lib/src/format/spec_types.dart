@@ -113,7 +113,12 @@ final class FieldSpec {
 /// One kind of JSON map or stored row.
 final class RecordSpec {
   /// A record named [name].
-  const RecordSpec(this.name, {required this.fields, this.markField});
+  const RecordSpec(
+    this.name, {
+    required this.fields,
+    this.markField,
+    this.carriedLast = false,
+  });
 
   /// What the record is, for messages: `sidecar`, `format mark`, `objects row`.
   final String name;
@@ -124,6 +129,10 @@ final class RecordSpec {
   /// The field whose presence tells cellar's record from a caller's file, or
   /// null when the record's place alone says it is cellar's.
   final String? markField;
+
+  /// Whether fields this build does not list are written after the listed ones
+  /// instead of before them; fixed for the life of the record.
+  final bool carriedLast;
 }
 
 /// The class of a stored name, which says what cellar may do with it.

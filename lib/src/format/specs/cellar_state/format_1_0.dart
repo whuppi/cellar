@@ -9,6 +9,9 @@ library;
 
 import 'package:cellar/src/format/spec_types.dart';
 
+/// The bucket state record, as the runner builds it.
+const cellarStateRecord1_0 = _stateRecord;
+
 // The record's fields (BucketState.toBytes). `v` is the record's version and
 // is always 1 at this spec.
 const _stateRecord = RecordSpec(

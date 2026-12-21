@@ -98,6 +98,18 @@ const _tombstoneRow = RecordSpec(
   ],
 );
 
+/// The `objects` row, as the store builds and reads it.
+const indexedDbObjectsRow2_0 = _objectsRow;
+
+/// The format mark row `reserved/format`.
+const indexedDbFormatMark2_0 = _formatMark;
+
+/// A volume row `reserved/volumes/<key>`.
+const indexedDbVolumeRow2_0 = _volumeRow;
+
+/// A tombstone row `reserved/volumes/.tombstone/<name>`.
+const indexedDbTombstoneRow2_0 = _tombstoneRow;
+
 const _bucketDatabaseName = r'^databases/(?!.*__volume__[0-9a-f]{16}$)[^/]+$';
 const _volumeDatabaseName = r'^databases/[^/]+__volume__[0-9a-f]{16}$';
 const _opfsVolumeName = r'^opfs/cellar-volumes/d-[^/]+/v[0-9a-f]{16}$';
