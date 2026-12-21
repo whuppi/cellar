@@ -10,6 +10,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
+    show indexedDbBackendOpening;
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_2/adapter.dart';
@@ -134,5 +136,64 @@ void registerIdbDumpTests() {
       expect(read.rows.single.value, {'a': 'x', 'b': 1.0});
       await deleteDatabases([name]);
     }, timeout: t(30));
+
+    test(
+      'a volume with a compound-key store and an out-of-line store is dumped '
+      'and loaded back exactly',
+      () async {
+        final backend = IndexedDbBackend(databaseName: _name('volume_host'));
+        await backend.exists('warm-up');
+        await indexedDbBackendOpening(backend);
+        final volume = await backend.capabilities.volumes!.create(
+          'db/a',
+        ) as VolumeIndexedDb;
+        final name = volume.databaseName;
+        await loadDatabases(
+          Uint8List.fromList(
+            utf8.encode(
+              encodeIdbDump([
+                DumpDatabase(
+                  name: name,
+                  version: 1,
+                  stores: [
+                    DumpStore(
+                      name: 'engine',
+                      keyPath: ['a', 'b'],
+                      autoIncrement: false,
+                      indexes: const [],
+                      rows: [
+                        DumpRow(null, {'a': 'x', 'b': 'y', 'v': 'one'}),
+                      ],
+                    ),
+                    DumpStore(
+                      name: 'plain',
+                      keyPath: null,
+                      autoIncrement: false,
+                      indexes: const [],
+                      rows: [DumpRow('k1', 'v1')],
+                    ),
+                  ],
+                ),
+              ]),
+            ),
+          ),
+        );
+        final first = await dumpDatabases([name]);
+        await deleteDatabases([name]);
+        await loadDatabases(first);
+        expect(await dumpDatabases([name]), first);
+        final stores = decodeIdbDump(utf8.decode(first)).single.stores;
+        expect(stores.firstWhere((s) => s.name == 'engine').keyPath, [
+          'a',
+          'b',
+        ]);
+        expect(stores.firstWhere((s) => s.name == 'plain').keyPath, isNull);
+        expect(await backend.capabilities.volumes!.keys(''), ['db/a']);
+        await deleteDatabases([name]);
+        await backend.deletePrefix('');
+        await backend.dispose();
+      },
+      timeout: t(60),
+    );
   });
 }
