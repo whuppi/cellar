@@ -12,7 +12,7 @@ library;
 import 'package:meta/meta.dart';
 
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart';
-import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
 
@@ -37,7 +37,7 @@ final List<String> fileSystemSchemaRungLog = [];
 /// first write through the store writes it.
 Future<({bool marked, int born, int minor, Carried carried})>
 runFileSystemSchemaRungs({
-  required FileSystemOs os,
+  required SpecCheckedFileSystemOs os,
   required String folder,
   required String reservedFolder,
 }) async {

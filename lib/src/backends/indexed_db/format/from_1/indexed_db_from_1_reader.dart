@@ -237,7 +237,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
           then(false);
           return;
         }
-        store.delete(_manifestKey(object.key).toJS);
+        tx.delete(indexedDbFrom1FilesStore, _manifestKey(object.key).toJS);
         then(true);
         return;
       }
@@ -248,7 +248,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
             then(false);
             return;
           }
-          store.delete(object.key.toJS);
+          tx.delete(indexedDbFrom1FilesStore, object.key.toJS);
           then(true);
           return;
         }
@@ -289,7 +289,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
               int.parse(match.group(3)!) < manifest.chunkCount) {
             continue;
           }
-          store.delete(recordKey.toJS);
+          tx.delete(indexedDbFrom1FilesStore, recordKey.toJS);
         }
       });
     });
@@ -301,7 +301,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     tx.read(tx.store(indexedDbFrom1FilesStore).openCursor(range), (cursor) {
       if (cursor == null) return;
       final c = cursor as web.IDBCursorWithValue;
-      c.delete();
+      tx.deleteAt(indexedDbFrom1FilesStore, c);
       c.continue_();
     });
   }

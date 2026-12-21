@@ -7,6 +7,7 @@ library;
 import '../platform/native/cellar_at_path_battery.dart';
 import '../platform/native/crc32_battery.dart';
 import '../platform/native/file_system_backend_battery.dart';
+import '../platform/native/file_system_door_battery.dart';
 import '../platform/native/file_system_checksum_battery.dart';
 import '../platform/native/file_system_clock_battery.dart';
 import '../platform/native/file_system_conditions_battery.dart';
@@ -97,6 +98,7 @@ void main() {
   registerFileSystemLockTests();
   registerFileSystemMigrationsTests();
   registerFileSystemSpecTests();
+  registerFileSystemDoorTests();
   registerFileSystemMoveTests();
   registerFileSystemMoveCrashTests();
   registerFileSystemOsTests();

@@ -375,7 +375,8 @@ final class OldObjectsEngine {
                 tx.fail(PreconditionFailedError(key, expected: first.etag));
                 return;
               }
-              objects.put(
+              tx.put(
+                indexedDbObjectsStore,
                 _host.currentRecord(
                   size: first.size,
                   contentType: first.contentType,
@@ -497,6 +498,42 @@ final class _ScopedOldTx implements OldTx {
   }
 
   @override
+  void put(String store, JSAny? value, JSAny key) {
+    _checkSpace(store);
+    _inner.put(store, value, key);
+  }
+
+  @override
+  void delete(String store, JSAny key) {
+    _checkSpace(store);
+    _inner.delete(store, key);
+  }
+
+  @override
+  void deletePrefix(String store, String prefix, web.IDBKeyRange range) {
+    _checkSpace(store);
+    _inner.deletePrefix(store, prefix, range);
+  }
+
+  @override
+  void clear(String store) {
+    _checkSpace(store);
+    _inner.clear(store);
+  }
+
+  @override
+  void deleteAt(String store, web.IDBCursorWithValue cursor) {
+    _checkSpace(store);
+    _inner.deleteAt(store, cursor);
+  }
+
+  void _checkSpace(String name) {
+    if (!_spaces.contains(name)) {
+      throw StateError('the reader asked for a store outside its spaces');
+    }
+  }
+
+  @override
   void read(web.IDBRequest request, void Function(JSAny? value) then) =>
       _inner.read(request, then);
 
@@ -518,6 +555,27 @@ final class _ReadOldTx implements OldTx {
     }
     return _tx.objectStore(name);
   }
+
+  /// A read transaction writes nothing: a write through it is a bug in cellar.
+  Never _readOnly(String call) =>
+      throw StateError('$call writes through a read transaction');
+
+  @override
+  void put(String store, JSAny? value, JSAny key) => _readOnly('put');
+
+  @override
+  void delete(String store, JSAny key) => _readOnly('delete');
+
+  @override
+  void deletePrefix(String store, String prefix, web.IDBKeyRange range) =>
+      _readOnly('deletePrefix');
+
+  @override
+  void clear(String store) => _readOnly('clear');
+
+  @override
+  void deleteAt(String store, web.IDBCursorWithValue cursor) =>
+      _readOnly('deleteAt');
 
   @override
   void read(web.IDBRequest request, void Function(JSAny? value) then) {

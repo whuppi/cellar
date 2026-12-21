@@ -156,6 +156,51 @@ const fileSystemFormat2_0 = StoreSpec(
       nameClass: NameClass.reserved,
     ),
     NameRule(
+      'ownersFolder',
+      pattern: r'^\.cellar/owners$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
+      'locksFolder',
+      pattern: r'^\.cellar/locks$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
+      'handlesFolder',
+      pattern: r'^\.cellar/handles$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
+      'handleOwnerFolder',
+      pattern: r'^\.cellar/handles/[0-9a-f]{16}$',
+      nameClass: NameClass.transient,
+    ),
+    NameRule(
+      'handleFolder',
+      pattern: r'^\.cellar/handles/[0-9a-f]{16}/[0-9]+$',
+      nameClass: NameClass.transient,
+    ),
+    NameRule(
+      'trashFolder',
+      pattern: r'^\.cellar/trash$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
+      'stagingFolder',
+      pattern: r'^\.cellar/staging$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
+      'volumesFolder',
+      pattern: r'^\.cellar/volumes$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
+      'volumeKeyFolder',
+      pattern: r'^\.cellar/volumes(?:/[^/.][^/]*)+$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
       'formatMark',
       pattern: r'^\.cellar/format$',
       nameClass: NameClass.owned,

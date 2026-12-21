@@ -86,7 +86,7 @@ const partStoreFormat1_0 = StoreSpec(
     ),
     NameRule(
       'record',
-      pattern: r'^(?!\.cellar/format$)(?!part-space/[0-9a-f]{32}/).+$',
+      pattern: r'^(?!\.cellar/)(?!part-space/[0-9a-f]{32}/).+$',
       nameClass: NameClass.owned,
       record: _objectRecord,
     ),

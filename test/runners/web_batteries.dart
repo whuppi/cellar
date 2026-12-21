@@ -33,6 +33,8 @@ import '../batteries/move_prefix_battery.dart';
 import '../batteries/move_time_battery.dart';
 import '../batteries/part_store_battery.dart';
 import '../format/part_store_spec_battery.dart';
+import '../format/door_battery.dart';
+import '../format/name_check_battery.dart';
 import '../format/record_build_battery.dart';
 import '../format/store_validator_battery.dart';
 import '../batteries/persistence_battery.dart';
@@ -146,6 +148,8 @@ void runWebBatteries() {
   runPartStoreBattery();
   registerPartStoreSpecTests();
   registerRecordBuildTests();
+  registerNameCheckTests();
+  registerDoorTests();
   registerStoreValidatorTests();
   runSameKeyChunkBattery('over MemoryPartStore');
   runScopeBattery();

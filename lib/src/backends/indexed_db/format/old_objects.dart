@@ -13,8 +13,24 @@ import 'package:web/web.dart' as web;
 
 /// A transaction of the engine's, limited to one reader's spaces.
 abstract interface class OldTx {
-  /// The object store [name] of this transaction.
+  /// The object store [name] of this transaction, for reads.
   web.IDBObjectStore store(String name);
+
+  /// Writes [value] at [key] of [store]; the name must be one the IndexedDB
+  /// spec lists.
+  void put(String store, JSAny? value, JSAny key);
+
+  /// Deletes the row at [key] of [store].
+  void delete(String store, JSAny key);
+
+  /// Deletes the rows of [store] under [prefix], which are the keys in [range].
+  void deletePrefix(String store, String prefix, web.IDBKeyRange range);
+
+  /// Deletes every row of [store].
+  void clear(String store);
+
+  /// Deletes the row [cursor] stands on in [store].
+  void deleteAt(String store, web.IDBCursorWithValue cursor);
 
   /// Places [request] and calls [then] with its result; a throw fails the
   /// transaction.

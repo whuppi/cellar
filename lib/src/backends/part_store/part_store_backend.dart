@@ -7,6 +7,7 @@ import 'package:meta/meta.dart';
 
 import 'package:cellar/src/backends/part_store/format/part_store_format.dart';
 import 'package:cellar/src/backends/part_store/part_store.dart';
+import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
 import 'package:cellar/src/core/age_stamper.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
 import 'package:cellar/src/core/clock.dart';
@@ -76,7 +77,7 @@ class PartStoreBackend
     int? partSize,
     this.checksum = false,
     this.verifyReads = false,
-  }) : _store = store,
+  }) : _store = SpecCheckedPartStore(store),
        _conditional = store.conditions,
        partSize = partSize ?? store.maxValueBytes {
     if (store.maxValueBytes < 1) {

@@ -337,13 +337,19 @@ class _RawIndexedDbBackend
                 ? 0
                 : wholeNumberOf(current.dartify()) ??
                       (current as JSNumber).toDartInt;
-            reserved.put((count + 1).toJS, indexedDbCommitsKey.toJS);
+            tx.put(
+              indexedDbReservedStore,
+              (count + 1).toJS,
+              indexedDbCommitsKey.toJS,
+            );
           });
         }
         if (writeMark) {
-          tx
-              .store(indexedDbReservedStore)
-              .put(_formatMark(), indexedDbFormatKey.toJS);
+          tx.put(
+            indexedDbReservedStore,
+            _formatMark(),
+            indexedDbFormatKey.toJS,
+          );
         }
         return body(tx);
       },
@@ -824,7 +830,8 @@ class _RawIndexedDbBackend
               : _parseRecord(key, currentRaw);
           void place() {
             replaced = current;
-            objects.put(
+            tx.put(
+              indexedDbObjectsStore,
               _buildRecord(
                 size: size,
                 rev: newRev(),
@@ -907,16 +914,19 @@ class _RawIndexedDbBackend
     int index,
     web.Blob blob,
   ) => _write([indexedDbPartsStore], key, (tx) {
-    tx
-        .store(indexedDbPartsStore)
-        .put(blob, <JSAny>[key.toJS, token.toJS, index.toJS].toJS);
+    tx.put(
+      indexedDbPartsStore,
+      blob,
+      <JSAny>[key.toJS, token.toJS, index.toJS].toJS,
+    );
   }, counts: false);
 
   Future<void> _deletePart(String key, String token, int index) =>
       _write([indexedDbPartsStore], key, (tx) {
-        tx
-            .store(indexedDbPartsStore)
-            .delete(<JSAny>[key.toJS, token.toJS, index.toJS].toJS);
+        tx.delete(
+          indexedDbPartsStore,
+          <JSAny>[key.toJS, token.toJS, index.toJS].toJS,
+        );
       }, counts: false);
 
   /// Deletes the parts of [generation] of [key] when no object record names
@@ -931,9 +941,11 @@ class _RawIndexedDbBackend
             final record = _parseRecord(key, raw);
             if (record.generation == generation) return;
           }
-          tx
-              .store(indexedDbPartsStore)
-              .delete(_generationRange(key, generation));
+          tx.deleteGeneration(
+            key,
+            generation,
+            _generationRange(key, generation),
+          );
         });
       }, counts: false);
     } catch (_) {
@@ -1535,7 +1547,7 @@ class _RawIndexedDbBackend
               }
               if (now == null) return;
               removed = now;
-              objects.delete(key.toJS);
+              tx.delete(indexedDbObjectsStore, key.toJS);
               if (rung != null) rung.reapIn(tx, key);
             });
           },
@@ -1564,7 +1576,7 @@ class _RawIndexedDbBackend
             prefix.toJS,
             '$prefix\uffff'.toJS,
           );
-          tx.store(indexedDbObjectsStore).delete(range);
+          tx.deletePrefix(indexedDbObjectsStore, prefix, range);
           rung?.removeUnderIn(tx, prefix);
         },
       );
@@ -1599,13 +1611,15 @@ class _RawIndexedDbBackend
         ],
         '',
         (tx) {
-          tx.store(indexedDbObjectsStore).clear();
-          tx.store(indexedDbReservedStore).clear();
-          tx
-              .store(indexedDbReservedStore)
-              .put(_formatMark(), indexedDbFormatKey.toJS);
+          tx.clear(indexedDbObjectsStore);
+          tx.clear(indexedDbReservedStore);
+          tx.put(
+            indexedDbReservedStore,
+            _formatMark(),
+            indexedDbFormatKey.toJS,
+          );
           for (final space in oldSpaces) {
-            tx.store(space).clear();
+            tx.clear(space);
           }
         },
         durability: _durability,
@@ -1720,7 +1734,8 @@ class _RawIndexedDbBackend
               tx.fail(ObjectNotFoundError(key));
               return;
             }
-            objects.put(
+            tx.put(
+              indexedDbObjectsStore,
               _buildRecord(
                 size: now.size,
                 rev: newRev(),
@@ -1776,7 +1791,8 @@ class _RawIndexedDbBackend
           );
           return;
         }
-        objects.put(
+        tx.put(
+          indexedDbObjectsStore,
           _recordOfParsed(now, agedFrom: agedFrom, rev: _revOf(now)),
           key.toJS,
         );
@@ -1946,7 +1962,8 @@ class _RawIndexedDbBackend
               : _parseRecord(destKey, currentRaw);
           void place() {
             replaced = current;
-            objects.put(
+            tx.put(
+              indexedDbObjectsStore,
               _buildRecord(
                 size: size,
                 rev: newRev(),
@@ -2162,7 +2179,8 @@ class _RawIndexedDbBackend
                 : _parseRecord(destKey, destRaw);
             void place() {
               replaced = dest;
-              objects.put(
+              tx.put(
+                indexedDbObjectsStore,
                 _buildRecord(
                   size: source.size,
                   rev: newRev(),
@@ -2178,7 +2196,7 @@ class _RawIndexedDbBackend
                 ),
                 destKey.toJS,
               );
-              objects.delete(sourceKey.toJS);
+              tx.delete(indexedDbObjectsStore, sourceKey.toJS);
               if (rung != null) rung.reapIn(tx, sourceKey);
             }
 
@@ -2471,7 +2489,11 @@ class _RawIndexedDbBackend
         }
         final fresh = (name: newName(), form: form, carried: Carried.none);
         made = fresh;
-        store.put(_volumeRecord(fresh.name, fresh.form), rowKey.toJS);
+        tx.put(
+          indexedDbReservedStore,
+          _volumeRecord(fresh.name, fresh.form),
+          rowKey.toJS,
+        );
       });
     }, counts: false);
     return made!;
@@ -2505,8 +2527,9 @@ class _RawIndexedDbBackend
         if (current == null) return;
         final found = _parseVolumeRecord(key, current);
         deleted = found;
-        store.delete(rowKey.toJS);
-        store.put(
+        tx.delete(indexedDbReservedStore, rowKey.toJS);
+        tx.put(
+          indexedDbReservedStore,
           _tombstoneRecord(found.name, _deleteKind, found.form),
           _tombstoneRowKey(found.name).toJS,
         );
@@ -2535,8 +2558,9 @@ class _RawIndexedDbBackend
             tx.fail(KeyConflictError(destKey, conflictsWith: destKey));
             return;
           }
-          store.delete(rowKey.toJS);
-          store.put(
+          tx.delete(indexedDbReservedStore, rowKey.toJS);
+          tx.put(
+            indexedDbReservedStore,
             _volumeRecord(found.name, found.form, carried: found.carried),
             destRowKey.toJS,
           );
@@ -2548,17 +2572,16 @@ class _RawIndexedDbBackend
 
   Future<void> putTombstone(String name, String key, VolumeForm form) =>
       _write<void>([indexedDbReservedStore], key, (tx) {
-        tx
-            .store(indexedDbReservedStore)
-            .put(
-              _tombstoneRecord(name, _copyKind, form),
-              _tombstoneRowKey(name).toJS,
-            );
+        tx.put(
+          indexedDbReservedStore,
+          _tombstoneRecord(name, _copyKind, form),
+          _tombstoneRowKey(name).toJS,
+        );
       }, counts: false);
 
   Future<void> removeTombstone(String name) =>
       _write<void>([indexedDbReservedStore], name, (tx) {
-        tx.store(indexedDbReservedStore).delete(_tombstoneRowKey(name).toJS);
+        tx.delete(indexedDbReservedStore, _tombstoneRowKey(name).toJS);
       }, counts: false);
 
   Future<void> commitVolumeCopy(
@@ -2591,8 +2614,12 @@ class _RawIndexedDbBackend
           tx.fail(KeyConflictError(key, conflictsWith: key));
           return;
         }
-        store.put(_volumeRecord(name, form, carried: carried), rowKey.toJS);
-        store.delete(tombstoneKey.toJS);
+        tx.put(
+          indexedDbReservedStore,
+          _volumeRecord(name, form, carried: carried),
+          rowKey.toJS,
+        );
+        tx.delete(indexedDbReservedStore, tombstoneKey.toJS);
       });
     });
   }, counts: false);

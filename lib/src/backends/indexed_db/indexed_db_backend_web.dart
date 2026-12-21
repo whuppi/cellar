@@ -14,6 +14,7 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_ladder.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_door.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_record.dart';
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
@@ -1253,8 +1254,87 @@ class _WriteTx implements OldTx {
 
   web.DOMException? _requestError;
 
+  /// The name of the database this transaction runs in.
+  String get _database => _tx.db.name;
+
   @override
   web.IDBObjectStore store(String name) => _tx.objectStore(name);
+
+  /// Writes [value] at [key] of [store], after the row's name passes the
+  /// IndexedDB spec: the only raw put of a store write.
+  @override
+  void put(String store, JSAny? value, JSAny key) {
+    checkIndexedDbWrite(_database, store, key.dartify(), call: 'put');
+    _tx.objectStore(store).put(value, key);
+  }
+
+  /// Writes [value] to [store] at the key the value gives through the store's
+  /// own key path, after that key's row name passes the spec. The key path must
+  /// be one field name: cellar's stores have no key path, so only a copied
+  /// database's store can reach this, and any other key path is refused.
+  void putInline(String store, JSAny? value) {
+    final objectStore = _tx.objectStore(store);
+    final path = objectStore.keyPath;
+    if (path == null ||
+        !path.isA<JSString>() ||
+        value == null ||
+        !value.isA<JSObject>()) {
+      throw FormatSpecViolation('indexed_db names', [
+        '$store writes a value whose key path is not one field name: its row name cannot be checked',
+      ]);
+    }
+    final row = (value as JSObject).dartify();
+    final key = row is Map ? row[(path as JSString).toDart] : null;
+    checkIndexedDbWrite(_database, store, key, call: 'put');
+    objectStore.put(value);
+  }
+
+  /// Deletes the row at [key] of [store], after its name passes the spec.
+  @override
+  void delete(String store, JSAny key) {
+    checkIndexedDbWrite(_database, store, key.dartify(), call: 'delete');
+    _tx.objectStore(store).delete(key);
+  }
+
+  /// Deletes the rows of [store] in [range], under [prefix], after the prefix
+  /// passes the spec.
+  @override
+  void deletePrefix(String store, String prefix, web.IDBKeyRange range) {
+    checkIndexedDbPrefix(_database, store, prefix, call: 'deletePrefix');
+    _tx.objectStore(store).delete(range);
+  }
+
+  /// Deletes every row of [store], after the store passes the spec.
+  @override
+  void clear(String store) {
+    checkIndexedDbStore(_database, store, call: 'clear');
+    _tx.objectStore(store).clear();
+  }
+
+  /// Deletes the row the cursor [cursor] stands on in [store], after its
+  /// primary key's name passes the spec.
+  @override
+  void deleteAt(String store, web.IDBCursorWithValue cursor) {
+    checkIndexedDbWrite(
+      _database,
+      store,
+      cursor.primaryKey?.dartify(),
+      call: 'deleteAt',
+    );
+    cursor.delete();
+  }
+
+  /// Deletes the parts of generation [generation] of [key] in [range] of the
+  /// parts store. The name checked is the generation's first part, which every
+  /// part of the generation shares the form of.
+  void deleteGeneration(String key, String generation, web.IDBKeyRange range) {
+    checkIndexedDbWrite(_database, indexedDbPartsStore, [
+      key,
+      generation,
+      0,
+    ], call: 'deleteGeneration');
+    _tx.objectStore(indexedDbPartsStore).delete(range);
+  }
 
   @override
   void read(web.IDBRequest request, void Function(JSAny? value) then) {
@@ -1586,6 +1666,7 @@ Future<web.IDBDatabase> _createDatabase(
   ) {
     final db = request.result as web.IDBDatabase;
     for (final store in schema.stores) {
+      checkIndexedDbStore(name, store.name, call: 'createObjectStore');
       final created = db.createObjectStore(
         store.name,
         web.IDBObjectStoreParameters(
@@ -1659,12 +1740,11 @@ Future<void> _writeAllRecords(
     [store.name],
     key,
     (tx) {
-      final objectStore = tx.store(store.name);
       for (final record in records) {
         if (store.hasInlineKeys) {
-          objectStore.put(record.value);
+          tx.putInline(store.name, record.value);
         } else {
-          objectStore.put(record.value, record.key);
+          tx.put(store.name, record.value, record.key!);
         }
       }
     },

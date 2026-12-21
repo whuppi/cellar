@@ -123,6 +123,17 @@ const indexedDbFormat2_0 = StoreSpec(
   constants: {'partSize': 4194304},
   names: [
     NameRule(
+      'objectsStore',
+      pattern: r'^objects$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule('partsStore', pattern: r'^parts$', nameClass: NameClass.reserved),
+    NameRule(
+      'reservedStore',
+      pattern: r'^reserved$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
       'objects',
       pattern: r'^objects/.+$',
       nameClass: NameClass.owned,
@@ -166,6 +177,13 @@ const indexedDbFormat2_0 = StoreSpec(
       pattern: _volumeDatabaseName,
       nameClass: NameClass.owned,
     ),
+    // A store inside a volume: the engine's whole database, which a copy
+    // reproduces store by store. The database itself is `volumeDatabase`.
+    NameRule(
+      'volumeInterior',
+      pattern: r'^databases/[^/]+__volume__[0-9a-f]{16}/.+$',
+      nameClass: NameClass.volumeInterior,
+    ),
     NameRule(
       'opfsVolume',
       pattern: _opfsVolumeName,
@@ -185,9 +203,10 @@ const indexedDbFormat2_0 = StoreSpec(
   // The 1.0.0 layout, read and drained by the 1.0.0 reader and never written by
   // this build: its `files` store rows, manifests and chunk rows.
   carries: [
+    NameRule('filesStore', pattern: r'^files$', nameClass: NameClass.transient),
     NameRule(
       'filesRow',
-      pattern: r'^files/.+$',
+      pattern: r'^files/(?!.+__manifest$)(?!.+__g[0-9]+__c[0-9]+$).+$',
       nameClass: NameClass.transient,
     ),
     NameRule(

@@ -26,8 +26,8 @@ String _hex(Random rng, int bytes) => [
 ].join();
 
 void registerFileSystemStrangerTests() {
-  test('strangers in the reserved folder survive every object operation and a '
-      'clearBucket deletes them', () async {
+  test('strangers in the reserved folder survive every object operation and '
+      'clearBucket, which removes the objects and cellar\'s own reserved files', () async {
     final temp = await makeTempDir('cellar_stranger_');
     addTearDown(() => temp.delete(recursive: true));
     final bucket = Directory('${temp.path}/main')..createSync(recursive: true);
@@ -123,20 +123,16 @@ void registerFileSystemStrangerTests() {
     await backend.capabilities.leftovers!.sweep();
     await expectStrangersIntact();
 
-    // The explicit clear of the whole bucket deletes them.
+    // The explicit clear of the whole bucket removes the objects and cellar's
+    // own reserved files. A name in the reserved folder that this build's spec
+    // does not list is a newer minor's, and it survives the clear too.
     await cellar.clearBucket('main');
     await expectLater(cellar.listKeys(''), completion(isEmpty));
-    for (final path in [...strangers.keys, ...folders]) {
-      expect(
-        File('${reserved.path}/$path').existsSync(),
-        isFalse,
-        reason: '$path survived clearBucket',
-      );
-      expect(
-        Directory('${reserved.path}/$path').existsSync(),
-        isFalse,
-        reason: '$path survived clearBucket',
-      );
-    }
+    expect(
+      File('${reserved.path}/clock').existsSync(),
+      isFalse,
+      reason: 'cellar\'s clock survived clearBucket',
+    );
+    await expectStrangersIntact();
   }, timeout: t(60));
 }

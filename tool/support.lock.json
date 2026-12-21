@@ -1002,6 +1002,22 @@
       }
     },
     {
+      "call": "web member IDBCursor.primaryKey",
+      "key": "api.IDBCursor.primaryKey",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8",
+        "edge": "12",
+        "opera": "15",
+        "samsunginternet_android": "1.5",
+        "webview_android": "4.4",
+        "firefox_android": "22"
+      }
+    },
+    {
       "call": "web member IDBCursorWithValue.value",
       "key": "api.IDBCursorWithValue.value",
       "since": {
@@ -1036,6 +1052,22 @@
     {
       "call": "web member IDBDatabase.createObjectStore",
       "key": "api.IDBDatabase.createObjectStore",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8",
+        "edge": "12",
+        "opera": "15",
+        "samsunginternet_android": "1.5",
+        "webview_android": "4.4",
+        "firefox_android": "22"
+      }
+    },
+    {
+      "call": "web member IDBDatabase.name",
+      "key": "api.IDBDatabase.name",
       "since": {
         "chrome": "23",
         "chrome_android": "25",
@@ -1452,6 +1484,22 @@
     {
       "call": "web member IDBTransaction.abort",
       "key": "api.IDBTransaction.abort",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8",
+        "edge": "12",
+        "opera": "15",
+        "samsunginternet_android": "1.5",
+        "webview_android": "4.4",
+        "firefox_android": "22"
+      }
+    },
+    {
+      "call": "web member IDBTransaction.db",
+      "key": "api.IDBTransaction.db",
       "since": {
         "chrome": "23",
         "chrome_android": "25",

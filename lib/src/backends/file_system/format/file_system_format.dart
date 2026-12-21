@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
@@ -149,7 +150,7 @@ void refuseNewerFileSystemFormatMark(
 /// the bucket's [durability] as an object commit is. A failed step removes the
 /// temp and rethrows.
 Future<void> writeFileSystemFormatMark(
-  FileSystemOs os,
+  SpecCheckedFileSystemOs os,
   String reservedFolder, {
   required int version,
   required int born,
@@ -191,7 +192,7 @@ Future<void> writeFileSystemFormatMark(
 /// or [version] when [born] is absent. A crash mid-write leaves the old mark in
 /// force and a temp the open sweep removes.
 Future<void> writeFileSystemFormatVersion(
-  FileSystemOs os,
+  SpecCheckedFileSystemOs os,
   String reservedFolder,
   int version, {
   required String tempName,

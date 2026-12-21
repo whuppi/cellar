@@ -72,9 +72,11 @@ Every call the code makes outside the package, and the first version that has it
 | `member IDBCursor.continue_` | `api.IDBCursor.continue` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBCursor.delete` | `api.IDBCursor.delete` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBCursor.key` | `api.IDBCursor.key` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBCursor.primaryKey` | `api.IDBCursor.primaryKey` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBCursorWithValue.value` | `api.IDBCursorWithValue.value` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.close` | `api.IDBDatabase.close` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBDatabase.name` | `api.IDBDatabase.name` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.objectStoreNames` | `api.IDBDatabase.objectStoreNames` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.version` | `api.IDBDatabase.version` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
@@ -101,6 +103,7 @@ Every call the code makes outside the package, and the first version that has it
 | `member IDBRequest.result` | `api.IDBRequest.result` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBRequest.transaction` | `api.IDBRequest.transaction` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBTransaction.abort` | `api.IDBTransaction.abort` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBTransaction.db` | `api.IDBTransaction.db` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBTransaction.error` | `api.IDBTransaction.error` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBTransaction.objectStore` | `api.IDBTransaction.objectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBVersionChangeEvent.oldVersion` | `api.IDBVersionChangeEvent.oldVersion` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |

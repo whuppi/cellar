@@ -134,6 +134,12 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web member IDBCursor.primaryKey',
+    owner: 'IDBCursor.prototype',
+    property: 'primaryKey',
+    excepted: false,
+  ),
+  (
     call: 'web member IDBCursorWithValue.value',
     owner: 'IDBCursorWithValue.prototype',
     property: 'value',
@@ -149,6 +155,12 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web member IDBDatabase.createObjectStore',
     owner: 'IDBDatabase.prototype',
     property: 'createObjectStore',
+    excepted: false,
+  ),
+  (
+    call: 'web member IDBDatabase.name',
+    owner: 'IDBDatabase.prototype',
+    property: 'name',
     excepted: false,
   ),
   (
@@ -305,6 +317,12 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web member IDBTransaction.abort',
     owner: 'IDBTransaction.prototype',
     property: 'abort',
+    excepted: false,
+  ),
+  (
+    call: 'web member IDBTransaction.db',
+    owner: 'IDBTransaction.prototype',
+    property: 'db',
     excepted: false,
   ),
   (

@@ -1097,6 +1097,26 @@ final class _NeverOldTx implements OldTx {
       throw StateError('the base transaction was reached for $name');
 
   @override
+  void put(String store, JSAny? value, JSAny key) =>
+      throw StateError('the base transaction was reached for put $store');
+
+  @override
+  void delete(String store, JSAny key) =>
+      throw StateError('the base transaction was reached for delete $store');
+
+  @override
+  void deletePrefix(String store, String prefix, web.IDBKeyRange range) =>
+      throw StateError('the base transaction was reached for deletePrefix');
+
+  @override
+  void clear(String store) =>
+      throw StateError('the base transaction was reached for clear $store');
+
+  @override
+  void deleteAt(String store, web.IDBCursorWithValue cursor) =>
+      throw StateError('the base transaction was reached for deleteAt $store');
+
+  @override
   void read(web.IDBRequest request, void Function(JSAny? value) then) {}
 
   @override

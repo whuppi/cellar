@@ -8,9 +8,12 @@ import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
 import 'package:cellar/src/backends/file_system/format/file_system_steps.dart'
     show isCellarOwnedSidecar, runFileSystemSchemaRungs;
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
+import 'package:cellar/src/format/name_check.dart' show ruleFor;
 import 'package:cellar/src/format/record_check.dart' show Carried;
+import 'package:cellar/src/format/specs.dart' show formatSpecs;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/native_io.dart';
+import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
 import 'package:cellar/src/core/age_stamper.dart';
 import 'package:cellar/src/core/backend_capabilities.dart';
@@ -194,7 +197,10 @@ class FileSystemBackend
     String? ownerId,
     this._lockWait = storeLockWait,
     this._onNotice,
-  }) : _os = os ?? FileSystemOs.current(),
+  }) : _os = SpecCheckedFileSystemOs(
+         os ?? FileSystemOs.current(),
+         base: _baseDir,
+       ),
        _nonce = tempName ?? _randomTempName,
        _ownerId = ownerId ?? _randomTempName() {
     nativeIo.acquire();
@@ -264,7 +270,7 @@ class FileSystemBackend
 
   final String _baseDir;
   final bool _excludeFromBackup;
-  final FileSystemOs _os;
+  final SpecCheckedFileSystemOs _os;
   final String Function() _nonce;
 
   /// The name of a new write temp, a staging folder: the owner's id, then a
@@ -2185,8 +2191,18 @@ class FileSystemBackend
     if (refused.isNotEmpty) throw VolumeInUseError(refused);
   }
 
-  /// Removes everything in the reserved folder except the lock and owner
-  /// files live instances hold, keeping the folders of refused volumes.
+  /// Whether the current file-system spec lists the entry [name] of the
+  /// reserved folder.
+  static bool _listedInReserved(String name) =>
+      ruleFor(
+        formatSpecs['file_system']!.last,
+        '${keys.reservedFolderName}/$name',
+      ) !=
+      null;
+
+  /// Removes everything in the reserved folder that the spec lists, except the
+  /// lock and owner files live instances hold, keeping the folders of refused
+  /// volumes. A name the spec does not list is left where it is.
   Future<void> _clearReserved(List<String> refused) async {
     if (!await _os.folderExists(_reservedFolder)) return;
     final changed = <String>{};
@@ -2198,6 +2214,8 @@ class FileSystemBackend
     )) {
       final name = _keyForm(entry.path).split('/').last;
       if (name == 'locks' || name == _ownersFolderName) continue;
+      // A name the spec does not list is a newer minor's: it is left alone.
+      if (!_listedInReserved(name)) continue;
       if (entry.isFile) {
         files.add(entry.path);
       } else if (name == _volumesFolderName && kept.isNotEmpty) {
@@ -3665,7 +3683,7 @@ class FileSystemBackend
       for (final entry in entries) {
         final path = '$staging${_keyForm(entry.path).substring(root.length)}';
         if (entry.isFile) {
-          await _os.copyFile(entry.path, path);
+          await dest._os.copyFile(entry.path, path);
           copied.add(path);
         } else {
           await dest._os.createFolder(path);
@@ -3841,7 +3859,7 @@ class FileSystemBackend
     final target = '$folder/.v${_randomTempName()}';
     await dest._flushCreated(await dest._os.createFolder(folder));
     try {
-      await _os.renameFolder(source, target);
+      await _os.renameFolderInto(dest._os, source, target);
     } on FileSystemException catch (error, stack) {
       if (_os.isFolderInUse(error)) throw VolumeInUseError([key]);
       if (!_os.isCrossDevice(error)) Error.throwWithStackTrace(error, stack);
