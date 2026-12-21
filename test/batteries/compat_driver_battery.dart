@@ -1,6 +1,6 @@
 /// The compat driver: seeded op runs checked against the model. Every runner
 /// registers the same tests; a runner adds the backend it can build, through
-/// [CompatBackendMaker].
+/// [CompatBackendMaker], and names the command that replays one seed.
 library;
 
 import 'dart:convert';
@@ -18,22 +18,83 @@ import '../../tool/compat/core/text.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/timeouts.dart';
 
-/// The seeds of a run, and the ops each seed runs.
-const int compatSeedCount = 30;
+/// The ops each seed runs.
 const int compatOpCount = 300;
+
+/// The seeds a run holds when no spec is given: 1 to 4, and the rotating seed
+/// when one is given.
+const List<int> compatDefaultSeeds = [1, 2, 3, 4];
+
+/// The seeds named by a spec. `N` is seeds 1 to N, `a..b` a range, `a,b,c` a
+/// list. Throws [FormatException] for anything else.
+List<int> parseCompatSeeds(String spec) {
+  final text = spec.trim();
+  if (text.contains('..')) {
+    final ends = text.split('..');
+    if (ends.length != 2) throw FormatException('not a range: "$spec"');
+    final from = _seed(ends[0], spec);
+    final to = _seed(ends[1], spec);
+    if (from > to) throw FormatException('an empty range: "$spec"');
+    return [for (var seed = from; seed <= to; seed++) seed];
+  }
+  if (text.contains(',')) {
+    return [for (final part in text.split(',')) _seed(part, spec)];
+  }
+  final count = _seed(text, spec);
+  return [for (var seed = 1; seed <= count; seed++) seed];
+}
+
+int _seed(String part, String spec) {
+  final value = int.tryParse(part.trim());
+  if (value == null || value < 1) {
+    throw FormatException(
+      '"$part" is not a seed (a whole number from 1) in "$spec"',
+    );
+  }
+  return value;
+}
+
+/// The seeds a run holds: the parsed [spec] when one is given; otherwise
+/// [compatDefaultSeeds] and the [rotating] seed, when one is given. A seed is
+/// never chosen from the clock, so a failure always replays.
+List<int> compatSeedSet({required String spec, required String rotating}) {
+  if (spec.trim().isNotEmpty) return parseCompatSeeds(spec);
+  final seeds = [...compatDefaultSeeds];
+  if (rotating.trim().isNotEmpty) {
+    final extra = _seed(rotating, 'CELLAR_COMPAT_ROTATING=$rotating');
+    if (!seeds.contains(extra)) seeds.add(extra);
+  }
+  return seeds;
+}
+
+/// The command that replays one seed, for a runner, as a function of the seed.
+typedef CompatReplay = String Function(int seed);
 
 /// A backend built for one seed, and the clean-up that removes what it made.
 typedef CompatBackendMaker =
     Future<({StorageBackend backend, Future<void> Function() cleanUp})>
     Function(int seed);
 
+/// The failure message for [divergence] at [seed]: the seed, the op index, and
+/// the command that replays the seed.
+String compatFailure({
+  required String label,
+  required int seed,
+  required Divergence divergence,
+  required CompatReplay replay,
+}) =>
+    '$label, seed $seed, op ${divergence.index}\n'
+    '$divergence\n'
+    'replay: ${replay(seed)}';
+
 /// Runs seed [seed] on the backend [make] builds, and fails with the first
 /// divergence from the model, or with unequal final dumps.
-Future<void> runCompatSeed(
-  String label,
-  int seed,
-  CompatBackendMaker make,
-) async {
+Future<void> runCompatSeed({
+  required String label,
+  required int seed,
+  required CompatBackendMaker make,
+  required CompatReplay replay,
+}) async {
   final made = await make(seed);
   final cellar = Cellar.withBackends({
     'default': made.backend,
@@ -45,7 +106,16 @@ Future<void> runCompatSeed(
       store,
       generateOps(seed, compatOpCount),
     );
-    expect(divergence, isNull, reason: '$label, seed $seed: $divergence');
+    if (divergence != null) {
+      fail(
+        compatFailure(
+          label: label,
+          seed: seed,
+          divergence: divergence,
+          replay: replay,
+        ),
+      );
+    }
   } finally {
     await store.dispose();
     await made.backend.dispose();
@@ -53,13 +123,20 @@ Future<void> runCompatSeed(
   }
 }
 
-/// Registers one test per seed for [label], the backend [make] builds.
-void registerCompatDriverTests(String label, CompatBackendMaker make) {
+/// Registers one test per seed in [seeds] for [label], the backend [make]
+/// builds.
+void registerCompatDriverTests({
+  required String label,
+  required List<int> seeds,
+  required CompatBackendMaker make,
+  required CompatReplay replay,
+}) {
   group('compat driver on $label', () {
-    for (var seed = 1; seed <= compatSeedCount; seed++) {
+    for (final seed in seeds) {
       test(
         'seed $seed: $compatOpCount ops agree with the model and the final dumps match',
-        () => runCompatSeed(label, seed, make),
+        () =>
+            runCompatSeed(label: label, seed: seed, make: make, replay: replay),
         timeout: t(60),
       );
     }
@@ -132,15 +209,21 @@ final class _DroppingMetadataStore implements CompatStore {
   Future<void> dispose() => _inner.dispose();
 }
 
-/// The tests every runner holds: the in-memory backend over every seed, the
-/// pinned text of seed 1's first ops, and the red samples.
-void registerCompatSharedTests() {
+/// The tests every runner holds: the in-memory backend over [seeds], the pinned
+/// text of seed 1's first ops, the hash vectors, the seed parser, and the red
+/// samples. [replay] names the command for an in-memory failure.
+void registerCompatSharedTests({
+  required List<int> seeds,
+  required CompatReplay replay,
+}) {
   registerCompatDriverTests(
-    'InMemoryBackend',
-    (seed) async => (backend: InMemoryBackend(), cleanUp: () async {}),
+    label: 'InMemoryBackend',
+    seeds: seeds,
+    make: (seed) async => (backend: InMemoryBackend(), cleanUp: () async {}),
+    replay: replay,
   );
 
-  group('compat generator and checker', () {
+  group('compat generator, parser and checker', () {
     test('the hashes match their published vectors, and a pinned body hashes '
         'the same on every compiler', () {
       Uint8List text(String s) => Uint8List.fromList(utf8.encode(s));
@@ -164,11 +247,55 @@ void registerCompatSharedTests() {
       expect(ops.join('\n'), _pinnedSeedOne);
     }, timeout: t(10));
 
+    test('a seed spec is N, a..b, or a comma list; the default is 1 to 4 plus '
+        'the rotating seed', () {
+      expect(parseCompatSeeds('3'), [1, 2, 3]);
+      expect(parseCompatSeeds('2..4'), [2, 3, 4]);
+      expect(parseCompatSeeds('1,5,9'), [1, 5, 9]);
+      expect(compatSeedSet(spec: '', rotating: ''), [1, 2, 3, 4]);
+      expect(compatSeedSet(spec: '', rotating: '77'), [1, 2, 3, 4, 77]);
+      expect(compatSeedSet(spec: '', rotating: '2'), [1, 2, 3, 4]);
+      expect(compatSeedSet(spec: '6', rotating: '77'), [1, 2, 3, 4, 5, 6]);
+    });
+
+    test('a bad seed spec is refused, never read as a seed set', () {
+      expect(() => parseCompatSeeds('0'), throwsFormatException);
+      expect(() => parseCompatSeeds('5..3'), throwsFormatException);
+      expect(() => parseCompatSeeds('x'), throwsFormatException);
+      expect(() => parseCompatSeeds('1..2..3'), throwsFormatException);
+      expect(
+        () => compatSeedSet(spec: '', rotating: '0'),
+        throwsFormatException,
+      );
+    });
+
+    test('a failure names the seed, the op index and the replay command', () {
+      final message = compatFailure(
+        label: 'InMemoryBackend',
+        seed: 7,
+        divergence: const Divergence(
+          index: 12,
+          description: 'head b',
+          expected: 'absent',
+          actual: 'info size=1',
+        ),
+        replay: (seed) =>
+            'CELLAR_COMPAT_SEEDS=$seed dart test test/runners/native_runner_test.dart -n compat',
+      );
+      expect(message, contains('seed 7, op 12'));
+      expect(
+        message,
+        contains(
+          'replay: CELLAR_COMPAT_SEEDS=7 dart test test/runners/native_runner_test.dart -n compat',
+        ),
+      );
+    });
+
     test('a store that drops the metadata of every 50th write is reported at '
         'the head that shows it', () async {
-      // Write 50 drops the metadata of `b`; the head of `b` at index 50 is the
-      // first op that can show it. Seed 1 is not used: it may overwrite the
-      // key before any head or the final dump sees the loss.
+      // Write 50 drops the metadata of `b`; the head of `b` at index 50 is
+      // the first op that can show it. Seed 1 is not used: it may overwrite
+      // the key before any head or the final dump sees the loss.
       final ops = <Op>[
         for (var i = 0; i < 49; i++) const WriteOp('a', 1, 0, null, {}),
         const WriteOp('b', 10, 1, 'text/plain', {'color': 'red'}),

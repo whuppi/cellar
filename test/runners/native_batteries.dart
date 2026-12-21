@@ -15,6 +15,7 @@ import '../batteries/changes_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/compat_driver_battery.dart';
+import '../platform/native/compat_driver_native.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
@@ -149,7 +150,12 @@ void registerNativeBatteries() {
   }, seeds: 10);
   runPartStoreBattery();
   registerPartStoreSpecTests();
-  registerCompatSharedTests();
+  registerCompatSharedTests(
+    seeds: compatSeedsFromEnvironment(),
+    replay: (seed) =>
+        'CELLAR_COMPAT_SEEDS=$seed dart test '
+        'test/runners/native_runner_test.dart -n compat',
+  );
   registerStoreValidatorTests();
   registerRecordBuildTests();
   registerNameCheckTests();

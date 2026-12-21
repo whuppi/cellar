@@ -26,7 +26,7 @@ VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
-        test test-unit test-web test-device test-tools test-downgrade test-example test-byob verify-example \
+        test test-unit test-web test-compat-long test-device test-tools test-downgrade test-example test-byob verify-example \
         verify-fixture-birth ask-mutation clean
 
 # ═══════════════════════════════════════════════════════════════════
@@ -347,9 +347,18 @@ test-guards: words-guard
 #                  only suites (IndexedDB, Blob URLs) — `dart test`, NOT
 #                  `flutter test --platform chrome` (CanvasKit hang; see
 #                  dart_test.yaml).
+# make test-compat-long  The compat driver alone, on the VM runners, with seeds
+#                  1 to 200 (CELLAR_COMPAT_SEEDS=1..200). Without a seed spec
+#                  the driver runs seeds 1 to 4, plus CELLAR_COMPAT_ROTATING
+#                  when that is set; CELLAR_COMPAT_SEEDS takes N, a..b or a,b.
+#                  The browser runner has no seed input yet.
 # ═══════════════════════════════════════════════════════════════════
 
 test: test-unit test-web
+
+test-compat-long:
+	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat
+	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -n compat
 
 # Every offline test of the tool scripts: each *_test.sh under tool/ that git
 # lists (tracked or new), in path order, one at a time; the first failure stops.
