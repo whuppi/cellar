@@ -34,10 +34,11 @@ Future<Uint8List> packFolder(String folder) async {
 }
 
 /// Unpacks [gz], a gzipped pack, into [folder], which must not hold the store
-/// yet. Each file gets its recorded modification time, then each folder, deepest
-/// first, since writing an entry changes its folder's time. Folder times are set
-/// with `touch -d`, which keeps microseconds on macOS; `dart:io` has no setter
-/// for a folder. A time that cannot be set throws.
+/// yet. Each file gets its recorded modification time. A folder's recorded time
+/// is not restored: no decision in lib/ reads a folder's time (the only read is
+/// `statFolder` in `file_system_os.dart`, and nothing calls it; check with
+/// `grep -rn statFolder lib`), so restoring it would need a platform-specific
+/// tool for no effect. The pack still holds it.
 Future<void> unpackInto(Uint8List gz, String folder) async {
   final base = folder.endsWith('/')
       ? folder.substring(0, folder.length - 1)
@@ -56,27 +57,7 @@ Future<void> unpackInto(Uint8List gz, String folder) async {
     if (entry.isFolder) continue;
     File('$base/${entry.path}').setLastModifiedSync(_utc(entry.modifiedMicros));
   }
-  final folders = [
-    for (final entry in entries)
-      if (entry.isFolder) entry,
-  ]..sort((a, b) => _depth(b.path).compareTo(_depth(a.path)));
-  for (final entry in folders) {
-    final local = _utc(entry.modifiedMicros).toLocal().toIso8601String();
-    final result = Process.runSync('touch', [
-      '-m',
-      '-d',
-      local,
-      '$base/${entry.path}',
-    ]);
-    if (result.exitCode != 0) {
-      throw StateError(
-        'touch could not set the time of ${entry.path}: ${result.stderr}',
-      );
-    }
-  }
 }
 
 DateTime _utc(int micros) =>
     DateTime.fromMicrosecondsSinceEpoch(micros, isUtc: true);
-
-int _depth(String path) => '/'.allMatches(path).length;

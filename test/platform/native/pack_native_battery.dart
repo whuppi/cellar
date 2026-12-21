@@ -69,15 +69,18 @@ void registerPackNativeTests() {
       // Unpack into a fresh folder, with the times.
       await unpackInto(packed, unpacked);
 
-      // (a) every file's bytes and modification time, and every folder's time,
-      // equal the original's.
+      // (a) every folder and file is there, and every file's bytes and
+      // modification time equal the original's. A folder's time is not
+      // restored (see unpackInto).
       final original = await _tree(source.path);
       final copy = await _tree(unpacked);
       expect(copy.keys.toSet(), original.keys.toSet());
       for (final entry in original.entries) {
         final (bytes, micros) = copy[entry.key]!;
         expect(bytes, entry.value.$1, reason: '${entry.key} bytes');
-        expect(micros, entry.value.$2, reason: '${entry.key} time');
+        if (entry.value.$1 != null) {
+          expect(micros, entry.value.$2, reason: '${entry.key} time');
+        }
       }
 
       // (b) today's code opens the unpacked store and its dump is the same.
