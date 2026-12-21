@@ -1327,6 +1327,30 @@ void runIndexedDbStorageBattery() {
       expect(moved.containsKey('other'), isFalse);
       expect(await rawObjectRecord(name, 'src'), isNull);
     }, timeout: t(30));
+
+    test('a copy onto a key that holds an object with another field has '
+        'neither', () async {
+      final name = _name('f3_copy_onto');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      await backend.write(
+        'src',
+        _bytes(10),
+        const WriteOptions(contentType: 'text/plain', metadata: {'m': '1'}),
+      );
+      final source = (await rawObjectRecord(name, 'src'))!
+        ..['futureField'] = 'kept';
+      await rawPut(name, 'objects', 'src'.toJS, source.jsify() as JSObject);
+      await backend.write('dst', _bytes(3));
+      final dest = (await rawObjectRecord(name, 'dst'))!..['other'] = 2;
+      await rawPut(name, 'objects', 'dst'.toJS, dest.jsify() as JSObject);
+
+      await backend.copy('src', 'dst');
+
+      final copied = (await rawObjectRecord(name, 'dst'))!;
+      expect(copied.containsKey('futureField'), isFalse);
+      expect(copied.containsKey('other'), isFalse);
+    }, timeout: t(30));
   });
 
   group('a store newer than this build', () {

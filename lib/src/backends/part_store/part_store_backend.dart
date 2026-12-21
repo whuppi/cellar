@@ -289,10 +289,8 @@ class PartStoreBackend
     required DateTime writtenAt,
     DateTime? agedFrom,
     int? crc32,
-    Map<String, Object?> extra = const {},
   }) {
     final bytes = _encode({
-      ...extra,
       _fVersion: partStoreFormatVersion,
       _fRev: _newRev(),
       _fGeneration: generation,
@@ -701,7 +699,6 @@ class PartStoreBackend
     bool ifAbsent = false,
     String? ifMatch,
     int? recordPartSize,
-    Map<String, Object?> extra = const {},
   }) async {
     if (ifAbsent || ifMatch != null) {
       _checkCaller(
@@ -742,7 +739,6 @@ class PartStoreBackend
             writtenAt: systemClock.now().toUtc(),
             agedFrom: agedFrom,
             crc32: written.crc32,
-            extra: {...?replaced?.raw, ...extra},
           );
           final before = replaced?.size ?? 0;
           _reports.changing(key, before: before);
@@ -1158,9 +1154,6 @@ class PartStoreBackend
         contentType: rec.contentType,
         metadata: rec.metadata,
         recordPartSize: rec.partSize,
-        // A copy is a new object: it keeps the fields this build does not
-        // know, never the source's age stamp.
-        extra: {...rec.raw}..remove(_fAgedFrom),
         fill: (token, put) async {
           for (var i = 0; i < rec.partCount; i++) {
             await put(i, await _readPart(sourceKey, rec, i));

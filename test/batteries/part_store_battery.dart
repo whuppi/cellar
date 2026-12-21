@@ -457,57 +457,97 @@ void runPartStoreBattery() {
       expect(await backend.exists('from'), isFalse);
     });
 
+    Future<Map<String, Object?>> rawOf(String key) async =>
+        (jsonDecode(utf8.decode((await store.readRecord(key))!.value)) as Map)
+            .cast<String, Object?>();
+
+    Future<void> plant(String key, Map<String, Object?> fields) async {
+      final record = await store.readRecord(key);
+      final raw = (jsonDecode(
+        utf8.decode(record!.value),
+      ) as Map).cast<String, Object?>()..addAll(fields);
+      await store.writeRecord(
+        key,
+        Uint8List.fromList(utf8.encode(jsonEncode(raw))),
+        ifRev: record.etag,
+      );
+    }
+
     test(
-      'F3: rewriting a record keeps fields the engine does not know',
+      'F3: an in-place change keeps the fields the engine does not know',
       () async {
         await backend.write(
           'a',
           seq(100),
           const WriteOptions(metadata: {'m': '1'}),
         );
-        final record = await store.readRecord('a');
-        final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
-            .cast<String, Object?>();
-        raw['futureField'] = 'kept';
-        await store.writeRecord(
-          'a',
-          Uint8List.fromList(utf8.encode(jsonEncode(raw))),
-          ifRev: record.etag,
-        );
+        await plant('a', {'futureField': 'kept'});
+
         await backend.replaceMetadata('a', metadata: {'m': '2'});
         await backend.stamp(
           'a',
           agedFrom: DateTime.utc(2024),
           ifMatch: (await backend.head('a'))!.etag!,
         );
-        final after = await store.readRecord('a');
-        final decoded = (jsonDecode(utf8.decode(after!.value)) as Map)
-            .cast<String, Object?>();
-        expect(decoded['futureField'], 'kept');
+
+        expect((await rawOf('a'))['futureField'], 'kept');
         expect((await backend.head('a'))!.metadata, {'m': '2'});
+      },
+    );
 
-        // A write over the record, a copy and a move keep the field too.
-        await backend.write(
-          'a',
-          seq(80),
-          const WriteOptions(metadata: {'m': '3'}),
-        );
-        final rewritten = (jsonDecode(
-          utf8.decode((await store.readRecord('a'))!.value),
-        ) as Map).cast<String, Object?>();
-        expect(rewritten['futureField'], 'kept', reason: 'a write over it');
+    test('F3: a write over the key drops the field: a new object is born with '
+        'none', () async {
+      await backend.write('a', seq(100));
+      await plant('a', {'futureField': 'kept'});
 
-        await backend.copy('a', 'c');
-        final copied = (jsonDecode(
-          utf8.decode((await store.readRecord('c'))!.value),
-        ) as Map).cast<String, Object?>();
-        expect(copied['futureField'], 'kept', reason: 'a copy');
+      await backend.write(
+        'a',
+        seq(80),
+        const WriteOptions(metadata: {'m': '3'}),
+      );
 
-        await backend.move('c', 'm');
-        final moved = (jsonDecode(
-          utf8.decode((await store.readRecord('m'))!.value),
-        ) as Map).cast<String, Object?>();
-        expect(moved['futureField'], 'kept', reason: 'a move');
+      expect((await rawOf('a')).containsKey('futureField'), isFalse);
+    });
+
+    test('F3: a copy starts with none, and the source keeps its own', () async {
+      await backend.write('a', seq(100));
+      await plant('a', {'futureField': 'kept'});
+
+      await backend.copy('a', 'c');
+
+      expect((await rawOf('c')).containsKey('futureField'), isFalse);
+      expect((await rawOf('a'))['futureField'], 'kept');
+    });
+
+    test('F3: a copy onto a key that holds an object with another field has '
+        'neither', () async {
+      await backend.write('a', seq(100));
+      await plant('a', {'futureField': 'kept'});
+      await backend.write('c', seq(50));
+      await plant('c', {'other': 2});
+
+      await backend.copy('a', 'c');
+
+      final copied = await rawOf('c');
+      expect(copied.containsKey('futureField'), isFalse);
+      expect(copied.containsKey('other'), isFalse);
+    });
+
+    test(
+      'F3: a move carries the source\'s field and none of the destination\'s, '
+      'onto a key that already holds an object',
+      () async {
+        await backend.write('a', seq(100));
+        await plant('a', {'futureField': 'kept'});
+        await backend.write('m', seq(50));
+        await plant('m', {'other': 2});
+
+        await backend.move('a', 'm');
+
+        final moved = await rawOf('m');
+        expect(moved['futureField'], 'kept');
+        expect(moved.containsKey('other'), isFalse);
+        expect(await backend.exists('a'), isFalse);
       },
     );
 

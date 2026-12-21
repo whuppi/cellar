@@ -835,5 +835,32 @@ void registerFileSystemSidecarTests() {
         expect(await disk.fileExists('/store/gone.meta.json'), isFalse);
       },
     );
+
+    test('a copy onto a key that holds an object with another field has '
+        'neither', () async {
+      await backend.write(
+        'src',
+        oldBody,
+        const WriteOptions(contentType: oldType, metadata: oldMeta),
+      );
+      await plantFuture('src');
+      await backend.write(
+        'dst',
+        newBody,
+        const WriteOptions(contentType: newType, metadata: newMeta),
+      );
+      final dst = await sidecarJson('dst');
+      dst['other'] = 2;
+      await disk.writeFile(
+        '/store/dst.meta.json',
+        Uint8List.fromList(utf8.encode(jsonEncode(dst))),
+      );
+
+      await backend.copy('src', 'dst');
+
+      final copied = await sidecarJson('dst');
+      expect(copied.containsKey('futureField'), isFalse);
+      expect(copied.containsKey('other'), isFalse);
+    });
   });
 }
