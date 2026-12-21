@@ -3953,6 +3953,23 @@ Future<void> fileSystemBackendQueued(Object backend, String key, int count) {
   return keyQueueWhenWaiting(target._queue, target._file(key), count);
 }
 
+/// Whether the owner [owner] of [backend]'s bucket is gone by the open sweep's
+/// own check. It changes the bucket when the owner is gone: its lock is
+/// released and its owner file removed, so a test calls it only after an open
+/// sweep has run. Only the VM tests call it, through this file's src path, as
+/// the other test members of this file do.
+@visibleForTesting
+Future<bool> fileSystemBackendOwnerIsGone(
+  FileSystemBackend backend,
+  String owner,
+) => backend._ownerIsDead(owner);
+
+/// The owner a leftover's [name] carries, by the open sweep's own rule; null
+/// when the name carries none. Only the VM tests call it, as
+/// [fileSystemBackendOwnerIsGone] is called.
+@visibleForTesting
+String? fileSystemOwnerOfName(String name) => FileSystemBackend._ownerOf(name);
+
 /// A [FileSystemBackend] whose OS seam, lock wait, temp names and owner id are
 /// the caller's. Only the VM tests call it, through this file's src path: the
 /// public libraries never export it, and the conditional pair's stub does not

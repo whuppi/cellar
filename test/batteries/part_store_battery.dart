@@ -10,6 +10,7 @@ import 'package:cellar/src/backends/part_store/format/part_store_format.dart'
     show decodePartStoreFormatMark, encodePartStoreFormatMark;
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey, partStoreSettled;
+import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
 import 'package:cellar/src/event_loop/event_loop.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
@@ -23,6 +24,92 @@ const _limit = 64 * 1024;
 
 Uint8List seq(int n, [int salt = 0]) =>
     Uint8List.fromList(List.generate(n, (i) => (i + salt) % 251));
+
+/// A [PartStore] that counts the calls that change the store, and forwards
+/// every call to [_inner].
+final class _CountingPartStore implements PartStore {
+  _CountingPartStore(this._inner);
+
+  final PartStore _inner;
+
+  /// The calls that would change a record or a part so far.
+  int changes = 0;
+
+  @override
+  int get maxValueBytes => _inner.maxValueBytes;
+
+  @override
+  bool get conditions => _inner.conditions;
+
+  @override
+  PartHolds? get holds => _inner.holds;
+
+  @override
+  Future<PartRecord?> readRecord(String key) => _inner.readRecord(key);
+
+  @override
+  Future<String?> writeRecord(
+    String key,
+    Uint8List value, {
+    String? ifRev,
+    bool ifAbsent = false,
+  }) {
+    changes++;
+    return _inner.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+  }
+
+  @override
+  Future<void> deleteRecord(String key, {String? ifRev}) {
+    changes++;
+    return _inner.deleteRecord(key, ifRev: ifRev);
+  }
+
+  @override
+  Future<PartKeyPage> listRecords(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) => _inner.listRecords(prefix, cursor: cursor, limit: limit);
+
+  @override
+  Future<void> putPart(String generation, int index, Uint8List bytes) {
+    changes++;
+    return _inner.putPart(generation, index, bytes);
+  }
+
+  @override
+  Future<Uint8List?> readPart(String generation, int index) =>
+      _inner.readPart(generation, index);
+
+  @override
+  Future<void> deletePart(String generation, int index) {
+    changes++;
+    return _inner.deletePart(generation, index);
+  }
+
+  @override
+  Future<PartKeyPage> listGenerations({String? cursor, required int limit}) =>
+      _inner.listGenerations(cursor: cursor, limit: limit);
+}
+
+/// Every record and every part of [store], as bytes.
+Future<Map<String, Object?>> _partStoreImage(MemoryPartStore store) async {
+  final image = <String, Object?>{};
+  for (final key in store.recordKeys) {
+    final record = (await store.readRecord(key))!;
+    image['record $key'] = (
+      etag: record.etag,
+      value: base64Encode(record.value),
+    );
+  }
+  for (final generation in store.partGenerations) {
+    for (final index in store.partIndices(generation)) {
+      final bytes = (await store.readPart(generation, index))!;
+      image['part $generation/$index'] = base64Encode(bytes);
+    }
+  }
+  return image;
+}
 
 /// A [MemoryPartStore] that can fail a chosen mutation, to prove the engine
 /// leaves every object whole and the sweep cleans up after a crash at any
@@ -672,29 +759,51 @@ void runPartStoreBattery() {
             Uint8List.fromList(utf8.encode(jsonEncode({'v': 2}))),
             ifRev: mark!.etag,
           );
-          final beforeKeys = store.recordKeys;
-          final beforeParts = store.partCount;
-          final newer = PartStoreBackend(store: store, partSize: _partSize);
-          addTearDown(newer.dispose);
-          await expectLater(
-            newer.write('b', seq(5)),
-            throwsA(isA<IncompatibleStoreError>()),
-          );
-          await expectLater(
-            newer.exists('a'),
-            throwsA(isA<IncompatibleStoreError>()),
-          );
-          expect(store.recordKeys, beforeKeys);
-          expect(store.partCount, beforeParts);
-
-          // clearBucket (the clearer capability) is refused too, and removes
-          // nothing.
-          await expectLater(
-            newer.capabilities.clearer!.clear(),
-            throwsA(isA<IncompatibleStoreError>()),
-          );
-          expect(store.recordKeys, beforeKeys);
-          expect(store.partCount, beforeParts);
+          final before = await _partStoreImage(store);
+          final operations =
+              <String, Future<Object?> Function(PartStoreBackend)>{
+                'write': (b) => b.write('b', seq(5)),
+                'writeStream': (b) => b.writeStream('b', Stream.value(seq(5))),
+                'read': (b) => b.read('a'),
+                'readRange': (b) => b.readRange('a', start: 0, length: 4),
+                'exists': (b) => b.exists('a'),
+                'head': (b) => b.head('a'),
+                'listPage': (b) => b.listPage('', limit: 10),
+                'walkKeys': (b) => b.walkKeys(),
+                'verify': (b) => b.verify('a'),
+                'delete': (b) => b.delete('a'),
+                'copy': (b) => b.copy('a', 'c'),
+                'move': (b) => b.capabilities.mover!.move('a', 'c'),
+                'replaceMetadata': (b) =>
+                    b.replaceMetadata('a', metadata: {'k': 'v'}),
+                'stamp': (b) => b.stamp(
+                  'a',
+                  agedFrom: DateTime.utc(2024, 5, 6),
+                  ifMatch: 'x',
+                ),
+                'deletePrefix': (b) => b.deletePrefix(''),
+                'clear': (b) => b.capabilities.clearer!.clear(),
+              };
+          for (final entry in operations.entries) {
+            final counted = _CountingPartStore(SpecCheckedPartStore(store));
+            final newer = PartStoreBackend(store: counted, partSize: _partSize);
+            await expectLater(
+              entry.value(newer),
+              throwsA(isA<IncompatibleStoreError>()),
+              reason: '${entry.key} was not refused',
+            );
+            expect(
+              counted.changes,
+              0,
+              reason: '${entry.key} made a changing call before the refusal',
+            );
+            expect(
+              await _partStoreImage(store),
+              before,
+              reason: '${entry.key} changed a record or a part',
+            );
+            await newer.dispose();
+          }
         },
       );
 

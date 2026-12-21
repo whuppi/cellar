@@ -56,6 +56,39 @@ NameVerdict validateNames(
   return (problems: problems, matched: matched, foreign: foreign);
 }
 
+/// The problems of [value], stored under [rule] of [spec], one of the specs of
+/// an owner in [specs], oldest first. A record that marks itself (its
+/// `markField`) with a value that carries the mark is held to [rule]'s record
+/// of [spec]. A value without the mark is held to the record of the newest
+/// earlier spec whose rule of the same id has one, since the record was written
+/// before the mark existed and an old object keeps it until it is rewritten.
+List<String> validateStoredRecord({
+  required List<StoreSpec> specs,
+  required StoreSpec spec,
+  required NameRule rule,
+  required Object? value,
+}) {
+  final record = rule.record;
+  if (record == null) return const [];
+  final mark = record.markField;
+  if (mark == null || (value is Map && value.containsKey(mark))) {
+    return validateRecord(record, value);
+  }
+  final at = specs.indexOf(spec);
+  if (at < 0) throw ArgumentError('$spec is not a spec of its owner');
+  for (final older in specs.sublist(0, at).reversed) {
+    for (final earlier in older.names) {
+      final earlierRecord = earlier.record;
+      if (earlier.id == rule.id && earlierRecord != null) {
+        return validateRecord(earlierRecord, value);
+      }
+    }
+  }
+  return [
+    '${record.name} lacks $mark and no earlier spec holds a record for ${rule.id}',
+  ];
+}
+
 bool _fullMatch(String pattern, String text) {
   final match = RegExp(pattern).firstMatch(text);
   return match != null && match.start == 0 && match.end == text.length;

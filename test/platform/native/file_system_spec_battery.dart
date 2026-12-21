@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/format/spec_types.dart';
+import 'package:cellar/src/format/specs.dart' show formatSpecs;
 import 'package:cellar/src/format/specs/encryption/format_2_0.dart';
 import 'package:cellar/src/format/specs/file_system/format_2_0.dart';
 import 'package:test/test.dart';
@@ -80,7 +81,12 @@ Future<List<String>> _folderProblems(Directory root, StoreSpec spec) async {
         continue;
       }
       problems.addAll(
-        validateRecord(record, value).map((p) => '${entry.key}: $p'),
+        validateStoredRecord(
+          specs: formatSpecs['file_system']!,
+          spec: spec,
+          rule: rule,
+          value: value,
+        ).map((p) => '${entry.key}: $p'),
       );
     }
     final layout = rule.layout;
@@ -129,6 +135,37 @@ Future<void> _scenario(Directory root, {required bool checksum}) async {
 }
 
 void registerFileSystemSpecTests() {
+  group('a stored record without its mark is held to the earlier spec', () {
+    final specs = formatSpecs['file_system']!;
+    final sidecar = validateNames(fileSystemFormat2_0, [
+      'k.meta.json',
+    ], reservedPrefixes: const []).matched['k.meta.json']!;
+
+    test('an unmarked sidecar of the 1.0.0 shape passes', () {
+      final problems = validateStoredRecord(
+        specs: specs,
+        spec: fileSystemFormat2_0,
+        rule: sidecar,
+        value: {'contentType': 'text/plain', 'metadata': <String, Object?>{}},
+      );
+      expect(problems, isEmpty, reason: problems.join('\n'));
+    });
+
+    test('an unmarked sidecar with a third field fails', () {
+      final problems = validateStoredRecord(
+        specs: specs,
+        spec: fileSystemFormat2_0,
+        rule: sidecar,
+        value: {
+          'contentType': 'text/plain',
+          'metadata': <String, Object?>{},
+          'third': 1,
+        },
+      );
+      expect(problems, isNotEmpty);
+    });
+  });
+
   group('file system format 2.0: today\'s writes validate', () {
     for (final checksum in [false, true]) {
       test(

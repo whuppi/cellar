@@ -10,6 +10,7 @@ import '../platform/native/file_system_backend_battery.dart';
 import '../platform/native/encrypted_metadata_spec_battery.dart';
 import '../platform/native/file_system_door_battery.dart';
 import '../platform/native/format_1_fixtures_battery.dart';
+import '../platform/native/encryption_refusal_battery.dart';
 import '../platform/native/file_system_refusal_battery.dart';
 import '../platform/native/file_system_checksum_battery.dart';
 import '../platform/native/file_system_clock_battery.dart';
@@ -105,6 +106,7 @@ void main() {
   registerEncryptedMetadataSpecTests();
   registerFormat1FixtureTests();
   registerFileSystemRefusalTests();
+  registerEncryptionRefusalTests();
   registerFileSystemMoveTests();
   registerFileSystemMoveCrashTests();
   registerFileSystemOsTests();

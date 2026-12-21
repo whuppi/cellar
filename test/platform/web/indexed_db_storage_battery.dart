@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:math' show max, min;
@@ -14,7 +15,10 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendSettled;
+import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart'
+    show indexedDbFormatKey, indexedDbReservedStore;
 import 'package:cellar/src/core/key_validation.dart' show isStateKey;
+import 'package:cellar/src/format/specs.dart' show formatSpecs;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
@@ -1381,5 +1385,83 @@ void runIndexedDbStorageBattery() {
       expect(await rawGet(name, 'future', 'row'.toJS), isNotNull);
       expect((await _databaseNames()).contains(name), isTrue);
     }, timeout: t(30));
+
+    test('a reserved format mark of a newer version refuses every operation '
+        'and changes no row', () async {
+      final name = _name('newer_mark');
+      final writer = IndexedDbBackend(databaseName: name);
+      addTearDown(writer.dispose);
+      await writer.write('a', _bytes(10));
+      await writer.write('b', _bytes(3));
+      final mark =
+          (await rawGet(name, indexedDbReservedStore, indexedDbFormatKey.toJS))!
+              as JSObject;
+      final rewritten = (mark.dartify()! as Map).cast<String, Object?>()
+        ..['v'] = _newerIndexedDbVersion();
+      await rawPut(
+        name,
+        indexedDbReservedStore,
+        indexedDbFormatKey.toJS,
+        rewritten.jsify()! as JSObject,
+      );
+      final before = await _rowImage(name);
+
+      final operations = <String, Future<Object?> Function(IndexedDbBackend)>{
+        'write': (b) => b.write('c', _bytes(5)),
+        'writeStream': (b) => b.writeStream('c', Stream.value(_bytes(5))),
+        'read': (b) => b.read('a'),
+        'exists': (b) => b.exists('a'),
+        'head': (b) => b.head('a'),
+        'listPage': (b) => b.listPage('', limit: 10),
+        'delete': (b) => b.delete('a'),
+        'copy': (b) => b.copy('a', 'c'),
+        'move': (b) => b.capabilities.mover!.move('a', 'c'),
+        'replaceMetadata': (b) => b.replaceMetadata('a', metadata: {'k': 'v'}),
+        'deletePrefix': (b) => b.deletePrefix(''),
+        'clear': (b) => b.capabilities.clearer!.clear(),
+      };
+      for (final entry in operations.entries) {
+        final backend = IndexedDbBackend(databaseName: name);
+        await expectLater(
+          entry.value(backend),
+          throwsA(isA<IncompatibleStoreError>()),
+          reason: '${entry.key} was not refused',
+        );
+        await backend.dispose();
+      }
+      expect(await _rowImage(name), before);
+    }, timeout: t(60));
   });
+}
+
+int _newerIndexedDbVersion() =>
+    formatSpecs['indexed_db']!.map((spec) => spec.major).reduce(max) + 1;
+
+/// Every row of every store of the database [name], as values a test can
+/// compare: a blob by its bytes, a map by its fields.
+Future<Map<String, Object?>> _rowImage(String name) async {
+  final image = <String, Object?>{};
+  for (final store in await _storeNames(name)) {
+    final keys = await rawAllKeys(name, store);
+    final values = await rawAllValues(name, store);
+    for (var i = 0; i < keys.length; i++) {
+      image['$store/${await _comparable(keys[i])}'] = await _comparable(
+        values[i],
+      );
+    }
+  }
+  return image;
+}
+
+Future<Object?> _comparable(JSAny? value) async {
+  if (value == null) return null;
+  if (value.isA<JSString>()) return (value as JSString).toDart;
+  if (value.isA<JSNumber>()) return (value as JSNumber).toDartDouble;
+  if (value.isA<web.Blob>()) {
+    final blob = value as web.Blob;
+    final buffer = await blob.arrayBuffer().toDart;
+    return base64Encode(buffer.toDart.asUint8List());
+  }
+  if (value.isA<JSObject>()) return (value as JSObject).dartify();
+  return value.toString();
 }

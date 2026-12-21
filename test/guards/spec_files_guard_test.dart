@@ -180,6 +180,40 @@ List<String> _fieldProblems(String where, RecordSpec older, RecordSpec newer) {
   return problems;
 }
 
+/// Wall 5 problems of [specs]: each owner's specs are listed oldest first.
+List<String> orderProblems(Map<String, List<StoreSpec>> specs) {
+  final problems = <String>[];
+  for (final MapEntry(:key, :value) in specs.entries) {
+    for (var i = 1; i < value.length; i++) {
+      final older = value[i - 1];
+      final newer = value[i];
+      final ascending =
+          newer.major > older.major ||
+          (newer.major == older.major && newer.minor > older.minor);
+      if (!ascending) {
+        problems.add(
+          '$key lists ${newer.major}.${newer.minor} after '
+          '${older.major}.${older.minor}',
+        );
+      }
+    }
+  }
+  return problems;
+}
+
+/// Wall 5 problems of one spec file: a file at major 2 or later with minor 0
+/// holds the format mark, a `v` field. [path] names the file in the answer.
+List<String> markProblems(String path, String source) {
+  final match = RegExp(r'format_(\d+)_(\d+)\.dart$').firstMatch(path);
+  if (match == null) return const [];
+  final major = int.parse(match.group(1)!);
+  final minor = int.parse(match.group(2)!);
+  if (major >= 2 && minor == 0 && !source.contains("FieldSpec('v'")) {
+    return ['$path has no format mark (a FieldSpec named v)'];
+  }
+  return const [];
+}
+
 void main() {
   group(
     'wall 1: a spec file imports only the vocabulary and declares const',
@@ -389,22 +423,7 @@ void main() {
     'wall 5: formatSpecs is oldest first, and a format past 1 holds a mark',
     () {
       test('each owner lists its specs in ascending (major, minor) order', () {
-        final problems = <String>[];
-        for (final MapEntry(:key, :value) in formatSpecs.entries) {
-          for (var i = 1; i < value.length; i++) {
-            final older = value[i - 1];
-            final newer = value[i];
-            final ascending =
-                newer.major > older.major ||
-                (newer.major == older.major && newer.minor > older.minor);
-            if (!ascending) {
-              problems.add(
-                '$key lists ${newer.major}.${newer.minor} after '
-                '${older.major}.${older.minor}',
-              );
-            }
-          }
-        }
+        final problems = orderProblems(formatSpecs);
         expect(problems, isEmpty, reason: problems.join('\n'));
       });
 
@@ -412,26 +431,41 @@ void main() {
         'a spec file at major 2 or later with minor 0 holds the format mark, '
         'a `v` field',
         () {
-          final problems = <String>[];
-          for (final (path, source) in _specFiles(_specsFolder)) {
-            final match = RegExp(r'format_(\d+)_(\d+)\.dart$').firstMatch(path);
-            if (match == null) continue;
-            final major = int.parse(match.group(1)!);
-            final minor = int.parse(match.group(2)!);
-            if (major >= 2 && minor == 0 && !source.contains("FieldSpec('v'")) {
-              problems.add('$path has no format mark (a FieldSpec named v)');
-            }
-          }
+          final problems = <String>[
+            for (final (path, source) in _specFiles(_specsFolder))
+              ...markProblems(path, source),
+          ];
           expect(problems, isEmpty, reason: problems.join('\n'));
         },
       );
 
       test('a red sample: a format 2.0 file without its mark is refused', () {
-        const source = "const _x = RecordSpec('x', fields: []);";
+        const path = 'lib/src/format/specs/sample/format_2_0.dart';
         expect(
-          source.contains("FieldSpec('v'"),
-          isFalse,
-          reason: 'the mark test would refuse this source',
+          markProblems(path, "const _x = RecordSpec('x', fields: []);"),
+          isNotEmpty,
+        );
+        expect(
+          markProblems(path, "FieldSpec('v', types: {JsonType.integer})"),
+          isEmpty,
+        );
+        expect(
+          markProblems(
+            'lib/src/format/specs/sample/format_1_0.dart',
+            'const _x = 1;',
+          ),
+          isEmpty,
+        );
+      });
+
+      test('a red sample: specs listed newest first are refused', () {
+        final reversed = <String, List<StoreSpec>>{
+          'file_system': formatSpecs['file_system']!.reversed.toList(),
+        };
+        expect(orderProblems(reversed), isNotEmpty);
+        expect(
+          orderProblems({'file_system': formatSpecs['file_system']!}),
+          isEmpty,
         );
       });
     },
