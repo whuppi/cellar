@@ -201,7 +201,8 @@ Future<void> main() async {
   var packBytes = 0;
   // CELLAR_COMPAT_OUT moves the output (a scratch folder for a regeneration to compare
   // with the committed files); the default is the committed folder.
-  final outRoot = Platform.environment['CELLAR_COMPAT_OUT'] ?? 'test/fixtures/compat';
+  final outRoot =
+      Platform.environment['CELLAR_COMPAT_OUT'] ?? 'test/fixtures/compat';
   final only = _onlyRuns(Platform.environment['CELLAR_COMPAT_ONLY']);
   for (final job in fixturePlan()) {
     if (only != null && !only.contains('${job.stack}/${job.seed}')) continue;
