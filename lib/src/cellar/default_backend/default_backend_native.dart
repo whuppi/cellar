@@ -1,9 +1,15 @@
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
+import 'package:cellar/src/backends/file_system/os/bucket_folder.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 
 /// Create a native (dart:io) [StorageBackend] for one bucket.
+///
+/// The bucket's folder is named by its name through the file system's name
+/// rule, so a bucket named like a Windows device (`con`) opens in its encoded
+/// folder (`!!con`). The app's [name] is the developer's own folder, like the
+/// roots, and stays as given.
 ///
 /// [name] — the cellar's storage area name (e.g. `'my_app'`).
 /// [bucket] — the bucket name within that area (e.g. `'main'`,
@@ -60,7 +66,7 @@ Future<StorageBackend> initBackendForBucket({
   // flag is not asked there: it would only say the system cannot do it.
   final excludedByPlace = !purgeable && excludeFromBackup && noBackup != null;
   return FileSystemBackend(
-    '$root/$name/$bucket',
+    await fileSystemBucketFolder('$root/$name/', bucket, adoptPlain: true),
     excludeFromBackup: excludeFromBackup && !excludedByPlace,
     durability: durability,
     checksum: checksum,
@@ -84,7 +90,11 @@ Future<StorageBackend?> initPlaintextBackend({
   void Function(String message)? onNotice,
 }) async {
   return FileSystemBackend(
-    '$root/.cellar-plaintext/$bucket',
+    await fileSystemBucketFolder(
+      '$root/.cellar-plaintext/',
+      bucket,
+      adoptPlain: false,
+    ),
     excludeFromBackup: true,
     onNotice: onNotice,
   );
