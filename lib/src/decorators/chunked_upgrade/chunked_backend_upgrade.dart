@@ -137,8 +137,16 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   /// Whether [recordKey] is one of the old layer's own record keys. In a
   /// store that is both stores every key of a reserved old shape is the old
   /// format's: a reserved shape is refused to current writers.
-  Future<bool> _isHiddenRecord(String recordKey) async =>
-      _sameStore && _isReservedKey(recordKey);
+  /// Whether [recordKey], a key of the current store, is one of the old layer's
+  /// records. A key of the old reserved shape is hidden when the old store holds
+  /// a record by that name: the previous release hid every such name from its
+  /// listing, and that holds when the old and current backends are two instances
+  /// of one folder, which `identical` cannot see.
+  Future<bool> _isHiddenRecord(String recordKey) async {
+    if (!_isReservedKey(recordKey)) return false;
+    if (_sameStore) return true;
+    return await _old.head(recordKey) != null;
+  }
 
   Future<ObjectInfo?> _visibleInfo(String key) async {
     final currentInfo = await _current.head(key);

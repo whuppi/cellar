@@ -291,6 +291,31 @@ void runChunkUpgradeTests() {
       timeout: t(30),
     );
 
+    test(
+      'over two instances of one folder (the guide\'s own example): the '
+      'listing hides the old record names before and after the drain',
+      () async {
+        final folder = await makeTempDir('cellar_chunk_upgrade_');
+        addTearDown(() => folder.delete(recursive: true));
+        final storeDir = Directory('${folder.path}/store');
+        await _copyTree(Directory(_fsFixture), storeDir);
+        final old = FileSystemBackend(storeDir.path);
+        final current = FileSystemBackend(storeDir.path);
+        final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
+        try {
+          await expectStoreLine(upgrade, chunkedFileSystemObjects);
+          await chunkedBackendUpgradeDrained(upgrade)
+              .boundedStep(_bound, 'the drain ends');
+          await expectStoreLine(upgrade, chunkedFileSystemObjects);
+        } finally {
+          await upgrade.dispose();
+          await old.dispose();
+          await current.dispose();
+        }
+      },
+      timeout: t(30),
+    );
+
     test('over the file system in one folder: reads the line after the '
         'drain and leaves no old record file', () async {
       final folder = await makeTempDir('cellar_chunk_upgrade_');
