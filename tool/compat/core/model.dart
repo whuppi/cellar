@@ -259,8 +259,8 @@ final class ModelStore {
         _objects.remove(key);
         return const Answer('ok');
       case CopyOp(:final from, :final to):
-        _addFoldersOf(to);
         final source = _need(from);
+        _addFoldersOf(to);
         _checkFree(to);
         _objects[to] = ModelObject(
           source.bytes,
@@ -269,8 +269,8 @@ final class ModelStore {
         );
         return const Answer('ok');
       case MoveOp(:final from, :final to):
-        _addFoldersOf(to);
         final source = _need(from);
+        _addFoldersOf(to);
         _checkFree(to);
         _objects.remove(from);
         _objects[to] = source;
@@ -290,6 +290,10 @@ final class ModelStore {
         return Answer('keys ${listed.join(',')}');
     }
   }
+
+  /// Leaves on the store the folders a write to [key] would make, as a release
+  /// does when a defect makes it create them before it fails.
+  void leaveFoldersOf(String key) => _addFoldersOf(key);
 
   /// Records the folders a write to [key] makes: every ancestor, unless one of
   /// them is an object, where the file system refuses the folder.

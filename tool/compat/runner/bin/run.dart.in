@@ -55,8 +55,13 @@ Future<void> main(List<String> args) async {
   // or `read:<key>`.
   final select = Platform.environment['CELLAR_COMPAT_SELECT'];
   final List<Op> ops;
+  // CELLAR_COMPAT_MIX=fixture draws the committed fixtures' mix; any other
+  // value, or none, draws the live mix.
+  final mix = Platform.environment['CELLAR_COMPAT_MIX'] == 'fixture'
+      ? fixtureOpMix
+      : const OpMix();
   if (select != null) {
-    final all = generateOps(seed, 200);
+    final all = generateOps(seed, 200, mix: mix);
     ops = [
       for (final token in select.split(','))
         if (token.startsWith('copy:'))
@@ -69,7 +74,7 @@ Future<void> main(List<String> args) async {
           all[int.parse(token)],
     ];
   } else {
-    ops = generateOps(seed, first + count).sublist(first);
+    ops = generateOps(seed, first + count, mix: mix).sublist(first);
   }
   if (first != 0) {
     throw ArgumentError('the known-defect marks need the run from op 0');

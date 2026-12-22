@@ -36,11 +36,16 @@ final class TagRun {
 /// Runs `tool/compat/run_tag.sh` with [args] under [timeout] and returns the last
 /// JSON line of its stdout. Throws [StateError] with the script's stderr when it
 /// fails.
-Future<String> _runTagJsonLine(List<String> args, Duration timeout) async {
+Future<String> _runTagJsonLine(
+  List<String> args,
+  Duration timeout, {
+  Map<String, String> environment = const {},
+}) async {
   final process = await Process.start(
     'bash',
     ['tool/compat/run_tag.sh', ...args],
     environment: {
+      ...environment,
       'CELLAR_COMPAT_DART_BIN': File(Platform.resolvedExecutable).parent.path,
     },
   );
@@ -73,18 +78,15 @@ Future<TagRun> runTagStore({
   required int first,
   String stack = 'plain',
   Duration timeout = const Duration(minutes: 10),
+  Map<String, String> environment = const {},
 }) async {
   // run_tag.sh changes into its temp package, so the store path must be absolute.
   final absolute = Directory(folder).absolute.path;
-  final line = await _runTagJsonLine([
-    tag,
-    '$api',
-    absolute,
-    '$seed',
-    '$count',
-    '$first',
-    stack,
-  ], timeout);
+  final line = await _runTagJsonLine(
+    [tag, '$api', absolute, '$seed', '$count', '$first', stack],
+    timeout,
+    environment: environment,
+  );
   final json = jsonDecode(line) as Map<String, Object?>;
   final answers = <TagAnswer>[];
   for (final item in json['answers']! as List<Object?>) {

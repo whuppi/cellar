@@ -8,7 +8,8 @@ import 'dart:typed_data';
 import '../core/pack.dart';
 
 /// The pack of the store folder [folder], gzipped. Every folder and file under
-/// it is an entry; a link is an error, since a store holds none.
+/// it is an entry, with its modification time as the disk holds it; a link is an
+/// error, since a store holds none.
 Future<Uint8List> packFolder(String folder) async {
   final base = folder.endsWith('/')
       ? folder.substring(0, folder.length - 1)

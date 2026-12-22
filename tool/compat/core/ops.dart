@@ -219,6 +219,7 @@ final class OpMix {
     this.move = 5,
     this.replaceMetadata = 6,
     this.listKeys = 8,
+    this.maxBody,
   });
 
   final int write;
@@ -230,6 +231,10 @@ final class OpMix {
   final int move;
   final int replaceMetadata;
   final int listKeys;
+
+  /// The largest body a write draws, in bytes; null draws the full range of
+  /// [generateOps]. A size over it is redrawn from the small sizes.
+  final int? maxBody;
 
   /// The kind of the next op, by the weights, from [rng].
   String pick(Rng rng) {
@@ -254,6 +259,10 @@ final class OpMix {
   }
 }
 
+/// The mix of the committed fixtures: bodies up to 256 KiB, so a fixture stays
+/// small. The live runs use [OpMix] as it is, with bodies up to 4 MiB.
+const OpMix fixtureOpMix = OpMix(maxBody: 262144);
+
 /// The op list of a run: [count] ops drawn from [seed] by [mix]. A key that
 /// the run has written and not removed is picked most of the time, so copies,
 /// moves and deletes mostly hit a key that exists.
@@ -262,7 +271,7 @@ List<Op> generateOps(int seed, int count, {OpMix mix = const OpMix()}) {
   final existing = <String>{};
   final ops = <Op>[];
   for (var i = 0; i < count; i++) {
-    final op = _op(mix.pick(rng), rng, existing);
+    final op = _op(mix.pick(rng), rng, existing, mix.maxBody);
     ops.add(op);
     switch (op) {
       case WriteOp(:final key):
@@ -281,12 +290,12 @@ List<Op> generateOps(int seed, int count, {OpMix mix = const OpMix()}) {
   return ops;
 }
 
-Op _op(String kind, Rng rng, Set<String> existing) {
+Op _op(String kind, Rng rng, Set<String> existing, int? maxBody) {
   switch (kind) {
     case 'write':
       return WriteOp(
         _anyKey(rng),
-        _size(rng),
+        _size(rng, maxBody),
         rng.below(251),
         rng.pick(contentTypes),
         _metadata(rng),
@@ -294,7 +303,7 @@ Op _op(String kind, Rng rng, Set<String> existing) {
     case 'writeStream':
       return WriteStreamOp(
         _anyKey(rng),
-        _size(rng),
+        _size(rng, maxBody),
         rng.below(251),
         rng.pick(const [1, 7, 64, 65536]),
         rng.pick(contentTypes),
@@ -345,8 +354,15 @@ String _other(Rng rng, String from) {
 }
 
 /// A size from the boundaries a run must hit: 0, 1, small, around the 64 KiB
-/// chunk, and rarely around the 4 MiB part.
-int _size(Rng rng) {
+/// chunk, and rarely around the 4 MiB part. A size over [maxBody] is redrawn
+/// from the small sizes; with no cap no draw is spent.
+int _size(Rng rng, int? maxBody) {
+  final size = _sizeBand(rng);
+  if (maxBody == null || size <= maxBody) return size;
+  return rng.pick(const [0, 1, 7, 64, 300]);
+}
+
+int _sizeBand(Rng rng) {
   final band = rng.below(100);
   if (band < 70) return rng.pick(const [0, 1, 7, 64, 300]);
   if (band < 98) return rng.pick(const [65535, 65536, 65537, 100000]);

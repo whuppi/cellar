@@ -26,7 +26,7 @@ VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
-        test test-unit test-web test-compat-long test-cross-version test-device test-tools test-downgrade test-example test-byob verify-example \
+        test test-unit test-web test-compat-long test-cross-version compat-fixtures test-device test-tools test-downgrade test-example test-byob verify-example \
         verify-fixture-birth ask-mutation clean
 
 # ═══════════════════════════════════════════════════════════════════
@@ -364,6 +364,12 @@ test: test-unit test-web
 test-cross-version:
 	@mkdir -p $(TEST_RESULTS_DIR)/cross-version
 	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/cross-version $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -t cross-version
+
+# Writes the committed compat fixtures from the release tags' real code, by hand.
+# Never in check: it writes test/fixtures/compat/ only where a file is missing.
+compat-fixtures:
+	@mkdir -p $(TEST_RESULTS_DIR)/compat-fixtures
+	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/compat-fixtures $(DART) run tool/compat/make_fixtures.dart
 
 test-compat-long:
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat

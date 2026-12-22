@@ -15,23 +15,19 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart';
-import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_1/known_defects.dart';
 import '../../../tool/compat/api_2/adapter.dart';
-import '../../../tool/compat/api_2/encryptor.dart';
 import '../../../tool/compat/core/dump.dart';
 import '../../../tool/compat/core/model.dart';
 import '../../../tool/compat/core/ops.dart';
 import '../../../tool/compat/core/run.dart';
-import '../../../tool/compat/core/test_encryptor.dart';
 import '../../../tool/compat/core/text.dart';
 import '../../../tool/compat/native/cross_version.dart';
-import '../../harness/fake_encryptor.dart';
 import '../../harness/timeouts.dart';
 import 'compat_driver_native.dart';
+import 'compat_today_cellar.dart';
 
 /// The release whose code writes the first half.
 const String _tag = 'v1.0.0';
@@ -46,47 +42,6 @@ const List<String> _stacks = ['plain', 'chunked', 'encrypted'];
 String _replay(int seed, String stack) =>
     'CELLAR_COMPAT_SEEDS=$seed dart test '
     'test/runners/native_file_system_runner_test.dart -n "$stack stack"';
-
-/// Today's cellar over the release's folder under [stack], and every backend the
-/// battery constructed for it, outermost first. A decorator never disposes what it
-/// wraps, so the caller disposes each one in this list.
-(Cellar, List<StorageBackend>) _todayCellar(String stack, String folder) {
-  final bucket = '$folder/default';
-  switch (stack) {
-    case 'plain':
-      final backend = FileSystemBackend(bucket);
-      return (
-        Cellar.withBackends({'default': backend}, defaultBucket: 'default'),
-        [backend],
-      );
-    case 'chunked':
-      final oldStore = FileSystemBackend(bucket);
-      final current = FileSystemBackend(bucket);
-      final backend = ChunkedBackendUpgrade(
-        oldStore: oldStore,
-        current: current,
-      );
-      return (
-        Cellar.withBackends({'default': backend}, defaultBucket: 'default'),
-        [backend, oldStore, current],
-      );
-    case 'encrypted':
-      final backend = FileSystemBackend(bucket);
-      return (
-        Cellar.withBackends(
-          {'default': backend},
-          defaultBucket: 'default',
-          encryption: CellarEncryption(
-            encryptor: const TestObjectEncryptorV2(),
-            keyResolver: const FixedKeyResolver(testEncryptionKey),
-          ),
-        ),
-        [backend],
-      );
-    default:
-      throw ArgumentError('stack $stack is not defined');
-  }
-}
 
 /// Fails when the actual answer is not the model's [expected] answer for op
 /// [index].
@@ -165,7 +120,7 @@ Future<void> _runStack(int seed, String stack) async {
 
     // (b) today's code opens the release's store under the same stack and
     // continues it.
-    final (cellar, backends) = _todayCellar(stack, folder);
+    final (cellar, backends) = todayCellar(stack, folder);
     await cellar.open();
     final today = CellarCompatStore(cellar);
     // Today's code follows the contract from the disk the release left.

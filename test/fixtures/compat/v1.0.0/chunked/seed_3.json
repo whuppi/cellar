@@ -1,0 +1,607 @@
+{
+  "answers": [
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys a.b,a/b_d"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=7 type=image/png meta={color=ab,note=7}"
+    },
+    {
+      "defect": null,
+      "text": "keys a.b,a/b_d"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D3",
+      "text": "error AcceptedConflictingWrite"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=994a1f9d mur=c85c6839"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D3",
+      "text": "error AcceptedConflictingWrite"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D3",
+      "text": "error AcceptedConflictingWrite"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D3",
+      "text": "error AcceptedConflictingWrite"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=ceafa061 mur=c7645d13"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=64 fnv=9d54229b mur=c365915d"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=ceafa061 mur=c7645d13"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=1 type=image/png meta={owner=7}"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=64 fnv=9d54229b mur=c365915d"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=1 type=image/png meta={color=7,note=ab}"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=430b2bb9 mur=648605a2"
+    },
+    {
+      "defect": null,
+      "text": "info size=7 type=image/png meta={color=red}"
+    },
+    {
+      "defect": null,
+      "text": "keys k-1,k1,k2,k4,k5"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=64 fnv=b284ac3f mur=32d1d04d"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=0 fnv=811c9dc5 mur=ebb6c228"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=430b2bb9 mur=648605a2"
+    },
+    {
+      "defect": "D3",
+      "text": "error AcceptedConflictingWrite"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=100000 fnv=90f2f8f6 mur=49fc6e95"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "absent"
+    },
+    {
+      "defect": null,
+      "text": "info size=300 type=application/octet-stream meta={note=red}"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys a,a/b,a/b_d"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "absent"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=a90bcc4b mur=cd0f52f7"
+    },
+    {
+      "defect": "D3",
+      "text": "error AcceptedConflictingWrite"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=920ba816 mur=defc400e"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=a90bcc4b mur=cd0f52f7"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=430b2bb9 mur=648605a2"
+    },
+    {
+      "defect": null,
+      "text": "info size=1 type=image/png meta={owner=7}"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys b/k1"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=300 fnv=7376ef3a mur=38070438"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=920ba816 mur=defc400e"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=a90bcc4b mur=cd0f52f7"
+    },
+    {
+      "defect": null,
+      "text": "info size=64 type=text/plain meta={}"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys a/b"
+    },
+    {
+      "defect": null,
+      "text": "keys a,a.b,a/b,b/k1,c,c.d/e-f,dir.sub/sub2,e2,k2,k5,x1/y2"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "keys k2,k5"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=430b2bb9 mur=648605a2"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=64 fnv=9d54229b mur=c365915d"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=430b2bb9 mur=648605a2"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=65537 fnv=08e02d72 mur=589faf25"
+    },
+    {
+      "defect": null,
+      "text": "info size=100000 type=application/octet-stream meta={color=ab,owner=red}"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=65535 fnv=5375952a mur=b0a9ec32"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=5e82817a mur=49676603"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "absent"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=920ba816 mur=defc400e"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=65535 type=- meta={color=blue,note=7}"
+    },
+    {
+      "defect": null,
+      "text": "keys b/k1"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "bytes size=0 fnv=811c9dc5 mur=ebb6c228"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=ceafa061 mur=c7645d13"
+    },
+    {
+      "defect": null,
+      "text": "info size=0 type=- meta={}"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=430b2bb9 mur=648605a2"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=5e82817a mur=49676603"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=ceafa061 mur=c7645d13"
+    },
+    {
+      "defect": null,
+      "text": "info size=1 type=text/plain meta={note=red,owner=7}"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D3",
+      "text": "error AcceptedConflictingWrite"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=32258309 mur=782797c1"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys a/b,a/b_d"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=5e82817a mur=49676603"
+    },
+    {
+      "defect": null,
+      "text": "absent"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=65537 fnv=3bace891 mur=f009a6b9"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys b/k1"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=65537 fnv=08e02d72 mur=589faf25"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=300 type=application/octet-stream meta={color=7,owner=7}"
+    },
+    {
+      "defect": null,
+      "text": "info size=7 type=text/plain meta={}"
+    },
+    {
+      "defect": "D3",
+      "text": "error AcceptedConflictingWrite"
+    },
+    {
+      "defect": null,
+      "text": "info size=7 type=- meta={color=ab}"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=64 fnv=e500d022 mur=926385fa"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=64 fnv=9af1911b mur=e4d9c2b7"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=450b2edf mur=d31ca8ff"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=5642ccd8 mur=7e750eb6"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": "D3",
+      "text": "error AcceptedConflictingWrite"
+    },
+    {
+      "defect": null,
+      "text": "info size=7 type=image/png meta={color=red}"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=300 fnv=deade8fa mur=14a811b5"
+    },
+    {
+      "defect": "D3",
+      "text": "error AcceptedConflictingWrite"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=430b2bb9 mur=648605a2"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=300 fnv=baacec0e mur=28cc2e2f"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    }
+  ],
+  "dump": "a size=7 type=image/png meta={color=7} fnv=5642ccd8 mur=7e750eb6\na/b size=0 type=application/octet-stream meta={owner=blue} fnv=811c9dc5 mur=ebb6c228\na/b_d size=64 type=- meta={} fnv=9af1911b mur=e4d9c2b7\nb size=7 type=image/png meta={color=red} fnv=ceafa061 mur=c7645d13\nb/k1 size=1 type=text/plain meta={note=red,owner=7} fnv=a90bcc4b mur=cd0f52f7\nc.d/e-f size=1 type=image/png meta={owner=ab} fnv=430b2bb9 mur=648605a2\nd1-2 size=7 type=- meta={color=ab} fnv=5e82817a mur=49676603\ndir.sub/sub2 size=300 type=application/octet-stream meta={color=7,owner=7} fnv=baacec0e mur=28cc2e2f\nk2 size=1 type=- meta={color=red,owner=red} fnv=450b2edf mur=d31ca8ff\nk5 size=65537 type=application/octet-stream meta={owner=7} fnv=3bace891 mur=f009a6b9\nx1/y2 size=65537 type=application/octet-stream meta={color=ab} fnv=08e02d72 mur=589faf25\nx_y size=1 type=text/plain meta={color=7,note=blue} fnv=3b0cb221 mur=7372afe5",
+  "first": 0,
+  "seed": 3
+}

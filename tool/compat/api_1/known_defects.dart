@@ -9,12 +9,16 @@ import '../core/model.dart';
 import '../core/ops.dart';
 import '../core/text.dart';
 
-/// D1: a write to a key that is a bare folder left by deletes is refused, and the
-/// store is unchanged.
+/// D1: a write, a stream write, a copy or a move onto a key that is a bare folder
+/// left by deletes is refused, and the store is unchanged. A copy or a move of a
+/// missing source is not this case: it answers ObjectNotFoundError.
 ///
 /// Confirmed on the 1.0.0 disk of seed 1 (op 46 wrote `b/k1`, op 89 deleted it,
-/// op 99 wrote `b`: `FileSystemException`). Today's code writes the same key on
-/// that disk and succeeds, so today follows the contract.
+/// op 99 wrote `b`: `FileSystemException`). The stream write, the copy and the
+/// move hit the same refusal on the seed 5 disk (op 32 `move z9 a/b`, with `a/b`
+/// left by the delete at op 24) and on the seed 8 disk (op 137 `writeStream c`).
+/// Today's code writes the same key on that disk and succeeds, so today follows
+/// the contract.
 final class BareFolderWrite implements ModelDefect {
   const BareFolderWrite();
 
@@ -23,8 +27,8 @@ final class BareFolderWrite implements ModelDefect {
 
   @override
   String get summary =>
-      'a write to a key that is a bare folder left by deletes is refused and '
-      'changes nothing';
+      'a write, a stream write, a copy or a move onto a key that is a bare folder '
+      'left by deletes is refused and changes nothing';
 
   @override
   String get cause =>
@@ -41,8 +45,12 @@ final class BareFolderWrite implements ModelDefect {
   String get today => 'follows the contract';
 
   @override
-  bool matches(ModelStore state, Op op) =>
-      op is WriteOp && state.isBareFolder(op.key);
+  bool matches(ModelStore state, Op op) => switch (op) {
+    WriteOp(:final key) || WriteStreamOp(:final key) => state.isBareFolder(key),
+    CopyOp(:final from, :final to) || MoveOp(:final from, :final to) =>
+      state.object(from) != null && state.isBareFolder(to),
+    _ => false,
+  };
 
   @override
   Answer apply(ModelStore state, Op op) =>
@@ -291,9 +299,67 @@ final class EmptyEncryptedStream implements ModelDefect {
   }
 }
 
+/// D5: on the plain stack, a copy or a move from a missing source answers
+/// ObjectNotFoundError, as the contract says, but first leaves the destination's
+/// folders on the disk. A later write to one of those names is refused by D1.
+///
+/// The folder is made before the source is read: the plain copy creates the
+/// destination's parent (`file_system_backend_native.dart` line 336) and then
+/// copies the body, which throws for a missing source (line 337). A move is a
+/// copy then a delete (`storage_scope.dart`, `move`), so it fails in the copy.
+/// Confirmed on the 1.0.0 disks of seed 8 (op 8 `copy a/b c/d.e` with `a/b`
+/// missing, then op 17 `write c` refused with FileSystemException) and seed 7
+/// (op 4 `move k1 b/k2`, then op 10 `write b` refused). The encrypted stack leaves
+/// no folder on the same ops (seed 8 op 17 answers ok there), so it has no D5.
+/// Today's code on the seed 8 plain disk after op 16 answers `write c` ok and
+/// lists `c` as the written object, with no folder object under `c`.
+final class LeftoverFolder implements ModelDefect {
+  const LeftoverFolder();
+
+  @override
+  String get id => 'D5';
+
+  @override
+  String get summary =>
+      'on the plain stack, a copy or a move from a missing source leaves its '
+      'destination folders, so a later write to one of those names is refused';
+
+  @override
+  String get cause =>
+      '1.0.0 file_system_backend_native.dart copy (lines 336 and 337): the '
+      'destination parent is created before the body copy, which throws for a '
+      'missing source; storage_scope.dart move is copy then delete';
+
+  @override
+  String get breaks =>
+      'lib/src/core/storage_backend.dart lines 114 to 117 and the copy contract (a '
+      'failed copy changes nothing)';
+
+  @override
+  String get today => 'follows the contract';
+
+  @override
+  bool matches(ModelStore state, Op op) => switch (op) {
+    CopyOp(:final from) || MoveOp(:final from) => state.object(from) == null,
+    _ => false,
+  };
+
+  @override
+  Answer apply(ModelStore state, Op op) {
+    switch (op) {
+      case CopyOp(:final to) || MoveOp(:final to):
+        state.leaveFoldersOf(to);
+        return const Answer.defect('error ObjectNotFoundError', 'D5');
+      default:
+        throw StateError('D5 applies to a copy and a move only');
+    }
+  }
+}
+
 /// The defects a 1.0.0 build follows on the plain stack, in table order.
 const List<ModelDefect> api1KnownDefects = [
   BareFolderWrite(),
+  LeftoverFolder(),
   StaleMetadataCopy(),
 ];
 

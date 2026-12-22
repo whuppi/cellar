@@ -76,6 +76,7 @@ import '../platform/native/sidecar_battery.dart';
 import '../platform/native/volatile_file_system_battery.dart';
 import '../platform/native/compat_cross_version_battery.dart';
 import '../platform/native/compat_encryptor_battery.dart';
+import '../platform/native/compat_fixtures_battery.dart';
 import '../platform/native/compat_driver_native.dart';
 import '../platform/native/pack_native_battery.dart';
 import '../platform/native/windows_separators_battery.dart';
@@ -85,6 +86,7 @@ void main() {
   registerPackNativeTests();
   registerCompatCrossVersionTests();
   registerCompatEncryptorTests();
+  registerCompatFixturesTests();
   registerAskLawNativeTests();
   runChunkUpgradeTests();
   registerCellarAtPathTests();
