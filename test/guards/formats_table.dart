@@ -50,6 +50,7 @@ class FormatRow {
   const FormatRow({
     required this.owner,
     required this.number,
+    required this.tag,
     required this.mark,
     required this.reason,
     required this.reader,
@@ -60,6 +61,10 @@ class FormatRow {
 
   final String owner;
   final int number;
+
+  /// The release tag whose real code writes this format, or null while no
+  /// release tag holds it.
+  final String? tag;
   final String mark;
   final String reason;
   final String? reader;
@@ -178,6 +183,7 @@ FormatRow _row(Object? value, int index) {
   _onlyKeys(map, const {
     'owner',
     'number',
+    'tag',
     'mark',
     'reason',
     'reader',
@@ -187,9 +193,13 @@ FormatRow _row(Object? value, int index) {
   }, where);
   final number = map['number'];
   if (number is! int) throw FormatException('$where.number must be an int');
+  if (!map.containsKey('tag')) {
+    throw FormatException('$where.tag is required: a tag name, or null');
+  }
   return FormatRow(
     owner: _string(map['owner'], '$where.owner'),
     number: number,
+    tag: _nullableString(map['tag'], '$where.tag'),
     mark: _string(map['mark'], '$where.mark'),
     reason: _text(map['reason'], '$where.reason'),
     reader: _nullableString(map['reader'], '$where.reader'),

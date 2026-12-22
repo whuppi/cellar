@@ -28,6 +28,9 @@
 #                    every SDK library)
 #   still_current    the words in this row's from_N/*_names.dart that current
 #                    code also spells as literals (wall 2); empty when none
+#   tag              the release tag whose real code writes this format, or
+#                    null while no release tag holds it (the format guard
+#                    checks which)
 owners:
   file_system:
     born: born
@@ -81,6 +84,7 @@ owners:
 formats:
   - owner: file_system
     number: 1
+    tag: v1.0.0
     mark: none (an absent mark reads as format 1)
     reason: >-
       The initial 1.0.0 file-system layout, written before the format mark
@@ -92,6 +96,7 @@ formats:
 
   - owner: file_system
     number: 2
+    tag: null
     mark: "<bucket>/.cellar/format"
     reason: >-
       The file-system store had no format mark (1.0.0 wrote none) and the
@@ -107,6 +112,7 @@ formats:
 
   - owner: indexed_db
     number: 1
+    tag: v1.0.0
     mark: none (1.0.0 wrote no format row; database version 1)
     reason: >-
       1.0.0 kept each object whole in one `files` record (and chunks in
@@ -130,6 +136,7 @@ formats:
 
   - owner: indexed_db
     number: 2
+    tag: null
     mark: the `reserved` store's `format` row in the IndexedDB database
     reason: >-
       The body layout moved from one `files` record to an `objects` row with
@@ -143,6 +150,7 @@ formats:
 
   - owner: encryption
     number: 1
+    tag: v1.0.0
     mark: none (an absent state mark reads as format 1)
     reason: >-
       1.0.0 knew no encryption state mark and left decrypted cache entries
@@ -157,6 +165,7 @@ formats:
 
   - owner: encryption
     number: 2
+    tag: null
     mark: "`.cellar-state-encrypted` in the inner backend"
     reason: >-
       The encryption state mark records the leftovers sweep's completion;
@@ -168,6 +177,7 @@ formats:
 
   - owner: part_store
     number: 1
+    tag: null
     mark: the reserved record `.cellar/format` in the part store's record space
     reason: >-
       The part-store record space and its format mark are new in 2.0.0;
@@ -179,6 +189,7 @@ formats:
 
   - owner: cellar_state
     number: 1
+    tag: null
     mark: none
     reason: >-
       The lifecycle's saved state of one bucket: a record of its own, read
@@ -189,6 +200,7 @@ formats:
 
   - owner: chunked
     number: 1
+    tag: v1.0.0
     mark: none (1.0.0 wrote no format mark for its chunk records)
     reason: >-
       1.0.0 hand-built chunk stacks kept every object in <key>__manifest
