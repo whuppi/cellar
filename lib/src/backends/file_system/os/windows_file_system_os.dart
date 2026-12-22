@@ -122,6 +122,11 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     return code == diskFull || code == handleDiskFull;
   }
 
+  /// Folders are never flushed on Windows (see [flush]), so no flush of one
+  /// is refused for a reason of its own.
+  @override
+  bool isFlushRefusal(FileSystemException error) => false;
+
   /// `ERROR_NOT_SAME_DEVICE`, "The system cannot move the file to a different
   /// disk drive." (Win32 system error code 17, 0x11, in `winerror.h`).
   static const int notSameDevice = 17;

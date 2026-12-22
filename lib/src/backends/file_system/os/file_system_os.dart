@@ -286,6 +286,14 @@ abstract interface class FileSystemOs {
   /// systems, so each OS class answers for its own.
   bool isStoreFull(FileSystemException error);
 
+  /// Whether [error], thrown by a flush of a folder above the bucket, says the
+  /// system cannot flush that folder at all: a folder it does not let this
+  /// process open, a read-only volume, an argument or an operation it does
+  /// not support. Such a folder has no pending names of ours to make durable.
+  /// The numbers differ between operating systems, so each OS class answers
+  /// for its own.
+  bool isFlushRefusal(FileSystemException error);
+
   /// Writes [bytes] at offset 0 of the existing file at [path], in one write
   /// call, without truncating it and without flushing: a process killed
   /// meanwhile leaves the old bytes or the new ones, never an empty file.
@@ -338,6 +346,10 @@ abstract class DefaultFileSystemOs implements FileSystemOs {
   /// (`asm-generic/errno.h`: `#define EDQUOT 122`).
   static const int linuxOverQuota = 122;
 
+  /// `EPERM`, `EACCES`, `EINVAL`, `EROFS` and `EOPNOTSUPP` (= `ENOTSUP`) on
+  /// Linux and Android (`asm-generic/errno-base.h`, `errno.h`).
+  static const List<int> linuxFlushRefusals = [1, 13, 22, 30, 95];
+
   @override
   String systemPath(String path) => path;
 
@@ -346,6 +358,10 @@ abstract class DefaultFileSystemOs implements FileSystemOs {
     final code = error.osError?.errorCode;
     return code == linuxNoSpace || code == linuxOverQuota;
   }
+
+  @override
+  bool isFlushRefusal(FileSystemException error) =>
+      linuxFlushRefusals.contains(error.osError?.errorCode);
 
   @override
   bool get cacheRootIsCleanedFileByFile => false;
@@ -548,11 +564,19 @@ mixin AppleStoreFull on DefaultFileSystemOs {
   /// `#define EDQUOT 69`).
   static const int overQuota = 69;
 
+  /// `EPERM` 1, `EACCES` 13, `EINVAL` 22, `EROFS` 30, `ENOTSUP` 45 and
+  /// `EOPNOTSUPP` 102 on Apple platforms (xnu `bsd/sys/errno.h`).
+  static const List<int> appleFlushRefusals = [1, 13, 22, 30, 45, 102];
+
   @override
   bool isStoreFull(FileSystemException error) {
     final code = error.osError?.errorCode;
     return code == noSpace || code == overQuota;
   }
+
+  @override
+  bool isFlushRefusal(FileSystemException error) =>
+      appleFlushRefusals.contains(error.osError?.errorCode);
 }
 
 class _IoFileWriter implements FileWriter {

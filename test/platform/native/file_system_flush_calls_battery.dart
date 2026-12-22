@@ -60,8 +60,8 @@ void registerFileSystemFlushCallsTests() {
       const ownedName = 'fedcba98765432100123456789abcdef';
       final temp = '/store/d/k${FileSystemBackend.writeTempSuffix}$ownedName';
 
-      /// [folders] is the key's folder, then the parent of each folder the
-      /// write created.
+      /// [folders] is the chain of the key: its folder, then each folder above
+      /// it up to the bucket.
       Future<void> expectOneStoredWrite(
         Future<void> Function() act,
         String folders, {
@@ -72,20 +72,22 @@ void registerFileSystemFlushCallsTests() {
         // Every commit writes the body's temp and its sidecar: one flush
         // writes both temps, the sidecar's temp is renamed over the sidecar,
         // and its folder is flushed before the body is renamed over the key.
-        // Then the folders the commit created or changed are flushed.
+        // Then the chain of the key is flushed, whoever created its folders.
         const sidecarTemp =
             '/store/d/k.meta.json${FileSystemBackend.writeTempSuffix}$ownedName';
-        // A first write writes the format mark before its object: the bucket
-        // and reserved folders it creates are flushed, then the mark's temp is
-        // flushed, renamed over the mark, and the reserved folder is flushed.
+        // A first write writes the format mark before its object: the reserved
+        // folder and the bucket are flushed, then each folder above the bucket
+        // (here the root), then the mark's temp is flushed, renamed over the
+        // mark, and the reserved folder is flushed.
         // The temp's name is random, so the flush names it by pattern.
+        const owner = '/store/.cellar/owners/fedcba9876543210';
+        const ownerChain = '/store/.cellar/owners, /store/.cellar, /store';
         expect(disk.events, [
           if (firstWrite) ...[
-            'flush $name files=[] folders=[/, /store]',
-            // The owner file is flushed before the first temp: its folder's
-            // parent, then the owner file and its folder.
-            'flush $name files=[] folders=[/store/.cellar]',
-            'flush $name files=[/store/.cellar/owners/fedcba9876543210] folders=[/store/.cellar/owners]',
+            'flush $name files=[] folders=[/store/.cellar, /store]',
+            'flush $name files=[] folders=[/]',
+            // The owner file is flushed before the first temp, with its chain.
+            'flush $name files=[$owner] folders=[$ownerChain]',
             matches(
               RegExp(
                 '^flush $name files=\\[/store/\\.cellar/format\\.[0-9a-f]{32}'
@@ -129,22 +131,19 @@ void registerFileSystemFlushCallsTests() {
         );
       });
 
-      test(
-        'a write into an existing folder flushes only that folder',
-        () async {
-          await backend.write('d/other', bytes('x'));
-          disk.events.clear();
-          await backend.write('d/k', bytes('y'));
-          expect(
-            disk.events.last,
-            'flush ${level.name} files=[] folders=[/store/d]',
-          );
-        },
-      );
+      test('a write into an existing folder flushes its whole chain', () async {
+        await backend.write('d/other', bytes('x'));
+        disk.events.clear();
+        await backend.write('d/k', bytes('y'));
+        expect(
+          disk.events.last,
+          'flush ${level.name} files=[] folders=[/store/d, /store]',
+          reason: 'a folder that is found may never have been flushed',
+        );
+      });
 
       test('a write with metadata flushes the sidecar and its folder after '
-          'the sidecar rename, then the body and its folder after the body '
-          'rename', () async {
+          'the sidecar rename, then the key\'s chain after the body rename', () async {
         const options = WriteOptions(contentType: 'a/a');
         await backend.write('d/k', bytes('x'), options);
         disk.events.clear();
@@ -157,12 +156,12 @@ void registerFileSystemFlushCallsTests() {
           'rename /store/d/k$sidecarSuffix',
           'flush $name files=[] folders=[/store/d]',
           'rename /store/d/k',
-          'flush $name files=[] folders=[/store/d]',
+          'flush $name files=[] folders=[/store/d, /store]',
         ]);
       });
 
-      test('a move writes the sidecar of the new key, renames the body, then '
-          'flushes the folders of the new key and of the old one', () async {
+      test('a move flushes the chain of the new key, writes its sidecar, '
+          'renames the body, then flushes the chain and the old folder', () async {
         await backend.write('d/src', bytes('x'));
         await backend.write('e/other', bytes('y'));
         disk.events.clear();
@@ -170,11 +169,14 @@ void registerFileSystemFlushCallsTests() {
         final sidecarTemp =
             '/store/e/dst$sidecarSuffix${FileSystemBackend.writeTempSuffix}$ownedName';
         expect(disk.events, [
+          // Before the rename, which removes the source's name: a cut must not
+          // lose the only folder the body is in.
+          'flush ${level.name} files=[] folders=[/store/e, /store]',
           'flush ${level.name} files=[$sidecarTemp] folders=[]',
           'rename /store/e/dst$sidecarSuffix',
           'flush ${level.name} files=[] folders=[/store/e]',
           'rename /store/e/dst',
-          'flush ${level.name} files=[] folders=[/store/e, /store/d]',
+          'flush ${level.name} files=[] folders=[/store/e, /store, /store/d]',
         ]);
       });
 

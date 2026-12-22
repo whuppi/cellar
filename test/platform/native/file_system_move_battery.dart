@@ -249,8 +249,8 @@ void registerFileSystemMoveTests() {
       // The reads: the source's facts and its sidecar, the destination's
       // sidecar and facts, the source name after the rename (one read more
       // than a move that did not look), and the metadata file to delete. The
-      // second read of a file is the bucket's clock, and the second look at a
-      // folder is the bucket's, before its lock files are taken. The source's
+      // second read of a file is the bucket's clock, and the look at a folder
+      // is the bucket's, before its lock files are taken. The source's
       // metadata file is looked at by its facts, which give its time to the
       // etag, not by whether it exists. The source's sidecar is read in one
       // prefix read (`readFilePrefix`), with no stat of it (its rev describes
@@ -260,7 +260,7 @@ void registerFileSystemMoveTests() {
         'fileExists': 3,
         'readFile': 1,
         'readFilePrefix': 1,
-        'folderExists': 2,
+        'folderExists': 1,
       });
       expect(disk.calls['openRead'] ?? 0, 0, reason: 'openRead');
       expect(disk.copies, 0, reason: 'copyFile');
@@ -286,15 +286,15 @@ void registerFileSystemMoveTests() {
 
       // Derived from the calls the move makes. The reads: the bucket's clock
       // (1), and the source's sidecar, which the move reads for the entry it
-      // carries (1, new: the source has a sidecar now). The looks at a folder:
-      // the bucket's, before its lock files are taken (1), and the sidecar's
-      // folder, which the flush checks before it flushes (1, new).
+      // carries (1, new: the source has a sidecar now). The look at a folder:
+      // the bucket's, before its lock files are taken (1). The source's folder
+      // is in the chain of the new key, so it is not looked at.
       expect(disk.calls, {
         'statFile': 2,
         'fileExists': 3,
         'readFile': 1,
         'readFilePrefix': 1,
-        'folderExists': 2,
+        'folderExists': 1,
       });
       // Derived from the two-file commit, one mutation per call the fake counts
       // (a write is two: the truncate or create, then the data):
@@ -302,12 +302,15 @@ void registerFileSystemMoveTests() {
       //     write, the body's rename, the commit's folder flush;
       //   +2 the sidecar's temp written; +1 its flush; +1 its rename over the
       //     sidecar; +1 its folder flushed; +1 the source's sidecar removed.
-      // 5 + 6 = 11.
+      //   +1 the chain of the new key flushed before the body's rename, which
+      //     removes the source's name.
+      // 5 + 6 + 1 = 12.
       expect(
         disk.mutations - before,
-        11,
+        12,
         reason:
             'the two-file commit: the lock, the clock write, the folder check, '
+            'the chain flushed, '
             'the sidecar temp written, flushed, renamed and its folder flushed, '
             'the body renamed, the folders flushed, and the source sidecar '
             'removed',

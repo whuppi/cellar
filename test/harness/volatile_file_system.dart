@@ -311,6 +311,16 @@ class VolatileFileSystem implements FileSystemOs {
     dataOf: (i) => i.pending ?? i.durable ?? Uint8List(0),
   );
 
+  /// The disk a killed process leaves: a copy in which every pending name and
+  /// every pending byte is still pending, so a power cut after it may keep any
+  /// subset of them, and no lock is held. Unlike [afterKill] nothing is applied.
+  VolatileFileSystem killed() {
+    final copier = _KilledCopy();
+    final root = copier.node(_root) as _Folder;
+    return VolatileFileSystem._(root, _now, _folderNow, _roundTo)
+      ..lockSupported = lockSupported;
+  }
+
   /// Makes everything pending durable, as an orderly shutdown would, so a
   /// test can set up a disk whose content a crash cannot touch. Counts no
   /// mutation.
@@ -323,6 +333,40 @@ class VolatileFileSystem implements FileSystemOs {
         op.apply(folder.durable);
       }
       folder.pending.clear();
+    }
+    for (final inode in inodes) {
+      final pending = inode.pending;
+      if (pending != null) {
+        inode.durable = pending;
+        inode.pending = null;
+      }
+    }
+  }
+
+  /// Makes everything pending durable except the name of [path] in its parent,
+  /// which stays pending: the one name a crash may still lose. The other
+  /// pending entry operations of that parent are applied, and no lock is held
+  /// by the copy of the disk: this changes the disk, so only tests call it.
+  /// Counts no mutation.
+  void settleExcept(String path) {
+    final parent = _parentOf(path);
+    if (parent == null) throw _missing(path);
+    final name = _nameOf(path);
+    final folders = <_Folder>[];
+    final inodes = <_Inode>[];
+    _collect(_root, <_Node>{}, folders, inodes);
+    for (final folder in folders) {
+      final kept = <_EntryOp>[];
+      for (final op in folder.pending) {
+        if (identical(folder, parent) && op is _Link && op.name == name) {
+          kept.add(op);
+        } else {
+          op.apply(folder.durable);
+        }
+      }
+      folder.pending
+        ..clear()
+        ..addAll(kept);
     }
     for (final inode in inodes) {
       final pending = inode.pending;
@@ -870,6 +914,22 @@ class VolatileFileSystem implements FileSystemOs {
     return code == 28 || code == 122;
   }
 
+  /// The fake answers as Linux does: see [DefaultFileSystemOs.linuxFlushRefusals].
+  @override
+  bool isFlushRefusal(FileSystemException error) =>
+      DefaultFileSystemOs.linuxFlushRefusals.contains(error.osError?.errorCode);
+
+  /// Whether a file or folder is at [path] now, with pending work applied.
+  /// Counts no mutation, so a hook may ask it.
+  bool exists(String path) => _lookup(path) != null;
+
+  /// Whether the folder at [path] has an entry now, pending work applied.
+  /// Counts no mutation.
+  bool hasEntries(String path) {
+    final node = _lookup(path);
+    return node is _Folder && node.view().isNotEmpty;
+  }
+
   /// Whether this disk has file locks. A test sets it to false to model a
   /// network volume; [lockFile] then creates the file and holds nothing.
   @override
@@ -1125,8 +1185,8 @@ final class _Unlink extends _EntryOp {
 
   /// For the unlink half of a rename between folders: the link half, and the
   /// folder that holds it. Null for a plain unlink.
-  final _Link? link;
-  final _Folder? linkFolder;
+  _Link? link;
+  _Folder? linkFolder;
 
   @override
   void apply(Map<String, _Node> entries) => entries.remove(name);
@@ -1178,5 +1238,67 @@ final class _Writer implements FileWriter {
   Future<void> close() async {
     await eventLoopTurn();
     _disk._mutate();
+  }
+}
+
+/// Copies a disk's nodes and their pending entry operations, each once, so the
+/// copy's rename halves point at the copy's own nodes.
+final class _KilledCopy {
+  final Map<_Node, _Node> _nodes = {};
+  final Map<_EntryOp, _EntryOp> _ops = {};
+
+  _Node node(_Node node) {
+    final known = _nodes[node];
+    if (known != null) return known;
+    switch (node) {
+      case _Inode():
+        final copy = _Inode()
+          ..modified = node.modified
+          ..durable = node.durable == null
+              ? null
+              : Uint8List.fromList(node.durable!)
+          ..pending = node.pending == null
+              ? null
+              : Uint8List.fromList(node.pending!);
+        _nodes[node] = copy;
+        return copy;
+      case _Folder():
+        final copy = _Folder()..modified = node.modified;
+        _nodes[node] = copy;
+        node.durable.forEach(
+          (name, child) => copy.durable[name] = this.node(child),
+        );
+        for (final op in node.pending) {
+          copy.pending.add(this.op(op));
+        }
+        return copy;
+    }
+  }
+
+  _EntryOp op(_EntryOp op) {
+    final known = _ops[op];
+    if (known != null) return known;
+    switch (op) {
+      case _Link():
+        final copy = _Link(op.name, node(op.target));
+        _ops[op] = copy;
+        copy.unlink = op.unlink == null ? null : this.op(op.unlink!) as _Unlink;
+        copy.unlinkFolder = op.unlinkFolder == null
+            ? null
+            : node(op.unlinkFolder!) as _Folder;
+        return copy;
+      case _Unlink():
+        final copy = _Unlink(op.name);
+        _ops[op] = copy;
+        copy.link = op.link == null ? null : this.op(op.link!) as _Link;
+        copy.linkFolder = op.linkFolder == null
+            ? null
+            : node(op.linkFolder!) as _Folder;
+        return copy;
+      case _Rename():
+        final copy = _Rename(op.from, op.to);
+        _ops[op] = copy;
+        return copy;
+    }
   }
 }

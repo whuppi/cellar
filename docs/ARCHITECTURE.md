@@ -166,8 +166,9 @@ Each names the test, or says that none exists.
    point leaves the old body or the new one, whole, and never truncates a
    body in place; on Windows the rename replaces in one step. A returned
    filesystem write is stored to the bucket's durability level: the temp's
-   data is flushed before the rename, and the key's folder (and the parent
-   of each folder the write created) is flushed after it. A returned
+   data is flushed before the rename, and the key's folder and every folder
+   above it up to the bucket are flushed after it, whoever created them (**The
+   folder chain**). A returned
    delete flushes its folder, so it does not come back. A leftover
    temp is removed by `sweepTombstones` once its owner is gone: the owner's
    file under `.cellar/owners` is not locked by a live instance. Where the
@@ -511,15 +512,18 @@ as it is everywhere else): the `path` of a `MaterializedFile` and of a
 **`flush`** makes the data of some files, then the entries of some
 folders, reach the disk, to a `Durability` level. Per OS: Linux and
 Android call `fsync` on each file and folder, at both levels. macOS and
-iOS call `fcntl(F_BARRIERFSYNC)` at `relaxed` and `fcntl(F_FULLFSYNC)` at
-`strict`, since Dart's own `File.flush` is plain `fsync` there. Windows
+iOS call `fsync` on each, and on the last path of each device
+`fcntl(F_BARRIERFSYNC)` at `relaxed` and `fcntl(F_FULLFSYNC)` at `strict`
+instead: one such call also covers what the same device was given by `fsync`
+before it (`man 2 fcntl`), so a list costs one device flush. Windows
 flushes each file with `dart:io` (`FlushFileBuffers`) and does nothing for
 a folder, because the SDK renames with `MOVEFILE_WRITE_THROUGH`. The POSIX
 calls go through `dart:ffi` (`os/posix_flush.dart`), which blocks the
 isolate that makes them for a few milliseconds, so `flush` runs its whole
 list in one `Isolate.run`: the caller's isolate never waits on the disk,
-and nothing long-lived is created. A write calls `flush` twice, once for
-the temp before the rename and once for the folders after it; without the
+and nothing long-lived is created. A write calls `flush` three times: for the
+two temps before their renames, for the key's folder between the sidecar's
+rename and the body's, and for the folder chain at the end. Without the
 first, a rename can reach the disk before its data and leave a short or
 empty object under the key. `writeFile` does not flush; the caller does.
 
@@ -715,6 +719,35 @@ cellar stores is the caller's to say" of
 | Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedObjectError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
 | Backup exclusion | iOS and macOS (raw `com.apple.metadata:com_apple_backup_excludeItem` with the value the system's property layer writes; read back through `kCFURLIsExcludedFromBackupKey`) | `BucketConfig(excludeFromBackup: true)` excludes the bucket root; the attribute inherits to everything under it. Applied through the OS seam as the bucket opens and on its first write; a folder cellar excluded carries a mark of its own, so turning `excludeFromBackup` back off takes off that exclusion and no other (an exclusion an earlier build set, with no mark, goes once, at the first open by this version), and a failed change is named to `onNotice` and retried at the next open, never failing the write. A failed exclusion leaves the folder backed up, and a failed removal leaves it excluded. The bucket's folder is cellar's: the only other party that could exclude it is the app, and it does that through `excludeFromBackup: true`. Where the seam cannot exclude a folder (Android, Linux, Windows; web for every bucket), `onNotice` says so once: Android's no-backup folder (`StorageRoots.noBackup`), when given, is the exclusion instead, and the bucket is placed there with no flag. `excludeFromBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `false`: user data lands in iCloud without the dev thinking about it. |
 
+### The folder chain
+
+A folder that exists proves nothing about the disk: another call may have
+created it and failed, or been killed, before it flushed the folder's name. An
+object flushed into such a folder is lost with it at a power cut. So a commit
+never trusts a folder it finds.
+
+- Every commit that says "stored" flushes its **chain** last: the key's
+  folder and each folder above it, up to and including the bucket. A metadata
+  change is a commit too.
+- A move, of an object or of a volume, also flushes the destination's chain
+  **before** its rename, because the rename removes the source's name: a
+  power cut must not lose the only folder the bytes are in. This holds at
+  `relaxed` as well, since the object was stored long before.
+- The names of the bucket itself, of the folders above it and of the reserved
+  folder's own folders are flushed once per instance, at its first commit.
+  Above the bucket, a folder the system refuses to flush (no permission, a
+  read-only volume, an unsupported call) ends that pass without failing the
+  write. Any other failure fails it.
+- A folder of the chain that is gone fails the commit.
+- When a write has to create the bucket's folder again, because something
+  outside cellar removed it, the instance forgets the store it knew and writes
+  the format mark, the owner file and these flushes afresh.
+- A delete flushes the key's folder only: a folder lost with its name takes
+  the deleted object with it.
+
+Held by `test/platform/native/folder_chain_battery.dart` and
+`test/platform/native/folder_chain_repair_battery.dart`.
+
 ### Limits of the durability promise
 
 - On web the level is the transaction's `durability` option, which the
@@ -756,7 +789,6 @@ cellar stores is the caller's to say" of
   to compute a checksum that is missing: in the writer for a side that was
   copied by the operating system or written by 1.0.0, and in a reader that
   meets a crash between the sidecar and the body.
-- On web the level is accepted and not used yet.
 
 ### The filesystem sidecar
 
@@ -2401,7 +2433,7 @@ The one place the two backends genuinely differ.
 | | Filesystem (native) | IndexedDB (web) |
 |---|---|---|
 | where a volume lives | `<bucket>/.cellar/volumes/<key>/.v<16 hex>/`, a folder where no key can lie (a key segment starts with a letter or a digit) | a database `{bucket db}__volume__{16 hex}`, registered in the bucket's `volumes` store by key |
-| `at(key)` | under the volume lock (`.cellar/locks/10`): find a `.v…` folder under the key, else create one, flush the folders it created. More than one (only possible without file locks) answers the first by name | one transaction reads the record and puts a new one when there is none |
+| `at(key)` | under the volume lock (`.cellar/locks/10`): find a `.v…` folder under the key, else create one and flush its folder chain. More than one (only possible without file locks) answers the first by name | one transaction reads the record and puts a new one when there is none |
 | creates storage | the folder; the engine names its files in it | no — the engine creates the database |
 | `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
 | `move` in a bucket | one rename of the incarnation folder to a new incarnation under the destination key | one transaction re-keys the record: the database is not copied |

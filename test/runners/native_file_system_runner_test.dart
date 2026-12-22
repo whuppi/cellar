@@ -9,6 +9,8 @@ import '../platform/native/crc32_battery.dart';
 import '../platform/native/file_system_backend_battery.dart';
 import '../platform/native/encrypted_metadata_spec_battery.dart';
 import '../platform/native/file_system_door_battery.dart';
+import '../platform/native/folder_chain_battery.dart';
+import '../platform/native/folder_chain_repair_battery.dart';
 import '../platform/native/format_1_fixtures_battery.dart';
 import '../platform/native/encryption_refusal_battery.dart';
 import '../platform/native/file_system_refusal_battery.dart';
@@ -126,6 +128,8 @@ void main() {
   registerFileSystemPartialStateTests();
   registerFileSystemPersistenceTests();
   registerFileSystemPowerCutTests();
+  registerFolderChainTests();
+  registerFolderChainRepairTests();
   registerChunkedCrashTests();
   registerFileSystemQuirksTests();
   registerFileSystemReservedFolderTests();

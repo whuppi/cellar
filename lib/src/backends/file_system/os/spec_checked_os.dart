@@ -205,6 +205,10 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   bool isStoreFull(FileSystemException error) => _inner.isStoreFull(error);
 
   @override
+  bool isFlushRefusal(FileSystemException error) =>
+      _inner.isFlushRefusal(error);
+
+  @override
   Future<void> overwriteFile(String path, Uint8List bytes) {
     _check(path, 'overwriteFile');
     return _inner.overwriteFile(path, bytes);

@@ -352,17 +352,39 @@ class FileSystemBackend
     }
   }
 
-  /// Writes the current format mark, creating the bucket and reserved folders
-  /// first with the commit path's creation flushes. The commit of an object
-  /// calls it under the key's lock, before the object's first rename. A mark
-  /// that cannot be written throws, and the commit fails with it.
+  /// Forgets what this instance knows of the store's mark and format and its
+  /// base pass, so the next write reads them afresh and writes the mark again.
+  /// [clear] and a bucket made again both use it.
+  void _forgetStore() {
+    _formatMarked = false;
+    _storeBorn = null;
+    _storeMinor = 0;
+    _storeCarried = Carried.none;
+    _baseNamesFlushed = null;
+  }
+
+  /// Gives up this instance's owner file and its lock. Only a bucket made
+  /// again needs it: the owner file went with the folder. [clear] keeps the
+  /// lock, since the owner files of live instances are not its to remove.
+  Future<void> _forgetOwnership() async {
+    _owning = null;
+    final lock = _ownerLock;
+    _ownerLock = null;
+    await lock?.release();
+  }
+
+  /// Writes the current format mark, after the bucket and reserved folders
+  /// exist and their names are flushed by [_flushBaseNames]. The commit of an
+  /// object calls it under the key's lock, before the object's first rename.
+  /// A mark that cannot be written throws, and the commit fails with it.
   Future<void> _ensureFormatMark() async {
+    if (!_formatMarked && !_rungsFailed) {
+      await _os.createFolder(_baseDir);
+      await _os.createFolder(_reservedFolder);
+    }
+    await _flushBaseNames();
     if (_rungsFailed) return;
     if (_formatMarked) return;
-    await _flushCreated([
-      ...await _os.createFolder(_baseDir),
-      ...await _os.createFolder(_reservedFolder),
-    ]);
     // The mark's temp carries this instance's id, so the owner file comes first.
     await _ownership();
     await writeFileSystemFormatMark(
@@ -980,14 +1002,13 @@ class FileSystemBackend
   Future<void> _ensureBackupAttribute() async {
     if (_backupSettingApplied) return;
 
-    var created = const <String>[];
     if (_excludeFromBackup) {
       var excluded = false;
       // An OS with no backup exclusion has nothing to retry; the notice below
       // tells the caller once.
       _backupSettingApplied = true;
       try {
-        created = await _os.createFolder(_baseDir);
+        await _os.createFolder(_baseDir);
         excluded = await _os.excludeFromBackup(_baseDir);
       } catch (_) {
         excluded = false;
@@ -1009,7 +1030,6 @@ class FileSystemBackend
         );
       }
     }
-    await _flushCreated(created);
   }
 
   /// Apply the backup setting as the bucket opens, so a changed setting holds
@@ -1024,6 +1044,79 @@ class FileSystemBackend
   /// own entries are on the disk.
   Future<void> _flushCreated(List<String> created) =>
       _flushFolders({for (final folder in created) _parentOf(folder)});
+
+  /// The folders whose entries name [folder] durably: [folder] and each folder
+  /// above it up to and including the bucket. A commit that returns success
+  /// flushes this chain last, since a folder that exists may have been created
+  /// by a call whose flush never finished, so its name is not trusted.
+  List<String> _chainOf(String folder) {
+    final chain = <String>[];
+    var current = folder;
+    while (true) {
+      if (current != _baseDir && !current.startsWith('$_baseDir/')) {
+        throw StateError('$folder is not inside $_baseDir');
+      }
+      chain.add(current);
+      if (current == _baseDir) return chain;
+      current = _parentOf(current);
+    }
+  }
+
+  /// Flushes the chain of [folder], see [_chainOf]. A folder of the chain that
+  /// is gone fails the flush: a commit must not return success over it.
+  Future<void> _flushChain(String folder) =>
+      _os.flush(files: const [], folders: _chainOf(folder), level: durability);
+
+  /// The once-per-instance pass of [_flushBaseNames]. It is cleared when it
+  /// fails, so the next commit runs it again.
+  Future<void>? _baseNamesFlushed;
+
+  /// Flushes the names of the bucket and of each folder above it, and the
+  /// entries of the reserved folder, which name the owners and locks folders.
+  /// Once per instance and whether or not this instance created the folders,
+  /// since an earlier open's folders carry no proof of durability. The pass
+  /// runs upward from the bucket's parent and stops, without failing, at the
+  /// first folder above the bucket that the system refuses to flush (see
+  /// [FileSystemOs.isFlushRefusal]).
+  Future<void> _flushBaseNames() async {
+    final attempt = _baseNamesFlushed ??= _runBaseNames();
+    try {
+      await attempt;
+    } catch (error, stack) {
+      if (identical(_baseNamesFlushed, attempt)) _baseNamesFlushed = null;
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  Future<void> _runBaseNames() async {
+    // The bucket's pair takes one call, strict to its rule. Each folder above
+    // the bucket takes its own call: the pass runs once per instance, so each
+    // of those device flushes is paid once, not per commit.
+    // A folder the store has not made yet has no name to flush: the commit
+    // that makes it flushes its chain.
+    final pair = [
+      for (final folder in [_reservedFolder, _baseDir])
+        if (await _os.folderExists(folder)) folder,
+    ];
+    if (pair.isNotEmpty) {
+      await _os.flush(files: const [], folders: pair, level: durability);
+    }
+    var folder = _baseDir;
+    while (true) {
+      final parent = _parentOf(folder);
+      if (parent == folder) return;
+      try {
+        await _os.flush(files: const [], folders: [parent], level: durability);
+      } on FileSystemException catch (error, stack) {
+        // Above the bucket only: nothing more can be done for the name of a
+        // folder the system refuses to flush. The bucket and below fail with
+        // the error.
+        if (_os.isFlushRefusal(error)) return;
+        Error.throwWithStackTrace(error, stack);
+      }
+      folder = parent;
+    }
+  }
 
   /// Flushes [folders] at the bucket's level, skipping any that is gone:
   /// a folder a delete removed has no entries left to flush.
@@ -1132,8 +1225,7 @@ class FileSystemBackend
   /// [contentType] and [metadata]. It is the one way a body is replaced, so a
   /// body never lands without its sidecar. The call returns only when the new
   /// object is stored to the bucket's [durability]. The folder of [path] is
-  /// created first, and the parent of each folder that creates is flushed
-  /// with it.
+  /// created first, and the commit flushes its chain last ([_chainOf]).
   ///
   /// The body is either bytes a [_FilledBody] writes into a temp beside
   /// [path], or, for [move], the file of an existing object that is renamed
@@ -1142,8 +1234,8 @@ class FileSystemBackend
   /// 1. a filled body is written into its temp, its size and modification
   ///    time final before the rename, and holds no key while it fills; its
   ///    flush waits for the sidecar's temp so one call carries both; a moved
-  ///    body is not touched, its bytes are not new, and the folders this call
-  ///    created are flushed, since the rename removes the source name. Steps
+  ///    body is not touched, its bytes are not new, and the destination's
+  ///    chain is flushed, since the rename removes the source name. Steps
   ///    2 to 5 run in the queue for [path] ([_commitObject]): two writes of
   ///    one key commit one after the other, each whole, and the last to commit
   ///    wins;
@@ -1225,7 +1317,11 @@ class FileSystemBackend
     // The format mark is durable before the object's first byte: a store that
     // holds an object always holds its mark, and no mark means format 1.
     await _ensureFormatMark();
-    final created = await _createFolderOf(path);
+    if (await _createFolderOf(path)) {
+      _forgetStore();
+      await _forgetOwnership();
+      await _ensureFormatMark();
+    }
     final temps = <String>[];
     await _ownership();
     final bodyPath = '$path$writeTempSuffix${_tempName()}';
@@ -1248,7 +1344,6 @@ class FileSystemBackend
       path,
       bodyPath: bodyPath,
       crc: crc,
-      created: created,
       temps: temps,
       contentType: contentType,
       metadata: metadata,
@@ -1260,10 +1355,13 @@ class FileSystemBackend
     await (held ? commit() : _queue.run(path, commit));
   }
 
-  /// Creates the folder of [path] and returns the folders it created.
-  Future<List<String>> _createFolderOf(String path) async {
+  /// Creates the folder of [path], and answers whether this call made the
+  /// bucket itself: then the store this instance knew is gone, see
+  /// [_forgetStore].
+  Future<bool> _createFolderOf(String path) async {
     try {
-      return await _os.createFolder(_parentOf(path));
+      final created = await _os.createFolder(_parentOf(path));
+      return created.contains(_baseDir);
     } on FileSystemException catch (error, stack) {
       // The one failure that is a conflict: a name on the way is an object.
       final above = await _objectAbove(_keyOfPath(path));
@@ -1281,7 +1379,6 @@ class FileSystemBackend
     String path, {
     required String bodyPath,
     required int? crc,
-    required List<String> created,
     required List<String> temps,
     required String? contentType,
     required Map<String, String> metadata,
@@ -1300,7 +1397,6 @@ class FileSystemBackend
           movedFacts: null,
           crc: crc,
           moved: false,
-          created: created,
           temps: temps,
           contentType: contentType,
           metadata: metadata,
@@ -1331,7 +1427,6 @@ class FileSystemBackend
     required FileFacts? movedFacts,
     required int? crc,
     required bool moved,
-    required List<String> created,
     required List<String> temps,
     required String? contentType,
     required Map<String, String> metadata,
@@ -1383,10 +1478,10 @@ class FileSystemBackend
         }
         bodyFacts = await _offTieBody(bodyPath, facts, oldFacts);
       }
-      // The rename of a moved body removes the source name, so the folders
-      // this call created are on the disk before it: a crash must not lose
-      // the only folder the body is in.
-      if (moved) await _flushCreated(created);
+      // The rename of a moved body removes the source name, so the destination's
+      // chain is on the disk before it: a crash must not lose the only folder
+      // the body is in.
+      if (moved) await _flushChain(folder);
 
       if (reportChanges) {
         destKey = _keyOfPath(path);
@@ -1424,6 +1519,7 @@ class FileSystemBackend
         sidecar,
         temps,
         bodyTemp: moved ? null : bodyPath,
+        folders: [folder],
       );
       committedSidecar = !hadSidecar;
 
@@ -1492,13 +1588,20 @@ class FileSystemBackend
         sourceAfter = 0;
         sourceUnknown = false;
       }
+      // The source's folder alone may be gone: another instance removes an
+      // empty folder when it deletes its last object. Only that one is
+      // checked; a folder of the chain that is gone fails the commit.
+      final chain = _chainOf(folder);
+      final sourceFolder = moved ? _parentOf(bodyPath) : null;
       await _os.flush(
         files: const [],
-        folders: {
-          folder,
-          for (final c in created) _parentOf(c),
-          if (moved) _parentOf(bodyPath),
-        }.toList(),
+        folders: [
+          ...chain,
+          if (sourceFolder != null &&
+              !chain.contains(sourceFolder) &&
+              await _os.folderExists(sourceFolder))
+            sourceFolder,
+        ],
         level: durability,
       );
     } catch (error, stack) {
@@ -1575,7 +1678,8 @@ class FileSystemBackend
   }
 
   /// Writes [sidecar] to [sidecarPath] the way a body is written: a temp,
-  /// flushed, renamed over, and the folder flushed. The temp joins [temps] so
+  /// flushed, renamed over, and [folders] flushed: the leaf for a body's
+  /// commit, the chain for a metadata change. The temp joins [temps] so
   /// a failure can remove it. When [bodyTemp] is given it is flushed in the
   /// same call as the sidecar's temp.
   Future<void> _commitSidecar(
@@ -1583,6 +1687,7 @@ class FileSystemBackend
     Sidecar sidecar,
     List<String> temps, {
     String? bodyTemp,
+    required List<String> folders,
   }) async {
     await _ownership();
     final temp = '$sidecarPath$writeTempSuffix${_tempName()}';
@@ -1597,7 +1702,7 @@ class FileSystemBackend
       level: durability,
     );
     await _os.renameOver(temp, sidecarPath);
-    await _flushFolders({_parentOf(sidecarPath)});
+    await _os.flush(files: const [], folders: folders, level: durability);
   }
 
   Future<void> _removeTemps(List<String> temps) async {
@@ -2217,7 +2322,7 @@ class FileSystemBackend
       }
     });
     _own = 0;
-    _formatMarked = false;
+    _forgetStore();
     if (await _os.folderExists(_baseDir)) {
       if (!await _os.folderExists(_reservedFolder)) {
         await _os.createFolder(_reservedFolder);
@@ -2672,13 +2777,17 @@ class FileSystemBackend
               },
             );
             await _ensureFormatMark();
+            if (await _createFolderOf(dest)) {
+              _forgetStore();
+              await _forgetOwnership();
+              await _ensureFormatMark();
+            }
             await _commitLocked(
               dest,
               bodyPath: source,
               movedFacts: facts,
               crc: _committedCrc(entry),
               moved: true,
-              created: await _createFolderOf(dest),
               temps: [],
               contentType: entry.contentType,
               metadata: entry.metadata,
@@ -2787,6 +2896,7 @@ class FileSystemBackend
                   ),
                 ),
                 temps,
+                folders: [_parentOf(sidecarPath)],
               );
               if (entry.rev == null) {
                 await _os.setModified(
@@ -2969,6 +3079,7 @@ class FileSystemBackend
           ),
         ),
         temps,
+        folders: _chainOf(_parentOf(path)),
       );
     } catch (error, stack) {
       await _removeTemps(temps);
@@ -3339,24 +3450,21 @@ class FileSystemBackend
 
   Future<void> _takeOwnership() async {
     if (!_os.lockSupported) return;
-    final created = <String>[];
     if (!await _os.folderExists(_reservedFolder)) {
-      created.addAll(await _os.createFolder(_reservedFolder));
+      await _os.createFolder(_reservedFolder);
     }
     if (!await _os.folderExists(_ownersFolder)) {
-      created.addAll(await _os.createFolder(_ownersFolder));
+      await _os.createFolder(_ownersFolder);
     }
     try {
       _ownerLock = await _os.lockFile(_ownerPath);
       // The owner file and its folders are on the disk before any temp of this
-      // instance, so a power cut never keeps a temp and loses its owner. A
-      // failed attempt's folders need no carry: the format mark that every
-      // write takes after ownership flushes the reserved folder (see
-      // _ensureFormatMark), before any temp exists.
-      await _flushCreated(created);
+      // instance, so a power cut never keeps a temp and loses its owner. The
+      // chain names the owners folder and the reserved folder whether this
+      // instance made them or found them.
       await _os.flush(
         files: [_ownerPath],
-        folders: [_ownersFolder],
+        folders: _chainOf(_ownersFolder),
         level: durability,
       );
     } catch (error, stack) {
@@ -3576,8 +3684,8 @@ class FileSystemBackend
         final existing = await _incarnationOf(key);
         if (existing != null) return existing;
         final fresh = '${_volumeFolder(key)}/.v${_randomTempName()}';
-        final created = await _os.createFolder(fresh);
-        await _flushCreated(created);
+        await _os.createFolder(fresh);
+        await _flushChain(fresh);
         return fresh;
       });
     });
@@ -3859,7 +3967,10 @@ class FileSystemBackend
     );
     if (!await _os.folderExists(staging)) throw removed;
     final folder = _volumeFolder(destKey);
-    await _flushCreated(await _os.createFolder(folder));
+    await _os.createFolder(folder);
+    // The destination's chain is on the disk before the staged folder takes
+    // its name: a crash must not lose the folder the volume is moved into.
+    await _flushChain(folder);
     try {
       await _os.renameFolder(staging, '$folder/.v${_randomTempName()}');
     } on FileSystemException catch (error, stack) {
@@ -3950,7 +4061,8 @@ class FileSystemBackend
     }
     final folder = dest._volumeFolder(destKey);
     final target = '$folder/.v${_randomTempName()}';
-    await dest._flushCreated(await dest._os.createFolder(folder));
+    await dest._os.createFolder(folder);
+    await dest._flushChain(folder);
     try {
       await _os.renameFolderInto(dest._os, source, target);
     } on FileSystemException catch (error, stack) {
