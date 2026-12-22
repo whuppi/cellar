@@ -104,17 +104,31 @@ const _clockFile = BinaryLayout(
   ],
 );
 
-// A body is any key the caller gives, except the reserved folder and the
-// names cellar writes beside a body: the sidecar, a write temp and a Windows
-// tombstone.
+// One file or folder name of a key (file_system_names.dart): no capital and no
+// character a volume could fold or refuse, never a dot in front, and never a
+// name a volume strips or takes for a device. Every other character of a key is
+// an escape that starts with `!`.
+const _keyName =
+    r'(?!\.)(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:[./]|$))[a-z0-9_.!-]+';
+
+// The bucket's own records, beside the objects: their names are their keys.
+const _recordName = r'\.cellar-state(?:-encrypted)?';
+
+// The path of a key: folders, then the object's name.
+const _keyPath = '(?:(?:$_keyName/)*$_keyName|$_recordName)';
+
+// A body is the path of a key, except the names cellar writes beside a body: the
+// sidecar, a write temp and a Windows tombstone. A dot at the end of a name is
+// escaped too.
 const _bodyName =
-    r'^(?!\.cellar(?:/|$))(?!.*\.meta\.json$)'
-    r'(?!.*\.cellar_write\.[0-9a-f]{32}$)'
-    r'(?!.*\.cellar_tombstone\.[0-9a-f]{16}$).+$';
-const _sidecarName = r'^(?!\.cellar(?:/|$)).+\.meta\.json$';
-const _writeTempName = r'^(?!\.cellar(?:/|$)).+\.cellar_write\.[0-9a-f]{32}$';
+    r'^(?!.*\.meta\.json$)(?!.*\.cellar_write\.[0-9a-f]{32}$)'
+    r'(?!.*\.cellar_tombstone\.[0-9a-f]{16}$)(?!.*\.(?:/|$))'
+    '$_keyPath\$';
+const _sidecarName = '^$_keyPath\\.meta\\.json\$';
+const _writeTempName =
+    '^$_keyPath(?:\\.meta\\.json)?\\.cellar_write\\.[0-9a-f]{32}\$';
 const _tombstoneName =
-    r'^(?!\.cellar(?:/|$)).+\.cellar_tombstone\.[0-9a-f]{16}$';
+    '^$_keyPath(?:\\.meta\\.json)?\\.cellar_tombstone\\.[0-9a-f]{16}\$';
 
 /// The file system backend at 2.0.
 /// The sidecar record, as the code builds and reads it.

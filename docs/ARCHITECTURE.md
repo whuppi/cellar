@@ -1711,8 +1711,13 @@ to 1.0.0 from pub.dev) asserts what 1.0.0 is, measured:
   are byte for byte, and the objects it evicts are only the app's own objects.
   The `.cellar/` entries do enter 1.0.0's total, volumes included, so a size
   rule evicts more objects than it would on its own store.
+- An object whose key has a capital, or any other character the file name
+  escapes, is stored under a name 1.0.0 takes for another key: it lists that
+  name, does not find the object by its key, and refuses to delete it.
 - 2.0.0 opens again with every object 1.0.0 did not delete and the volume and
-  its state intact.
+  its state intact. What 1.0.0 wrote under a plain name meanwhile is found by the
+  walk of the next open and renamed, and it replaces an older object of the same
+  key.
 - On the web, 1.0.0's `Cellar.open` returns because its IndexedDB backend opens
   lazily; its first use throws 1.0.0's `StateError` (the browser refuses the
   version 1 open of the version 2 database), and the store is unchanged.
@@ -2425,6 +2430,42 @@ objects. A volume that refuses (`VolumeInUseError`) does not stop the rest:
 the others are done, and one error names those that stayed. Any other failure
 ends the operation at once, with every volume it did not reach where it was;
 an object part that fails leaves the volumes untouched.
+
+### File names
+
+A volume may fold case (the default on macOS and Windows, and Android's shared
+storage), take `aux.txt` for a device, or strip a dot at the end of a name. So a
+key is never used as a path: `format/file_system_names.dart` gives every key its
+file names and reads them back, and nothing else builds a name from a key.
+
+| Key segment | File name | Rule |
+|---|---|---|
+| `sunset` | `sunset` | small letters, digits, `.`, `-` and `_` stay |
+| `aA` | `a!a` | a capital is `!` and its small letter |
+| `My File` | `!my!_20!file` | any other character is `!_` and two hex digits for each UTF-8 byte |
+| `v1.` | `v1.!` | a dot at the end gets `!` |
+| `aux.txt` | `!!aux.txt` | a device name gets `!!` in front |
+
+A dot in front is escaped too, so no key can name `.cellar` or leave the bucket.
+A name over 245 characters is cut into nested folders joined by `!-` markers. The
+reverse is strict: a name that no key gives belongs to someone else, is never
+listed and is never removed by itself. The names on disk have their own order,
+which a listing follows and no caller may rely on.
+
+**A store of 1.0.0** has the keys themselves as names. The first open renames
+them (`format/file_system_names_rung.dart`) under every lock, before anything is
+read, and then writes the format mark. It runs in phases with one flush after
+each (folders, bodies, sidecars), because a disk may keep a later rename and lose
+an earlier one; a kill or a power cut at any point leaves a store that the next
+open finishes. The walk of every open also finds a plain name an older build
+wrote after the upgrade. Two keys that a folding volume had already merged under
+1.0.0 stay one object: nothing on the disk tells that there were two.
+
+Held by `test/format/file_system_names_battery.dart`,
+`test/platform/native/key_names_battery.dart` and
+`test/platform/native/names_rung_battery.dart`; the door
+(`os/spec_checked_os.dart`) refuses to create any name the spec does not list,
+in every test and in production.
 
 ### The per-backend truths
 

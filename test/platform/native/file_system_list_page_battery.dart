@@ -15,6 +15,7 @@ import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
+import 'disk_name_order.dart';
 
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
@@ -38,42 +39,39 @@ void registerFileSystemListPageTests() {
     ];
 
     for (final seed in [1, 2, 3]) {
-      test(
-        'a walk of generated keys yields them in plain code-unit order, seed '
-        '$seed',
-        () async {
-          final disk = VolatileFileSystem();
-          final backend = fileSystemBackendWithSeams('/store', os: disk);
-          final random = Random(seed);
-          final written = <String>{};
-          for (var i = 0; i < 120; i++) {
-            final depth = 1 + random.nextInt(3);
-            final segments = [
-              for (var d = 0; d < depth; d++)
-                names[random.nextInt(names.length)].replaceAll('/', ''),
-            ];
-            final key = segments.where((s) => s.isNotEmpty).join('/');
-            if (key.isEmpty) continue;
-            try {
-              await backend.write(key, bytes(key));
-              written.add(key);
-            } on KeyConflictError {
-              // A key cannot be an object and a folder of objects at once.
-            }
+      test('a walk of generated keys yields them in the order of the names on disk, seed '
+          '$seed', () async {
+        final disk = VolatileFileSystem();
+        final backend = fileSystemBackendWithSeams('/store', os: disk);
+        final random = Random(seed);
+        final written = <String>{};
+        for (var i = 0; i < 120; i++) {
+          final depth = 1 + random.nextInt(3);
+          final segments = [
+            for (var d = 0; d < depth; d++)
+              names[random.nextInt(names.length)].replaceAll('/', ''),
+          ];
+          final key = segments.where((s) => s.isNotEmpty).join('/');
+          if (key.isEmpty) continue;
+          try {
+            await backend.write(key, bytes(key));
+            written.add(key);
+          } on KeyConflictError {
+            // A key cannot be an object and a folder of objects at once.
           }
+        }
 
-          final walked = <String>[];
-          String? cursor;
-          do {
-            final page = await backend.listPage('', cursor: cursor, limit: 7);
-            walked.addAll(page.entries.map((entry) => entry.key));
-            cursor = page.cursor;
-          } while (cursor != null);
+        final walked = <String>[];
+        String? cursor;
+        do {
+          final page = await backend.listPage('', cursor: cursor, limit: 7);
+          walked.addAll(page.entries.map((entry) => entry.key));
+          cursor = page.cursor;
+        } while (cursor != null);
 
-          final plain = written.toList()..sort((a, b) => a.compareTo(b));
-          expect(walked, plain);
-        },
-      );
+        final plain = written.toList()..sort(diskNameOrder);
+        expect(walked, plain);
+      });
     }
   });
 

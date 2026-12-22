@@ -3,8 +3,15 @@ import 'dart:io' show FileSystemException;
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
+    as fsnames;
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
-    show fileSystemFormatVersion, formatMarkTempName, writeFileSystemFormatMark;
+    show
+        fileSystemFormatVersion,
+        formatMarkTempName,
+        readFileSystemFormatMark,
+        writeFileSystemFormatMark;
+import 'package:cellar/src/backends/file_system/format/file_system_names_rung.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_steps.dart'
     show isCellarOwnedSidecar, runFileSystemSchemaRungs;
 import 'package:cellar/src/format/binary_layout.dart';
@@ -274,6 +281,7 @@ class FileSystemBackend
   final String _baseDir;
   final bool _excludeFromBackup;
   final SpecCheckedFileSystemOs _os;
+
   final String Function() _nonce;
 
   /// The name of a new write temp, a staging folder: the owner's id, then a
@@ -332,24 +340,71 @@ class FileSystemBackend
   /// it, and nothing is written.
   Future<void> _runSchemaRungs() async {
     if (!await _os.folderExists(_baseDir)) return;
-    try {
-      final rungs = await runFileSystemSchemaRungs(
-        os: _os,
-        folder: _baseDir,
-        reservedFolder: _reservedFolder,
-      );
-      _formatMarked = rungs.marked;
-      _storeBorn = rungs.born;
-      _storeMinor = rungs.minor;
-      _storeCarried = rungs.carried;
-    } on FileSystemException catch (error) {
-      _rungsFailed = true;
-      _onNotice?.call(
-        'cellar: could not take over the backup exclusion at $_baseDir: $error',
-      );
+    final rungs = await runFileSystemSchemaRungs(
+      os: _os,
+      folder: _baseDir,
+      reservedFolder: _reservedFolder,
+      namesRung: _renameNamesRung,
+      markRung: _markAfterNames,
+    );
+    _formatMarked = rungs.marked;
+    _storeBorn = rungs.born;
+    _storeMinor = rungs.minor;
+    _storeCarried = rungs.carried;
+    final takeover = rungs.takeoverError;
+    if (takeover != null) {
       // A takeover that failed leaves the store at its old version for the
       // next open to try again.
+      _rungsFailed = true;
+      _onNotice?.call(
+        'cellar: could not take over the backup exclusion at $_baseDir: $takeover',
+      );
     }
+  }
+
+  /// How long the names rung waits for a lock: as long as it takes. A dead
+  /// holder frees its locks, and a live one is doing this same work.
+  static const Duration _rungLockWait = Duration(days: 3650);
+
+  /// The names part of rung 2. The walk runs first, with no lock, and a store
+  /// with nothing plain is left as it is. Otherwise the rung takes every stripe
+  /// and the volume lock, in index order, reads the mark again, walks again,
+  /// renames, flushes the folders it changed and writes the mark. Answers
+  /// whether it wrote the mark.
+  ///
+  /// With [marked] it runs on a store that has its mark: an older build does not
+  /// know the mark, so one that was used again after the upgrade leaves its new
+  /// objects under plain names. The open sweep finds them and asks for this.
+  Future<bool> _renameNamesRung({bool marked = false}) async {
+    final rung = FileSystemNamesRung(
+      os: _os,
+      folder: _baseDir,
+      durability: durability,
+      onNotice: _onNotice,
+    );
+    if (await rung.countPlain() == 0) return false;
+    var renamed = false;
+    await _underStripes([for (var i = 0; i <= _stripeCount; i++) i], () async {
+      final mark = await readFileSystemFormatMark(_os, _reservedFolder);
+      if (!marked && mark.version >= fileSystemFormatVersion) return;
+      renamed = await rung.renameAll() > 0;
+    }, wait: _rungLockWait);
+    return renamed;
+  }
+
+  /// The mark part of rung 2, after the names were renamed and the takeover
+  /// succeeded. It runs under every stripe and the volume lock, after a re-read
+  /// of the mark: a mark another instance wrote meanwhile stands. The renames
+  /// were flushed before the locks were released, so the mark never reaches the
+  /// disk ahead of a name it would hide. Answers whether the mark is there.
+  Future<bool> _markAfterNames() async {
+    var marked = false;
+    await _underStripes([for (var i = 0; i <= _stripeCount; i++) i], () async {
+      final mark = await readFileSystemFormatMark(_os, _reservedFolder);
+      if (mark.version < fileSystemFormatVersion) await _ensureFormatMark();
+      marked = true;
+    }, wait: _rungLockWait);
+    return marked;
   }
 
   /// Forgets what this instance knows of the store's mark and format and its
@@ -441,6 +496,7 @@ class FileSystemBackend
     Iterable<int> stripes,
     Future<T> Function() body, {
     FutureOr<T> Function()? ifAbsent,
+    Duration? wait,
   }) async {
     if (ifAbsent != null && !await _os.folderExists(_baseDir)) {
       return ifAbsent();
@@ -452,7 +508,9 @@ class FileSystemBackend
         final held = <StoreLock>[];
         try {
           for (final stripe in sorted) {
-            held.add(await _os.lockFile(_stripePath(stripe), wait: _lockWait));
+            held.add(
+              await _os.lockFile(_stripePath(stripe), wait: wait ?? _lockWait),
+            );
           }
           _noticeMissingLocks();
           try {
@@ -632,14 +690,33 @@ class FileSystemBackend
   /// so the key check runs once for all of them.
   String _file(String key) {
     keys.validateBackendKey(key);
-    return '$_baseDir/$key';
+    return _pathOfNames(fsnames.pathOf(key));
   }
+
+  /// The path under the bucket of the names [names] (a folder chain, then the
+  /// object's own file).
+  String _pathOfNames(List<String> names) => [_baseDir, ...names].join('/');
+
+  /// The folder of the names [names], with its trailing separator, the form a
+  /// walk and a subtree delete name a folder by.
+  String _folderOfNames(List<String> names) => '${_pathOfNames(names)}/';
 
   String _sidecarOf(String path) => '$path${keys.sidecarSuffix}';
 
   /// The key of the file at [path], a path made by [_file].
-  String _keyOfPath(String path) =>
-      _keyForm(path.substring(_baseDir.length + 1));
+  String _keyOfPath(String path) {
+    final key = _keyOfListedPath(path);
+    if (key == null) throw StateError('no key is named by the path $path');
+    return key;
+  }
+
+  /// The key of the path [path] under the bucket, or null when its names are no
+  /// key (a stranger's, or a name a listing found). A caller that passes a path
+  /// made by [_file] uses [_keyOfPath] instead.
+  String? _keyOfListedPath(String path) {
+    final below = _keyForm(path.substring(_baseDir.length + 1));
+    return fsnames.keyOf(below.split('/'));
+  }
 
   /// The nearest ancestor of [key] that is an object, or null. Called only
   /// after a write found a name on the way to be a file, so the common path
@@ -755,10 +832,9 @@ class FileSystemBackend
     final seen = await _readFileIfPresent(path);
     if (seen == null) return true;
     if (!isCellarOwnedSidecar(seen)) return false;
-    final release = await _holdStripeIfFree(
-      _keyOfPath(body),
-      alreadyHeld: lockedStripe,
-    );
+    final bodyKey = _keyOfListedPath(body);
+    if (bodyKey == null) return false;
+    final release = await _holdStripeIfFree(bodyKey, alreadyHeld: lockedStripe);
     if (release == null) return false;
     try {
       // Every commit and every delete of the key holds the same stripe lock
@@ -902,7 +978,7 @@ class FileSystemBackend
     final before = _keyForm(path.substring(0, match.start));
     final base = _keyForm(_baseDir);
     if (!before.startsWith('$base/')) return null;
-    return before.substring(base.length + 1);
+    return _keyOfListedPath(before);
   }
 
   /// The folder that holds [path]: everything before its last separator
@@ -1196,18 +1272,16 @@ class FileSystemBackend
 
   /// Walks the objects' files, never the folder of cellar's own files: what an
   /// engine keeps in a volume is not cellar's to judge.
+  ///
+  /// The walk of the open sweep meets every name, so it also finds a plain one
+  /// that an older build wrote after the upgrade: the names rung then runs once
+  /// more, and the walk is taken again.
   Future<void> _sweepWriteTemps({required bool atOpen}) async {
     if (!await _os.folderExists(_baseDir)) return;
-    final files = <String>{};
-    await for (final entry in _os.listFolder(_baseDir, recursive: false)) {
-      if (_isReservedName(entry.path)) continue;
-      if (entry.isFile) {
-        files.add(entry.path);
-      } else {
-        await for (final inner in _os.listFolder(entry.path, recursive: true)) {
-          if (inner.isFile) files.add(inner.path);
-        }
-      }
+    var (files, plain) = await _sweepWalk();
+    if (atOpen && plain) {
+      await _renameNamesRung(marked: true);
+      (files, _) = await _sweepWalk();
     }
     for (final path in files) {
       if (_isWriteTemp(path)) {
@@ -1219,6 +1293,24 @@ class FileSystemBackend
         await _removeIfOld(path, isMetadata: true, atOpen: atOpen);
       }
     }
+  }
+
+  /// Every file outside the reserved folder, and whether any name is plain.
+  Future<(Set<String> files, bool plain)> _sweepWalk() async {
+    final files = <String>{};
+    var plain = false;
+    void meet(FolderEntry entry) {
+      plain = plain || FileSystemNamesRung.looksPlain(entry);
+      if (entry.isFile) files.add(entry.path);
+    }
+
+    await for (final entry in _os.listFolder(_baseDir, recursive: false)) {
+      if (_isReservedName(entry.path)) continue;
+      meet(entry);
+      if (entry.isFile) continue;
+      await _os.listFolder(entry.path, recursive: true).forEach(meet);
+    }
+    return (files, plain);
   }
 
   /// Replaces the object at [path] with [body], and gives the new object
@@ -2263,7 +2355,7 @@ class FileSystemBackend
     await _writing(
       prefix,
       () => _queue.runPrefix(
-        '$_baseDir/$prefix',
+        _queuePrefixOf(prefix),
         () => _underStripes(
           [for (var i = 0; i < _stripeCount; i++) i],
           ifAbsent: () {},
@@ -2436,7 +2528,7 @@ class FileSystemBackend
         // while another instance holds it open would exclude nobody.
         final entries = [
           await for (final entry in _os.listFolder(_baseDir, recursive: false))
-            if (!_isReservedName(entry.path)) entry,
+            if (!_isReservedName(entry.path) && _isKeyName(entry)) entry,
         ];
         await _deleteFiles([
           for (final entry in entries)
@@ -2452,29 +2544,128 @@ class FileSystemBackend
     // '/'-terminated prefixes map exactly to a directory subtree —
     // recursive delete fast path.
     if (prefix.endsWith('/')) {
-      await _deleteSubtree('$_baseDir/$prefix', changed);
+      await _deleteSubtree(
+        _folderOfNames(fsnames.pathOf(prefix.substring(0, prefix.length - 1))),
+        changed,
+      );
       await _flushFolders(changed);
       return;
     }
     // Bare prefix — RAW semantics: the object at `prefix` itself, the
     // subtree under `prefix/`, and every sibling entry sharing the
     // partial segment (photos → photos_old/, photos2, photos2.meta.json).
-    final parent =
-        '$_baseDir/${prefix.substring(0, prefix.lastIndexOf('/') + 1)}';
+    final cut = prefix.lastIndexOf('/') + 1;
+    final startNames = cut == 0
+        ? const <String>[]
+        : fsnames.pathOf(prefix.substring(0, cut - 1));
+    final parent = _folderOfNames(startNames);
     if (!await _os.folderExists(parent)) return;
-    final fullPrefix = _keyForm('$_baseDir/$prefix');
+    final partial = prefix.substring(cut);
+    final listed = [
+      await for (final entry in _os.listFolder(parent, recursive: false)) entry,
+    ];
     final entries = [
-      await for (final entry in _os.listFolder(parent, recursive: false))
-        if (_keyForm(entry.path).startsWith(fullPrefix)) entry,
+      for (final entry in listed)
+        if (_entryMatches(entry, startNames, prefix, partial)) entry,
     ];
     await _deleteFiles([
       for (final entry in entries)
         if (entry.isFile) entry.path,
+      ...await _pieceFilesUnder(prefix, startNames, listed),
     ]);
     for (final entry in entries) {
       if (!entry.isFile) await _deleteSubtree(entry.path, changed);
     }
     await _flushFolders(changed);
+  }
+
+  /// Whether the entry [entry] of the folder [startNames] is reached as a whole by
+  /// the bare prefix [prefix]: a file whose key starts with [prefix], or a
+  /// folder whose decoded segment starts with [partial]. A split piece is never
+  /// reached as a whole: its keys decide, in [_pieceFilesUnder].
+  bool _entryMatches(
+    FolderEntry entry,
+    List<String> startNames,
+    String prefix,
+    String partial,
+  ) {
+    final name = _keyForm(entry.path).split('/').last;
+    if (startNames.isEmpty && name == keys.reservedFolderName) return false;
+    if (entry.isFile) {
+      final key = _keyOfFileName(name, startNames);
+      return key != null && key.startsWith(prefix);
+    }
+    if (fsnames.isSplitPiece(name)) return false;
+    final segment = fsnames.segmentOf([name]);
+    return segment != null && segment.startsWith(partial);
+  }
+
+  /// Whether the entry of the top folder is a key's name or a split piece, the
+  /// entries an empty prefix clears. A stranger's name is left alone.
+  bool _isKeyName(FolderEntry entry) {
+    final name = _keyForm(entry.path).split('/').last;
+    if (entry.isFile) return _keyOfFileName(name, const []) != null;
+    return fsnames.isSplitPiece(name) || fsnames.segmentOf([name]) != null;
+  }
+
+  /// The key a file of the folder [dirNames] belongs to, from its own name. A
+  /// sidecar, a write temp and a tombstone belong to the key of their body, so
+  /// their marker comes off the name before it is decoded. Null when no key
+  /// owns the file.
+  String? _keyOfFileName(String name, List<String> dirNames) {
+    var body = name;
+    if (body.endsWith(keys.sidecarSuffix)) {
+      body = body.substring(0, body.length - keys.sidecarSuffix.length);
+    } else {
+      for (final marker in [writeTempSuffix, tombstoneSuffix]) {
+        final at = body.indexOf(marker);
+        if (at >= 0) {
+          body = body.substring(0, at);
+          break;
+        }
+      }
+    }
+    return fsnames.keyOf([...dirNames, body]);
+  }
+
+  /// The body and sidecar paths of the keys [prefix] reaches through a split
+  /// piece folder among [listed]: a piece's folder can hold other keys, so only
+  /// the keys the walk finds are removed, never the folder whole.
+  Future<List<String>> _pieceFilesUnder(
+    String prefix,
+    List<String> startNames,
+    List<FolderEntry> listed,
+  ) async {
+    final pieces = {
+      for (final entry in listed)
+        if (!entry.isFile &&
+            fsnames.isSplitPiece(_keyForm(entry.path).split('/').last))
+          _keyForm(entry.path).split('/').last,
+    };
+    if (pieces.isEmpty) return const [];
+    final files = <String>[];
+    await for (final walked in _walkKeys(prefix)) {
+      final names = fsnames.pathOf(walked.key);
+      if (names.length <= startNames.length ||
+          !pieces.contains(names[startNames.length])) {
+        continue;
+      }
+      final body = _file(walked.key);
+      files.add(body);
+      final sidecar = _sidecarOf(body);
+      if (await _os.fileExists(sidecar)) files.add(sidecar);
+    }
+    return files;
+  }
+
+  /// The path a queued operation on [prefix] is queued under: the folder of the
+  /// prefix's full segments, so every key the prefix reaches is under it. The
+  /// last partial segment is matched on decoded keys, so it cannot narrow the
+  /// path.
+  String _queuePrefixOf(String prefix) {
+    final cut = prefix.lastIndexOf('/') + 1;
+    if (cut == 0) return '$_baseDir/';
+    return '${_pathOfNames(fsnames.pathOf(prefix.substring(0, cut - 1)))}/';
   }
 
   /// Deletes [files] in two phases, each ending with one flush of every
@@ -3117,80 +3308,127 @@ class FileSystemBackend
   /// ('photos' matching photos_old/x, photos2), and arbitrarily deep keys
   /// under either.
   Stream<_WalkKey> _walkKeys(String prefix, {String? after}) async* {
-    final slash = prefix.lastIndexOf('/') + 1;
-    final relative = prefix.substring(0, slash);
-    final parent = '$_baseDir/$relative';
+    final cut = prefix.lastIndexOf('/') + 1;
+    final full = prefix.substring(0, cut);
+    final startNames = full.isEmpty
+        ? const <String>[]
+        : fsnames.pathOf(full.substring(0, full.length - 1));
+    final parent = _folderOfNames(startNames);
     if (!await _os.folderExists(parent)) return;
     yield* _walkFolder(
       parent,
-      relative,
-      partial: prefix.substring(slash),
-      after: after?.substring(relative.length).split('/'),
+      prefix,
+      level: startNames.length,
+      keyHead: startNames.isEmpty ? null : full.substring(0, full.length - 1),
+      pending: const [],
+      startDepth: startNames.length,
+      partial: prefix.substring(cut),
+      after: after == null ? null : fsnames.pathOf(after),
     );
   }
 
-  /// The keys in the folder [folder], whose own key path is [relative] (empty
-  /// or ending in `/`), taking only the names that begin with [partial].
-  /// [after] is the rest of the cursor's components below this folder; null
-  /// when everything here comes after the cursor.
+  /// The keys in [folder], which sits [level] names below the bucket and under
+  /// the decoded key [keyHead] (null at the bucket), in the order of the names on
+  /// disk (folders sort as their name and `/`).
+  ///
+  /// A folder whose name is a split piece is entered with its name kept, so a
+  /// segment is decoded once its pieces are whole, from the names of the file
+  /// that ends it. A key is yielded only when [fsnames.keyOf] of its names gives
+  /// it back and it starts with [prefix] as a key: the prefix's last part is
+  /// matched on the decoded segment, never on the name. At the folder of the
+  /// prefix's full segments ([startDepth]) a complete segment whose decoded
+  /// form does not start with [partial] is skipped with its subtree. [after] is
+  /// the names of the cursor's key; below its own level it resumes after the
+  /// cursor's position.
   Stream<_WalkKey> _walkFolder(
     String folder,
-    String relative, {
+    String prefix, {
+    required int level,
+    required String? keyHead,
+    required int startDepth,
     required String partial,
     required List<String>? after,
+    required List<String> pending,
   }) async* {
     final entries = <(String, FolderEntry)>[];
     try {
       await for (final entry in _os.listFolder(folder, recursive: false)) {
-        final name = _keyForm(entry.path).split('/').last;
-        if (name.startsWith(partial)) entries.add((name, entry));
+        entries.add((_keyForm(entry.path).split('/').last, entry));
       }
     } on FileSystemException catch (error, stack) {
       // A folder removed since the walk reached it holds no keys.
       if (!await _os.folderExists(folder)) return;
       Error.throwWithStackTrace(error, stack);
     }
-    // A folder sorts as its name and `/`: the plain order of the keys below
-    // it, where `-` and `.` (before `/`) sort a sibling file first.
     String sortKeyOf((String, FolderEntry) item) =>
         item.$2.isFile ? item.$1 : '${item.$1}/';
     entries.sort((a, b) => sortKeyOf(a).compareTo(sortKeyOf(b)));
     // The sidecar of a body is in the same folder listing: its name is known
     // here, so a listing never stats a sidecar to learn whether it exists.
-    final names = {for (final (name, _) in entries) name};
-    // The cursor's position among this folder's sort keys: its own name, or
-    // the name and `/` when the cursor lies below that folder.
-    final resume = after == null
-        ? null
-        : after.length == 1
-        ? after.first
-        : '${after.first}/';
+    final siblings = {for (final (name, _) in entries) name};
+    // The cursor's sort key at this level: its name, or its name and `/` when
+    // the cursor lies below this name.
+    String? cursorKey;
+    if (after != null && level < after.length) {
+      cursorKey = level < after.length - 1 ? '${after[level]}/' : after[level];
+    }
     for (final item in entries) {
       final (name, entry) = item;
-      if (relative.isEmpty && name == keys.reservedFolderName) continue;
+      if (level == 0 && name == keys.reservedFolderName) continue;
       List<String>? below;
-      if (resume != null) {
-        final order = sortKeyOf(item).compareTo(resume);
+      if (cursorKey != null) {
+        final order = sortKeyOf(item).compareTo(cursorKey);
         if (order < 0) continue;
         if (order == 0) {
           // The cursor's own name: a file was the cursor and is done; a folder
           // on the path to the cursor is entered and resumed inside.
           if (entry.isFile) continue;
-          below = after!.sublist(1);
+          below = after;
         }
       }
+      final ended = pending.isEmpty ? [name] : [...pending, name];
       if (entry.isFile) {
-        if (_isUserFile(_keyForm(entry.path))) {
-          yield (
-            key: '$relative$name',
-            sidecar: names.contains('$name${keys.sidecarSuffix}'),
-          );
+        if (!_isUserFile(_keyForm(entry.path))) continue;
+        final String? key;
+        if (pending.isEmpty && level == 0) {
+          key = fsnames.keyOf([name]);
+        } else {
+          final segment = fsnames.segmentOf(ended);
+          key = segment == null
+              ? null
+              : keyHead == null
+              ? segment
+              : '$keyHead/$segment';
         }
-      } else {
+        if (key == null || !key.startsWith(prefix)) continue;
+        yield (
+          key: key,
+          sidecar: siblings.contains('$name${keys.sidecarSuffix}'),
+        );
+      } else if (fsnames.isSplitPiece(name)) {
         yield* _walkFolder(
           entry.path,
-          '$relative$name/',
-          partial: '',
+          prefix,
+          level: level + 1,
+          keyHead: keyHead,
+          pending: ended,
+          startDepth: startDepth,
+          partial: partial,
+          after: below,
+        );
+      } else {
+        // A folder that ends no segment is no key's, and no key lies under it.
+        final segment = fsnames.segmentOf(ended);
+        if (segment == null) continue;
+        if (level == startDepth && !segment.startsWith(partial)) continue;
+        yield* _walkFolder(
+          entry.path,
+          prefix,
+          level: level + 1,
+          keyHead: keyHead == null ? segment : '$keyHead/$segment',
+          pending: const [],
+          startDepth: startDepth,
+          partial: partial,
           after: below,
         );
       }

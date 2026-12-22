@@ -55,17 +55,38 @@ class VolatileFileSystem implements FileSystemOs {
   /// counter that advances one millisecond per call. [roundTo] is the step,
   /// in microseconds, that a disk keeps a file's modification time to: 1 for
   /// microseconds, 1000000 for whole seconds. Every copy of the disk keeps it.
-  VolatileFileSystem({DateTime Function()? now, int roundTo = 1})
-    : this._(
-        _Folder(),
-        now ?? _counterClock(),
-        now ?? _counterClock(),
-        roundTo,
-      );
+  ///
+  /// With [foldsCase] a name matches an entry that is equal to it after
+  /// lowering, as on APFS and NTFS: a lookup finds that entry, a create over it
+  /// opens it and keeps its spelling, and a rename over it replaces it. The
+  /// default keeps every name exact.
+  VolatileFileSystem({
+    DateTime Function()? now,
+    int roundTo = 1,
+    bool foldsCase = false,
+  }) : this._(
+         _Folder(),
+         now ?? _counterClock(),
+         now ?? _counterClock(),
+         roundTo,
+         foldsCase,
+       );
 
-  VolatileFileSystem._(this._root, this._now, this._folderNow, this._roundTo);
+  VolatileFileSystem._(
+    this._root,
+    this._now,
+    this._folderNow,
+    this._roundTo,
+    this._foldsCase,
+  );
 
   int _roundTo;
+
+  final bool _foldsCase;
+
+  /// Whether this disk folds case: a name matches an entry equal to it after
+  /// lowering.
+  bool get foldsCase => _foldsCase;
 
   /// Simulates a remount onto a coarser disk: every stored file time is rounded
   /// to the whole second, and so is every time written from now on, as FAT
@@ -304,6 +325,66 @@ class VolatileFileSystem implements FileSystemOs {
     return states;
   }
 
+  /// The disk states a power cut leaves, for a disk with many pending units,
+  /// where [crashStates] would be too many: a unit is one pending entry
+  /// operation or one file with unflushed bytes, and a disk with n units gives
+  /// at most 2n + 2 states: all durable, all lost, each unit alone lost with the
+  /// rest durable, and each unit alone durable with the rest lost. A state that
+  /// the rename rules of [crashStates] forbid is skipped.
+  ///
+  /// It does not cover a defect that needs two units lost together and a third
+  /// kept, nor one that needs a unit lost in a particular partial length. A
+  /// test that relies on either must use [crashStates] on a smaller disk.
+  List<VolatileFileSystem> oneOffStates() {
+    final folders = <_Folder>[];
+    final inodes = <_Inode>[];
+    _collect(_root, <_Node>{}, folders, inodes);
+    final entryOps = <_EntryOp>[for (final f in folders) ...f.pending];
+    final dataInodes = <_Inode>[
+      for (final i in inodes)
+        if (i.pending != null) i,
+    ];
+    final units = <Object>[...entryOps, ...dataInodes];
+    final states = <VolatileFileSystem>[];
+
+    void add(Set<Object> durable) {
+      final keptOps = <_EntryOp>{
+        for (final op in entryOps)
+          if (durable.contains(op)) op,
+      };
+      final possible = [
+        for (final op in keptOps)
+          if (op is _Unlink && op.link != null)
+            keptOps.contains(op.link) ||
+                !op.linkFolder!.pending.contains(op.link),
+        for (final op in keptOps)
+          if (op is _Link && op.unlink != null)
+            keptOps.contains(op.unlink) ||
+                !op.unlinkFolder!.pending.contains(op.unlink),
+      ].every((ok) => ok);
+      if (!possible) return;
+      states.add(
+        _copy(
+          keep: (folder, opIndex) => keptOps.contains(folder.pending[opIndex]),
+          dataOf: (i) {
+            final pending = i.pending;
+            if (pending == null) return i.durable ?? Uint8List(0);
+            return durable.contains(i) ? pending : (i.durable ?? Uint8List(0));
+          },
+        ),
+      );
+    }
+
+    final everything = units.toSet();
+    add(everything);
+    add(<Object>{});
+    for (final unit in units) {
+      add({...everything}..remove(unit));
+      add({unit});
+    }
+    return states;
+  }
+
   /// The state after a process kill: everything pending applied, nothing
   /// lost.
   VolatileFileSystem afterKill() => _copy(
@@ -317,7 +398,7 @@ class VolatileFileSystem implements FileSystemOs {
   VolatileFileSystem killed() {
     final copier = _KilledCopy();
     final root = copier.node(_root) as _Folder;
-    return VolatileFileSystem._(root, _now, _folderNow, _roundTo)
+    return VolatileFileSystem._(root, _now, _folderNow, _roundTo, _foldsCase)
       ..lockSupported = lockSupported;
   }
 
@@ -417,7 +498,7 @@ class VolatileFileSystem implements FileSystemOs {
           ..modified = node.modified,
     };
     final root = _copyFolder(_root, keep, copyNode);
-    return VolatileFileSystem._(root, _now, _folderNow, _roundTo)
+    return VolatileFileSystem._(root, _now, _folderNow, _roundTo, _foldsCase)
       ..lockSupported = lockSupported;
   }
 
@@ -1097,12 +1178,36 @@ class VolatileFileSystem implements FileSystemOs {
     if (error != null) throw error;
   }
 
-  static List<String> _segments(String path) => [
-    for (final s in path.split('/'))
-      if (s.isNotEmpty && s != '.') s,
-  ];
+  /// The names of [path], each spelled as the entry it finds under its parent
+  /// when the disk folds case. A name with no entry is kept as it is.
+  List<String> _segments(String path) {
+    final names = [
+      for (final s in path.split('/'))
+        if (s.isNotEmpty && s != '.') s,
+    ];
+    if (!_foldsCase) return names;
+    final spelled = <String>[];
+    _Node? node = _root;
+    for (final name in names) {
+      if (node is _Folder) {
+        final entries = node.view();
+        final found = entries.containsKey(name)
+            ? name
+            : entries.keys.firstWhere(
+                (key) => key.toLowerCase() == name.toLowerCase(),
+                orElse: () => name,
+              );
+        spelled.add(found);
+        node = entries[found];
+      } else {
+        spelled.add(name);
+        node = null;
+      }
+    }
+    return spelled;
+  }
 
-  static String _nameOf(String path) => _segments(path).last;
+  String _nameOf(String path) => _segments(path).last;
 
   _Node? _lookup(String path) {
     _Node node = _root;

@@ -35,7 +35,18 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
 
+import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
+    show pathOf;
+
 import '../test/fixtures/stores/chunked/format_1/at_1.0.0/fixture.dart';
+
+/// The path of [key]'s body in a store folder. 1.0.0 takes that path for the
+/// key, so it finds a key only when the two are the same: one with a capital
+/// is stored under an escaped name that 1.0.0 lists, cannot read by its key and
+/// refuses to delete.
+String _nameOnDisk(String key) => pathOf(key).join('/');
+
+bool _foundBy100(String key) => _nameOnDisk(key) == key;
 
 Uint8List _bytes(int n, int salt) =>
     Uint8List.fromList([for (var i = 0; i < n; i++) (i * 7 + salt) % 251]);
@@ -391,7 +402,7 @@ Future<void> _runShape({
   // holds from 2.0 on, never in 1.0.0.
   final listed = (report['listed']! as List).cast<String>();
   for (final key in original.keys) {
-    if (!listed.contains(key)) {
+    if (!listed.contains(_nameOnDisk(key))) {
       failures.add('$label: 1.0.0 listKeys did not contain $key');
     }
   }
@@ -498,6 +509,12 @@ Future<void> _runShape({
   for (final entry in original.entries) {
     final expected = entry.value;
     final got = (read[entry.key] as Map?)?.cast<String, Object?>();
+    if (!_foundBy100(entry.key)) {
+      if (got?['error'] == null) {
+        failures.add('$label: 1.0.0 read ${entry.key}, stored escaped');
+      }
+      continue;
+    }
     if (got == null || got['error'] != null) {
       failures.add(
         '$label: 1.0.0 could not read ${entry.key}: ${got?['error']}',
@@ -543,7 +560,7 @@ Future<void> _runShape({
   }
   final listedAfter = (report['listedAfter'] as List).cast<String>();
   for (final key in [...original.keys.where((k) => k != deleteKey), writeKey]) {
-    if (!listedAfter.contains(key)) {
+    if (!listedAfter.contains(_nameOnDisk(key))) {
       failures.add('$label: 1.0.0 listKeys after writes lacks $key');
     }
   }
@@ -563,10 +580,18 @@ Future<void> _runShape({
   }
   final tightErrors = (report['tightErrors'] as List?) ?? const [];
   final errorKeys = <String>{};
+  // Objects stored under an escaped name: 1.0.0 refuses to delete one, so each
+  // is still there, whole, for the current build.
+  final hiddenKeys = [
+    for (final key in original.keys)
+      if (!_foundBy100(key)) key,
+  ];
+  final hidden = {for (final key in hiddenKeys) _nameOnDisk(key)};
   for (final raw in tightErrors) {
     final map = (raw as Map).cast<String, Object?>();
     final key = map['key'] as String?;
     final error = '${map['error']}';
+    if (hidden.contains(key) && error.startsWith('InvalidKeyError')) continue;
     if (key == null || !key.startsWith('.cellar/')) {
       failures.add('$label: tight lifecycle tried a non-.cellar key $key');
       continue;
@@ -617,7 +642,12 @@ Future<void> _runShape({
   // Only objects (and their sidecars) were evicted: no file outside
   // `.cellar/` remains after the tight pass.
   final outsideAfter = _fileBytes(storeDir)
-    ..removeWhere((key, _) => key.startsWith('.cellar/'));
+    ..removeWhere(
+      (key, _) =>
+          key.startsWith('.cellar/') ||
+          hidden.contains(key) ||
+          hidden.any((name) => key == '$name.meta.json'),
+    );
   if (outsideAfter.isNotEmpty) {
     failures.add(
       '$label: files outside .cellar survived the tight pass: '
@@ -636,11 +666,20 @@ Future<void> _runShape({
   try {
     await cellar.open();
     final after = (await cellar.listKeys('')).toSet();
-    if (after.isNotEmpty) {
+    if (after.length != hiddenKeys.length || !after.containsAll(hiddenKeys)) {
       failures.add(
-        '$label: after 1.0.0 the tight pass evicted every object, but the '
-        'current build lists $after',
+        '$label: after 1.0.0 the tight pass evicted every object it can name, '
+        'but the current build lists $after, expected $hiddenKeys',
       );
+    }
+    for (final key in hiddenKeys) {
+      final expected = original[key]!;
+      final info = await cellar.head(key);
+      if (!_sameBytes(await cellar.read(key), expected.bytes) ||
+          info?.contentType != expected.contentType ||
+          !_sameMeta({...?info?.metadata}, expected.metadata)) {
+        failures.add('$label: $key changed under 1.0.0');
+      }
     }
     final volume = await cellar.volumes.create(_volumeKey) as VolumeDirectory;
     for (final entry in _volumeFiles.entries) {

@@ -1,6 +1,8 @@
 /// The file-system door: a [FileSystemOs] that checks every path a changing
-/// call names against the current file-system spec, relative to the bucket's
-/// base folder, before it reaches the disk. Every other member is forwarded
+/// call names against the file-system spec, relative to the bucket's base
+/// folder, before it reaches the disk. A name a call creates or fills is one of
+/// the current spec. A name a call takes away (a delete, the source of a rename)
+/// may also be one an older format wrote. Every other member is forwarded
 /// unchanged. The backend holds this door and never a bare [FileSystemOs].
 library;
 
@@ -9,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/core/key_validation.dart' show reservedFolderName;
 import 'package:cellar/src/format/name_check.dart';
 import 'package:cellar/src/format/record_check.dart' show FormatSpecViolation;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
@@ -25,6 +28,25 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
 
   /// The current file-system spec, the one a changing name must match.
   static final _spec = formatSpecs['file_system']!.last;
+
+  /// The oldest file-system spec: the names a store may still hold when a
+  /// newer build opens it.
+  static final _oldest = formatSpecs['file_system']!.first;
+
+  /// Checks a [path] that [call] takes away: a name of the current spec, or one
+  /// the first format wrote. Inside the reserved folder, which the first format
+  /// did not have, only the current spec counts.
+  void _checkLeaving(String path, String call) {
+    if (path.startsWith('$_base/')) {
+      final relative = path.substring(_base.length + 1);
+      if (relative != reservedFolderName &&
+          !relative.startsWith('$reservedFolderName/') &&
+          ruleFor(_oldest, relative) != null) {
+        return;
+      }
+    }
+    _check(path, call);
+  }
 
   /// Checks that [path] names something the file-system spec lists, relative
   /// to the base folder. [baseAllowed] lets the base folder itself through,
@@ -52,7 +74,7 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
     String fromPath,
     String toPath,
   ) {
-    _check(fromPath, 'renameFolder');
+    _checkLeaving(fromPath, 'renameFolder');
     target._check(toPath, 'renameFolder');
     return _inner.renameFolder(fromPath, toPath);
   }
@@ -62,20 +84,20 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
 
   @override
   Future<void> deleteFile(String path) {
-    _check(path, 'deleteFile');
+    _checkLeaving(path, 'deleteFile');
     return _inner.deleteFile(path);
   }
 
   @override
   Future<void> renameOver(String fromPath, String toPath) {
-    _check(fromPath, 'renameOver');
+    _checkLeaving(fromPath, 'renameOver');
     _check(toPath, 'renameOver');
     return _inner.renameOver(fromPath, toPath);
   }
 
   @override
   Future<void> renameFolder(String fromPath, String toPath) {
-    _check(fromPath, 'renameFolder');
+    _checkLeaving(fromPath, 'renameFolder');
     _check(toPath, 'renameFolder');
     return _inner.renameFolder(fromPath, toPath);
   }
@@ -173,7 +195,7 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
 
   @override
   Future<void> deleteFolder(String path, {required bool recursive}) {
-    _check(path, 'deleteFolder');
+    _checkLeaving(path, 'deleteFolder');
     return _inner.deleteFolder(path, recursive: recursive);
   }
 

@@ -114,6 +114,7 @@ String fileNameOf(String segment) {
     throw InvalidKeyError(segment, 'not valid UTF-16: a lone surrogate');
   }
   if (segment.isEmpty) return _emptyName;
+  if (_isKeptAsIs(segment)) return segment;
   final buffer = StringBuffer();
   var first = true;
   for (final rune in segment.runes) {
@@ -157,6 +158,10 @@ List<String> pathOf(String key) {
   return names;
 }
 
+/// Whether [name] is a piece of a split segment that is not its last: a folder
+/// the walk enters before the segment is whole.
+bool isSplitPiece(String name) => name.endsWith(_splitMarker);
+
 /// The one segment whose pieces are [pieces], or null when no segment gives
 /// them.
 ///
@@ -166,6 +171,13 @@ List<String> pathOf(String key) {
 /// null.
 String? segmentOf(List<String> pieces) {
   if (pieces.isEmpty) return null;
+  if (pieces.length == 1 &&
+      pieces.first.isNotEmpty &&
+      pieces.first.length <= _maxWholeName &&
+      _isKeyStart(pieces.first.codeUnitAt(0)) &&
+      _isKeptAsIs(pieces.first)) {
+    return pieces.first;
+  }
   final content = StringBuffer();
   for (var i = 0; i < pieces.length; i++) {
     var piece = pieces[i];
@@ -297,6 +309,26 @@ bool _wellFormed(String text) {
   }
   return true;
 }
+
+/// Whether [text] is its own name: every character is kept as it is, no dot
+/// begins or ends it, and its stem is no device. One pass, no escape to add.
+bool _isKeptAsIs(String text) {
+  if (text.isEmpty) return false;
+  final last = text.length - 1;
+  for (var i = 0; i <= last; i++) {
+    final unit = text.codeUnitAt(i);
+    if (!_isLiteralRune(unit)) return false;
+    if (unit == _dot.codeUnitAt(0) && (i == 0 || i == last)) return false;
+  }
+  final dot = text.indexOf(_dot);
+  return !_deviceStems.contains(dot < 0 ? text : text.substring(0, dot));
+}
+
+/// Whether [unit] may begin a key segment: a lower-case letter or a digit, the
+/// key grammar's first character once the names are decoded.
+bool _isKeyStart(int unit) =>
+    (unit >= _lowerFirst && unit <= _lowerLast) ||
+    (unit >= _digitFirst && unit <= _digitLast);
 
 bool _isUpperRune(int rune) => rune >= _upperFirst && rune <= _upperLast;
 
