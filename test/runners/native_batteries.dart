@@ -48,6 +48,7 @@ import '../batteries/part_store_battery.dart';
 import '../format/part_store_spec_battery.dart';
 import '../format/binary_layout_battery.dart';
 import '../format/door_battery.dart';
+import '../format/file_system_names_battery.dart';
 import '../format/name_check_battery.dart';
 import '../format/record_build_battery.dart';
 import '../format/store_validator_battery.dart';
@@ -165,6 +166,7 @@ void registerNativeBatteries() {
   registerStoreValidatorTests();
   registerRecordBuildTests();
   registerNameCheckTests();
+  registerFileSystemNamesTests();
   registerDoorTests();
   registerBinaryLayoutTests();
   runSameKeyChunkBattery('over MemoryPartStore');
