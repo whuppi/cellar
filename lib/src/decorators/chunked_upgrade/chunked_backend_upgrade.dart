@@ -274,6 +274,11 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
       );
     } on StorageFullError catch (error, stack) {
       Error.throwWithStackTrace(error, stack);
+    } on KeyConflictError {
+      // The current store cannot hold the key beside an object above or below it
+      // (a folder and an object cannot share a name). The object stays in the old
+      // layout: the drain skips it, and a replaceMetadata of it writes there.
+      return false;
     }
     final back = await _current.read(key);
     if (back.length != bytes.length || Crc32.of(back) != crc) {
@@ -657,7 +662,21 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     final currentInfo = await _current.head(key);
     if (currentInfo == null || await _isHiddenRecord(key)) {
       if (!await _moveNow(key)) {
-        throw WriteError(key, cause: 'the old object could not be moved');
+        // The object cannot move (see _conflictsOnPlace): it takes the new
+        // metadata in the old layout, where it stays readable.
+        final manifest = await _oldManifest(key);
+        if (manifest == null) throw ObjectNotFoundError(key);
+        final bytes = await _oldRead(key, manifest);
+        await _writeOldObject(
+          key,
+          bytes,
+          WriteOptions(
+            contentType: contentType ?? manifest.contentType,
+            metadata: metadata,
+          ),
+          manifest,
+        );
+        return;
       }
     }
     final landed = await _current.head(key);

@@ -721,6 +721,24 @@ void runChunkUpgradeTests() {
     }, timeout: t(30));
   });
 
+  group('replaceMetadata of an object the drain cannot move', () {
+    test('the drain finishes, and the object stays readable with its new '
+        'metadata', () async {
+      await _overConflictingDisk((upgrade) async {
+        // The drain moves `a/b` into the current store, which then holds a folder
+        // `a` that the object `a` cannot be written over.
+        await chunkedBackendUpgradeDrained(upgrade)
+            .boundedStep(_bound, 'the drain ends');
+        await upgrade.replaceMetadata('a', metadata: {'k': 'v2'});
+        final info = await upgrade.head('a');
+        expect(info?.size, 150, reason: 'a keeps its bytes');
+        expect(info?.metadata, {'k': 'v2'}, reason: 'a takes the new metadata');
+        expect((await upgrade.read('a')).length, 150, reason: 'a is readable');
+        expect((await upgrade.head('a/b'))?.size, 150, reason: 'a/b is kept');
+      });
+    }, timeout: t(30));
+  });
+
   group('a checksum kept in a 1.0.0 manifest', () {
     final body = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]);
     final crc = Crc32.text(Crc32.of(body));
