@@ -183,6 +183,9 @@ void registerFileSystemVolumeConcurrencyTests() {
       await disk.writeFile('/store/.cellar/staging/$dead/f', _bytes(3));
       await disk.createFolder('/store/.cellar/staging/$live');
       await disk.writeFile('/store/.cellar/staging/$live/f', _bytes(3));
+      // The dead owner's file is there and unlocked: the owner is gone.
+      await disk.createFolder('/store/.cellar/owners');
+      await disk.writeFile('/store/.cellar/owners/$deadOwner', _bytes(0));
       final lock = await disk.lockFile('/store/.cellar/owners/$liveOwner');
       addTearDown(lock.release);
       await disk.createFolder('/store/.cellar/trash/0000000000000002');

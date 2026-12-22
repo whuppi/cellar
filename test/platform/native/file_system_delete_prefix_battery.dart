@@ -38,6 +38,17 @@ void registerFileSystemDeletePrefixTests() {
           }
           await b.write('other/z', _bytes('kept'), _options);
         },
+        // The call takes every stripe (`_underStripes` over all of them), and a
+        // used store has every stripe lock file on disk, so the call creates
+        // none: the lock files are durable before the crash states are taken.
+        arrangeOnDisk: (disk) async {
+          for (var stripe = 0; stripe <= 16; stripe++) {
+            final lock = await disk.lockFile(
+              '/store/.cellar/locks/${stripe.toRadixString(16)}',
+            );
+            await lock.release();
+          }
+        },
         act: (b) => b.deletePrefix(prefix),
         check: (fresh, returned) async {
           final listed = await fresh.list('');

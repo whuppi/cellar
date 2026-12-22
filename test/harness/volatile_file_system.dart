@@ -895,8 +895,10 @@ class VolatileFileSystem implements FileSystemOs {
   Set<String> get heldLockPaths => Set.of(_lockedPaths);
 
   /// Creates the file when it is missing, as two mutations at most: the
-  /// folders above it, then the file; both are durable at once. The lock waits
-  /// as the real one does, in a retry loop that never blocks.
+  /// folders above it, then the file. A new file is created like any other: its
+  /// name waits in its folder's pending operations until the folder is
+  /// flushed, so a crash state may hold neither the name nor the file. The lock
+  /// waits as the real one does, in a retry loop that never blocks.
   @override
   Future<StoreLock> lockFile(
     String path, {
@@ -909,37 +911,17 @@ class VolatileFileSystem implements FileSystemOs {
     if (existing is! _Inode) {
       final folder = path.substring(0, path.lastIndexOf('/'));
       if (_lookup(folder) is! _Folder) {
-        _mutate();
-        _durableFolder(folder);
+        await createFolder(folder);
       }
       _mutate();
-      _durableFolder(folder).durable[_nameOf(path)] = _Inode()
-        ..durable = Uint8List(0);
+      _parentOf(path)!.pending
+          .add(_Link(_nameOf(path), _Inode()..durable = Uint8List(0)));
     }
     if (!lockSupported || ignoreLocks) return const NoStoreLock();
     return retryLock(path, wait, () async {
       _alive();
       return _lockedPaths.add(path) ? _HeldLock(_lockedPaths, path) : null;
     });
-  }
-
-  /// The folder at [path], made durable at once with the folders above it:
-  /// the lock files a crash may lose are recreated by the next lock, so they
-  /// are no part of what a crash state varies.
-  _Folder _durableFolder(String path) {
-    var folder = _root;
-    for (final name in _segments(path)) {
-      final child = folder.view()[name];
-      if (child is _Inode) throw _notAFolder(path);
-      if (child is _Folder) {
-        folder = child;
-      } else {
-        final created = _Folder();
-        folder.durable[name] = created;
-        folder = created;
-      }
-    }
-    return folder;
   }
 
   /// One mutation: the bytes replace the first bytes of the file, pending

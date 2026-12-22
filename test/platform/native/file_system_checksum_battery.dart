@@ -341,7 +341,10 @@ void registerFileSystemChecksumTests() {
     test('checksum on and off write the same files; only the CRC differs', () async {
       final off = fileSystemBackendWithSeams('/store', os: disk);
       final on = fileSystemBackendWithSeams('/store', os: disk, checksum: true);
+      // The first temp of an instance also flushes its owner file: each
+      // instance writes once before it is counted, so the counts are commits.
       await off.write('warm', Uint8List(1));
+      await on.write('warm', Uint8List(1));
       final plain = await counted(off, 'plain');
       final withMetadata = await counted(
         off,

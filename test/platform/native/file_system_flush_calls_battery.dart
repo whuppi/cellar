@@ -82,6 +82,10 @@ void registerFileSystemFlushCallsTests() {
         expect(disk.events, [
           if (firstWrite) ...[
             'flush $name files=[] folders=[/, /store]',
+            // The owner file is flushed before the first temp: its folder's
+            // parent, then the owner file and its folder.
+            'flush $name files=[] folders=[/store/.cellar]',
+            'flush $name files=[/store/.cellar/owners/fedcba9876543210] folders=[/store/.cellar/owners]',
             matches(
               RegExp(
                 '^flush $name files=\\[/store/\\.cellar/format\\.[0-9a-f]{32}'

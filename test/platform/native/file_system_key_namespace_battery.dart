@@ -73,12 +73,14 @@ void registerFileSystemKeyNamespaceTests() {
         // missing on this fresh disk (+2 folderExists), and the write's own
         // store format mark, written before the object, flushes the bucket and
         // reserved folders it creates, which checks the folder of each one's
-        // parent (+2; the bucket's own check is gone).
+        // parent (+2; the bucket's own check is gone). The owners folder is
+        // created here, so the owner file's flush first checks the parent of
+        // that folder (+1): the owner file is on the disk before its first temp.
         expect(disk.calls, {
           'statFile': 2,
           'fileExists': 1,
           'readFile': 1,
-          'folderExists': 5,
+          'folderExists': 6,
         });
         // Derived from the commit's mutations, one per call the fake counts (a
         // write is two). Before: the ten of the write and the five of its lock,
@@ -95,7 +97,10 @@ void registerFileSystemKeyNamespaceTests() {
         // (+1), and the reserved folder is flushed (+1). 22 + 5 = 27. The mark
         // comes before the object now, and it creates the bucket folder first:
         // that creation is a folder call (+1) and its flush (+1). 27 + 2 = 29.
-        expect(disk.mutations, 29);
+        // The owner file is flushed before its first temp: the file (+1), its
+        // folder (+1), and the parent of the owners folder created here (+1).
+        // 29 + 3 = 32.
+        expect(disk.mutations, 32);
         expect(disk.listings, isEmpty);
       });
 

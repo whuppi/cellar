@@ -288,20 +288,22 @@ void registerFileSystemHandleTests() {
     group('the sweep', () {
       /// Makes the instance folder [name] with one handle in it. Its owner is
       /// alive when [live]: the owner's lock is held here, as a running instance
-      /// holds it; otherwise the owner is gone and its file does not exist.
+      /// holds it; otherwise the owner is gone: its owner file is there, unlocked.
       Future<File> plant(String name, {required bool live}) async {
         final instance = Directory('${dir.path}/.cellar/handles/$name')
           ..createSync(recursive: true);
         final link = File('${instance.path}/0/f')
           ..createSync(recursive: true)
           ..writeAsBytesSync(bytes('planted'));
+        final owners = Directory('${dir.path}/.cellar/owners')
+          ..createSync(recursive: true);
         if (live) {
-          final owners = Directory('${dir.path}/.cellar/owners')
-            ..createSync(recursive: true);
           final lock = await FileSystemOs.current().lockFile(
             '${owners.path}/$name',
           );
           addTearDown(lock.release);
+        } else {
+          File('${owners.path}/$name').writeAsBytesSync(const []);
         }
         return link;
       }

@@ -762,12 +762,9 @@ class FileSystemBackend
   ) async {
     if (owner == _ownerId) return false;
     // A name that carries an owner whose owner file is missing is not provably
-    // this build's: it stays. Every instance takes its owner file before it
-    // makes a temp, so a temp of this build always has one.
-    if (!await _os.fileExists('$_ownersFolder/$owner')) return false;
-    if (!await _ownerIsFree(owner)) return false;
+    // this build's: it stays.
+    if (!await _ownerIsGone(owner)) return false;
     final dead = _sweepOwners;
-    dead?.owners.add(owner);
     final again = await _os.statFile(path);
     if (again == null) return true;
     if (!_sameBody(facts, again)) {
@@ -778,9 +775,19 @@ class FileSystemBackend
     return true;
   }
 
-  /// Whether the owner [owner]'s lock is free, so the owner is gone. Unlike
-  /// [_ownerIsDead] it leaves the owner file in place: a sweep removes the file
-  /// only after it has removed every temp of the owner ([_forgetDeadOwners]).
+  /// Whether the owner [owner] is provably gone: its owner file exists and its
+  /// lock is free. A sweep that finds one records it in [_sweepOwners], and
+  /// the sweep removes its file once every leftover of it is gone
+  /// ([_forgetDeadOwners]). A missing owner file is never gone.
+  Future<bool> _ownerIsGone(String owner) async {
+    if (!await _os.fileExists('$_ownersFolder/$owner')) return false;
+    if (!await _ownerIsFree(owner)) return false;
+    _sweepOwners?.owners.add(owner);
+    return true;
+  }
+
+  /// Whether the owner [owner]'s lock is free. It leaves the owner file in
+  /// place: the sweep removes the file ([_forgetDeadOwners]).
   Future<bool> _ownerIsFree(String owner) async {
     final StoreLock lock;
     try {
@@ -3313,22 +3320,60 @@ class FileSystemBackend
 
   String get _ownerPath => '$_ownersFolder/$_ownerId';
 
+  /// The attempt to take the owner file in flight or done. Callers share one
+  /// attempt; a failed attempt is cleared, so the next operation tries again.
   Future<void>? _owning;
   StoreLock? _ownerLock;
 
-  /// Creates this instance's owner file and takes its lock, once. Where the
-  /// system has no file locks it does nothing.
-  Future<void> _ownership() => _owning ??= _takeOwnership();
+  /// Creates this instance's owner file and takes its lock. Where the system
+  /// has no file locks it does nothing.
+  Future<void> _ownership() async {
+    final attempt = _owning ??= _takeOwnership();
+    try {
+      await attempt;
+    } catch (error, stack) {
+      if (identical(_owning, attempt)) _owning = null;
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
 
   Future<void> _takeOwnership() async {
     if (!_os.lockSupported) return;
+    final created = <String>[];
     if (!await _os.folderExists(_reservedFolder)) {
-      await _os.createFolder(_reservedFolder);
+      created.addAll(await _os.createFolder(_reservedFolder));
     }
     if (!await _os.folderExists(_ownersFolder)) {
-      await _os.createFolder(_ownersFolder);
+      created.addAll(await _os.createFolder(_ownersFolder));
     }
-    _ownerLock = await _os.lockFile(_ownerPath);
+    try {
+      _ownerLock = await _os.lockFile(_ownerPath);
+      // The owner file and its folders are on the disk before any temp of this
+      // instance, so a power cut never keeps a temp and loses its owner. A
+      // failed attempt's folders need no carry: the format mark that every
+      // write takes after ownership flushes the reserved folder (see
+      // _ensureFormatMark), before any temp exists.
+      await _flushCreated(created);
+      await _os.flush(
+        files: [_ownerPath],
+        folders: [_ownersFolder],
+        level: durability,
+      );
+    } catch (error, stack) {
+      // A failed attempt gives up the lock it took, so the next one takes it
+      // afresh; the error reported is the attempt's own.
+      final taken = _ownerLock;
+      _ownerLock = null;
+      if (taken != null) {
+        try {
+          await taken.release();
+        } on Object {
+          // Left to the next open: the owner file's lock is not kept past the
+          // instance's life either way.
+        }
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
   }
 
   /// The owner a leftover's name carries: the 16 characters before its last 16,
@@ -3424,13 +3469,14 @@ class FileSystemBackend
       if (owner == _ownerId) continue;
       try {
         if (_os.lockSupported) {
-          if (!await _ownerIsDead(owner)) continue;
+          if (!await _ownerIsGone(owner)) continue;
         } else if (!atOpen) {
           continue;
         }
         await _os.deleteFolder(path, recursive: true);
       } on FileSystemException {
-        // Left for the next sweep.
+        // Left for the next sweep, and the owner's file with it.
+        _sweepOwners?.kept.add(owner);
       }
     }
   }
@@ -3943,7 +3989,9 @@ class FileSystemBackend
             await _os.deleteFolder(entry.path, recursive: true);
           }
         } on FileSystemException {
-          // Left for the next open.
+          // Left for the next open, and the owner's file with it.
+          final owner = folder == _stagingFolder ? _ownerOf(entry.path) : null;
+          if (owner != null) _sweepOwners?.kept.add(owner);
         }
       }
       await _flushFolders({folder});
@@ -3955,7 +4003,7 @@ class FileSystemBackend
     if (!_os.lockSupported) return atOpen;
     final owner = _ownerOf(path);
     if (owner == null) return false;
-    return owner != _ownerId && await _ownerIsDead(owner);
+    return owner != _ownerId && await _ownerIsGone(owner);
   }
 
   // ── Lifecycle ──
