@@ -230,6 +230,50 @@ class VolatileFileSystem implements FileSystemOs {
     }
   }
 
+  final Map<String, FileSystemException> _refusedRenames = {};
+
+  /// Makes every rename whose source is [path] throw [error], as a file another
+  /// program holds or a volume that refuses the name does, until [allowRename]
+  /// takes the refusal away. Nothing else changes: the process lives on.
+  void refuseRename(String path, FileSystemException error) {
+    _refusedRenames[path] = error;
+  }
+
+  /// Takes away the refusal [refuseRename] set on [path].
+  void allowRename(String path) {
+    _refusedRenames.remove(path);
+  }
+
+  /// How many renames have been asked for, refused or not.
+  int renameCalls = 0;
+
+  int? _fullFromRename;
+
+  /// From the [k]-th rename on, every rename throws the no-room error of Linux
+  /// (`ENOSPC`, 28), until [room] takes it away.
+  void fullFrom(int k) {
+    _fullFromRename = k;
+  }
+
+  /// Takes away the no-room error [fullFrom] set.
+  void room() {
+    _fullFromRename = null;
+  }
+
+  void _refuseRename(String fromPath) {
+    renameCalls++;
+    final from = _fullFromRename;
+    if (from != null && renameCalls >= from) {
+      throw FileSystemException(
+        'No space left on device',
+        fromPath,
+        const OSError('No space left on device', 28),
+      );
+    }
+    final error = _refusedRenames[fromPath];
+    if (error != null) throw error;
+  }
+
   final Map<String, int> _shortPrefixes = {};
 
   /// Every [readFilePrefix] of [path] returns at most [bytes] bytes, as reads
@@ -577,6 +621,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<void> renameOver(String fromPath, String toPath) async {
     await eventLoopTurn();
     _mutate();
+    _refuseRename(fromPath);
     final node = _lookup(fromPath);
     if (node is! _Inode) throw _missing(fromPath);
     final fromParent = _parentOf(fromPath)!;
@@ -601,6 +646,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<void> renameFolder(String fromPath, String toPath) async {
     await eventLoopTurn();
     _mutate();
+    _refuseRename(fromPath);
     final node = _lookup(fromPath);
     final fromParent = _parentOf(fromPath);
     if (node is! _Folder || fromParent == null) throw _missing(fromPath);
@@ -749,10 +795,20 @@ class VolatileFileSystem implements FileSystemOs {
   /// When true, [hardLink] throws as a filesystem that has no links does.
   bool refuseHardLinks = false;
 
+  /// Whether [holdOpen] answers a descriptor's own path, as the POSIX systems
+  /// do, rather than null, which the fake answers by default.
+  bool holdsDescriptors = false;
+
+  int _descriptors = 0;
+
   @override
   Future<HeldFile?> holdOpen(String path) async {
     await eventLoopTurn();
-    return null;
+    if (!holdsDescriptors) return null;
+    _alive();
+    final node = _lookup(path);
+    if (node is! _Inode) throw _missing(path);
+    return (path: '/dev/fd/${++_descriptors}', close: () async {});
   }
 
   @override
@@ -995,6 +1051,15 @@ class VolatileFileSystem implements FileSystemOs {
     return code == 28 || code == 122;
   }
 
+  /// Whether every mutating call throws `EROFS`, as a read-only volume does.
+  /// Reads are answered as before.
+  bool readOnly = false;
+
+  /// The fake numbers `EROFS` as Linux does: 30.
+  @override
+  bool isReadOnlyVolume(FileSystemException error) =>
+      error.osError?.errorCode == 30;
+
   /// The fake answers as Linux does: see [DefaultFileSystemOs.linuxFlushRefusals].
   @override
   bool isFlushRefusal(FileSystemException error) =>
@@ -1154,6 +1219,13 @@ class VolatileFileSystem implements FileSystemOs {
 
   void _mutate() {
     _alive();
+    if (readOnly) {
+      throw FileSystemException(
+        'Read-only file system',
+        '',
+        const OSError('Read-only file system', 30),
+      );
+    }
     _mutations++;
     final crashAt = _crashAt;
     if (crashAt != null && _mutations >= crashAt) {

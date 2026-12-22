@@ -76,6 +76,17 @@ final class FileSystemNamesRung {
 
   int _pending = 0;
   int _renamed = 0;
+  int _failures = 0;
+
+  /// The failure that stopped the phases, when the volume as a whole cannot
+  /// change: no room, a read-only volume, or a flush that failed.
+  FileSystemException? _stopped;
+
+  /// The first failure of the rung, of any kind, or null when none came.
+  FileSystemException? firstError;
+
+  /// How many names one rename refused without stopping the rung.
+  int get failures => _failures;
 
   /// Whether [entry], met by a walk that knows nothing of the folders above it,
   /// may be plain. A piece of a split name is answered no: only [countPlain]
@@ -89,6 +100,81 @@ final class FileSystemNamesRung {
 
   /// How many names are plain under the bucket. Reads only.
   Future<int> countPlain() => _countIn(folder);
+
+  /// The names still plain once the phases ran, as the failure set: the
+  /// canonical full path of each to its actual full path. A name below a plain
+  /// folder is in the set whether it is plain or not, since its key moved with
+  /// the folder. A plain folder whose canonical folder exists is no entry: it is
+  /// a merge that did not finish, and the names below it are entries. Reads only.
+  Future<Map<String, String>> keptNames() async {
+    final kept = <String, String>{};
+    await _keptIn(folder, folder, below: false, inPiece: false, kept: kept);
+    return kept;
+  }
+
+  /// [inPiece] says the folder is a piece of a split name: a file in it is the
+  /// name's last piece, judged with the pieces before it, so it is canonical
+  /// unless a plain folder above it makes it an entry.
+  Future<void> _keptIn(
+    String actualDir,
+    String canonicalDir, {
+    required bool below,
+    required bool inPiece,
+    required Map<String, String> kept,
+  }) async {
+    for (final entry in await _list(actualDir)) {
+      final name = _nameOf(entry.path);
+      if (_isLeftAlone(name)) continue;
+      final actual = '$actualDir/$name';
+      if (!entry.isFile) {
+        if (_isPiece(name)) {
+          await _keptIn(
+            actual,
+            '$canonicalDir/$name',
+            below: below,
+            inPiece: true,
+            kept: kept,
+          );
+          continue;
+        }
+        final plain = !inPiece && _isPlainFolder(name);
+        final canonical = plain
+            ? '$canonicalDir/${fsnames.pathOf(name).join('/')}'
+            : '$canonicalDir/$name';
+        // A folder whose canonical folder exists is a merge that did not finish:
+        // only the names below it are entries.
+        if ((plain || below) && !await os.folderExists(canonical)) {
+          kept[canonical] = actual;
+        }
+        await _keptIn(
+          actual,
+          canonical,
+          below: below || plain,
+          inPiece: false,
+          kept: kept,
+        );
+        continue;
+      }
+      final plain = inPiece
+          ? false
+          : _isSidecar(name)
+          ? _isPlainOrphanSidecar(name)
+          : _isPlainFile(name);
+      if (!plain && !below) continue;
+      final String canonical;
+      if (!plain) {
+        canonical = '$canonicalDir/$name';
+      } else if (_isSidecar(name)) {
+        final pieces = _piecesOf(_bodyOf(name));
+        final last = '${pieces.last}$sidecarSuffix';
+        canonical =
+            '$canonicalDir/${[...pieces.sublist(0, pieces.length - 1), last].join('/')}';
+      } else {
+        canonical = '$canonicalDir/${_piecesOf(name).join('/')}';
+      }
+      kept[canonical] = actual;
+    }
+  }
 
   /// Renames every plain name under the bucket, in the phases of the library
   /// comment, flushing at the end of each. Answers how many names it renamed.
@@ -115,7 +201,8 @@ final class FileSystemNamesRung {
   }
 
   /// Flushes the folders the phase changed, each with its chain up to the
-  /// bucket, in one call. A phase that changed nothing makes no call.
+  /// bucket, in one call. A phase that changed nothing makes no call. A flush
+  /// that fails stops the phases: the volume is not taking the names.
   Future<void> _flushPhase() async {
     if (_touched.isEmpty) return;
     final chains = <String>{folder};
@@ -127,39 +214,70 @@ final class FileSystemNamesRung {
       }
     }
     _touched.clear();
-    await os.flush(
-      files: const [],
-      folders: chains.toList(),
-      level: durability,
-    );
+    try {
+      await os.flush(
+        files: const [],
+        folders: chains.toList(),
+        level: durability,
+      );
+    } on FileSystemException catch (error) {
+      firstError ??= error;
+      _stopped ??= error;
+    }
+  }
+
+  /// Runs one rename of a phase. A failure that says the volume as a whole
+  /// cannot change (no room, a read-only volume) stops the phases. Any other
+  /// failure leaves this name plain, counts it, and the walk goes on.
+  Future<bool> _attempt(
+    Future<void> Function() act, {
+    bool gated = true,
+  }) async {
+    if (gated && _stopped != null) return false;
+    try {
+      await act();
+      return true;
+    } on FileSystemException catch (error) {
+      firstError ??= error;
+      if (os.isStoreFull(error) || os.isReadOnlyVolume(error)) {
+        _stopped = error;
+      } else {
+        _failures++;
+      }
+      return false;
+    }
   }
 
   // Phase 0: folders, top down. A folder whose target exists stays: the next
   // phases take its content over.
   Future<void> _foldersPhase(String src, String dst) async {
     for (final sub in await _foldersOf(src)) {
+      if (_stopped != null) return;
       if (src == dst && !sub.plain) {
         await _foldersPhase(sub.path, sub.path);
         continue;
       }
-      final parent = await _folderFor(
-        dst,
-        sub.pieces.sublist(0, sub.pieces.length - 1),
-      );
-      final to = '$parent/${sub.pieces.last}';
-      if (await os.fileExists(to)) {
-        throw FileSystemException('a file holds the name', to);
-      }
-      if (await os.folderExists(to)) {
-        await _foldersPhase(sub.path, to);
-        continue;
-      }
-      await os.renameFolder(sub.path, to);
-      _touched
-        ..add(_parentOf(sub.path))
-        ..add(parent);
-      _count();
-      await _foldersPhase(to, to);
+      var target = '';
+      var renamed = false;
+      final done = await _attempt(() async {
+        final parent = await _folderFor(
+          dst,
+          sub.pieces.sublist(0, sub.pieces.length - 1),
+        );
+        target = '$parent/${sub.pieces.last}';
+        if (await os.fileExists(target)) {
+          throw FileSystemException('a file holds the name', target);
+        }
+        if (await os.folderExists(target)) return;
+        await os.renameFolder(sub.path, target);
+        _touched
+          ..add(_parentOf(sub.path))
+          ..add(parent);
+        _count();
+        renamed = true;
+      });
+      if (!done) continue;
+      await _foldersPhase(renamed ? target : sub.path, target);
     }
   }
 
@@ -179,8 +297,12 @@ final class FileSystemNamesRung {
       if (dir == null) continue;
       final sidecar = '$dir/${pieces.last}$sidecarSuffix';
       if (!await os.fileExists(sidecar)) continue;
-      await os.deleteFile(sidecar);
-      _touched.add(dir);
+      // Not gated by a stop: a body that stays plain must not keep the sidecar
+      // of the older object it replaces.
+      await _attempt(() async {
+        await os.deleteFile(sidecar);
+        _touched.add(dir);
+      }, gated: false);
     }
     for (final child in await _children(src, dst)) {
       await _stalePhase(child.src, child.dst);
@@ -193,12 +315,14 @@ final class FileSystemNamesRung {
       final name = _nameOf(entry.path);
       if (!entry.isFile || !_bodyMoves(name, src, dst)) continue;
       final pieces = _piecesOf(name);
-      final dir = await _folderFor(dst, pieces.sublist(0, pieces.length - 1));
-      final target = '$dir/${pieces.last}';
-      if (await os.folderExists(target)) {
-        throw FileSystemException('a folder holds the name', target);
-      }
-      await _moveFile(src, name, dir, pieces.last);
+      await _attempt(() async {
+        final dir = await _folderFor(dst, pieces.sublist(0, pieces.length - 1));
+        final target = '$dir/${pieces.last}';
+        if (await os.folderExists(target)) {
+          throw FileSystemException('a folder holds the name', target);
+        }
+        await _moveFile(src, name, dir, pieces.last);
+      });
     }
     for (final child in await _children(src, dst)) {
       await _bodiesPhase(child.src, child.dst);
@@ -215,8 +339,10 @@ final class FileSystemNamesRung {
       final body = _bodyOf(name);
       if (names.contains(body) || !_bodyMoves(body, src, dst)) continue;
       final pieces = _piecesOf(body);
-      final dir = await _folderFor(dst, pieces.sublist(0, pieces.length - 1));
-      await _moveFile(src, name, dir, '${pieces.last}$sidecarSuffix');
+      await _attempt(() async {
+        final dir = await _folderFor(dst, pieces.sublist(0, pieces.length - 1));
+        await _moveFile(src, name, dir, '${pieces.last}$sidecarSuffix');
+      });
     }
     for (final child in await _children(src, dst)) {
       await _sidecarsPhase(child.src, child.dst);
@@ -232,9 +358,11 @@ final class FileSystemNamesRung {
       if (child.src == child.dst || (await _list(child.src)).isNotEmpty) {
         continue;
       }
-      await os.deleteFolder(child.src, recursive: false);
-      _touched.add(_parentOf(child.src));
-      _count();
+      await _attempt(() async {
+        await os.deleteFolder(child.src, recursive: false);
+        _touched.add(_parentOf(child.src));
+        _count();
+      });
     }
   }
 

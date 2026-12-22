@@ -8,16 +8,19 @@
 library;
 
 import 'dart:convert';
-import 'dart:io' show File, FileSystemException;
+import 'dart:io' show File, FileSystemException, OSError;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/core/errors.dart' show ObjectNotFoundError;
+import 'package:cellar/src/core/materialized_object.dart' show MaterializedFile;
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
     show fileSystemFormatVersion, formatMarkName, writeFileSystemFormatMark;
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart'
     show SpecCheckedFileSystemOs;
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/backends/file_system/format/file_system_names_rung.dart';
+import 'package:cellar/src/core/errors.dart' show WriteError;
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/testing/list_all.dart';
@@ -408,9 +411,709 @@ void _registerRealFolder() {
   });
 }
 
+/// The refusal a rename of [path] raises, as the tests compare it.
+FileSystemException _refusalOf(String path) => FileSystemException(
+  'Permission denied',
+  path,
+  const OSError('Permission denied', 13),
+);
+
+/// A failure that names the refused rename.
+Matcher _namesRefusal() => throwsA(
+  predicate(
+    (error) => '$error'.contains('Permission denied'),
+    'a failure that names the refused rename',
+  ),
+);
+
+/// The files under [folder] with a name no stranger has, sorted. A folder
+/// that is missing has none.
+Future<List<String>> _filesUnder(VolatileFileSystem disk, String folder) async {
+  if (!await disk.folderExists(folder)) return [];
+  final files = [
+    for (final entry in await disk.listFolder(folder, recursive: true).toList())
+      if (entry.isFile && !entry.path.split('/').last.startsWith('.'))
+        entry.path,
+  ]..sort();
+  return files;
+}
+
+/// The store of the guard cases: `aA` plain with its sidecar. On a disk that
+/// keeps names exact, also a real `aa` beside it, which no folding disk holds.
+Future<List<_Old>> _writeGuard(VolatileFileSystem disk) async {
+  await disk.createFolder(_root);
+  await _put(disk, '$_root/aA', 'kept-bytes', {'a': '1'});
+  if (!disk.foldsCase) await disk.writeFile('$_root/aa', _bytes('lower-bytes'));
+  return [
+    (key: 'aA', path: '$_root/aA', body: 'kept-bytes', metadata: {'a': '1'}),
+  ];
+}
+
+/// The mutations [act] makes on [disk].
+Future<int> _mutationsOf(
+  VolatileFileSystem disk,
+  Future<void> Function() act,
+) async {
+  disk.settle();
+  final before = disk.mutations;
+  await act();
+  return disk.mutations - before;
+}
+
+/// Checks one state of a cut, opened afresh with the refusal gone: every key
+/// reads its bytes, metadata and lastModified. A key in [mayBeGone] may be
+/// absent, and no other key may be. The list holds the keys that are present
+/// and no other; no plain name is left.
+Future<void> _checkLegal(
+  VolatileFileSystem state,
+  List<_Old> old,
+  Map<String, DateTime> modified,
+  String at, {
+  Set<String> mayBeGone = const {},
+}) async {
+  final fresh = fileSystemBackendWithSeams(_root, os: state);
+  addTearDown(fresh.dispose);
+  final listed = [for (final info in await listAll(fresh, '')) info.key];
+  final known = {for (final object in old) object.key};
+  expect(
+    [
+      for (final key in listed)
+        if (!known.contains(key)) key,
+    ],
+    isEmpty,
+    reason: 'a key that is no object of the store, $at',
+  );
+  for (final object in old) {
+    final info = await fresh.head(object.key);
+    expect(
+      listed.contains(object.key),
+      info != null,
+      reason: 'the list of ${object.key}, $at',
+    );
+    if (info == null) {
+      expect(
+        mayBeGone.contains(object.key),
+        isTrue,
+        reason: '${object.key} is missing, $at',
+      );
+      continue;
+    }
+    expect(
+      await fresh.read(object.key),
+      _bytes(object.body),
+      reason: 'the bytes of ${object.key}, $at',
+    );
+    expect(
+      info.metadata,
+      object.metadata,
+      reason: 'the metadata of ${object.key}, $at',
+    );
+    expect(
+      info.lastModified,
+      modified[object.key],
+      reason: 'lastModified of ${object.key}, $at',
+    );
+  }
+  expect(await _plainNames(state), 0, reason: 'a plain name after open, $at');
+}
+
+/// The names the list of an unfinished merge shows, the walk and a deletion of
+/// the whole store leave.
+/// The one notice of an open that leaves names kept says how many: the count of
+/// the failure set the disk shows after it.
+void _registerNotice() {
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    test(
+      'a refused open on a $volume disk gives one notice with the count of the '
+      'names kept',
+      () async {
+        final disk = VolatileFileSystem(foldsCase: folds);
+        await _writeOldStore(disk);
+        disk.settle();
+        disk.refuseRename('$_root/aA', _refusalOf('$_root/aA'));
+        final notices = <String>[];
+        final backend = fileSystemBackendWithSeams(
+          _root,
+          os: disk,
+          onNotice: notices.add,
+        );
+        addTearDown(backend.dispose);
+        await listAll(backend, '');
+        final kept = await FileSystemNamesRung(
+          os: SpecCheckedFileSystemOs(disk, base: _root),
+          folder: _root,
+          durability: Durability.relaxed,
+        ).keptNames();
+        expect(kept, isNotEmpty);
+        final stay = [
+          for (final n in notices)
+            if (n.contains('names stay')) n,
+        ];
+        expect(stay, hasLength(1), reason: 'the notices: $notices');
+        expect(stay.single, contains('cellar: ${kept.length} names stay'));
+      },
+    );
+  }
+}
+
+void _registerListingProof() {
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    test(
+      'an unfinished merge on a $volume disk: the list and the walk give the '
+      'same exact keys, and deleting the whole store leaves no object file in '
+      'either folder',
+      () async {
+        final disk = VolatileFileSystem(foldsCase: folds);
+        final old = await _writeMerged(disk);
+        disk.settle();
+        disk.refuseRename(
+          '$_root/Photos/IMG_1.JPG',
+          _refusalOf('$_root/Photos/IMG_1.JPG'),
+        );
+        final backend = fileSystemBackendWithSeams(_root, os: disk);
+        addTearDown(backend.dispose);
+        final keys = [for (final object in old) object.key]..sort();
+        expect(
+          [for (final info in await listAll(backend, '')) info.key]..sort(),
+          keys,
+        );
+        expect(
+          [for (final entry in await backend.walk('').toList()) entry.key]
+            ..sort(),
+          keys,
+        );
+        await backend.deletePrefix('');
+        expect(await listAll(backend, ''), isEmpty);
+        expect(await _filesUnder(disk, '$_root/Photos'), isEmpty);
+        expect(await _filesUnder(disk, '$_root/!photos'), isEmpty);
+      },
+    );
+  }
+}
+
+/// Every rename refused as full from the k-th on, for every k of the open.
+void _registerFullFrom() {
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    for (final (arrange, what) in [
+      (_writeOldStore, 'the 1.0.0 store'),
+      (_writeMerged, 'a folder made again'),
+    ]) {
+      test(
+        '$what on a $volume disk: every rename refused as full from the k-th on, '
+        'for every k: the open stops there, the reads, the list and a delete '
+        'work, no mark; with room, a write works and the next open renames '
+        'everything and marks',
+        () async {
+          final probe = VolatileFileSystem(foldsCase: folds);
+          final old = await arrange(probe);
+          final modified = {
+            for (final object in old)
+              object.key: (await probe.statFile(object.path))!.modified,
+          };
+          probe.settle();
+          await listAll(fileSystemBackendWithSeams(_root, os: probe), '');
+          // The open's last rename writes the mark; a mark that cannot be written
+          // is covered by its own test, so the names' renames are the ones cut.
+          final total = probe.renameCalls;
+          final namesTotal = await probe.fileExists(_markPath)
+              ? total - 1
+              : total;
+          expect(namesTotal, greaterThan(0));
+          for (var k = 1; k <= namesTotal; k++) {
+            final disk = VolatileFileSystem(foldsCase: folds);
+            await arrange(disk);
+            disk.settle();
+            disk.fullFrom(k);
+            final backend = fileSystemBackendWithSeams(_root, os: disk);
+            final at = 'no room from rename $k of $namesTotal';
+            final deleted = <String>{};
+            final written = <String>{};
+            await _expectKeys(
+              backend,
+              old,
+              modified,
+              deleted: deleted,
+              written: written,
+              at: 'after the open, $at',
+            );
+            expect(
+              disk.renameCalls,
+              k,
+              reason: 'the phases go on past a full rename, $at',
+            );
+            await _noMarkWhilePlain(disk, at);
+            final victim = old.first.key;
+            await backend.delete(victim);
+            deleted.add(victim);
+            await _expectKeys(
+              backend,
+              old,
+              modified,
+              deleted: deleted,
+              written: written,
+              at: 'after the delete, $at',
+            );
+            await _noMarkWhilePlain(disk, at);
+            disk.room();
+            await backend.write('after-room', _bytes('later'));
+            written.add('after-room');
+            expect(utf8.decode(await backend.read('after-room')), 'later');
+            await backend.dispose();
+            final next = fileSystemBackendWithSeams(_root, os: disk);
+            await _expectKeys(
+              next,
+              old,
+              modified,
+              deleted: deleted,
+              written: written,
+              at: 'the next open, $at',
+            );
+            expect(
+              await _plainNames(disk),
+              0,
+              reason: 'a plain name after the next open, $at',
+            );
+            expect(
+              await disk.fileExists(_markPath),
+              isTrue,
+              reason: 'no mark after the next open, $at',
+            );
+            await next.dispose();
+          }
+        },
+      );
+    }
+  }
+}
+
+/// The guard through the backend: `aA` kept under a refused rename, and the key
+/// `aa` read, listed, deleted and written around it. `aA` never changes.
+void _registerGuardThroughBackend() {
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    test(
+      'the guard on a $volume disk: aA kept, aa read, head, listed, deleted and '
+      'written, refused then allowed, and aA keeps its bytes and metadata',
+      () async {
+        final disk = VolatileFileSystem(foldsCase: folds);
+        final old = await _writeGuard(disk);
+        final modified = {'aA': (await disk.statFile('$_root/aA'))!.modified};
+        disk.settle();
+        disk.refuseRename('$_root/aA', _refusalOf('$_root/aA'));
+        final backend = fileSystemBackendWithSeams(_root, os: disk);
+        addTearDown(backend.dispose);
+        await _expectKeys(
+          backend,
+          old,
+          modified,
+          deleted: {},
+          written: folds ? {} : {'aa'},
+          at: 'the open',
+        );
+        if (folds) {
+          expect(await backend.head('aa'), isNull);
+          await expectLater(
+            backend.read('aa'),
+            throwsA(isA<ObjectNotFoundError>()),
+          );
+          expect(
+            [for (final info in await listAll(backend, '')) info.key],
+            ['aA'],
+          );
+          await backend.delete('aa');
+          await expectLater(backend.write('aa', _bytes('w')), _namesRefusal());
+          await _expectKeys(
+            backend,
+            old,
+            modified,
+            deleted: {},
+            written: {},
+            at: 'after the refused write',
+          );
+          disk.allowRename('$_root/aA');
+          await backend.write('aa', _bytes('w'));
+          expect(utf8.decode(await backend.read('aa')), 'w');
+          await _expectKeys(
+            backend,
+            old,
+            modified,
+            deleted: {},
+            written: {'aa'},
+            at: 'after the allowed write',
+          );
+        } else {
+          expect((await backend.head('aa'))?.metadata, isEmpty);
+          expect(utf8.decode(await backend.read('aa')), 'lower-bytes');
+          await backend.write('aa', _bytes('w2'));
+          expect(utf8.decode(await backend.read('aa')), 'w2');
+          await _expectKeys(
+            backend,
+            old,
+            modified,
+            deleted: {},
+            written: {'aa'},
+            at: 'after the write beside the refusal',
+          );
+          await backend.delete('aa');
+          await expectLater(
+            backend.read('aa'),
+            throwsA(isA<ObjectNotFoundError>()),
+          );
+          await expectLater(backend.write('aa', _bytes('w')), _namesRefusal());
+          await _expectKeys(
+            backend,
+            old,
+            modified,
+            deleted: {},
+            written: {},
+            at: 'after the refused write',
+          );
+          disk.allowRename('$_root/aA');
+          await backend.write('aa', _bytes('w'));
+          expect(utf8.decode(await backend.read('aa')), 'w');
+          await _expectKeys(
+            backend,
+            old,
+            modified,
+            deleted: {},
+            written: {'aa'},
+            at: 'after the allowed write',
+          );
+        }
+      },
+    );
+  }
+}
+
+/// One backend holds the kept name; the refusal is gone; a second backend opens
+/// and finishes the rename; the first then reads, writes, lists and deletes.
+void _registerTwoBackends() {
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    test(
+      'two backends on a $volume disk: the first holds the kept names, the '
+      'second finishes the rename at its open, and the first serves every key',
+      () async {
+        final disk = VolatileFileSystem(foldsCase: folds);
+        final old = await _writeOldStore(disk);
+        final modified = {
+          for (final object in old)
+            object.key: (await disk.statFile(object.path))!.modified,
+        };
+        disk.settle();
+        disk.refuseRename('$_root/aA', _refusalOf('$_root/aA'));
+        final first = fileSystemBackendWithSeams(_root, os: disk);
+        addTearDown(first.dispose);
+        await listAll(first, '');
+        disk.allowRename('$_root/aA');
+        final second = fileSystemBackendWithSeams(_root, os: disk);
+        addTearDown(second.dispose);
+        await listAll(second, '');
+        await _expectKeys(
+          first,
+          old,
+          modified,
+          deleted: {},
+          written: {},
+          at: 'the first after the second opened',
+        );
+        await first.write('new-key', _bytes('n'));
+        expect(utf8.decode(await first.read('new-key')), 'n');
+        for (final object in old) {
+          await first.delete(object.key);
+        }
+        await _expectKeys(
+          first,
+          old,
+          modified,
+          deleted: {for (final object in old) object.key},
+          written: {'new-key'},
+          at: 'after the first deleted every key',
+        );
+      },
+    );
+  }
+}
+
+/// A kept folder through the backend: its reads, writes and moves in and out,
+/// and its deletes, with every failure naming the refused rename.
+void _registerKeptFolder() {
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    test(
+      'a kept folder on a $volume disk: read, write, copy and move in and out, '
+      'replaceMetadata, materialize, readStream, deletePrefix of a part and of '
+      'the folder',
+      () async {
+        final disk = VolatileFileSystem(foldsCase: folds);
+        final base = await _writeOldStore(disk);
+        await disk.createFolder('$_root/out');
+        await _put(disk, '$_root/Photos/keep2', 'k2', {'m': '2'});
+        await _put(disk, '$_root/Photos/Other', 'o', {});
+        final old = [
+          ...base,
+          (
+            key: 'Photos/keep2',
+            path: '$_root/Photos/keep2',
+            body: 'k2',
+            metadata: {'m': '2'},
+          ),
+          (
+            key: 'Photos/Other',
+            path: '$_root/Photos/Other',
+            body: 'o',
+            metadata: <String, String>{},
+          ),
+        ];
+        final modified = {
+          for (final object in old)
+            object.key: (await disk.statFile(object.path))!.modified,
+        };
+        disk.settle();
+        disk.refuseRename('$_root/Photos', _refusalOf('$_root/Photos'));
+        final backend = fileSystemBackendWithSeams(_root, os: disk);
+        addTearDown(backend.dispose);
+        await _expectKeys(
+          backend,
+          old,
+          modified,
+          deleted: {},
+          written: {},
+          at: 'the open',
+        );
+        final temps = [
+          for (final path in await _paths(disk, _root))
+            if (path.contains('cellar_write')) path,
+        ];
+        await expectLater(
+          backend.write('Photos/IMG_1.JPG', _bytes('new')),
+          _namesRefusal(),
+        );
+        expect(
+          [
+            for (final path in await _paths(disk, _root))
+              if (path.contains('cellar_write')) path,
+          ],
+          temps,
+          reason: 'a temp left by the refused write',
+        );
+        await _expectKeys(
+          backend,
+          old,
+          modified,
+          deleted: {},
+          written: {},
+          at: 'after the refused write',
+        );
+        await backend.copy('Photos/IMG_1.JPG', 'out/copy');
+        expect(utf8.decode(await backend.read('out/copy')), 'photo');
+        await expectLater(
+          backend.copy('out/copy', 'Photos/copied'),
+          _namesRefusal(),
+        );
+        await expectLater(
+          backend.capabilities.mover!.move('out/copy', 'Photos/moved'),
+          _namesRefusal(),
+        );
+        expect(
+          utf8.decode(await backend.read('out/copy')),
+          'photo',
+          reason: 'the source of a refused copy or move',
+        );
+        await expectLater(
+          backend.replaceMetadata('Photos/IMG_1.JPG', metadata: {'k': 'z'}),
+          _namesRefusal(),
+        );
+        expect((await backend.head('Photos/IMG_1.JPG'))?.metadata, {'k': 'v'});
+        final streamed = await backend
+            .readStream('Photos/IMG_1.JPG')
+            .expand((c) => c)
+            .toList();
+        expect(utf8.decode(Uint8List.fromList(streamed)), 'photo');
+        final handle = await backend.capabilities.materializer!.materialize(
+          'Photos/IMG_1.JPG',
+        );
+        expect(
+          utf8.decode(await disk.readFile((handle as MaterializedFile).path)),
+          'photo',
+        );
+        await handle.dispose();
+        await backend.capabilities.mover!.move('Photos/Other', 'out/other');
+        expect(utf8.decode(await backend.read('out/other')), 'o');
+        await backend.deletePrefix('Photos/keep');
+        await expectLater(
+          backend.read('Photos/keep2'),
+          throwsA(isA<ObjectNotFoundError>()),
+        );
+        expect(utf8.decode(await backend.read('Photos/IMG_1.JPG')), 'photo');
+        await backend.delete('Photos/IMG_1.JPG');
+        await expectLater(
+          backend.read('Photos/IMG_1.JPG'),
+          throwsA(isA<ObjectNotFoundError>()),
+        );
+        await backend.deletePrefix('Photos');
+        expect([
+          for (final info in await listAll(backend, 'Photos')) info.key,
+        ], isEmpty);
+      },
+    );
+  }
+}
+
+/// A kill at each mutation of the open, of a write and of a delete of the victim
+/// key, with one name refused: every state reads one of its legal values, whole,
+/// with its own metadata, and a new open with the refusal gone finishes.
+void _registerKillsOnRefused() {
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    for (final (path, victim, what) in [
+      ('$_root/aA', 'aA', 'a body'),
+      ('$_root/aA.meta.json', 'aA', 'a sidecar'),
+      ('$_root/Photos', 'Photos/IMG_1.JPG', 'a folder'),
+    ]) {
+      test(
+        '$what refused on a $volume disk: a kill at each mutation of the open, '
+        'of a write and of a delete of $victim, each state reads its legal '
+        'values, and the next open with the refusal gone finishes',
+        () async {
+          Future<(VolatileFileSystem, List<_Old>, Map<String, DateTime>)>
+          arranged() async {
+            final disk = VolatileFileSystem(foldsCase: folds);
+            final old = await _writeOldStore(disk);
+            final modified = {
+              for (final object in old)
+                object.key: (await disk.statFile(object.path))!.modified,
+            };
+            disk.settle();
+            disk.refuseRename(path, _refusalOf(path));
+            return (disk, old, modified);
+          }
+
+          final (probe, old, modified) = await arranged();
+          final openPoints = await _mutationsOf(
+            probe,
+            () => listAll(fileSystemBackendWithSeams(_root, os: probe), ''),
+          );
+          expect(openPoints, greaterThan(0));
+          for (var kill = 1; kill <= openPoints; kill++) {
+            final (disk, _, _) = await arranged();
+            disk.failAt(kill);
+            await expectLater(
+              listAll(fileSystemBackendWithSeams(_root, os: disk), ''),
+              throwsA(isA<SimulatedCrash>()),
+              reason: 'the open survived a kill at mutation $kill',
+            );
+            for (final state in disk.oneOffStates()) {
+              await _checkLegal(
+                state,
+                old,
+                modified,
+                'a kill at mutation $kill of the open, $what refused',
+              );
+            }
+          }
+          final writeProbe = await arranged();
+          final writeBackend = fileSystemBackendWithSeams(
+            _root,
+            os: writeProbe.$1,
+          );
+          await listAll(writeBackend, '');
+          final writePoints = await _mutationsOf(
+            writeProbe.$1,
+            () => expectLater(
+              writeBackend.write(victim, _bytes('new')),
+              _namesRefusal(),
+            ),
+          );
+          for (var kill = 1; kill <= writePoints; kill++) {
+            final (disk, _, _) = await arranged();
+            final backend = fileSystemBackendWithSeams(_root, os: disk);
+            await listAll(backend, '');
+            disk.settle();
+            disk.failAt(kill);
+            await expectLater(
+              backend.write(victim, _bytes('new')),
+              throwsA(isA<SimulatedCrash>()),
+              reason: 'the write survived a kill at mutation $kill',
+            );
+            for (final state in disk.oneOffStates()) {
+              await _checkLegal(
+                state,
+                old,
+                modified,
+                'a kill at mutation $kill of a write of $victim, $what refused',
+              );
+            }
+          }
+          final deleteProbe = await arranged();
+          final deleteBackend = fileSystemBackendWithSeams(
+            _root,
+            os: deleteProbe.$1,
+          );
+          await listAll(deleteBackend, '');
+          final deletePoints = await _mutationsOf(
+            deleteProbe.$1,
+            () => deleteBackend.delete(victim),
+          );
+          for (var kill = 1; kill <= deletePoints; kill++) {
+            final (disk, _, _) = await arranged();
+            final backend = fileSystemBackendWithSeams(_root, os: disk);
+            await listAll(backend, '');
+            disk.settle();
+            disk.failAt(kill);
+            await expectLater(
+              backend.delete(victim),
+              throwsA(isA<SimulatedCrash>()),
+              reason: 'the delete survived a kill at mutation $kill',
+            );
+            for (final state in disk.oneOffStates()) {
+              await _checkLegal(
+                state,
+                old,
+                modified,
+                'a kill at mutation $kill of a delete of $victim, $what refused',
+                mayBeGone: {victim},
+              );
+            }
+          }
+        },
+      );
+    }
+  }
+}
+
+/// A disk whose first tombstone sweep fails: a step of the opening after the
+/// names rung.
+class _SweepFailsOnce extends VolatileFileSystem {
+  _SweepFailsOnce({required super.foldsCase});
+
+  bool _failed = false;
+
+  @override
+  Future<void> sweepTombstones(String baseDir) async {
+    if (!_failed) {
+      _failed = true;
+      throw FileSystemException('injected', baseDir);
+    }
+    return super.sweepTombstones(baseDir);
+  }
+}
+
 /// Registers the names rung tests, on a folding disk and on an exact one.
 void registerNamesRungTests() {
+  _registerListingProof();
+  _registerNotice();
+  _registerFullFrom();
+  _registerGuardThroughBackend();
+  _registerTwoBackends();
+  _registerKeptFolder();
+  _registerKillsOnRefused();
   _registerRealFolder();
+  _registerKeptNamesOpen();
+  _registerReadOnlyOpen();
   for (final folds in [true, false]) {
     group(
       'every cut of the names rung on a ${folds ? 'folding' : 'case-exact'} disk',
@@ -561,6 +1264,28 @@ void registerNamesRungTests() {
         }
       });
 
+      test('an opening that fails after the kept names are known asks for the '
+          'renames again when it is run again', () async {
+        final failing = _SweepFailsOnce(foldsCase: folds);
+        final old = await _writeOldStore(failing);
+        failing.refuseRename(
+          '$_root/aA',
+          const FileSystemException('in use', '$_root/aA'),
+        );
+        final backend = fileSystemBackendWithSeams(_root, os: failing);
+        addTearDown(backend.dispose);
+        await expectLater(backend.exists('aA'), throwsA(isA<WriteError>()));
+        failing.allowRename('$_root/aA');
+        for (final object in old) {
+          expect(await backend.read(object.key), _bytes(object.body));
+        }
+        expect(
+          [for (final info in await listAll(backend, '')) info.key]..sort(),
+          [for (final object in old) object.key]..sort(),
+        );
+        expect(await _plainNames(failing), 0);
+      });
+
       test('two instances that open an old store at once: one renames, the '
           'other waits, and both read every key', () async {
         final old = await _writeOldStore(disk);
@@ -689,4 +1414,233 @@ Future<List<String>> _folders(VolatileFileSystem disk, String folder) async {
       if (!entry.isFile) entry.path,
   ]..sort();
   return folders;
+}
+
+/// The mark of the bucket, where a store that is marked keeps it.
+const String _markPath = '$_root/.cellar/$formatMarkName';
+
+/// The paths under the bucket that the rung would rename, each a name no key
+/// gives.
+Future<List<String>> _plainPaths(VolatileFileSystem disk) async {
+  final plain = <String>[];
+  for (final entry in await disk.listFolder(_root, recursive: true).toList()) {
+    if (FileSystemNamesRung.looksPlain(entry)) plain.add(entry.path);
+  }
+  return plain;
+}
+
+/// A store with a plain name left has no mark: a mark is written only once the
+/// names are all in their format.
+Future<void> _noMarkWhilePlain(VolatileFileSystem disk, String at) async {
+  if (await _plainNames(disk) == 0) return;
+  expect(await disk.fileExists(_markPath), isFalse, reason: 'a mark, $at');
+}
+
+/// Every object of [old] that is not in [deleted] reads its bytes, metadata and
+/// lastModified from [backend]; the keys of [written] are in the list too, and
+/// the list is exact.
+Future<void> _expectKeys(
+  FileSystemBackend backend,
+  List<_Old> old,
+  Map<String, DateTime> modified, {
+  required Set<String> deleted,
+  required Set<String> written,
+  required String at,
+}) async {
+  final live = [
+    for (final object in old)
+      if (!deleted.contains(object.key)) object,
+  ];
+  for (final object in live) {
+    expect(
+      await backend.read(object.key),
+      _bytes(object.body),
+      reason: 'the bytes of ${object.key}, $at',
+    );
+    final info = await backend.head(object.key);
+    expect(info?.metadata, object.metadata, reason: '${object.key}, $at');
+    expect(
+      info?.lastModified,
+      modified[object.key],
+      reason: 'lastModified of ${object.key}, $at',
+    );
+  }
+  expect(
+    [for (final info in await listAll(backend, '')) info.key]..sort(),
+    [for (final object in live) object.key, ...written]..sort(),
+    reason: 'the list, $at',
+  );
+}
+
+/// The names a store is refused one at a time: each plain name, alone, must
+/// leave the open working, the keys readable, a write of the key that name
+/// keeps refused and the rest of the store writable, and the next open finish
+/// the rename and write the mark.
+void _registerKeptNamesOpen() {
+  test(
+    'a key whose newer copy the rung could not move stays deleted: the older '
+    'copy of the same name goes too',
+    () async {
+      final disk = VolatileFileSystem(foldsCase: true);
+      await _writeMerged(disk);
+      disk.settle();
+      final backend = fileSystemBackendWithSeams(_root, os: disk);
+      disk.refuseRename(
+        '$_root/Photos/IMG_1.JPG',
+        FileSystemException(
+          'Permission denied',
+          '$_root/Photos/IMG_1.JPG',
+          const OSError('Permission denied', 13),
+        ),
+      );
+      expect(utf8.decode(await backend.read('Photos/IMG_1.JPG')), 'newer');
+      await backend.delete('Photos/IMG_1.JPG');
+      await expectLater(
+        backend.read('Photos/IMG_1.JPG'),
+        throwsA(isA<ObjectNotFoundError>()),
+      );
+      await backend.dispose();
+    },
+  );
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    for (final (arrange, what) in [
+      (_writeOldStore, 'the 1.0.0 store'),
+      (_writeMerged, 'a folder made again'),
+    ]) {
+      test('$what on a $volume disk: each plain name refused alone leaves every '
+          'key readable, a write refused, a delete working, and the next open '
+          'marking', () async {
+        final probe = VolatileFileSystem(foldsCase: folds);
+        final old = await arrange(probe);
+        final modified = {
+          for (final object in old)
+            object.key: (await probe.statFile(object.path))!.modified,
+        };
+        final plain = await _plainPaths(probe);
+        expect(plain, isNotEmpty);
+        for (final path in plain) {
+          final disk = VolatileFileSystem(foldsCase: folds);
+          await arrange(disk);
+          final refusal = FileSystemException(
+            'Permission denied',
+            path,
+            const OSError('Permission denied', 13),
+          );
+          disk.refuseRename(path, refusal);
+          final backend = fileSystemBackendWithSeams(_root, os: disk);
+          final deleted = <String>{};
+          final written = <String>{};
+          final at = 'with $path refused';
+          Future<void> check(FileSystemBackend on, String when) => _expectKeys(
+            on,
+            old,
+            modified,
+            deleted: deleted,
+            written: written,
+            at: '$when, $at',
+          );
+          await check(backend, 'after the open');
+          await _noMarkWhilePlain(disk, at);
+          // A write fails on the refusal only when the rung tried the name and
+          // could not move it: the names still plain after the open say which.
+          final stuck = (await FileSystemNamesRung(
+            os: SpecCheckedFileSystemOs(disk, base: _root),
+            folder: _root,
+            durability: Durability.relaxed,
+          ).keptNames()).containsValue(path);
+          final affected = [
+            for (final object in old)
+              if (stuck &&
+                  (object.path == path || object.path.startsWith('$path/')))
+                object,
+          ];
+          if (affected.isNotEmpty) {
+            final object = affected.first;
+            await expectLater(
+              backend.write(object.key, _bytes('new')),
+              throwsA(
+                predicate(
+                  (error) => '$error'.contains('Permission denied'),
+                  'a failure that names the refused rename',
+                ),
+              ),
+              reason: 'a write of ${object.key}, $at',
+            );
+            await check(backend, 'after the write refused');
+            await _noMarkWhilePlain(disk, at);
+            await backend.delete(object.key);
+            deleted.add(object.key);
+            await expectLater(
+              backend.read(object.key),
+              throwsA(isA<ObjectNotFoundError>()),
+              reason: 'a deleted ${object.key}, $at',
+            );
+          }
+          disk.allowRename(path);
+          await backend.write('after-refusal', _bytes('later'));
+          written.add('after-refusal');
+          expect(await backend.read('after-refusal'), _bytes('later'));
+          await backend.dispose();
+          // A store with a plain name left is renamed and marked by the next
+          // open; one whose refused name was deleted has nothing to rename, and
+          // changes no byte on open, as the rest of the suite holds.
+          final plainLeft = await _plainNames(disk) > 0;
+          final next = fileSystemBackendWithSeams(_root, os: disk);
+          await check(next, 'after the next open');
+          expect(await _plainNames(disk), 0, reason: 'a plain name, $at');
+          if (plainLeft) {
+            expect(
+              await disk.fileExists(_markPath),
+              isTrue,
+              reason: 'no mark, $at',
+            );
+          }
+          await next.dispose();
+        }
+      });
+    }
+  }
+}
+
+/// A read-only volume: the store opens, every key reads and lists, no mark
+/// lands, and no write lands, on either open.
+void _registerReadOnlyOpen() {
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    test(
+      'a 1.0.0 store on a read-only $volume disk opens twice: every key reads, '
+      'no mark lands, and no write does',
+      () async {
+        final disk = VolatileFileSystem(foldsCase: folds);
+        final old = await _writeOldStore(disk);
+        final modified = {
+          for (final object in old)
+            object.key: (await disk.statFile(object.path))!.modified,
+        };
+        disk.settle();
+        final before = await _contents(disk, _root);
+        disk.readOnly = true;
+        for (var open = 1; open <= 2; open++) {
+          final backend = fileSystemBackendWithSeams(_root, os: disk);
+          await _expectKeys(
+            backend,
+            old,
+            modified,
+            deleted: const {},
+            written: const {},
+            at: 'read-only open $open',
+          );
+          await expectLater(
+            backend.write('fresh', _bytes('x')),
+            throwsA(anything),
+            reason: 'a write on a read-only volume, open $open',
+          );
+          await backend.dispose();
+        }
+        expect(await disk.fileExists(_markPath), isFalse);
+        expect(await _contents(disk, _root), before);
+      },
+    );
+  }
 }

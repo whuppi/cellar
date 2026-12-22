@@ -49,10 +49,11 @@ typedef FileSystemSchemaRungs = ({
 /// born at and the minor its mark records.
 ///
 /// [namesRung] renames the plain names, flushing what it changed, and answers
-/// whether it renamed any. [markRung] writes the mark under the locks after a
-/// re-read, and answers whether the mark is there. The mark is written only
-/// when the names were renamed and the takeover succeeded: a takeover that
-/// failed leaves the names renamed, with no mark, for the next open to finish.
+/// whether it renamed any and no name is left plain. [markRung] writes the mark
+/// under the locks after a re-read, and answers whether the mark is there. The
+/// mark is written only when the names are clean and the takeover succeeded: a
+/// takeover that failed leaves the names renamed, with no mark, for the next
+/// open to finish.
 /// Errors of the names part fail the opening. A read-only open runs the
 /// takeover's side effects but writes no mark.
 Future<FileSystemSchemaRungs> runFileSystemSchemaRungs({
@@ -74,13 +75,13 @@ Future<FileSystemSchemaRungs> runFileSystemSchemaRungs({
       takeoverError: null,
     );
   }
-  var renamed = false;
+  var clean = false;
   var marked = false;
   FileSystemException? takeoverError;
   for (final to in fileSystemSchemaRungVersions) {
     if (to <= version) continue;
     if (to == 2) {
-      renamed = await namesRung();
+      clean = await namesRung();
       try {
         await os.takeOverBackupExclusion(folder);
       } on FileSystemException catch (error) {
@@ -89,7 +90,7 @@ Future<FileSystemSchemaRungs> runFileSystemSchemaRungs({
       fileSystemSchemaRungLog.add('to:2');
     }
   }
-  if (renamed && takeoverError == null) {
+  if (clean && takeoverError == null) {
     marked = await markRung();
   }
   return (

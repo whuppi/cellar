@@ -286,6 +286,11 @@ abstract interface class FileSystemOs {
   /// systems, so each OS class answers for its own.
   bool isStoreFull(FileSystemException error);
 
+  /// Whether [error] says the volume is mounted read-only, by the error number
+  /// of this OS (see [FileSystemException.osError]). The numbers differ between
+  /// operating systems, so each OS class answers for its own.
+  bool isReadOnlyVolume(FileSystemException error);
+
   /// Whether [error], thrown by a flush of a folder above the bucket, says the
   /// system cannot flush that folder at all: a folder it does not let this
   /// process open, a read-only volume, an argument or an operation it does
@@ -358,6 +363,14 @@ abstract class DefaultFileSystemOs implements FileSystemOs {
     final code = error.osError?.errorCode;
     return code == linuxNoSpace || code == linuxOverQuota;
   }
+
+  /// `EROFS`, "Read-only file system", on Linux, Android and Apple platforms
+  /// (`asm-generic/errno-base.h` and xnu `bsd/sys/errno.h`: `#define EROFS 30`).
+  static const int readOnlyFileSystem = 30;
+
+  @override
+  bool isReadOnlyVolume(FileSystemException error) =>
+      error.osError?.errorCode == readOnlyFileSystem;
 
   @override
   bool isFlushRefusal(FileSystemException error) =>

@@ -227,6 +227,10 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   bool isStoreFull(FileSystemException error) => _inner.isStoreFull(error);
 
   @override
+  bool isReadOnlyVolume(FileSystemException error) =>
+      _inner.isReadOnlyVolume(error);
+
+  @override
   bool isFlushRefusal(FileSystemException error) =>
       _inner.isFlushRefusal(error);
 

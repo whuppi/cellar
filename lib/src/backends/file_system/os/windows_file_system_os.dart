@@ -122,6 +122,14 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     return code == diskFull || code == handleDiskFull;
   }
 
+  /// `ERROR_WRITE_PROTECT`, "The media is write protected." (Win32 system error
+  /// code 19, 0x13, in `winerror.h`), what a read-only volume answers.
+  static const int writeProtect = 19;
+
+  @override
+  bool isReadOnlyVolume(FileSystemException error) =>
+      error.osError?.errorCode == writeProtect;
+
   /// Folders are never flushed on Windows (see [flush]), so no flush of one
   /// is refused for a reason of its own.
   @override

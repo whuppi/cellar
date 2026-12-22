@@ -28,6 +28,7 @@ import '../platform/native/file_system_foreign_files_battery.dart';
 import '../platform/native/file_system_handle_battery.dart';
 import '../platform/native/file_system_key_namespace_battery.dart';
 import '../platform/native/folding_disk_battery.dart';
+import '../platform/native/kept_names_os_battery.dart';
 import '../platform/native/key_names_battery.dart';
 import '../platform/native/names_rung_battery.dart';
 import '../platform/native/one_off_states_battery.dart';
@@ -146,6 +147,7 @@ void main() {
   registerFileSystemStateTests();
   registerFileSystemStoredBytesTests();
   registerFileSystemTwoInstancesTests();
+  registerKeptNamesOsTests();
   runOwnerTempsBattery();
   registerFileSystemA5Tests();
   registerFileSystemClockA7Tests();

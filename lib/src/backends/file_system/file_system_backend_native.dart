@@ -22,6 +22,7 @@ import 'package:cellar/src/format/name_check.dart' show ruleFor;
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/kept_names_os.dart';
 import 'package:cellar/src/backends/file_system/os/native_io.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/backends/file_system/sidecar.dart';
@@ -207,12 +208,13 @@ class FileSystemBackend
     String? ownerId,
     this._lockWait = storeLockWait,
     this._onNotice,
-  }) : _os = SpecCheckedFileSystemOs(
+  }) : _kept = KeptNamesOs(
          os ?? FileSystemOs.current(),
-         base: _baseDir,
+         durability: durability,
        ),
        _nonce = tempName ?? _randomTempName,
        _ownerId = ownerId ?? _randomTempName() {
+    _os = SpecCheckedFileSystemOs(_kept, base: _baseDir);
     nativeIo.acquire();
   }
 
@@ -280,7 +282,11 @@ class FileSystemBackend
 
   final String _baseDir;
   final bool _excludeFromBackup;
-  final SpecCheckedFileSystemOs _os;
+  late final SpecCheckedFileSystemOs _os;
+
+  /// The names an earlier build left plain that the rung could not rename, read
+  /// and deleted under their old spelling until a later open renames them.
+  final KeptNamesOs _kept;
 
   final String Function() _nonce;
 
@@ -295,6 +301,10 @@ class FileSystemBackend
 
   /// Whether this instance has written or read the current format mark.
   bool _formatMarked = false;
+
+  /// Whether the names rung ran during the current opening, so the open sweep
+  /// does not run it again over a volume that refused it.
+  bool _namesRungRanThisOpen = false;
 
   /// Whether the opening's schema rungs failed, so the first write must leave
   /// the store at its old version and the next open retries them.
@@ -321,6 +331,7 @@ class FileSystemBackend
   /// Runs the schema rungs, the open sweep and applies the backup setting,
   /// once. A failure clears the step so the next operation tries again.
   Future<void> _runOpening() async {
+    _namesRungRanThisOpen = false;
     try {
       await _writeTyped('', () async {
         await _runSchemaRungs();
@@ -375,21 +386,52 @@ class FileSystemBackend
   /// With [marked] it runs on a store that has its mark: an older build does not
   /// know the mark, so one that was used again after the upgrade leaves its new
   /// objects under plain names. The open sweep finds them and asks for this.
+  ///
+  /// Answers whether the names are all at their canonical spelling after the
+  /// rung, so the mark may be written. A failed walk throws, and fails the
+  /// opening. A failure taking the locks (a read-only volume, no room for the
+  /// lock file) ends the rung before it starts: the walk still makes the set.
   Future<bool> _renameNamesRung({bool marked = false}) async {
+    _namesRungRanThisOpen = true;
     final rung = FileSystemNamesRung(
       os: _os,
       folder: _baseDir,
       durability: durability,
       onNotice: _onNotice,
     );
+    // The rung reads the disk as it is, never through the set: an opening that
+    // failed after the set was made runs this again, and asks for each rename
+    // once more.
+    _kept.keep(const {});
     if (await rung.countPlain() == 0) return false;
     var renamed = false;
-    await _underStripes([for (var i = 0; i <= _stripeCount; i++) i], () async {
-      final mark = await readFileSystemFormatMark(_os, _reservedFolder);
-      if (!marked && mark.version >= fileSystemFormatVersion) return;
-      renamed = await rung.renameAll() > 0;
-    }, wait: _rungLockWait);
-    return renamed;
+    var inRung = false;
+    var kept = const <String, String>{};
+    try {
+      await _underStripes(
+        [for (var i = 0; i <= _stripeCount; i++) i],
+        () async {
+          inRung = true;
+          final mark = await readFileSystemFormatMark(_os, _reservedFolder);
+          if (!marked && mark.version >= fileSystemFormatVersion) return;
+          renamed = await rung.renameAll() > 0;
+          kept = await rung.keptNames();
+        },
+        wait: _rungLockWait,
+      );
+    } on FileSystemException catch (error, stack) {
+      if (inRung) Error.throwWithStackTrace(error, stack);
+      kept = await rung.keptNames();
+    }
+    _kept.keep(kept);
+    if (kept.isNotEmpty) {
+      _onNotice?.call(
+        'cellar: ${kept.length} names stay under the names an earlier build gave '
+        'them; they are read and deleted under those names, and a later open '
+        'renames them. First error: ${rung.firstError}',
+      );
+    }
+    return renamed && kept.isEmpty;
   }
 
   /// The mark part of rung 2, after the names were renamed and the takeover
@@ -399,11 +441,21 @@ class FileSystemBackend
   /// disk ahead of a name it would hide. Answers whether the mark is there.
   Future<bool> _markAfterNames() async {
     var marked = false;
-    await _underStripes([for (var i = 0; i <= _stripeCount; i++) i], () async {
-      final mark = await readFileSystemFormatMark(_os, _reservedFolder);
-      if (mark.version < fileSystemFormatVersion) await _ensureFormatMark();
-      marked = true;
-    }, wait: _rungLockWait);
+    try {
+      await _underStripes(
+        [for (var i = 0; i <= _stripeCount; i++) i],
+        () async {
+          final mark = await readFileSystemFormatMark(_os, _reservedFolder);
+          if (mark.version < fileSystemFormatVersion) await _ensureFormatMark();
+          marked = true;
+        },
+        wait: _rungLockWait,
+      );
+    } on FileSystemException catch (error) {
+      // The names are in their format: the mark is only a record of it, and a
+      // later open or write writes it. A volume that cannot take it still opens.
+      _onNotice?.call('cellar: could not write the format mark: $error');
+    }
     return marked;
   }
 
@@ -440,6 +492,9 @@ class FileSystemBackend
     await _flushBaseNames();
     if (_rungsFailed) return;
     if (_formatMarked) return;
+    // A name still under its old spelling is renamed by a later open: no mark
+    // may say that every name is already in its format.
+    if (!_kept.isEmpty) return;
     // The mark's temp carries this instance's id, so the owner file comes first.
     await _ownership();
     await writeFileSystemFormatMark(
@@ -1279,7 +1334,9 @@ class FileSystemBackend
   Future<void> _sweepWriteTemps({required bool atOpen}) async {
     if (!await _os.folderExists(_baseDir)) return;
     var (files, plain) = await _sweepWalk();
-    if (atOpen && plain) {
+    // The names rung of this open already ran over these names, and a volume
+    // that refused them is not asked again within the same open.
+    if (atOpen && plain && !_namesRungRanThisOpen) {
       await _renameNamesRung(marked: true);
       (files, _) = await _sweepWalk();
     }

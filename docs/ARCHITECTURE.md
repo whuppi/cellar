@@ -2457,7 +2457,11 @@ them (`format/file_system_names_rung.dart`) under every lock, before anything is
 read, and then writes the format mark. It runs in phases with one flush after
 each (folders, bodies, sidecars), because a disk may keep a later rename and lose
 an earlier one; a kill or a power cut at any point leaves a store that the next
-open finishes. The walk of every open also finds a plain name an older build
+open finishes. A name the system refuses to rename (no room, a read-only volume,
+a file another program holds) does not stop the open: `os/kept_names_os.dart`,
+the one layer that knows of such names, shows it under its new name, reads and
+deletes it under the old one, and tries the rename again at a write; the mark
+waits until none is left. The walk of every open also finds a plain name an older build
 wrote after the upgrade. Two keys that a folding volume had already merged under
 1.0.0 stay one object: nothing on the disk tells that there were two.
 
