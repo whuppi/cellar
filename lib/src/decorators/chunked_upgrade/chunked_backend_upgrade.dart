@@ -358,8 +358,12 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
   }
 
+  /// Refuses [key] when an object lies above it or below it, whether or not [key]
+  /// itself holds an object. A store this layer wrote never holds such a pair, so
+  /// the check costs nothing there; an old chunk store can hold one (its chunk layer
+  /// keeps each key's records under the key's own name), and an overwrite of the
+  /// lower key must be refused too.
   Future<void> _requireFreeKey(String key) async {
-    if (await _visibleInfo(key) != null) return;
     final segments = key.split('/');
     for (var i = 1; i < segments.length; i++) {
       final ancestor = segments.sublist(0, i).join('/');

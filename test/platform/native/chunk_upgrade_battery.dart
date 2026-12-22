@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
     show fileSystemBackendWithSeams;
 import 'package:cellar/src/core/crc32.dart';
@@ -233,6 +234,42 @@ const _bound = Duration(seconds: 20);
 /// file system and over the file system under encryption opens and reads the
 /// line (G3), the rung is logged (G4), a fault at every write leaves every
 /// object whole (G5), and a fresh store runs no rung (G7).
+/// A 1.0.0 chunked disk in which `a` and `a/b` are both objects: the fixture's
+/// `fs/` with the records of `a-1` copied under the key `a`. A 1.0.0 store can
+/// hold that pair, since its chunk layer keeps each key's records under the key's
+/// own name.
+Future<Directory> _conflictingDisk(String path) async {
+  final dir = Directory(path);
+  await _copyTree(Directory(_fsFixture), dir);
+  await for (final entity in dir.list()) {
+    final name = entity.uri.pathSegments.last;
+    if (entity is File && name.startsWith('a-1__')) {
+      await entity.copy('${dir.path}/a${name.substring('a-1'.length)}');
+    }
+  }
+  return dir;
+}
+
+/// Runs [body] over the conflicting disk, opened the way the migration guide
+/// opens it: two instances of one folder.
+Future<void> _overConflictingDisk(
+  Future<void> Function(ChunkedBackendUpgrade upgrade) body,
+) async {
+  final folder = await makeTempDir('cellar_conflict_');
+  addTearDown(() => folder.delete(recursive: true));
+  final dir = await _conflictingDisk('${folder.path}/store');
+  final old = FileSystemBackend(dir.path);
+  final current = FileSystemBackend(dir.path);
+  final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
+  try {
+    await body(upgrade);
+  } finally {
+    await upgrade.dispose();
+    await old.dispose();
+    await current.dispose();
+  }
+}
+
 void runChunkUpgradeTests() {
   tearDown(chunkedUpgradeRungLog.clear);
 
@@ -612,6 +649,76 @@ void runChunkUpgradeTests() {
         await old.dispose();
       }
     }, timeout: t(20));
+  });
+
+  group('an op over a conflicting pair (a and a/b) of the 1.0.0 store', () {
+    // Each test checks the refusal and that both objects keep their sizes: 150
+    // bytes for `a` and `a/b`, as the fixture holds them.
+    Future<void> expectPairKept(ChunkedBackendUpgrade upgrade) async {
+      expect((await upgrade.head('a/b'))?.size, 150, reason: 'a/b');
+      expect((await upgrade.head('a'))?.size, 150, reason: 'a');
+    }
+
+    test('write below an object is refused', () async {
+      await _overConflictingDisk((upgrade) async {
+        await expectLater(
+          upgrade.write('a/b', Uint8List.fromList([1, 2, 3])),
+          throwsA(isA<KeyConflictError>()),
+        );
+        await expectPairKept(upgrade);
+      });
+    }, timeout: t(30));
+
+    test('writeStream below an object is refused', () async {
+      await _overConflictingDisk((upgrade) async {
+        await expectLater(
+          upgrade.writeStream(
+            'a/b',
+            Stream.value(Uint8List.fromList([1, 2, 3])),
+          ),
+          throwsA(isA<KeyConflictError>()),
+        );
+        await expectPairKept(upgrade);
+      });
+    }, timeout: t(30));
+
+    test('write above an object is refused', () async {
+      await _overConflictingDisk((upgrade) async {
+        await expectLater(
+          upgrade.write('a', Uint8List.fromList([1, 2, 3])),
+          throwsA(isA<KeyConflictError>()),
+        );
+        await expectPairKept(upgrade);
+      });
+    }, timeout: t(30));
+
+    test('copy onto a key below an object is refused', () async {
+      await _overConflictingDisk((upgrade) async {
+        await expectLater(
+          upgrade.copy('b', 'a/b'),
+          throwsA(isA<KeyConflictError>()),
+        );
+        await expectPairKept(upgrade);
+      });
+    }, timeout: t(30));
+
+    test('move onto a key below an object is refused', () async {
+      await _overConflictingDisk((upgrade) async {
+        final cellar = Cellar.withBackends({
+          'default': upgrade,
+        }, defaultBucket: 'default');
+        await cellar.open();
+        try {
+          await expectLater(
+            cellar.move('b', 'a/b'),
+            throwsA(isA<KeyConflictError>()),
+          );
+          await expectPairKept(upgrade);
+        } finally {
+          await cellar.dispose();
+        }
+      });
+    }, timeout: t(30));
   });
 
   group('a checksum kept in a 1.0.0 manifest', () {
