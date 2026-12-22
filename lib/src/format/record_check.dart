@@ -224,9 +224,16 @@ List<String> _fieldProblems(
   return problems;
 }
 
+/// The JSON type of [value]. A number is an integer when it is finite, whole
+/// and within 2^53, whichever compiler holds it: dart2wasm reads a JS number
+/// back as a double, and dart2js answers `is int` for any whole double, so the
+/// range is checked before any `int` test. A number that is not whole, not
+/// finite, or past 2^53 has no JSON type this spec knows.
 JsonType? _typeOf(Object? value) => switch (value) {
   null => JsonType.nullValue,
-  int() => JsonType.integer,
+  num n when n.isFinite && n.abs() <= 9007199254740992 && n == n.truncate() =>
+    JsonType.integer,
+  num() => null,
   String() => JsonType.string,
   bool() => JsonType.boolean,
   Map() => JsonType.object,

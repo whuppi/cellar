@@ -40,6 +40,27 @@ BuiltRecord _builtPreviousEntry() => buildRecord(fileSystemPreviousEntry2_0, {
 });
 
 void registerRecordBuildTests() {
+  group('a whole number is an integer on every compiler', () {
+    const spec = RecordSpec(
+      'counted',
+      fields: [
+        FieldSpec('n', types: {JsonType.integer}),
+      ],
+    );
+
+    test(
+      'a whole number read as a double is an integer, and a fraction is not',
+      () {
+        expect(recordProblems(spec, {'n': 1}), isEmpty);
+        expect(recordProblems(spec, {'n': 1.0}), isEmpty);
+        expect(recordProblems(spec, {'n': 0.0}), isEmpty);
+        expect(recordProblems(spec, {'n': 1.5}), isNotEmpty);
+        expect(recordProblems(spec, {'n': double.nan}), isNotEmpty);
+        expect(recordProblems(spec, {'n': 9007199254740994.0}), isNotEmpty);
+      },
+    );
+  });
+
   group('a record cannot be built with a field its spec does not list', () {
     for (final (name, spec) in _builtRecords) {
       test('$name refuses a field it does not list, and names it', () {
