@@ -70,6 +70,17 @@ void registerFileSystemConformanceTests() {
       supportsMaterialize: true,
     );
 
+    // A disk that folds case, as the default macOS volume does: `aA` and `aa`
+    // are one file there, so the store must keep the keys apart by their names.
+    runStorageBackendConformance(
+      'FileSystemBackend over a disk that folds case',
+      create: () => fileSystemBackendWithSeams(
+        '/volatile/${counter++}',
+        os: VolatileFileSystem(foldsCase: true),
+      ),
+      supportsMaterialize: true,
+    );
+
     // The stack a filesystem bucket is built into: the encryption layer over
     // the files.
     runStorageBackendConformance(

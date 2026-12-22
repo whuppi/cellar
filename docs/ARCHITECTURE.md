@@ -86,6 +86,11 @@ Each names the test, or says that none exists.
    matches `photos/a` AND `photos_old/b`; end with `/` to scope to a
    pseudo-directory. Same rule on every backend. Held by the "raw
    string-prefix contract" group of `storage_backend_conformance.dart`.
+   Keys that differ only in letter case (`aA`, `aa`) are two objects on
+   every backend, held by the "keys that differ only in letter case" groups;
+   the "names a file system treats specially" groups hold that a device name,
+   the marker of another object's metadata and a 300-character segment are
+   ordinary keys.
 4. **Stream-first, constant memory.** `writeStream`/`readStream` are
    the primary paths; buffered `write`/`read` are small-file sugar.
    `readRange` touches only the overlapping chunks (encrypted and

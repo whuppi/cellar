@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
@@ -57,6 +58,16 @@ enum Fault {
   /// A delete of a prefix removes the key the prefix names and nothing
   /// under it.
   deletePrefixExact,
+
+  /// A store that folds the letter case of every key: `aA` and `aa` are one
+  /// object, and a listing answers the lower-case key.
+  foldsCase,
+
+  /// A store that takes each key as a Windows path: it drops one dot at the
+  /// end of a segment (`end.` is `end`), keeps no object under a device name
+  /// (`con`, `aux.txt`, `NUL`) or under the metadata name of another object
+  /// (`x.META.JSON`), and refuses a segment over 255 bytes.
+  takesNamesAsFiles,
 
   /// A delete of a slash-terminated prefix also removes what shares its name
   /// without the slash.
@@ -274,7 +285,10 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<void> move(String sourceKey, String destKey) {
     checkNotDisposed();
-    return _FaultMover(this, _memory).move(sourceKey, destKey);
+    return _FaultMover(
+      this,
+      _memory,
+    ).move(_stored(sourceKey), _stored(destKey));
   }
 
   final InMemoryBackend _memory;
@@ -306,6 +320,49 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   int _ticks = 0;
 
   // ── helpers ──────────────────────────────────────────────────────────
+
+  /// The key this store keeps for [key] under the two name faults: the
+  /// lower-case key when it folds case, and each segment with one dot taken
+  /// off its end when it takes names as Windows paths. Any other fault keeps
+  /// the key.
+  String _stored(String key) => switch (fault) {
+    Fault.foldsCase => key.toLowerCase(),
+    Fault.takesNamesAsFiles => [
+      for (final segment in key.split('/')) _windowsSegment(segment),
+    ].join('/'),
+    _ => key,
+  };
+
+  static String _windowsSegment(String segment) {
+    if (utf8.encode(segment).length > 255) {
+      throw StateError('a segment of more than 255 bytes is refused');
+    }
+    return segment.endsWith('.')
+        ? segment.substring(0, segment.length - 1)
+        : segment;
+  }
+
+  static const Set<String> _deviceNames = {
+    'con',
+    'prn',
+    'aux',
+    'nul',
+    'com1',
+    'lpt1',
+  };
+
+  /// Whether the store under `takesNamesAsFiles` keeps nothing for [key]: a
+  /// device name, or the metadata name of another object.
+  bool _dropped(String key) {
+    if (fault != Fault.takesNamesAsFiles) return false;
+    if (key.toLowerCase().endsWith('.meta.json')) return true;
+    return key
+        .split('/')
+        .any(
+          (segment) =>
+              _deviceNames.contains(segment.split('.').first.toLowerCase()),
+        );
+  }
 
   Future<bool> _conflicting(String key) async {
     try {
@@ -395,6 +452,8 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    if (_dropped(key)) return;
+    key = _stored(key);
     _mutations.begin();
     try {
       try {
@@ -643,6 +702,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Stream<List<int>> readStream(String key) async* {
     checkNotDisposed();
+    key = _stored(key);
     switch (fault) {
       case Fault.flipsBytes:
         yield await read(key);
@@ -759,6 +819,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<Uint8List> read(String key) async {
     if (fault != Fault.disposeReadsLive) checkNotDisposed();
+    key = _stored(key);
     switch (fault) {
       case Fault.flipsBytes:
         final bytes = Uint8List.fromList(await _memory.read(key));
@@ -782,6 +843,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     required int length,
   }) async {
     checkNotDisposed();
+    key = _stored(key);
     switch (fault) {
       case Fault.missingReadsEmpty:
         if (!await _memory.exists(key)) return Uint8List(0);
@@ -830,6 +892,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
+    key = _stored(key);
     var info = await _memory.head(key);
     final mapped = _etagOf[key];
     if (info != null && mapped != null) info = _rebuild(info, etag: mapped);
@@ -867,6 +930,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<bool> exists(String key) async {
     checkNotDisposed();
+    key = _stored(key);
     if (fault == Fault.existsAlwaysTrue) return true;
     final held = await _memory.exists(key);
     if (fault == Fault.existsDeletes && held) await _memory.delete(key);
@@ -876,6 +940,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
+    key = _stored(key);
     if (_fillsOpen > 0) _deletedDuringFill = true;
     if (fault == Fault.hangsForever) return Completer<void>().future;
     _mutations.begin();
@@ -936,6 +1001,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
+    prefix = _stored(prefix);
     if (_fillsOpen > 0) _deletedDuringFill = true;
     _mutations.begin();
     try {
@@ -968,6 +1034,8 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
+    sourceKey = _stored(sourceKey);
+    destKey = _stored(destKey);
     switch (fault) {
       case Fault.conflictNamesKey:
         try {
@@ -1030,6 +1098,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     String? ifMatch,
   }) async {
     checkNotDisposed();
+    key = _stored(key);
     try {
       if (fault == Fault.replaceMetadataRefusesMatch &&
           ifMatch != null &&
@@ -1136,6 +1205,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     bool withInfo = false,
   }) async {
     checkNotDisposed();
+    prefix = _stored(prefix);
     switch (fault) {
       case Fault.listLimitZero:
         if (limit < 1) return const ListPage(entries: [], cursor: null);

@@ -157,7 +157,43 @@ const _k = 'a key is never both an object and a folder of objects';
 /// A fault that fails a check its name does not cover is listed too: the
 /// deleteKeepsGhost folder checks write a key below an object they have just
 /// deleted, the promise of its last lines, so that fault breaks them.
+// The groups and names the kit gives its letter-case and name checks.
+const _caseA = 'keys that differ only in letter case: aA, aa, AA';
+const _caseB =
+    'keys that differ only in letter case: Photos/x, photos/y, photos/X';
+const _markerName = "a name that is the marker of another object's metadata";
+const _markerGroup = 'names a file system treats specially: $_markerName';
+const _deviceGroup =
+    'names a file system treats specially: device and reserved names';
+const _longName = 'a segment of 300 characters';
+const _longGroup = 'names a file system treats specially: $_longName';
+
 final Map<Fault, Set<String>> _table = {
+  Fault.foldsCase: {
+    '$_caseA each of aA, aa, AA keeps its own bytes, content type, metadata and size',
+    '$_caseA a prefix lists only the keys of its own letter case, aA, aa, AA',
+    '$_caseA deleting aa leaves its twins whole, aA, aa, AA',
+    '$_caseA a copy beside Aa leaves aA, aa, AA whole',
+    '$_caseA a move beside Aa leaves the destination whole and no source, aA, aa, AA',
+    '$_caseA deletePrefix of aa removes aa and nothing else, aA, aa, AA',
+    '$_caseB each of Photos/x, photos/y, photos/X keeps its own bytes, content type, metadata and size',
+    '$_caseB a prefix lists only the keys of its own letter case, Photos/x, photos/y, photos/X',
+    '$_caseB deleting photos/y leaves its twins whole, Photos/x, photos/y, photos/X',
+    '$_caseB a copy beside Photos/y leaves Photos/x, photos/y, photos/X whole',
+    '$_caseB a move beside Photos/Y leaves the destination whole and no source, Photos/x, photos/y, photos/X',
+    '$_caseB deletePrefix of photos/ removes photos/y, photos/X and nothing else, Photos/x, photos/y, photos/X',
+    '$_markerGroup a prefix lists its keys once, and no other, $_markerName',
+  },
+  Fault.takesNamesAsFiles: {
+    '$_markerGroup each key keeps its own bytes, content type, metadata and size, $_markerName',
+    '$_markerGroup a delete of one key leaves the rest whole, $_markerName',
+    '$_deviceGroup each key keeps its own bytes, content type, metadata and size, device and reserved names',
+    '$_deviceGroup a prefix lists its keys once, and no other, device and reserved names',
+    '$_deviceGroup a delete of one key leaves the rest whole, device and reserved names',
+    '$_longGroup each key keeps its own bytes, content type, metadata and size, $_longName',
+    '$_longGroup a prefix lists its keys once, and no other, $_longName',
+    '$_longGroup a delete of one key leaves the rest whole, $_longName',
+  },
   Fault.flipsBytes: {
     'round-trip write then read returns the same bytes',
     'round-trip writeStream then readStream returns the same bytes',

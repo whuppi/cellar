@@ -1228,4 +1228,315 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
       }
     });
   });
+
+  _spellingChecks(s, () => backend);
+}
+
+/// The checks that keys differing only in letter case are different objects,
+/// and that names a file system treats specially (a device name, the marker of
+/// another object's metadata, a segment of 300 characters) are ordinary keys.
+/// [backend] gives the backend of the running check.
+void _spellingChecks(Suite s, StorageBackend Function() backend) {
+  final expect = s.expect;
+
+  Uint8List bytesOf(String text) => Uint8List.fromList(utf8.encode(text));
+
+  Future<Set<String>> keysUnder(String prefix) async =>
+      (await listAll(backend(), prefix)).map((o) => o.key).toSet();
+
+  /// Writes each key of [keys] with its own bytes, content type and metadata:
+  /// key `i` holds `body i`, the content type `type/i` and the metadata `n`
+  /// `i`.
+  Future<void> writeEach(List<String> keys) async {
+    for (var i = 0; i < keys.length; i++) {
+      await backend().write(
+        keys[i],
+        bytesOf('body $i'),
+        WriteOptions(contentType: 'type/$i', metadata: {'n': '$i'}),
+      );
+    }
+  }
+
+  /// Who a read of [key] answered with [got], when it is not [key]'s own: the
+  /// key of [keys] whose bytes [got] holds, named in the reason.
+  String answerOf(List<String> keys, String key, Uint8List got) {
+    final text = utf8.decode(got, allowMalformed: true);
+    final twins = [
+      for (final other in keys)
+        if (other != key && text == 'body ${keys.indexOf(other)}') other,
+    ];
+    final who = twins.isEmpty
+        ? 'bytes that no key of this group holds'
+        : '`${twins.first}`';
+    return 'this store answers $who for `$key`: give each key a name of its '
+        'own, or compare keys byte for byte';
+  }
+
+  /// Checks that the key `keys[i]` still holds what [writeEach] wrote, by its
+  /// bytes, content type, metadata and size. [why] replaces the reason when
+  /// it is given.
+  Future<void> expectOwn(List<String> keys, int i, {String? why}) async {
+    final key = keys[i];
+    if (!await backend().exists(key)) {
+      fail(
+        why ??
+            'this store lost `$key`: give each key a name of its own, or '
+                'compare keys byte for byte',
+      );
+    }
+    final got = await backend().read(key);
+    expect(
+      got,
+      equals(bytesOf('body $i')),
+      reason: why ?? answerOf(keys, key, got),
+    );
+    final info = await backend().head(key);
+    final metadataReason =
+        why ??
+        'this store gives `$key` the content type or metadata of another key: '
+            'give each key a name of its own, or compare keys byte for byte';
+    expect(info?.contentType, 'type/$i', reason: metadataReason);
+    expect(info?.metadata, equals({'n': '$i'}), reason: metadataReason);
+    expect(info?.size, 'body $i'.length, reason: metadataReason);
+  }
+
+  /// The checks of a group of keys that differ only in letter case. [prefixes]
+  /// maps each raw prefix to the keys it must list. [deleted] is deleted, and
+  /// [copy] and [move] are a source and a destination that is a letter-case
+  /// twin of an existing key. [removedBy] is a raw prefix that removes
+  /// [removed], and leaves every other key whole.
+  void caseGroup({
+    required List<String> keys,
+    required Map<String, List<String>> prefixes,
+    required String deleted,
+    required (String, String) copy,
+    required (String, String) move,
+    required String removedBy,
+    required List<String> removed,
+  }) {
+    final label = keys.join(', ');
+    s.group('keys that differ only in letter case: $label', () {
+      s.check('each of $label keeps its own bytes, content type, metadata and '
+          'size', () async {
+        await writeEach(keys);
+        for (var i = 0; i < keys.length; i++) {
+          await expectOwn(keys, i);
+        }
+      });
+
+      s.check('a prefix lists only the keys of its own letter case, $label', () async {
+        await writeEach(keys);
+        for (final entry in prefixes.entries) {
+          expect(
+            await keysUnder(entry.key),
+            entry.value.toSet(),
+            reason:
+                'this store lists other keys under `${entry.key}`: a prefix '
+                'is matched byte for byte, so give each key a name of its own, '
+                'or compare keys byte for byte',
+          );
+        }
+      });
+
+      s.check('deleting $deleted leaves its twins whole, $label', () async {
+        await writeEach(keys);
+        await backend().delete(deleted);
+        expect(
+          await backend().exists(deleted),
+          isFalse,
+          reason: 'this store keeps `$deleted` after its delete',
+        );
+        for (var i = 0; i < keys.length; i++) {
+          if (keys[i] == deleted) continue;
+          await expectOwn(
+            keys,
+            i,
+            why:
+                'this store lost `${keys[i]}` when `$deleted` was deleted: give '
+                'each key a name of its own, or compare keys byte for byte',
+          );
+        }
+      });
+
+      s.check('a copy beside ${copy.$2} leaves $label whole', () async {
+        await writeEach(keys);
+        await backend().copy(copy.$1, copy.$2);
+        final source = keys.indexOf(copy.$1);
+        final copied = await backend().read(copy.$2);
+        expect(
+          copied,
+          equals(bytesOf('body $source')),
+          reason: answerOf(keys, copy.$2, copied),
+        );
+        for (var i = 0; i < keys.length; i++) {
+          await expectOwn(keys, i);
+        }
+      });
+
+      s.check('a move beside ${move.$2} leaves the destination whole and no '
+          'source, $label', () async {
+        final mover = backend().capabilities.mover;
+        if (mover == null) {
+          s.notApplicable('this backend offers no mover');
+        }
+        await writeEach(keys);
+        await mover.move(move.$1, move.$2);
+        expect(
+          await backend().exists(move.$1),
+          isFalse,
+          reason: 'this store keeps `${move.$1}` after its move',
+        );
+        final source = keys.indexOf(move.$1);
+        final moved = await backend().read(move.$2);
+        expect(
+          moved,
+          equals(bytesOf('body $source')),
+          reason: answerOf(keys, move.$2, moved),
+        );
+        for (var i = 0; i < keys.length; i++) {
+          if (keys[i] == move.$1) continue;
+          await expectOwn(keys, i);
+        }
+      });
+
+      s.check('deletePrefix of $removedBy removes ${removed.join(', ')} and '
+          'nothing else, $label', () async {
+        await writeEach(keys);
+        await backend().deletePrefix(removedBy);
+        for (var i = 0; i < keys.length; i++) {
+          if (removed.contains(keys[i])) {
+            expect(
+              await backend().exists(keys[i]),
+              isFalse,
+              reason:
+                  'this store keeps `${keys[i]}` after deletePrefix of '
+                  '`$removedBy`',
+            );
+          } else {
+            await expectOwn(
+              keys,
+              i,
+              why:
+                  'this store lost `${keys[i]}` to deletePrefix of `$removedBy`, '
+                  'a prefix that differs from it in letter case: prefixes are '
+                  'matched byte for byte',
+            );
+          }
+        }
+      });
+    });
+  }
+
+  caseGroup(
+    keys: const ['aA', 'aa', 'AA'],
+    prefixes: const {
+      'a': ['aA', 'aa'],
+      'AA': ['AA'],
+    },
+    deleted: 'aa',
+    copy: ('aA', 'Aa'),
+    move: ('AA', 'Aa'),
+    removedBy: 'aa',
+    removed: const ['aa'],
+  );
+
+  caseGroup(
+    keys: const ['Photos/x', 'photos/y', 'photos/X'],
+    prefixes: const {
+      'photos/': ['photos/y', 'photos/X'],
+      'Photos/': ['Photos/x'],
+    },
+    deleted: 'photos/y',
+    copy: ('photos/X', 'Photos/y'),
+    move: ('Photos/x', 'Photos/Y'),
+    removedBy: 'photos/',
+    removed: const ['photos/y', 'photos/X'],
+  );
+
+  /// The checks of keys a file system treats specially: each keeps its own
+  /// bytes and listing, and a delete of one leaves the others whole. [why]
+  /// names what the store must keep apart.
+  void specialGroup({
+    required String name,
+    required List<String> keys,
+    required String listPrefix,
+    required List<String> listed,
+    required String deleted,
+    required String why,
+  }) {
+    s.group('names a file system treats specially: $name', () {
+      s.check('each key keeps its own bytes, content type, metadata and size, '
+          '$name', () async {
+        await writeEach(keys);
+        for (var i = 0; i < keys.length; i++) {
+          await expectOwn(
+            keys,
+            i,
+            why:
+                'this store does not keep `${keys[i]}` '
+                'as an ordinary key: $why',
+          );
+        }
+      });
+
+      s.check('a prefix lists its keys once, and no other, $name', () async {
+        await writeEach(keys);
+        expect(
+          await keysUnder(listPrefix),
+          listed.toSet(),
+          reason: 'this store lists the wrong keys under `$listPrefix`: $why',
+        );
+      });
+
+      s.check('a delete of one key leaves the rest whole, $name', () async {
+        await writeEach(keys);
+        await backend().delete(deleted);
+        for (var i = 0; i < keys.length; i++) {
+          if (keys[i] == deleted) continue;
+          await expectOwn(
+            keys,
+            i,
+            why:
+                'this store lost `${keys[i]}` when `$deleted` was deleted: '
+                '$why',
+          );
+        }
+      });
+    });
+  }
+
+  specialGroup(
+    name: 'a name that is the marker of another object\'s metadata',
+    keys: const ['x', 'x.META.JSON'],
+    listPrefix: 'x',
+    listed: const ['x', 'x.META.JSON'],
+    deleted: 'x',
+    why:
+        'a name the store writes beside another object (the metadata of `x`) '
+        'is not free for a key of its own',
+  );
+
+  specialGroup(
+    name: 'device and reserved names',
+    keys: const ['con', 'aux.txt', 'NUL', 'end.', 'end'],
+    listPrefix: 'end',
+    listed: const ['end.', 'end'],
+    deleted: 'end.',
+    why:
+        'a file system reserves a device name, or treats a trailing dot as '
+        'part of the name, so the store must give such a key a name of its own',
+  );
+
+  final long = 'l' * 300;
+  final longTwin = '${'l' * 299}m';
+  specialGroup(
+    name: 'a segment of 300 characters',
+    keys: [long, longTwin],
+    listPrefix: 'l' * 299,
+    listed: [long, longTwin],
+    deleted: long,
+    why:
+        'a file name is limited to 255 bytes, so the store must give a '
+        'segment of 300 characters a name of its own',
+  );
 }
