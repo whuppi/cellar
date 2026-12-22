@@ -69,6 +69,14 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
   try {
     final folder = '${root.path}/store';
     await unpackInto(gz, folder);
+    // The temp entries the release left, read before today opens the folder:
+    // an open that drains starts writing temps of its own.
+    final bucket = '$folder/default';
+    final temps = [
+      for (final entity in Directory(bucket).listSync(recursive: true))
+        if (entity is File && entity.path.contains(_tempMarker))
+          entity.path.substring(bucket.length + 1),
+    ];
     final (cellar, backends) = todayCellar(stack, folder);
     await cellar.open();
     final today = CellarCompatStore(cellar);
@@ -83,12 +91,6 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
     );
 
     // A temp entry the release left is no key: today refuses it, and leaves it.
-    final bucket = '$folder/default';
-    final temps = [
-      for (final entity in Directory(bucket).listSync(recursive: true))
-        if (entity is File && entity.path.contains(_tempMarker))
-          entity.path.substring(bucket.length + 1),
-    ];
     for (final name in temps) {
       await expectLater(
         () async => today.head(name),
@@ -135,9 +137,7 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
   }
 }
 
-/// The stacks whose committed fixtures the battery checks. The chunked stack's
-/// fixtures are committed too, and their check lands with the fix for the chunked
-/// stack's read path.
+/// The stacks whose committed fixtures the battery checks.
 const Set<String> _checkedStacks = {'plain', 'encrypted'};
 
 void registerCompatFixturesTests() {

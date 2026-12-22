@@ -9,6 +9,7 @@ import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/leftover_sweeper.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -22,6 +23,22 @@ import 'package:cellar/src/event_loop/event_loop.dart';
 /// frame at 60 Hz. A choice, not a measurement.
 @visibleForTesting
 Duration chunkedUpgradeSlice = const Duration(milliseconds: 8);
+
+/// Test hook: awaited by the drain after it has read an old object and checked
+/// that it is still the one it chose, before it writes the copy into the
+/// current backend. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeMoveWrite;
+
+/// Test hook: awaited by the drain after the copy is in the current backend
+/// and before the old records of the object are removed. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugAfterMoveWrite;
+
+/// Test hook: awaited by a read after it has chosen an old object's records and
+/// before it reads their chunks. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeOldRead;
 
 Duration _sliceStart = systemClock.monotonic();
 
@@ -78,6 +95,11 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   late final StorageBackend _current;
   late final void Function(String)? _onNotice;
   Future<void> _drainFuture = Future<void>.value();
+
+  /// One door per key: every operation on a key, and the drain's move of it,
+  /// runs inside it, so a user operation and a move of the same key never
+  /// interleave within this instance.
+  final KeyQueue _doors = KeyQueue();
   bool _draining = false;
   bool _closing = false;
   bool _loggedRun = false;
@@ -232,20 +254,29 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
       manifest.key,
   ];
 
+  /// The keys under [prefix]: the old layer is listed first, the current layer
+  /// second, and the two are joined. Invariant: a move writes the current copy
+  /// before it removes the old records, and only moves old to current. A key
+  /// that is not in the old pass has therefore moved before that pass, so the
+  /// current pass, which starts later, sees it. A key is never missed.
   Future<List<String>> _visibleKeys(String prefix) async {
-    final keys = <String>{};
+    final keys = <String>{...await _oldManifestKeys(prefix)};
     await for (final entry in _current.walk(prefix)) {
       if (!await _isHiddenRecord(entry.key)) keys.add(entry.key);
     }
-    keys.addAll(await _oldManifestKeys(prefix));
     return keys.toList()..sort();
   }
 
   // ── The drain ───────────────────────────────────────────────────────
 
   /// Moves one old object to the current backend, checks the copy, and
-  /// removes its old
-  /// records. Answers true when the object is no longer old.
+  /// removes its old records. Answers true when the object is no longer old.
+  /// The caller holds the key's door.
+  ///
+  /// The object must still be the one this call read when the copy lands: a
+  /// delete or a rewrite in between leaves the old records of another
+  /// generation or none, and the copy is then not written. The copy is written
+  /// only when no current object exists, so it never replaces one a user wrote.
   Future<bool> _moveNow(String key) async {
     if (_sameStore && _isReservedKey(key)) return false;
     final manifest = await _oldManifest(key);
@@ -262,16 +293,16 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     } on ObjectNotFoundError {
       return true;
     }
+    final read = await _oldManifest(key);
+    if (read == null) return true;
+    if (read.generation != manifest.generation) return false;
+    await debugBeforeMoveWrite?.call(key);
     final crc = Crc32.of(bytes);
     try {
-      await _current.write(
-        key,
-        bytes,
-        WriteOptions(
-          contentType: manifest.contentType,
-          metadata: manifest.metadata,
-        ),
-      );
+      await _writeIfAbsent(key, bytes, manifest);
+    } on PreconditionFailedError {
+      // A user wrote the current object meanwhile: the old records are stale.
+      return await _removeOldRecords(manifest);
     } on StorageFullError catch (error, stack) {
       Error.throwWithStackTrace(error, stack);
     } on KeyConflictError {
@@ -287,7 +318,41 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
         cause: 'the moved copy did not match the bytes read',
       );
     }
+    await debugAfterMoveWrite?.call(key);
+    final last = await _oldManifest(key);
+    if (last == null) return true;
+    if (last.generation != manifest.generation) return false;
     return await _removeOldRecords(manifest);
+  }
+
+  /// Writes the copy of an old object into the current backend, only when no
+  /// current object of the key exists. Where the backend cannot check that
+  /// atomically, the caller's door is the only guard.
+  Future<void> _writeIfAbsent(
+    String key,
+    Uint8List bytes,
+    OldChunkObject manifest,
+  ) async {
+    final options = WriteOptions(
+      contentType: manifest.contentType,
+      metadata: manifest.metadata,
+    );
+    if (_current.capabilities.conditions) {
+      await _current.write(
+        key,
+        bytes,
+        WriteOptions(
+          contentType: options.contentType,
+          metadata: options.metadata,
+          ifAbsent: true,
+        ),
+      );
+      return;
+    }
+    if (await _current.head(key) != null) {
+      throw PreconditionFailedError(key);
+    }
+    await _current.write(key, bytes, options);
   }
 
   Future<void> _drain() async {
@@ -313,7 +378,7 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
           if (_closing) break;
           if (skipped.contains(key)) continue;
           try {
-            final moved = await _moveNow(key);
+            final moved = await _doors.run(key, () => _moveNow(key));
             if (moved) {
               movedAny = true;
               _moved++;
@@ -398,6 +463,14 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    await _doors.run(key, () => _writeNow(key, bytes, options));
+  }
+
+  Future<void> _writeNow(
+    String key,
+    Uint8List bytes,
+    WriteOptions options,
+  ) async {
     await _checkReservedWrite(key);
     _checkWriteConditions(key, options);
     final info = await _visibleInfo(key);
@@ -433,6 +506,14 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    await _doors.run(key, () => _writeStreamNow(key, byteStream, options));
+  }
+
+  Future<void> _writeStreamNow(
+    String key,
+    Stream<List<int>> byteStream,
+    WriteOptions options,
+  ) async {
     await _checkReservedWrite(key);
     _checkWriteConditions(key, options);
     final info = await _visibleInfo(key);
@@ -472,21 +553,60 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     await _dropOld(key);
   }
 
+  /// Runs [read] outside the key's door, so a read never waits for a move. A
+  /// read of an old object can find its records removed by a move that
+  /// finished after the read chose them: the copy is then in the current
+  /// backend. Such a failure runs [read] once more under the door, where no move
+  /// of the key is in flight, and that answer stands.
+  Future<T> _optimistic<T>(String key, Future<T> Function() read) async {
+    try {
+      return await read();
+    } on ObjectNotFoundError {
+      return _doors.run(key, read);
+    } on CorruptedObjectError {
+      return _doors.run(key, read);
+    }
+  }
+
   @override
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
+    return _optimistic(key, () => _readNow(key));
+  }
+
+  Future<Uint8List> _readNow(String key) async {
     final currentInfo = await _current.head(key);
     if (currentInfo != null && !await _isHiddenRecord(key)) {
       return _current.read(key);
     }
     final manifest = await _oldManifest(key);
     if (manifest == null) throw ObjectNotFoundError(key);
+    await debugBeforeOldRead?.call(key);
     return _oldRead(key, manifest);
   }
 
+  /// A stream that has yielded nothing when the old records vanish is read
+  /// again under the door, once, as [read] is. A stream that has yielded a
+  /// byte cannot start again, so its failure reaches the caller.
   @override
   Stream<List<int>> readStream(String key) async* {
     checkNotDisposed();
+    var yielded = false;
+    try {
+      await for (final chunk in _readStreamNow(key)) {
+        yielded = true;
+        yield chunk;
+      }
+    } on ObjectNotFoundError catch (error, stack) {
+      if (yielded) Error.throwWithStackTrace(error, stack);
+      yield await _doors.run(key, () => _readNow(key));
+    } on CorruptedObjectError catch (error, stack) {
+      if (yielded) Error.throwWithStackTrace(error, stack);
+      yield await _doors.run(key, () => _readNow(key));
+    }
+  }
+
+  Stream<List<int>> _readStreamNow(String key) async* {
     final currentInfo = await _current.head(key);
     if (currentInfo != null && !await _isHiddenRecord(key)) {
       yield* _current.readStream(key);
@@ -504,6 +624,17 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     required int length,
   }) async {
     checkNotDisposed();
+    return _optimistic(
+      key,
+      () => _readRangeNow(key, start: start, length: length),
+    );
+  }
+
+  Future<Uint8List> _readRangeNow(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
     final currentInfo = await _current.head(key);
     if (currentInfo != null && !await _isHiddenRecord(key)) {
       return _current.readRange(key, start: start, length: length);
@@ -513,21 +644,30 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     return _oldReadRange(key, manifest, start, length);
   }
 
+  /// An answer of "no object" is read again under the door: a move that
+  /// finished between the two reads of [_visibleInfo] can make an existing
+  /// object look absent, and the door has no move in flight.
   @override
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
-    return _visibleInfo(key);
+    final info = await _visibleInfo(key);
+    if (info != null) return info;
+    return _doors.run(key, () => _visibleInfo(key));
   }
 
   @override
   Future<bool> exists(String key) async {
     checkNotDisposed();
-    return await _visibleInfo(key) != null;
+    return await head(key) != null;
   }
 
   @override
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
+    await _doors.run(key, () => _deleteNow(key, ifMatch));
+  }
+
+  Future<void> _deleteNow(String key, String? ifMatch) async {
     if (!_current.capabilities.conditions) {
       refuseMatchCondition(key, ifMatch, runtimeType.toString());
     }
@@ -617,12 +757,19 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   @override
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
-    await _checkReservedWrite(destKey);
-    final info = await head(sourceKey);
-    if (info == null) throw ObjectNotFoundError(sourceKey);
-    await writeStream(
+    await _doors.runAll([
+      sourceKey,
       destKey,
-      readStream(sourceKey),
+    ], () => _copyNow(sourceKey, destKey));
+  }
+
+  Future<void> _copyNow(String sourceKey, String destKey) async {
+    await _checkReservedWrite(destKey);
+    final info = await _visibleInfo(sourceKey);
+    if (info == null) throw ObjectNotFoundError(sourceKey);
+    await _writeStreamNow(
+      destKey,
+      _readStreamNow(sourceKey),
       WriteOptions(contentType: info.contentType, metadata: info.metadata),
     );
   }
@@ -635,6 +782,23 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     String? ifMatch,
   }) async {
     checkNotDisposed();
+    await _doors.run(
+      key,
+      () => _replaceMetadataNow(
+        key,
+        contentType: contentType,
+        metadata: metadata,
+        ifMatch: ifMatch,
+      ),
+    );
+  }
+
+  Future<void> _replaceMetadataNow(
+    String key, {
+    String? contentType,
+    required Map<String, String> metadata,
+    String? ifMatch,
+  }) async {
     if (!_current.capabilities.conditions) {
       refuseMatchCondition(key, ifMatch, runtimeType.toString());
     }
