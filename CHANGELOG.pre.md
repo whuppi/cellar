@@ -193,6 +193,8 @@ Data written by any 1.0.0 build opens in 2.0.0 and moves forward in the backgrou
 - Fixed two lifecycle passes running on one bucket at once, and `dispose` returning while a pass still ran — a bucket runs one pass at a time, and `dispose` stops a running pass before it disposes any backend
 - Fixed a materialized object on web failing to read above a few hundred megabytes, since it was held in memory whole — it is now a file of the origin private file system that uses the origin's storage until `dispose()` removes it, so dispose every handle
 - Fixed turning `excludeFromBackup` back on leaving a bucket's folder excluded — an exclusion an earlier build set is taken off once, at this version's first open with `excludeFromBackup: false`, and one the app or the user sets later stays
+- Fixed a write to a key that a delete left as an empty folder — it now succeeds, where 1.0.0 refused it with a `FileSystemException`
+- Fixed a copy or move from an object with no content type or metadata onto a key that holds some — the destination now loses them, where 1.0.0 kept the destination's old ones
 
 ## 1.0.0-dev.0
 

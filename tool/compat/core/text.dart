@@ -112,13 +112,20 @@ String dumpLine(
 /// What one op answered: its text, and for a read the bytes themselves, so that
 /// a read is compared byte for byte.
 final class Answer {
-  const Answer(this.text, [this.bytes]);
+  const Answer(this.text, [this.bytes]) : defectId = null;
+
+  /// An answer a known defect of a release gives: the error the release throws,
+  /// marked with the defect's id.
+  const Answer.defect(this.text, this.defectId) : bytes = null;
 
   /// The text of the answer, the same text a model and a backend both give.
   final String text;
 
   /// The bytes of a read, or null for any other op.
   final Uint8List? bytes;
+
+  /// The id of the known defect this answer follows, or null.
+  final String? defectId;
 
   /// Whether [other] is the same answer: equal text and, for a read, equal
   /// bytes.

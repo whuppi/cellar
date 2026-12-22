@@ -26,7 +26,7 @@ VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
-        test test-unit test-web test-compat-long test-device test-tools test-downgrade test-example test-byob verify-example \
+        test test-unit test-web test-compat-long test-cross-version test-device test-tools test-downgrade test-example test-byob verify-example \
         verify-fixture-birth ask-mutation clean
 
 # ═══════════════════════════════════════════════════════════════════
@@ -347,6 +347,10 @@ test-guards: words-guard
 #                  only suites (IndexedDB, Blob URLs) — `dart test`, NOT
 #                  `flutter test --platform chrome` (CanvasKit hang; see
 #                  dart_test.yaml).
+# make test-cross-version  A release tag's real code (v1.0.0, on the SDK its
+#                  .fvmrc pins; fvm installs the SDK when it is missing) writes
+#                  ops 0 to 149 of each seed, and today's code continues them.
+#                  Not part of make check. CELLAR_COMPAT_SEEDS picks the seeds.
 # make test-compat-long  The compat driver alone, on the VM runners, with seeds
 #                  1 to 200 (CELLAR_COMPAT_SEEDS=1..200). Without a seed spec
 #                  the driver runs seeds 1 to 4, plus CELLAR_COMPAT_ROTATING
@@ -356,6 +360,10 @@ test-guards: words-guard
 # ═══════════════════════════════════════════════════════════════════
 
 test: test-unit test-web
+
+test-cross-version:
+	@mkdir -p $(TEST_RESULTS_DIR)/cross-version
+	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/cross-version $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -t cross-version
 
 test-compat-long:
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat
@@ -383,7 +391,7 @@ UNIT_TEST_DIRS := $(filter-out test/guards/ test/readme_drift/ test/byob_example
 test-unit:
 	@echo "=== Unit: VM (batteries + conformance + native suites) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	$(DART) test $(TIMEOUT) $(UNIT_TEST_DIRS) -p vm --exclude-tags=stress --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
+	$(DART) test $(TIMEOUT) $(UNIT_TEST_DIRS) -p vm --exclude-tags=stress,cross-version --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
 	@echo "=== Unit: stress (one real folder, two writers) ==="
 	$(DART) test $(TIMEOUT) test/runners/native_stress_runner_test.dart -p vm --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/stress.json
 

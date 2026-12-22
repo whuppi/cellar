@@ -1,0 +1,227 @@
+/// Cellar 1.0.0's public API as a [CompatStore]. It imports the 1.0.0 library
+/// `package:cellar/cellar.dart` at the release tag, and nothing else from cellar.
+///
+/// Rule for every method: the adapter decides the ANSWER the driver expects (from
+/// `head` or the key-shape rule, as the model would), but it makes the 1.0.0 call
+/// whenever an app would make it, so 1.0.0 does exactly what it does and its side
+/// effects land in the store. Then it maps 1.0.0's result or error to that answer.
+/// A 1.0.0 call that succeeds where the rule expects a refusal is not hidden: it
+/// is thrown as [AcceptedConflictingWrite], which the driver reports as a
+/// divergence.
+library;
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+
+import '../core/compat_store.dart';
+
+/// The driver's `ObjectNotFoundError`. Cellar 1.0.0 has no such class: a missing
+/// key surfaces as `FileNotFoundError` from `read` (`lib/src/core/errors.dart`,
+/// line 34), and as a `FileSystemException` from `copy` and `move`
+/// (`lib/src/backends/file_system/file_system_backend_native.dart`, `copy` at
+/// line 333, which copies the body with no existence check). The driver names an
+/// error by its runtime type, so this class carries the contract's name.
+final class ObjectNotFoundError implements Exception {
+  const ObjectNotFoundError();
+}
+
+/// The driver's `KeyConflictError`. Cellar 1.0.0 has no such class and no
+/// key-shape rule: a write below or above an object fails inside the file system
+/// (`FileSystemException`), or succeeds, which the adapter reports as
+/// [AcceptedConflictingWrite].
+final class KeyConflictError implements Exception {
+  const KeyConflictError();
+}
+
+/// A 1.0.0 write that the key-shape rule refuses and 1.0.0 accepted. The store now
+/// holds an object the contract forbids, so the driver reports a divergence.
+final class AcceptedConflictingWrite implements Exception {
+  const AcceptedConflictingWrite(this.key);
+
+  final String key;
+}
+
+/// The 1.0.0 public API over an open [Cellar] at the tag, one partition.
+final class CellarV1CompatStore implements CompatStore {
+  /// A store over [_cellar], which must be open. [encrypted] says the encryption
+  /// layer is on: 1.0.0 then keeps its own two names in an encrypted object's
+  /// metadata (`encrypted`, `originalSize`), which the contract does not show.
+  CellarV1CompatStore(this._cellar, {this.encrypted = false});
+
+  final Cellar _cellar;
+
+  /// Whether the encryption layer is on.
+  final bool encrypted;
+
+  /// Whether [key] lies below an object or is the folder of objects in
+  /// [existing], by the contract's key-shape rule
+  /// (`lib/src/core/storage_backend.dart`, lines 114 to 117).
+  static bool _conflicts(String key, Iterable<String> existing) {
+    for (final other in existing) {
+      if (other == key) continue;
+      if (key.startsWith('$other/') || other.startsWith('$key/')) return true;
+    }
+    return false;
+  }
+
+  /// The keys 1.0.0 lists, sorted as the facade's `listKeys` sorts them.
+  Future<List<String>> _keys() async {
+    final keys = await _cellar.listKeys('');
+    return [...keys]..sort();
+  }
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+  }) async {
+    final conflict = _conflicts(key, await _keys());
+    try {
+      await _cellar.write(
+        key,
+        bytes,
+        contentType: contentType,
+        metadata: metadata,
+      );
+    } catch (_) {
+      if (conflict) throw const KeyConflictError();
+      rethrow;
+    }
+    if (conflict) throw AcceptedConflictingWrite(key);
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Iterable<Uint8List> chunks, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+  }) async {
+    final conflict = _conflicts(key, await _keys());
+    try {
+      await _cellar.writeStream(
+        key,
+        Stream<List<int>>.fromIterable(chunks),
+        contentType: contentType,
+        metadata: metadata,
+      );
+    } catch (_) {
+      if (conflict) throw const KeyConflictError();
+      rethrow;
+    }
+    if (conflict) throw AcceptedConflictingWrite(key);
+  }
+
+  /// 1.0.0's `read` of a missing key throws `FileNotFoundError`
+  /// (`file_system_backend_native.dart`, line 186); the answer is null.
+  @override
+  Future<Uint8List?> read(String key) async {
+    try {
+      return await _cellar.read(key);
+    } on FileNotFoundError {
+      return null;
+    }
+  }
+
+  /// 1.0.0's `head` answers null when the body is missing, even when a sidecar
+  /// is there (`file_system_backend_native.dart`, line 220), so an orphan sidecar
+  /// is not an object.
+  @override
+  Future<ObjectFacts?> head(String key) async {
+    final info = await _cellar.head(key);
+    if (info == null) return null;
+    final metadata = encrypted
+        ? {
+            for (final e in info.metadata.entries)
+              if (e.key != 'encrypted' && e.key != 'originalSize') e.key: e.value,
+          }
+        : info.metadata;
+    return (
+      size: info.size,
+      contentType: info.contentType,
+      metadata: metadata,
+    );
+  }
+
+  /// 1.0.0's `delete` of a missing key is a no-op (the facade's documented
+  /// behaviour, `cellar.dart` line 418).
+  @override
+  Future<void> delete(String key) => _cellar.delete(key);
+
+  /// 1.0.0's `copy` copies the body with no existence check
+  /// (`file_system_backend_native.dart`, line 337), so a missing source throws a
+  /// `FileSystemException` after the destination folder was created. The call is
+  /// made; the answer is ObjectNotFoundError.
+  @override
+  Future<void> copy(String from, String to) async {
+    final present = await _cellar.head(from) != null;
+    final conflict = _conflicts(to, await _keys());
+    try {
+      await _cellar.copy(from, to);
+    } catch (_) {
+      if (!present) throw const ObjectNotFoundError();
+      if (conflict) throw const KeyConflictError();
+      rethrow;
+    }
+    if (!present) throw const ObjectNotFoundError();
+    if (conflict) throw AcceptedConflictingWrite(to);
+  }
+
+  /// 1.0.0's `move` is `copy` then `delete` (`storage_scope.dart`, line 219),
+  /// so a missing source fails in the copy, as [copy] describes.
+  @override
+  Future<void> move(String from, String to) async {
+    final present = await _cellar.head(from) != null;
+    final conflict = _conflicts(to, await _keys());
+    try {
+      await _cellar.move(from, to);
+    } catch (_) {
+      if (!present) throw const ObjectNotFoundError();
+      if (conflict) throw const KeyConflictError();
+      rethrow;
+    }
+    if (!present) throw const ObjectNotFoundError();
+    if (conflict) throw AcceptedConflictingWrite(to);
+  }
+
+  /// 1.0.0's `updateMetadata` replaces the content type and all the metadata
+  /// (`file_system_backend_native.dart`, `_writeMeta`, lines 358 to 370) and
+  /// does not check that the key exists: on a missing key it writes a sidecar
+  /// with no body. That orphan is what a real 1.0.0 disk holds, so the call is
+  /// made; the answer is ObjectNotFoundError.
+  @override
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    required Map<String, String> metadata,
+  }) async {
+    final present = await _cellar.head(key) != null;
+    try {
+      await _cellar.updateMetadata(
+        key,
+        contentType: contentType,
+        metadata: metadata,
+      );
+    } catch (_) {
+      if (!present) throw const ObjectNotFoundError();
+      rethrow;
+    }
+    if (!present) throw const ObjectNotFoundError();
+  }
+
+  /// 1.0.0's `listKeys` is not sorted (`storage_scope.dart`, line 201), so the
+  /// adapter sorts it.
+  @override
+  Future<List<String>> listKeys(String prefix) async {
+    final keys = await _cellar.listKeys(prefix);
+    return [...keys]..sort();
+  }
+
+  /// 1.0.0 names the release `close`, not `dispose` (`cellar.dart`, line 297).
+  @override
+  Future<void> dispose() => _cellar.close();
+}

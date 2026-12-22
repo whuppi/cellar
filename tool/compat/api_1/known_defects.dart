@@ -1,0 +1,318 @@
+/// The known defects of Cellar 1.0.0's real code. An entry enters only when it is
+/// confirmed on 1.0.0's code, and today's code on the same disk either follows
+/// the contract or shows what 1.0.0 showed, for a reason the disk states. A run
+/// that uses this table makes the model follow each defect for the ops that meet
+/// it, and reports each one; today's code has no table.
+library;
+
+import '../core/model.dart';
+import '../core/ops.dart';
+import '../core/text.dart';
+
+/// D1: a write to a key that is a bare folder left by deletes is refused, and the
+/// store is unchanged.
+///
+/// Confirmed on the 1.0.0 disk of seed 1 (op 46 wrote `b/k1`, op 89 deleted it,
+/// op 99 wrote `b`: `FileSystemException`). Today's code writes the same key on
+/// that disk and succeeds, so today follows the contract.
+final class BareFolderWrite implements ModelDefect {
+  const BareFolderWrite();
+
+  @override
+  String get id => 'D1';
+
+  @override
+  String get summary =>
+      'a write to a key that is a bare folder left by deletes is refused and '
+      'changes nothing';
+
+  @override
+  String get cause =>
+      '1.0.0 file_system_backend_native.dart: delete (lines 245 to 249) removes '
+      'the body and the sidecar and leaves the folders; writeStream renames its '
+      'temp over the key (line 149), which is a folder';
+
+  @override
+  String get breaks =>
+      'lib/src/testing/storage_backend_conformance.dart lines 1136 to 1151 (the '
+      'key of a folder is accepted once its objects are deleted)';
+
+  @override
+  String get today => 'follows the contract';
+
+  @override
+  bool matches(ModelStore state, Op op) =>
+      op is WriteOp && state.isBareFolder(op.key);
+
+  @override
+  Answer apply(ModelStore state, Op op) =>
+      const Answer.defect('error FileSystemException', 'D1');
+}
+
+/// D2: a copy or a move from a source with no sidecar onto an existing key keeps
+/// the destination's old content type and metadata, and the body changes.
+///
+/// Confirmed on the 1.0.0 disk of seed 3: op 81 `move e2 c` gave `c` the content
+/// type `application/octet-stream` and `note=red`; op 82 `move a.b c`, where `a.b`
+/// has no sidecar, left them on `c` (`head c` answered them). Today's code on the
+/// same disk shows the same type and metadata, and it reads the body (0 bytes):
+/// the 1.0.0 sidecar records no body identity (format 1, `fileSystemSidecar1_0`,
+/// `lib/src/format/specs/file_system/format_1_0.dart` lines 10 to 12), so the disk
+/// cannot tell the stale sidecar from a true one. Today's code shows what 1.0.0
+/// showed. Today's own copy and move clear the destination's metadata
+/// (`cellar 2.0.0`, checked on a fresh store), which the changelog says.
+final class StaleMetadataCopy implements ModelDefect {
+  const StaleMetadataCopy();
+
+  @override
+  String get id => 'D2';
+
+  @override
+  String get summary =>
+      'a copy or a move from a source with no sidecar onto an existing key keeps '
+      'the destination\'s old content type and metadata';
+
+  @override
+  String get cause =>
+      '1.0.0 file_system_backend_native.dart copy (lines 333 to 342): the source '
+      'sidecar is copied only when it exists, and a destination sidecar is never '
+      'removed';
+
+  @override
+  String get breaks =>
+      'lib/src/core/storage_backend.dart lines 232 to 236 (the metadata travels '
+      'with the body, so the destination takes the source\'s metadata)';
+
+  @override
+  String get today =>
+      'shows what 1.0.0 showed: the format 1 sidecar records no body identity, '
+      'so the disk cannot tell a stale sidecar from a true one';
+
+  @override
+  bool matches(ModelStore state, Op op) {
+    final (String from, String to, bool move) = switch (op) {
+      CopyOp(:final from, :final to) => (from, to, false),
+      MoveOp(:final from, :final to) => (from, to, true),
+      _ => ('', '', false),
+    };
+    return from.isNotEmpty &&
+        state.hasObject(from) &&
+        !state.hasSidecar(from) &&
+        state.hasObject(to) &&
+        state.hasSidecar(to);
+  }
+
+  @override
+  Answer apply(ModelStore state, Op op) {
+    final (String from, String to, bool move) = switch (op) {
+      CopyOp(:final from, :final to) => (from, to, false),
+      MoveOp(:final from, :final to) => (from, to, true),
+      _ => throw StateError('D2 applies to copy and move only'),
+    };
+    state.placeKeepingDestinationFacts(from, to, move: move);
+    return const Answer.defect('ok', 'D2');
+  }
+}
+
+/// D3: on the chunked stack, a write, copy or move whose key is below an object or
+/// above one is accepted, where the contract refuses it with `KeyConflictError`.
+///
+/// Confirmed on 1.0.0's real code: seed 2 op 11 `copy a/b/c a` and seed 3 op 11
+/// `write a` (with `a/b_d` in the store) were answered by the release with no
+/// error, and its dump of the same disk lists both objects. Its chunked write path
+/// (`lib/src/decorators/chunked/chunked_backend.dart`, lines 127 to 156) keeps each
+/// key's records under that key's own name and runs no key-shape check.
+///
+/// Today's code on the same disk shows what 1.0.0 showed: both objects, with the
+/// same heads and reads. The chunk layer keeps the records under their names, so
+/// the disk holds nothing that tells the accepted write from a valid state. Today
+/// refuses a new conflicting write, as the contract says (the `Breaking` line of
+/// CHANGELOG.pre.md under 2.0.0-dev.0 covers that refusal).
+final class ConflictingChunkedWrite implements ModelDefect {
+  const ConflictingChunkedWrite();
+
+  @override
+  String get id => 'D3';
+
+  @override
+  String get summary =>
+      'on the chunked stack, a write, copy or move below or above an object is '
+      'accepted, and both objects stay';
+
+  @override
+  String get cause =>
+      '1.0.0 chunked_backend.dart write path (lines 127 to 156): no key-shape check';
+
+  @override
+  String get breaks =>
+      'lib/src/core/storage_backend.dart lines 114 to 117 (the key-shape rule)';
+
+  @override
+  String get today =>
+      'shows what 1.0.0 showed: both objects, with the same heads and reads; '
+      'the chunk layer keeps each key\'s records under its own name, so the disk '
+      'cannot tell the accepted write from a valid state';
+
+  @override
+  bool matches(ModelStore state, Op op) {
+    final (String target, String? source) = switch (op) {
+      WriteOp(:final key) || WriteStreamOp(:final key) => (key, null),
+      CopyOp(:final from, :final to) => (to, from),
+      MoveOp(:final from, :final to) => (to, from),
+      _ => ('', null),
+    };
+    if (target.isEmpty) return false;
+    if (source != null && state.object(source) == null) return false;
+    for (final existing in state.keys) {
+      if (existing == target) continue;
+      if (target.startsWith('$existing/') || existing.startsWith('$target/')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @override
+  Answer apply(ModelStore state, Op op) {
+    switch (op) {
+      case WriteOp(
+        :final key,
+        :final size,
+        :final salt,
+        :final contentType,
+        :final metadata,
+      ):
+        state.putAccepted(
+          key,
+          ModelObject(bodyOf(size, salt), contentType, Map.of(metadata)),
+        );
+      case WriteStreamOp(
+        :final key,
+        :final size,
+        :final salt,
+        :final contentType,
+        :final metadata,
+      ):
+        state.putAccepted(
+          key,
+          ModelObject(bodyOf(size, salt), contentType, Map.of(metadata)),
+        );
+      case CopyOp(:final from, :final to):
+        final source = state.object(from)!;
+        state.putAccepted(
+          to,
+          ModelObject(
+            source.bytes,
+            source.contentType,
+            Map.of(source.metadata),
+          ),
+        );
+      case MoveOp(:final from, :final to):
+        final source = state.object(from)!;
+        state.removeAccepted(from);
+        state.putAccepted(to, source);
+      default:
+        throw StateError('D3 applies to writes, copies and moves only');
+    }
+    return const Answer.defect('error AcceptedConflictingWrite', 'D3');
+  }
+}
+
+/// D4: on the encrypted stack, a write of zero bytes is accepted, and a read, a
+/// copy or a move from the object it leaves fails with `CorruptedFileError`. The
+/// failed copy or move changes nothing.
+///
+/// Confirmed on 1.0.0's real code: seed 1 op 39 `writeStream k1/x.y size=0` was
+/// answered ok, and a fresh read of `k1/x.y` answered `CorruptedFileError`
+/// (`ciphertext shorter than its own framing`, from `_resolveGeometry` in
+/// `lib/src/decorators/encrypted/encrypted_backend.dart`, lines 528 to 540).
+/// Seed 2 op 35 `write dir.sub/sub2 size=0` (buffered) is the same: ok, then the
+/// read at op 43 fails. A write of zero bytes leaves the framing alone, 36 bytes,
+/// with an original size of 0 in the sidecar; `_resolveGeometry` then reads a
+/// payload of 4 bytes, which is no more than the chunk MAC, and refuses it.
+///
+/// Today's code reads the same object on the same disk as zero bytes, so today
+/// follows the contract. The model's copy of the object keeps the mark until a
+/// write, a delete or a continuing build replaces it.
+final class EmptyEncryptedStream implements ModelDefect {
+  const EmptyEncryptedStream();
+
+  @override
+  String get id => 'D4';
+
+  @override
+  String get summary =>
+      'on the encrypted stack, a write of zero bytes is accepted, and a read, a '
+      'copy or a move from its object fails with CorruptedFileError';
+
+  @override
+  String get cause =>
+      '1.0.0 encrypted_backend.dart _resolveGeometry (lines 528 to 540): an '
+      'original size of 0 leaves a payload of 4 bytes after the 32-byte header, '
+      'not more than the 4-byte chunk MAC, which it refuses';
+
+  @override
+  String get breaks =>
+      'lib/src/core/storage_backend.dart line 137 (a written object reads back as '
+      'written)';
+
+  @override
+  String get today =>
+      'follows the contract: today reads the same object as zero bytes, and a '
+      'copy and a move from it succeed';
+
+  @override
+  bool matches(ModelStore state, Op op) => switch (op) {
+    WriteOp(:final key, :final size) ||
+    WriteStreamOp(
+      :final key,
+      :final size,
+    ) => size == 0 && !state.conflicts(key),
+    ReadOp(:final key) => state.unreadableError(key) != null,
+    CopyOp(:final from, :final to) || MoveOp(:final from, :final to) =>
+      state.unreadableError(from) != null && !state.conflicts(to),
+    _ => false,
+  };
+
+  @override
+  Answer apply(ModelStore state, Op op) {
+    switch (op) {
+      case WriteOp(:final key) || WriteStreamOp(:final key):
+        state.applyContract(op);
+        state.markUnreadable(key, 'CorruptedFileError');
+        return const Answer.defect('ok', 'D4');
+      case ReadOp(:final key):
+        return Answer.defect('error ${state.unreadableError(key)}', 'D4');
+      case CopyOp(:final from) || MoveOp(:final from):
+        return Answer.defect('error ${state.unreadableError(from)}', 'D4');
+      default:
+        throw StateError('D4 applies to a write, a read, a copy and a move');
+    }
+  }
+}
+
+/// The defects a 1.0.0 build follows on the plain stack, in table order.
+const List<ModelDefect> api1KnownDefects = [
+  BareFolderWrite(),
+  StaleMetadataCopy(),
+];
+
+/// The defects a 1.0.0 build follows on the encrypted stack, in order. D1 comes
+/// first: a zero-byte write to a bare folder is refused, not stored. D4 comes
+/// before D2, so an unreadable source is not taken by D2.
+const List<ModelDefect> api1EncryptedKnownDefects = [
+  BareFolderWrite(),
+  EmptyEncryptedStream(),
+  StaleMetadataCopy(),
+];
+
+/// The defects a 1.0.0 build follows on the chunked stack.
+const List<ModelDefect> api1ChunkedKnownDefects = [ConflictingChunkedWrite()];
+
+/// The table the release's [stack] follows: the chunked table for `chunked`, the
+/// encrypted table for `encrypted`, the plain table for the rest.
+List<ModelDefect> api1KnownDefectsFor(String stack) => switch (stack) {
+  'chunked' => api1ChunkedKnownDefects,
+  'encrypted' => api1EncryptedKnownDefects,
+  _ => api1KnownDefects,
+};

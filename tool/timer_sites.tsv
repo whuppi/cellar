@@ -23,3 +23,4 @@ tool/ask_mutation.dart	timeout	1	the bound on a child test process, which is kil
 tool/bench/age_pass.dart	stopwatch	2	a benchmark measures real time
 tool/bench/eviction_candidates.dart	stopwatch	1	a benchmark measures real time
 tool/bench/layers.dart	stopwatch	1	a benchmark measures real time
+tool/compat/native/cross_version.dart	timeout	1	the bound of a run of a release tag: the process sends no event when it hangs

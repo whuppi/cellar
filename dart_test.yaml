@@ -18,6 +18,9 @@ platforms: [vm]
 # of commits. `--exclude-tags=stress` skips them for a fast local run.
 tags:
   stress:
+  # A release tag's real code on its own SDK, through run_tag.sh; `make
+  # test-cross-version` runs it, `make check` leaves it out.
+  cross-version:
 
 # Every test is bounded: one with no bound of its own gets five seconds at a
 # desk, and CI multiplies that by its row's SLOW. A test that needs longer says
