@@ -45,6 +45,8 @@ case "$api" in
 esac
 
 scratch="${CELLAR_COMPAT_SCRATCH:?set CELLAR_COMPAT_SCRATCH to a scratch folder}"
+# Absolute: the script changes folder below, and the cleanup runs after that.
+scratch="$(cd "$scratch" && pwd)"
 tmp="$(mktemp -d "$scratch/run-tag-XXXXXX")"
 worktree_dest="$tmp/tag"
 pkg="$tmp/pkg"
