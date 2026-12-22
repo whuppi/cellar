@@ -11,6 +11,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
@@ -41,6 +42,31 @@ final class AcceptedConflictingWrite implements Exception {
   const AcceptedConflictingWrite(this.key);
 
   final String key;
+}
+
+/// A failure of 1.0.0 that the adapter does not name. The run fails with its text,
+/// so a new kind of failure is a loud difference, never a guessed answer.
+final class UnknownReleaseFailure implements Exception {
+  const UnknownReleaseFailure(this.text);
+
+  final String text;
+
+  @override
+  String toString() => 'UnknownReleaseFailure: $text';
+}
+
+/// Rethrows [error] when it is one the driver names by its own type: a 1.0.0 error
+/// (`StorageError`), a file-system failure, or one of this adapter's classes. Any
+/// other error is not known here, and it fails the run with its text.
+Never _passKnown(Object error, StackTrace stack) {
+  if (error is StorageError ||
+      error is FileSystemException ||
+      error is ObjectNotFoundError ||
+      error is KeyConflictError ||
+      error is AcceptedConflictingWrite) {
+    Error.throwWithStackTrace(error, stack);
+  }
+  throw UnknownReleaseFailure('${error.runtimeType}: $error');
 }
 
 /// The 1.0.0 public API over an open [Cellar] at the tag, one partition.
@@ -87,9 +113,11 @@ final class CellarV1CompatStore implements CompatStore {
         contentType: contentType,
         metadata: metadata,
       );
-    } catch (_) {
-      if (conflict) throw const KeyConflictError();
-      rethrow;
+    } catch (error, stack) {
+      // 1.0.0 refuses a write below or above an object with a file-system failure.
+      if (conflict && error is FileSystemException)
+        throw const KeyConflictError();
+      _passKnown(error, stack);
     }
     if (conflict) throw AcceptedConflictingWrite(key);
   }
@@ -109,9 +137,11 @@ final class CellarV1CompatStore implements CompatStore {
         contentType: contentType,
         metadata: metadata,
       );
-    } catch (_) {
-      if (conflict) throw const KeyConflictError();
-      rethrow;
+    } catch (error, stack) {
+      // 1.0.0 refuses a write below or above an object with a file-system failure.
+      if (conflict && error is FileSystemException)
+        throw const KeyConflictError();
+      _passKnown(error, stack);
     }
     if (conflict) throw AcceptedConflictingWrite(key);
   }
@@ -122,8 +152,9 @@ final class CellarV1CompatStore implements CompatStore {
   Future<Uint8List?> read(String key) async {
     try {
       return await _cellar.read(key);
-    } on FileNotFoundError {
-      return null;
+    } catch (error, stack) {
+      if (error is FileNotFoundError) return null;
+      _passKnown(error, stack);
     }
   }
 
@@ -132,25 +163,33 @@ final class CellarV1CompatStore implements CompatStore {
   /// is not an object.
   @override
   Future<ObjectFacts?> head(String key) async {
-    final info = await _cellar.head(key);
+    final ObjectInfo? info;
+    try {
+      info = await _cellar.head(key);
+    } catch (error, stack) {
+      _passKnown(error, stack);
+    }
     if (info == null) return null;
     final metadata = encrypted
         ? {
             for (final e in info.metadata.entries)
-              if (e.key != 'encrypted' && e.key != 'originalSize') e.key: e.value,
+              if (e.key != 'encrypted' && e.key != 'originalSize')
+                e.key: e.value,
           }
         : info.metadata;
-    return (
-      size: info.size,
-      contentType: info.contentType,
-      metadata: metadata,
-    );
+    return (size: info.size, contentType: info.contentType, metadata: metadata);
   }
 
   /// 1.0.0's `delete` of a missing key is a no-op (the facade's documented
   /// behaviour, `cellar.dart` line 418).
   @override
-  Future<void> delete(String key) => _cellar.delete(key);
+  Future<void> delete(String key) async {
+    try {
+      await _cellar.delete(key);
+    } catch (error, stack) {
+      _passKnown(error, stack);
+    }
+  }
 
   /// 1.0.0's `copy` copies the body with no existence check
   /// (`file_system_backend_native.dart`, line 337), so a missing source throws a
@@ -162,10 +201,19 @@ final class CellarV1CompatStore implements CompatStore {
     final conflict = _conflicts(to, await _keys());
     try {
       await _cellar.copy(from, to);
-    } catch (_) {
-      if (!present) throw const ObjectNotFoundError();
-      if (conflict) throw const KeyConflictError();
-      rethrow;
+    } catch (error, stack) {
+      // A missing source fails in the file system, as the body copy has no existence
+      // check; a conflicting destination fails the same way. Any other failure is
+      // named by its own type.
+      // A missing source is a file-system failure on the plain stacks and a
+      // FileNotFoundError on the chunk stacks, which look the key up first.
+      if (!present &&
+          (error is FileSystemException || error is FileNotFoundError)) {
+        throw const ObjectNotFoundError();
+      }
+      if (conflict && error is FileSystemException)
+        throw const KeyConflictError();
+      _passKnown(error, stack);
     }
     if (!present) throw const ObjectNotFoundError();
     if (conflict) throw AcceptedConflictingWrite(to);
@@ -179,10 +227,18 @@ final class CellarV1CompatStore implements CompatStore {
     final conflict = _conflicts(to, await _keys());
     try {
       await _cellar.move(from, to);
-    } catch (_) {
-      if (!present) throw const ObjectNotFoundError();
-      if (conflict) throw const KeyConflictError();
-      rethrow;
+    } catch (error, stack) {
+      // As copy: a file-system failure is the missing source or the conflict; any
+      // other failure, such as a read of a corrupt source, is named by its own type.
+      // A missing source is a file-system failure on the plain stacks and a
+      // FileNotFoundError on the chunk stacks, which look the key up first.
+      if (!present &&
+          (error is FileSystemException || error is FileNotFoundError)) {
+        throw const ObjectNotFoundError();
+      }
+      if (conflict && error is FileSystemException)
+        throw const KeyConflictError();
+      _passKnown(error, stack);
     }
     if (!present) throw const ObjectNotFoundError();
     if (conflict) throw AcceptedConflictingWrite(to);
@@ -206,9 +262,14 @@ final class CellarV1CompatStore implements CompatStore {
         contentType: contentType,
         metadata: metadata,
       );
-    } catch (_) {
-      if (!present) throw const ObjectNotFoundError();
-      rethrow;
+    } catch (error, stack) {
+      // A missing source is a file-system failure on the plain stacks and a
+      // FileNotFoundError on the chunk stacks, which look the key up first.
+      if (!present &&
+          (error is FileSystemException || error is FileNotFoundError)) {
+        throw const ObjectNotFoundError();
+      }
+      _passKnown(error, stack);
     }
     if (!present) throw const ObjectNotFoundError();
   }
@@ -217,7 +278,12 @@ final class CellarV1CompatStore implements CompatStore {
   /// adapter sorts it.
   @override
   Future<List<String>> listKeys(String prefix) async {
-    final keys = await _cellar.listKeys(prefix);
+    final List<String> keys;
+    try {
+      keys = await _cellar.listKeys(prefix);
+    } catch (error, stack) {
+      _passKnown(error, stack);
+    }
     return [...keys]..sort();
   }
 

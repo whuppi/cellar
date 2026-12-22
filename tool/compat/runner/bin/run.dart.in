@@ -9,6 +9,7 @@ import '../lib/api/encryptor.dart';
 import '../lib/api/known_defects.dart';
 import '../lib/api/open.dart';
 import '../lib/core/dump.dart';
+import '../lib/core/fixture_plan.dart';
 import '../lib/core/model.dart';
 import '../lib/core/ops.dart';
 import '../lib/core/run.dart';
@@ -55,11 +56,13 @@ Future<void> main(List<String> args) async {
   // or `read:<key>`.
   final select = Platform.environment['CELLAR_COMPAT_SELECT'];
   final List<Op> ops;
-  // CELLAR_COMPAT_MIX=fixture draws the committed fixtures' mix; any other
-  // value, or none, draws the live mix.
-  final mix = Platform.environment['CELLAR_COMPAT_MIX'] == 'fixture'
-      ? fixtureOpMix
-      : const OpMix();
+  // CELLAR_COMPAT_MIX names a mix of core/fixture_plan.dart (fixture, edge or
+  // chunk64); none draws the live mix. An unknown name is an error.
+  final mixName = Platform.environment['CELLAR_COMPAT_MIX'];
+  final mix = mixName == null
+      ? const OpMix()
+      : compatMixes[mixName] ??
+            (throw ArgumentError('CELLAR_COMPAT_MIX $mixName is not a mix'));
   if (select != null) {
     final all = generateOps(seed, 200, mix: mix);
     ops = [

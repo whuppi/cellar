@@ -1,0 +1,607 @@
+{
+  "answers": [
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=196609 fnv=393606d5 mur=c4559e93"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=196609 type=text/plain meta={color=7,note=red}"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D1",
+      "text": "error FileSystemException"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=196609 type=- meta={color=ab,note=7}"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": "D1",
+      "text": "error FileSystemException"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=131073 fnv=e7f10119 mur=cd7742d4"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=196609 fnv=caf73d78 mur=d8f2955c"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=196609 fnv=040990a4 mur=3696f387"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=196609 type=text/plain meta={note=7}"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=131071 fnv=8466aa6b mur=b2209ca2"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=196609 fnv=040990a4 mur=3696f387"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "info size=196609 type=text/plain meta={}"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=131073 fnv=d2c12a8f mur=6777e585"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=196609 fnv=caf73d78 mur=d8f2955c"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=196609 fnv=5ce7f4ce mur=5fae6678"
+    },
+    {
+      "defect": null,
+      "text": "absent"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=131071 fnv=3d6b1e3f mur=427f67e6"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys k-1"
+    },
+    {
+      "defect": null,
+      "text": "info size=131073 type=image/png meta={note=red}"
+    },
+    {
+      "defect": null,
+      "text": "keys K1/k-2,Z9,a.b,a/c,aA,b,k-1,x_y"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=131071 fnv=b78a0038 mur=6c64ead1"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys a.b,a/c,aA"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=196609 fnv=9ff69161 mur=beed34e4"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=131071 fnv=03135bd6 mur=0d5d2975"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=131073 fnv=a93751fa mur=57a5c5ea"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=131073 fnv=01222a5a mur=691419d5"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=131073 fnv=01222a5a mur=691419d5"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=131072 fnv=232f1dbd mur=b9e35513"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=196609 type=application/octet-stream meta={color=red}"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=131073 fnv=a93751fa mur=57a5c5ea"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    }
+  ],
+  "dump": "K1/k-2 size=196609 type=text/plain meta={color=blue} fnv=5ce7f4ce mur=5fae6678\na.b size=131073 type=application/octet-stream meta={} fnv=a93751fa mur=57a5c5ea\na/aA size=131072 type=- meta={note=red,owner=blue} fnv=dbeacf80 mur=cc0ae08c\na/c size=131071 type=- meta={owner=7} fnv=226b56de mur=c941b380\naA size=131071 type=- meta={color=7,note=red,owner=blue} fnv=9dd4739b mur=1bacab09\nb size=131073 type=application/octet-stream meta={color=ab,note=ab} fnv=37e61cbc mur=c468fa83\nx_y size=196609 type=- meta={note=blue,owner=ab} fnv=7f6bae37 mur=5057932f",
+  "first": 0,
+  "seed": 101
+}

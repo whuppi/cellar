@@ -1,0 +1,66 @@
+/// The plan of the committed compat fixtures: which runs exist, which mix each
+/// seed draws by, and that every mix name the tag-side driver reads resolves. The
+/// generator (`tool/compat/make_fixtures.dart`) runs this plan, so this guard
+/// checks the plan without a release worktree or a run of any tag.
+library;
+
+import 'package:test/test.dart';
+
+import '../../tool/compat/core/fixture_plan.dart';
+import '../../tool/compat/core/fixture_stacks.dart';
+
+void main() {
+  test(
+    'each stack of v1.0.0 has its seeds, and the plan lists each run once',
+    () {
+      final plan = fixturePlan();
+      // Three default stacks of 16 seeds, and chunked64 and chunkedEncrypted of 8.
+      expect(plan, hasLength(64));
+      final runs = {for (final job in plan) '${job.stack}/${job.seed}'};
+      expect(runs, hasLength(plan.length), reason: 'a run is listed twice');
+      for (final stack in compatTagStacks['v1.0.0']!) {
+        expect(
+          stackSeeds.containsKey(stack),
+          isTrue,
+          reason: 'no seeds: $stack',
+        );
+      }
+    },
+  );
+
+  test('every seed draws by the one mix its set names', () {
+    expect(compatMixes.keys.toSet(), {
+      'fixture',
+      'edge',
+      'chunk64',
+      'chunkEnc',
+    });
+    for (final job in fixturePlan()) {
+      expect(
+        job.mixName,
+        mixNameOfSeed(job.seed),
+        reason: '${job.stack} ${job.seed}',
+      );
+      expect(
+        identical(job.mix, opMixOfSeed(job.seed)),
+        isTrue,
+        reason: '${job.stack} ${job.seed}',
+      );
+    }
+  });
+
+  test('chunked64 holds only its own seeds; the default stacks hold no chunk64 seed', () {
+    expect(stackSeeds['chunked64'], chunk64Seeds);
+    expect(stackSeeds['chunkedEncrypted'], chunkEncSeeds);
+    final defaults = [...fixtureSeeds, ...edgeSeeds];
+    for (final stack in ['plain', 'chunked', 'encrypted']) {
+      expect(stackSeeds[stack], defaults, reason: stack);
+      expect(stackSeeds[stack]!.where(chunk64Seeds.contains), isEmpty);
+    }
+  });
+
+  test('a seed in no set has no mix', () {
+    expect(() => mixNameOfSeed(9), throwsArgumentError);
+    expect(() => opMixOfSeed(999), throwsArgumentError);
+  });
+}

@@ -2,9 +2,10 @@
 // writes, kept in the tree for good. Run it by hand with `make compat-fixtures`;
 // `make check` never runs it. `CELLAR_COMPAT_SCRATCH` must name a scratch folder.
 //
-// For each tag and stack in `compatTagStacks` (core/fixture_stacks.dart), and each
-// seed in `fixtureSeeds`, the tag's real code writes ops 0 to 149 of the seed,
-// drawn by `fixtureOpMix` (bodies up to 256 KiB), into a fresh store. That run
+// For each run of `fixturePlan()` (core/fixture_plan.dart): each tag and stack, and
+// each seed of that stack in `stackSeeds`, the tag's real code writes ops 0 to 149
+// of the seed, drawn by the mix that seed names (`mixNameOfSeed`), into a fresh
+// store. That run
 // writes two files under `test/fixtures/compat/<tag>/<stack>/`:
 // - `seed_<n>.cellarpack.gz`: the store folder packed (tool/compat/core/pack.dart,
 //   gzipped), with each entry's modification time as the release left it, since
@@ -40,6 +41,7 @@ import 'dart:typed_data';
 
 import 'api_1/known_defects.dart';
 import 'core/dump.dart';
+import 'core/fixture_plan.dart';
 import 'core/fixture_stacks.dart';
 import 'core/model.dart';
 import 'core/ops.dart';
@@ -77,8 +79,8 @@ Object? _sorted(Object? value) => switch (value) {
 /// The problems of [run] against the model the release's table gives: an op
 /// whose answer differs, or a final dump that differs. Null when the release
 /// agrees with its table throughout.
-String? _againstTable(int seed, String stack, TagRun run) {
-  final ops = generateOps(seed, fixtureReleaseOps, mix: fixtureOpMix);
+String? _againstTable(int seed, String stack, OpMix mix, TagRun run) {
+  final ops = generateOps(seed, fixtureReleaseOps, mix: mix);
   final model = ModelStore(defects: api1KnownDefectsFor(stack));
   for (var i = 0; i < fixtureReleaseOps; i++) {
     final expected = model.apply(ops[i]);
@@ -172,6 +174,21 @@ String _writeOnce(String path, Uint8List bytes, String scratch) {
   return 'written';
 }
 
+/// The runs named by `CELLAR_COMPAT_ONLY` (`<stack>/<seed>`, comma separated), or
+/// null for every run. A name that is in no run of the plan stops the generator.
+Set<String>? _onlyRuns(String? list) {
+  if (list == null || list.isEmpty) return null;
+  final named = {for (final name in list.split(',')) name.trim()};
+  final planned = {for (final job in fixturePlan()) '${job.stack}/${job.seed}'};
+  for (final name in named) {
+    if (!planned.contains(name)) {
+      stderr.writeln('CELLAR_COMPAT_ONLY names $name, which is in no run');
+      exit(2);
+    }
+  }
+  return named;
+}
+
 Future<void> main() async {
   final scratch = Platform.environment['CELLAR_COMPAT_SCRATCH'];
   if (scratch == null) {
@@ -182,52 +199,55 @@ Future<void> main() async {
   final problems = <String>[];
   final counts = {'written': 0, 'same': 0, 'differs': 0};
   var packBytes = 0;
-  for (final tag in compatTagStacks.keys) {
-    for (final stack in compatTagStacks[tag]!) {
-      for (final seed in fixtureSeeds) {
-        final folder = '$tag/$stack';
-        final tmp = Directory(scratch).createTempSync('fixture_${stack}_$seed');
-        try {
-          final run = await runTagStore(
-            tag: tag,
-            api: 1,
-            folder: '${tmp.path}/store',
-            seed: seed,
-            count: fixtureReleaseOps,
-            first: 0,
-            stack: stack,
-            environment: const {'CELLAR_COMPAT_MIX': 'fixture'},
-          );
-          final problem = _againstTable(seed, stack, run);
-          if (problem != null) {
-            problems.add(problem);
-            continue;
-          }
-          final gz = await packFolder('${tmp.path}/store');
-          final gzPath =
-              'test/fixtures/compat/$folder/seed_$seed.cellarpack.gz';
-          final jsonPath = 'test/fixtures/compat/$folder/seed_$seed.json';
-          final gzState = _writeOnce(gzPath, gz, scratch);
-          final jsonState = _writeOnce(
-            jsonPath,
-            Uint8List.fromList(utf8.encode(_fixtureJson(seed, run))),
-            scratch,
-          );
-          for (final state in [gzState, jsonState]) {
-            counts[state] = counts[state]! + 1;
-          }
-          if (gzState == 'differs' || jsonState == 'differs') {
-            problems.add('$gzPath or $jsonPath differs from the generator');
-          }
-          if (gzState != 'differs') packBytes += gz.length;
-          stdout.writeln(
-            '$folder seed $seed: pack ${gz.length} bytes, '
-            '${DateTime.now().difference(started).inSeconds}s so far',
-          );
-        } finally {
-          tmp.deleteSync(recursive: true);
-        }
+  // CELLAR_COMPAT_OUT moves the output (a scratch folder for a regeneration to compare
+  // with the committed files); the default is the committed folder.
+  final outRoot = Platform.environment['CELLAR_COMPAT_OUT'] ?? 'test/fixtures/compat';
+  final only = _onlyRuns(Platform.environment['CELLAR_COMPAT_ONLY']);
+  for (final job in fixturePlan()) {
+    if (only != null && !only.contains('${job.stack}/${job.seed}')) continue;
+    final tag = job.tag;
+    final stack = job.stack;
+    final seed = job.seed;
+    final folder = '$tag/$stack';
+    final tmp = Directory(scratch).createTempSync('fixture_${stack}_$seed');
+    try {
+      final run = await runTagStore(
+        tag: tag,
+        api: 1,
+        folder: '${tmp.path}/store',
+        seed: seed,
+        count: fixtureReleaseOps,
+        first: 0,
+        stack: stack,
+        environment: {'CELLAR_COMPAT_MIX': job.mixName},
+      );
+      final problem = _againstTable(seed, stack, job.mix, run);
+      if (problem != null) {
+        problems.add(problem);
+        continue;
       }
+      final gz = await packFolder('${tmp.path}/store');
+      final gzPath = '$outRoot/$folder/seed_$seed.cellarpack.gz';
+      final jsonPath = '$outRoot/$folder/seed_$seed.json';
+      final gzState = _writeOnce(gzPath, gz, scratch);
+      final jsonState = _writeOnce(
+        jsonPath,
+        Uint8List.fromList(utf8.encode(_fixtureJson(seed, run))),
+        scratch,
+      );
+      for (final state in [gzState, jsonState]) {
+        counts[state] = counts[state]! + 1;
+      }
+      if (gzState == 'differs' || jsonState == 'differs') {
+        problems.add('$gzPath or $jsonPath differs from the generator');
+      }
+      if (gzState != 'differs') packBytes += gz.length;
+      stdout.writeln(
+        '$folder seed $seed: pack ${gz.length} bytes, '
+        '${DateTime.now().difference(started).inSeconds}s so far',
+      );
+    } finally {
+      tmp.deleteSync(recursive: true);
     }
   }
   final wall = DateTime.now().difference(started).inSeconds;

@@ -33,9 +33,82 @@ final class TagRun {
   final String dump;
 }
 
-/// Runs `tool/compat/run_tag.sh` with [args] under [timeout] and returns the last
+/// Runs `tool/compat/run_tag.sh` with `args` under `timeout` and returns the last
 /// JSON line of its stdout. Throws [StateError] with the script's stderr when it
 /// fails.
+/// The release runs started and not yet ended, with their arguments (the folder
+/// is one of them). A test registers `killRunningTagProcesses(under:)` with its own
+/// folder as its teardown, so none outlives the test and no other test's run dies.
+final Map<Process, List<String>> runningTagProcesses = {};
+
+/// The pids of [root] and all its descendants, [root] first.
+Future<List<int>> _processTree(int root) async {
+  final ps = await Process.run('ps', ['-axo', 'pid=,ppid=']);
+  final children = <int, List<int>>{};
+  for (final line in (ps.stdout as String).split('\n')) {
+    final parts = line.trim().split(RegExp(r'\s+'));
+    if (parts.length != 2) continue;
+    final pid = int.tryParse(parts[0]);
+    final ppid = int.tryParse(parts[1]);
+    if (pid == null || ppid == null) continue;
+    children.putIfAbsent(ppid, () => []).add(pid);
+  }
+  final tree = [root];
+  for (var i = 0; i < tree.length; i++) {
+    tree.addAll(children[tree[i]] ?? const []);
+  }
+  return tree;
+}
+
+Future<bool> _alive(int pid) async =>
+    (await Process.run('kill', ['-0', '$pid'])).exitCode == 0;
+
+/// Ends the process [pid] and every process under it, and returns only when none of
+/// them is alive. Children go first, with TERM: `run_tag.sh` traps TERM, and its trap
+/// removes its worktree. After 15 seconds the survivors get KILL, and this waits at
+/// most 5 more seconds for them; a pid still alive then throws, naming it.
+///
+/// The tree is read again on every pass, and every pid seen is kept: a child that
+/// started after an earlier read is still found, and a child whose parent died is
+/// still checked.
+Future<void> killProcessTree(int pid) async {
+  final known = <int>{pid};
+  final start = DateTime.now();
+  var killing = false;
+  while (true) {
+    known.addAll(await _processTree(pid));
+    final alive = <int>[];
+    for (final p in known) {
+      if (await _alive(p)) alive.add(p);
+    }
+    if (alive.isEmpty) return;
+    final elapsed = DateTime.now().difference(start);
+    if (elapsed > const Duration(seconds: 15)) killing = true;
+    if (elapsed > const Duration(seconds: 20)) {
+      throw StateError(
+        'processes of a release run still alive after KILL: ${alive.join(' ')}',
+      );
+    }
+    for (final p in alive.reversed) {
+      Process.killPid(
+        p,
+        killing ? ProcessSignal.sigkill : ProcessSignal.sigterm,
+      );
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+  }
+}
+
+/// Kills the release runs still running whose arguments name [under] (a folder),
+/// with their children. Without [under], every run still running is killed.
+Future<void> killRunningTagProcesses({String? under}) async {
+  for (final entry in runningTagProcesses.entries.toList()) {
+    if (under != null && !entry.value.any((a) => a.startsWith(under))) continue;
+    await killProcessTree(entry.key.pid);
+    runningTagProcesses.remove(entry.key);
+  }
+}
+
 Future<String> _runTagJsonLine(
   List<String> args,
   Duration timeout, {
@@ -49,21 +122,26 @@ Future<String> _runTagJsonLine(
       'CELLAR_COMPAT_DART_BIN': File(Platform.resolvedExecutable).parent.path,
     },
   );
-  final stdoutText = process.stdout.transform(utf8.decoder).join();
-  final stderrText = process.stderr.transform(utf8.decoder).join();
-  final code = await process.exitCode.timeout(
-    timeout,
-    onTimeout: () {
-      process.kill();
+  runningTagProcesses[process] = args;
+  try {
+    final stdoutText = process.stdout.transform(utf8.decoder).join();
+    final stderrText = process.stderr.transform(utf8.decoder).join();
+    final int code;
+    try {
+      code = await process.exitCode.timeout(timeout);
+    } on TimeoutException {
+      await killProcessTree(process.pid);
       throw TimeoutException('run_tag.sh ${args[0]} passed $timeout', timeout);
-    },
-  );
-  final out = await stdoutText;
-  final err = await stderrText;
-  if (code != 0) {
-    throw StateError('run_tag.sh ${args[0]} exited $code: $err');
+    }
+    final out = await stdoutText;
+    final err = await stderrText;
+    if (code != 0) {
+      throw StateError('run_tag.sh ${args[0]} exited $code: $err');
+    }
+    return out.split('\n').lastWhere((l) => l.startsWith('{'));
+  } finally {
+    runningTagProcesses.remove(process);
   }
-  return out.split('\n').lastWhere((l) => l.startsWith('{'));
 }
 
 /// Runs ops [first, first + count) of [seed] on the store at [folder], through the
@@ -100,11 +178,13 @@ Future<TagRun> runTagStore({
       ),
     );
   }
+  // A select run (CELLAR_COMPAT_SELECT) prints no seed, first or dump: the answers
+  // alone, in the order given.
   return TagRun(
-    seed: json['seed']! as int,
-    first: json['first']! as int,
+    seed: seed,
+    first: first,
     answers: answers,
-    dump: json['dump']! as String,
+    dump: (json['dump'] as String?) ?? '',
   );
 }
 

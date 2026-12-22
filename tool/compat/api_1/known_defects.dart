@@ -5,6 +5,8 @@
 /// it, and reports each one; today's code has no table.
 library;
 
+import 'dart:typed_data';
+
 import '../core/model.dart';
 import '../core/ops.dart';
 import '../core/text.dart';
@@ -243,7 +245,13 @@ final class ConflictingChunkedWrite implements ModelDefect {
 /// follows the contract. The model's copy of the object keeps the mark until a
 /// write, a delete or a continuing build replaces it.
 final class EmptyEncryptedStream implements ModelDefect {
-  const EmptyEncryptedStream();
+  /// [conflictsAccepted] is set on a stack whose chunk layer accepts a conflicting write
+  /// (`chunkedEncrypted`): there the zero-byte write is accepted with the conflict and
+  /// the object is unreadable all the same. On the flat encrypted stack a conflicting
+  /// write is refused, so no object is made.
+  const EmptyEncryptedStream({this.conflictsAccepted = false});
+
+  final bool conflictsAccepted;
 
   @override
   String get id => 'D4';
@@ -275,16 +283,35 @@ final class EmptyEncryptedStream implements ModelDefect {
     WriteStreamOp(
       :final key,
       :final size,
-    ) => size == 0 && !state.conflicts(key),
+    ) => size == 0 && (conflictsAccepted || !state.conflicts(key)),
     ReadOp(:final key) => state.unreadableError(key) != null,
-    CopyOp(:final from, :final to) || MoveOp(:final from, :final to) =>
-      state.unreadableError(from) != null && !state.conflicts(to),
+    // The copy reads the source before the destination is touched (encrypted_backend.dart
+    // :411 and :538), so a conflicting destination does not change the answer, on any
+    // encrypted stack (tlogs/d4-flat-red.log; chunkedEncrypted 304 op 57).
+    CopyOp(:final from) ||
+    MoveOp(:final from) => state.unreadableError(from) != null,
     _ => false,
   };
 
   @override
   Answer apply(ModelStore state, Op op) {
     switch (op) {
+      case WriteOp(:final key, :final contentType, :final metadata)
+          when conflictsAccepted && state.conflicts(key):
+        state.putAccepted(
+          key,
+          ModelObject(Uint8List(0), contentType, Map.of(metadata)),
+        );
+        state.markUnreadable(key, 'CorruptedFileError');
+        return const Answer.defect('error AcceptedConflictingWrite', 'D4');
+      case WriteStreamOp(:final key, :final contentType, :final metadata)
+          when conflictsAccepted && state.conflicts(key):
+        state.putAccepted(
+          key,
+          ModelObject(Uint8List(0), contentType, Map.of(metadata)),
+        );
+        state.markUnreadable(key, 'CorruptedFileError');
+        return const Answer.defect('error AcceptedConflictingWrite', 'D4');
       case WriteOp(:final key) || WriteStreamOp(:final key):
         state.applyContract(op);
         state.markUnreadable(key, 'CorruptedFileError');
@@ -369,7 +396,6 @@ const List<ModelDefect> api1KnownDefects = [
 const List<ModelDefect> api1EncryptedKnownDefects = [
   BareFolderWrite(),
   EmptyEncryptedStream(),
-  StaleMetadataCopy(),
 ];
 
 /// The defects a 1.0.0 build follows on the chunked stack.
@@ -378,7 +404,17 @@ const List<ModelDefect> api1ChunkedKnownDefects = [ConflictingChunkedWrite()];
 /// The table the release's [stack] follows: the chunked table for `chunked`, the
 /// encrypted table for `encrypted`, the plain table for the rest.
 List<ModelDefect> api1KnownDefectsFor(String stack) => switch (stack) {
-  'chunked' => api1ChunkedKnownDefects,
+  'chunked' || 'chunked64' => api1ChunkedKnownDefects,
   'encrypted' => api1EncryptedKnownDefects,
+  // The table of the chunk layer under encryption, from the evidence of its runs: a
+  // zero-byte write is unreadable even when the chunk layer accepted it with a conflict
+  // (D4 comes first, so it answers the conflicting zero-byte write); the chunk layer
+  // accepts a conflicting write (D3). D1, D2 and D5 are not shown on this stack
+  // (tlogs/conditions-*.log): D2 is absent (the encrypted copy takes the source's
+  // metadata), and the rest are tested before they are listed.
+  'chunkedEncrypted' => [
+    EmptyEncryptedStream(conflictsAccepted: true),
+    ...api1ChunkedKnownDefects,
+  ],
   _ => api1KnownDefects,
 };

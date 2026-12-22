@@ -22,7 +22,10 @@ import '../../harness/fake_encryptor.dart';
         Cellar.withBackends({'default': backend}, defaultBucket: 'default'),
         [backend],
       );
+    // `chunked64` opens with today's default configuration, not the 64-byte chunk
+    // the release wrote: the chunk size must be read from the store.
     case 'chunked':
+    case 'chunked64':
       final oldStore = FileSystemBackend(bucket);
       final current = FileSystemBackend(bucket);
       final backend = ChunkedBackendUpgrade(
@@ -31,6 +34,26 @@ import '../../harness/fake_encryptor.dart';
       );
       return (
         Cellar.withBackends({'default': backend}, defaultBucket: 'default'),
+        [backend, oldStore, current],
+      );
+    // The chunk layer under encryption: today's encryption over the chunk upgrade,
+    // which opens the release's chunk records with the default chunk size.
+    case 'chunkedEncrypted':
+      final oldStore = FileSystemBackend(bucket);
+      final current = FileSystemBackend(bucket);
+      final backend = ChunkedBackendUpgrade(
+        oldStore: oldStore,
+        current: current,
+      );
+      return (
+        Cellar.withBackends(
+          {'default': backend},
+          defaultBucket: 'default',
+          encryption: CellarEncryption(
+            encryptor: const TestObjectEncryptorV2(),
+            keyResolver: const FixedKeyResolver(testEncryptionKey),
+          ),
+        ),
         [backend, oldStore, current],
       );
     case 'encrypted':

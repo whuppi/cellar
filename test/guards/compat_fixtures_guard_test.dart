@@ -134,7 +134,7 @@ void main() {
         continue;
       }
       for (final stack in stacks) {
-        for (final seed in fixtureSeeds) {
+        for (final seed in stackSeeds[stack]!) {
           for (final ext in const ['cellarpack.gz', 'json']) {
             final path = '$_root/$tag/$stack/seed_$seed.$ext';
             if (!File(path).existsSync()) problems.add('missing $path');

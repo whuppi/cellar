@@ -4,7 +4,7 @@
 #
 # usage: tool/compat/run_tag.sh <tag> <api> <store folder> <seed> <count> <first> [stack]
 #   api: 1 (the tag's own public API; tool/compat/api_1). Only api 1 is defined.
-#   stack: plain (the default), chunked, or encrypted: the stack the store is
+#   stack: plain (the default), chunked, chunked64 or encrypted: the stack the store is
 #     opened under, as the release's own docs open it.
 #   stack encrypt-check: prints the release encryptor's bytes for the check
 #     plaintexts instead of running ops (the folder, seed, count and first are
@@ -32,7 +32,7 @@ first="$6"
 stack="${7:-plain}"
 
 case "$stack" in
-  plain|chunked|encrypted|encrypt-check) ;;
+  plain|chunked|chunked64|chunkedEncrypted|encrypted|encrypt-check) ;;
   *) echo "run_tag.sh: stack $stack is not defined" >&2; exit 2 ;;
 esac
 

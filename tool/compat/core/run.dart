@@ -103,6 +103,10 @@ Future<Answer> runOne(CompatStore store, Op op) async {
         return Answer('keys ${listed.join(',')}');
     }
   } catch (error) {
+    // An error the adapter does not name carries its text in its answer, so a
+    // model mismatch shows the failure itself.
+    final text = '$error';
+    if (text.startsWith('UnknownReleaseFailure:')) return Answer('error $text');
     return Answer('error ${error.runtimeType}');
   }
 }

@@ -253,8 +253,8 @@
       "text": "error KeyConflictError"
     },
     {
-      "defect": null,
-      "text": "error KeyConflictError"
+      "defect": "D4",
+      "text": "error CorruptedFileError"
     },
     {
       "defect": null,
@@ -337,8 +337,8 @@
       "text": "keys b/k1,b/k2"
     },
     {
-      "defect": null,
-      "text": "error KeyConflictError"
+      "defect": "D4",
+      "text": "error CorruptedFileError"
     },
     {
       "defect": null,

@@ -220,6 +220,9 @@ final class OpMix {
     this.replaceMetadata = 6,
     this.listKeys = 8,
     this.maxBody,
+    this.keys,
+    this.sizes,
+    this.streamChunks,
   });
 
   final int write;
@@ -235,6 +238,15 @@ final class OpMix {
   /// The largest body a write draws, in bytes; null draws the full range of
   /// [generateOps]. A size over it is redrawn from the small sizes.
   final int? maxBody;
+
+  /// The keys a write draws from; null draws [keyPool].
+  final List<String>? keys;
+
+  /// The body sizes a write draws from; null draws the size bands.
+  final List<int>? sizes;
+
+  /// The chunk sizes a writeStream draws from; null draws 1, 7, 64 and 65536.
+  final List<int>? streamChunks;
 
   /// The kind of the next op, by the weights, from [rng].
   String pick(Rng rng) {
@@ -263,6 +275,98 @@ final class OpMix {
 /// small. The live runs use [OpMix] as it is, with bodies up to 4 MiB.
 const OpMix fixtureOpMix = OpMix(maxBody: 262144);
 
+/// The keys of the edge mix: upper-case keys with no lower-case twin (`aA`, `K1`,
+/// `Z9`). No two keys or folder segments of a mix are equal in all but letter case
+/// (`compat_mix_keys_guard_test.dart`), because a case-insensitive volume keeps
+/// one file for both, so the fixture would depend on the machine that wrote it.
+const List<String> edgeKeyPool = [
+  'a',
+  'b',
+  'aA',
+  'K1',
+  'Z9',
+  'a.b',
+  'k-1',
+  'x_y',
+  'a/aA',
+  'a/c',
+  'K1/k-2',
+];
+
+/// The body sizes of the edge mix, on the default stacks (64 KiB chunks): one
+/// byte either side of exactly 2 chunks, the 2-chunk body itself, and one body
+/// over 3 chunks (many parts). Small bodies are in [chunk64Sizes] instead.
+const List<int> edgeSizes = [131071, 131072, 131073, 196609];
+
+/// The body sizes of the `chunked64` mix: the sizes a 64-byte chunk splits at
+/// one byte either side of 1, 2 and 3 full chunks, and the tiny sizes.
+const List<int> chunk64Sizes = [
+  0,
+  1,
+  63,
+  64,
+  65,
+  127,
+  128,
+  129,
+  191,
+  192,
+  193,
+  300,
+];
+
+/// The second mix: its own keys and sizes, and a heavy writeStream weight so
+/// the encrypted streamed writes come up in its seeds.
+const OpMix edgeOpMix = OpMix(
+  write: 20,
+  writeStream: 25,
+  read: 15,
+  head: 5,
+  delete: 5,
+  copy: 6,
+  move: 5,
+  replaceMetadata: 4,
+  listKeys: 4,
+  keys: edgeKeyPool,
+  sizes: edgeSizes,
+  streamChunks: [7, 64, 65536],
+);
+
+/// The mix of the `chunkedEncrypted` seeds: the 64-byte sizes and edge keys, with
+/// writeStream heavy, since the streamed encrypted writes through the chunk layer
+/// are what the old `encrypted-fs-streamed` store held.
+const OpMix chunkEncOpMix = OpMix(
+  write: 15,
+  writeStream: 35,
+  read: 12,
+  head: 4,
+  delete: 5,
+  copy: 5,
+  move: 4,
+  replaceMetadata: 4,
+  listKeys: 4,
+  keys: edgeKeyPool,
+  sizes: chunk64Sizes,
+  streamChunks: [7, 64],
+);
+
+/// The mix of the `chunked64` seeds: the edge keys, the 64-byte sizes, and
+/// writeStream chunks of 7 and 64 bytes (the 64-byte ones match the chunk).
+const OpMix chunk64OpMix = OpMix(
+  write: 20,
+  writeStream: 25,
+  read: 15,
+  head: 5,
+  delete: 5,
+  copy: 6,
+  move: 5,
+  replaceMetadata: 4,
+  listKeys: 4,
+  keys: edgeKeyPool,
+  sizes: chunk64Sizes,
+  streamChunks: [7, 64],
+);
+
 /// The op list of a run: [count] ops drawn from [seed] by [mix]. A key that
 /// the run has written and not removed is picked most of the time, so copies,
 /// moves and deletes mostly hit a key that exists.
@@ -271,7 +375,7 @@ List<Op> generateOps(int seed, int count, {OpMix mix = const OpMix()}) {
   final existing = <String>{};
   final ops = <Op>[];
   for (var i = 0; i < count; i++) {
-    final op = _op(mix.pick(rng), rng, existing, mix.maxBody);
+    final op = _op(mix.pick(rng), rng, existing, mix);
     ops.add(op);
     switch (op) {
       case WriteOp(:final key):
@@ -290,44 +394,44 @@ List<Op> generateOps(int seed, int count, {OpMix mix = const OpMix()}) {
   return ops;
 }
 
-Op _op(String kind, Rng rng, Set<String> existing, int? maxBody) {
+Op _op(String kind, Rng rng, Set<String> existing, OpMix mix) {
   switch (kind) {
     case 'write':
       return WriteOp(
-        _anyKey(rng),
-        _size(rng, maxBody),
+        _anyKey(rng, mix.keys),
+        _size(rng, mix),
         rng.below(251),
         rng.pick(contentTypes),
         _metadata(rng),
       );
     case 'writeStream':
       return WriteStreamOp(
-        _anyKey(rng),
-        _size(rng, maxBody),
+        _anyKey(rng, mix.keys),
+        _size(rng, mix),
         rng.below(251),
-        rng.pick(const [1, 7, 64, 65536]),
+        rng.pick(mix.streamChunks ?? const [1, 7, 64, 65536]),
         rng.pick(contentTypes),
         _metadata(rng),
       );
     case 'read':
-      return ReadOp(_keyOf(rng, existing));
+      return ReadOp(_keyOf(rng, existing, mix.keys));
     case 'head':
-      return HeadOp(_keyOf(rng, existing));
+      return HeadOp(_keyOf(rng, existing, mix.keys));
     case 'delete':
-      return DeleteOp(_keyOf(rng, existing));
+      return DeleteOp(_keyOf(rng, existing, mix.keys));
     case 'copy':
       {
-        final from = _keyOf(rng, existing);
-        return CopyOp(from, _other(rng, from));
+        final from = _keyOf(rng, existing, mix.keys);
+        return CopyOp(from, _other(rng, from, mix.keys));
       }
     case 'move':
       {
-        final from = _keyOf(rng, existing);
-        return MoveOp(from, _other(rng, from));
+        final from = _keyOf(rng, existing, mix.keys);
+        return MoveOp(from, _other(rng, from, mix.keys));
       }
     case 'replaceMetadata':
       return ReplaceMetadataOp(
-        _keyOf(rng, existing),
+        _keyOf(rng, existing, mix.keys),
         rng.pick(contentTypes),
         _metadata(rng),
       );
@@ -337,27 +441,31 @@ Op _op(String kind, Rng rng, Set<String> existing, int? maxBody) {
   throw StateError('no op kind $kind');
 }
 
-String _anyKey(Rng rng) => rng.pick(keyPool);
+String _anyKey(Rng rng, List<String>? keys) => rng.pick(keys ?? keyPool);
 
 /// A key that likely exists, or one from the pool, one time in seven.
-String _keyOf(Rng rng, Set<String> existing) {
-  if (existing.isEmpty || rng.chance(15)) return _anyKey(rng);
+String _keyOf(Rng rng, Set<String> existing, List<String>? keys) {
+  if (existing.isEmpty || rng.chance(15)) return _anyKey(rng, keys);
   final sorted = existing.toList()..sort();
   return rng.pick(sorted);
 }
 
-String _other(Rng rng, String from) {
+String _other(Rng rng, String from, List<String>? keys) {
   while (true) {
-    final to = _anyKey(rng);
+    final to = _anyKey(rng, keys);
     if (to != from) return to;
   }
 }
 
 /// A size from the boundaries a run must hit: 0, 1, small, around the 64 KiB
-/// chunk, and rarely around the 4 MiB part. A size over [maxBody] is redrawn
-/// from the small sizes; with no cap no draw is spent.
-int _size(Rng rng, int? maxBody) {
+/// chunk, and rarely around the 4 MiB part. A mix with [OpMix.sizes] draws from
+/// them instead. A size over `mix.maxBody` is redrawn from the small sizes;
+/// with no cap no draw is spent.
+int _size(Rng rng, OpMix mix) {
+  final sizes = mix.sizes;
+  if (sizes != null) return rng.pick(sizes);
   final size = _sizeBand(rng);
+  final maxBody = mix.maxBody;
   if (maxBody == null || size <= maxBody) return size;
   return rng.pick(const [0, 1, 7, 64, 300]);
 }
