@@ -40,7 +40,46 @@ final _validSegment = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]*$');
 /// ```
 ///
 /// Throws [InvalidKeyError] with a clear message on invalid keys.
+///
+/// Every operation that takes a key calls this: a write, a read, a head, an
+/// existence check, a delete, a copy or a move on either side, a metadata change,
+/// a materialize, and a volume. A key with a segment that ends in [sidecarSuffix]
+/// or contains [writeTempSuffix] or [tombstoneSuffix] is refused by all of them,
+/// the same way on every platform, because the filesystem keeps its own files
+/// under those names: a key with such a segment is not a key at all. Those names
+/// are stored only by earlier builds; an object stored under one is unreachable
+/// from this build.
 void validateKey(String key) {
+  _validateKeyShape(key);
+  for (final segment in key.split('/')) {
+    refuseFileSystemOwnedSegment(key, segment);
+  }
+}
+
+/// The check a backend makes of each key it is given: the reserved-segment rule
+/// of [validateKey], without its grammar, since a backend stores the names it is
+/// given. A key starting with `.` is one of the bucket's own records, the state
+/// records and the chunk layer's names beside them; no caller can name one, and
+/// the scope and the layers above the backend read and write them.
+void validateBackendKey(String key) {
+  if (key.startsWith('.')) return;
+  for (final segment in key.split('/')) {
+    refuseFileSystemOwnedSegment(key, segment);
+  }
+}
+
+/// The check a backend makes of each prefix it is given: the reserved-segment
+/// rule of [validateBackendKey] over the prefix's segments, where a trailing
+/// `/` is allowed, and the empty prefix and a prefix of the bucket's own records
+/// (starting with `.`) pass.
+void validateBackendPrefix(String prefix) {
+  if (prefix.startsWith('.')) return;
+  for (final segment in prefix.split('/')) {
+    refuseFileSystemOwnedSegment(prefix, segment);
+  }
+}
+
+void _validateKeyShape(String key) {
   if (key.isEmpty) {
     throw InvalidKeyError(key, 'Key cannot be empty');
   }
@@ -97,25 +136,6 @@ bool isStateKey(String backendKey) =>
 
 bool _isOwnRecord(String key, String record) =>
     key == record || key.endsWith('/$record');
-
-/// Validate [key] as the key of an object about to be created or replaced.
-///
-/// Everything [validateKey] checks, and one more rule: no segment may end in
-/// [sidecarSuffix] or contain [writeTempSuffix] or [tombstoneSuffix]. The
-/// filesystem keeps its own files under those names, so an object stored
-/// under one would be overwritten by cellar's file, or hidden from listings.
-/// Every platform refuses them, so the same call gives the same result
-/// everywhere. Reading, `head`, `exists` and deleting use [validateKey]: an
-/// object an earlier version stored under such a key stays reachable. A
-/// listing leaves such names out as cellar's own files.
-///
-/// Throws [InvalidKeyError] naming the shape and the segment.
-void validateKeyForWrite(String key) {
-  validateKey(key);
-  for (final segment in key.split('/')) {
-    refuseFileSystemOwnedSegment(key, segment);
-  }
-}
 
 /// The proper ancestors of the valid [key], nearest first: `a/b/c` has
 /// `a/b` and `a`. A key with one segment has none.

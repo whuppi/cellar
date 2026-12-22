@@ -73,12 +73,11 @@ Each names the test, or says that none exists.
    Routing is by bucket and encryption is per-write via `WriteOptions`,
    never by what a key looks like. Two rules go beyond the grammar, and both
    are the same on every platform (see [The key rule](#the-key-rule)):
-   a write refuses a key with a segment that names one of cellar's own
-   filesystem files (`validateKeyForWrite`, `InvalidKeyError`), and a write
-   refuses a key that would be both an object and a folder of objects
-   (`KeyConflictError`). Reads, `head`, `exists`, deletes and listings
-   refuse neither, so an object stored under such a key by an older version
-   stays reachable. Held by `test/batteries/core_battery.dart`, by
+   every operation that takes a key refuses a key with a segment that names
+   one of cellar's own filesystem files (`validateKey`, `InvalidKeyError`),
+   reads and listings included, and a write refuses a key that would be both
+   an object and a folder of objects (`KeyConflictError`). Held by
+   `test/batteries/core_battery.dart`, by
    `test/batteries/key_namespace_battery.dart` (the first rule and the
    conflict through the facade, over every stack, the filesystem and the
    browser), and by the "a key is never both an object and a folder of
@@ -1159,21 +1158,21 @@ metadata keeps them in `x.meta.json`, a write fills `x.cellar_write.<hex>` and
 renames it over `x`, and a Windows delete renames `x` to
 `x.cellar_tombstone.<µs>`. A key `x.meta.json` would be overwritten by the
 metadata file of `x`, a key that is a write temp's name would be renamed away,
-and a listing hides all three. `validateKeyForWrite` (in
-`lib/src/core/key_validation.dart`, beside `validateKey`) throws
-`InvalidKeyError` naming the segment when any segment ends in `.meta.json` or
-contains `.cellar_write.` or `.cellar_tombstone.`. The three strings are
-declared there and the filesystem backend takes them from there; the
-"frozen strings" test pins their text. `StorageScope` applies it in `write`,
-`writeStream`, the destination of `copy`, `move` and `copyToScope`,
-`replaceMetadata`, `patchMetadata`, `volumeCreate` and the destination of
-`copyVolumeToScope` and `moveVolumeToScope`; `Cellar` reaches every one of its creating calls
-(`copy` and `move` with `toBucket`, `copyPrefix`, `movePrefix`,
-`moveBucket`) through them. Reads, `head`, `exists`, `delete`, `deletePrefix`
-and listings use `validateKey`, so an object that an earlier version stored
-under such a key on web stays readable and deletable. On the filesystem such a
-key was already unreachable by listing, since a listing hides cellar's own
-files; `list` and `listPage` keep hiding them. Held by
+and a listing hides all three. `validateKey` (in
+`lib/src/core/key_validation.dart`) throws `InvalidKeyError` naming the segment
+when any segment ends in `.meta.json` or contains `.cellar_write.` or
+`.cellar_tombstone.`, and every operation that takes a key runs it: the
+facade's calls (`StorageScope` and `Cellar`, including the destinations of
+`copy`, `move`, `copyToScope`, `copyVolumeToScope`, `moveVolumeToScope` and the
+`toBucket` calls), and on each backend every key-taking method, whose file is
+reached through `_file` on the filesystem and through a check on each facade
+method on web. A prefix is checked the same way by `validatePrefix`, which runs
+`validateKey` on the prefix. The three strings are declared there and the
+filesystem backend takes them from there; the "frozen strings" test pins their
+text. An object that an earlier version stored under such a key is unreachable
+from this version on every platform. The bucket's own two records (`.cellar-state`
+and `.cellar-state-encrypted`) pass the backend check through
+`validateBackendKey`, which exempts exactly those. Held by
 `test/batteries/key_namespace_battery.dart`.
 
 A fourth name belongs to cellar: `.cellar-state`, the record a bucket's runner

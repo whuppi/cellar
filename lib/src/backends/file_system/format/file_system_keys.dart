@@ -1,7 +1,5 @@
 /// The frozen file-system names cellar keeps beside objects, and the refusal
-/// that keeps a write from taking them. Reads keep allowing a key with one of
-/// these shapes, so an object an earlier build stored under such a key stays
-/// reachable; writes refuse it.
+/// that every key-taking operation makes of a key with one of them.
 library;
 
 import 'package:cellar/src/core/errors.dart' show InvalidKeyError;

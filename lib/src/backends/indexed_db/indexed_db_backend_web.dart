@@ -229,6 +229,7 @@ class IndexedDbBackend
     WriteOptions options = const WriteOptions(),
   ]) {
     checkNotDisposed();
+    validateBackendKey(key);
     return _raw.write(key, bytes, options);
   }
 
@@ -239,15 +240,20 @@ class IndexedDbBackend
     WriteOptions options = const WriteOptions(),
   ]) {
     checkNotDisposed();
+    validateBackendKey(key);
     return _raw.writeStream(key, byteStream, options);
   }
 
   @override
-  Stream<List<int>> readStream(String key) => _raw.readStream(key);
+  Stream<List<int>> readStream(String key) {
+    validateBackendKey(key);
+    return _raw.readStream(key);
+  }
 
   @override
   Future<Uint8List> read(String key) {
     checkNotDisposed();
+    validateBackendKey(key);
     return _raw.read(key);
   }
 
@@ -258,30 +264,35 @@ class IndexedDbBackend
     required int length,
   }) {
     checkNotDisposed();
+    validateBackendKey(key);
     return _raw.readRange(key, start: start, length: length);
   }
 
   @override
   Future<ObjectInfo?> head(String key) {
     checkNotDisposed();
+    validateBackendKey(key);
     return _raw.head(key);
   }
 
   @override
   Future<bool> exists(String key) {
     checkNotDisposed();
+    validateBackendKey(key);
     return _raw.exists(key);
   }
 
   @override
   Future<void> delete(String key, {String? ifMatch}) {
     checkNotDisposed();
+    validateBackendKey(key);
     return _raw.delete(key, ifMatch: ifMatch);
   }
 
   @override
   Future<void> deletePrefix(String prefix) {
     checkNotDisposed();
+    validateBackendPrefix(prefix);
     return _raw.deletePrefix(prefix);
   }
 
@@ -293,6 +304,7 @@ class IndexedDbBackend
     bool withInfo = false,
   }) {
     checkNotDisposed();
+    validateBackendPrefix(prefix);
     return _raw.listPage(
       prefix,
       cursor: cursor,
@@ -304,12 +316,15 @@ class IndexedDbBackend
   @override
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
     checkNotDisposed();
+    validateBackendPrefix(prefix);
     return _raw.walk(prefix, withInfo: withInfo);
   }
 
   @override
   Future<void> copy(String sourceKey, String destKey) {
     checkNotDisposed();
+    validateBackendKey(sourceKey);
+    validateBackendKey(destKey);
     return _raw.copy(sourceKey, destKey);
   }
 
@@ -321,6 +336,7 @@ class IndexedDbBackend
     String? ifMatch,
   }) {
     checkNotDisposed();
+    validateBackendKey(key);
     return _raw.replaceMetadata(
       key,
       contentType: contentType,
@@ -650,7 +666,7 @@ class IndexedDbBackend
 
   Future<Volume> _volumeCreate(String key, VolumeForm? requested) async {
     checkNotDisposed();
-    validateKeyForWrite(key);
+    validateKey(key);
     final form = requested ?? VolumeForm.indexedDb;
     if (form == VolumeForm.directory && !(await _forms()).contains(form)) {
       throw CapabilityMissingError(
@@ -723,7 +739,7 @@ class IndexedDbBackend
     checkNotDisposed();
     dest.checkNotDisposed();
     validateKey(key);
-    validateKeyForWrite(destKey);
+    validateKey(destKey);
     final source = await _raw.volumeName(key);
     if (source == null) throw ObjectNotFoundError(key);
     if (await dest._raw.volumeName(destKey) != null) {
@@ -778,7 +794,7 @@ class IndexedDbBackend
     checkNotDisposed();
     dest.checkNotDisposed();
     validateKey(key);
-    validateKeyForWrite(destKey);
+    validateKey(destKey);
     if (dest._raw.databaseName == _raw.databaseName) {
       await _raw.moveVolume(key, destKey);
       return;
@@ -807,6 +823,7 @@ class IndexedDbBackend
     bool privateCopy = false,
   }) async {
     checkNotDisposed();
+    validateBackendKey(key);
     return _raw.materializeKey(key);
   }
 
@@ -819,6 +836,7 @@ class IndexedDbBackend
     required String key,
   }) async {
     checkNotDisposed();
+    validateBackendKey(key);
     final folder = await _takeHandleSlot();
     if (folder == null) return _blobOfBytes(key, stream);
     return _fileOfBytes(key, stream, folder);

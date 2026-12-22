@@ -604,7 +604,12 @@ class FileSystemBackend
     });
   }
 
-  String _file(String key) => '$_baseDir/$key';
+  /// The path of [key]. Every operation that takes a key reaches its file here,
+  /// so the key check runs once for all of them.
+  String _file(String key) {
+    keys.validateBackendKey(key);
+    return '$_baseDir/$key';
+  }
 
   String _sidecarOf(String path) => '$path${keys.sidecarSuffix}';
 
@@ -2093,6 +2098,7 @@ class FileSystemBackend
   @override
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
+    keys.validateBackendPrefix(prefix);
     // Holds every path under the prefix, so a commit of one lands before the
     // delete starts or after it ends, never between its sidecar and its
     // rename; and every stripe, so no other instance commits meanwhile.
@@ -2401,6 +2407,7 @@ class FileSystemBackend
     bool withInfo = false,
   }) async {
     checkNotDisposed();
+    keys.validateBackendPrefix(prefix);
     validatePageLimit(limit);
     final after = _cursorKey(cursor, prefix);
     return _reading(prefix, () async {
@@ -2423,6 +2430,7 @@ class FileSystemBackend
 
   @override
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
+    keys.validateBackendPrefix(prefix);
     return _walkEntries(prefix, withInfo: withInfo, ready: _openingForStream());
   }
 
@@ -3468,7 +3476,7 @@ class FileSystemBackend
 
   Future<Volume> _volumeCreate(String key) async {
     checkNotDisposed();
-    keys.validateKeyForWrite(key);
+    keys.validateKey(key);
     final path = await _writing(key, () async {
       await _ensureBackupAttribute();
       return _underVolumeLock(() async {
@@ -3628,7 +3636,7 @@ class FileSystemBackend
     checkNotDisposed();
     dest.checkNotDisposed();
     keys.validateKey(key);
-    keys.validateKeyForWrite(destKey);
+    keys.validateKey(destKey);
     await _writing(key, () async {
       final source = await _incarnationOf(key);
       if (source == null) throw ObjectNotFoundError(key);
@@ -3788,7 +3796,7 @@ class FileSystemBackend
     checkNotDisposed();
     dest.checkNotDisposed();
     keys.validateKey(key);
-    keys.validateKeyForWrite(destKey);
+    keys.validateKey(destKey);
     // Folders that a lock was let go of before their removal.
     final trashed = <(FileSystemBackend, String)>[];
     String? staged;

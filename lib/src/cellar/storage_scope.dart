@@ -247,7 +247,7 @@ class StorageScope {
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
   ]) {
-    validateKeyForWrite(key);
+    validateKey(key);
     validateMetadata(options.metadata);
     return _forCaller(
       () => _backend.write(backendKey(key), bytes, _stamped(options)),
@@ -260,7 +260,7 @@ class StorageScope {
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
   ]) {
-    validateKeyForWrite(key);
+    validateKey(key);
     validateMetadata(options.metadata);
     return _forCaller(
       () =>
@@ -328,7 +328,7 @@ class StorageScope {
     Map<String, String> metadata = const {},
     String? ifMatch,
   }) {
-    validateKeyForWrite(key);
+    validateKey(key);
     validateMetadata(metadata);
     return _forCaller(
       () => _backend.replaceMetadata(
@@ -370,7 +370,7 @@ class StorageScope {
         const {}, // words-ok: Map.remove names the entry a patch deletes
     String? ifMatch,
   }) async {
-    validateKeyForWrite(key);
+    validateKey(key);
     validateMetadata(set);
     final conditions = _backend.capabilities.conditions;
     if (ifMatch != null && !conditions) {
@@ -547,7 +547,7 @@ class StorageScope {
   /// takes a new age stamp, as a write does.
   Future<void> copy(String fromKey, String toKey) async {
     validateKey(fromKey);
-    validateKeyForWrite(toKey);
+    validateKey(toKey);
     await _forCaller(
       () => _backend.copy(backendKey(fromKey), backendKey(toKey)),
     );
@@ -595,7 +595,7 @@ class StorageScope {
       }
       return;
     }
-    validateKeyForWrite(toKey);
+    validateKey(toKey);
     final dest = backendKey(toKey);
     final mover = _backend.capabilities.mover;
     if (mover != null) {
@@ -629,7 +629,7 @@ class StorageScope {
     String toKey,
   ) async {
     validateKey(fromKey);
-    validateKeyForWrite(toKey);
+    validateKey(toKey);
     await _forCaller(
       () => _backend.copy(backendKey(fromKey), dest.backendKey(toKey)),
       known: {backendKey(fromKey): fromKey, dest.backendKey(toKey): toKey},
@@ -684,7 +684,7 @@ class StorageScope {
   /// scope-relative again, like every other result this scope hands back.
   @internal
   Future<Volume> volumeCreate(String key, VolumeForm? form) async {
-    validateKeyForWrite(key);
+    validateKey(key);
     refuseVolume();
     final host = _volumeHost(key: key);
     final volume = await _forCaller(
@@ -751,7 +751,7 @@ class StorageScope {
     String toKey,
   ) async {
     validateKey(fromKey);
-    validateKeyForWrite(toKey);
+    validateKey(toKey);
     dest.refuseVolume();
     final sourceHost = _volumeHost(key: fromKey);
     final destHost = dest._volumeHost(key: toKey);
@@ -775,7 +775,7 @@ class StorageScope {
     String toKey,
   ) async {
     validateKey(fromKey);
-    validateKeyForWrite(toKey);
+    validateKey(toKey);
     dest.refuseVolume();
     final sourceHost = _volumeHost(key: fromKey);
     final destHost = dest._volumeHost(key: toKey);

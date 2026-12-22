@@ -130,7 +130,7 @@ Two organizational concepts. Everything else is a feature attached to them.
 
 Keys are a grammar, not file paths: `/`-separated segments of `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No traversal, no leading/trailing or doubled `/`, nothing Windows-unsafe. The same key works on every backend, and `validateKey` / `validatePrefix` are exported so you can pre-check user input.
 
-Two more rules apply to a write, and they are the same on every platform. A segment may not end in `.meta.json` or contain `.cellar_write.` or `.cellar_tombstone.`, because on the filesystem cellar keeps its own files under those names (`InvalidKeyError`). And a key cannot be both an object and a folder of other objects: while `albums/summer` is an object, `albums/summer/1` is refused, and the other way round (`KeyConflictError`, naming both keys). An object lives at its key's path, and a path is a file or a folder, never both. Overwriting is fine, a key is free again after you delete the object in the way, and a web store that an earlier version filled with both keys keeps working for both.
+Two more rules apply to every key, and they are the same on every platform. A segment may not end in `.meta.json` or contain `.cellar_write.` or `.cellar_tombstone.`, because on the filesystem cellar keeps its own files under those names, so every operation that takes a key refuses such a key with `InvalidKeyError`, reads and deletes included. A key with one of these segments is not a key. And a key cannot be both an object and a folder of other objects: while `albums/summer` is an object, `albums/summer/1` is refused, and the other way round (`KeyConflictError`, naming both keys). An object lives at its key's path, and a path is a file or a folder, never both. Overwriting is fine, a key is free again after you delete the object in the way, and a web store that an earlier version filled with both keys keeps working for both.
 
 Listing and bulk deletion use **raw string prefixes**, S3-style: `list('photos')` matches `photos/a` *and* `photos_old/b` — end with `/` to scope to a pseudo-directory.
 
@@ -936,7 +936,7 @@ try {
 | `CorruptedMetadataError` | Metadata present but broken, with no truth to rebuild from |
 | `ChunkVerificationError` | A chunk's MAC failed — carries the chunk index |
 | `InvalidHeaderError` | Encrypted-format header unparseable |
-| `InvalidKeyError` | Key violates the grammar, or a write's key has a segment that names one of cellar's own filesystem files (`.meta.json`, `.cellar_write.`, `.cellar_tombstone.`) |
+| `InvalidKeyError` | Key violates the grammar, or a key has a segment that names one of cellar's own filesystem files (`.meta.json`, `.cellar_write.`, `.cellar_tombstone.`) |
 | `KeyConflictError` | A write would make a key both an object and a folder of objects (`a` and `a/x`); carries `key` and `conflictsWith`, and nothing was written |
 | `PreconditionFailedError` | A write with `ifAbsent` or `ifMatch`, or a delete or metadata change with `ifMatch`, found the object in another state; carries `key`, `expected` and `actual` (the etag now, null for no object), and nothing was changed |
 | `WriteError` | The write itself failed (permission denied, a failed flush, a device error, the browser aborted the transaction); on the filesystem, any `FileSystemException` of a write, delete, copy or metadata change |

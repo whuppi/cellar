@@ -79,7 +79,10 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
                 cellar.writeStream(key, Stream.value(_bytes)),
                 throwsA(refused),
               );
-              expect(await cellar.exists(key), isFalse);
+              await expectLater(
+                () async => cellar.exists(key),
+                throwsA(refused),
+              );
               // The bucket's state record is no object of the caller's.
               expect(
                 (await backend.list('')).where((o) => !isStateKey(o.key)),
@@ -92,7 +95,10 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
               await expectLater(cellar.copy('src', key), throwsA(refused));
               await expectLater(cellar.move('src', key), throwsA(refused));
               expect(await cellar.read('src'), _bytes);
-              expect(await cellar.exists(key), isFalse);
+              await expectLater(
+                () async => cellar.exists(key),
+                throwsA(refused),
+              );
             });
 
             test('is refused by replaceMetadata and patchMetadata', () async {
@@ -160,21 +166,43 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
         expect(await _objectsOf(other), isEmpty);
       });
 
-      test('still reads, heads, exists and deletes when an object is stored '
-          'under it', () async {
-        for (final key in [for (final k in _reservedShapes.values) ...k]) {
-          await backend.write(key, _bytes);
-          expect(await cellar.exists(key), isTrue, reason: key);
-          expect(await cellar.read(key), _bytes, reason: key);
-          expect(await cellar.head(key), isNotNull, reason: key);
-          expect(await cellar.readRange(key, start: 1, length: 1), [
-            2,
-          ], reason: key);
-          await cellar.delete(key);
-          expect(await cellar.exists(key), isFalse, reason: key);
+      group('every operation over one reserved key', () {
+        const key = 'p/x.meta.json';
+        final refused = isA<InvalidKeyError>().having(
+          (e) => e.message,
+          'message',
+          contains('x.meta.json'),
+        );
+
+        // Each closure is async, so a refusal made before the call returns is a
+        // failed future, as it is for the calls that refuse later.
+        final ops = <String, Future<Object?> Function()>{
+          'read': () async => cellar.read(key),
+          'readStream': () async => cellar.readStream(key).drain<void>(),
+          'readRange': () async => cellar.readRange(key, start: 0, length: 1),
+          'head': () async => cellar.head(key),
+          'exists': () async => cellar.exists(key),
+          'delete': () async => cellar.delete(key),
+          'materialize': () async => cellar.materialize(key),
+          'copy from': () async => cellar.copy(key, 'dst/ok'),
+          'copy to': () async => cellar.copy('src', key),
+          'move from': () async => cellar.move(key, 'dst/moved'),
+          'move to': () async => cellar.move('src', key),
+          'replaceMetadata': () async =>
+              cellar.replaceMetadata(key, metadata: {'k': 'v'}),
+          'patchMetadata': () async =>
+              cellar.patchMetadata(key, set: {'k': 'v'}),
+          'volumes.create': () async => cellar.volumes.create(key),
+          'list (prefix)': () async => cellar.list('p/x.meta.json/'),
+          'listKeys (prefix)': () async => cellar.listKeys('p/x.meta.json/'),
+          'deletePrefix (prefix)': () async =>
+              cellar.deletePrefix('p/x.meta.json/'),
+        };
+        for (final op in ops.entries) {
+          test('${op.key} refuses the key', () async {
+            await expectLater(op.value(), throwsA(refused));
+          });
         }
-        await cellar.deletePrefix('p/');
-        await cellar.listKeys('');
       });
     });
 
