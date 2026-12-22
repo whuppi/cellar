@@ -60,7 +60,7 @@ class PlantingDisk extends VolatileFileSystem {
   Future<void> renameOver(String fromPath, String toPath) async {
     await super.renameOver(fromPath, toPath);
     final hook = afterBodyRename;
-    if (hook != null && !isSidecarPath(fromPath)) {
+    if (hook != null && !toPath.endsWith('.meta.json')) {
       afterBodyRename = null;
       await hook();
     }
@@ -70,6 +70,13 @@ class PlantingDisk extends VolatileFileSystem {
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
 bool isSidecarPath(String path) => path.contains('.meta.json');
+
+/// The sidecar temps a disk saw: each one is renamed to a sidecar's name. A
+/// temp carries no name of its file, so the rename is what tells it apart.
+Set<String> sidecarTempsOf(CountingDisk disk) => {
+  for (final rename in disk.renames)
+    if (rename.to.endsWith('.meta.json')) rename.from,
+};
 
 void registerFileSystemMoveTests() {
   group('a move on a real folder', () {
@@ -264,13 +271,18 @@ void registerFileSystemMoveTests() {
       });
       expect(disk.calls['openRead'] ?? 0, 0, reason: 'openRead');
       expect(disk.copies, 0, reason: 'copyFile');
+      final sidecars = sidecarTempsOf(disk);
       expect(
-        disk.flushedFiles.where((p) => !isSidecarPath(p)),
+        disk.flushedFiles.where(
+          (p) => !isSidecarPath(p) && !sidecars.contains(p),
+        ),
         isEmpty,
         reason: 'flush of a body file',
       );
       expect(
-        disk.renames.where((r) => !isSidecarPath(r.from)),
+        disk.renames.where(
+          (r) => !isSidecarPath(r.from) && !sidecars.contains(r.from),
+        ),
         hasLength(1),
         reason: 'renames of a body',
       );
@@ -319,10 +331,10 @@ void registerFileSystemMoveTests() {
       // then the body over the destination.
       expect(disk.renames, hasLength(2));
       expect(disk.renames.first.to, '/store/dst.meta.json');
-      expect(disk.renames.first.from, contains('dst.meta.json.cellar_write.'));
+      expect(disk.renames.first.from, startsWith('/store/.cellar_write.'));
       expect(disk.renames.last, (from: '/store/src', to: '/store/dst'));
       expect(disk.flushedFiles, hasLength(1));
-      expect(disk.flushedFiles.single, contains('dst.meta.json'));
+      expect(disk.flushedFiles.single, disk.renames.first.from);
       expect(disk.copies, 0);
     });
   });

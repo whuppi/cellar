@@ -212,7 +212,7 @@ class FileSystemBackend
          os ?? FileSystemOs.current(),
          durability: durability,
        ),
-       _nonce = tempName ?? _randomTempName,
+       _nonce = tempName ?? _countingNonce(),
        _ownerId = ownerId ?? _randomTempName() {
     _os = SpecCheckedFileSystemOs(_kept, base: _baseDir);
     nativeIo.acquire();
@@ -238,9 +238,17 @@ class FileSystemBackend
       _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
   ].join();
 
-  /// The names [_randomTempName] makes, after the marker: the end of a path
-  /// that is a write temp. A file with the marker and any other ending is
-  /// not one, and may be a caller's object.
+  /// The nonces of one instance: 16 lower-case hex characters counted up from
+  /// zero. Within an instance a nonce never repeats; the owner's id tells the
+  /// instances apart.
+  static String Function() _countingNonce() {
+    var next = 0;
+    return () => (next++).toRadixString(16).padLeft(16, '0');
+  }
+
+  /// The names a write temp takes after the marker: the owner's 16 and a nonce
+  /// of 16, or the first build's 16 alone. A file with the marker and any other
+  /// ending is not one, and may be a caller's object.
   static final RegExp _writeTempEnd = RegExp(
     '${RegExp.escape(keys.writeTempSuffix)}(?:[0-9a-f]{16}|[0-9a-f]{32})\$',
   );
@@ -293,6 +301,11 @@ class FileSystemBackend
   /// The name of a new write temp, a staging folder: the owner's id, then a
   /// nonce, 32 lower-case hex characters. See [_ownership].
   String _tempName() => '$_ownerId${_nonce()}';
+
+  /// A new write temp of the file at [path], in its folder. The temp carries
+  /// no part of the file's name, so its length never depends on the key's.
+  String _tempBeside(String path) =>
+      '${_parentOf(path)}/$writeTempSuffix${_tempName()}';
   bool _backupSettingApplied = false;
 
   /// The one-time opening step, started at the first operation. The native
@@ -1032,7 +1045,7 @@ class FileSystemBackend
     if (match == null) return null;
     final before = _keyForm(path.substring(0, match.start));
     final base = _keyForm(_baseDir);
-    if (!before.startsWith('$base/')) return null;
+    if (!before.startsWith('$base/') || before.endsWith('/')) return null;
     return _keyOfListedPath(before);
   }
 
@@ -1473,7 +1486,7 @@ class FileSystemBackend
     }
     final temps = <String>[];
     await _ownership();
-    final bodyPath = '$path$writeTempSuffix${_tempName()}';
+    final bodyPath = _tempBeside(path);
     final int? crc;
     // The fill is the long part, and holds no key: another write of the key
     // may commit while this one fills.
@@ -1839,7 +1852,7 @@ class FileSystemBackend
     required List<String> folders,
   }) async {
     await _ownership();
-    final temp = '$sidecarPath$writeTempSuffix${_tempName()}';
+    final temp = _tempBeside(sidecarPath);
     temps.add(temp);
     await _os.writeFile(temp, Uint8List.fromList(sidecar.encode()));
     // The body temp and the sidecar temp must both be on disk before either
@@ -2682,6 +2695,7 @@ class FileSystemBackend
         }
       }
     }
+    if (body.isEmpty) return null;
     return fsnames.keyOf([...dirNames, body]);
   }
 

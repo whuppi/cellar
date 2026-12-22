@@ -125,10 +125,10 @@ const _bodyName =
     r'(?!.*\.cellar_tombstone\.[0-9a-f]{16}$)(?!.*\.(?:/|$))'
     '$_keyPath\$';
 const _sidecarName = '^$_keyPath\\.meta\\.json\$';
-const _writeTempName =
-    '^$_keyPath(?:\\.meta\\.json)?\\.cellar_write\\.[0-9a-f]{32}\$';
-const _tombstoneName =
-    '^$_keyPath(?:\\.meta\\.json)?\\.cellar_tombstone\\.[0-9a-f]{16}\$';
+// A write temp and a tombstone carry no part of the name of their file: only the
+// folder, the marker and the owner's hex.
+const _writeTempName = '^(?:$_keyName/)*\\.cellar_write\\.[0-9a-f]{32}\$';
+const _tombstoneName = '^(?:$_keyName/)*\\.cellar_tombstone\\.[0-9a-f]{16}\$';
 
 /// The file system backend at 2.0.
 /// The sidecar record, as the code builds and reads it.

@@ -81,7 +81,7 @@ class NotingDisk extends VolatileFileSystem {
 
   @override
   Future<void> renameOver(String fromPath, String toPath) {
-    if (!fromPath.contains('.meta.json')) bodyRenameAt = mutations + 1;
+    if (!toPath.endsWith('.meta.json')) bodyRenameAt = mutations + 1;
     return super.renameOver(fromPath, toPath);
   }
 }

@@ -193,11 +193,16 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     return retryLock(path, wait, tryOpenAndLock);
   }
 
-  /// The name a delete renames [filePath] to before it removes it: the path,
-  /// the tombstone marker and a random stamp, so no clock can repeat a name.
+  /// The name a delete renames [filePath] to before it removes it: in the same
+  /// folder, the tombstone marker and a random stamp, so no clock can repeat a
+  /// name. The file's own name is left out, so a long name still fits.
   String tombstonePath(String filePath) {
     final stamp = randomHex16();
-    return '$filePath$tombstoneSuffix$stamp';
+    final folder = filePath.substring(
+      0,
+      max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1,
+    );
+    return '$folder$tombstoneSuffix$stamp';
   }
 
   // Every cellar read opens through [_readSharingDelete], so a cellar writer

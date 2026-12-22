@@ -40,25 +40,36 @@ Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
 Stream<List<int>> oneChunk() => Stream.value(bytes('streamed'));
 
+/// The nonces a backend hands out, counted from zero; each one drawn is added
+/// to [drawn], so a test reads the names that really went to the disk.
+String Function() _countingNonce(List<String> drawn) => () {
+  final nonce = drawn.length.toRadixString(16).padLeft(16, '0');
+  drawn.add(nonce);
+  return nonce;
+};
+
+/// The write temp a commit names in [folder] with [nonce]. The batteries'
+/// backends are given the owner `fedcba9876543210`.
+String _tempIn(String folder, String nonce) =>
+    '$folder/${FileSystemBackend.writeTempSuffix}fedcba9876543210$nonce';
+
 void registerFileSystemFlushCallsTests() {
   for (final level in Durability.values) {
     group('at $level', () {
       late RecordingDisk disk;
       late FileSystemBackend backend;
+      late List<String> drawn;
       setUp(() {
         disk = RecordingDisk();
+        drawn = [];
         backend = fileSystemBackendWithSeams(
           '/store',
           os: disk,
           durability: level,
           ownerId: 'fedcba9876543210',
-          tempName: () => '0123456789abcdef',
+          tempName: _countingNonce(drawn),
         );
       });
-
-      // A temp's name is the owner's 16 hex, then the nonce's 16 (fixed above).
-      const ownedName = 'fedcba98765432100123456789abcdef';
-      final temp = '/store/d/k${FileSystemBackend.writeTempSuffix}$ownedName';
 
       /// [folders] is the chain of the key: its folder, then each folder above
       /// it up to the bucket.
@@ -67,19 +78,24 @@ void registerFileSystemFlushCallsTests() {
         String folders, {
         bool firstWrite = false,
       }) async {
+        final from = drawn.length;
         await act();
         final name = level.name;
+        // The nonces the act drew: the format mark's first when this is the
+        // first write, then the body's and the sidecar's, in that order.
+        final commit = drawn.sublist(from);
+        expect(commit, hasLength(firstWrite ? 3 : 2));
+        final body = _tempIn('/store/d', commit[commit.length - 2]);
+        final sidecarTemp = _tempIn('/store/d', commit.last);
         // Every commit writes the body's temp and its sidecar: one flush
         // writes both temps, the sidecar's temp is renamed over the sidecar,
         // and its folder is flushed before the body is renamed over the key.
         // Then the chain of the key is flushed, whoever created its folders.
-        const sidecarTemp =
-            '/store/d/k.meta.json${FileSystemBackend.writeTempSuffix}$ownedName';
         // A first write writes the format mark before its object: the reserved
         // folder and the bucket are flushed, then each folder above the bucket
         // (here the root), then the mark's temp is flushed, renamed over the
         // mark, and the reserved folder is flushed.
-        // The temp's name is random, so the flush names it by pattern.
+        // The format mark's temp name is random, so the flush names it by pattern.
         const owner = '/store/.cellar/owners/fedcba9876543210';
         const ownerChain = '/store/.cellar/owners, /store/.cellar, /store';
         expect(disk.events, [
@@ -97,7 +113,7 @@ void registerFileSystemFlushCallsTests() {
             'rename /store/.cellar/format',
             'flush $name files=[] folders=[/store/.cellar]',
           ],
-          'flush $name files=[$temp, $sidecarTemp] folders=[]',
+          'flush $name files=[$body, $sidecarTemp] folders=[]',
           'rename /store/d/k$sidecarSuffix',
           'flush $name files=[] folders=[/store/d]',
           'rename /store/d/k',
@@ -142,32 +158,40 @@ void registerFileSystemFlushCallsTests() {
         );
       });
 
-      test('a write with metadata flushes the sidecar and its folder after '
-          'the sidecar rename, then the key\'s chain after the body rename', () async {
-        const options = WriteOptions(contentType: 'a/a');
-        await backend.write('d/k', bytes('x'), options);
-        disk.events.clear();
-        await backend.write('d/k', bytes('y'), options);
-        final sidecarTemp =
-            '/store/d/k$sidecarSuffix${FileSystemBackend.writeTempSuffix}$ownedName';
-        final name = level.name;
-        expect(disk.events, [
-          'flush $name files=[$temp, $sidecarTemp] folders=[]',
-          'rename /store/d/k$sidecarSuffix',
-          'flush $name files=[] folders=[/store/d]',
-          'rename /store/d/k',
-          'flush $name files=[] folders=[/store/d, /store]',
-        ]);
-      });
+      test(
+        'a write with metadata flushes the sidecar and its folder after '
+        'the sidecar rename, then the key\'s chain after the body rename',
+        () async {
+          const options = WriteOptions(contentType: 'a/a');
+          await backend.write('d/k', bytes('x'), options);
+          disk.events.clear();
+          final from = drawn.length;
+          await backend.write('d/k', bytes('y'), options);
+          final commit = drawn.sublist(from);
+          expect(commit, hasLength(2));
+          final body = _tempIn('/store/d', commit[0]);
+          final sidecarTemp = _tempIn('/store/d', commit[1]);
+          final name = level.name;
+          expect(disk.events, [
+            'flush $name files=[$body, $sidecarTemp] folders=[]',
+            'rename /store/d/k$sidecarSuffix',
+            'flush $name files=[] folders=[/store/d]',
+            'rename /store/d/k',
+            'flush $name files=[] folders=[/store/d, /store]',
+          ]);
+        },
+      );
 
       test('a move flushes the chain of the new key, writes its sidecar, '
           'renames the body, then flushes the chain and the old folder', () async {
         await backend.write('d/src', bytes('x'));
         await backend.write('e/other', bytes('y'));
         disk.events.clear();
+        final from = drawn.length;
         await backend.move('d/src', 'e/dst');
-        final sidecarTemp =
-            '/store/e/dst$sidecarSuffix${FileSystemBackend.writeTempSuffix}$ownedName';
+        final commit = drawn.sublist(from);
+        expect(commit, hasLength(1), reason: 'a move writes one sidecar temp');
+        final sidecarTemp = _tempIn('/store/e', commit.single);
         expect(disk.events, [
           // Before the rename, which removes the source's name: a cut must not
           // lose the only folder the body is in.
@@ -243,11 +267,13 @@ void registerFileSystemFlushCallsTests() {
 
       test('a failed flush fails the write and removes the temp', () async {
         final failing = _FailingFlush();
+        final drawnHere = <String>[];
         final b = fileSystemBackendWithSeams(
           '/store',
           os: failing,
           durability: level,
-          tempName: () => '0123456789abcdef',
+          ownerId: 'fedcba9876543210',
+          tempName: _countingNonce(drawnHere),
         );
         await expectLater(
           b.write('d/k', bytes('x')),
@@ -264,7 +290,19 @@ void registerFileSystemFlushCallsTests() {
           ),
         );
         expect(failing.flushes, 1, reason: 'a failed flush is never retried');
-        expect(await failing.fileExists(temp), isFalse);
+        // The flush that failed named the body's temp and its sidecar, the two
+        // names the write drew after the format mark: so the names are real.
+        expect(drawnHere, hasLength(3));
+        expect(failing.failedFiles, [
+          _tempIn('/store/d', drawnHere[1]),
+          _tempIn('/store/d', drawnHere[2]),
+        ]);
+        final leftover = [
+          await for (final entry in failing.listFolder('/', recursive: true))
+            if (entry.path.contains(FileSystemBackend.writeTempSuffix))
+              entry.path,
+        ];
+        expect(leftover, isEmpty, reason: 'no write temp of the write stays');
         expect(await b.exists('d/k'), isFalse);
       });
     });
@@ -273,6 +311,7 @@ void registerFileSystemFlushCallsTests() {
 
 class _FailingFlush extends VolatileFileSystem {
   int flushes = 0;
+  List<String> failedFiles = const [];
 
   @override
   Future<void> flush({
@@ -280,7 +319,13 @@ class _FailingFlush extends VolatileFileSystem {
     required List<String> folders,
     required Durability level,
   }) async {
+    if (!files.any(
+      (file) => file.contains(FileSystemBackend.writeTempSuffix),
+    )) {
+      return super.flush(files: files, folders: folders, level: level);
+    }
     flushes++;
+    failedFiles = files;
     throw FileSystemException('flush failed', files.firstOrNull);
   }
 }

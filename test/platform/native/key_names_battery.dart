@@ -97,16 +97,29 @@ void registerKeyNamesTests() {
     await disk.writeFile('/store/.cellar/Other', _bytes('x'));
     expect(() => door.deleteFile('/store/.cellar/Other'), refused);
     for (final record in ['.cellar-state', '.cellar-state-encrypted']) {
-      const hex = '0123456789abcdef';
-      for (final end in [
-        '',
-        '.meta.json',
-        '.meta.json.cellar_write.$hex$hex',
-        '.meta.json.cellar_tombstone.$hex',
-      ]) {
+      for (final end in ['', '.meta.json']) {
         await door.writeFile('/store/$record$end', _bytes('x'));
       }
     }
+    // A write temp and a tombstone are named by their marker and the owner's
+    // hex alone, and a name with the file's name in front is never created.
+    const hex = '0123456789abcdef';
+    await door.writeFile('/store/.cellar_write.$hex$hex', _bytes('x'));
+    await door.writeFile('/store/.cellar_tombstone.$hex', _bytes('x'));
+    expect(
+      () => door.writeFile(
+        '/store/.cellar-state.meta.json.cellar_write.$hex$hex',
+        _bytes('x'),
+      ),
+      refused,
+    );
+    expect(
+      () => door.writeFile(
+        '/store/.cellar-state.meta.json.cellar_tombstone.$hex',
+        _bytes('x'),
+      ),
+      refused,
+    );
   });
 
   for (final folds in [false, true]) {

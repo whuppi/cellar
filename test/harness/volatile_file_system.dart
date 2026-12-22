@@ -1,5 +1,6 @@
 // vm-only: implements FileSystemOs, whose port file imports dart:io.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show FileSystemException, OSError, PathNotFoundException;
 import 'dart:typed_data';
 
@@ -620,6 +621,7 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> renameOver(String fromPath, String toPath) async {
     await eventLoopTurn();
+    _nameFits(toPath);
     _mutate();
     _refuseRename(fromPath);
     final node = _lookup(fromPath);
@@ -645,6 +647,7 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> renameFolder(String fromPath, String toPath) async {
     await eventLoopTurn();
+    _nameFits(toPath);
     _mutate();
     _refuseRename(fromPath);
     final node = _lookup(fromPath);
@@ -684,6 +687,7 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<List<String>> createFolder(String path) async {
     await eventLoopTurn();
+    _nameFits(path);
     _mutate();
     final made = <String>[];
     final names = _segments(path);
@@ -726,6 +730,7 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> writeFile(String path, Uint8List bytes) async {
     await eventLoopTurn();
+    _nameFits(path);
     // Two mutations, as the real call has two: it truncates or creates the
     // file, then writes the data, which stays pending until a flush.
     _mutate();
@@ -750,6 +755,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<FileWriter> openWrite(String path) async {
     await eventLoopTurn();
     onOpenWrite?.call(path);
+    _nameFits(path);
     _mutate();
     final parent = _parentOf(path);
     if (parent == null) throw _missing(path);
@@ -767,6 +773,7 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> copyFile(String fromPath, String toPath) async {
     await eventLoopTurn();
+    _nameFits(toPath);
     // Two mutations, as the real call has two: it opens the destination,
     // truncating it or creating it, then copies the data in.
     _mutate();
@@ -814,6 +821,7 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> hardLink(String existingPath, String linkPath) async {
     await eventLoopTurn();
+    _nameFits(linkPath);
     _mutate();
     if (refuseHardLinks) {
       throw FileSystemException(
@@ -1298,6 +1306,20 @@ class VolatileFileSystem implements FileSystemOs {
     if (segments.isEmpty) return null;
     final parent = _lookup(segments.sublist(0, segments.length - 1).join('/'));
     return parent is _Folder ? parent : null;
+  }
+
+  /// Refuses a path with a name over 255 UTF-8 bytes, as every disk does. The
+  /// number is macOS's `ENAMETOOLONG`, measured on the Mac; Linux's is 36.
+  void _nameFits(String path) {
+    for (final name in path.split('/')) {
+      if (utf8.encode(name).length > 255) {
+        throw FileSystemException(
+          'File name too long',
+          path,
+          const OSError('File name too long', 63),
+        );
+      }
+    }
   }
 
   FileSystemException _missing(String path) =>
