@@ -256,4 +256,45 @@ void runChunkDrainRaceBattery() {
       timeout: t(30),
     );
   });
+
+  group('replaceMetadata with no content type means none', () {
+    test(
+      'an old object in the key-conflict layout loses its content type',
+      () async {
+        final old = InMemoryBackend();
+        final current = InMemoryBackend();
+        await _oldObject(old, 'k', [1, 2, 3]);
+        // A folder beneath the key keeps the object in the old layout.
+        await current.write('k/x', Uint8List.fromList([7]));
+        final backend = ChunkedBackendUpgrade(oldStore: old, current: current);
+        await chunkedBackendUpgradeDrained(backend);
+        expect(
+          (await backend.head('k'))!.contentType,
+          'application/octet-stream',
+        );
+        await backend.replaceMetadata('k', metadata: {'a': 'b'});
+        final info = await backend.head('k');
+        expect(info!.contentType, isNull);
+        expect(info.metadata, {'a': 'b'});
+        expect(await backend.read('k'), [1, 2, 3]);
+      },
+      timeout: t(30),
+    );
+
+    test(
+      'an old object under a reserved-shaped key loses its content type',
+      () async {
+        final store = InMemoryBackend();
+        await _oldObject(store, 'x__g1__c2', [4, 5]);
+        final backend = ChunkedBackendUpgrade(oldStore: store, current: store);
+        await chunkedBackendUpgradeDrained(backend);
+        await backend.replaceMetadata('x__g1__c2', metadata: {'a': 'b'});
+        final info = await backend.head('x__g1__c2');
+        expect(info!.contentType, isNull);
+        expect(info.metadata, {'a': 'b'});
+        expect(await backend.read('x__g1__c2'), [4, 5]);
+      },
+      timeout: t(30),
+    );
+  });
 }

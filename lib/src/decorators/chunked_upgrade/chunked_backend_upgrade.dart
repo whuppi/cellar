@@ -814,10 +814,7 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
         await _writeOldObject(
           key,
           bytes,
-          WriteOptions(
-            contentType: contentType ?? manifest.contentType,
-            metadata: metadata,
-          ),
+          WriteOptions(contentType: contentType, metadata: metadata),
           manifest,
         );
         return;
@@ -834,10 +831,7 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
         await _writeOldObject(
           key,
           bytes,
-          WriteOptions(
-            contentType: contentType ?? manifest.contentType,
-            metadata: metadata,
-          ),
+          WriteOptions(contentType: contentType, metadata: metadata),
           manifest,
         );
         return;

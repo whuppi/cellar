@@ -138,7 +138,7 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
 }
 
 /// The stacks whose committed fixtures the battery checks.
-const Set<String> _checkedStacks = {'plain', 'encrypted'};
+const Set<String> _checkedStacks = {'plain', 'encrypted', 'chunked'};
 
 void registerCompatFixturesTests() {
   group('committed compat fixtures: a release wrote it, today reads it', () {
