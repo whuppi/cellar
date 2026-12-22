@@ -363,6 +363,8 @@ class FileSystemBackend
       ...await _os.createFolder(_baseDir),
       ...await _os.createFolder(_reservedFolder),
     ]);
+    // The mark's temp carries this instance's id, so the owner file comes first.
+    await _ownership();
     await writeFileSystemFormatMark(
       _os,
       _reservedFolder,
@@ -759,12 +761,50 @@ class FileSystemBackend
     String owner,
   ) async {
     if (owner == _ownerId) return false;
-    if (!await _ownerIsDead(owner)) return false;
+    // A name that carries an owner whose owner file is missing is not provably
+    // this build's: it stays. Every instance takes its owner file before it
+    // makes a temp, so a temp of this build always has one.
+    if (!await _os.fileExists('$_ownersFolder/$owner')) return false;
+    if (!await _ownerIsFree(owner)) return false;
+    final dead = _sweepOwners;
+    dead?.owners.add(owner);
     final again = await _os.statFile(path);
     if (again == null) return true;
-    if (!_sameBody(facts, again)) return false;
+    if (!_sameBody(facts, again)) {
+      dead?.kept.add(owner);
+      return false;
+    }
     await _os.deleteFile(path);
     return true;
+  }
+
+  /// Whether the owner [owner]'s lock is free, so the owner is gone. Unlike
+  /// [_ownerIsDead] it leaves the owner file in place: a sweep removes the file
+  /// only after it has removed every temp of the owner ([_forgetDeadOwners]).
+  Future<bool> _ownerIsFree(String owner) async {
+    final StoreLock lock;
+    try {
+      lock = await _os.lockFile('$_ownersFolder/$owner', wait: Duration.zero);
+    } on FileSystemException {
+      return false;
+    }
+    await lock.release();
+    return true;
+  }
+
+  /// The dead owners of the sweep that runs now, null outside a sweep.
+  _DeadOwners? _sweepOwners;
+
+  /// Removes the owner file of each dead owner that has no temp left, once the
+  /// sweep is done with them all.
+  Future<void> _forgetDeadOwners(_DeadOwners dead) async {
+    for (final owner in dead.owners.difference(dead.kept)) {
+      try {
+        await _os.deleteFile('$_ownersFolder/$owner');
+      } on FileSystemException {
+        // Left for the next sweep: the file has no lock and no temp.
+      }
+    }
   }
 
   /// Removes a write temp when its owner is gone, or, for a temp with no
@@ -1009,11 +1049,17 @@ class FileSystemBackend
   }
 
   Future<void> _sweepLeftovers({required bool atOpen}) async {
-    await _os.sweepTombstones(_baseDir);
-    await _sweepWriteTemps(atOpen: atOpen);
-    await _sweepVolumeSpaces(atOpen: atOpen);
-    await _sweepHandles(atOpen: atOpen);
-    if (atOpen) await _sweepMarkTemps();
+    final dead = _sweepOwners = _DeadOwners();
+    try {
+      await _os.sweepTombstones(_baseDir);
+      await _sweepWriteTemps(atOpen: atOpen);
+      await _sweepVolumeSpaces(atOpen: atOpen);
+      await _sweepHandles(atOpen: atOpen);
+      if (atOpen) await _sweepMarkTemps();
+    } finally {
+      _sweepOwners = null;
+    }
+    await _forgetDeadOwners(dead);
   }
 
   /// Removes the format mark temps a crash left in the reserved folder, by the
@@ -2169,6 +2215,7 @@ class FileSystemBackend
       if (!await _os.folderExists(_reservedFolder)) {
         await _os.createFolder(_reservedFolder);
       }
+      await _ownership();
       await _writeTyped(
         '',
         () => writeFileSystemFormatMark(
@@ -4029,6 +4076,13 @@ final class _FilledBody {
 
 /// A read of a key's pair (its body and its sidecar) that saw the pair change in
 /// each of its rounds. It is never an answer: a read without the key's stripe
+/// The owners a sweep found dead while it removes their temps, and those of
+/// them with a temp it left.
+final class _DeadOwners {
+  final Set<String> owners = {};
+  final Set<String> kept = {};
+}
+
 /// lock is run again under it ([FileSystemBackend._readingPair]), and a read
 /// under the lock, which nothing can change, turns it into a [ReadError].
 final class _Contended implements Exception {

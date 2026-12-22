@@ -39,6 +39,10 @@ void registerFileSystemWriteTempTests() {
       const live = 'fedcba9876543210';
 
       await disk.createFolder('/store/sub');
+      await disk.createFolder('/store/.cellar');
+      await disk.createFolder('/store/.cellar/owners');
+      // The dead owner's file is there and unlocked: the owner is gone.
+      await disk.writeFile('/store/.cellar/owners/$dead', bytes(''));
       await disk.writeFile(
         '/store/sub/a$suffix${dead}1111111111111111',
         bytes('x'),

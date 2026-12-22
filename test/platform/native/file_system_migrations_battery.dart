@@ -184,6 +184,12 @@ void registerFileSystemMigrationsTests() {
         _mark,
         Uint8List.fromList(utf8.encode('{"v":2,"born":1}')),
       );
+      // The temp's owner is gone: its owner file is there and no lock holds it.
+      await disk.createFolder('/store/.cellar/owners');
+      await disk.writeFile(
+        '/store/.cellar/owners/0123456789abcdef',
+        Uint8List(0),
+      );
       const temp = '/store/.cellar/format.0123456789abcdef0011223344556677.tmp';
       await disk.writeFile(
         temp,
@@ -204,6 +210,11 @@ void registerFileSystemMigrationsTests() {
       await disk.createFolder('/store');
       await disk.createFolder('/store/.cellar');
       await disk.writeFile(_mark, Uint8List.fromList(utf8.encode('{"v":1}')));
+      await disk.createFolder('/store/.cellar/owners');
+      await disk.writeFile(
+        '/store/.cellar/owners/fedcba9876543210',
+        Uint8List(0),
+      );
       const temp = '/store/.cellar/format.fedcba98765432100123456789abcdef.tmp';
       await disk.writeFile(
         temp,
@@ -244,7 +255,8 @@ void registerFileSystemMigrationsTests() {
       await live.dispose();
     });
 
-    test('a mark temp whose owner is gone is swept by the next open', () async {
+    test('a mark temp whose owner file is present and unlocked is swept by the '
+        'next open', () async {
       final disk = VolatileFileSystem();
       await disk.createFolder('/store');
       final first = fileSystemBackendWithSeams(
@@ -254,6 +266,11 @@ void registerFileSystemMigrationsTests() {
       );
       await first.write('k', _bytes(3));
       await first.dispose();
+      // The crashed owner's file stays with no lock: what a crash leaves.
+      await disk.writeFile(
+        '/store/.cellar/owners/cccccccccccccccc',
+        Uint8List(0),
+      );
       const temp = '/store/.cellar/format.cccccccccccccccc1122334455667788.tmp';
       await disk.writeFile(temp, _bytes(4));
 

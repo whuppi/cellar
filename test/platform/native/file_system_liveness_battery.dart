@@ -80,8 +80,12 @@ void registerFileSystemLivenessTests() {
         final now = DateTime.utc(2026, 12, 16);
         final d = VolatileFileSystem(now: () => now);
         await d.createFolder('/s');
-        // A temp of an instance that is gone: its owner's lock is free. The
-        // clock says it was written this instant, so no age can remove it.
+        await d.createFolder('/s/.cellar');
+        await d.createFolder('/s/.cellar/owners');
+        // A temp of an instance that is gone: its owner file is there and its
+        // lock is free. The clock says it was written this instant, so no age
+        // can remove it.
+        await d.writeFile('/s/.cellar/owners/0123456789abcdef', Uint8List(0));
         await d.writeFile(
           '/s/k.cellar_write.0123456789abcdef0123456789abcdef',
           _text('half'),

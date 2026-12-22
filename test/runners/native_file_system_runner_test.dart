@@ -50,6 +50,7 @@ import '../platform/native/file_system_sidecar_battery.dart';
 import '../platform/native/file_system_state_battery.dart';
 import '../platform/native/file_system_stored_bytes_battery.dart';
 import '../platform/native/file_system_two_instances_battery.dart';
+import '../platform/native/owner_temps_battery.dart';
 import '../platform/native/file_system_volume_bulk_battery.dart';
 import '../platform/native/file_system_volume_concurrency_battery.dart';
 import '../platform/native/file_system_volume_crash_battery.dart';
@@ -133,6 +134,7 @@ void main() {
   registerFileSystemStateTests();
   registerFileSystemStoredBytesTests();
   registerFileSystemTwoInstancesTests();
+  runOwnerTempsBattery();
   registerFileSystemA5Tests();
   registerFileSystemClockA7Tests();
   registerFileSystemIdentityTests();
