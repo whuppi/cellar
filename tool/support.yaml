@@ -97,6 +97,9 @@ exceptions:
   - call: [native.__error, native.__errno, native.__errno_location]
     how: ignored
     why: "looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor"
+  - call: [native.fstat$INODE64, native.fstat]
+    how: ignored
+    why: "read only by posixDeviceOf, which runs only for the Apple levels (posix_flush.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there"
   - call: [FileSystemFileHandle.createWritable, "FileSystemWritableFileStream.*"]
     how: detected
     variant: no-writable-files

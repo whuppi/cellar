@@ -350,6 +350,34 @@
       ]
     },
     {
+      "call": "native symbol fstat",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.33"
+      },
+      "on": [
+        "android",
+        "ios",
+        "linux",
+        "macos"
+      ]
+    },
+    {
+      "call": "native symbol fstat$INODE64",
+      "since": {
+        "ios": "15.0",
+        "macos": "12.0"
+      },
+      "on": [
+        "android",
+        "ios",
+        "linux",
+        "macos"
+      ]
+    },
+    {
       "call": "native symbol fsync",
       "since": {
         "android": "9",

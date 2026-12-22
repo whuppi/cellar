@@ -3,6 +3,8 @@
 /// reason; `strict` never falls back.
 library;
 
+import 'dart:io';
+
 import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
 import 'package:test/test.dart';
 
@@ -82,6 +84,67 @@ void registerPosixFlushTests() {
       final failing = Calls(plain: -1);
       expect(failing.run(PosixSync.fsync), isFalse);
       expect(failing.made, ['plain']);
+    });
+  });
+
+  group('one full flush per device', () {
+    test('the level goes to the last path of a device, the rest get fsync', () {
+      expect(planFlushes(PosixSync.fullFsync, [1, 1, 1]), [
+        PosixSync.fsync,
+        PosixSync.fsync,
+        PosixSync.fullFsync,
+      ]);
+    });
+
+    test('a barrier goes last on its device, with fsync before it', () {
+      expect(planFlushes(PosixSync.barrierFsync, [7, 7]), [
+        PosixSync.fsync,
+        PosixSync.barrierFsync,
+      ]);
+    });
+
+    test('each device gets the level once, on its own last path', () {
+      expect(planFlushes(PosixSync.fullFsync, [1, 2, 1, 2]), [
+        PosixSync.fsync,
+        PosixSync.fsync,
+        PosixSync.fullFsync,
+        PosixSync.fullFsync,
+      ]);
+    });
+
+    test('a path alone on its device gets the level', () {
+      expect(planFlushes(PosixSync.fullFsync, [3]), [PosixSync.fullFsync]);
+    });
+
+    test('Linux and Android flush every path with fsync', () {
+      expect(planFlushes(PosixSync.fsync, [1, 1]), [
+        PosixSync.fsync,
+        PosixSync.fsync,
+      ]);
+    });
+
+    test('a file and its folder share a device, /dev/null does not', () async {
+      final dir = await Directory.systemTemp.createTemp('posix_device_');
+      try {
+        final a = File('${dir.path}/a')..writeAsStringSync('a');
+        final b = File('${dir.path}/b')..writeAsStringSync('b');
+        expect(posixDeviceOf(a.path), posixDeviceOf(b.path));
+        expect(posixDeviceOf(dir.path), posixDeviceOf(a.path));
+        expect(posixDeviceOf('/dev/null'), isNot(posixDeviceOf(a.path)));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }, skip: Platform.isMacOS ? null : 'st_dev is read through Darwin fstat');
+
+    test('a flush of a missing path fails the call', () {
+      expect(
+        flushPosix(
+          files: const ['/no/such/cellar/file'],
+          folders: const [],
+          how: PosixSync.fullFsync,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
     });
   });
 }

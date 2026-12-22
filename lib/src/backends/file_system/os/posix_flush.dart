@@ -50,11 +50,13 @@ Future<void> flushPosix({
 }
 
 void _flushNow(List<String> files, List<String> folders, PosixSync how) {
-  for (final path in files) {
-    _sync(path, how);
-  }
-  for (final path in folders) {
-    _sync(path, how);
+  final paths = [...files, ...folders];
+  // Linux and Android flush every path with fsync, so no device is asked for.
+  final calls = how == PosixSync.fsync
+      ? [for (final _ in paths) PosixSync.fsync]
+      : planFlushes(how, [for (final path in paths) posixDeviceOf(path)]);
+  for (var i = 0; i < paths.length; i++) {
+    _sync(paths[i], calls[i]);
   }
 }
 
@@ -166,6 +168,24 @@ final _FcntlDart _fcntl = _process
 final int Function(int fd) _fsync = _process
     .lookupFunction<Int Function(Int), int Function(int)>('fsync');
 
+/// The `fstat` with the 64-bit inode layout. On x86_64 Darwin the plain name is
+/// the 32-bit one, so the 64-bit symbol is looked up first.
+final int Function(int fd, Pointer<Uint8> stat) _fstat = _fstatReader();
+
+int Function(int fd, Pointer<Uint8> stat) _fstatReader() {
+  // Each name is a literal at its own lookup, as in [_errnoReader].
+  if (_process.providesSymbol(r'fstat$INODE64')) {
+    return _process.lookupFunction<
+      Int Function(Int, Pointer<Uint8>),
+      int Function(int, Pointer<Uint8>)
+    >(r'fstat$INODE64');
+  }
+  return _process.lookupFunction<
+    Int Function(Int, Pointer<Uint8>),
+    int Function(int, Pointer<Uint8>)
+  >('fstat');
+}
+
 final int Function(int fd) _close = _process
     .lookupFunction<Int Function(Int), int Function(int)>('close');
 
@@ -200,4 +220,39 @@ int Function() _errnoReader() {
             )
       : null;
   return location == null ? () => 0 : () => location().value;
+}
+
+/// The call each path gets, in order, given the device each path is on. The
+/// last path of each device gets [how] and the others `fsync`: a level call
+/// also persists what the same device's descriptors fsynced before it, so one
+/// level call per device is enough.
+List<PosixSync> planFlushes(PosixSync how, List<int> devices) => [
+  for (var i = 0; i < devices.length; i++)
+    devices.skip(i + 1).contains(devices[i]) ? PosixSync.fsync : how,
+];
+
+/// Bytes a Darwin `struct stat` needs; its `st_dev` is the first field.
+const int _statBytes = 256;
+
+/// The device [path] is on: the `st_dev` of `fstat`, read as the first four
+/// bytes of the struct. Darwin only.
+int posixDeviceOf(String path) {
+  final native = path.toNativeUtf8();
+  try {
+    final fd = _open(native.cast<Char>(), _openReadOnly);
+    if (fd < 0) throw _failure('open failed', path);
+    try {
+      final stat = calloc<Uint8>(_statBytes);
+      try {
+        if (_fstat(fd, stat) != 0) throw _failure('fstat failed', path);
+        return stat.cast<Int32>().value;
+      } finally {
+        calloc.free(stat);
+      }
+    } finally {
+      _close(fd);
+    }
+  } finally {
+    calloc.free(native);
+  }
 }
