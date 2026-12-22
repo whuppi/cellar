@@ -91,6 +91,7 @@ import '../platform/native/compat_fixtures_battery.dart';
 import '../platform/native/compat_driver_native.dart';
 import '../platform/native/pack_native_battery.dart';
 import '../platform/native/windows_separators_battery.dart';
+import '../platform/native/windows_api_path_battery.dart';
 
 void main() {
   registerCompatFileSystemTests();
@@ -180,4 +181,5 @@ void main() {
   registerSidecarTests();
   registerVolatileFileSystemTests();
   registerWindowsSeparatorsTests();
+  registerWindowsApiPathTests();
 }

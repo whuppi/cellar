@@ -88,6 +88,42 @@ abstract interface class WindowsFlushCalls {
   Future<void> flushSync(String path);
 }
 
+/// The longest path given to the Windows API as it is. `MAX_PATH` is 260 with
+/// the closing zero, and a folder's path must leave room for a name of 12.
+const int _longestPlainPath = 247;
+
+/// The path the Windows API takes for [path]. A short path is given as it is. A
+/// longer absolute one gets the `\\?\` form, which lifts the 260-character
+/// limit: `C:\…` becomes `\\?\C:\…`, and `\\server\share` becomes
+/// `\\?\UNC\server\share`. Windows resolves nothing in that form, so `.`, `..`
+/// and doubled separators are resolved here first. A path that has the form
+/// already, or a relative one, is kept.
+String winApiPath(String path) {
+  final native = path.replaceAll('/', r'\');
+  if (native.length <= _longestPlainPath) return path;
+  if (native.startsWith(r'\\?\') || native.startsWith(r'\\.\')) return native;
+  if (native.startsWith(r'\\')) {
+    return r'\\?\UNC\' + _resolved(native.substring(2), keep: 2);
+  }
+  final absolute = RegExp(r'^[a-zA-Z]:\\').hasMatch(native);
+  return absolute ? r'\\?\' + _resolved(native, keep: 1) : native;
+}
+
+/// [path] with `.`, `..` and empty names resolved; the first [keep] names, the
+/// drive or the server and its share, are never climbed over.
+String _resolved(String path, {required int keep}) {
+  final names = <String>[];
+  for (final name in path.split(r'\')) {
+    if (name.isEmpty || name == '.') continue;
+    if (name == '..') {
+      if (names.length > keep) names.removeLast();
+      continue;
+    }
+    names.add(name);
+  }
+  return names.join(r'\');
+}
+
 /// See library doc — the delete/rename overrides.
 class WindowsFileSystemOs extends DefaultFileSystemOs {
   /// Creates the Windows port; [flushCalls] replaces the ntdll calls in a
@@ -431,7 +467,7 @@ void _flushSyncNative(String path) {
 }
 
 int _openFlushHandleNative(String path) {
-  final name = path.toNativeUtf16();
+  final name = winApiPath(path).toNativeUtf16();
   final handle = _createFile(
     name,
     _genericWrite,
@@ -524,7 +560,7 @@ final _readHandles = <int, Pointer<Void>>{};
 int _nextReadHandle = 1;
 
 int? _openReadHandleNative(String path) {
-  final name = path.toNativeUtf16();
+  final name = winApiPath(path).toNativeUtf16();
   final handle = _createFile(
     name,
     _genericRead,
@@ -571,7 +607,7 @@ Uint8List _readSharingDeleteBytesNative(
   int start = 0,
   int? length,
 }) {
-  final name = path.toNativeUtf16();
+  final name = winApiPath(path).toNativeUtf16();
   final handle = _createFile(
     name,
     _genericRead,
@@ -655,7 +691,7 @@ const int _fileBegin = 0;
 /// that does not take it refuses the call.
 bool _replaceWithPosixSemantics(String fromPath, String toPath) {
   if (!Platform.isWindows) return false;
-  final from = fromPath.toNativeUtf16();
+  final from = winApiPath(fromPath).toNativeUtf16();
   final handle = _createFile(
     from,
     _deleteAccess | _synchronize | _genericWrite,
@@ -670,7 +706,7 @@ bool _replaceWithPosixSemantics(String fromPath, String toPath) {
   // FILE_RENAME_INFO: the flags (4 bytes, then 4 of padding), the root
   // folder's handle (8 bytes, zero for a full path), the length of the name
   // in bytes (4 bytes), and the name in UTF-16.
-  final name = toPath.codeUnits;
+  final name = winApiPath(toPath).codeUnits;
   final size = _renameNameOffset + name.length * 2 + 2;
   final info = calloc<Uint8>(size);
   try {
@@ -777,8 +813,8 @@ _createHardLink = _kernel32
     >('CreateHardLinkW');
 
 bool _createHardLinkNative(String existingPath, String linkPath) {
-  final existing = existingPath.toNativeUtf16();
-  final link = linkPath.toNativeUtf16();
+  final existing = winApiPath(existingPath).toNativeUtf16();
+  final link = winApiPath(linkPath).toNativeUtf16();
   final made = _createHardLink(link, existing, nullptr) != 0;
   calloc
     ..free(existing)
