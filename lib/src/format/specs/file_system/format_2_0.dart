@@ -214,7 +214,7 @@ const fileSystemFormat2_0 = StoreSpec(
     ),
     NameRule(
       'volumeKeyFolder',
-      pattern: r'^\.cellar/volumes(?:/[^/.][^/]*)+$',
+      pattern: '^\\.cellar/volumes(?:/$_keyName)+\$',
       nameClass: NameClass.reserved,
     ),
     NameRule(
@@ -256,7 +256,7 @@ const fileSystemFormat2_0 = StoreSpec(
     ),
     NameRule(
       'volume',
-      pattern: r'^\.cellar/volumes/.+/\.v[0-9a-f]{16}(?:/.*)?$',
+      pattern: '^\\.cellar/volumes(?:/$_keyName)+/\\.v[0-9a-f]{16}(?:/.*)?\$',
       nameClass: NameClass.volumeInterior,
     ),
     NameRule(

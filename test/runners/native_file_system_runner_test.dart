@@ -66,6 +66,7 @@ import '../platform/native/file_system_stranger_battery.dart';
 import '../platform/native/file_system_volumes_battery.dart';
 import '../platform/native/file_system_walk_battery.dart';
 import '../platform/native/file_system_long_names_battery.dart';
+import '../platform/native/file_system_volume_names_battery.dart';
 import '../platform/native/file_system_write_temp_battery.dart';
 import '../platform/native/frozen_strings_battery.dart';
 import '../platform/native/file_system_a5_battery.dart';
@@ -168,6 +169,7 @@ void main() {
   registerFileSystemBigFolderTests();
   registerFileSystemWriteTempTests();
   registerFileSystemLongNamesTests();
+  registerFileSystemVolumeNamesTests();
   registerFrozenStringsTests();
   registerMaterializeBehaviorTests();
   registerPlaintextHandlesTests();

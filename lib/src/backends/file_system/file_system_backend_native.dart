@@ -2525,7 +2525,7 @@ class FileSystemBackend
   Future<void> _clearReserved(List<String> refused) async {
     if (!await _os.folderExists(_reservedFolder)) return;
     final changed = <String>{};
-    final kept = {for (final key in refused) '$_volumesFolder/$key'};
+    final kept = {for (final key in refused) _volumeFolder(key)};
     final files = <String>[];
     await for (final entry in _os.listFolder(
       _reservedFolder,
@@ -3917,7 +3917,8 @@ class FileSystemBackend
   static const String _trashFolderName = 'trash';
   static const String _stagingFolderName = 'staging';
 
-  /// The name of an incarnation folder: `.v` and 16 lower-case hex digits.
+  /// The name of an incarnation folder: `.v` and 16 lower-case hex digits. A
+  /// key's name never starts with a dot, so no key's folder is one.
   static final RegExp _incarnationName = RegExp(r'^\.v[0-9a-f]{16}$');
 
   String get _volumesFolder => '$_reservedFolder/$_volumesFolderName';
@@ -3932,7 +3933,13 @@ class FileSystemBackend
 
   /// The folder of the key's incarnations: every volume change of the key
   /// happens in it.
-  String _volumeFolder(String key) => '$_volumesFolder/$key';
+  String _volumeFolder(String key) => _volumeFolderOf(fsnames.pathOf(key));
+
+  /// The folder of the volume whose key has the names [names], named as an
+  /// object's folders are, so that two keys never share a folder on a disk
+  /// that folds case.
+  String _volumeFolderOf(List<String> names) =>
+      '$_volumesFolder/${names.join('/')}';
 
   late final VolumeHost _volumeHost = _FileSystemVolumes(this);
 
@@ -4005,12 +4012,17 @@ class FileSystemBackend
     checkNotDisposed();
     keys.validatePrefix(prefix);
     return _reading(prefix, () async {
-      final slash = prefix.lastIndexOf('/') + 1;
-      final relative = prefix.substring(0, slash);
+      final cut = prefix.lastIndexOf('/') + 1;
+      final full = prefix.substring(0, cut);
+      final startNames = full.isEmpty
+          ? const <String>[]
+          : fsnames.pathOf(full.substring(0, full.length - 1));
       final found = <String>{};
       // An incarnation is never entered: what an engine keeps in it is not a
-      // key. Any other folder may hold more keys below it.
-      Future<void> walk(String folder, String below) async {
+      // key. Any other folder may hold more keys below it. The names of a
+      // folder's path are the names its key is decoded from, split pieces
+      // included.
+      Future<void> walk(String folder, List<String> names) async {
         final folders = <FolderEntry>[];
         try {
           await for (final entry in _os.listFolder(folder, recursive: false)) {
@@ -4023,17 +4035,16 @@ class FileSystemBackend
         for (final entry in folders) {
           final name = _keyForm(entry.path).split('/').last;
           if (_incarnationName.hasMatch(name)) {
-            if (below.isNotEmpty) {
-              found.add(below.substring(0, below.length - 1));
-            }
+            final key = names.isEmpty ? null : fsnames.keyOf(names);
+            if (key != null) found.add(key);
           } else {
-            await walk(entry.path, '$below$name/');
+            await walk(entry.path, [...names, name]);
           }
         }
       }
 
-      final start = '$_volumesFolder/$relative';
-      if (await _os.folderExists(start)) await walk(start, relative);
+      final start = _volumeFolderOf(startNames);
+      if (await _os.folderExists(start)) await walk(start, startNames);
       return [
         for (final key in found.toList()..sort())
           if (key.startsWith(prefix)) key,
