@@ -1629,6 +1629,19 @@ Four rules govern how that schema moves and how tabs share it:
   (it created a `volumes` store until 2.0.0 was released; the unreleased step
   was folded into `reserved`). A new step is appended and
   `indexedDbSchemaVersion` bumped; an earlier released step is never edited.
+- **The database version is `schema * 1000`, and the versions above it are
+  repairs.** Schema 2 opens at version 2000 (`databaseVersionOf`), and
+  `schemaOf` reads a version back to its schema: 1.0.0's version 1 and the
+  unreleased version 2 both belong to schema 1. Each schema lists its stores
+  once (`indexedDbSchemaStores`, `files` included), and an upgrade creates only
+  the stores the database lacks, so a fresh database and a repair take one
+  path. A browser may leave an upgrade committed with nothing in it, so an open
+  at the schema's version that finds a store missing closes and opens at the
+  next version; a versionless open answers a VersionError; at a version ending
+  in 999 the repair stops with a typed error rather than cross into the next
+  schema. A database of a higher schema supersedes the name. The stores of a
+  schema are pinned in `tool/formats.yaml`, and the schema guard holds them to
+  the code.
 - **A connection closes itself when another needs to upgrade.** Every
   connection this package holds sets `onversionchange` to close, so a newer
   build in another tab upgrades instead of waiting for this tab to die.

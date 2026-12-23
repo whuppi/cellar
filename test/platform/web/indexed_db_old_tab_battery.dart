@@ -92,17 +92,24 @@ final _midOriginals = <JSObject, JSAny?>{};
 enum _MidMode { queued, synchronous, deleted, closed }
 
 /// Acts on the open connection [db] of [name] as [mode] says, inside a call.
-void _midAct(String name, _MidMode mode, JSObject db) {
+Future<void> _midAct(String name, _MidMode mode, JSObject db) {
+  final done = Completer<void>();
   switch (mode) {
     case _MidMode.queued || _MidMode.synchronous:
       _newerBuildUpgrades(name, mode, db);
+      done.complete();
     case _MidMode.deleted:
-      web.window.indexedDB.deleteDatabase(name);
+      final request = web.window.indexedDB.deleteDatabase(name);
+      void end(web.Event _) => done.complete();
+      request.onsuccess = end.toJS;
+      request.onerror = end.toJS;
     case _MidMode.closed:
       final connection = db as web.IDBDatabase;
       connection.close();
       connection.dispatchEvent(web.Event('close'));
+      done.complete();
   }
+  return done.future;
 }
 
 void _restoreMidCall() {
@@ -383,9 +390,10 @@ void _registerMidCallTests() {
           final b = IndexedDbBackend(databaseName: name);
           var fired = false;
           await seed(b);
+          var acted = Future<void>.value();
           _patchMidCall(name, nth, (db) {
             fired = true;
-            _midAct(name, mode, db);
+            acted = _midAct(name, mode, db);
           });
           var outcome = 'ok';
           try {
@@ -405,6 +413,12 @@ void _registerMidCallTests() {
           _restoreMidCall();
           final losing = mode == _MidMode.deleted || mode == _MidMode.closed;
           if (fired && losing) {
+            // The delete may end after the call: a write it lands in fails, and
+            // rightly, so the next write waits for it.
+            await acted.boundedStep(
+              const Duration(seconds: 20),
+              'the delete ends, n=$nth',
+            );
             try {
               await b
                   .write('after', Uint8List.fromList([1]))
@@ -688,8 +702,11 @@ void _registerLetGoTests() {
       }
       await saver.dispose();
       await other.dispose();
-      // The closed connection's probe, and the second cellar's versionless open
-      // of the VersionError it meets: at most two.
+      // One versionless open is the probe that the closed connection's
+      // versionchange starts: it asks what became of the name. A second is the
+      // second cellar's answer to its own VersionError, sent only when that
+      // cellar opens before the probe has found the name superseded; after
+      // that it is refused with no open. So one or two, never more.
       if (fired && ledger.probes > 2) {
         ledger.failures.add('probes ${ledger.probes}, want at most 2');
       }

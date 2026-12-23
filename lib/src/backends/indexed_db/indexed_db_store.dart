@@ -140,6 +140,10 @@ class _RawIndexedDbBackend
 
   bool _operationStarted = false;
 
+  /// Whether this backend's open now is a repair, one that waits for a
+  /// connection of this page's own build. It picks the words of the notice.
+  bool _repairing = false;
+
   web.IDBDatabase? _db;
 
   /// The commits of this instance that have completed and were counted.
@@ -290,9 +294,13 @@ class _RawIndexedDbBackend
       _databaseName,
       (opening) => _requestDb(failed, opening),
       notice: () => onNotice?.call(
-        'another tab of this application runs an older build and holds '
-        'the store "$_databaseName"; this open continues when that tab '
-        'closes or reloads.',
+        _repairing
+            ? 'another tab of this application holds the store '
+                  '"$_databaseName" open, so its repair waits; this open '
+                  'continues when that tab closes or reloads.'
+            : 'another tab of this application runs an older build and holds '
+                  'the store "$_databaseName"; this open continues when that '
+                  'tab closes or reloads.',
       ),
       heldWait: heldStoreWait,
       clock: _clock,
@@ -323,6 +331,7 @@ class _RawIndexedDbBackend
       final refusal = supersededOf(_databaseName);
       if (refusal != null) throw refusal;
       await awaitClosedConnections(_databaseName);
+      _repairing = version != databaseVersionOf(indexedDbSchemaVersion);
       var answer = await _openRound(version, failed, opening);
       if (answer.versionError) {
         answer = await _openRound(null, failed, opening);
@@ -1624,9 +1633,11 @@ class _RawIndexedDbBackend
         for (final blob in v.parts) {
           final JSObject reader = blob.stream().getReader();
           while (true) {
-            final result = await reader
-                .callMethod<JSPromise<JSObject>>('read'.toJS)
-                .toDart;
+            // A part's bytes may go with its database while the stream reads.
+            final result = await _reading(
+              key,
+              () => reader.callMethod<JSPromise<JSObject>>('read'.toJS).toDart,
+            );
             if (result.getProperty<JSBoolean>('done'.toJS).toDart) break;
             final bytes =
                 (result.getProperty<JSAny?>('value'.toJS)! as JSUint8Array)
@@ -2437,7 +2448,12 @@ class _RawIndexedDbBackend
       final noted = await noteConnection(destKey);
       for (var i = 0; i < v.parts.length; i++) {
         put.add(i);
-        await _putPartBlob(destKey, token, i, await _ownedPart(v.parts[i]));
+        await _putPartBlob(
+          destKey,
+          token,
+          i,
+          await _reading(sourceKey, () => _ownedPart(v.parts[i])),
+        );
       }
       await _queue.run(destKey, () async {
         final found = await _lookup(destKey);
@@ -2614,7 +2630,12 @@ class _RawIndexedDbBackend
       try {
         for (var i = 0; i < v.parts.length; i++) {
           put.add(i);
-          await _putPartBlob(destKey, token, i, await _ownedPart(v.parts[i]));
+          await _putPartBlob(
+            destKey,
+            token,
+            i,
+            await _reading(sourceKey, () => _ownedPart(v.parts[i])),
+          );
         }
         await _queue.runAll([sourceKey, destKey], () async {
           final sourceNow = await _readRecord(sourceKey);

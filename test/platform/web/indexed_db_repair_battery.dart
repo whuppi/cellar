@@ -19,6 +19,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
 
 import '../../fixtures/stores/indexed_db/format_1/at_1.0.0/fixture.dart'
     show defaultStackStore;
+import '../../harness/real_time.dart';
 import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_fixture_loader.dart';
@@ -99,6 +100,40 @@ Future<void> _worksOn(String name) async {
 }
 
 void _registerRepairStates() {
+  test('a repair that waits for another tab says so, in its own words, and '
+      'goes on when that tab lets go', () async {
+    final name = 'cellar_repair_${_repairDatabases++}';
+    await _makeDatabase(name, 2000, ['files']);
+    // A connection that ignores `versionchange`, as one in a long transaction
+    // does.
+    final open = Completer<web.IDBDatabase>();
+    final request = web.window.indexedDB.open(name);
+    request.onsuccess = ((web.Event _) {
+      open.complete(request.result as web.IDBDatabase);
+    }).toJS;
+    final holder = await open.future.boundedStep(
+      const Duration(seconds: 20),
+      'another tab opens the broken database',
+    );
+    final notices = <String>[];
+    final b = IndexedDbBackend(databaseName: name, onNotice: notices.add);
+    addTearDown(b.dispose);
+    final read = b.exists('k');
+    await givenTime(
+      const Duration(milliseconds: 1500),
+      stays: 'the repair is held',
+    );
+    expect(accessOfName(name), StoreAccess.heldByOlderBuild);
+    expect(notices, [contains('its repair waits')]);
+    expect(notices.single, isNot(contains('older build')));
+    holder.close();
+    expect(
+      await read.boundedStep(const Duration(seconds: 20), 'the read ends'),
+      isFalse,
+    );
+    expect(accessOfName(name), StoreAccess.free);
+  }, timeout: t(60));
+
   test('2000 with only files holding 1.0.0 objects: the old objects are read '
       'and the calls work', () async {
     final name = 'cellar_repair_${_repairDatabases++}';

@@ -1726,9 +1726,11 @@ Future<web.IDBDatabase> _createDatabase(
   } catch (error) {
     return Future<web.IDBDatabase>.error(failed(error));
   }
+  var created = false;
   request.onupgradeneeded = _guarded(completer, failed, (
     web.IDBVersionChangeEvent event,
   ) {
+    created = true;
     final db = request.result as web.IDBDatabase;
     for (final store in schema.stores) {
       checkIndexedDbStore(name, store.name, call: 'createObjectStore');
@@ -1753,6 +1755,24 @@ Future<web.IDBDatabase> _createDatabase(
   }, onFailure: () => request.transaction?.abort()).toJS;
   request.onsuccess = _guarded(completer, failed, (web.Event event) {
     final db = request.result as web.IDBDatabase;
+    // A database that stands at the copy's version already is kept only when
+    // it holds the source's stores: nothing is created in it, and no record is
+    // written into a database of another shape.
+    final names = db.objectStoreNames;
+    if (!created &&
+        (names.length != schema.stores.length ||
+            !schema.stores.every((store) => names.contains(store.name)))) {
+      db.close();
+      completer.completeError(
+        WriteError(
+          key,
+          cause:
+              'the copy destination $name stands at version ${schema.version} '
+              'without the stores of the source',
+        ),
+      );
+      return;
+    }
     connectionOpened(name, db, onVersionChange: () {});
     completer.complete(db);
   }).toJS;
