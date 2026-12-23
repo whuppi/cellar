@@ -241,9 +241,13 @@ final class _Recorder extends VolatileFileSystem {
   }
 
   @override
-  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait}) {
+  Future<StoreLock> lockFile(
+    String path, {
+    Duration wait = storeLockWait,
+    bool shared = false,
+  }) {
     log.add('lockFile($path)');
-    return super.lockFile(path, wait: wait);
+    return super.lockFile(path, wait: wait, shared: shared);
   }
 
   @override

@@ -245,6 +245,17 @@ const fileSystemFormat2_0 = StoreSpec(
       nameClass: NameClass.reserved,
     ),
     NameRule(
+      'changeKeyLock',
+      pattern: r'^\.cellar/locks/c[0-9a-f]$',
+      nameClass: NameClass.reserved,
+    ),
+    NameRule(
+      'pinKeyLock',
+      pattern: r'^\.cellar/locks/p[0-9a-f]$',
+      nameClass: NameClass.reserved,
+    ),
+
+    NameRule(
       'owner',
       pattern: r'^\.cellar/owners/[0-9a-f]{16}$',
       nameClass: NameClass.transient,

@@ -63,6 +63,7 @@ export 'src/core/other_writers.dart' show OtherWriters;
 export 'src/core/leftover_sweeper.dart' show LeftoverSweeper;
 export 'src/core/store_clearer.dart' show StoreClearer;
 export 'src/core/age_stamper.dart' show AgeStamper;
+export 'src/core/key_locks.dart' show KeyLock, KeyLockSpace, KeyLocks;
 export 'src/core/storage_persistence.dart'
     show PersistencePermission, StoragePersistence;
 export 'src/core/object_verifier.dart' show ObjectVerifier, VerifyOutcome;

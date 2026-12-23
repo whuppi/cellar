@@ -30,6 +30,7 @@ final class MapBackend with DisposeGuard implements StorageBackend {
     leftovers: null,
     ageStamps: null,
     clearer: null,
+    keyLocks: null,
   );
 
   @override

@@ -24,11 +24,29 @@ typedef Probe = ({String call, String owner, String property, bool excepted});
 
 /// Every call of the lock that has a name to look for.
 const List<Probe> supportProbes = <Probe>[
+  (
+    call: 'web construct AbortController',
+    owner: '',
+    property: 'AbortController',
+    excepted: false,
+  ),
   (call: 'web construct Blob', owner: '', property: 'Blob', excepted: false),
   (
     call: 'web construct MessageChannel',
     owner: '',
     property: 'MessageChannel',
+    excepted: false,
+  ),
+  (
+    call: 'web member AbortController.abort',
+    owner: 'AbortController.prototype',
+    property: 'abort',
+    excepted: false,
+  ),
+  (
+    call: 'web member AbortController.signal',
+    owner: 'AbortController.prototype',
+    property: 'signal',
     excepted: false,
   ),
   (
@@ -557,6 +575,18 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web static URL.revokeObjectURL',
     owner: 'URL',
     property: 'revokeObjectURL',
+    excepted: false,
+  ),
+  (
+    call: 'web type AbortController',
+    owner: '',
+    property: 'AbortController',
+    excepted: false,
+  ),
+  (
+    call: 'web type AbortSignal',
+    owner: '',
+    property: 'AbortSignal',
     excepted: false,
   ),
   (call: 'web type Blob', owner: '', property: 'Blob', excepted: false),

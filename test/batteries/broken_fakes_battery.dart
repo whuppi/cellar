@@ -97,6 +97,12 @@ Set<String> _allChecks() {
   ).checks) {
     names.add(check.name);
   }
+  for (final check in KeyLocksConformance(
+    create: () =>
+        (backend: InMemoryBackend(), openSecond: () async => InMemoryBackend()),
+  ).checks) {
+    names.add(check.name);
+  }
   return names;
 }
 
@@ -145,6 +151,17 @@ Future<Set<String>> _failuresOf(Fault fault) async {
       ),
       serialisesStreams: false,
       reportsProgress: false,
+    ).run(),
+  );
+  await collect(
+    KeyLocksConformance(
+      create: () {
+        final memory = InMemoryBackend();
+        return (
+          backend: BrokenBackend(memory, fault),
+          openSecond: () async => BrokenBackend(memory, fault),
+        );
+      },
     ).run(),
   );
   return failures;
@@ -469,6 +486,28 @@ final Map<Fault, Set<String>> _table = {
   },
   Fault.earlierStreamOverwritesLater: {
     'writes the streamed write that commits last wins when the later start commits later',
+  },
+  Fault.keyLockReentrant: {
+    'two exclusive takes in one instance: the second is refused',
+  },
+  Fault.keyLockSharedAsExclusive: {'shared holds of one key run together'},
+  Fault.keyLockOneSpace: {
+    'the change space and the pins space of one key never meet',
+  },
+  Fault.keyLockReleaseThrowsSecond: {
+    'a release twice does nothing, and a dispose releases no hold',
+  },
+  Fault.keyLockDisposeReleases: {
+    'a release twice does nothing, and a dispose releases no hold',
+  },
+  Fault.keyLockWaitIgnoresRelease: {
+    'a take that waits is granted once the other instance releases',
+  },
+  Fault.keyLockNoExclusion: {
+    'a shared and an exclusive hold of one key exclude each other across instances',
+  },
+  Fault.keyLockBlocksWrite: {
+    'a holder may call the backend on the key it holds',
   },
 };
 

@@ -83,6 +83,7 @@ import '../platform/web/indexed_db_reserved_space_battery.dart';
 import '../platform/web/indexed_db_stranger_battery.dart';
 import '../platform/web/indexed_db_persistence_battery.dart';
 import '../platform/web/indexed_db_storage_battery.dart';
+import '../platform/web/indexed_db_key_locks_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
 import '../platform/web/support_probe_battery.dart';
 import '../platform/web/volumes_battery.dart';
@@ -571,6 +572,7 @@ void runWebBatteries() {
   runIndexedDbPersistenceBattery();
   runIndexedDbReservedSpaceBattery();
   registerIndexedDbSpecTests();
+  registerIndexedDbKeyLocksTests();
   runIndexedDbStrangerBattery();
   runSupportProbeBattery();
   runTwoWritersBattery('IndexedDbBackend', () {

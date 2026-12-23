@@ -1131,16 +1131,17 @@ class VolatileFileSystem implements FileSystemOs {
   /// is not cellar takes none of its locks.
   bool ignoreLocks = false;
 
-  /// The paths whose lock is held now, by any backend built on this disk. A
+  /// The paths whose lock is held now, by any backend built on this disk, and
+  /// how each is held: [_exclusiveHold], or the number of shared holds. A
   /// state that [afterKill] or [crashStates] builds holds none, since every
   /// lock dies with its process.
-  final Set<String> _lockedPaths = {};
+  final Map<String, int> _lockedPaths = {};
 
   /// How many locks are held now.
   int get locksHeld => _lockedPaths.length;
 
   /// The paths of the locks held now.
-  Set<String> get heldLockPaths => Set.of(_lockedPaths);
+  Set<String> get heldLockPaths => _lockedPaths.keys.toSet();
 
   /// Creates the file when it is missing, as two mutations at most: the
   /// folders above it, then the file. A new file is created like any other: its
@@ -1151,6 +1152,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<StoreLock> lockFile(
     String path, {
     Duration wait = storeLockWait,
+    bool shared = false,
   }) async {
     await eventLoopTurn();
     _alive();
@@ -1168,7 +1170,15 @@ class VolatileFileSystem implements FileSystemOs {
     if (!lockSupported || ignoreLocks) return const NoStoreLock();
     return retryLock(path, wait, () async {
       _alive();
-      return _lockedPaths.add(path) ? _HeldLock(_lockedPaths, path) : null;
+      final held = _lockedPaths[path];
+      if (held == null) {
+        _lockedPaths[path] = shared ? 1 : _exclusiveHold;
+      } else if (shared && held > 0) {
+        _lockedPaths[path] = held + 1;
+      } else {
+        return null;
+      }
+      return _HeldLock(_lockedPaths, path, shared: shared);
     });
   }
 
@@ -1439,11 +1449,15 @@ final class _Rename extends _EntryOp {
   }
 }
 
-final class _HeldLock implements StoreLock {
-  _HeldLock(this._held, this._path);
+/// The count a lock holds a path with when it is exclusive.
+const int _exclusiveHold = -1;
 
-  final Set<String> _held;
+final class _HeldLock implements StoreLock {
+  _HeldLock(this._held, this._path, {required this.shared});
+
+  final Map<String, int> _held;
   final String _path;
+  final bool shared;
   bool _released = false;
 
   @override
@@ -1451,7 +1465,12 @@ final class _HeldLock implements StoreLock {
     await eventLoopTurn();
     if (_released) return;
     _released = true;
-    _held.remove(_path);
+    final count = _held[_path]! - 1;
+    if (shared && count > 0) {
+      _held[_path] = count;
+    } else {
+      _held.remove(_path);
+    }
   }
 }
 

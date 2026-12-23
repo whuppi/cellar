@@ -43,7 +43,9 @@ Every call the code makes outside the package, and the first version that has it
 | `argument IDBTransactionOptions.durability IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBDatabase.transaction |
 | `argument LockOptions.ifAvailable LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 | no data of its own; takes the version of LockManager.request |
 | `argument LockOptions.mode LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 | no data of its own; takes the version of LockManager.request |
+| `argument LockOptions.signal LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 | no data of its own; takes the version of LockManager.request |
 | `argument StreamPipeOptions.preventAbort ReadableStream.pipeTo` | `api.ReadableStream.pipeTo` | 59 | 59 | 100 | 10.1 | 10.3 | 79 | 46 | 7.0 | 59 | 100 | no data of its own; takes the version of ReadableStream.pipeTo |
+| `construct AbortController` | `api.AbortController.AbortController` | 66 | 66 | 57 | 12.1 | 12.2 | 16 | 53 | 9.0 | 66 | 57 |  |
 | `construct Blob` | `api.Blob.Blob` | 20 | 25 | 13 | 6 | 6 | 12 | 12 | 1.5 | 4.4 | 14 |  |
 | `construct BlobPropertyBag` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
 | `construct FileSystemGetDirectoryOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
@@ -55,6 +57,8 @@ Every call the code makes outside the package, and the first version that has it
 | `construct LockOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
 | `construct MessageChannel` | `api.MessageChannel.MessageChannel` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
 | `construct StreamPipeOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `member AbortController.abort` | `api.AbortController.abort` | 66 | 66 | 57 | 12.1 | 12.2 | 16 | 53 | 9.0 | 66 | 57 |  |
+| `member AbortController.signal` | `api.AbortController.signal` | 66 | 66 | 57 | 12.1 | 12.2 | 16 | 53 | 9.0 | 66 | 57 |  |
 | `member Blob.arrayBuffer` | `api.Blob.arrayBuffer` | 76 | 76 | 69 | 14 | 14.5 | 79 | 63 | 12.0 | 76 | 79 |  |
 | `member Blob.size` | `api.Blob.size` | 5 | 18 | 4 | 6 | 6 | 12 | 11 | 1.0 | 4.4 | 4 |  |
 | `member Blob.slice` | `api.Blob.slice` | 21 | 25 | 13 | 7 | 7 | 12 | 12 | 1.5 | 4.4 | 14 |  |
@@ -147,6 +151,8 @@ Every call the code makes outside the package, and the first version that has it
 | `static IDBKeyRange.bound` | `api.IDBKeyRange.bound_static` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `static URL.createObjectURL` | `api.URL.createObjectURL_static` | 19 | 25 | 19 | 6 | 6 | 12 | 15 | 1.5 | 4.4 | 19 |  |
 | `static URL.revokeObjectURL` | `api.URL.revokeObjectURL_static` | 19 | 25 | 19 | 6 | 6 | 12 | 15 | 1.5 | 4.4 | 19 |  |
+| `type AbortController` | `api.AbortController` | 66 | 66 | 57 | 12.1 | 12.2 | 16 | 53 | 9.0 | 66 | 57 |  |
+| `type AbortSignal` | `api.AbortSignal` | 66 | 66 | 57 | 11.1 | 11.3 | 16 | 53 | 9.0 | 66 | 57 |  |
 | `type Blob` | `api.Blob` | 5 | 18 | 4 | 6 | 6 | 12 | 11 | 1.0 | 4.4 | 4 |  |
 | `type BlobPropertyBag` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
 | `type DOMException` | `api.DOMException` | 1 | 18 | 1 | 1 | 1 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |

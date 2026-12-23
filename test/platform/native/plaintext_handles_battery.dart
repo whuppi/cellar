@@ -108,6 +108,7 @@ final class _FailOnceStore extends ForwardingBackend
     leftovers: inner.capabilities.leftovers,
     ageStamps: inner.capabilities.ageStamps,
     clearer: null,
+    keyLocks: null,
   );
 
   @override

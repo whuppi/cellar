@@ -54,13 +54,14 @@ final class _Disk extends VolatileFileSystem {
   Future<StoreLock> lockFile(
     String path, {
     Duration wait = storeLockWait,
+    bool shared = false,
   }) async {
     final action = beforeLockAfterCopy;
     if (action != null && locksHeldAtCopy.isNotEmpty) {
       beforeLockAfterCopy = null;
       await action();
     }
-    return super.lockFile(path, wait: wait);
+    return super.lockFile(path, wait: wait, shared: shared);
   }
 }
 

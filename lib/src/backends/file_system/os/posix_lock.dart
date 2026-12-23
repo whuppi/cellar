@@ -82,8 +82,9 @@ final class LockOpenFailed implements Exception {
 /// `O_RDWR` is 2 in `fcntl.h` on Linux, Android and Apple platforms.
 const int _openReadWrite = 2;
 
-/// `LOCK_EX`, `LOCK_NB` and `LOCK_UN` in `sys/file.h`, the same on Linux,
-/// Android and Apple platforms.
+/// `LOCK_SH`, `LOCK_EX`, `LOCK_NB` and `LOCK_UN` in `sys/file.h`, the same on
+/// Linux, Android and Apple platforms.
+const int _lockShared = 1;
 const int _lockExclusive = 2;
 const int _lockNonBlocking = 4;
 const int _lockUnlock = 8;
@@ -94,11 +95,16 @@ const int _interrupted = 4;
 /// The most times a call interrupted by a signal is made again.
 const int _interruptedTries = 16;
 
-/// Takes an exclusive lock on the file at [path] without waiting. Answers null
-/// when another holds it. Throws [LockOpenFailed] when the file cannot be
-/// opened, [LockUnsupported] when the filesystem has no file locks, and a
-/// [FileSystemException] for any other failure.
-StoreLock? tryFlock(String path, PosixLockNumbers numbers) {
+/// Takes a lock on the file at [path] without waiting: shared when [shared],
+/// else exclusive. Answers null when another holds it in the way. Throws
+/// [LockOpenFailed] when the file cannot be opened, [LockUnsupported] when the
+/// filesystem has no file locks, and a [FileSystemException] for any other
+/// failure.
+StoreLock? tryFlock(
+  String path,
+  PosixLockNumbers numbers, {
+  bool shared = false,
+}) {
   final native = path.toNativeUtf8();
   try {
     // `open` is called with two arguments, since a variadic C function called
@@ -110,7 +116,8 @@ StoreLock? tryFlock(String path, PosixLockNumbers numbers) {
     }
     var code = 0;
     for (var attempt = 0; attempt < _interruptedTries; attempt++) {
-      if (_flock(fd, _lockExclusive | _lockNonBlocking) == 0) {
+      final mode = shared ? _lockShared : _lockExclusive;
+      if (_flock(fd, mode | _lockNonBlocking) == 0) {
         return _Flock(fd);
       }
       code = posixErrno();

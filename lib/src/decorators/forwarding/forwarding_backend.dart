@@ -34,6 +34,10 @@ import 'package:cellar/src/core/write_options.dart';
 /// or renames keys, or rewrites the stored bytes) overrides [capabilities]
 /// with `conditions: false` or handles the conditions itself.
 ///
+/// `keyLocks` is null here even though this layer forwards the keys: a
+/// subclass may rename keys, and a lock of a renamed key would exclude the
+/// wrong object. A subclass that keeps the keys passes `keyLocks` through.
+///
 /// Handles are one of those capabilities: `materialize` is no method of
 /// [StorageBackend], so a decorator whose objects keep the keys and bytes of
 /// [inner] passes `materializer: inner.capabilities.materializer` through,
@@ -67,6 +71,7 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
     leftovers: inner.capabilities.leftovers,
     ageStamps: inner.capabilities.ageStamps,
     clearer: inner.capabilities.clearer,
+    keyLocks: null,
   );
 
   @override

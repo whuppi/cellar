@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
+import 'package:cellar/src/core/key_locks.dart';
 import 'package:web/web.dart' as web;
 
 /// The Web Lock name of the live handles of the backend object [instance] of
@@ -24,19 +25,33 @@ String copyLockName(String databaseName, String database) =>
     'cellar c ${Uri.encodeComponent(databaseName)} '
     '${Uri.encodeComponent(database)}';
 
+/// The longest a key lock's take waits. It equals the filesystem's default
+/// lock wait.
+const Duration keyLockWait = Duration(seconds: 30);
+
+/// The Web Lock name of the hold of [key] in [space] of the database
+/// [databaseName]. The key is encoded, so no key can read as another name.
+String keyLockName(String databaseName, KeyLockSpace space, String key) =>
+    'cellar k ${Uri.encodeComponent(databaseName)} ${space.name} '
+    '${Uri.encodeComponent(key)}';
+
 /// Takes the lock [name] of [locks], shared or exclusive, and keeps it until
 /// the function it answers is called, or answers null when [ifAvailable] and
-/// the lock is held. Calling that function ends the hold and returns the
-/// request's own promise, which settles only once the browser has released the
-/// lock: the spec queues the release on the lock task queue when the callback's
-/// promise settles, and the request's promise settles after it. A caller that
-/// awaits the returned future therefore finds the lock free. The browser also
-/// releases it when the document unloads or the worker ends.
+/// the lock is held. The spec refuses a [signal] with [ifAvailable], so a
+/// caller passes one only when it waits. An abort of [signal] while the request waits makes the
+/// returned future fail and grants nothing; once the lock is granted the abort
+/// has no effect. Calling that function ends the hold and returns the request's
+/// own promise, which settles only once the browser has released the lock: the
+/// spec queues the release on the lock task queue when the callback's promise
+/// settles, and the request's promise settles after it. A caller that awaits
+/// the returned future therefore finds the lock free. The browser also releases
+/// it when the document unloads or the worker ends.
 Future<Future<void> Function()?> holdLock(
   web.LockManager locks,
   String name, {
   bool ifAvailable = false,
   bool shared = false,
+  web.AbortSignal? signal,
 }) {
   final granted = Completer<Future<void> Function()?>();
   final release = Completer<void>();
@@ -46,28 +61,35 @@ Future<Future<void> Function()?> holdLock(
       granted.complete(null);
       return null;
     }
+    if (granted.isCompleted) {
+      // The caller has already failed on this request, so nobody will release
+      // a grant it hands out: it ends here, at once.
+      return null;
+    }
     granted.complete(() {
       if (!release.isCompleted) release.complete();
       return requested;
     });
     return release.future.then<JSAny?>((_) => null).toJS;
   }).toJS;
-  requested = locks
-      .request(
-        name,
-        web.LockOptions(
-          mode: shared ? 'shared' : 'exclusive',
-          ifAvailable: ifAvailable,
-        ),
-        callback,
-      )
-      .toDart
-      .then<void>(
-        (_) {},
-        onError: (Object error, StackTrace stack) {
-          if (!granted.isCompleted) granted.completeError(error, stack);
-        },
-      );
+  final mode = shared ? 'shared' : 'exclusive';
+  final request = signal == null
+      ? locks.request(
+          name,
+          web.LockOptions(mode: mode, ifAvailable: ifAvailable),
+          callback,
+        )
+      : locks.request(
+          name,
+          web.LockOptions(mode: mode, signal: signal),
+          callback,
+        );
+  requested = request.toDart.then<void>(
+    (_) {},
+    onError: (Object error, StackTrace stack) {
+      if (!granted.isCompleted) granted.completeError(error, stack);
+    },
+  );
   unawaited(requested);
   return granted.future;
 }

@@ -5,8 +5,10 @@ import 'package:test/test.dart';
 
 import '../harness/timeouts.dart';
 
-/// The eight abilities a scope asks of a backend, by the name of their
-/// `BackendCapabilities` field.
+/// The abilities a scope asks of a backend, by the name of their
+/// `BackendCapabilities` field. `keyLocks` is not one of them: a scope never
+/// asks for a key lock, a backend's null for it is always a correct answer, and
+/// its law is the key-locks suite in `lib/src/testing/`.
 const List<String> _abilities = [
   'volumes',
   'mover',

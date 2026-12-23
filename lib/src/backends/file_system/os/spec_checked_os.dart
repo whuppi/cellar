@@ -244,9 +244,13 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   }
 
   @override
-  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait}) {
+  Future<StoreLock> lockFile(
+    String path, {
+    Duration wait = storeLockWait,
+    bool shared = false,
+  }) {
     _check(path, 'lockFile');
-    return _inner.lockFile(path, wait: wait);
+    return _inner.lockFile(path, wait: wait, shared: shared);
   }
 
   @override

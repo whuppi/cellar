@@ -25,6 +25,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     leftovers: null,
     ageStamps: inner.capabilities.ageStamps,
     clearer: null,
+    keyLocks: null,
   );
 
   int _writes = 0;

@@ -18,6 +18,19 @@ abstract interface class StoreLock {
   Future<void> release();
 }
 
+/// The store is busy: another hold excluded the lock for the whole wait. Only
+/// [retryLock] throws it, so a caller that waits for nothing can tell a held
+/// lock from any other failure.
+final class LockBusy extends FileSystemException {
+  /// The lock of [path] was held for [wait].
+  LockBusy(String path, Duration wait)
+    : super(
+        'The store is busy: another instance holds the lock for '
+        '${wait.inMilliseconds} ms',
+        path,
+      );
+}
+
 /// What a lock request answers where the system has no file locks: it holds
 /// nothing.
 final class NoStoreLock implements StoreLock {
@@ -45,11 +58,7 @@ Future<StoreLock> retryLock(
     final lock = await attempt();
     if (lock != null) return lock;
     if (systemClock.monotonic() - started >= wait) {
-      throw FileSystemException(
-        'The store is busy: another instance holds the lock for '
-        '${wait.inMilliseconds} ms',
-        path,
-      );
+      throw LockBusy(path, wait);
     }
     await Future<void>.delayed(pause);
     pause = pause * 2 > longest ? longest : pause * 2;

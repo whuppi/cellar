@@ -34,6 +34,7 @@ class PosixFileSystemOs extends DefaultFileSystemOs {
   Future<StoreLock> lockFile(
     String path, {
     Duration wait = storeLockWait,
+    bool shared = false,
   }) async {
     // The file is opened first. A file that is not there is created through
     // `dart:io` and opened once more: `open` is variadic in C, and the lock
@@ -46,12 +47,12 @@ class PosixFileSystemOs extends DefaultFileSystemOs {
     try {
       return await retryLock(path, wait, () async {
         try {
-          return tryFlock(path, lockNumbers);
+          return tryFlock(path, lockNumbers, shared: shared);
         } on LockOpenFailed catch (failed) {
           if (created) throw failed.error;
           created = true;
           await createLockFile(path);
-          return tryFlock(path, lockNumbers);
+          return tryFlock(path, lockNumbers, shared: shared);
         }
       });
     } on LockOpenFailed catch (failed) {

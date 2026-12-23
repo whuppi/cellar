@@ -218,6 +218,7 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   Future<StoreLock> lockFile(
     String path, {
     Duration wait = storeLockWait,
+    bool shared = false,
   }) async {
     var created = false;
     Future<StoreLock?> tryOpenAndLock() async {
@@ -231,7 +232,11 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
         return tryOpenAndLock();
       }
       try {
-        await handle.lock(FileLock.exclusive, _lockedByte, _lockedByte + 1);
+        await handle.lock(
+          shared ? FileLock.shared : FileLock.exclusive,
+          _lockedByte,
+          _lockedByte + 1,
+        );
       } on FileSystemException catch (error, stack) {
         await handle.close();
         if (error.osError?.errorCode == lockViolation) return null;

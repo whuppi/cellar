@@ -465,6 +465,7 @@ final class _RecordingBackend extends ForwardingBackend implements ObjectMover {
     leftovers: inner.capabilities.leftovers,
     ageStamps: inner.capabilities.ageStamps,
     clearer: inner.capabilities.clearer,
+    keyLocks: null,
   );
 
   @override

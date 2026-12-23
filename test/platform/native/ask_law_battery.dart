@@ -817,6 +817,7 @@ final class _BestEffortWrapper extends ForwardingBackend {
     leftovers: inner.capabilities.leftovers,
     ageStamps: inner.capabilities.ageStamps,
     clearer: null,
+    keyLocks: null,
   );
 }
 

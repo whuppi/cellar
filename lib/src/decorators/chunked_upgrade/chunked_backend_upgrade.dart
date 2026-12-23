@@ -137,6 +137,7 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     leftovers: _leftovers,
     ageStamps: null,
     clearer: null,
+    keyLocks: null,
   );
 
   // ── Old records ─────────────────────────────────────────────────────

@@ -41,7 +41,7 @@ import 'package:cellar/src/core/clock.dart';
 import 'package:cellar/src/core/durability.dart';
 
 export 'package:cellar/src/backends/file_system/os/store_lock.dart'
-    show NoStoreLock, StoreLock, retryLock, storeLockWait;
+    show LockBusy, NoStoreLock, StoreLock, retryLock, storeLockWait;
 
 /// Size and modification time of a file.
 final class FileFacts {
@@ -309,10 +309,12 @@ abstract interface class FileSystemOs {
   /// meanwhile leaves the old bytes or the new ones, never an empty file.
   Future<void> overwriteFile(String path, Uint8List bytes);
 
-  /// Opens the file at [path] and takes an exclusive lock on it that every
-  /// instance on the machine sees, in this process and in others; a file that
-  /// is not there is created first, with the folders above it, and opened once
-  /// more. The lock is the file's, never the
+  /// Opens the file at [path] and takes a lock on it that every instance on the
+  /// machine sees, in this process and in others: exclusive, or shared when
+  /// [shared] (shared locks run together, an exclusive one is alone). A file
+  /// that is not there is created first, with the folders above it, and opened
+  /// once more. The lock belongs to the open file, so two isolates of one
+  /// process exclude each other too. The lock is the file's, never the
   /// content's: the file stays readable and writable through other handles.
   ///
   /// It never blocks the isolate: it asks without waiting and, while the lock
@@ -323,7 +325,11 @@ abstract interface class FileSystemOs {
   ///
   /// A lock file is never deleted: a lock on a file that another instance
   /// deleted while it held it open would exclude nobody.
-  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait});
+  Future<StoreLock> lockFile(
+    String path, {
+    Duration wait = storeLockWait,
+    bool shared = false,
+  });
 
   /// False once [lockFile] found that the system has no file locks here.
   bool get lockSupported;

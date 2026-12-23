@@ -8,6 +8,9 @@
 /// - `ConditionsConformance`: conditional changes (`ifAbsent`, `ifMatch`) and
 ///   the etags they rest on, over a stack that checks them or one that
 ///   refuses them.
+/// - `KeyLocksConformance`: the locks on keys (`capabilities.keyLocks`) that
+///   hold between two instances of one store. A backend that offers none
+///   passes every check as not applicable.
 /// - `SameKeyConformance`: operations on one key at the same time. A read
 ///   that has started ends on one whole object, and the write that commits
 ///   last leaves one whole object, never a mix of two. Its `serialisesStreams`
@@ -46,6 +49,8 @@ library;
 
 export 'src/testing/conditions_conformance.dart'
     show ConditionsConformance, ConditionsStack;
+export 'src/testing/key_locks_conformance.dart'
+    show KeyLocksConformance, KeyLocksStack;
 export 'src/testing/memory_part_store.dart' show MemoryPartStore;
 export 'src/testing/identity_conformance.dart' show IdentityConformance;
 export 'src/testing/contract_check.dart' show CheckOutcome, ContractCheck;

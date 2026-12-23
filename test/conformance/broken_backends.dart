@@ -274,6 +274,32 @@ enum Fault {
   /// waits, and is applied after the later stream commits, so the earlier
   /// start overwrites the later one.
   earlierStreamOverwritesLater,
+
+  /// A second exclusive take in the same instance is granted, as if the
+  /// instance's own hold did not count.
+  keyLockReentrant,
+
+  /// A shared take is held exclusive.
+  keyLockSharedAsExclusive,
+
+  /// The change and pins spaces of a key are one lock.
+  keyLockOneSpace,
+
+  /// A second release of one hold throws.
+  keyLockReleaseThrowsSecond,
+
+  /// A dispose releases the holds its instance took.
+  keyLockDisposeReleases,
+
+  /// A take that waits answers null at once when the lock is held, and is
+  /// never granted after the holder releases.
+  keyLockWaitIgnoresRelease,
+
+  /// A hold excludes no other instance.
+  keyLockNoExclusion,
+
+  /// A write of a key its instance holds in the change space fails.
+  keyLockBlocksWrite,
 }
 
 /// An [InMemoryBackend] with one [Fault] wired in. Every promise it does not
@@ -442,8 +468,20 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
       leftovers: null,
       ageStamps: null,
       clearer: null,
+      keyLocks: _offersKeyLocks ? _keyLocks : null,
     );
   }
+
+  /// Whether this backend offers key locks: the control and the key-lock
+  /// faults do, every other fault offers none.
+  bool get _offersKeyLocks =>
+      fault == Fault.none || fault.name.startsWith('keyLock');
+
+  late final _FaultKeyLocks _keyLocks = _FaultKeyLocks(
+    this,
+    _tableOf(_memory),
+    fault,
+  );
 
   @override
   Future<void> write(
@@ -453,6 +491,10 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   ]) async {
     checkNotDisposed();
     if (_dropped(key)) return;
+    if (fault == Fault.keyLockBlocksWrite &&
+        _tableOf(_memory).holds.any((hold) => hold.name == 'change $key')) {
+      throw WriteError(key, cause: 'the key is held');
+    }
     key = _stored(key);
     _mutations.begin();
     try {
@@ -1337,7 +1379,119 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
       throw StateError('dispose called twice');
     }
     _closed = true;
+    if (_offersKeyLocks) _keyLocks.disposed();
     markDisposed();
+  }
+}
+
+/// The key-lock table of one in-memory store, shared by every instance over it.
+final class _KeyLockTable {
+  final List<_KeyHold> holds = [];
+  final List<Completer<void>> waiting = [];
+
+  bool blocks(
+    String name,
+    bool exclusive,
+    Object owner, {
+    required bool reentrant,
+  }) => holds.any(
+    (hold) =>
+        hold.name == name &&
+        (exclusive || hold.exclusive) &&
+        !(reentrant && identical(hold.owner, owner)),
+  );
+
+  void release(_KeyHold hold) {
+    holds.remove(hold);
+    for (final waiter in waiting) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+    waiting.clear();
+  }
+}
+
+final Expando<_KeyLockTable> _keyLockTables = Expando<_KeyLockTable>(
+  'key lock table',
+);
+
+_KeyLockTable _tableOf(InMemoryBackend memory) =>
+    _keyLockTables[memory] ??= _KeyLockTable();
+
+final class _KeyHold {
+  _KeyHold(this.name, this.exclusive, this.owner);
+
+  final String name;
+  final bool exclusive;
+  final Object owner;
+}
+
+/// The key locks of one [BrokenBackend] with its [Fault] wired in.
+final class _FaultKeyLocks implements KeyLocks {
+  _FaultKeyLocks(this._owner, this._table, this._fault);
+
+  final Object _owner;
+  final _KeyLockTable _table;
+  final Fault _fault;
+  final List<_KeyHold> _mine = [];
+
+  @override
+  Future<KeyLock?> take(
+    String key,
+    KeyLockSpace space, {
+    required bool exclusive,
+    required bool wait,
+  }) async {
+    final name = _fault == Fault.keyLockOneSpace ? key : '${space.name} $key';
+    final mode = exclusive || _fault == Fault.keyLockSharedAsExclusive;
+    final reentrant = _fault == Fault.keyLockReentrant;
+    while (_fault != Fault.keyLockNoExclusion &&
+        _table.blocks(name, mode, _owner, reentrant: reentrant)) {
+      if (!wait || _fault == Fault.keyLockWaitIgnoresRelease) return null;
+      final woken = Completer<void>();
+      _table.waiting.add(woken);
+      await woken.future;
+    }
+    final hold = _KeyHold(name, mode, _owner);
+    _table.holds.add(hold);
+    _mine.add(hold);
+    return _FaultKeyHold(this, hold);
+  }
+
+  void releaseHold(_KeyHold hold) {
+    _mine.remove(hold);
+    _table.release(hold);
+  }
+
+  bool get throwsOnSecondRelease => _fault == Fault.keyLockReleaseThrowsSecond;
+
+  /// The holds of the owner end with it, for the one fault that breaks the
+  /// promise that a dispose releases no hold.
+  void disposed() {
+    if (_fault != Fault.keyLockDisposeReleases) return;
+    for (final hold in List.of(_mine)) {
+      releaseHold(hold);
+    }
+  }
+}
+
+final class _FaultKeyHold implements KeyLock {
+  _FaultKeyHold(this._locks, this._hold);
+
+  final _FaultKeyLocks _locks;
+  final _KeyHold _hold;
+  bool _released = false;
+
+  @override
+  bool get holds => true;
+
+  @override
+  Future<void> release() async {
+    if (_released) {
+      if (_locks.throwsOnSecondRelease) throw StateError('released twice');
+      return;
+    }
+    _released = true;
+    _locks.releaseHold(_hold);
   }
 }
 

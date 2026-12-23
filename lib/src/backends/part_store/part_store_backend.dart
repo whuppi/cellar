@@ -164,6 +164,7 @@ class PartStoreBackend
     leftovers: _leftovers,
     ageStamps: _conditional ? this : null,
     clearer: this,
+    keyLocks: null,
   );
 
   // ── The format mark ─────────────────────────────────────────────────

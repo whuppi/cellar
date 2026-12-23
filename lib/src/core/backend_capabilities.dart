@@ -1,4 +1,5 @@
 import 'package:cellar/src/core/age_stamper.dart';
+import 'package:cellar/src/core/key_locks.dart';
 import 'package:cellar/src/core/leftover_sweeper.dart';
 import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_mover.dart';
@@ -35,6 +36,7 @@ final class BackendCapabilities {
     required this.leftovers,
     required this.ageStamps,
     required this.clearer,
+    required this.keyLocks,
   });
 
   /// A backend that offers nothing beyond the contract.
@@ -53,7 +55,8 @@ final class BackendCapabilities {
       persistence = null,
       leftovers = null,
       ageStamps = null,
-      clearer = null;
+      clearer = null,
+      keyLocks = null;
 
   /// The host of volumes, or null when this backend cannot hold a space an
   /// engine opens in place.
@@ -121,4 +124,10 @@ final class BackendCapabilities {
   /// objects and the known volumes, and its doc says so. A wrapper offers its
   /// inner backend's object, unchanged.
   final StoreClearer? clearer;
+
+  /// The locks on keys that hold between instances of this store, or null
+  /// when this backend cannot offer them. A wrapper offers its inner
+  /// backend's object only when its keys are the inner backend's keys. The
+  /// `ForwardingBackend` offers null, since a subclass may rename keys.
+  final KeyLocks? keyLocks;
 }

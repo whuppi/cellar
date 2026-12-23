@@ -186,6 +186,8 @@ class EncryptedBackend
       final inner? => _EncryptedClearer(this, inner),
       null => null,
     },
+    // The keys are the inner backend's keys: this layer changes the bytes only.
+    keyLocks: _inner.capabilities.keyLocks,
   );
 
   final StorageBackend _inner;

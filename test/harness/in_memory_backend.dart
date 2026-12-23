@@ -49,6 +49,7 @@ class InMemoryBackend
     leftovers: null,
     ageStamps: this,
     clearer: null,
+    keyLocks: null,
   );
 
   /// An etag no record has had before.

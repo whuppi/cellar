@@ -124,6 +124,7 @@ final class _RacingBackend extends ForwardingBackend {
       leftovers: c.leftovers,
       ageStamps: stamps,
       clearer: null,
+      keyLocks: null,
     );
   }
 }

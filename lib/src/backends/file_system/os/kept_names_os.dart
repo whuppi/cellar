@@ -627,8 +627,14 @@ final class KeptNamesOs implements FileSystemOs {
       _create(path, (canonical) => _inner.overwriteFile(canonical, bytes));
 
   @override
-  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait}) =>
-      _create(path, (canonical) => _inner.lockFile(canonical, wait: wait));
+  Future<StoreLock> lockFile(
+    String path, {
+    Duration wait = storeLockWait,
+    bool shared = false,
+  }) => _create(
+    path,
+    (canonical) => _inner.lockFile(canonical, wait: wait, shared: shared),
+  );
 
   @override
   bool get lockSupported => _inner.lockSupported;

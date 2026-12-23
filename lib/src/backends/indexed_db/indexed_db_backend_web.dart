@@ -15,6 +15,7 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_door.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_key_locks.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_record.dart';
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
@@ -31,6 +32,7 @@ import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/key_locks.dart';
 import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/leftover_sweeper.dart';
@@ -201,7 +203,20 @@ class IndexedDbBackend
     leftovers: this,
     ageStamps: _raw,
     clearer: this,
+    keyLocks: _keyLocksOffer(),
   );
+
+  /// The key locks of this database, or null where the page has no lock
+  /// manager (a page that is not a secure context, or an old browser).
+  KeyLocks? _keyLocksOffer() {
+    final locks = globalLockManager();
+    if (locks == null) return null;
+    return IndexedDbKeyLocks(
+      locks: locks,
+      databaseName: _raw.databaseName,
+      checkNotDisposed: checkNotDisposed,
+    );
+  }
 
   final BrowserPersistence _persistence = browserPersistence();
 

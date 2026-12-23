@@ -21,6 +21,7 @@ import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
 import 'package:cellar/src/format/name_check.dart' show ruleFor;
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
+import 'package:cellar/src/backends/file_system/file_system_key_locks.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/kept_names_os.dart';
 import 'package:cellar/src/backends/file_system/os/native_io.dart';
@@ -37,6 +38,7 @@ import 'package:cellar/src/core/storage_persistence.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/key_hash.dart';
+import 'package:cellar/src/core/key_locks.dart';
 import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/store_clearer.dart';
@@ -271,7 +273,25 @@ class FileSystemBackend
     leftovers: this,
     ageStamps: this,
     clearer: this,
+    keyLocks: _keyLocks,
   );
+
+  late final KeyLocks _keyLocks = FileSystemKeyLocks(
+    os: _os,
+    lockWait: _lockWait,
+    pathOf: _keyLockPath,
+    typed: _writeTyped,
+    opening: _startOpening,
+    noticeMissingLocks: _noticeMissingLocks,
+    checkNotDisposed: checkNotDisposed,
+  );
+
+  /// The lock file of a key's hold: the reserved folder's `c` files for the
+  /// change space and `p` files for the pins, one of sixteen by [_stripeOf].
+  String _keyLockPath(KeyLockSpace space, String key) =>
+      '$_reservedFolder/locks/'
+      '${space == KeyLockSpace.change ? 'c' : 'p'}'
+      '${_stripeOf(key).toRadixString(16)}';
 
   late final PersistencePermission _persistence = _FileSystemPersistence(this);
 

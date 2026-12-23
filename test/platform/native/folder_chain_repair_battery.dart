@@ -297,8 +297,9 @@ final class LockLogDisk extends VolatileFileSystem {
   Future<StoreLock> lockFile(
     String path, {
     Duration wait = storeLockWait,
+    bool shared = false,
   }) async {
-    final lock = await super.lockFile(path, wait: wait);
+    final lock = await super.lockFile(path, wait: wait, shared: shared);
     return _LoggedLock(this, path, lock);
   }
 }
