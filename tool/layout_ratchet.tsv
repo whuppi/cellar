@@ -85,7 +85,7 @@ SIZE	lib/src/backends/indexed_db/indexed_db_backend_web.dart	non-doc lines	1790
 SIZE	lib/src/backends/indexed_db/indexed_db_store.dart	non-doc lines	3021
 SIZE	lib/src/backends/part_store/part_store_backend.dart	non-doc lines	1399
 SIZE	lib/src/cellar/cellar.dart	non-doc lines	1219
-SIZE	lib/src/cellar/lifecycle/lifecycle_runner.dart	non-doc lines	1358
+SIZE	lib/src/cellar/lifecycle/lifecycle_runner.dart	non-doc lines	1372
 SIZE	lib/src/cellar/storage_scope.dart	non-doc lines	914
 SIZE	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	non-doc lines	1261
 SIZE	lib/src/decorators/encrypted/encrypted_backend.dart	non-doc lines	1243

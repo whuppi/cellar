@@ -168,12 +168,16 @@ class LifecycleRunner {
 
   /// Register a bucket. Called by `Cellar` on every bucket; one with no
   /// [lifecycle] has no rules, and the runner counts it and sweeps its
-  /// backend's leftovers when that capability is offered.
+  /// backend's leftovers when that capability is offered. A timer runs only
+  /// when a bucket has rules: a pending timer keeps a program alive that has
+  /// ended its own work, so without rules the sweep waits for the bucket's
+  /// next use (see [_sweepWhenDue]).
   void register(String name, StorageScope scope, Lifecycle? lifecycle) {
     _buckets[name]?.stopListening?.call();
     _buckets[name]?.stateTimer?.cancel();
     _buckets[name]?.scope.writeStamp = null;
-    final bucket = _Bucket(name, scope, lifecycle);
+    final bucket = _Bucket(name, scope, lifecycle)
+      ..sweptAt = _clock.monotonic();
     bucket.stopListening = scope.storedBytes?.listen(
       (report) => _onReport(bucket, report),
     );
@@ -238,6 +242,7 @@ class LifecycleRunner {
   }
 
   void _onReport(_Bucket bucket, StoredBytesReport report) {
+    _sweepWhenDue(bucket);
     switch (report) {
       case StoredBytesChanged():
         bucket.open.remove(report.key);
@@ -264,10 +269,11 @@ class LifecycleRunner {
 
   /// The application read [key] of the registered bucket [name]: sets its
   /// mark when the bucket's order is `EvictionOrder.unreadFirst`. Synchronous,
-  /// stores nothing and calls no store.
+  /// and stores nothing itself.
   void noteRead(String name, String key) {
     final bucket = _buckets[name];
     if (bucket == null || _disposing) return;
+    _sweepWhenDue(bucket);
     if (bucket.marks?.mark(key) ?? false) _changed(bucket);
   }
 
@@ -569,10 +575,30 @@ class LifecycleRunner {
     }
   }
 
-  /// How long a bucket with no lifecycle policy is swept for leftovers, when
-  /// its backend offers `capabilities.leftovers`. The same as [Lifecycle]'s
-  /// default interval.
-  static const Duration _defaultSweepInterval = Duration(hours: 1);
+  /// The least time between two sweeps of a bucket's leftovers while no timer
+  /// runs. The same as [Lifecycle]'s default interval.
+  static const Duration _sweepInterval = Duration(hours: 1);
+
+  /// Sweeps the leftovers of [bucket] beside the use that is on its way, when
+  /// no timer does it and the last sweep, or the opening, is [_sweepInterval]
+  /// ago.
+  void _sweepWhenDue(_Bucket bucket) {
+    if (_timer != null || _disposing) return;
+    final now = _clock.monotonic();
+    if (now - bucket.sweptAt < _sweepInterval) return;
+    bucket.sweptAt = now;
+    unawaited(_sweepLeftovers(bucket));
+  }
+
+  Future<void> _sweepLeftovers(_Bucket bucket) async {
+    final leftovers = bucket.scope.backend.capabilities.leftovers;
+    if (leftovers == null || _disposing) return;
+    try {
+      await leftovers.sweep(deletionNow: await _believedTime(bucket));
+    } catch (e) {
+      onEvictionError?.call(bucket.name, null, e);
+    }
+  }
 
   void _restartTimer() {
     _timer?.cancel();
@@ -581,10 +607,8 @@ class LifecycleRunner {
     Duration? shortest;
     for (final p in _buckets.values) {
       final lifecycle = p.lifecycle;
-      final hasRules = lifecycle?.hasRules ?? false;
-      final offersLeftovers = p.scope.backend.capabilities.leftovers != null;
-      if (!hasRules && !offersLeftovers) continue;
-      final candidate = lifecycle?.runInterval ?? _defaultSweepInterval;
+      if (lifecycle == null || !lifecycle.hasRules) continue;
+      final candidate = lifecycle.runInterval;
       if (shortest == null || candidate < shortest) shortest = candidate;
     }
     if (shortest == null) return;
@@ -614,14 +638,7 @@ class LifecycleRunner {
     for (final name in _buckets.keys.toList()) {
       final bucket = _buckets[name];
       if (bucket == null) continue;
-      final leftovers = bucket.scope.backend.capabilities.leftovers;
-      if (leftovers != null) {
-        try {
-          await leftovers.sweep(deletionNow: await _believedTime(bucket));
-        } catch (e) {
-          onEvictionError?.call(name, null, e);
-        }
-      }
+      await _sweepLeftovers(bucket);
       final lifecycle = bucket.lifecycle;
       if (lifecycle == null) continue;
       if (lifecycle.maxBytes == null && lifecycle.maxAge == null) continue;
@@ -1583,6 +1600,10 @@ class _Bucket {
   /// is believed only after an observation by a later run (see
   /// `LifecycleRunner._pass`).
   bool observedThisRun = false;
+
+  /// The clock's monotonic reading at the bucket's last sweep of leftovers
+  /// that a use of it started, or at its registration.
+  Duration sweptAt = Duration.zero;
 
   int? known;
 

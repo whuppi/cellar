@@ -114,7 +114,7 @@ Same code on every platform: native lands in real files under the app's private 
 1. **Construct** — `Cellar(...)`. Synchronous. Validates the configuration, stores it. No IO.
 2. **Open** — `await cellar.open()`. Creates bucket directories, applies OS attributes (backup exclusion), sweeps Windows tombstones, runs `clearOnOpen` rules, starts the lifecycle timer. Idempotent.
 3. **Use** — every data method, all async.
-4. **Dispose** — `await cellar.dispose()`. Stops the timer, disposes the backends it built. A disposed cellar can't be opened again — construct a new one.
+4. **Dispose** — `await cellar.dispose()`. Stops the lifecycle, finishes what runs, disposes the backends it built. A disposed cellar can't be opened again — construct a new one.
 
 Operations before `open()` or after `dispose()` throw `StateError` — the lifecycle can't be half-entered.
 

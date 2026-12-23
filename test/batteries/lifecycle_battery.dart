@@ -1772,6 +1772,39 @@ void _knownTotal() {
 }
 
 void _timer() {
+  group('Lifecycle runner: a bucket with no rules', () {
+    test('has no timer, and a use of it after an hour sweeps once', () async {
+      await runFakeTime((time) async {
+        final backend = _SweepCount(InMemoryBackend());
+        final scope = StorageScope(backend);
+        final runner = LifecycleRunner(clock: time.clock(DateTime.utc(2026)))
+          ..register('plain', scope, null);
+        expect(time.pendingTimers, isEmpty);
+
+        await scope.write('a', _bytes(1));
+        await time.elapse(const Duration(minutes: 59));
+        await scope.write('a', _bytes(2));
+        runner.noteRead('plain', 'a');
+        await time.elapse(Duration.zero);
+        expect(backend.sweeps, 0, reason: 'the hour has not passed');
+
+        await time.elapse(const Duration(minutes: 1));
+        expect(backend.sweeps, 0, reason: 'nothing used the bucket');
+        runner.noteRead('plain', 'a');
+        await scope.write('a', _bytes(3));
+        await time.elapse(Duration.zero);
+        expect(backend.sweeps, 1);
+
+        await time.elapse(const Duration(hours: 1));
+        await scope.write('a', _bytes(4));
+        await time.elapse(Duration.zero);
+        expect(backend.sweeps, 2, reason: 'a write asks too');
+        expect(time.pendingTimers, isEmpty);
+        await runner.dispose();
+      });
+    });
+  });
+
   group('Lifecycle runner: the timer', () {
     test('a tick whose listing fails reports the bucket with no key, and a '
         'later tick completes a pass', () async {
@@ -1862,6 +1895,33 @@ void _timer() {
       });
     });
   });
+}
+
+/// A backend that counts the sweeps of its leftovers.
+final class _SweepCount extends ForwardingBackend implements LeftoverSweeper {
+  _SweepCount(super.inner);
+
+  int sweeps = 0;
+
+  @override
+  Future<void> sweep({DateTime? deletionNow}) async => sweeps++;
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: inner.capabilities.storedBytes,
+    conditions: inner.capabilities.conditions,
+    otherWriters: null,
+    verifier: null,
+    materializer: inner.capabilities.materializer,
+    persistence: null,
+    leftovers: this,
+    ageStamps: null,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
 }
 
 /// A backend whose first listing fails.

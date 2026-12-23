@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -7,6 +8,10 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/helper_isolate.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:test/test.dart';
+
+import '../../harness/step_log.dart';
+import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
 
 final class _RecordingNativeIo implements NativeIo {
   _RecordingNativeIo(this.delegate);
@@ -41,6 +46,9 @@ final class _RecordingNativeIo implements NativeIo {
   }
 }
 
+Future<void> _writeAndLeave(String root) =>
+    FileSystemBackend(root).write('k', Uint8List.fromList([1, 2]));
+
 void registerNativeIoTests() {
   test('native calls run off the caller isolate', () async {
     final io = _RecordingNativeIo(nativeIo);
@@ -70,6 +78,44 @@ void registerNativeIoTests() {
     await io.release();
     expect(io.users, 0);
   });
+
+  test('a program that never disposes its Cellar ends', () async {
+    final root = await makeTempDir('never_disposed_');
+    addTearDown(() => root.delete(recursive: true));
+    final config = await Isolate.packageConfig;
+    final process = await Process.start(Platform.resolvedExecutable, [
+      '--packages=${config!.toFilePath()}',
+      '${Directory.current.path}/test/harness/never_disposed.dart',
+      root.path,
+    ]);
+    addTearDown(() => process.kill(ProcessSignal.sigkill));
+    final said = process.stdout.transform(utf8.decoder).join();
+    final failed = process.stderr.transform(utf8.decoder).join();
+    final code = await process.exitCode.boundedStep(
+      const Duration(seconds: 40),
+      'the program ends by itself',
+    );
+    expect(code, 0, reason: await failed);
+    expect((await said).trim(), 'written 4');
+  }, timeout: t(60));
+
+  test('an isolate that never disposes its backend ends', () async {
+    final root = await makeTempDir('never_disposed_');
+    addTearDown(() => root.delete(recursive: true));
+    final ended = ReceivePort();
+    addTearDown(ended.close);
+    await Isolate.spawn(
+      _writeAndLeave,
+      root.path,
+      onExit: ended.sendPort,
+      errorsAreFatal: true,
+    );
+    await ended.first.boundedStep(
+      const Duration(seconds: 20),
+      'the isolate ends by itself',
+    );
+    expect(File('${root.path}/k').readAsBytesSync(), [1, 2]);
+  }, timeout: t(40));
 
   test(
     'Windows streamed reads keep one chunk in flight and close on cancel',

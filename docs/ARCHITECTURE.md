@@ -1128,6 +1128,14 @@ copies no part. The record's `generation` and `lease` name the generation. No
 reader can see a mix of two generations, because the record is what names one
 and it lands last.
 
+**Nothing idle keeps a program alive.** A program that ends its work without a
+`dispose` ends: the lifecycle runner arms a timer only when a bucket has rules,
+and the helper isolate of the native calls holds the process only while a call
+waits for its answer, and stops when the isolate that started it is gone. A
+bucket with no rules is swept at its opening and, an hour or more later, beside
+its next use. Held by "a program that never disposes its Cellar ends"
+(`test/platform/native/native_io_battery.dart`).
+
 **The sweep** (`capabilities.leftovers`, a `LeftoverSweeper`) removes what no
 commit will: the parts of a generation no record names (a tab that died
 mid-write), tombstones of deleted or copied volume databases, and handles

@@ -8,6 +8,10 @@ import 'dart:isolate';
 /// until the disk answers. Every synchronous disk call cellar makes goes
 /// through [run] instead, and runs on one long-lived helper isolate.
 ///
+/// The helper keeps the process alive only while a call waits for its answer.
+/// A program that never disposes its store ends when its own work ends, and the
+/// helper ends with the isolate that started it.
+///
 /// Locks are the exception: a lock belongs to the isolate that holds it, so
 /// lock files are opened and locked by their owner.
 abstract interface class NativeIo {
@@ -91,6 +95,7 @@ final class _Helper {
   _Helper._(
     this._isolate,
     this._requests,
+    this._ports,
     this._answers,
     this._exits,
     this._errors,
@@ -98,6 +103,10 @@ final class _Helper {
 
   final Isolate _isolate;
   final SendPort _requests;
+
+  /// The ports the helper answers on, as the raw ports that say whether they
+  /// keep this isolate alive (see [_keepAlive]).
+  final List<RawReceivePort> _ports;
   final ReceivePort _answers;
   final ReceivePort _exits;
   final ReceivePort _errors;
@@ -109,9 +118,10 @@ final class _Helper {
   bool gone = false;
 
   static Future<_Helper> spawn() async {
-    final answers = ReceivePort();
-    final exits = ReceivePort();
-    final errors = ReceivePort();
+    final ports = [for (var i = 0; i < 3; i++) RawReceivePort()];
+    final [answers, exits, errors] = [
+      for (final port in ports) ReceivePort.fromRawReceivePort(port),
+    ];
     final ready = ReceivePort();
     final Isolate isolate;
     try {
@@ -131,11 +141,24 @@ final class _Helper {
     }
     final requests = await ready.first as SendPort;
     ready.close();
-    final helper = _Helper._(isolate, requests, answers, exits, errors);
+    // The helper's own port keeps it alive, so it must hear that this isolate
+    // is gone: on a dispose that never came, or a kill.
+    Isolate.current.addOnExitListener(requests, response: const [_stopId]);
+    final helper = _Helper._(isolate, requests, ports, answers, exits, errors);
     answers.listen(helper._answer);
     errors.listen((_) => helper._fail(StateError('native I/O helper failed')));
     exits.listen((_) => helper._closed(StateError('native I/O helper exited')));
+    helper._keepAlive();
     return helper;
+  }
+
+  /// Keeps this isolate alive while an answer is owed: a call that waits, or
+  /// the exit a [stop] waits for. An idle helper holds nothing open.
+  void _keepAlive() {
+    final owed = _pending.isNotEmpty || gone;
+    for (final port in _ports) {
+      port.keepIsolateAlive = owed;
+    }
   }
 
   Future<Object?> call(Object? Function() call) {
@@ -145,6 +168,7 @@ final class _Helper {
     final id = _nextId++;
     final completer = Completer<Object?>();
     _pending[id] = completer;
+    _keepAlive();
     _requests.send([id, call]);
     return completer.future;
   }
@@ -156,6 +180,7 @@ final class _Helper {
   Future<void> stop() {
     if (!gone) {
       gone = true;
+      _keepAlive();
       _requests.send(const [_stopId]);
     }
     return _exited.future;
@@ -163,12 +188,14 @@ final class _Helper {
 
   void kill() {
     gone = true;
+    _keepAlive();
     _isolate.kill(priority: Isolate.immediate);
   }
 
   void _answer(Object? message) {
     final answer = message! as List<Object?>;
     final completer = _pending.remove(answer[0]! as int);
+    _keepAlive();
     if (completer == null) return;
     if (answer[1]! as bool) {
       completer.complete(answer[2]);
@@ -191,6 +218,7 @@ final class _Helper {
 
   void _closed(Object error) {
     _fail(error);
+    Isolate.current.removeOnExitListener(_requests);
     _answers.close();
     _exits.close();
     _errors.close();
