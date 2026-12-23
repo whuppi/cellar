@@ -172,8 +172,6 @@ final class EncryptedWrites {
     );
   }
 
-  // ── Move ──
-
   /// Moves the object the way [copy] decides to copy it, by the encryption
   /// keys the two keys resolve to: an object that is not encrypted, two
   /// locked keys and the same key on both sides are the inner backend's move

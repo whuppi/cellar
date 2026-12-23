@@ -15,8 +15,8 @@ import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
     show indexedDbTombstoneRow2_0, indexedDbVolumeRow2_0;
 import 'package:web/web.dart' as web;
 
-/// The row of a volume: its database or folder, its form, and the fields a later
-/// build added.
+/// The row of a volume: its database or folder, its form, and the fields a
+/// later build added.
 @JS()
 typedef VolumeRecord = ({String name, VolumeForm form, Carried carried});
 
@@ -34,14 +34,10 @@ final class VolumeRegistry {
   final IdbConnection _connection;
   final IdbTransactions _transactions;
 
-  // ── The older-objects host ──────────────────────────────────────────
-
   Future<web.IDBObjectStore> _readStoreNamed(String name, String key) async {
     final db = await _connection.toRead(key);
     return transactionOn(db, name.toJS, 'readonly').objectStore(name);
   }
-
-  // ── Volume registry ─────────────────────────────────────────────────
 
   /// The reserved store's key of the volume at [key].
   String _volumeRowKey(String key) => '$indexedDbVolumesKind$key';

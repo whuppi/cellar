@@ -48,7 +48,8 @@ class EvictionRules {
   final EvictionReason byteReason;
 }
 
-/// One pass over a bucket: counts it, stamps ages, and evicts what the rules say.
+/// One pass over a bucket: counts it, stamps ages, and evicts what the rules
+/// say.
 final class EvictionPass {
   /// Made once by the backend, after the parts it works with.
   EvictionPass({
@@ -117,10 +118,10 @@ final class EvictionPass {
   /// makes the rest of the pass ignore marks, so each pass has at most two
   /// walks of this kind and no walk that skips an object after them.
   ///
-  /// Each walk settles the bucket's known total, when the backend reports
-  /// (see `WalkTracker`): the reports that arrive while pages are read are folded
-  /// in at the walk's end. The evictions after a walk are ordinary reports.
-  /// One pass of [bucket].
+  /// Each walk settles the bucket's known total, when the backend reports (see
+  /// `WalkTracker`): the reports that arrive while pages are read are folded in
+  /// at the walk's end. The evictions after a walk are ordinary reports. One
+  /// pass of [bucket].
   ///
   /// A `maxAge` rule counts each object's age from its `ObjectInfo.agedFrom`,
   /// the age stamp, never from `lastModified` while there is a trusted source.

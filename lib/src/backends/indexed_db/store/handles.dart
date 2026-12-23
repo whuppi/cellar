@@ -13,8 +13,8 @@ import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:web/web.dart' as web;
 
-/// Hands out decrypted objects as files of the origin private file system, or as
-/// Blobs where the page has no such files.
+/// Hands out decrypted objects as files of the origin private file system, or
+/// as Blobs where the page has no such files.
 final class Handles {
   /// Made once by the backend, after the parts it works with.
   Handles({

@@ -1,7 +1,7 @@
 /// A stored object made available to code that is not Dart.
 ///
-/// Returned by `ObjectMaterializer.materialize`. It is exactly one of two types,
-/// by what the store can give:
+/// Returned by `ObjectMaterializer.materialize`. It is exactly one of two
+/// types, by what the store can give:
 ///
 /// - [MaterializedFile]: a file of this device, with a filesystem path.
 /// - [MaterializedUri]: something only a URI names, for an API that takes a

@@ -117,16 +117,16 @@ const _recordName = r'\.cellar-state(?:-encrypted)?';
 // The path of a key: folders, then the object's name.
 const _keyPath = '(?:(?:$_keyName/)*$_keyName|$_recordName)';
 
-// A body is the path of a key, except the names cellar writes beside a body: the
-// sidecar, a write temp and a Windows tombstone. A dot at the end of a name is
-// escaped too.
+// A body is the path of a key, except the names cellar writes beside a body:
+// the sidecar, a write temp and a Windows tombstone. A dot at the end of a name
+// is escaped too.
 const _bodyName =
     r'^(?!.*\.meta\.json$)(?!.*\.cellar_write\.[0-9a-f]{32}$)'
     r'(?!.*\.cellar_tombstone\.[0-9a-f]{16}$)(?!.*\.(?:/|$))'
     '$_keyPath\$';
 const _sidecarName = '^$_keyPath\\.meta\\.json\$';
-// A write temp and a tombstone carry no part of the name of their file: only the
-// folder, the marker and the owner's hex.
+// A write temp and a tombstone carry no part of the name of their file: only
+// the folder, the marker and the owner's hex.
 const _writeTempName = '^(?:$_keyName/)*\\.cellar_write\\.[0-9a-f]{32}\$';
 const _tombstoneName = '^(?:$_keyName/)*\\.cellar_tombstone\\.[0-9a-f]{16}\$';
 

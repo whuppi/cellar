@@ -17,8 +17,6 @@ final class StoreMark {
   /// Whether the store has a mark of this format.
   bool markWritten = false;
 
-  // ── The format mark ─────────────────────────────────────────────────
-
   /// Reads the store's format mark once per instance. A mark of a version
   /// above this build refuses the store as newer; [create] writes the mark
   /// when it is absent.

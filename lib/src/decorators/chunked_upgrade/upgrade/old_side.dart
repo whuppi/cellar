@@ -46,8 +46,6 @@ final class OldSide {
   /// Whether [key] has the shape of a record of the old layout.
   bool isReservedKey(String key) => _reader.isReservedKey(key);
 
-  // ── Old records ─────────────────────────────────────────────────────
-
   /// The old object at [key], or null.
   Future<OldChunkObject?> oldManifest(String key) =>
       _reader.manifestOf(_old, key);
@@ -128,7 +126,8 @@ final class OldSide {
     }
   }
 
-  /// Writes an object in the old layout: for a key the current store cannot take.
+  /// Writes an object in the old layout: for a key the current store cannot
+  /// take.
   Future<void> writeOldObject(
     String key,
     Uint8List bytes,
@@ -182,8 +181,6 @@ final class OldSide {
       ),
     );
   }
-
-  // ── The old record keys a listing must hide and the drain must remove ─
 
   /// The old objects under [prefix]: those with a live manifest, and those
   /// with a removal record. One walk of the old store.

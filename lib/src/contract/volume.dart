@@ -13,10 +13,10 @@
 /// pass or stored-bytes total reaches one, and a volume and an object may
 /// have the same key: they are two spaces.
 ///
-/// Each time a volume comes into being it gets a new incarnation: a new path
-/// or a new database name. A delete ends the incarnation, and a later
-/// `create` makes a new one, so an engine that was still open on the old one can
-/// never touch the new one.
+/// Each time a volume comes into being it gets a new incarnation: a new path or
+/// a new database name. A delete ends the incarnation, and a later `create`
+/// makes a new one, so an engine that was still open on the old one can never
+/// touch the new one.
 ///
 /// The concrete form is the substrate's:
 ///
@@ -64,8 +64,8 @@ final class VolumeIndexedDb extends Volume {
   /// Creates the database form.
   const VolumeIndexedDb({required super.key, required this.databaseName});
 
-  /// The IndexedDB database an engine's virtual filesystem opens by this
-  /// name. Valid until the volume is deleted or moved; ask `create` again for the
+  /// The IndexedDB database an engine's virtual filesystem opens by this name.
+  /// Valid until the volume is deleted or moved; ask `create` again for the
   /// name of the volume now.
   final String databaseName;
 

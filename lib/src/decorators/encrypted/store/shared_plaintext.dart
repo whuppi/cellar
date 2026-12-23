@@ -23,8 +23,8 @@ final class SharedPlaintext {
   int holds = 0;
 }
 
-/// Hands out plaintext as files: one decrypted copy for every handle of the same
-/// bytes.
+/// Hands out plaintext as files: one decrypted copy for every handle of the
+/// same bytes.
 final class PlaintextFiles {
   /// Made once by the backend, after the parts it works with.
   PlaintextFiles({

@@ -32,7 +32,8 @@ import 'package:cellar/src/contract/storage_backend.dart';
 mixin DisposeGuard {
   bool _disposed = false;
 
-  /// Short class name used in the post-dispose error, e.g. `'FileSystemBackend'`.
+  /// Short class name used in the post-dispose error, e.g.
+  /// `'FileSystemBackend'`.
   String get disposeLabel;
 
   /// True once [markDisposed] has run.

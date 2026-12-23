@@ -400,10 +400,6 @@ final class CellarStores {
     return config.lifecycle;
   }
 
-  // ══════════════════════════════════════════════════════════════════════
-  // INTERNALS
-  // ══════════════════════════════════════════════════════════════════════
-
   /// Put a change on [changes] unless the cellar is already disposed.
   void announce(CellarChange change) {
     if (_changes.isClosed) return;

@@ -214,8 +214,6 @@ final class ObjectPairs {
     );
   }
 
-  // ── Internal: metadata sidecar ──
-
   /// The content type and metadata of the body at [path], which has [facts];
   /// the caller took them just now. A sidecar that is absent or is not a JSON
   /// object says nothing, and is left where it is: the next write of the key

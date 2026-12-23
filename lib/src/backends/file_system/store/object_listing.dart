@@ -254,14 +254,14 @@ final class ObjectListing {
   }
 
   /// The keys in [folder], which sits [level] names below the bucket and under
-  /// the decoded key [keyHead] (null at the bucket), in the order of the names on
-  /// disk (folders sort as their name and `/`).
+  /// the decoded key [keyHead] (null at the bucket), in the order of the names
+  /// on disk (folders sort as their name and `/`).
   ///
   /// A folder whose name is a split piece is entered with its name kept, so a
   /// segment is decoded once its pieces are whole, from the names of the file
-  /// that ends it. A key is yielded only when [fsnames.keyOf] of its names gives
-  /// it back and it starts with [prefix] as a key: the prefix's last part is
-  /// matched on the decoded segment, never on the name. At the folder of the
+  /// that ends it. A key is yielded only when [fsnames.keyOf] of its names
+  /// gives it back and it starts with [prefix] as a key: the prefix's last part
+  /// is matched on the decoded segment, never on the name. At the folder of the
   /// prefix's full segments ([startDepth]) a complete segment whose decoded
   /// form does not start with [partial] is skipped with its subtree. [after] is
   /// the names of the cursor's key; below its own level it resumes after the

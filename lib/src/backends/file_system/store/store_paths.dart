@@ -7,7 +7,8 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// The names of a store on its disk: where an object, its sidecar, a temp and
-/// cellar's own folders lie, and which key a path belongs to. It touches no disk.
+/// cellar's own folders lie, and which key a path belongs to. It touches no
+/// disk.
 final class StorePaths {
   /// Made once by the backend, after the parts it works with.
   StorePaths({required this._context});
@@ -111,13 +112,6 @@ final class StorePaths {
     return fsnames.keyOf([...dirNames, body]);
   }
 
-  // ── Internal: key listing (excludes .meta.json sidecars + tombstones) ──
-
-  /// Platform path → key form. Directory.list returns `\`-separated
-  /// paths on Windows; keys are always `/`-separated (the grammar forbids
-  /// `\`), so both prefix filtering and key reconstruction compare in
-  /// key form.
-
   /// Whether [path], an entry of the bucket's root folder, is the folder of
   /// cellar's own files.
   bool isReservedName(String path) => nameOf(path) == keys.reservedFolderName;
@@ -130,33 +124,11 @@ final class StorePaths {
     return true;
   }
 
-  // ── Handles ──
-  //
-  // ── Owners ──
-  //
-  // Every instance has an owner: its id, 16 lower-case hex characters, which
-  // names each write temp, staging folder and handle folder it leaves (so each
-  // such name carries its owner). The owner's file is `.cellar/owners/<id>`:
-  // the instance creates it and takes its lock at its first operation that
-  // leaves anything behind, and holds the lock for life; `dispose` removes the
-  // file and gives the lock up. A sweep asks the owner's lock without waiting:
-  // a lock that is taken means the owner lives, and its leftovers stay however
-  // old they look; a free lock means the owner is gone, so its file goes and
-  // its leftovers go with it. Where the system has no file locks an owner
-  // cannot be told from a gone one, so no sweep of another instance removes
-  // its leftovers: the opening step removes them, and no sweep reads an age.
-  // The first commit on such a system gives the notice that says so.
-
   /// The name of the owners folder in the reserved folder.
   static const String ownersFolderName = 'owners';
 
   /// The folder of the owner files.
   String get ownersFolder => '$reservedFolder/$ownersFolderName';
-
-  // `handles/<owner>/<n>/<name>`, under the reserved folder: one folder per
-  // backend object, one per handle, so a handle never names another's file.
-  // The folder of an instance is named by its owner and is removed by a sweep
-  // of another instance only when that owner is gone.
 
   static const String _handlesFolderName = 'handles';
 

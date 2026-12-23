@@ -37,7 +37,8 @@ final class UnixNumbers {
   /// `EDQUOT`: the user is over the quota.
   final int overQuota;
 
-  /// The error numbers that say the system cannot flush a folder above the bucket.
+  /// The error numbers that say the system cannot flush a folder above the
+  /// bucket.
   final List<int> flushRefusals;
 
   /// The calling thread's error number, read right after a call. Each C

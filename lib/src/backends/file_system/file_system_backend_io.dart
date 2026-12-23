@@ -89,10 +89,10 @@ import 'package:meta/meta.dart';
 /// ## Handles
 ///
 /// [materialize] makes a hard link of the object's file, or a copy with
-/// `privateCopy: true`, at `.cellar/handles/<instance>/<n>/<name>`: one instance
-/// folder per backend object, one folder per handle, the key's last segment as
-/// the name. A write, a delete or an eviction of the key leaves the link
-/// reading the bytes it had, and `dispose` removes it.
+/// `privateCopy: true`, at `.cellar/handles/<instance>/<n>/<name>`: one
+/// instance folder per backend object, one folder per handle, the key's last
+/// segment as the name. A write, a delete or an eviction of the key leaves the
+/// link reading the bytes it had, and `dispose` removes it.
 ///
 /// While any handle is held, the file `lease` in the instance folder is
 /// touched every ten minutes. The sweep ([sweep]) of another backend
@@ -125,17 +125,17 @@ import 'package:meta/meta.dart';
 /// `com.apple.metadata:com_apple_backup_excludeItem`, with the value the
 /// system's own property layer writes, read back through
 /// `kCFURLIsExcludedFromBackupKey`. On Android / Linux / Windows the flag is a
-/// no-op. The folder carries the setting at the bucket's
-/// opening step and again on its first write, so a changed
-/// setting holds from the next open: `excludeFromBackup: false` takes off the exclusion
-/// cellar set, and no other. An exclusion the app or the user set stays.
-/// When the setting changes, the open or first write makes it hold: `true`
-/// excludes the folder, and `false` removes cellar's own exclusion and its
-/// mark. When cellar cannot apply the setting, `onNotice` names the failure and
-/// the next open tries again; a backup flag never fails a write. A failed
-/// removal leaves the bucket excluded until then, and a failed exclusion leaves
-/// it backed up. On Linux, Android and Windows there is no backup exclusion to
-/// apply, and `true` tells `onNotice` once.
+/// no-op. The folder carries the setting at the bucket's opening step and again
+/// on its first write, so a changed setting holds from the next open:
+/// `excludeFromBackup: false` takes off the exclusion cellar set, and no other.
+/// An exclusion the app or the user set stays. When the setting changes, the
+/// open or first write makes it hold: `true` excludes the folder, and `false`
+/// removes cellar's own exclusion and its mark. When cellar cannot apply the
+/// setting, `onNotice` names the failure and the next open tries again; a
+/// backup flag never fails a write. A failed removal leaves the bucket excluded
+/// until then, and a failed exclusion leaves it backed up. On Linux, Android
+/// and Windows there is no backup exclusion to apply, and `true` tells
+/// `onNotice` once.
 class FileSystemBackend
     with DisposeGuard
     implements
@@ -156,20 +156,18 @@ class FileSystemBackend
   /// takes off only an exclusion cellar set, and `true` sets one. Where the
   /// system has no way to exclude a folder, or a change cannot be applied,
   /// `onNotice` says so; the next open retries, and a write still goes on.
-  /// [StoreContext.durability] is what a power cut may take back from a write; see
-  /// [Durability].
-  /// [StoreContext.checksum] stores the CRC-32 of every body with the object: every commit
-  /// writes a sidecar, also for an object with no content type and no
-  /// metadata, which costs one more small file, with its temp and rename, per
-  /// such object. Without it only an object that has a sidecar anyway holds a
-  /// checksum.
-  /// [StoreContext.verifyReads] checks a whole [read] and [readStream] against the
-  /// checksum kept with the object, when it has one.
-  /// [purgeable] says the folder is placed where the system may reclaim it
-  /// to free space; [capabilities].persistence answers `bestEffort` only
-  /// when the system cleans that place file by file.
-  /// [onNotice] hears, once, that the filesystem has no file locks, so
-  /// instances on it are not coordinated with each other.
+  /// [StoreContext.durability] is what a power cut may take back from a write;
+  /// see [Durability]. [StoreContext.checksum] stores the CRC-32 of every body
+  /// with the object: every commit writes a sidecar, also for an object with no
+  /// content type and no metadata, which costs one more small file, with its
+  /// temp and rename, per such object. Without it only an object that has a
+  /// sidecar anyway holds a checksum. [StoreContext.verifyReads] checks a whole
+  /// [read] and [readStream] against the checksum kept with the object, when it
+  /// has one. [purgeable] says the folder is placed where the system may
+  /// reclaim it to free space; [capabilities].persistence answers `bestEffort`
+  /// only when the system cleans that place file by file. [onNotice] hears,
+  /// once, that the filesystem has no file locks, so instances on it are not
+  /// coordinated with each other.
   FileSystemBackend(
     String baseDir, {
     bool excludeFromBackup = false,

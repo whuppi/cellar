@@ -14,12 +14,13 @@
 /// folding disk left beside this body. A refused rename leaves the pair plain
 /// for this run, and `keptNames` reads it whole.
 ///
-/// A body whose name lost its trailing dots: some systems drop them from a file's
-/// name, so the object `Mr.` lies in the file `Mr`, while its sidecar, whose dots
-/// are not trailing, is `Mr..meta.json`. That sidecar is the only evidence. On a
-/// port that says its system drops them, such a body goes to the name of the key
-/// the sidecar spells, with the bodies, and its sidecar follows with the
-/// sidecars. Two sidecars that could claim one body prove nothing: both stay.
+/// A body whose name lost its trailing dots: some systems drop them from a
+/// file's name, so the object `Mr.` lies in the file `Mr`, while its sidecar,
+/// whose dots are not trailing, is `Mr..meta.json`. That sidecar is the only
+/// evidence. On a port that says its system drops them, such a body goes to the
+/// name of the key the sidecar spells, with the bodies, and its sidecar follows
+/// with the sidecars. Two sidecars that could claim one body prove nothing:
+/// both stay.
 ///
 /// 0. Folders, top down: a plain folder whose target is free is renamed; one
 ///    whose target exists is merged into it, its contents moving on in the
@@ -132,8 +133,9 @@ final class FileSystemNamesRung {
   /// The names still plain once the phases ran, as the failure set: the
   /// canonical full path of each to its actual full path. A name below a plain
   /// folder is in the set whether it is plain or not, since its key moved with
-  /// the folder. A plain folder whose canonical folder exists is no entry: it is
-  /// a merge that did not finish, and the names below it are entries. Reads only.
+  /// the folder. A plain folder whose canonical folder exists is no entry: it
+  /// is a merge that did not finish, and the names below it are entries. Reads
+  /// only.
   Future<Map<String, String>> keptNames() async {
     final kept = <String, String>{};
     await _keptIn(folder, folder, below: false, inPiece: false, kept: kept);
@@ -198,8 +200,8 @@ final class FileSystemNamesRung {
         final canonical = plain
             ? '$canonicalDir/${fsnames.pathOf(name).join('/')}'
             : '$canonicalDir/$name';
-        // A folder whose canonical folder exists is a merge that did not finish:
-        // only the names below it are entries.
+        // A folder whose canonical folder exists is a merge that did not
+        // finish: only the names below it are entries.
         if ((plain || below) && !await os.folderExists(canonical)) {
           kept[canonical] = actual;
         }

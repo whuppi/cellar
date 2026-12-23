@@ -10,8 +10,8 @@
 ///
 /// A rename over a file always replaces it in one step, so its name is never
 /// absent: a rename with POSIX semantics
-/// ([Win32Calls.replaceWithPosixSemantics]) first, and the SDK's rename only when the
-/// volume refuses that operation.
+/// ([Win32Calls.replaceWithPosixSemantics]) first, and the SDK's rename only
+/// when the volume refuses that operation.
 ///
 /// Flushing: a file's data is written from the cache by
 /// `NtFlushBuffersFileEx(..., FLUSH_FLAGS_NO_SYNC)`, and the device cache is
@@ -67,8 +67,8 @@ String _longForm(String native) {
   return r'\\?\' + (drive.length == 2 ? '$drive\\' : drive);
 }
 
-/// The path a listing of [path] is asked with, always in the `\\?\` form, however
-/// short the folder: `C:/x` becomes `\\?\C:\x`, and `//s/x` becomes
+/// The path a listing of [path] is asked with, always in the `\\?\` form,
+/// however short the folder: `C:/x` becomes `\\?\C:\x`, and `//s/x` becomes
 /// `\\?\UNC\s\x`. A listing without the form misses every entry whose full path
 /// is over 260 characters. A path of another system, which a test of this port
 /// on that system lists, has no such form and stays as it is.
@@ -78,8 +78,8 @@ String listingPath(String path) {
 }
 
 /// The entry [listed], which a listing of [asked] gave in the form
-/// [listingPath] makes, in cellar's form. Throws a [StateError] when [listed] is
-/// not below [asked]: the system answered for another folder.
+/// [listingPath] makes, in cellar's form. Throws a [StateError] when [listed]
+/// is not below [asked]: the system answered for another folder.
 String listedForm(String listed, String asked) {
   final prefix = listingPath(asked).replaceAll('/', r'\');
   final stem = prefix.endsWith(r'\') ? prefix : '$prefix\\';

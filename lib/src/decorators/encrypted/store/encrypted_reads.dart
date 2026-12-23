@@ -285,9 +285,9 @@ final class EncryptedReads {
   /// [entry] with its information, as a listing gives it. The entry describes
   /// the version its information describes: the plaintext size of an object
   /// whose metadata names none comes from a header read pinned to the listed
-  /// etag ([SeenInfo.seenInfoOf]). When the key holds another version by then, the
-  /// whole entry is rebuilt from [head], and dropped when the key is gone. A
-  /// corrupt object is listed with a null info, and `head` names the error.
+  /// etag ([SeenInfo.seenInfoOf]). When the key holds another version by then,
+  /// the whole entry is rebuilt from [head], and dropped when the key is gone.
+  /// A corrupt object is listed with a null info, and `head` names the error.
   Future<ObjectEntry?> _listedEntry(ObjectEntry entry) async {
     final listed = entry.info;
     if (listed == null) return entry;

@@ -11,10 +11,10 @@ import 'package:cellar/src/contract/key_locks.dart';
 import 'package:cellar/src/foundation/key_hash.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 
-/// A read of a key's pair (its body and its sidecar) that saw the pair change in
-/// each of its rounds. It is never an answer: a read without the key's stripe
-/// lock is run again under it ([CommitGate.readingPair]), and a read under the
-/// lock, which nothing can change, turns it into a [ReadError].
+/// A read of a key's pair (its body and its sidecar) that saw the pair change
+/// in each of its rounds. It is never an answer: a read without the key's
+/// stripe lock is run again under it ([CommitGate.readingPair]), and a read
+/// under the lock, which nothing can change, turns it into a [ReadError].
 final class Contended implements Exception {
   /// A read of [key] that gave up for [cause].
   Contended(this.key, this.cause);
@@ -190,17 +190,6 @@ final class CommitGate {
     if (cut == 0) return '${_context.baseDir}/';
     return '${_paths.pathOfNames(fsnames.pathOf(prefix.substring(0, cut - 1)))}/';
   }
-
-  // ── Volumes ──
-  //
-  // A volume is a folder under the reserved folder, where no key can lie and
-  // no object operation looks: `volumes/<key>/.v<16 hex>/`. The `.v…` folder
-  // is the volume's incarnation; its name is made once, when the volume comes
-  // into being, and a delete removes the folder, so an engine still open on
-  // it can never touch the volume a later `create` makes. Every change of the
-  // volume space of a bucket holds one lock file, `locks/10`, for its whole
-  // length: volume changes are rare, and one lock makes the key's folders,
-  // which other keys share, safe to remove.
 
   /// The lock file every change of the bucket's volumes holds; a stripe
   /// number after the stripes of the objects' keys.

@@ -1,9 +1,10 @@
 /// The file-system door: a [FileSystemOs] that checks every path a changing
 /// call names against the file-system spec, relative to the bucket's base
 /// folder, before it reaches the disk. A name a call creates or fills is one of
-/// the current spec. A name a call takes away (a delete, the source of a rename)
-/// may also be one an older format wrote. Every other member is forwarded
-/// unchanged. The backend holds this door and never a bare [FileSystemOs].
+/// the current spec. A name a call takes away (a delete, the source of a
+/// rename) may also be one an older format wrote. Every other member is
+/// forwarded unchanged. The backend holds this door and never a bare
+/// [FileSystemOs].
 library;
 
 import 'dart:io' show FileSystemException;
@@ -88,10 +89,10 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
     checkChangingName(_spec, path.substring(_base.length + 1), call: call);
   }
 
-  /// Renames the folder [fromPath] of this door's base to [toPath] in [target]'s
-  /// base, in one rename: each side is checked by its own door, then the rename
-  /// runs once. A cross-bucket rename removes the source name, so both sides
-  /// change.
+  /// Renames the folder [fromPath] of this door's base to [toPath] in
+  /// [target]'s base, in one rename: each side is checked by its own door, then
+  /// the rename runs once. A cross-bucket rename removes the source name, so
+  /// both sides change.
   Future<void> renameFolderInto(
     SpecCheckedFileSystemOs target,
     String fromPath,

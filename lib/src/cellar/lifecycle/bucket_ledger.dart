@@ -62,8 +62,8 @@ class BucketLedger {
   /// no pass runs.
   Future<void>? active;
 
-  /// What the running pass is doing now, for the error `LifecycleRunner.dispose`
-  /// throws when the pass does not stop.
+  /// What the running pass is doing now, for the error
+  /// `LifecycleRunner.dispose` throws when the pass does not stop.
   String step = 'starting';
 
   /// Set while one more pass is wanted after the running one.

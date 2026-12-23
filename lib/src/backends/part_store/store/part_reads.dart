@@ -33,8 +33,6 @@ final class PartReads {
   /// Whether a whole read is checked against the checksum of the object.
   final bool verifyReads;
 
-  // ── Read ────────────────────────────────────────────────────────────
-
   /// One part of the body of a record, checked against its size.
   Future<Uint8List> readPart(
     String key,

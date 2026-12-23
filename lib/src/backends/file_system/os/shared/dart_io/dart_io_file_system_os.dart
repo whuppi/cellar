@@ -35,8 +35,8 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   Stream<FileSystemEntity> Function(String path, {required bool recursive})?
   listSourceForTesting;
 
-  /// Runs after a delete has checked that the file exists and before it deletes:
-  /// a test removes the file there, as another instance would.
+  /// Runs after a delete has checked that the file exists and before it
+  /// deletes: a test removes the file there, as another instance would.
   @visibleForTesting
   Future<void> Function(String path)? beforeDelete;
 

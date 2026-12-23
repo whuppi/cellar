@@ -5,6 +5,13 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/contract/errors.dart';
 
 /// Turns a [FileSystemException] into a [StorageError]; nothing else does.
+///
+/// Every public method runs its body in [write] or [read], most through
+/// `StoreOpening.writing` and `StoreOpening.reading`, which wait for the
+/// opening first. A [StorageError] raised inside passes through, and so does
+/// anything that is not a [FileSystemException]: an [ArgumentError] or the
+/// [StateError] of the dispose guard is a caller's mistake, not a failure of
+/// the store.
 final class FailureMapping {
   /// Made once by the backend, after the parts it works with.
   FailureMapping({required this._context});
@@ -40,8 +47,8 @@ final class FailureMapping {
     }
   }
 
-  /// [source] with the failure of its reads typed as in `StoreOpening.reading`, whenever
-  /// it happens, so an error in the middle of a stream arrives typed.
+  /// [source] with the failure of its reads typed as in `StoreOpening.reading`,
+  /// whenever it happens, so an error in the middle of a stream arrives typed.
   Stream<List<int>> stream(String key, Stream<List<int>> source) async* {
     try {
       // Not `yield*`, which forwards an error without raising it here.

@@ -156,8 +156,6 @@ final class IdbConnection with DisposeGuard {
     }
   }
 
-  // ── Open and upgrade ────────────────────────────────────────────────
-
   /// The open connection, opening it first when it is closed. A failure to
   /// open is what [failed] makes of it: the caller says whether the operation
   /// is a read or a write of its key.

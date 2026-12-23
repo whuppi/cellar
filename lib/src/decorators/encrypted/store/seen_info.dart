@@ -128,10 +128,9 @@ final class SeenInfo {
     info: info,
   );
 
-  // ── Private helpers ──
-
   /// The metadata names this layer writes on an encrypted object, built through
-  /// the encrypted object metadata spec: a name the spec does not list is refused.
+  /// the encrypted object metadata spec: a name the spec does not list is
+  /// refused.
   Map<String, String> ownNames(Map<String, String> names) => {
     for (final entry in buildRecord(
       encryptedObjectMetadata2_0,

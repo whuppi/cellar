@@ -78,6 +78,15 @@ final class FileSystemVolumes implements VolumeHost {
 }
 
 /// The volumes of a bucket: folders an engine writes to by itself.
+///
+/// A volume is a folder under the reserved folder, where no key can lie and
+/// no object operation looks: `volumes/<key>/.v<16 hex>/`. The `.v…` folder
+/// is the volume's incarnation; its name is made once, when the volume comes
+/// into being, and a delete removes the folder, so an engine still open on
+/// it can never touch the volume a later `create` makes. Every change of the
+/// volume space of a bucket holds one lock file, `locks/10`, for its whole
+/// length: volume changes are rare, and one lock makes the key's folders,
+/// which other keys share, safe to remove.
 final class VolumeFolders {
   /// Made once by the backend, after the parts it works with.
   VolumeFolders({
@@ -278,8 +287,8 @@ final class VolumeFolders {
     return total;
   }
 
-  /// Deletes the volume at [key]: one rename to the trash under the volume lock,
-  /// and the removal of the tree with no lock held.
+  /// Deletes the volume at [key]: one rename to the trash under the volume
+  /// lock, and the removal of the tree with no lock held.
   Future<void> delete(String key) async {
     _context.checkNotDisposed();
     keys.validateKey(key);
@@ -346,7 +355,8 @@ final class VolumeFolders {
       try {
         await _context.os.deleteFolder(folder, recursive: false);
       } on FileSystemException {
-        // A folder gone already counts as removed; one that is still there stops the climb.
+        // A folder gone already counts as removed; one that is still there
+        // stops the climb.
         removed = await isGoneNow(_context.os, folder);
       }
       if (!removed) break;

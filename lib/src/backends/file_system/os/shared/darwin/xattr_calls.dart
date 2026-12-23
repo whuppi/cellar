@@ -1,6 +1,6 @@
 /// The extended-attribute calls of libc through `dart:ffi`, which every Apple
-/// platform exports: `setxattr`, `getxattr` and `removexattr`. Lookups run once,
-/// on first use.
+/// platform exports: `setxattr`, `getxattr` and `removexattr`. Lookups run
+/// once, on first use.
 library;
 
 import 'dart:ffi';

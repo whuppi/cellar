@@ -150,8 +150,8 @@ final class ObjectRecords {
     return null;
   }
 
-  /// Fails the transaction when an object above or below [key] exists, else runs
-  /// [proceed].
+  /// Fails the transaction when an object above or below [key] exists, else
+  /// runs [proceed].
   void checkKeyRuleInTx(WriteTx tx, String key, void Function() proceed) {
     final ancestors = keyAncestors(key);
     var index = 0;
@@ -229,8 +229,6 @@ final class ObjectRecords {
     }
     throw WriteError(key, cause: 'the object kept changing');
   }
-
-  // ── Copy ────────────────────────────────────────────────────────────
 
   /// Fails when a copy or a move cannot land at [destKey].
   Future<void> precheckDest(String destKey) async {

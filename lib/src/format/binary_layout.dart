@@ -55,8 +55,8 @@ Uint8List encodeLayout(BinaryLayout layout, Map<String, int> values) {
 }
 
 /// The values of every field of [layout] in [bytes], by field name. The bytes
-/// must hold the layout's length; a shorter answer is a caller's to check first.
-/// The problems a read can show (a constant that reads otherwise) are
+/// must hold the layout's length; a shorter answer is a caller's to check
+/// first. The problems a read can show (a constant that reads otherwise) are
 /// [layoutProblems]'s to report.
 Map<String, int> decodeLayout(BinaryLayout layout, Uint8List bytes) {
   final length = _lengthOf(layout);

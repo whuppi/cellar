@@ -184,9 +184,9 @@ class EncryptedBackend
     // The engine owns a volume's bytes and opens them in place, so cellar
     // does not encrypt them: the inner host is offered as it is.
     volumes: _inner.capabilities.volumes,
-    // An encryption layer is not a chunk store.
-    // The ciphertext is not bound to the storage key, so an object whose key
-    // is the same on both sides moves as it is; see [EncryptedWrites.moveObject].
+    // An encryption layer is not a chunk store. The ciphertext is not bound to
+    // the storage key, so an object whose key is the same on both sides moves
+    // as it is; see [EncryptedWrites.moveObject].
     mover: switch (_inner.capabilities.mover) {
       final inner? => _EncryptedMover(this, inner),
       null => null,
@@ -271,10 +271,10 @@ class EncryptedBackend
   /// A read of a range takes several calls of the inner backend, so it is
   /// checked: the inner head before and after must agree in size and
   /// modification time, or the whole read starts over. After
-  /// [EncryptedReads._rangeAttempts] attempts the read fails with a [ReadError]. A failure
-  /// that comes with equal heads (a damaged chunk, a header that does not
-  /// parse) is rethrown when a second attempt fails the same way; with
-  /// different heads it is the object changing, and is retried.
+  /// [EncryptedReads._rangeAttempts] attempts the read fails with a
+  /// [ReadError]. A failure that comes with equal heads (a damaged chunk, a
+  /// header that does not parse) is rethrown when a second attempt fails the
+  /// same way; with different heads it is the object changing, and is retried.
   @override
   Future<Uint8List> readRange(
     String key, {

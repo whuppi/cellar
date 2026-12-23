@@ -1,8 +1,8 @@
 /// Holds a record cellar builds or reads to its format spec: every encoder
 /// builds its map through [buildRecord], so a field its spec lacks cannot be
 /// written, and every decoder splits a stored map with [decodeRecord], so the
-/// fields this build does not know are carried, never mixed into the known ones.
-/// A nested record is built first and given to its outer record as a
+/// fields this build does not know are carried, never mixed into the known
+/// ones. A nested record is built first and given to its outer record as a
 /// [BuiltRecord], and decoded first into a nested [DecodedRecord].
 library;
 
@@ -103,8 +103,9 @@ final class BuiltRecord {
 /// kept beside them: carried first unless the spec sets `carriedLast`. A nested
 /// record field takes a [BuiltRecord] built with the spec the field names; that
 /// record was checked when it was built, so this build does not look inside it
-/// again. Throws [FormatSpecViolation] on any other problem, including a raw map
-/// given for a nested field and a carried name that is one of the spec's fields.
+/// again. Throws [FormatSpecViolation] on any other problem, including a raw
+/// map given for a nested field and a carried name that is one of the spec's
+/// fields.
 BuiltRecord buildRecord(
   RecordSpec spec,
   Map<String, Object?> fields, {

@@ -111,8 +111,6 @@ final class CellarAssembly {
     return initPlaintextBackend(root: root, bucket: bucket, onNotice: onNotice);
   }
 
-  // ── Static helpers used only at construction time ──
-
   /// The buckets the app asked for, checked, with the default one among them.
   static Map<String, BucketConfig> resolveBuckets(
     Map<String, BucketConfig>? buckets,

@@ -28,9 +28,9 @@ const int fileSystemFormatVersion = 2;
 /// files carry it.
 const String formatMarkName = 'format';
 
-/// The name of a mark's temp while it is written: `format.`, the owner's sixteen
-/// hex digits, the nonce's sixteen and `.tmp`, the same owner and nonce an
-/// object's temp carries. Group 1 is the owner.
+/// The name of a mark's temp while it is written: `format.`, the owner's
+/// sixteen hex digits, the nonce's sixteen and `.tmp`, the same owner and nonce
+/// an object's temp carries. Group 1 is the owner.
 final RegExp formatMarkTempName = RegExp(
   r'^format\.([0-9a-f]{16})[0-9a-f]{16}\.tmp$',
 );
@@ -141,11 +141,11 @@ void refuseNewerFileSystemFormatMark(
   }
 }
 
-/// Writes the format mark of [version] at the reserved folder the store
-/// already has, with no read first: the caller carries the [born], the [minor]
-/// it writes (never below the store's own) and the unknown fields it keeps,
-/// given as [carried]. The bytes go to a temp beside the mark, named by [tempName], the
-/// owner and nonce the backend names its object temps with. The temp is
+/// Writes the format mark of [version] at the reserved folder the store already
+/// has, with no read first: the caller carries the [born], the [minor] it
+/// writes (never below the store's own) and the unknown fields it keeps, given
+/// as [carried]. The bytes go to a temp beside the mark, named by [tempName],
+/// the owner and nonce the backend names its object temps with. The temp is
 /// flushed, renamed over the mark and then the reserved folder is flushed, at
 /// the bucket's [durability] as an object commit is. A failed step removes the
 /// temp and rethrows.

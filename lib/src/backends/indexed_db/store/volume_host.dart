@@ -17,10 +17,6 @@ import 'package:cellar/src/rules/key_validation.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
-// ══════════════════════════════════════════════════════════════════════════
-// The volumes an IndexedDbBackend hosts.
-// ══════════════════════════════════════════════════════════════════════════
-
 /// The volumes an `IndexedDbBackend` hosts: a host of its own, since the
 /// backend's `delete` is an object's.
 final class IndexedDbVolumes implements VolumeHost {
@@ -89,10 +85,6 @@ final class VolumeHostStore {
   /// The storage removals of deleted volumes the browser finishes on its own.
   final BackgroundWork released = BackgroundWork();
 
-  // ══════════════════════════════════════════════════════════════════════
-  // VOLUMES — a whole IndexedDB database per key
-  // ══════════════════════════════════════════════════════════════════════
-
   ({Future<void> settled, Future<void> removed}) _discard(String name) {
     final settled = Completer<void>();
     final removed = Completer<void>();
@@ -149,8 +141,8 @@ final class VolumeHostStore {
     }
   }
 
-  /// Removes the databases and folders that tombstones name, then the handles of
-  /// gone instances.
+  /// Removes the databases and folders that tombstones name, then the handles
+  /// of gone instances.
   Future<void> sweepTombstones({DateTime? deletionNow}) async {
     checkNotDisposed();
     for (final tombstone in await _raw.tombstones()) {

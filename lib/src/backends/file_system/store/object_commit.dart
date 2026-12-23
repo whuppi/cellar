@@ -30,9 +30,9 @@ final class FilledBody {
   /// A body that [fill] writes.
   FilledBody(this.fill);
 
-  /// Writes the temp, and answers the CRC-32 of the bytes it wrote, or null when
-  /// the operating system copied them or `wantCrc` is false: no sidecar will
-  /// hold a checksum, so the bytes are not walked for one.
+  /// Writes the temp, and answers the CRC-32 of the bytes it wrote, or null
+  /// when the operating system copied them or `wantCrc` is false: no sidecar
+  /// will hold a checksum, so the bytes are not walked for one.
   final Future<int?> Function(String tempPath, {required bool wantCrc}) fill;
 }
 
@@ -76,12 +76,14 @@ final class ObjectCommit {
   /// Replaces the object at [path] with [body], and gives the new object
   /// [contentType] and [metadata]. It is the one way a body is replaced, so a
   /// body never lands without its sidecar. The call returns only when the new
-  /// object is stored to the bucket's [StoreContext.durability]. The folder of [path] is
-  /// created first, and the commit flushes its chain last ([StoreFlush.chainOf]).
+  /// object is stored to the bucket's [StoreContext.durability]. The folder of
+  /// [path] is created first, and the commit flushes its chain last
+  /// ([StoreFlush.chainOf]).
   ///
-  /// The body is either bytes a [FilledBody] writes into a temp beside
-  /// [path], or, for `ObjectTransfers.move`, the file of an existing object that
-  /// is renamed in. The order is what lets `ObjectReads.head` tell old from new after a crash:
+  /// The body is either bytes a [FilledBody] writes into a temp beside [path],
+  /// or, for `ObjectTransfers.move`, the file of an existing object that is
+  /// renamed in. The order is what lets `ObjectReads.head` tell old from new
+  /// after a crash:
   ///
   /// 1. a filled body is written into its temp, its size and modification
   ///    time final before the rename, and holds no key while it fills; its
@@ -342,9 +344,9 @@ final class ObjectCommit {
         }
         bodyFacts = await _offTieBody(bodyPath, facts, oldFacts);
       }
-      // The rename of a moved body removes the source name, so the destination's
-      // chain is on the disk before it: a crash must not lose the only folder
-      // the body is in.
+      // The rename of a moved body removes the source name, so the
+      // destination's chain is on the disk before it: a crash must not lose the
+      // only folder the body is in.
       if (moved) await _flusher.chain(folder);
 
       if (reportChanges) {

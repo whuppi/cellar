@@ -15,7 +15,8 @@ import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart
 
 /// Android: the system clears the app's cache folder file by file.
 class AndroidFileSystemOs extends UnixFileSystemOs with NoBackupExclusion {
-  /// Creates an Android port using [helperIsolate] for synchronous native calls.
+  /// Creates an Android port using [helperIsolate] for synchronous native
+  /// calls.
   AndroidFileSystemOs({super.helperIsolate});
 
   @override

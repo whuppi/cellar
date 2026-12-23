@@ -51,11 +51,12 @@ Future<void> breathe() async {
 
 /// What a move of one key answered.
 enum Move {
-  /// The current store has the key's object, or there is none, and no old record
-  /// is left.
+  /// The current store has the key's object, or there is none, and no old
+  /// record is left.
   moved,
 
-  /// The current store has the key's object; some old records are left for later.
+  /// The current store has the key's object; some old records are left for
+  /// later.
   oldLeft,
 
   /// Only the record of a removal was at the key, and it is finished.
@@ -118,8 +119,6 @@ final class UpgradeDrain {
   bool drainSkipped = false;
   int _moved = 0;
 
-  // ── The drain ───────────────────────────────────────────────────────
-
   /// Moves one old object to the current backend, checks the copy, and removes
   /// its old side. The caller holds the key's door, so the copy has no writer
   /// but this instance; a mismatch is corruption.
@@ -158,9 +157,10 @@ final class UpgradeDrain {
     } on StorageFullError catch (error, stack) {
       Error.throwWithStackTrace(error, stack);
     } on KeyConflictError {
-      // The current store cannot hold the key beside an object above or below it
-      // (a folder and an object cannot share a name). The object stays in the old
-      // layout: the drain skips it, and a replaceMetadata of it writes there.
+      // The current store cannot hold the key beside an object above or below
+      // it (a folder and an object cannot share a name). The object stays in
+      // the old layout: the drain skips it, and a replaceMetadata of it writes
+      // there.
       return Move.cannotMove;
     }
     Uint8List? back;
@@ -172,7 +172,8 @@ final class UpgradeDrain {
     if (back == null || back.length != bytes.length || Crc32.of(back) != crc) {
       // Delete the bad copy, so the old object is the visible one. If this
       // delete fails too, the next open finds the bad copy current and takes it
-      // for a finished move: the old side goes and the object reads the bad copy.
+      // for a finished move: the old side goes and the object reads the bad
+      // copy.
       await _current.delete(key);
       throw CorruptedObjectError(
         key,

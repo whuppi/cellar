@@ -44,14 +44,14 @@ String keyLockName(String databaseName, KeyLockSpace space, String key) =>
 /// Takes the lock [name] of [locks], shared or exclusive, and keeps it until
 /// the function it answers is called, or answers null when [ifAvailable] and
 /// the lock is held. The spec refuses a [signal] with [ifAvailable], so a
-/// caller passes one only when it waits. An abort of [signal] while the request waits makes the
-/// returned future fail and grants nothing; once the lock is granted the abort
-/// has no effect. Calling that function ends the hold and returns the request's
-/// own promise, which settles only once the browser has released the lock: the
-/// spec queues the release on the lock task queue when the callback's promise
-/// settles, and the request's promise settles after it. A caller that awaits
-/// the returned future therefore finds the lock free. The browser also releases
-/// it when the document unloads or the worker ends.
+/// caller passes one only when it waits. An abort of [signal] while the request
+/// waits makes the returned future fail and grants nothing; once the lock is
+/// granted the abort has no effect. Calling that function ends the hold and
+/// returns the request's own promise, which settles only once the browser has
+/// released the lock: the spec queues the release on the lock task queue when
+/// the callback's promise settles, and the request's promise settles after it.
+/// A caller that awaits the returned future therefore finds the lock free. The
+/// browser also releases it when the document unloads or the worker ends.
 Future<Future<void> Function()?> holdLock(
   web.LockManager locks,
   String name, {

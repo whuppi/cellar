@@ -143,7 +143,8 @@ final class StoreOpening {
       );
     } on FileSystemException catch (error) {
       // The names are in their format: the mark is only a record of it, and a
-      // later open or write writes it. A volume that cannot take it still opens.
+      // later open or write writes it. A volume that cannot take it still
+      // opens.
       _context.onNotice?.call(
         'cellar: could not write the format mark: $error',
       );
@@ -163,8 +164,8 @@ final class StoreOpening {
   }
 
   /// Writes the current format mark, after the bucket and reserved folders
-  /// exist and their names are flushed by [StoreFlush.baseNames]. The commit of an
-  /// object calls it under the key's lock, before the object's first rename.
+  /// exist and their names are flushed by [StoreFlush.baseNames]. The commit of
+  /// an object calls it under the key's lock, before the object's first rename.
   /// A mark that cannot be written throws, and the commit fails with it.
   Future<void> ensureFormatMark() async {
     if (!formatMarked && !_rungsFailed) {
@@ -177,7 +178,8 @@ final class StoreOpening {
     // A name still under its old spelling is renamed by a later open: no mark
     // may say that every name is already in its format.
     if (!_context.kept.isEmpty) return;
-    // The mark's temp carries this instance's id, so the owner file comes first.
+    // The mark's temp carries this instance's id, so the owner file comes
+    // first.
     await _owners.take();
     await writeFileSystemFormatMark(
       _context.os,
@@ -191,14 +193,6 @@ final class StoreOpening {
     );
     formatMarked = true;
   }
-
-  // ── Typed failures ──
-  //
-  // The two wrappers below are the only place a [FileSystemException] becomes
-  // a [StorageError]; every public method runs its body in one of them. A
-  // [StorageError] raised inside passes through, and so does anything that is
-  // not a [FileSystemException]: an [ArgumentError] or the [StateError] of the
-  // dispose guard is a caller's mistake, not a failure of the store.
 
   /// Runs [body], a write of the object (or prefix) [key]: a failed
   /// operation is a [StorageFullError] when the OS says the disk is full

@@ -4,9 +4,9 @@
 /// list. The writes are made by the transaction methods (`_WriteTx` and
 /// `OldTx`), the only places with a raw store write.
 ///
-/// A database is either the bucket's own, whose stores are checked by their bare
-/// names, or a volume (the spec's `volumeDatabase` rule), an engine's whole
-/// database whose stores are checked under `databases/<volume>/<store>`.
+/// A database is either the bucket's own, whose stores are checked by their
+/// bare names, or a volume (the spec's `volumeDatabase` rule), an engine's
+/// whole database whose stores are checked under `databases/<volume>/<store>`.
 library;
 
 import 'package:cellar/src/format/name_check.dart';
@@ -28,8 +28,8 @@ String _storeNameIn(String database, String store) =>
 /// The spec name of the row at [key] of [store]: `store/key`, and a part's
 /// array key `[key, token, index]` joined by `/`. A number in an array key is
 /// named by its integer text, so `0` and `0.0` name the same on every compiler;
-/// a number that is not finite, not whole, or past 2^53 is refused, since no key
-/// cellar writes has one.
+/// a number that is not finite, not whole, or past 2^53 is refused, since no
+/// key cellar writes has one.
 String indexedDbNameOf(String store, Object? key) => switch (key) {
   String() => '$store/$key',
   List() => '$store/${[for (final part in key) _partNameOf(part)].join('/')}',
@@ -81,8 +81,8 @@ void checkIndexedDbStore(
   ]);
 }
 
-/// Checks a delete of the rows under [prefix] of [store] in [database]. An empty
-/// prefix is a clear of the store.
+/// Checks a delete of the rows under [prefix] of [store] in [database]. An
+/// empty prefix is a clear of the store.
 void checkIndexedDbPrefix(
   String database,
   String store,

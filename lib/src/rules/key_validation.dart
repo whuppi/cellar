@@ -53,13 +53,13 @@ final _validSegment = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]*$');
 /// Throws [InvalidKeyError] with a clear message on invalid keys.
 ///
 /// Every operation that takes a key calls this: a write, a read, a head, an
-/// existence check, a delete, a copy or a move on either side, a metadata change,
-/// a materialize, and a volume. A key with a segment that ends in [sidecarSuffix]
-/// or contains [writeTempSuffix] or [tombstoneSuffix] is refused by all of them,
-/// the same way on every platform, because the filesystem keeps its own files
-/// under those names: a key with such a segment is not a key at all. Those names
-/// are stored only by earlier builds; an object stored under one is unreachable
-/// from this build.
+/// existence check, a delete, a copy or a move on either side, a metadata
+/// change, a materialize, and a volume. A key with a segment that ends in
+/// [sidecarSuffix] or contains [writeTempSuffix] or [tombstoneSuffix] is
+/// refused by all of them, the same way on every platform, because the
+/// filesystem keeps its own files under those names: a key with such a segment
+/// is not a key at all. Those names are stored only by earlier builds; an
+/// object stored under one is unreachable from this build.
 void validateKey(String key) {
   _validateKeyShape(key);
   for (final segment in key.split('/')) {
@@ -68,10 +68,10 @@ void validateKey(String key) {
 }
 
 /// The check a backend makes of each key it is given: the reserved-segment rule
-/// of [validateKey], without its grammar, since a backend stores the names it is
-/// given. A key starting with `.` is one of the bucket's own records, the state
-/// records and the chunk layer's names beside them; no caller can name one, and
-/// the scope and the layers above the backend read and write them.
+/// of [validateKey], without its grammar, since a backend stores the names it
+/// is given. A key starting with `.` is one of the bucket's own records, the
+/// state records and the chunk layer's names beside them; no caller can name
+/// one, and the scope and the layers above the backend read and write them.
 void validateBackendKey(String key) {
   if (key.startsWith('.')) return;
   for (final segment in key.split('/')) {
@@ -81,8 +81,8 @@ void validateBackendKey(String key) {
 
 /// The check a backend makes of each prefix it is given: the reserved-segment
 /// rule of [validateBackendKey] over the prefix's segments, where a trailing
-/// `/` is allowed, and the empty prefix and a prefix of the bucket's own records
-/// (starting with `.`) pass.
+/// `/` is allowed, and the empty prefix and a prefix of the bucket's own
+/// records (starting with `.`) pass.
 void validateBackendPrefix(String prefix) {
   if (prefix.startsWith('.')) return;
   for (final segment in prefix.split('/')) {

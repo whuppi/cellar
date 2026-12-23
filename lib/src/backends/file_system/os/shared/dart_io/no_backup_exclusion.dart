@@ -5,7 +5,8 @@ library;
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 
-/// The backup members of a system with no backup exclusion: none is set, none is taken off.
+/// The backup members of a system with no backup exclusion: none is set, none
+/// is taken off.
 mixin NoBackupExclusion on FileSystemOs {
   @override
   Future<bool> excludeFromBackup(String directoryPath) async => false;

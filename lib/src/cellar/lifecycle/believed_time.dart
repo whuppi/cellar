@@ -5,8 +5,8 @@ import 'package:cellar/src/cellar/lifecycle/deletion_now.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/foundation/clock.dart';
 
-/// What time a deletion may believe: a trusted source's answer, else the device's
-/// clock held against what earlier runs saw.
+/// What time a deletion may believe: a trusted source's answer, else the
+/// device's clock held against what earlier runs saw.
 final class BelievedTime {
   /// Made once by the backend, after the parts it works with.
   BelievedTime({

@@ -38,12 +38,12 @@ import 'package:meta/meta.dart';
 /// write fills a fresh generation part by part under its own exclusive lock
 /// and switches the record in its last transaction.
 ///
-/// The `durability` argument is the durability hint every write transaction is opened
-/// with. Every window and worker of the origin that opens the same database
-/// is coordinated through Web Locks. A page that is not a secure context has
-/// no Web Locks: `onNotice` hears, once, that two tabs on the store are not
-/// coordinated. A page that cannot keep a materialized stream as a file of
-/// the origin private file system makes it a Blob in memory instead:
+/// The `durability` argument is the durability hint every write transaction is
+/// opened with. Every window and worker of the origin that opens the same
+/// database is coordinated through Web Locks. A page that is not a secure
+/// context has no Web Locks: `onNotice` hears, once, that two tabs on the store
+/// are not coordinated. A page that cannot keep a materialized stream as a file
+/// of the origin private file system makes it a Blob in memory instead:
 /// `onNotice` hears that, once, too.
 ///
 /// ## Volumes

@@ -23,8 +23,6 @@ final class PartSweep {
   final void Function() checkNotDisposed;
   final SpecCheckedPartStore _store;
 
-  // ── Sweep ───────────────────────────────────────────────────────────
-
   /// Runs one sweep; a call during it waits for the same one.
   Future<void> run() {
     checkNotDisposed();

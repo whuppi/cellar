@@ -6,8 +6,8 @@ import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show isDecryptedTempKey, runEncryptedOpening;
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 
-/// The opening step of the layer: what an older build left in the stores is swept
-/// once.
+/// The opening step of the layer: what an older build left in the stores is
+/// swept once.
 final class EncryptedOpening {
   /// Made once by the backend, after the parts it works with.
   EncryptedOpening({
@@ -50,8 +50,6 @@ final class EncryptedOpening {
   /// Whether [key] is a name an older build left, which no caller sees.
   bool hides(String key) =>
       isStateKey(key) || (hidesOldTemps && isDecryptedTempKey(key));
-
-  // ── Write ──
 
   /// Refuses a key of the shape an older build's temps have.
   void refuseTempKey(String key) {

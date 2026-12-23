@@ -34,9 +34,10 @@ final class NamesUpgrade {
   /// renames, flushes the folders it changed and writes the mark. Answers
   /// whether it wrote the mark.
   ///
-  /// With [marked] it runs on a store that has its mark: an older build does not
-  /// know the mark, so one that was used again after the upgrade leaves its new
-  /// objects under plain names. The open sweep finds them and asks for this.
+  /// With [marked] it runs on a store that has its mark: an older build does
+  /// not know the mark, so one that was used again after the upgrade leaves its
+  /// new objects under plain names. The open sweep finds them and asks for
+  /// this.
   ///
   /// Answers whether the names are all at their canonical spelling after the
   /// rung, so the mark may be written. A failed walk throws, and fails the

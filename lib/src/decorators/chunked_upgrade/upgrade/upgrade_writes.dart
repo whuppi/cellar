@@ -57,8 +57,6 @@ final class UpgradeWrites {
     }
   }
 
-  // ── StorageBackend ──────────────────────────────────────────────────
-
   void _checkWriteConditions(String key, WriteOptions options) {
     if (_current.capabilities.conditions) {
       checkConditionsExclusive(options);
@@ -379,8 +377,8 @@ final class UpgradeWrites {
   }
 
   /// The source is pinned before the destination's change lock is taken, so a
-  /// change holds no lock while it waits for a pin. Its info and bytes come from
-  /// the one read under the pin.
+  /// change holds no lock while it waits for a pin. Its info and bytes come
+  /// from the one read under the pin.
   Future<void> _copyNow(String sourceKey, String destKey) async {
     await _checkReservedWrite(destKey);
     final source = await _view.openPinned(sourceKey);

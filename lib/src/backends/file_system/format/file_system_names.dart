@@ -1,14 +1,15 @@
-/// The file names a key takes on a disk, and the strict inverse of that mapping.
+/// The file names a key takes on a disk, and the strict inverse of that
+/// mapping.
 ///
 /// A volume may fold case or refuse a device name, so no key reaches the volume
 /// as it is. Every key maps to names that hold only `a-z`, `0-9`, `.`, `-`, `_`
 /// and `!`. Each upper-case letter becomes `!` and its small letter. Each other
 /// character that is not in `a-z`, `0-9`, `.`, `-` or `_` becomes `!_` and two
-/// lower-case hex digits for each byte of its UTF-8 form, and so does a `.` that
-/// begins a segment unless the segment is a cellar record. A trailing dot gets
-/// `!`, and a stem that is a Windows device name gets `!!` in front. A name still
-/// over [_maxWholeName] is cut into pieces joined by [_splitMarker]. Pure Dart,
-/// so it compiles for the web.
+/// lower-case hex digits for each byte of its UTF-8 form, and so does a `.`
+/// that begins a segment unless the segment is a cellar record. A trailing dot
+/// gets `!`, and a stem that is a Windows device name gets `!!` in front. A
+/// name still over [_maxWholeName] is cut into pieces joined by [_splitMarker].
+/// Pure Dart, so it compiles for the web.
 library;
 
 import 'dart:convert';
@@ -36,13 +37,15 @@ const String _emptyName = '!';
 /// escape is never followed by `-`, so a piece is never read as a letter.
 const String _splitMarker = '!-';
 
-/// Separates a stem from its extension, and begins a segment that is a dot name.
+/// Separates a stem from its extension, and begins a segment that is a dot
+/// name.
 const String _dot = '.';
 
 /// Separates the segments of a key.
 const String _keySeparator = '/';
 
-/// Literal in a name: a dash, the one character besides the alphabet kept as is.
+/// Literal in a name: a dash, the one character besides the alphabet kept as
+/// is.
 const String _dash = '-';
 
 /// The longest name left whole. 245 plus `.meta.json` (10) is the 255 that the

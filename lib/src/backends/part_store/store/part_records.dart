@@ -144,8 +144,6 @@ final class PartRecords {
   /// The rev of a new commit.
   static String newRev() => 'r${_hex(3)}';
 
-  // ── Records ─────────────────────────────────────────────────────────
-
   /// The record of [key], or null.
   Future<StoredPartRecord?> read(String key) async {
     final PartRecord? stored;
@@ -235,7 +233,8 @@ final class PartRecords {
         }, carried: rec.carried),
       );
 
-  /// Refuses a record of [length] bytes that the store cannot hold in one value.
+  /// Refuses a record of [length] bytes that the store cannot hold in one
+  /// value.
   void checkRecordSize(String key, int length) {
     final limit = _store.maxValueBytes;
     if (length <= limit) return;
@@ -321,8 +320,6 @@ final class PartRecords {
     etag: rec.etag,
     agedFrom: rec.agedFrom,
   );
-
-  // ── Write ───────────────────────────────────────────────────────────
 
   /// Refuses a condition the store cannot check.
   void checkWriteConditions(String key, WriteOptions options) {

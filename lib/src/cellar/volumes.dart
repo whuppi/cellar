@@ -18,8 +18,8 @@ import 'package:cellar/src/contract/volume.dart';
 /// **A delete or a move of a volume an engine holds open either succeeds and
 /// cuts that engine off, or throws [VolumeInUseError] having changed nothing.
 /// It never damages a volume and it never waits on the engine.** On every
-/// platform, a delete is exact on safety, and makes no promise about loudness: an
-/// engine whose files are all open already may go on writing into a deleted
+/// platform, a delete is exact on safety, and makes no promise about loudness:
+/// an engine whose files are all open already may go on writing into a deleted
 /// volume until it closes them. Close the engine before a delete.
 ///
 /// What a bucket's settings mean for a volume: its location, its backup flag

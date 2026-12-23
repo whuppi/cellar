@@ -7,7 +7,8 @@ import 'package:cellar/src/testing/conditions/conditions_observed.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
 
-/// Through a Cellar, a failed condition announces nothing and a passed one announces once.
+/// Through a Cellar, a failed condition announces nothing and a passed one
+/// announces once.
 void cellarConditionsLaw(Suite s, ConditionsStack Function() built) {
   final expect = s.expect;
   StorageBackend stack() => built().stack;

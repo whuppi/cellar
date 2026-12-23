@@ -402,7 +402,8 @@ final class ObjectReads {
                   ? Uint8List(0)
                   : await rung.readRange(key, start: 0, length: info.size);
             } on ObjectNotFoundError {
-              // Moved under the read: a new lookup finds it in the current store.
+              // Moved under the read: a new lookup finds it in the current
+              // store.
               return materializeKey(key);
             }
             final blob = info.contentType != null

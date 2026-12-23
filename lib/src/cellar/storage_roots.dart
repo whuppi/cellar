@@ -1,5 +1,5 @@
-/// The folders a cellar that keeps files places buckets under, resolved once per
-/// cellar, each named by what the system does with the files in it.
+/// The folders a cellar that keeps files places buckets under, resolved once
+/// per cellar, each named by what the system does with the files in it.
 ///
 /// `persistent` holds persistent buckets. `purgeable` holds buckets whose
 /// `Lifecycle.purgeable` is true: the system may delete them to free space.

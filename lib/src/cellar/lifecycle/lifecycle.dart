@@ -206,16 +206,16 @@ class Lifecycle {
   /// [EvictionOrder.unreadFirst] the objects the application read recently
   /// stay.
   ///
-  /// The marks of that order, and the bucket's size as the runner last knew
-  /// it, are saved in one small object of the bucket's own, under a name no
-  /// caller can use: `list`, `listPage`, `storedBytes` and every size the cellar
+  /// The marks of that order, and the bucket's size as the runner last knew it,
+  /// are saved in one small object of the bucket's own, under a name no caller
+  /// can use: `list`, `listPage`, `storedBytes` and every size the cellar
   /// reports leave it out, and `Cellar.deletePrefix('')` deletes it like the
   /// rest. A bucket with [enforceOnWrite] saves the same record, so the next
-  /// open does not count it again. The record is a hint, saved at `Cellar.dispose`
-  /// and a few minutes after a change: a process that dies without closing
-  /// leaves the record of the last save, marks a few minutes old and a size
-  /// that misses what was written since, and the first pass that walks the
-  /// bucket corrects the size.
+  /// open does not count it again. The record is a hint, saved at
+  /// `Cellar.dispose` and a few minutes after a change: a process that dies
+  /// without closing leaves the record of the last save, marks a few minutes
+  /// old and a size that misses what was written since, and the first pass that
+  /// walks the bucket corrects the size.
   final EvictionOrder order;
 
   /// Items older than this (by `ObjectInfo.lastModified`) are evicted.

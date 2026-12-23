@@ -6,7 +6,8 @@ import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:cellar/src/testing/storage_backend/fixture_bytes.dart';
 
-/// A failed stream writes nothing: an old object stays whole, a new key stays absent.
+/// A failed stream writes nothing: an old object stays whole, a new key stays
+/// absent.
 void writeAtomicityLaw(Suite s, StorageBackend Function() backend) {
   final expect = s.expect;
   // ── Write atomicity — a failed stream never leaves a torn object ────

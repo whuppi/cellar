@@ -8,7 +8,8 @@ import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:cellar/src/testing/same_key/same_key_fixture.dart';
 import 'package:cellar/src/testing/same_key/streamed_write.dart';
 
-/// The reads of one key while it is overwritten, deleted or removed by a prefix.
+/// The reads of one key while it is overwritten, deleted or removed by a
+/// prefix.
 void readsLaw(Suite s, SameKeyFixture fixture) {
   final expect = s.expect;
   s.group('reads', () {

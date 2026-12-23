@@ -179,10 +179,10 @@ class StorageScope {
 
   /// Reads the stored bytes of the scoped key once and compares them with the
   /// checksum kept with the object. Throws [CapabilityMissingError] for
-  /// `verifier` when the backend keeps no checksums. On the filesystem a file another program
-  /// rewrote has another modification time than the checksum was kept for,
-  /// and answers [VerifyOutcome.noChecksum]: only damage that leaves the size
-  /// and time as they were is found.
+  /// `verifier` when the backend keeps no checksums. On the filesystem a file
+  /// another program rewrote has another modification time than the checksum
+  /// was kept for, and answers [VerifyOutcome.noChecksum]: only damage that
+  /// leaves the size and time as they were is found.
   Future<VerifyOutcome> verify(String key) {
     validateKey(key);
     final verifier = this.verifier;
@@ -439,10 +439,10 @@ class StorageScope {
   // LIST
   // ══════════════════════════════════════════════════════════════════════════
 
-  /// Every scoped key under [prefix] (raw string prefix), with its metadata: the
-  /// walk of [listPage] with information. A corrupt encrypted object is listed
-  /// with the size it is stored at, and `encrypted` true: [head] names the
-  /// corruption.
+  /// Every scoped key under [prefix] (raw string prefix), with its metadata:
+  /// the walk of [listPage] with information. A corrupt encrypted object is
+  /// listed with the size it is stored at, and `encrypted` true: [head] names
+  /// the corruption.
   Future<List<ObjectInfo>> list(String prefix) async {
     validatePrefix(prefix);
     final infos = <ObjectInfo>[];

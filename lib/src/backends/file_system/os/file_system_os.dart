@@ -5,8 +5,9 @@
 /// `systemPath()` is the one way out to an app.
 ///
 /// A system cellar does not claim gets `unsupportedSystem`'s refusal: the
-/// selector, `currentFileSystemOs()`, names every system the support model claims
-/// and throws `UnsupportedError` for any other, at open, before anything is written.
+/// selector, `currentFileSystemOs()`, names every system the support model
+/// claims and throws `UnsupportedError` for any other, at open, before anything
+/// is written.
 ///
 /// Every file operation the backend performs goes through this interface,
 /// and it speaks paths and the small value types below, never a `dart:io`
@@ -129,11 +130,11 @@ abstract interface class FileSystemOs {
   bool isPathTooLong(FileSystemException error);
 
   /// Whether [pathA] and [pathB] name one file: two names of the same file on
-  /// one filesystem, which a rename between them leaves as they are. Two files that
-  /// hold the same bytes are two files. Both paths must exist; a missing one
-  /// throws a `FileSystemException`. A caller may rely on `true` only for two
-  /// names of one file, and on `false` for two files; a link to a file is not
-  /// the file, and cellar never stores an object as a link.
+  /// one filesystem, which a rename between them leaves as they are. Two files
+  /// that hold the same bytes are two files. Both paths must exist; a missing
+  /// one throws a `FileSystemException`. A caller may rely on `true` only for
+  /// two names of one file, and on `false` for two files; a link to a file is
+  /// not the file, and cellar never stores an object as a link.
   Future<bool> sameFile(String pathA, String pathB);
 
   /// Reap deferred-delete leftovers under [baseDir], if this OS produces
@@ -152,11 +153,11 @@ abstract interface class FileSystemOs {
   /// no-op where the OS has no backup exclusion.
   Future<void> takeOverBackupExclusion(String directoryPath);
 
-  /// Take off the exclusion [excludeFromBackup] set on [directoryPath], but only
-  /// when cellar set it: a folder excluded by someone else keeps its exclusion.
-  /// Throws a `FileSystemException` when the OS refuses to remove the exclusion
-  /// or its mark, leaving the exclusion for the next open. A no-op where the OS
-  /// has no backup exclusion.
+  /// Take off the exclusion [excludeFromBackup] set on [directoryPath], but
+  /// only when cellar set it: a folder excluded by someone else keeps its
+  /// exclusion. Throws a `FileSystemException` when the OS refuses to remove
+  /// the exclusion or its mark, leaving the exclusion for the next open. A
+  /// no-op where the OS has no backup exclusion.
   Future<void> removeOwnExclusion(String directoryPath);
 
   /// Create the folder at [path] and any missing parents; no-op when it

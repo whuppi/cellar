@@ -10,8 +10,8 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/contract/durability.dart';
 
-/// The folders of keys on the disk, by the pieces of their names: found, made and
-/// walked.
+/// The folders of keys on the disk, by the pieces of their names: found, made
+/// and walked.
 final class NamesTree {
   /// The tree of one rung.
   NamesTree({required this.os, required this.durability});
@@ -92,7 +92,8 @@ final class NamesTree {
     return current;
   }
 
-  /// The folder [pieces] names under [dir], or null when one of them is missing.
+  /// The folder [pieces] names under [dir], or null when one of them is
+  /// missing.
   Future<String?> existingFolder(String dir, List<String> pieces) async {
     var current = dir;
     for (final piece in pieces) {

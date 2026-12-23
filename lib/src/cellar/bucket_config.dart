@@ -3,10 +3,10 @@ import 'package:cellar/src/contract/durability.dart';
 
 /// Configuration for a bucket in `Cellar`.
 ///
-/// A bucket is a named, logically-separated section of storage. Each
-/// bucket may have an optional [Lifecycle] policy controlling eviction,
-/// an `excludeFromBackup` flag saying whether the system's backup leaves it out, and a
-/// [Durability] level controlling what a power cut may take back.
+/// A bucket is a named, logically-separated section of storage. Each bucket may
+/// have an optional [Lifecycle] policy controlling eviction, an
+/// `excludeFromBackup` flag saying whether the system's backup leaves it out,
+/// and a [Durability] level controlling what a power cut may take back.
 ///
 /// ```dart
 /// BucketConfig()                                              // permanent, backed up
@@ -32,9 +32,10 @@ class BucketConfig {
 
   /// Whether the system's backup must leave this bucket's contents out.
   ///
-  /// Default `false`: the bucket is kept in the system's backup, as user data is
-  /// expected to be. Set `true` for buckets that hold regenerable data (a cache,
-  /// scratch, downloaded models) so they do not use up the user's backup quota.
+  /// Default `false`: the bucket is kept in the system's backup, as user data
+  /// is expected to be. Set `true` for buckets that hold regenerable data (a
+  /// cache, scratch, downloaded models) so they do not use up the user's backup
+  /// quota.
   ///
   /// Where the system cannot leave a bucket out, `onNotice` says so once, since
   /// the system may back the bucket up anyway. A bucket placed under

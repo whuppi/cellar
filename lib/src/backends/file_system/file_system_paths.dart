@@ -57,8 +57,8 @@ String baseForm(String given, {required bool windows, required String cwd}) {
 }
 
 /// The folders above [path], nearest first, each the parent of the one before.
-/// Each parent is shorter than its child, so the walk ends by itself: at a root,
-/// which is its own parent, or at a name with no folder above it.
+/// Each parent is shorter than its child, so the walk ends by itself: at a
+/// root, which is its own parent, or at a name with no folder above it.
 List<String> foldersAbove(String path) {
   final above = <String>[];
   var child = path;

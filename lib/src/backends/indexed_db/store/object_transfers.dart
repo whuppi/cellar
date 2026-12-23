@@ -276,8 +276,6 @@ final class ObjectTransfers {
     }
   }
 
-  // ── Move ────────────────────────────────────────────────────────────
-
   /// Commits the move of [source] to [destKey] and answers the record it
   /// replaced there, with the size the transaction saw at [destKey].
   Future<({ParsedRecord? replaced, int before})> _commitMovedRecord({

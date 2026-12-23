@@ -11,10 +11,6 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:web/web.dart' as web;
 
-// ══════════════════════════════════════════════════════════════════════════
-// Transactions, errors and the volume database copy.
-// ══════════════════════════════════════════════════════════════════════════
-
 /// Runs [body] in one read-write transaction and completes when it has
 /// committed.
 Future<T> commit<T>(
@@ -79,8 +75,8 @@ Future<T> commit<T>(
   return completer.future;
 }
 
-/// The one place a store is written: a transaction whose failure is kept until it
-/// ends.
+/// The one place a store is written: a transaction whose failure is kept until
+/// it ends.
 class WriteTx implements OldTx {
   WriteTx._(this._tx);
 
@@ -128,11 +124,11 @@ class WriteTx implements OldTx {
     objectStore.put(value);
   }
 
-  /// Writes a row copied from a store of a volume, whatever the store's key path:
-  /// an out-of-line row at [key], an inline row at the key its own key path gives.
-  /// In a volume the spec says only what the store is, `databases/<volume>/<store>`,
-  /// so the check is at that level and the row is never named; the bucket's own
-  /// database keeps the row check.
+  /// Writes a row copied from a store of a volume, whatever the store's key
+  /// path: an out-of-line row at [key], an inline row at the key its own key
+  /// path gives. In a volume the spec says only what the store is,
+  /// `databases/<volume>/<store>`, so the check is at that level and the row is
+  /// never named; the bucket's own database keeps the row check.
   void putCopied(String store, JSAny? value, JSAny? key) {
     if (isVolumeDatabase(_database)) {
       checkIndexedDbStore(_database, store, call: 'put');

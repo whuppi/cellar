@@ -18,8 +18,8 @@ import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
-/// Removes what dead instances left: temps, metadata with no object, staged
-/// and trashed volumes, handle folders. It removes only what a lock proves dead.
+/// Removes what dead instances left: temps, metadata with no object, staged and
+/// trashed volumes, handle folders. It removes only what a lock proves dead.
 final class LeftoverSweep {
   /// Made once by the backend, after the parts it works with.
   LeftoverSweep({

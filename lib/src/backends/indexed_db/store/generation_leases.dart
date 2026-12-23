@@ -129,10 +129,8 @@ final class GenerationLeases {
     }
   }
 
-  // ── The generation lease and the sweep ──────────────────────────────
-
-  /// Holds the generation [token] for the write that fills it; the answer lets it
-  /// go. Null where the page has no Web Locks.
+  /// Holds the generation [token] for the write that fills it; the answer lets
+  /// it go. Null where the page has no Web Locks.
   Future<Future<void> Function()?> holdWriter(String token) async {
     final locks = globalLockManager();
     if (locks == null) return null;
@@ -277,8 +275,6 @@ final class GenerationLeases {
       await sweep(orphan.key, orphan.generation);
     }
   }
-
-  // ── Read ────────────────────────────────────────────────────────────
 
   /// The bytes of [blob].
   Future<Uint8List> blobBytes(web.Blob blob) async =>

@@ -8,7 +8,8 @@ import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
 
-/// A stack that refuses conditions refuses every conditional call and changes nothing.
+/// A stack that refuses conditions refuses every conditional call and changes
+/// nothing.
 void refusedConditionsLaw(Suite s, ConditionsStack Function() built) {
   final expect = s.expect;
   StorageBackend stack() => built().stack;

@@ -47,7 +47,8 @@ final class SameKeyFixture {
   /// The backend of the running check.
   final StorageBackend Function() backend;
 
-  /// Whether the stack holds a key from the start of a streamed write to its end.
+  /// Whether the stack holds a key from the start of a streamed write to its
+  /// end.
   final bool serialisesStreams;
 
   /// Whether the stack reports the progress of a streamed write.

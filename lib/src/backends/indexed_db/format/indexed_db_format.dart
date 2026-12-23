@@ -58,8 +58,8 @@ int? _whole(Object? value) {
 
 /// Reads a stored mark map. A map with no whole version of 1 or more, a minor
 /// that is present and not a whole number of 0 or more, or a value that is not
-/// a map, throws [CorruptedMetadataError] at [key]: no build wrote such a row. A
-/// version newer than this build refuses.
+/// a map, throws [CorruptedMetadataError] at [key]: no build wrote such a row.
+/// A version newer than this build refuses.
 IndexedDbFormatMark readIndexedDbFormatMark(
   Object? raw, {
   required String key,

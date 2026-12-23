@@ -4,9 +4,9 @@
 /// Dart has no call that flushes a folder, and its own `File.flush` is plain
 /// `fsync` on Apple platforms, which is neither of the two Apple levels, so the
 /// calls go through `dart:ffi` directly. The Apple calls are in
-/// `shared/darwin/xnu_fcntl_sync.dart`; the calls block, so [flushPosix] runs the
-/// whole list in one short-lived isolate and the caller's isolate never waits on
-/// the disk.
+/// `shared/darwin/xnu_fcntl_sync.dart`; the calls block, so [flushPosix] runs
+/// the whole list in one short-lived isolate and the caller's isolate never
+/// waits on the disk.
 library;
 
 import 'dart:ffi';

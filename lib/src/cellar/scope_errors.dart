@@ -2,21 +2,17 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 
 /// Turns the backend key of an error into the key the caller used.
+///
+/// The tenant prefix is how a scope stores keys, and nothing a caller sees.
+/// Every call that reaches the backend runs in `_forCaller` or
+/// `_forCallerStream` of the scope, which rethrow a [StorageError] that names a
+/// key under the prefix as the same error naming the key the caller wrote. A
+/// call that involves two scopes says which key belongs to which: `known` maps
+/// the backend keys the call used to the caller's, and `prefix` is taken off
+/// any other key: the one of the scope that owns it (a conflicting key lives
+/// where the destination does). Errors the scope itself raises name the
+/// caller's key already and never pass through here.
 abstract final class ScopeErrors {
-  // ══════════════════════════════════════════════════════════════════════════
-  // ERRORS NAME THE CALLER'S KEY
-  // ══════════════════════════════════════════════════════════════════════════
-  //
-  // The tenant prefix is how a scope stores keys, and nothing a caller sees.
-  // Every call that reaches the backend runs in `_forCaller` or
-  // `_forCallerStream` of the scope, which rethrow a [StorageError] that names a key under
-  // the prefix as the same error naming the key the caller wrote. A call that
-  // involves two scopes says which key belongs to which: [known] maps the
-  // backend keys the call used to the caller's, and [prefix] is taken off any
-  // other key: the one of the scope that owns it (a conflicting key lives where the
-  // destination does). Errors the scope itself raises name the caller's key
-  // already and never pass through here.
-
   /// The key the caller wrote for the backend key [backendKey], or null when
   /// it is not under [prefix].
   static String? _callerKey(

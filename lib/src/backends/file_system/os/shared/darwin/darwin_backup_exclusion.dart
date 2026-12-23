@@ -6,9 +6,8 @@
 ///
 /// Cellar writes and removes the exclusion on the raw attribute only, and reads
 /// it through the property layer, the system's own answer whether a folder is
-/// excluded ([DarwinBackupExclusion.removeOwnExclusion] says why). The call takes
-/// milliseconds, where starting `tmutil` took one to
-/// eleven seconds.
+/// excluded ([DarwinBackupExclusion.removeOwnExclusion] says why). The call
+/// takes milliseconds, where starting `tmutil` took one to eleven seconds.
 ///
 /// The property names no owner, so cellar also marks each folder it excludes
 /// with an attribute of its own ([DarwinBackupExclusion.ownMark]). Taking the

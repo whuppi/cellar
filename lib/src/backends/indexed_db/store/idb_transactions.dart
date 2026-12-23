@@ -22,8 +22,6 @@ final class IdbTransactions {
   /// The commits of this instance that have completed and were counted.
   int own = 0;
 
-  // ── Write failures and transactions ─────────────────────────────────
-
   /// The first failure a write reported since a write last committed, kept as
   /// text. A browser may close every connection of the origin after a
   /// backing-store error (Chrome was observed to), and the writes that follow
@@ -31,8 +29,9 @@ final class IdbTransactions {
   /// failure is forgotten when a write commits: the connection works.
   String? _firstWriteFailure;
 
-  /// The typed error of a write of [key] that failed with [failure]. The browser
-  /// gives only the first failure of a full disk its name, so it is remembered.
+  /// The typed error of a write of [key] that failed with [failure]. The
+  /// browser gives only the first failure of a full disk its name, so it is
+  /// remembered.
   WriteError writeFailed(String key, Object? failure) {
     final mapped = mapWriteFailure(key, failure);
     final earlier = _firstWriteFailure;

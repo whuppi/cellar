@@ -11,10 +11,10 @@ import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/contract/durability.dart';
 
 /// The POSIX file operations: `flock` locks, hard links, a held descriptor and
-/// `fsync`. Each POSIX system's class extends this one and answers what differs:
-/// its [numbers], whether a held file has a path ([holdOpen]) and whether the
-/// system may delete its cache root file by file. A system cellar does not claim
-/// gets no file system at all (`currentFileSystemOs`).
+/// `fsync`. Each POSIX system's class extends this one and answers what
+/// differs: its [numbers], whether a held file has a path ([holdOpen]) and
+/// whether the system may delete its cache root file by file. A system cellar
+/// does not claim gets no file system at all (`currentFileSystemOs`).
 abstract class UnixFileSystemOs extends DartIoFileSystemOs {
   /// Creates a POSIX port using [helperIsolate] for synchronous native calls.
   UnixFileSystemOs({io.HelperIsolate? helperIsolate})

@@ -102,7 +102,8 @@ final class KeptNamesOs implements FileSystemOs {
   bool get isEmpty => _entries.isEmpty && _twins.isEmpty;
 
   /// Makes [entries] the failure set: canonical full path to actual full path.
-  /// An entry whose two paths are equal names nothing to move, so it is dropped.
+  /// An entry whose two paths are equal names nothing to move, so it is
+  /// dropped.
   ///
   /// The walk gives no folder entry to a plain folder whose canonical folder
   /// already exists (a merge that did not finish): only the names below it get
@@ -196,8 +197,8 @@ final class KeptNamesOs implements FileSystemOs {
 
   /// The canonical path of the entry a component of [path] shadows on a folding
   /// volume, or null when no component does. A component shadows when no entry
-  /// names it, an entry's actual name lowers to it, and its folder does not hold
-  /// it as spelled.
+  /// names it, an entry's actual name lowers to it, and its folder does not
+  /// hold it as spelled.
   Future<String?> _guardEntry(String path) async {
     final parts = path.split('/');
     for (var i = 0; i < parts.length; i++) {
@@ -289,8 +290,8 @@ final class KeptNamesOs implements FileSystemOs {
   }
 
   /// Renames the kept name at [key] to its canonical name. A name that is gone
-  /// was renamed by another instance: it is dropped. A folder's entries below it
-  /// follow it to the new actual path.
+  /// was renamed by another instance: it is dropped. A folder's entries below
+  /// it follow it to the new actual path.
   Future<void> _renameBack(String key) async {
     final actual = _entries[key]!;
     if (!await _live(actual)) {
@@ -327,9 +328,9 @@ final class KeptNamesOs implements FileSystemOs {
     level: _durability,
   );
 
-  /// Runs [act] from the actual path of [from] to [to], settling [to] first. The
-  /// source is checked before anything is renamed, so a missing source changes
-  /// nothing.
+  /// Runs [act] from the actual path of [from] to [to], settling [to] first.
+  /// The source is checked before anything is renamed, so a missing source
+  /// changes nothing.
   Future<T> _createFrom<T>(
     String from,
     String to,
@@ -387,7 +388,8 @@ final class KeptNamesOs implements FileSystemOs {
 
   /// Shows in the listing [listed] of [path] the name that [canonical] gives
   /// below it: its first segment, which is a file only when that segment is the
-  /// whole name. A name split over folders no disk holds shows its first folder.
+  /// whole name. A name split over folders no disk holds shows its first
+  /// folder.
   void _showUnder(
     Map<String, FolderEntry> listed,
     String path,

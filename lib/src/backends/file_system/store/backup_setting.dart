@@ -12,9 +12,9 @@ final class BackupSetting {
   bool _backupSettingApplied = false;
 
   /// Apply the backup setting to the folder, once the setting has run: excluded
-  /// when `excludeFromBackup` is true, and only cellar's own exclusion taken off
-  /// when it is false. Called from the opening step and from the first write,
-  /// which creates the folder when the setting excludes it. Idempotent.
+  /// when `excludeFromBackup` is true, and only cellar's own exclusion taken
+  /// off when it is false. Called from the opening step and from the first
+  /// write, which creates the folder when the setting excludes it. Idempotent.
   ///
   /// The backup flag never fails a write: a failed exclusion or removal is
   /// told through `onNotice`, and a failed removal leaves the flag unset so

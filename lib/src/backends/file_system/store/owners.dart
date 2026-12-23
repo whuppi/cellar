@@ -10,10 +10,10 @@ import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
-/// A read of a key's pair (its body and its sidecar) that saw the pair change in
-/// each of its rounds. It is never an answer: a read without the key's stripe
-/// The owners a sweep found dead while it removes their temps, and those of
-/// them with a temp it left.
+/// A read of a key's pair (its body and its sidecar) that saw the pair change
+/// in each of its rounds. It is never an answer: a read without the key's
+/// stripe The owners a sweep found dead while it removes their temps, and those
+/// of them with a temp it left.
 final class DeadOwners {
   /// The owners found dead.
   final Set<String> owners = {};
@@ -24,6 +24,19 @@ final class DeadOwners {
 
 /// The owner of this instance, whose id every leftover carries, and what is
 /// known of the others: an owner lives while its lock is held.
+///
+/// Every instance has an owner: its id, 16 lower-case hex characters, which
+/// names each write temp, staging folder and handle folder it leaves (so each
+/// such name carries its owner). The owner's file is `.cellar/owners/<id>`:
+/// the instance creates it and takes its lock at its first operation that
+/// leaves anything behind, and holds the lock for life; `dispose` removes the
+/// file and gives the lock up. A sweep asks the owner's lock without waiting:
+/// a lock that is taken means the owner lives, and its leftovers stay however
+/// old they look; a free lock means the owner is gone, so its file goes and
+/// its leftovers go with it. Where the system has no file locks an owner
+/// cannot be told from a gone one, so no sweep of another instance removes
+/// its leftovers: the opening step removes them, and no sweep reads an age.
+/// The first commit on such a system gives the notice that says so.
 final class Owners {
   /// Made once by the backend, after the parts it works with.
   Owners({
@@ -65,9 +78,9 @@ final class Owners {
   String tempBeside(String path) =>
       '${parentOf(path)}/${keys.writeTempSuffix}${tempName()}';
 
-  /// Gives up this instance's owner file and its lock. Only a bucket made
-  /// again needs it: the owner file went with the folder. `StoreClear.clear` keeps the
-  /// lock, since the owner files of live instances are not its to remove.
+  /// Gives up this instance's owner file and its lock. Only a bucket made again
+  /// needs it: the owner file went with the folder. `StoreClear.clear` keeps
+  /// the lock, since the owner files of live instances are not its to remove.
   Future<void> forget() async {
     _owning = null;
     final lock = _ownerLock;

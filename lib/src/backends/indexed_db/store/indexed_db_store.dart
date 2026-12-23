@@ -33,9 +33,9 @@ import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/background_work.dart';
 import 'package:cellar/src/foundation/clock.dart';
 
-/// The IndexedDB store behind `IndexedDbBackend`: one `objects` record per object
-/// and its body as Blob parts in `parts`, keyed `[key, generation, n]`. Each call
-/// goes to the part that does it.
+/// The IndexedDB store behind `IndexedDbBackend`: one `objects` record per
+/// object and its body as Blob parts in `parts`, keyed `[key, generation, n]`.
+/// Each call goes to the part that does it.
 class IndexedDbStore
     with DisposeGuard
     implements
@@ -182,8 +182,6 @@ class IndexedDbStore
   /// Whether an older layout still holds objects, for the tests of the rung.
   bool get holdsOlderObjects => _older.engine != null;
 
-  // ── Other writers ───────────────────────────────────────────────────
-
   @override
   /// See [IdbTransactions.mark].
   Future<int> mark() => _transactions.mark();
@@ -196,8 +194,6 @@ class IndexedDbStore
   /// See [ObjectRecords.reports].
   void Function() listen(void Function(StoredBytesReport report) onReport) =>
       _records.reports.listen(onReport);
-
-  // ── Write ───────────────────────────────────────────────────────────
 
   /// See [ObjectWrites.write].
   Future<void> write(
@@ -248,8 +244,6 @@ class IndexedDbStore
   Future<MaterializedUri> materializeKey(String key) =>
       _reads.materializeKey(key);
 
-  // ── Delete and metadata ─────────────────────────────────────────────
-
   /// Removes the object at [key] in one transaction over the current store and
   /// the old spaces. The lookup before it only opens the report; the
   /// transaction decides which record it removes, so an object that moved
@@ -286,8 +280,6 @@ class IndexedDbStore
     required DateTime agedFrom,
     required String ifMatch,
   }) => _changes.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch);
-
-  // ── List and walk ───────────────────────────────────────────────────
 
   /// One page of the listing, in key order, from the cursor after [cursor]. The
   /// current store and every old space are read in one read-only transaction,

@@ -14,6 +14,11 @@ import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 
 /// Hands out objects as files of their own.
+///
+/// `handles/<owner>/<n>/<name>`, under the reserved folder: one folder per
+/// backend object, one per handle, so a handle never names another's file.
+/// The folder of an instance is named by its owner and is removed by a sweep
+/// of another instance only when that owner is gone.
 final class Handles {
   /// Made once by the backend, after the parts it works with.
   Handles({
@@ -114,7 +119,8 @@ final class Handles {
           try {
             await sink.close();
           } on FileSystemException {
-            // The sink may already be broken; removing the file is what matters.
+            // The sink may already be broken; removing the file is what
+            // matters.
           }
           Error.throwWithStackTrace(error, stack);
         }

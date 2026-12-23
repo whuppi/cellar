@@ -64,9 +64,9 @@ final class ObjectDeletes {
             );
             final sidecar = _paths.sidecarOf(file);
             // The body goes first and is flushed before the sidecar: a sidecar
-            // without a body is ignored, while a body without its sidecar would be
-            // an object that lost its metadata. Without the flushes a returned
-            // delete can come back after a power cut.
+            // without a body is ignored, while a body without its sidecar would
+            // be an object that lost its metadata. Without the flushes a
+            // returned delete can come back after a power cut.
             final facts = await _context.os.statFile(file);
             if (facts != null) {
               await _clock.count(held, counts: !keys.isStateKey(key));
@@ -197,8 +197,8 @@ final class ObjectDeletes {
     await _flusher.folders(changed);
   }
 
-  /// Whether the entry [entry] of the folder [startNames] is reached as a whole by
-  /// the bare prefix [prefix]: a file whose key starts with [prefix], or a
+  /// Whether the entry [entry] of the folder [startNames] is reached as a whole
+  /// by the bare prefix [prefix]: a file whose key starts with [prefix], or a
   /// folder whose decoded segment starts with [partial]. A split piece is never
   /// reached as a whole: its keys decide, in [_pieceFilesUnder].
   bool _entryMatches(
@@ -284,9 +284,9 @@ final class ObjectDeletes {
 
   /// Recursive directory delete honoring Windows tombstones: try the fast
   /// whole-tree delete; when held files block it (Windows), fall back to
-  /// per-file safe deletes, and an rmdir whose failure is ignored. Adds [dir]'s parent to
-  /// [changed]; the folders that lost a file in the fallback are flushed by
-  /// [removeFiles].
+  /// per-file safe deletes, and an rmdir whose failure is ignored. Adds [dir]'s
+  /// parent to [changed]; the folders that lost a file in the fallback are
+  /// flushed by [removeFiles].
   Future<void> removeTree(String dir, Set<String> changed) async {
     if (!await _context.os.folderExists(dir)) return;
     final parent = parentOf(

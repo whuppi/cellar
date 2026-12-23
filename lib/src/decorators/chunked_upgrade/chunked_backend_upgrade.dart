@@ -60,7 +60,8 @@ import 'package:meta/meta.dart';
 ///
 /// A change that fails to take its lock leaves the store as it was: a
 /// `WriteError` changes nothing, and the caller may try again. A read whose
-/// shared pin cannot be taken goes on without it (see `ChunkedKeyHolds.pinShared`).
+/// shared pin cannot be taken goes on without it (see
+/// `ChunkedKeyHolds.pinShared`).
 ///
 /// Retirement: never (a store any released version wrote opens in every later
 /// version).

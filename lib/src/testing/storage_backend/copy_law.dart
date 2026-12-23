@@ -5,7 +5,8 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:cellar/src/testing/storage_backend/fixture_bytes.dart';
 
-/// Copying an object: its bytes and metadata, a missing source, and its own key.
+/// Copying an object: its bytes and metadata, a missing source, and its own
+/// key.
 void copyLaw(Suite s, StorageBackend Function() backend) {
   final expect = s.expect;
   // ── copy ────────────────────────────────────────────────────────────

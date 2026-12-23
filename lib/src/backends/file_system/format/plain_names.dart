@@ -4,7 +4,8 @@ import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:cellar/src/rules/reserved_key_names.dart'
     show sidecarSuffix, tombstoneSuffix, writeTempSuffix;
 
-/// Tells a name an earlier build gave from one of this build, by the name alone.
+/// Tells a name an earlier build gave from one of this build, by the name
+/// alone.
 abstract final class PlainNames {
   /// The name of the body whose sidecar is [sidecar].
   static String bodyOf(String sidecar) =>
@@ -28,8 +29,8 @@ abstract final class PlainNames {
       name.contains(tombstoneSuffix);
 
   /// Whether the format gives [name] to a segment, or it is one of the bucket's
-  /// records. A segment is asked and not a whole key: a record under a folder is
-  /// a segment that starts with an escaped dot, which alone would be no key.
+  /// records. A segment is asked and not a whole key: a record under a folder
+  /// is a segment that starts with an escaped dot, which alone would be no key.
   static bool isNamed(String name) =>
       fsnames.segmentOf([name]) != null || isStateKey(name);
 

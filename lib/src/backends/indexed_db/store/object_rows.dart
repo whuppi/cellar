@@ -14,8 +14,6 @@ final class ObjectRows {
   /// Made once by the backend, after the parts it works with.
   ObjectRows();
 
-  // ── Records ─────────────────────────────────────────────────────────
-
   /// The row of an object.
   JSObject build({
     required int size,

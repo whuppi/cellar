@@ -283,12 +283,12 @@ final class OldObjectsEngine {
   ObjectInfo infoOf(OldObject object) => _infoOf(object);
 
   /// The old objects of one page of a listing, placed in [tx], the listing's
-  /// transaction over the current store and the old spaces. Each reader's
-  /// first [limit] objects with a key after [after], in record order, and the
-  /// objects held under the proper prefixes of its last one: the candidates
-  /// the page's merge needs (see `mergePageKeys`). Every request is placed from
-  /// the answer of the one before it, inside the transaction, and [into] gets the
-  /// page or the first error.
+  /// transaction over the current store and the old spaces. Each reader's first
+  /// [limit] objects with a key after [after], in record order, and the objects
+  /// held under the proper prefixes of its last one: the candidates the page's
+  /// merge needs (see `mergePageKeys`). Every request is placed from the answer
+  /// of the one before it, inside the transaction, and [into] gets the page or
+  /// the first error.
   void pageIn(
     web.IDBTransaction tx,
     String prefix, {
@@ -420,8 +420,9 @@ final class OldObjectsEngine {
     final release = await _host.holdShared(first.lease);
     await debugOldLeaseHeld?.call(key);
     try {
-      // The drain may have moved the object while this read waited for the lease:
-      // the lease is held now, so the record found here is the one to read.
+      // The drain may have moved the object while this read waited for the
+      // lease: the lease is held now, so the record found here is the one to
+      // read.
       final now = await _findWith(reader, key);
       if (now == null || now.proof != first.proof) {
         throw ObjectNotFoundError(key);
@@ -444,9 +445,10 @@ final class OldObjectsEngine {
   }
 
   /// Runs a read of the object [first] at [key]. When the read fails with a
-  /// corrupted object and the key no longer holds the same record (it was moved,
-  /// overwritten or deleted meanwhile), the failure is [ObjectNotFoundError]: the
-  /// caller looks the key up again. The same record keeps its failure.
+  /// corrupted object and the key no longer holds the same record (it was
+  /// moved, overwritten or deleted meanwhile), the failure is
+  /// [ObjectNotFoundError]: the caller looks the key up again. The same record
+  /// keeps its failure.
   Future<T> _checkedAgainst<T>(
     OldObjectReader reader,
     String key,

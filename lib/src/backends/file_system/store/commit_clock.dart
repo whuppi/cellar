@@ -33,9 +33,9 @@ final class CommitClock {
   /// significant first. Frozen: stored files carry this shape.
 
   /// Counts one commit in the commit counter, which another writer reads
-  /// through [mark], under the stripe locks [held] proves. A commit that [counts]
-  /// raises the number of commits, and this instance's own share of it; a
-  /// commit that does not (the record of the lifecycle runner) leaves it.
+  /// through [mark], under the stripe locks [held] proves. A commit that
+  /// [counts] raises the number of commits, and this instance's own share of
+  /// it; a commit that does not (the record of the lifecycle runner) leaves it.
   Future<void> count(HeldStripes held, {bool counts = true}) =>
       _clockQueue.run(_paths.clockPath, () async {
         final lock = await _context.os.lockFile(

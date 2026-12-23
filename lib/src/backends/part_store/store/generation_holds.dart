@@ -52,8 +52,6 @@ final class GenerationHolds {
   /// Whether the backend is being disposed: no new removal starts.
   bool closing = false;
 
-  // ── Holds and readers ───────────────────────────────────────────────
-
   /// Holds [generation] alone, or answers null when another holds it.
   Future<Future<void> Function()?> tryExclusive(String generation) async {
     final holds = _store.holds;

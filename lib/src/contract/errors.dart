@@ -216,10 +216,10 @@ class StorageFullError extends WriteError {
 
 /// A read operation failed: the store could not be read.
 ///
-/// Thrown when the store itself refuses or fails the read: permission
-/// denied, a device error, a connection to the store that was closed. A key that
-/// is not there is never this: that is [ObjectNotFoundError], decided by
-/// whether the key exists, not by the kind of failure the store reported.
+/// Thrown when the store itself refuses or fails the read: permission denied, a
+/// device error, a connection to the store that was closed. A key that is not
+/// there is never this: that is [ObjectNotFoundError], decided by whether the
+/// key exists, not by the kind of failure the store reported.
 class ReadError extends StorageError {
   /// [key] is the object (or prefix) whose read failed; [cause] the
   /// transport or filesystem error underneath.
