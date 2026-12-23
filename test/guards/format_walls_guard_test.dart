@@ -117,8 +117,8 @@ List<String> wall2Hits() {
 /// layout/ and the record codecs.
 List<String> wall3Hits() {
   const ownerRoot = 'lib/src/backends/indexed_db/';
-  const namesPath = '${ownerRoot}layout/indexed_db_names.dart';
-  const recordPath = '${ownerRoot}layout/indexed_db_record.dart';
+  const namesPath = '${ownerRoot}format/indexed_db_names.dart';
+  const recordPath = '${ownerRoot}format/indexed_db_record.dart';
   final names = _constStrings(File(namesPath).readAsStringSync());
   final fields = {
     for (final piece in _stringPieces(File(recordPath).readAsStringSync()))
@@ -126,7 +126,7 @@ List<String> wall3Hits() {
   };
   final hits = <String>[];
   for (final path in _dartFilesUnder(ownerRoot)) {
-    if (path.startsWith('${ownerRoot}layout/')) continue;
+    if (path.startsWith('${ownerRoot}format/')) continue;
     if (_fromFolder.hasMatch(path)) continue;
     final source = File(path).readAsStringSync();
     for (final value in names.values) {
@@ -278,7 +278,7 @@ void main() {
       hits,
       isEmpty,
       reason:
-          'use the constants in layout/indexed_db_names.dart, or the record '
+          'use the constants in format/indexed_db_names.dart, or the record '
           'codec, instead of a second literal:\n${hits.join('\n')}',
     );
   });
@@ -301,7 +301,7 @@ void main() {
       readerImportViolation(
         row,
         'lib/src/backends/indexed_db/format/from_1/x.dart',
-        'package:cellar/src/cellar/bucket_state.dart',
+        'package:cellar/src/cellar/lifecycle/bucket_state.dart',
       ),
       isNotNull,
       reason: 'sample: an import outside the row is reported',

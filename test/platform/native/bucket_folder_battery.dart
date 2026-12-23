@@ -8,7 +8,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
-import 'package:cellar/src/cellar/default_backend/default_backend_native.dart';
+import 'package:cellar/src/cellar/default_backend/default_backend_io.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:test/test.dart';
 

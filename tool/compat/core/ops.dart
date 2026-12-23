@@ -8,14 +8,14 @@ import 'rng.dart';
 
 /// The keys a run draws from. Their alphabet is the intersection of what both
 /// API generations accept, so the generator never makes a key either refuses:
-/// today's `validateKey` (`lib/src/core/key_validation.dart`, line 16 and lines
+/// today's `validateKey` (`lib/src/rules/key_validation.dart`, line 16 and lines
 /// 43 to 66) and 1.0.0's (`scratch/t-1185/snapshot-1.0.0/lib/src/core/
 /// key_validation.dart`, line 12 and from line 39) both take a segment of
 /// `[a-zA-Z0-9][a-zA-Z0-9._-]*`, never `.` or `..`, joined by single `/`.
 /// Today's write path also refuses a segment that ends in `.meta.json` or
 /// contains `.cellar_write.` or `.cellar_tombstone.`
 /// (`fileSystemOwnedSegmentRefusal`, `lib/src/backends/file_system/format/`
-/// `file_system_keys.dart`), so the pool never uses them. The chunked
+/// `reserved_key_names.dart`), so the pool never uses them. The chunked
 /// layer's shapes (`__manifest`, `__g<n>__c<n>`) are reserved, so no key holds
 /// `__`. Each segment is 1 to 8 characters and a key has at most three.
 ///

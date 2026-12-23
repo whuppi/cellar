@@ -10,7 +10,7 @@ import 'dart:typed_data';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     show pathOf;
-import 'package:cellar/src/core/errors.dart' show InvalidKeyError;
+import 'package:cellar/src/contract/errors.dart' show InvalidKeyError;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show ChunkedBackendUpgrade, chunkedBackendUpgradeDrained;
 import 'package:test/test.dart';

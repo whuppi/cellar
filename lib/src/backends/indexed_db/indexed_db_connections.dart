@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:js_interop';
 
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:web/web.dart' as web;
 
 // The connections this page holds of each IndexedDB database name.

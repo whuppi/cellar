@@ -2,8 +2,6 @@
 /// on, and on the fake disk.
 library;
 
-import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -11,12 +9,13 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/real_time.dart';
+import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
-import '../../harness/step_log.dart';
 
 const _bound = Duration(seconds: 10);
 

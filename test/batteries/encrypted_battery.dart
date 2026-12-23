@@ -1,17 +1,17 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/src/testing/list_all.dart';
-import 'package:test/test.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show runEncryptedOpening;
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:test/test.dart';
 
+import '../harness/fake_encryptor.dart';
 import '../harness/faulty_backend.dart';
 import '../harness/hold.dart';
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/step_log.dart';
 
@@ -65,6 +65,33 @@ final class _ReplacesOnFirstRange extends ForwardingBackend {
 }
 
 void runEncryptedBattery() {
+  group('the names of cellar that a layer above keeps', () {
+    for (final name in [metaCrc32, metaRemoved]) {
+      test(
+        '$name is seen in a head and a listing, and can be changed',
+        () async {
+          final backend = EncryptedBackend(
+            inner: InMemoryBackend(),
+            encryptor: FakeEncryptor(),
+            keyResolver: const FixedKeyResolver('names-key'),
+          );
+          await backend.write(
+            'k',
+            Uint8List(3),
+            WriteOptions(metadata: {name: 'a'}),
+          );
+          expect((await backend.head('k'))!.metadata, {name: 'a'});
+          expect((await backend.list('')).single.metadata, {name: 'a'});
+          await backend.replaceMetadata('k', metadata: {name: 'b'});
+          expect((await backend.head('k'))!.metadata, {name: 'b'});
+          await backend.replaceMetadata('k', metadata: const {});
+          expect((await backend.head('k'))!.metadata, isEmpty);
+          await backend.dispose();
+        },
+      );
+    }
+  });
+
   group('EncryptedBackend', () {
     test('a range read straddling a same-size replacement that keeps its time '
         'is not called unchanged', () async {

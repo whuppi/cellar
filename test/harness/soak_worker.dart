@@ -2,12 +2,12 @@
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
-import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
+import 'package:cellar/src/contract/durability.dart';
 
 import 'soak.dart';
 

@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/core/conditions.dart';
-import 'package:cellar/src/core/key_validation.dart';
-import 'package:cellar/src/core/list_page.dart';
+import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/write_conditions.dart';
 
 /// In-memory [StorageBackend] for tests. No disk, no IndexedDB.
 ///

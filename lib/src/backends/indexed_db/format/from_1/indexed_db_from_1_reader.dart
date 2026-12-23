@@ -13,13 +13,12 @@ import 'dart:js_interop';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
-import 'package:web/web.dart' as web;
-
-import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_ranges.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
-import 'package:cellar/src/backends/indexed_db/layout/indexed_db_ranges.dart';
-import 'package:cellar/src/core/errors.dart'
+import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
+import 'package:cellar/src/contract/errors.dart'
     show CorruptedObjectError, ObjectNotFoundError;
+import 'package:web/web.dart' as web;
 
 import 'indexed_db_from_1_names.dart';
 

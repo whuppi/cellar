@@ -47,16 +47,17 @@
 /// passed in a report.
 library;
 
-export 'src/testing/conditions_conformance.dart'
+export 'src/testing/conditions/conditions_conformance.dart'
     show ConditionsConformance, ConditionsStack;
-export 'src/testing/key_locks_conformance.dart'
+export 'src/testing/key_locks/key_locks_conformance.dart'
     show KeyLocksConformance, KeyLocksStack;
-export 'src/testing/memory_part_store.dart' show MemoryPartStore;
-export 'src/testing/identity_conformance.dart' show IdentityConformance;
-export 'src/testing/contract_check.dart' show CheckOutcome, ContractCheck;
-export 'src/testing/report.dart'
+export 'src/testing/fakes/memory_part_store.dart' show MemoryPartStore;
+export 'src/testing/identity/identity_conformance.dart'
+    show IdentityConformance;
+export 'src/testing/kit/contract_check.dart' show CheckOutcome, ContractCheck;
+export 'src/testing/kit/report.dart'
     show CheckResult, ConformanceFailure, ConformanceReport;
-export 'src/testing/same_key_conformance.dart'
+export 'src/testing/same_key/same_key_conformance.dart'
     show SameKeyConformance, SameKeyStack;
-export 'src/testing/storage_backend_conformance.dart'
+export 'src/testing/storage_backend/storage_backend_conformance.dart'
     show StorageBackendConformance;

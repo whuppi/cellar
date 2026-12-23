@@ -1,10 +1,10 @@
 import 'dart:typed_data';
 
-import 'package:cellar/src/testing/list_all.dart';
-import 'package:test/test.dart';
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/core/key_validation.dart' show isStateKey;
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
+import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:test/test.dart';
 
 /// The parts of a key cellar keeps for itself on the filesystem, each with
 /// keys that carry it in some segment.

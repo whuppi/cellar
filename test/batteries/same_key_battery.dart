@@ -2,15 +2,15 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/testing/contract_check.dart';
-import 'package:cellar/src/testing/same_key_conformance.dart';
+import 'package:cellar/src/testing/kit/contract_check.dart';
+import 'package:cellar/src/testing/same_key/same_key_conformance.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/hold.dart';
 import '../harness/kit_time.dart';
-import '../harness/timeouts.dart';
 import '../harness/step_log.dart';
+import '../harness/timeouts.dart';
 
 /// A stack under test, and what the battery needs to look behind it: the hooks
 /// that hold a call open inside the stack describe cellar's own layers, so

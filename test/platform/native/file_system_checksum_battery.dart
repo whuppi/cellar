@@ -4,8 +4,6 @@
 /// routine, for a bucket that asked for one.
 library;
 
-import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
-
 import 'dart:collection';
 import 'dart:convert' show utf8;
 import 'dart:io' show Directory, FileSystemException, Platform;
@@ -13,12 +11,13 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
     show CorruptedObjectError, EncryptedBackend, VerifyOutcome;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/format/sidecar.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/sidecar.dart';
-import 'package:cellar/src/core/durability.dart';
-import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/write_options.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/checksum_battery.dart';

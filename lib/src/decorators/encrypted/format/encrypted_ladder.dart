@@ -2,7 +2,7 @@
 /// leftovers reader (`from_1/encrypted_from_1_leftovers.dart`).
 library;
 
-import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart';
 import 'package:cellar/src/decorators/encrypted/format/from_1/encrypted_from_1_leftovers.dart';
 

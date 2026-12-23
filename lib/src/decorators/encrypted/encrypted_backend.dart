@@ -1,34 +1,33 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:meta/meta.dart';
-
-import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
-import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
+import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/capabilities/object_materializer.dart';
+import 'package:cellar/src/contract/capabilities/object_mover.dart';
+import 'package:cellar/src/contract/capabilities/store_clearer.dart';
+import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
+import 'package:cellar/src/contract/dispose_guard.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_geometry.dart';
+import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show isDecryptedTempKey, runEncryptedOpening;
-import 'package:cellar/src/core/backend_capabilities.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/storage_backend.dart';
-import 'package:cellar/src/core/dispose_guard.dart';
-import 'package:cellar/src/core/key_queue.dart';
-import 'package:cellar/src/core/key_validation.dart'
-    show encryptedStateKey, isStateKey;
-import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/materialized_object.dart';
-import 'package:cellar/src/core/metadata_validation.dart';
-import 'package:cellar/src/core/object_info.dart';
-import 'package:cellar/src/core/object_materializer.dart';
-import 'package:cellar/src/core/object_mover.dart';
-import 'package:cellar/src/core/reserved_metadata.dart';
-import 'package:cellar/src/core/store_clearer.dart';
+import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/format/record_check.dart'
     show buildRecord, decodeRecord;
 import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
     show encryptedObjectMetadata2_0;
-import 'package:cellar/src/core/stored_bytes.dart';
-import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/rules/key_validation.dart'
+    show encryptedStateKey, isStateKey;
+import 'package:cellar/src/rules/metadata_validation.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart';
+import 'package:meta/meta.dart';
 
 /// Transparent encryption decorator for [StorageBackend].
 ///
@@ -735,7 +734,7 @@ class EncryptedBackend
   /// that as corruption instead of quietly reporting ciphertext size.
   Future<ObjectInfo> _asSeenInfo(ObjectInfo info) async {
     if (info.metadata[metaEncrypted] != 'true') {
-      return info.copyWith(metadata: withoutCellarNames(info.metadata));
+      return info.copyWith(metadata: _withoutLaterNames(info.metadata));
     }
     final named = _namedSize(info, strict: true);
     if (named != null) return _asSeen(info, size: named);
@@ -766,17 +765,27 @@ class EncryptedBackend
 
   /// [info] as a caller sees it: an encrypted object's metadata holds only
   /// what the caller wrote, since [encryptedMetadataNames] are this layer's
-  /// own and every name cellar keeps is left out, and [ObjectInfo.encrypted]
+  /// own and a later build's names are left out, and [ObjectInfo.encrypted]
   /// says what they said. [size] replaces the stored (ciphertext) size.
   ObjectInfo _asSeen(ObjectInfo info, {required int size}) => info.copyWith(
     size: size,
-    metadata: _withoutOwnNames(info.metadata),
+    metadata: {
+      for (final entry in _withoutLaterNames(info.metadata).entries)
+        if (!encryptedMetadataNames.contains(entry.key)) entry.key: entry.value,
+    },
     encrypted: true,
   );
 
+  /// [metadata] without the names a later build keeps (see
+  /// [isLaterCellarName]). A name this build knows stays: the layer above
+  /// reads its own facts under it.
+  Map<String, String> _withoutLaterNames(Map<String, String> metadata) => {
+    for (final entry in metadata.entries)
+      if (!isLaterCellarName(entry.key)) entry.key: entry.value,
+  };
+
   /// [metadata] without the names this layer keeps and the names cellar keeps
-  /// (see [isCellarName]): what a caller of the object sees, and what a new
-  /// copy of its bytes starts with.
+  /// (see [isCellarName]): what a new copy of its bytes starts with.
   Map<String, String> _withoutOwnNames(Map<String, String> metadata) => {
     for (final entry in metadata.entries)
       if (!encryptedMetadataNames.contains(entry.key) &&
@@ -1048,7 +1057,11 @@ class EncryptedBackend
     // carried from the stored record too, encrypted or not.
     return _queue.run(key, () async {
       final info = await _inner.head(key);
-      final kept = cellarNamesOf(info?.metadata ?? const {});
+      final kept = {
+        for (final entry
+            in (info?.metadata ?? const <String, String>{}).entries)
+          if (isLaterCellarName(entry.key)) entry.key: entry.value,
+      };
       if (info == null || info.metadata[metaEncrypted] != 'true') {
         return _inner.replaceMetadata(
           key,

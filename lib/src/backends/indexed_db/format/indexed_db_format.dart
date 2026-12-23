@@ -6,7 +6,7 @@
 /// rewritten), and every other field is kept on a rewrite.
 library;
 
-import 'package:cellar/src/core/errors.dart'
+import 'package:cellar/src/contract/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 import 'package:cellar/src/format/record_check.dart';

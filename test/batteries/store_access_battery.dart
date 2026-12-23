@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
-import 'package:cellar/src/core/store_access.dart';
+import 'package:cellar/src/contract/store_access.dart';
 import 'package:test/test.dart';
 
 import '../harness/in_memory_backend.dart';

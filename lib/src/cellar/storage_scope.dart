@@ -1,27 +1,26 @@
 import 'dart:typed_data';
 
-import 'package:meta/meta.dart';
-
 import 'package:cellar/src/cellar/volumes.dart';
-import 'package:cellar/src/core/age_stamper.dart';
-import 'package:cellar/src/core/conditions.dart';
-import 'package:cellar/src/core/error_keys.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/storage_backend.dart';
-import 'package:cellar/src/core/key_validation.dart';
-import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/materialized_object.dart';
-import 'package:cellar/src/core/metadata_validation.dart';
-import 'package:cellar/src/core/object_info.dart';
-import 'package:cellar/src/core/object_materializer.dart';
-import 'package:cellar/src/core/object_verifier.dart';
-import 'package:cellar/src/core/other_writers.dart';
-import 'package:cellar/src/core/reserved_metadata.dart';
-import 'package:cellar/src/core/storage_persistence.dart';
-import 'package:cellar/src/core/stored_bytes.dart';
-import 'package:cellar/src/core/volume.dart';
-import 'package:cellar/src/core/volume_host.dart';
-import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/contract/capabilities/age_stamper.dart';
+import 'package:cellar/src/contract/capabilities/object_materializer.dart';
+import 'package:cellar/src/contract/capabilities/object_verifier.dart';
+import 'package:cellar/src/contract/capabilities/other_writers.dart';
+import 'package:cellar/src/contract/capabilities/storage_persistence.dart';
+import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
+import 'package:cellar/src/contract/capabilities/volume_host.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/volume.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/rules/error_rekeying.dart';
+import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/metadata_validation.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart';
+import 'package:cellar/src/rules/write_conditions.dart';
+import 'package:meta/meta.dart';
 
 /// Clears the whole store of [backend] for `Cellar.clearBucket` and
 /// `Lifecycle.clearOnOpen`: every object and the whole reserved space,

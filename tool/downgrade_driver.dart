@@ -32,11 +32,10 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
-import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
-    show chunkedBackendUpgradeDrained;
-
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     show pathOf;
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
+    show chunkedBackendUpgradeDrained;
 
 import 'compat/api_2/adapter.dart';
 import 'compat/core/dump.dart';

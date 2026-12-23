@@ -5,7 +5,7 @@ library;
 
 import 'dart:convert';
 
-import 'package:cellar/src/backends/file_system/sidecar.dart';
+import 'package:cellar/src/backends/file_system/format/sidecar.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/spec_types.dart';
 import 'package:cellar/src/format/specs/cellar_state/format_1_0.dart';

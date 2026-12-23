@@ -8,8 +8,8 @@ library;
 import 'dart:io';
 
 import 'package:cellar/backend.dart' show EncryptedBackend;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
-import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/capability_law_battery.dart';

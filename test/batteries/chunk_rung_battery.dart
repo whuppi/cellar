@@ -3,21 +3,21 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/core/crc32.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained, chunkedUpgradeSlice;
+import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../../tool/compat/api_2/encryptor.dart';
 import '../../tool/compat/core/test_encryptor.dart';
-import 'encrypted_chunk_record.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/fixture_law.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/no_timers.dart';
 import '../harness/timeouts.dart';
+import 'encrypted_chunk_record.dart';
 
 Future<void> _oldObject(
   StorageBackend old,

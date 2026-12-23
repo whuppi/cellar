@@ -7,11 +7,11 @@ import 'dart:io' show Directory, FileSystemException, OSError;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' show WriteError, WriteOptions;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show FileSystemBackend, fileSystemBackendWithSeams;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
     show AppleStoreFull, DefaultFileSystemOs, StoreLock, storeLockWait;
-import 'package:cellar/src/core/durability.dart' show Durability;
+import 'package:cellar/src/contract/durability.dart' show Durability;
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';

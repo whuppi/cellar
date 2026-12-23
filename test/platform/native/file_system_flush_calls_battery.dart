@@ -6,11 +6,11 @@ library;
 import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
-import 'package:cellar/src/core/durability.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/key_validation.dart' show sidecarSuffix;
-import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/rules/key_validation.dart' show sidecarSuffix;
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';

@@ -7,16 +7,15 @@ import 'dart:js_interop';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart' show probePrefixesOf;
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
-
-import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
-import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
-import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
-import 'package:cellar/src/core/crc32.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/list_page.dart' show probePrefixesOf;
-import 'package:cellar/src/core/object_info.dart';
 
 /// Test hook: awaited by a read of an old object after it has chosen the
 /// object's record and before it takes the object's lease. Null outside tests.

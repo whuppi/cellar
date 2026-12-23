@@ -13,14 +13,14 @@ import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart'
+    show indexedDbFormatKey, indexedDbReservedStore;
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendSettled;
-import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart'
-    show indexedDbFormatKey, indexedDbReservedStore;
-import 'package:cellar/src/core/key_validation.dart' show isStateKey;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 

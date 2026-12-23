@@ -1,6 +1,6 @@
 import 'dart:math';
 
-import 'package:cellar/src/core/list_page.dart';
+import 'package:cellar/src/contract/list_page.dart';
 import 'package:test/test.dart';
 
 /// A model of the 1.0.0 layout's records: record key -> whether the record is

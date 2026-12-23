@@ -1,7 +1,7 @@
-import 'package:cellar/src/cellar/storage_roots.dart';
-import 'package:cellar/src/core/durability.dart';
-import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
+import 'package:cellar/src/cellar/storage_roots.dart';
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
 
 /// Create a web (IndexedDB) [StorageBackend] for one bucket.
 ///

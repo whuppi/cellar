@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/kept_names_os.dart';
-import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';

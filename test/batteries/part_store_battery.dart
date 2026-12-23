@@ -14,7 +14,7 @@ import 'package:cellar/src/backends/part_store/format/part_store_format.dart'
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey, partStoreSettled;
 import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 

@@ -28,7 +28,7 @@ None.
 
 ## Browser calls
 
-Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`, `lib/src/event_loop`.
+Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`, `lib/src/foundation/event_loop`.
 
 | Call | Data | chrome | chrome_android | firefox | safari | safari_ios | edge | opera | samsunginternet_android | webview_android | firefox_android | Note |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -210,14 +210,14 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol ReadFile` |  |  |  |  | 5.1 |  |  |
 | `symbol SetFileInformationByHandle` |  |  |  |  | 6.0 |  |  |
 | `symbol SetFilePointerEx` |  |  |  |  | 5.1 |  |  |
-| `symbol __errno` |  | 9 |  |  |  |  | ignored: looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor |
-| `symbol __errno_location` |  |  |  |  |  | 2.17 | ignored: looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor |
-| `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor |
+| `symbol __errno` |  | 9 |  |  |  |  | ignored: looked up only after providesSymbol says the name is there (unix_sync.dart); where it is not, the call takes another path and sets no floor |
+| `symbol __errno_location` |  |  |  |  |  | 2.17 | ignored: looked up only after providesSymbol says the name is there (unix_sync.dart); where it is not, the call takes another path and sets no floor |
+| `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (unix_sync.dart); where it is not, the call takes another path and sets no floor |
 | `symbol close` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol fcntl` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol flock` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
-| `symbol fstat` |  | 9 | 15.0 | 12.0 |  | 2.33 | ignored: read only by posixDeviceOf, which runs only for the Apple levels (posix_flush.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
-| `symbol fstat$INODE64` |  |  | 15.0 | 12.0 |  |  | ignored: read only by posixDeviceOf, which runs only for the Apple levels (posix_flush.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
+| `symbol fstat` |  | 9 | 15.0 | 12.0 |  | 2.33 | ignored: read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
+| `symbol fstat$INODE64` |  |  | 15.0 | 12.0 |  |  | ignored: read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
 | `symbol fsync` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol getxattr` |  | 9 | 15.0 | 10.4 |  | 2.17 |  |
 | `symbol kCFBooleanTrue` |  |  | 15.0 | 12.0 |  |  |  |

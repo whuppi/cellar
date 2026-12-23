@@ -4,7 +4,7 @@ library;
 
 import 'dart:math';
 
-import 'package:cellar/src/core/key_hash.dart';
+import 'package:cellar/src/foundation/key_hash.dart';
 import 'package:test/test.dart';
 
 /// 32-bit FNV-1a, written the plain way with `BigInt`, for the check that the

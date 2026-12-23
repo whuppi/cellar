@@ -7,7 +7,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/format/specs/part_store/format_1_0.dart';
-import 'package:cellar/src/testing/memory_part_store.dart';
+import 'package:cellar/src/testing/fakes/memory_part_store.dart';
 import 'package:test/test.dart';
 
 import 'store_validator.dart';

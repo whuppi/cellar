@@ -6,13 +6,13 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/cellar/lifecycle_runner.dart';
-import 'package:cellar/src/core/key_validation.dart'
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/rules/key_validation.dart'
     show stateKey, encryptedStateKey;
-import 'package:cellar/src/event_loop/event_loop.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 

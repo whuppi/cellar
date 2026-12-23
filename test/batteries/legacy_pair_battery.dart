@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:test/test.dart';
 import 'package:cellar/backend.dart';
+import 'package:test/test.dart';
 
 /// A stack under test, and the way to store an object in it as an older
 /// version did, past the key rule.

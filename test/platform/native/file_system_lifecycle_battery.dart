@@ -7,8 +7,8 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart' show FileSystemBackend;
+import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';

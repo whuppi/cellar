@@ -4,18 +4,18 @@
 # tool: a scheduled pass, a bound against a hang, or a wait on something
 # outside that sends no event. No row can name a from_N/ path: old-format
 # code holds no timer.
-lib/src/cellar/lifecycle_runner.dart	timer	2	the scheduled pass and the scheduled save
-lib/src/cellar/lifecycle_runner.dart	timeout	1	the bound on a pass
-lib/src/core/deletion_now.dart	timer	1	the bound on the trusted source
+lib/src/cellar/lifecycle/lifecycle_runner.dart	timer	2	the scheduled pass and the scheduled save
+lib/src/cellar/lifecycle/lifecycle_runner.dart	timeout	1	the bound on a pass
+lib/src/cellar/lifecycle/deletion_now.dart	timer	1	the bound on the trusted source
 lib/src/backends/file_system/os/store_lock.dart	delayed	1	another process holds the lock and sends no event
-lib/src/backends/file_system/os/windows_file_system_os.dart	delayed	1	a sharing violation sends no event
-lib/src/testing/contract_check.dart	timeout	1	the bound of a check
-lib/src/testing/real_time.dart	delayed	1	a clock the test does not own must move on
+lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	delayed	1	a sharing violation sends no event
+lib/src/testing/kit/contract_check.dart	timeout	1	the bound of a check
+lib/src/testing/kit/real_time.dart	delayed	1	a clock the test does not own must move on
 lib/src/backends/indexed_db/indexed_db_key_locks.dart	timer	1	the bound of a key lock's wait: the browser sends no event while another tab holds the lock, so the timer aborts the request
 lib/src/backends/indexed_db/indexed_db_store.dart	timer	2	the bound of a change's wait for an old object's lease, with the browser's lock or with the page's own count when the page has no lock manager: no event comes while another holder keeps it
 lib/src/backends/indexed_db/indexed_db_store.dart	timeout	1	the wait for what became of a database whose connection a newer build closed: the browser sends no event while that upgrade is itself blocked
 lib/src/backends/indexed_db/indexed_db_opening.dart	timer	2	the poll of a pending open that asks the held lock once a second (a request queued behind a blocked one sends no event), the one-second mark of a proven hold, and the bound of a call that waits for it: the browser sends no event for time
-lib/src/testing/same_key_conformance.dart	timeout	15	the bound of a step
+lib/src/testing/same_key/same_key_conformance.dart	timeout	15	the bound of a step
 test/harness/step_log.dart	timeout	1	the one bound behind boundedStep
 test/harness/no_timers.dart	timer	10	the recording zone names each timer it sees and forwards it
 test/harness/real_time.dart	delayed	2	the named real waits of the testing library

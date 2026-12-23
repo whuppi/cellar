@@ -7,7 +7,7 @@ import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show fileSystemBackendWithSeams, fileSystemOwnerOfName;
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
     show formatMarkName, formatMarkTempName;

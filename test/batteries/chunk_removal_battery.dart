@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
-import 'package:cellar/src/testing/same_key_conformance.dart';
+import 'package:cellar/src/testing/same_key/same_key_conformance.dart';
 import 'package:test/test.dart';
 
 import '../harness/fake_encryptor.dart';

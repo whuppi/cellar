@@ -5,8 +5,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cellar/src/core/key_validation.dart' show reservedFolderName;
-import 'package:cellar/src/core/reserved_metadata.dart';
+import 'package:cellar/src/rules/key_validation.dart' show reservedFolderName;
+import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:test/test.dart';
 
 import 'formats_table.dart';
@@ -170,7 +170,7 @@ void main() {
     // a from_N/ folder keeps its own copy.
     final spellings = <String>[];
     for (final path in _dartFilesUnder('lib')) {
-      if (path == 'lib/src/core/reserved_metadata.dart') continue;
+      if (path == 'lib/src/rules/reserved_metadata.dart') continue;
       if (_isOldLayout(path)) continue;
       final lines = File(path).readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
@@ -349,7 +349,7 @@ void main() {
     expect(partStore, contains('_fVersion: partStoreFormatVersion'));
 
     // The sidecar starts with its mark, and its body identity is a map.
-    final sidecar = File('lib/src/backends/file_system/sidecar.dart')
+    final sidecar = File('lib/src/backends/file_system/format/sidecar.dart')
         .readAsStringSync();
     expect(sidecar, contains("const String sidecarMarkField = 'v';"));
     expect(sidecar, contains('sidecarMarkField: sidecarMarkVersion'));

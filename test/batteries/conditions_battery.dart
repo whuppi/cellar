@@ -2,9 +2,9 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
-import 'package:cellar/src/testing/conditions_conformance.dart';
-import 'package:cellar/src/testing/contract_check.dart';
-import 'package:cellar/src/testing/suite.dart';
+import 'package:cellar/src/testing/conditions/conditions_conformance.dart';
+import 'package:cellar/src/testing/kit/contract_check.dart';
+import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:test/test.dart';
 
 import '../harness/kit_time.dart';

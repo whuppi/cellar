@@ -13,7 +13,8 @@ final _clockRead = RegExp(r'DateTime\.now\b|\bStopwatch\b');
 /// The files that may read the clock: the seam, and the test support in
 /// `lib/src/testing`, which a test fixes with a clock of its own.
 bool _mayRead(String path) =>
-    path == 'lib/src/core/clock.dart' || path.startsWith('lib/src/testing/');
+    path == 'lib/src/foundation/clock.dart' ||
+    path.startsWith('lib/src/testing/');
 
 /// Every line under lib/src, as `path:line: text`, that reads the clock
 /// outside the seam. A comment line is not a read.
@@ -37,8 +38,8 @@ List<String> clockReads(Directory root) {
 /// The files that delete by age. Each read of the clock in them is a read a
 /// deletion may act on, so it is refused unless its line says why.
 const _deletingFiles = [
-  'lib/src/cellar/lifecycle_runner.dart',
-  'lib/src/backends/file_system/file_system_backend_native.dart',
+  'lib/src/cellar/lifecycle/lifecycle_runner.dart',
+  'lib/src/backends/file_system/file_system_backend_io.dart',
   'lib/src/backends/indexed_db/indexed_db_backend_web.dart',
 ];
 
@@ -96,16 +97,13 @@ void main() {
     );
   });
 
-  test(
-    'no file under lib/src reads the clock outside lib/src/core/clock.dart',
-    () {
-      final found = clockReads(Directory('lib/src'));
-      expect(
-        found,
-        isEmpty,
-        reason:
-            'read time through lib/src/core/clock.dart:\n${found.join('\n')}',
-      );
-    },
-  );
+  test('no file under lib/src reads the clock outside lib/src/foundation/clock.dart', () {
+    final found = clockReads(Directory('lib/src'));
+    expect(
+      found,
+      isEmpty,
+      reason:
+          'read time through lib/src/foundation/clock.dart:\n${found.join('\n')}',
+    );
+  });
 }

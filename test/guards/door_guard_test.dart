@@ -92,26 +92,32 @@ void main() {
   group('the file-system door', () {
     // The bare port type may appear on exactly these trimmed lines: the
     // backend's constructor and seam parameters, which wrap the port in the
-    // door at once, and the read-only format helpers' parameter. Each entry is
+    // door at once, the read-only format helpers' parameter, and the choice of
+    // a bucket's folder, which runs before there is a store. Each entry is
     // (file, trimmed line, count of that line in the file).
     const allowed = [
       (
-        'lib/src/backends/file_system/file_system_backend_native.dart',
+        'lib/src/backends/file_system/bucket_folder.dart',
+        'final os = FileSystemOs.current();',
+        1,
+      ),
+      (
+        'lib/src/backends/file_system/file_system_backend_io.dart',
         'FileSystemOs? os,',
         1,
       ),
       (
-        'lib/src/backends/file_system/file_system_backend_native.dart',
+        'lib/src/backends/file_system/file_system_backend_io.dart',
         'port: os ?? FileSystemOs.current(),',
         1,
       ),
       (
-        'lib/src/backends/file_system/file_system_backend_native.dart',
+        'lib/src/backends/file_system/file_system_backend_io.dart',
         'port: FileSystemOs.current(),',
         1,
       ),
       (
-        'lib/src/backends/file_system/file_system_backend_native.dart',
+        'lib/src/backends/file_system/file_system_backend_io.dart',
         'required FileSystemOs port,',
         1,
       ),

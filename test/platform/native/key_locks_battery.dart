@@ -10,12 +10,12 @@ import 'dart:isolate';
 
 import 'package:cellar/backend.dart'
     show BackendCapabilities, KeyLockSpace, WriteError;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/testing.dart' show CheckOutcome, KeyLocksConformance;
 import 'package:test/test.dart';
 
-import '../../harness/key_locks_run.dart';
 import '../../harness/in_memory_backend.dart';
+import '../../harness/key_locks_run.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';

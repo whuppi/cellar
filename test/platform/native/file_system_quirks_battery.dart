@@ -1,18 +1,18 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/src/testing/list_all.dart';
-import 'package:test/test.dart';
 // Import the native impl directly (not via the barrel) so the test can
 // reach FileSystemBackend's static constants. The barrel hides them on purpose.
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show fileSystemBackendWithSeams;
-import 'package:cellar/src/backends/file_system/os/apple_backup_exclusion.dart';
-import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
-import 'package:cellar/src/cellar/default_backend/default_backend_native.dart';
+import 'package:cellar/src/backends/file_system/os/platform/ios/ios_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
+import 'package:cellar/src/cellar/default_backend/default_backend_io.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
 

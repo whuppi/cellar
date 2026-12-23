@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show ChunkedBackendUpgrade, chunkedBackendUpgradeDrained;
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../harness/in_memory_backend.dart';

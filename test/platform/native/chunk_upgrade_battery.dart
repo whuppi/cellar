@@ -7,18 +7,20 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show fileSystemBackendWithSeams;
-import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     show pathOf;
-import 'package:cellar/src/event_loop/event_loop.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained, chunkedUpgradeRungLog;
+import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_2/encryptor.dart';
 import '../../../tool/compat/core/test_encryptor.dart';
+import '../../batteries/chunk_drain_race_battery.dart'
+    show GatedStore, PausedStream;
 import '../../batteries/encrypted_chunk_record.dart';
 import '../../harness/committed_chunked_store.dart';
 import '../../harness/fake_encryptor.dart' show FixedKeyResolver;
@@ -28,8 +30,6 @@ import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
-import '../../batteries/chunk_drain_race_battery.dart'
-    show GatedStore, PausedStream;
 
 final List<ExpectedObject> _chunkedObjects = committedObjects(
   'chunked',

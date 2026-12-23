@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/key_locks.dart';
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/key_locks.dart';
 import 'package:web/web.dart' as web;
 
 /// The key locks of one IndexedDB database, taken as Web Locks of the origin.

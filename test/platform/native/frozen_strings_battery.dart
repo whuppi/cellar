@@ -2,17 +2,17 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/sidecar.dart'
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/file_system/format/sidecar.dart'
     show sidecarMarkField, sidecarMarkVersion;
-import 'package:cellar/src/core/key_validation.dart';
-import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
-    show decryptTempMarker;
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey;
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
+    show decryptTempMarker;
+import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
@@ -261,7 +261,7 @@ void registerFrozenStringsTests() {
         'lib/src/backends/indexed_db/format/indexed_db_format.dart',
       );
       final names = _read(
-        'lib/src/backends/indexed_db/layout/indexed_db_names.dart',
+        'lib/src/backends/indexed_db/format/indexed_db_names.dart',
       );
       expect(
         names,

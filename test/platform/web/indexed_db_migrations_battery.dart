@@ -13,17 +13,11 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
-import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show
-        debugAfterDeleteLookup,
-        indexedDbBackendHoldsOlderObjects,
-        indexedDbBackendSettled;
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart'
+    show generationLockName, globalLockManager, holdLock;
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_ladder.dart'
     show indexedDbLadderProbes, indexedDbReaders, openOldObjects;
-import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart'
-    show openingTimerKey;
-import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show
         indexedDbSchemaRungLog,
@@ -42,16 +36,22 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
         debugBeforeOldMoveCommit,
         debugInPageWait,
         debugOldLeaseHeld;
-import 'package:cellar/src/core/crc32.dart';
-import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart'
-    show generationLockName, globalLockManager, holdLock;
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
+    show
+        debugAfterDeleteLookup,
+        indexedDbBackendHoldsOlderObjects,
+        indexedDbBackendSettled;
+import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart'
+    show openingTimerKey;
+import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../harness/sha256.dart';
 import '../../harness/fixture_law.dart';
 import '../../harness/no_timers.dart';
+import '../../harness/sha256.dart';
 import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_fixture_loader.dart';

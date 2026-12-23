@@ -7,8 +7,8 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);

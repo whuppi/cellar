@@ -62,8 +62,8 @@ final _fromLayoutFolder = RegExp(r'/from_\d+/');
 
 /// The record codecs hold every shape a record ever had, old words included.
 const _codecs = {
-  'lib/src/backends/file_system/sidecar.dart',
-  'lib/src/backends/indexed_db/layout/indexed_db_record.dart',
+  'lib/src/backends/file_system/format/sidecar.dart',
+  'lib/src/backends/indexed_db/format/indexed_db_record.dart',
   'lib/src/decorators/encrypted/encrypted_geometry.dart',
 };
 

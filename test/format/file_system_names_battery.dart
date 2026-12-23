@@ -6,8 +6,8 @@ library;
 import 'dart:math';
 
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart';
-import 'package:cellar/src/core/errors.dart' show InvalidKeyError;
-import 'package:cellar/src/core/key_validation.dart'
+import 'package:cellar/src/contract/errors.dart' show InvalidKeyError;
+import 'package:cellar/src/rules/key_validation.dart'
     show encryptedStateKey, stateKey;
 import 'package:test/test.dart';
 

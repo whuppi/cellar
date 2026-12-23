@@ -21,17 +21,17 @@ import 'package:cellar/backend.dart'
         StorageScope,
         WriteError,
         WriteOptions;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/conditions_battery.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/holding_disk.dart';
+import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
-import '../../harness/step_log.dart';
 
 /// A stack built over a filesystem backend.
 typedef StorageWrap = StorageBackend Function(FileSystemBackend backend);

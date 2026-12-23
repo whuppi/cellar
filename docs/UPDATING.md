@@ -38,12 +38,12 @@ trust memory or docs):
 
 | Pinned behavior | Where it's relied on | Re-verify when |
 |---|---|---|
-| Native roots are caller-supplied — `initBackendForBucket` throws without them; the core reads no environment | `default_backend_native.dart` | if anyone proposes re-adding convention guessing: autos live in cellar_flutter, never here |
+| Native roots are caller-supplied — `initBackendForBucket` throws without them; the core reads no environment | `default_backend_io.dart` | if anyone proposes re-adding convention guessing: autos live in cellar_flutter, never here |
 | `package:web` IndexedDB surface (`indexedDB.open/deleteDatabase`, request event model) | `indexed_db_backend_web.dart` | any package:web major |
 | `indexedDB.open(name)` without a version opens an existing database at its current version, and fires `upgradeneeded` with `oldVersion == 0` when absent, which is aborted so nothing is created — how volume existence, copy and a newer store's version are read; `indexedDB.databases()` is never called, since Firefox 126 does not answer it while a delete is blocked | `indexed_db_backend_web.dart`, `indexed_db_store.dart` | any package:web major or browser change to open, abort or `upgradeneeded` |
 | `kCFURLIsExcludedFromBackupKey` as the backup-exclusion promise, stored in the raw `com.apple.metadata:com_apple_backup_excludeItem` attribute with the value the system's own property layer writes (61-byte plist on macOS, 22 ASCII bytes `com.apple.MobileBackup` on iOS) and read back through the property layer; the deprecated raw attribute whose *name* is `com.apple.MobileBackup` is never used | `os/apple_backup_exclusion` | OS majors; both halves are observed end-to-end (roadmap) |
-| Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/windows_file_system_os.dart` tombstones | never expected to change; the CI Windows leg would catch it |
-| Windows refuses a rename of a folder that holds an open file (`ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`), and POSIX renames it and keeps the open files working | `os/windows_file_system_os.dart` `isFolderInUse`, the volume fence test | never expected to change; the CI Windows leg runs the fence test and accepts either outcome |
+| Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/platform/windows/windows_file_system_os.dart` tombstones | never expected to change; the CI Windows leg would catch it |
+| Windows refuses a rename of a folder that holds an open file (`ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`), and POSIX renames it and keeps the open files working | `os/platform/windows/windows_file_system_os.dart` `isFolderInUse`, the volume fence test | never expected to change; the CI Windows leg runs the fence test and accepts either outcome |
 | dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in lib, example, and test | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
 | `dart test -p chrome`, never `flutter test --platform chrome` | `make test-web` | flutter_test bumps — CanvasKit hangs headless Chrome (see dart_test.yaml) |
 | Every string cellar persists — filesystem suffixes, directory names, IndexedDB database and store names, metadata keys, sidecar filenames | `test/platform/native/frozen_strings_battery.dart` | any rename sweep — a renamed identifier is free, a renamed stored string orphans every object already written |
@@ -115,7 +115,7 @@ file and a README, with no platform folders to compare.
    `StorageBackend`, `listPage` included: a page of at most `limit`
    entries and a cursor in a form of your own, which you refuse with an
    `ArgumentError` when it is not one you made for that prefix (`cursorKey`
-   in `lib/src/core/list_page.dart` does it for a tag and a key).
+   in `lib/src/contract/list_page.dart` does it for a tag and a key).
    Platform-variant code follows the seam rules
    (**The platform seam** in `ARCHITECTURE.md`): plain-named switch,
    `_native`/`_web` impls, stub default that mirrors the full surface.
@@ -199,7 +199,7 @@ object store cannot, and stays a plain backend.
 A capability is something only some backends can do, offered as a field of
 `BackendCapabilities` (see **Capabilities** in `ARCHITECTURE.md`).
 
-1. Define the interface the caller will use, in `lib/src/core/`, and export
+1. Define the interface the caller will use, in `lib/src/contract/capabilities/`, and export
    it from `backend.dart`.
 2. Add a required field of that type, nullable, to `BackendCapabilities`
    and to its `none()` constructor. Do not add a default to the full
@@ -223,16 +223,16 @@ A capability is something only some backends can do, offered as a field of
 
 ## S3d — Add a check to the conformance, conditions or same-key suite
 
-1. Add it in `lib/src/testing/storage_backend_conformance.dart`,
-   `lib/src/testing/conditions_conformance.dart` or
-   `lib/src/testing/same_key_conformance.dart`, in the vocabulary the file
+1. Add it in `lib/src/testing/storage_backend/storage_backend_conformance.dart`,
+   `lib/src/testing/conditions/conditions_conformance.dart` or
+   `lib/src/testing/same_key/same_key_conformance.dart`, in the vocabulary the file
    uses: `s.group`, `s.check`, `s.setUp`, and the file's own `expect`. The
    adapters in `test/batteries/` pick it up as one test per check. A probe
    that holds a call open inside cellar's own layers is not a check: it goes
    in `test/batteries/same_key_battery.dart`.
 2. A check about something a backend may not offer ends with
    `s.notApplicable(reason)` rather than returning early.
-3. A matcher the kit does not have goes in `lib/src/testing/expect.dart`,
+3. A matcher the kit does not have goes in `lib/src/testing/kit/expect.dart`,
    with its rows (matching and not matching) in the agreement table of
    `test/batteries/testing_library_battery.dart`, which holds it to
    `package:test`. Nothing under `lib/` imports a test framework.
@@ -259,7 +259,7 @@ A capability is something only some backends can do, offered as a field of
 One new override of a `FileSystemOs` port member on the subclass for that
 OS (or a new subclass wired into `current()` — the package's only
 `Platform.isX` site). A member the port lacks is added to the port, to
-`DefaultFileSystemOs` and to `VolatileFileSystem` together. Never an inline branch in `file_system_backend_native.dart`.
+`DefaultFileSystemOs` and to `VolatileFileSystem` together. Never an inline branch in `file_system_backend_io.dart`.
 White-box tests import the native file directly and inject `os:`;
 cross-OS behavior is testable from any host that way, with the real-OS
 CI leg as the final proof. The gate is `make check`.

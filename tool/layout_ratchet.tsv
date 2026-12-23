@@ -1,319 +1,22 @@
 # Layout breaches that exist today: rule, file, what, count.
 # A row changes only in the change that fixes or adds the breach.
 rule	file	what	count
-C1	lib/src/backends/file_system/file_system_backend_native.dart	imports native_io.dart; its switch is native.dart	1
-C1	lib/src/backends/file_system/file_system_backend_native.dart	is named *_stub.dart or *_native.dart	1
-C1	lib/src/backends/file_system/file_system_backend_stub.dart	is named *_stub.dart or *_native.dart	1
-C1	lib/src/backends/file_system/os/apple_backup_exclusion.dart	imports native_io.dart; its switch is native.dart	1
-C1	lib/src/backends/file_system/os/file_system_os_stub.dart	is named *_stub.dart or *_native.dart	1
-C1	lib/src/backends/file_system/os/posix_file_system_os.dart	imports native_io.dart; its switch is native.dart	1
-C1	lib/src/backends/file_system/os/posix_flush.dart	imports native_io.dart; its switch is native.dart	1
-C1	lib/src/backends/file_system/os/posix_link.dart	imports native_io.dart; its switch is native.dart	1
-C1	lib/src/backends/file_system/os/windows_file_system_os.dart	imports native_io.dart; its switch is native.dart	1
-C1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	is named *_stub.dart or *_native.dart	1
-C1	lib/src/cellar/default_backend/default_backend_native.dart	is named *_stub.dart or *_native.dart	1
-C1	lib/src/cellar/default_backend/default_backend_stub.dart	is named *_stub.dart or *_native.dart	1
-C1	lib/src/event_loop/event_loop_native.dart	is named *_stub.dart or *_native.dart	1
-C1	lib/src/event_loop/event_loop_stub.dart	is named *_stub.dart or *_native.dart	1
-SIZE	lib/src/backends/file_system/file_system_backend_native.dart	non-doc lines	3931
-SIZE	lib/src/backends/file_system/format/file_system_names_rung.dart	non-doc lines	650
-SIZE	lib/src/backends/file_system/os/windows_file_system_os.dart	non-doc lines	797
-SIZE	lib/src/backends/indexed_db/format/from_1/indexed_db_from_1_reader.dart	non-doc lines	656
-SIZE	lib/src/backends/indexed_db/format/old_objects_engine.dart	non-doc lines	696
-SIZE	lib/src/backends/indexed_db/indexed_db_backend_web.dart	non-doc lines	1791
-SIZE	lib/src/backends/indexed_db/indexed_db_store.dart	non-doc lines	3021
-SIZE	lib/src/backends/part_store/part_store_backend.dart	non-doc lines	1400
-SIZE	lib/src/cellar/cellar.dart	non-doc lines	1219
-SIZE	lib/src/cellar/lifecycle_runner.dart	non-doc lines	1358
-SIZE	lib/src/cellar/storage_scope.dart	non-doc lines	915
-SIZE	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	non-doc lines	1262
-SIZE	lib/src/decorators/encrypted/encrypted_backend.dart	non-doc lines	1232
-SIZE	lib/src/testing/storage_backend_conformance.dart	non-doc lines	1491
-I1	lib/src/backends/indexed_db/format/old_objects_engine.dart	pageIn takes a transaction and is async or returns a Future	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/age_stamper.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/backend_capabilities.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/conditions.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/crc32.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/dispose_guard.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/key_hash.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/key_locks.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/key_queue.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/key_validation.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/leftover_sweeper.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/materialized_object.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/object_materializer.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/object_mover.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/object_verifier.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/other_writers.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/rev.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/storage_persistence.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/store_clearer.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/stored_bytes.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/volume.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/volume_host.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_native.dart	imports package:cellar/src/core/write_options.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/age_stamper.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/backend_capabilities.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/dispose_guard.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/key_validation.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/leftover_sweeper.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/materialized_object.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/object_materializer.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/object_mover.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/object_verifier.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/other_writers.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/store_clearer.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_backend_stub.dart	imports package:cellar/src/core/write_options.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/file_system_key_locks.dart	imports package:cellar/src/core/key_locks.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/format/file_system_format.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/format/file_system_format.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/format/file_system_keys.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/format/file_system_names.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/format/file_system_names.dart	imports package:cellar/src/core/key_validation.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/format/file_system_names_rung.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/format/file_system_names_rung.dart	imports package:cellar/src/core/key_validation.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/file_system_os.dart	imports package:cellar/src/core/clock.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/file_system_os.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/ios_file_system_os.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/kept_names_os.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/macos_file_system_os.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/posix_file_system_os.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/spec_checked_os.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/spec_checked_os.dart	imports package:cellar/src/core/key_validation.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/store_lock.dart	imports package:cellar/src/core/clock.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/windows_file_system_os.dart	imports package:cellar/src/core/clock.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/windows_file_system_os.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/windows_file_system_os.dart	imports package:cellar/src/core/key_validation.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/os/windows_file_system_os.dart	imports package:cellar/src/core/random_hex.dart (core/ or event_loop/)	1
-L1	lib/src/backends/file_system/sidecar.dart	imports package:cellar/src/core/crc32.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/browser_persistence.dart	imports package:cellar/src/core/storage_persistence.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/format/from_1/indexed_db_from_1_reader.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/format/indexed_db_format.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/format/old_objects_engine.dart	imports package:cellar/src/core/crc32.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/format/old_objects_engine.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/format/old_objects_engine.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/format/old_objects_engine.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/backend_capabilities.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/clock.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/dispose_guard.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/leftover_sweeper.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/materialized_object.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/object_materializer.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/store_clearer.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_stub.dart	imports package:cellar/src/core/write_options.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/age_stamper.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/backend_capabilities.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/background_work.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/clock.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/conditions.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/crc32.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/dispose_guard.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/key_locks.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/key_queue.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/key_validation.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/leftover_sweeper.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/materialized_object.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/object_materializer.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/object_mover.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/object_verifier.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/other_writers.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/rev.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/store_access.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/store_clearer.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/stored_bytes.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/volume.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/volume_host.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_backend_web.dart	imports package:cellar/src/core/write_options.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_connections.dart	imports package:cellar/src/event_loop/event_loop.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_key_locks.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_key_locks.dart	imports package:cellar/src/core/key_locks.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_opening.dart	imports package:cellar/src/core/clock.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_opening.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/indexed_db_opening.dart	imports package:cellar/src/core/store_access.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/layout/indexed_db_ranges.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/layout/indexed_db_record.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/indexed_db/web_locks_coordination.dart	imports package:cellar/src/core/key_locks.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/format/part_store_format.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/age_stamper.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/backend_capabilities.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/clock.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/conditions.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/crc32.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/dispose_guard.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/error_keys.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/key_queue.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/key_validation.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/leftover_sweeper.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/object_mover.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/object_verifier.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/store_clearer.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/stored_bytes.dart (core/ or event_loop/)	1
-L1	lib/src/backends/part_store/part_store_backend.dart	imports package:cellar/src/core/write_options.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/bucket_config.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/cellar.dart	imports package:cellar/src/core/conditions.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/cellar.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/cellar.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/cellar.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/cellar.dart	imports package:cellar/src/core/materialized_object.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/cellar.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/cellar.dart	imports package:cellar/src/core/object_verifier.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/cellar.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/cellar.dart	imports package:cellar/src/core/storage_persistence.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/cellar.dart	imports package:cellar/src/core/store_access.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/cellar.dart	imports package:cellar/src/core/write_options.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/default_backend/default_backend_native.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/default_backend/default_backend_native.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/default_backend/default_backend_stub.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/default_backend/default_backend_stub.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/default_backend/default_backend_web.dart	imports package:cellar/src/core/durability.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/default_backend/default_backend_web.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/eviction_marks.dart	imports package:cellar/src/core/key_hash.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/lifecycle.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/lifecycle_runner.dart	imports package:cellar/src/core/clock.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/lifecycle_runner.dart	imports package:cellar/src/core/deletion_now.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/lifecycle_runner.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/lifecycle_runner.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/lifecycle_runner.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/lifecycle_runner.dart	imports package:cellar/src/core/other_writers.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/lifecycle_runner.dart	imports package:cellar/src/core/stored_bytes.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/persistence_notice.dart	imports package:cellar/src/core/storage_persistence.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/age_stamper.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/conditions.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/error_keys.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/key_validation.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/materialized_object.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/metadata_validation.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/object_materializer.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/object_verifier.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/other_writers.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/reserved_metadata.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/storage_persistence.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/stored_bytes.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/volume.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/volume_host.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/storage_scope.dart	imports package:cellar/src/core/write_options.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/volumes.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/cellar/volumes.dart	imports package:cellar/src/core/volume.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/backend_capabilities.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/clock.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/conditions.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/crc32.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/dispose_guard.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/key_locks.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/key_queue.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/leftover_sweeper.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/store_access.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/core/write_options.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	imports package:cellar/src/event_loop/event_loop.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_key_holds.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_key_holds.dart	imports package:cellar/src/core/key_locks.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_old_objects.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_old_objects.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_removal.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_removal.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_removal.dart	imports package:cellar/src/core/reserved_metadata.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/chunked_removal.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/from_1/chunked_from_1_reader.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/from_1/chunked_from_1_reader.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/chunked_upgrade/from_1/chunked_from_1_reader.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/backend_capabilities.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/dispose_guard.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/key_queue.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/key_validation.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/materialized_object.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/metadata_validation.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/object_materializer.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/object_mover.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/reserved_metadata.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/store_clearer.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/stored_bytes.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_backend.dart	imports package:cellar/src/core/write_options.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/encrypted_geometry.dart	imports package:cellar/src/core/reserved_metadata.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/format/encrypted_format.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/format/encrypted_format.dart	imports package:cellar/src/core/key_validation.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/format/encrypted_format.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/format/encrypted_format.dart	imports package:cellar/src/core/write_options.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/format/encrypted_ladder.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/format/from_1/encrypted_from_1_leftovers.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/encrypted/format/from_1/encrypted_from_1_leftovers.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/forwarding/forwarding_backend.dart	imports package:cellar/src/core/backend_capabilities.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/forwarding/forwarding_backend.dart	imports package:cellar/src/core/dispose_guard.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/forwarding/forwarding_backend.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/forwarding/forwarding_backend.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/forwarding/forwarding_backend.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/decorators/forwarding/forwarding_backend.dart	imports package:cellar/src/core/write_options.dart (core/ or event_loop/)	1
-L1	lib/src/testing/key_locks_conformance.dart	imports package:cellar/src/event_loop/event_loop.dart (core/ or event_loop/)	1
-L1	lib/src/testing/list_all.dart	imports package:cellar/src/core/object_info.dart (core/ or event_loop/)	1
-L1	lib/src/testing/list_all.dart	imports package:cellar/src/core/storage_backend.dart (core/ or event_loop/)	1
-L1	lib/src/testing/memory_part_store.dart	imports package:cellar/src/core/errors.dart (core/ or event_loop/)	1
-L1	lib/src/testing/memory_part_store.dart	imports package:cellar/src/core/list_page.dart (core/ or event_loop/)	1
-P1	lib/src/backends/file_system/os/apple_backup_exclusion.dart	reads Platform.isIOS	1
 P1	lib/src/backends/file_system/os/file_system_os.dart	reads Platform.isIOS	1
 P1	lib/src/backends/file_system/os/file_system_os.dart	reads Platform.isMacOS	1
 P1	lib/src/backends/file_system/os/file_system_os.dart	reads Platform.isWindows	1
 P1	lib/src/backends/file_system/os/file_system_os.dart	reads Platform.operatingSystem	3
-P1	lib/src/backends/file_system/os/posix_file_system_os.dart	reads Platform.isAndroid	1
-P1	lib/src/backends/file_system/os/posix_file_system_os.dart	reads Platform.isLinux	1
-P1	lib/src/backends/file_system/os/windows_file_system_os.dart	reads Platform.isWindows	4
-P5	lib/src/backends/file_system/os/apple_backup_exclusion.dart	looks up CFBooleanGetValue	1
-P5	lib/src/backends/file_system/os/apple_backup_exclusion.dart	looks up CFRelease	1
-P5	lib/src/backends/file_system/os/apple_backup_exclusion.dart	looks up CFURLCopyResourcePropertyForKey	1
-P5	lib/src/backends/file_system/os/apple_backup_exclusion.dart	looks up CFURLCreateFromFileSystemRepresentation	1
-P5	lib/src/backends/file_system/os/apple_backup_exclusion.dart	looks up CFURLSetResourcePropertyForKey	1
-P5	lib/src/backends/file_system/os/apple_backup_exclusion.dart	looks up getxattr	1
-P5	lib/src/backends/file_system/os/apple_backup_exclusion.dart	looks up removexattr	1
-P5	lib/src/backends/file_system/os/apple_backup_exclusion.dart	looks up setxattr	1
-P5	lib/src/backends/file_system/os/posix_flush.dart	looks up __errno	2
-P5	lib/src/backends/file_system/os/posix_flush.dart	looks up __errno_location	2
-P5	lib/src/backends/file_system/os/posix_flush.dart	looks up __error	2
-P5	lib/src/backends/file_system/os/posix_flush.dart	looks up close	1
-P5	lib/src/backends/file_system/os/posix_flush.dart	looks up fcntl	1
-P5	lib/src/backends/file_system/os/posix_flush.dart	looks up fsync	1
-P5	lib/src/backends/file_system/os/posix_flush.dart	looks up open	1
-P5	lib/src/backends/file_system/os/posix_flush.dart	looks up strerror	1
-P5	lib/src/backends/file_system/os/posix_hold.dart	looks up close	1
-P5	lib/src/backends/file_system/os/posix_hold.dart	looks up open	1
-P5	lib/src/backends/file_system/os/posix_link.dart	looks up link	1
-P5	lib/src/backends/file_system/os/posix_link.dart	looks up strerror	1
-P5	lib/src/backends/file_system/os/posix_lock.dart	looks up close	1
-P5	lib/src/backends/file_system/os/posix_lock.dart	looks up flock	1
-P5	lib/src/backends/file_system/os/posix_lock.dart	looks up open	1
-P6	lib/src/backends/file_system/os/apple_backup_exclusion.dart	const int _enoattr	1
+P1	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	reads Platform.isWindows	4
+P1	lib/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart	reads Platform.isIOS	1
+P1	lib/src/backends/file_system/os/shared/unix/unix_file_system_os.dart	reads Platform.isAndroid	1
+P1	lib/src/backends/file_system/os/shared/unix/unix_file_system_os.dart	reads Platform.isLinux	1
+P3	lib/src/backends/file_system/os/file_system_os.dart	imports shared/unix from outside os/platform	1
+P3	lib/src/backends/file_system/os/shared/unix/unix_file_system_os.dart	imports shared/linux_kernel from shared:unix	1
+P5	lib/src/backends/file_system/os/shared/linux_kernel/proc_fd_hold.dart	looks up close	1
+P5	lib/src/backends/file_system/os/shared/linux_kernel/proc_fd_hold.dart	looks up open	1
+P5	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	looks up __errno	2
+P5	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	looks up __errno_location	2
+P5	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	looks up __error	2
+P5	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	looks up fcntl	1
 P6	lib/src/backends/file_system/os/file_system_os.dart	const int crossDevice	1
 P6	lib/src/backends/file_system/os/file_system_os.dart	const int linuxNoSpace	1
 P6	lib/src/backends/file_system/os/file_system_os.dart	const int linuxOverQuota	1
@@ -322,52 +25,68 @@ P6	lib/src/backends/file_system/os/file_system_os.dart	const int overQuota	1
 P6	lib/src/backends/file_system/os/file_system_os.dart	const int pathTooLongApple	1
 P6	lib/src/backends/file_system/os/file_system_os.dart	const int pathTooLongLinux	1
 P6	lib/src/backends/file_system/os/file_system_os.dart	const int readOnlyFileSystem	1
-P6	lib/src/backends/file_system/os/native_io.dart	const int _stopId	1
-P6	lib/src/backends/file_system/os/posix_flush.dart	const int _fcntlBarrierFsync	1
-P6	lib/src/backends/file_system/os/posix_flush.dart	const int _fcntlFullFsync	1
-P6	lib/src/backends/file_system/os/posix_flush.dart	const int _openReadOnly	1
-P6	lib/src/backends/file_system/os/posix_flush.dart	const int _statBytes	1
-P6	lib/src/backends/file_system/os/posix_hold.dart	const int _openReadOnly	1
-P6	lib/src/backends/file_system/os/posix_link.dart	const int _noSuchFile	1
-P6	lib/src/backends/file_system/os/posix_lock.dart	const int _interrupted	1
-P6	lib/src/backends/file_system/os/posix_lock.dart	const int _lockExclusive	1
-P6	lib/src/backends/file_system/os/posix_lock.dart	const int _lockNonBlocking	1
-P6	lib/src/backends/file_system/os/posix_lock.dart	const int _lockShared	1
-P6	lib/src/backends/file_system/os/posix_lock.dart	const int _lockUnlock	1
-P6	lib/src/backends/file_system/os/posix_lock.dart	const int _openReadWrite	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _attributeNormal	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _deleteAccess	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _fileBegin	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _fileRenameInfoEx	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _flushFlagsNoSync	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _genericRead	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _genericWrite	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _invalidHandle	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _longestPlainPath	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _openExisting	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _readChunk	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _renameLengthOffset	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _renameNameOffset	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _renamePosixSemantics	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _renameReplaceIfExists	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _sequentialScan	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _shareDelete	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _shareRead	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _shareWrite	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int _synchronize	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int bufferOverflow	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int diskFull	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int filenameExceedsRange	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int handleDiskFull	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int lockViolation	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int notSameDevice	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int windowsAccessDenied	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int windowsSharingViolation	1
-P6	lib/src/backends/file_system/os/windows_file_system_os.dart	const int writeProtect	1
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/android_file_system_os.dart	1
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/file_system_os_stub.dart	1
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/ios_file_system_os.dart	1
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/macos_file_system_os.dart	1
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/posix_file_system_os.dart	1
+P6	lib/src/backends/file_system/os/helper_isolate.dart	const int _stopId	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _attributeNormal	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _deleteAccess	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _fileBegin	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _fileRenameInfoEx	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _flushFlagsNoSync	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _genericRead	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _genericWrite	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _invalidHandle	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _longestPlainPath	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _openExisting	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _readChunk	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _renameLengthOffset	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _renameNameOffset	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _renamePosixSemantics	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _renameReplaceIfExists	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _sequentialScan	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _shareDelete	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _shareRead	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _shareWrite	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _synchronize	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int bufferOverflow	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int diskFull	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int filenameExceedsRange	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int handleDiskFull	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int lockViolation	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int notSameDevice	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int windowsAccessDenied	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int windowsSharingViolation	1
+P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int writeProtect	1
+P6	lib/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart	const int _enoattr	1
+P6	lib/src/backends/file_system/os/shared/linux_kernel/proc_fd_hold.dart	const int _openReadOnly	1
+P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _interrupted	1
+P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _lockExclusive	1
+P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _lockNonBlocking	1
+P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _lockShared	1
+P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _lockUnlock	1
+P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _openReadWrite	1
+P6	lib/src/backends/file_system/os/shared/unix/unix_link.dart	const int _noSuchFile	1
+P6	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	const int _fcntlBarrierFsync	1
+P6	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	const int _fcntlFullFsync	1
+P6	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	const int _openReadOnly	1
+P6	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	const int _statBytes	1
+P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/platform/android/android_file_system_os.dart	1
+P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/platform/ios/ios_file_system_os.dart	1
+P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/platform/macos/macos_file_system_os.dart	1
+P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	1
+P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/shared/unix/unix_file_system_os.dart	1
 P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/store_lock.dart	2
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/windows_file_system_os.dart	1
+P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/unsupported_system.dart	1
+I1	lib/src/backends/indexed_db/format/old_objects_engine.dart	pageIn takes a transaction and is async or returns a Future	1
+SIZE	lib/src/backends/file_system/file_system_backend_io.dart	non-doc lines	3931
+SIZE	lib/src/backends/file_system/format/file_system_names_rung.dart	non-doc lines	650
+SIZE	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	non-doc lines	796
+SIZE	lib/src/backends/indexed_db/format/from_1/indexed_db_from_1_reader.dart	non-doc lines	655
+SIZE	lib/src/backends/indexed_db/format/old_objects_engine.dart	non-doc lines	695
+SIZE	lib/src/backends/indexed_db/indexed_db_backend_web.dart	non-doc lines	1790
+SIZE	lib/src/backends/indexed_db/indexed_db_store.dart	non-doc lines	3021
+SIZE	lib/src/backends/part_store/part_store_backend.dart	non-doc lines	1399
+SIZE	lib/src/cellar/cellar.dart	non-doc lines	1219
+SIZE	lib/src/cellar/lifecycle/lifecycle_runner.dart	non-doc lines	1358
+SIZE	lib/src/cellar/storage_scope.dart	non-doc lines	914
+SIZE	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	non-doc lines	1261
+SIZE	lib/src/decorators/encrypted/encrypted_backend.dart	non-doc lines	1243
+SIZE	lib/src/testing/storage_backend/storage_backend_conformance.dart	non-doc lines	1491

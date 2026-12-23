@@ -1,11 +1,11 @@
 import 'dart:typed_data';
 
-import 'package:cellar/src/core/backend_capabilities.dart';
-import 'package:cellar/src/core/dispose_guard.dart';
-import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/object_info.dart';
-import 'package:cellar/src/core/storage_backend.dart';
-import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/dispose_guard.dart';
+import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/write_options.dart';
 
 /// A [StorageBackend] that forwards every call to [inner]: the base for a
 /// decorator of your own.

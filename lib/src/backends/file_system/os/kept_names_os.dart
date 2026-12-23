@@ -22,12 +22,11 @@ library;
 import 'dart:io' show FileSystemException, OSError, PathNotFoundException;
 import 'dart:typed_data';
 
-import 'package:cellar/src/backends/file_system/format/file_system_keys.dart'
-    show sidecarSuffix;
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show foldersAbove, nameOf, parentOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/rules/reserved_key_names.dart' show sidecarSuffix;
 
 /// [path] without the `/` that ends a folder's path: the form the entries use.
 String _bare(String path) => path.length > 1 && path.endsWith('/')

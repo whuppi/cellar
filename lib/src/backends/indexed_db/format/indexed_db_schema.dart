@@ -2,13 +2,12 @@
 /// schema holds, and the steps that create them.
 library;
 
-import 'package:meta/meta.dart';
-import 'package:web/web.dart' as web;
-
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_ladder.dart'
     show indexedDbFrom1FilesStore;
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_door.dart';
-import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
+import 'package:meta/meta.dart';
+import 'package:web/web.dart' as web;
 
 /// The schema this code writes. Its database opens at [databaseVersionOf].
 const int indexedDbSchemaVersion = 2;

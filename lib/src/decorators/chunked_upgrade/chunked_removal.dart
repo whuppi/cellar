@@ -4,11 +4,11 @@
 /// engine calls these; the caller holds the key's door.
 library;
 
-import 'package:cellar/src/core/errors.dart' show StorageError;
-import 'package:cellar/src/core/object_info.dart';
-import 'package:cellar/src/core/reserved_metadata.dart' show metaRemoved;
-import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/contract/errors.dart' show StorageError;
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaRemoved;
 
 /// The value [metaRemoved] holds in a removal record.
 const String removalValue = '1';

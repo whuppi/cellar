@@ -13,8 +13,8 @@ library;
 
 import 'dart:convert';
 
-import 'package:cellar/src/core/errors.dart' show InvalidKeyError;
-import 'package:cellar/src/core/key_validation.dart' show isStateKey;
+import 'package:cellar/src/contract/errors.dart' show InvalidKeyError;
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 
 /// Stands for an upper-case letter and for a character that needs an escape.
 /// No other name holds `!` except the device prefix, so every `!` in a name is

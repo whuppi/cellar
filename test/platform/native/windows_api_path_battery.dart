@@ -2,7 +2,7 @@
 /// `\\?\` form, which lifts the 260-character limit and resolves nothing.
 library;
 
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
 void registerWindowsApiPathTests() {

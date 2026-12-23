@@ -8,27 +8,26 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart' show IndexedDbBackend, VolumeHost;
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart'
+    show copyLockName, globalLockManager, holdLock;
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
+    show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show
         indexedDbBackendCanCreateWritable,
         indexedDbBackendSettled,
         volumeCopyBeforeCommit;
-import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
-    show databaseVersionOf, indexedDbSchemaVersion;
-import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart'
-    show copyLockName, globalLockManager, holdLock;
-import 'package:cellar/src/core/clock.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../../harness/step_log.dart';
-import 'indexed_db_helpers.dart' show rawGet, rawPut;
-
 import '../../harness/timeouts.dart';
+import 'indexed_db_helpers.dart' show rawGet, rawPut;
 
 const _bound = Duration(seconds: 10);
 

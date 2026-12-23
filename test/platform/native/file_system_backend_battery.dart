@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/src/testing/list_all.dart';
-import 'package:test/test.dart';
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:test/test.dart';
 
 import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';

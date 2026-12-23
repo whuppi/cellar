@@ -412,7 +412,7 @@ void _registerConditionTests() {
     }
 
     // D2: a copy or move from a source with no sidecar keeps the destination's
-    // metadata (file_system_backend_native.dart:333-342 copies the sidecar only when
+    // metadata (file_system_backend_io.dart:333-342 copies the sidecar only when
     // the source has one). The encrypted copy re-encrypts with the source's metadata
     // instead (encrypted_backend.dart:408-448).
     condition(
@@ -473,7 +473,7 @@ void _registerConditionTests() {
 
     // D1: a write, copy or move onto a bare folder left by deletes is refused. Seed 2's
     // ops 4 (write a/b/c), 17 (delete a/b/c) and 26 (a write to a folder of it).
-    // delete leaves the folders: file_system_backend_native.dart:245-249.
+    // delete leaves the folders: file_system_backend_io.dart:245-249.
     condition(
       'D1 plain: a write onto a bare folder left by a delete is refused',
       2,
@@ -500,7 +500,7 @@ void _registerConditionTests() {
     );
 
     // D5: a copy or move from a missing source leaves the destination's folders, so a
-    // later write to one of their names is refused (file_system_backend_native.dart
+    // later write to one of their names is refused (file_system_backend_io.dart
     // copy, lines 336-337). Seed 2's ops 1 (copy of a missing source to a/b/c) and 15.
     condition(
       'D5 plain: a copy from a missing source leaves folders',

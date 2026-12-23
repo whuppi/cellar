@@ -6,7 +6,7 @@ library;
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
-import 'package:cellar/src/core/clock.dart';
+import 'package:cellar/src/foundation/clock.dart';
 
 /// How long [retryLock] waits for a lock another instance holds, by default.
 const Duration storeLockWait = Duration(seconds: 30);

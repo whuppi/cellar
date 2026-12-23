@@ -37,38 +37,40 @@ library;
 
 // The contract every backend implements, plus the types its signatures
 // use — a custom backend must be writable against this entrypoint alone.
-export 'src/core/storage_backend.dart' show StorageBackend;
-export 'src/core/object_info.dart' show ObjectInfo;
-export 'src/core/list_page.dart' show ListPage, ObjectEntry, fillInfo;
-export 'src/core/materialized_object.dart'
+export 'src/contract/storage_backend.dart' show StorageBackend;
+export 'src/contract/object_info.dart' show ObjectInfo;
+export 'src/contract/list_page.dart' show ListPage, ObjectEntry, fillInfo;
+export 'src/contract/materialized_object.dart'
     show MaterializedFile, MaterializedObject, MaterializedUri;
-export 'src/core/dispose_guard.dart' show DisposeGuard;
-export 'src/core/durability.dart' show Durability;
-export 'src/core/store_access.dart' show StoreAccess, StoreAccessReporter;
+export 'src/contract/dispose_guard.dart' show DisposeGuard;
+export 'src/contract/durability.dart' show Durability;
+export 'src/contract/store_access.dart' show StoreAccess, StoreAccessReporter;
 
 // What a backend can do beyond the contract, as a value read from
 // `StorageBackend.capabilities`. The volume host is the first.
-export 'src/core/backend_capabilities.dart' show BackendCapabilities;
-export 'src/core/volume.dart'
+export 'src/contract/backend_capabilities.dart' show BackendCapabilities;
+export 'src/contract/volume.dart'
     show
         Volume,
         VolumeDirectory,
         VolumeIndexedDb,
         VolumeOpfsDirectory,
         VolumeForm;
-export 'src/core/volume_host.dart' show VolumeHost;
+export 'src/contract/capabilities/volume_host.dart' show VolumeHost;
 export 'src/cellar/volumes.dart' show Volumes;
-export 'src/core/object_materializer.dart' show ObjectMaterializer;
-export 'src/core/object_mover.dart' show ObjectMover;
-export 'src/core/other_writers.dart' show OtherWriters;
-export 'src/core/leftover_sweeper.dart' show LeftoverSweeper;
-export 'src/core/store_clearer.dart' show StoreClearer;
-export 'src/core/age_stamper.dart' show AgeStamper;
-export 'src/core/key_locks.dart' show KeyLock, KeyLockSpace, KeyLocks;
-export 'src/core/storage_persistence.dart'
+export 'src/contract/capabilities/object_materializer.dart'
+    show ObjectMaterializer;
+export 'src/contract/capabilities/object_mover.dart' show ObjectMover;
+export 'src/contract/capabilities/other_writers.dart' show OtherWriters;
+export 'src/contract/capabilities/leftover_sweeper.dart' show LeftoverSweeper;
+export 'src/contract/capabilities/store_clearer.dart' show StoreClearer;
+export 'src/contract/capabilities/age_stamper.dart' show AgeStamper;
+export 'src/contract/key_locks.dart' show KeyLock, KeyLockSpace, KeyLocks;
+export 'src/contract/capabilities/storage_persistence.dart'
     show PersistencePermission, StoragePersistence;
-export 'src/core/object_verifier.dart' show ObjectVerifier, VerifyOutcome;
-export 'src/core/stored_bytes.dart'
+export 'src/contract/capabilities/object_verifier.dart'
+    show ObjectVerifier, VerifyOutcome;
+export 'src/contract/capabilities/stored_bytes.dart'
     show
         StoredBytesChanged,
         StoredBytesChanging,
@@ -81,7 +83,7 @@ export 'src/core/stored_bytes.dart'
 // A caller assembling backends directly catches these (ObjectNotFoundError,
 // ChunkVerificationError, InvalidHeaderError, …) without also importing
 // the high-level cellar.dart entrypoint.
-export 'src/core/errors.dart';
+export 'src/contract/errors.dart';
 
 // Platform-default raw backend factory — for custom stacks that want a
 // local cache layer (remote-backend compositions, test fixtures, etc.).
@@ -128,4 +130,4 @@ export 'src/cellar/storage_scope.dart' show StorageScope;
 // Per-call write knobs (folded into Cellar.write's named params at
 // the high level — exposed here for callers that go through the
 // scope directly).
-export 'src/core/write_options.dart' show WriteOptions;
+export 'src/contract/write_options.dart' show WriteOptions;

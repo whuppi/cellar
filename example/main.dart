@@ -25,10 +25,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/testing.dart' show MemoryPartStore;
-
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 
 /// Every section of the tour, as `label: value` lines. The example test
 /// asserts on these — keep labels stable.

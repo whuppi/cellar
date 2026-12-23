@@ -3,7 +3,7 @@
 library;
 
 import 'package:cellar/backend.dart' show StorageError;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show ChunkedBackendUpgrade, chunkedBackendUpgradeDrained;
 import 'package:test/test.dart';

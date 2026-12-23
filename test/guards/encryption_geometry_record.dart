@@ -4,7 +4,7 @@
 /// nothing it describes is written.
 library;
 
-import 'package:cellar/src/core/reserved_metadata.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// One stored geometry record as the corpus holds it.
 final class EncryptedGeometryRecord {

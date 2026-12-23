@@ -7,10 +7,9 @@ library;
 import 'dart:async';
 import 'dart:js_interop';
 
-import 'package:web/web.dart' as web;
-
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show databaseVersionOf, indexedDbSchemaVersion;
+import 'package:web/web.dart' as web;
 
 import '../../harness/step_log.dart';
 

@@ -5,8 +5,8 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:cellar/src/core/object_info.dart';
-import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
 
 /// One object as the old chunk layout holds it: a manifest naming its
 /// generation, chunk count, size and checksum, and chunk records for its

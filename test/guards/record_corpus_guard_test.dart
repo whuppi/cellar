@@ -5,15 +5,12 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cellar/src/backends/file_system/sidecar.dart';
-import 'package:cellar/src/backends/indexed_db/layout/indexed_db_record.dart';
-
+import 'package:cellar/src/backends/file_system/format/sidecar.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_record.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_geometry.dart';
-
-import 'encryption_geometry_record.dart';
-
 import 'package:test/test.dart';
 
+import 'encryption_geometry_record.dart';
 import 'release_tag.dart';
 
 const _root = 'test/fixtures/records';

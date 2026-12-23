@@ -3,7 +3,7 @@
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
 import 'kill_store_check.dart';

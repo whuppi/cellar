@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
 
 /// A storage backend that keeps every object in a map: the smallest backend
 /// that keeps the whole contract, written against cellar's public libraries

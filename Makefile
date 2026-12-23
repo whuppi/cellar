@@ -169,7 +169,7 @@ lint-shell:
 #                      test/stress/, the runners, test/guards/, or a
 #                      file marked 'vm-only: <reason>'
 #                    - the metadata names a layer keeps in a record written
-#                      as a string only in lib/src/core/reserved_metadata.dart
+#                      as a string only in lib/src/rules/reserved_metadata.dart
 #                      or a format spec under lib/src/format/specs/, the one
 #                      home of a stored name (the core file takes its values
 #                      from the spec)
@@ -183,7 +183,7 @@ lint-shell:
 #                      and URL through the global scope, so it loads in
 #                      a worker
 #                    - no `throw UnsupportedError` or `throw UnimplementedError`
-#                      in lib/ outside a *_stub.dart — what a backend may
+#                      in lib/ outside a *_unsupported.dart — what a backend may
 #                      lack is a BackendCapabilities field, never a throw
 #                    - no *_test.dart outside test/runners/ and
 #                      test/guards/ — suites are batteries, runners are
@@ -250,7 +250,7 @@ test-guards: words-guard
 	  echo "come from the global scope, so the backend loads in a worker:"; \
 	  echo "$$bad"; exit 1; fi
 	@bad=$$(grep -rnE "throw[[:space:]]+(const[[:space:]]+)?(UnimplementedError|UnsupportedError)" lib/ --include="*.dart" \
-	  | grep -v "_stub\.dart:" || true); \
+	  | grep -vE "(_unsupported|/unsupported_system)\.dart:" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "a method of StorageBackend works on every backend; what a backend may"; \
 	  echo "lack is a BackendCapabilities field, never a throw inside an operation:"; \
@@ -313,11 +313,11 @@ test-guards: words-guard
 	  echo "stress battery/runner violation:"; \
 	  printf "$$bad"; exit 1; fi
 	@bad=$$(grep -rlE "['\"](encrypted|originalSize)['\"]" lib/ --include="*.dart" \
-	  | grep -v "^lib/src/core/reserved_metadata.dart$$" \
+	  | grep -v "^lib/src/rules/reserved_metadata.dart$$" \
 	  | grep -v "^lib/src/format/specs/" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "a reserved metadata name written as a string outside"; \
-	  echo "lib/src/core/reserved_metadata.dart — import the constant:"; \
+	  echo "lib/src/rules/reserved_metadata.dart — import the constant:"; \
 	  echo "$$bad"; exit 1; fi
 	@name='(VolumeHost|ChunkStore|StoredBytesReporter)'; \
 	pre='(^|[^A-Za-z0-9_])'; post='([^A-Za-z0-9_]|$$)'; \

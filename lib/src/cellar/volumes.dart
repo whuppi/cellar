@@ -1,6 +1,6 @@
 import 'package:cellar/src/cellar/storage_scope.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/volume.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/volume.dart';
 
 /// The volumes of a `Cellar` or of one scope: spaces inside a bucket that an
 /// engine keeps open and rewrites in place.

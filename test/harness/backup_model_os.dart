@@ -2,8 +2,8 @@
 import 'dart:io';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 
 /// The systems whose backup rule the model states.
 enum BackupSystem { apple, android, linux, windows }

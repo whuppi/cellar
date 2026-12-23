@@ -12,11 +12,11 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/write_options.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';

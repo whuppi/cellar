@@ -22,7 +22,7 @@ import 'formats_table.dart';
 const _specsFolder = 'lib/src/format/specs/indexed_db';
 const _schemaFile = 'lib/src/backends/indexed_db/format/indexed_db_schema.dart';
 const _storeNameFiles = [
-  'lib/src/backends/indexed_db/layout/indexed_db_names.dart',
+  'lib/src/backends/indexed_db/format/indexed_db_names.dart',
   'lib/src/backends/indexed_db/format/from_1/indexed_db_from_1_names.dart',
 ];
 

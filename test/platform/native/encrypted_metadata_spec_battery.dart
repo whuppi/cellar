@@ -8,9 +8,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     as native;
-import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/format/binary_layout.dart';
 import 'package:cellar/src/format/record_check.dart' show recordProblems;
@@ -18,6 +17,7 @@ import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
     show encryptedObjectMetadata2_0;
 import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
     show fileSystemClockLayout2_0;
+import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';

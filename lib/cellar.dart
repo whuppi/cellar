@@ -76,19 +76,19 @@ export 'src/cellar/cellar.dart' show Cellar;
 export 'src/cellar/cellar_change.dart'
     show CellarChange, KeyChanged, PrefixChanged;
 export 'src/cellar/cellar_encryption.dart' show CellarEncryption;
-export 'src/cellar/lifecycle.dart'
+export 'src/cellar/lifecycle/lifecycle.dart'
     show EvictionOrder, EvictionReason, Lifecycle;
-export 'src/cellar/lifecycle_runner.dart' show EvictionErrorCallback;
+export 'src/cellar/lifecycle/lifecycle_runner.dart' show EvictionErrorCallback;
 export 'src/cellar/storage_roots.dart';
 export 'src/cellar/bucket_config.dart' show BucketConfig, defaultBucketName;
 
 // ── Result + handle types you'll touch in regular use ───────────────
-export 'src/core/object_info.dart' show ObjectInfo;
-export 'src/core/object_verifier.dart' show VerifyOutcome;
-export 'src/core/list_page.dart' show ListPage, ObjectEntry;
-export 'src/core/materialized_object.dart'
+export 'src/contract/object_info.dart' show ObjectInfo;
+export 'src/contract/capabilities/object_verifier.dart' show VerifyOutcome;
+export 'src/contract/list_page.dart' show ListPage, ObjectEntry;
+export 'src/contract/materialized_object.dart'
     show MaterializedFile, MaterializedObject, MaterializedUri;
-export 'src/core/volume.dart'
+export 'src/contract/volume.dart'
     show
         Volume,
         VolumeDirectory,
@@ -96,9 +96,10 @@ export 'src/core/volume.dart'
         VolumeOpfsDirectory,
         VolumeForm;
 export 'src/cellar/volumes.dart' show Volumes;
-export 'src/core/durability.dart' show Durability;
-export 'src/core/storage_persistence.dart' show StoragePersistence;
-export 'src/core/store_access.dart' show StoreAccess;
+export 'src/contract/durability.dart' show Durability;
+export 'src/contract/capabilities/storage_persistence.dart'
+    show StoragePersistence;
+export 'src/contract/store_access.dart' show StoreAccess;
 
 // ── Bring-your-own interfaces (encryption is optional) ──────────────
 export 'src/decorators/encrypted/object_encryptor.dart' show ObjectEncryptor;
@@ -106,8 +107,8 @@ export 'src/decorators/encrypted/encryption_key_resolver.dart'
     show EncryptionKeyResolver;
 
 // ── Errors — typed, sealed; pattern-match in catch blocks ───────────
-export 'src/core/errors.dart';
+export 'src/contract/errors.dart';
 
 // ── Helpers apps may want ───────────────────────────────────────────
-export 'src/core/key_validation.dart' show validateKey, validatePrefix;
-export 'src/core/metadata_validation.dart' show validateMetadata;
+export 'src/rules/key_validation.dart' show validateKey, validatePrefix;
+export 'src/rules/metadata_validation.dart' show validateMetadata;

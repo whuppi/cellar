@@ -3,7 +3,7 @@
 /// count. Every shape that geometry ever had lives here.
 library;
 
-import 'package:cellar/src/core/reserved_metadata.dart'
+import 'package:cellar/src/rules/reserved_metadata.dart'
     show metaEncryptionChunkSize, metaOriginalSize;
 
 /// The geometry a stored encrypted object holds.

@@ -7,8 +7,8 @@ import 'dart:async';
 import 'dart:js_interop';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_key_locks.dart';
-import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
 import 'package:cellar/testing.dart' show KeyLocksStack;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;

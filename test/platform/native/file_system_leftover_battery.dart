@@ -11,11 +11,11 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
     show KeyConflictError, WriteError, WriteOptions;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/format/sidecar.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
     show FolderEntry;
-import 'package:cellar/src/backends/file_system/sidecar.dart';
-import 'package:cellar/src/core/key_hash.dart';
+import 'package:cellar/src/foundation/key_hash.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';

@@ -9,9 +9,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' show WriteError, WriteOptions;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
-import 'package:cellar/src/backends/file_system/sidecar.dart';
-import 'package:cellar/src/core/errors.dart' show InvalidKeyError;
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/format/sidecar.dart';
+import 'package:cellar/src/contract/errors.dart' show InvalidKeyError;
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';

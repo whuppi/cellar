@@ -5,7 +5,7 @@ library;
 
 import 'dart:io';
 
-import 'package:cellar/src/backends/file_system/os/posix_flush.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_sync.dart';
 import 'package:test/test.dart';
 
 /// Calls that record their name and return the given results (0 is success).

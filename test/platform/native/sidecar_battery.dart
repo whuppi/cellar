@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:cellar/src/backends/file_system/sidecar.dart';
+import 'package:cellar/src/backends/file_system/format/sidecar.dart';
 import 'package:test/test.dart';
 
 const _previousBody = BodyIdentity(size: 4, modified: 100, crc32: 0xaaaa);

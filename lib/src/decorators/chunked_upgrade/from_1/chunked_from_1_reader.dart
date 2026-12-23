@@ -11,10 +11,10 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:cellar/src/core/errors.dart'
+import 'package:cellar/src/contract/errors.dart'
     show CorruptedObjectError, ObjectNotFoundError, StorageError;
-import 'package:cellar/src/core/object_info.dart';
-import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 
 /// Frozen names of the 1.0.0 chunk layout.

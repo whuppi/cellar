@@ -9,16 +9,16 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cellar/src/core/errors.dart'
+import 'package:cellar/src/contract/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError, StorageError;
-import 'package:cellar/src/core/key_validation.dart' show encryptedStateKey;
-import 'package:cellar/src/core/storage_backend.dart';
-import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/mark_law.dart'
     show buildMinorOf, encryptionOwner;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
     show encryptionStateMark2_0;
+import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 
 /// The version of the encryption layer's leftovers this code handles.
 const int encryptedStoreVersion = 2;

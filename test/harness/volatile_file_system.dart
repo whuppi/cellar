@@ -7,11 +7,11 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show baseForm;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart'
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart'
     show listedForm, listingPath;
-import 'package:cellar/src/core/clock.dart';
-import 'package:cellar/src/core/durability.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
 /// Thrown by every call of a [VolatileFileSystem] once its crash point is
 /// reached: the process is gone.

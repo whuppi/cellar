@@ -13,8 +13,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
-import 'package:cellar/src/core/durability.dart';
-import 'package:cellar/src/core/errors.dart'
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 import 'package:cellar/src/format/record_check.dart';

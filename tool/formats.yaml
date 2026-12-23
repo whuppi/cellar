@@ -85,7 +85,7 @@ owners:
   cellar_state:
     born: null
     constant:
-      file: lib/src/cellar/bucket_state.dart
+      file: lib/src/cellar/lifecycle/bucket_state.dart
       name: version
     refusal: null
     ladder: null
@@ -119,7 +119,7 @@ formats:
       - dart:*
       - package:meta/meta.dart
       - lib/src/backends/file_system/os/file_system_os.dart
-      - lib/src/core/errors.dart
+      - lib/src/contract/errors.dart
 
   - owner: indexed_db
     number: 1
@@ -142,7 +142,7 @@ formats:
       - dart:*
       - package:web/web.dart
       - lib/src/backends/indexed_db/format/old_objects.dart
-      - lib/src/core/errors.dart
+      - lib/src/contract/errors.dart
     still_current:
       - generation
       - chunkCount
@@ -181,8 +181,8 @@ formats:
       - test/fixtures/compat/v1.0.0/webEncrypted
     allowed_imports:
       - dart:*
-      - lib/src/core/errors.dart
-      - lib/src/core/storage_backend.dart
+      - lib/src/contract/errors.dart
+      - lib/src/contract/storage_backend.dart
 
   - owner: encryption
     number: 2
@@ -235,14 +235,14 @@ formats:
       - test/fixtures/compat/v1.0.0/chunkedEncrypted
     allowed_imports:
       - dart:*
-      - lib/src/core/errors.dart
-      - lib/src/core/object_info.dart
-      - lib/src/core/storage_backend.dart
+      - lib/src/contract/errors.dart
+      - lib/src/contract/object_info.dart
+      - lib/src/contract/storage_backend.dart
       - lib/src/decorators/chunked_upgrade/chunked_old_objects.dart
 
 # Refusal sites outside the owners: the error class and its rekey.
 refusals:
-  - file: lib/src/core/error_keys.dart
+  - file: lib/src/rules/error_rekeying.dart
     reads: rekeys an IncompatibleStoreError
-  - file: lib/src/core/errors.dart
+  - file: lib/src/contract/errors.dart
     reads: the error class itself

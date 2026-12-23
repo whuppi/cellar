@@ -1,20 +1,19 @@
-import 'dart:typed_data';
-
 // White-box test of the NATIVE impl: imports the suffixed file directly
 // (the switch's analyzer view resolves to the web stub, which cannot
 // carry the io-typed `os:` parameter).
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
-import 'package:cellar/src/backends/file_system/os/apple_backup_exclusion.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/backends/file_system/os/platform/ios/ios_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/real_time.dart';

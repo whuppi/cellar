@@ -1,5 +1,5 @@
-import 'package:cellar/src/cellar/lifecycle.dart';
-import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/contract/durability.dart';
 
 /// Configuration for a bucket in `Cellar`.
 ///

@@ -4,7 +4,7 @@
 // Run it with `dart run tool/bench/eviction_candidates.dart`. It prints the
 // fastest of five runs for capacity 64 and 8192, in microseconds.
 import 'package:cellar/cellar.dart';
-import 'package:cellar/src/cellar/lifecycle_runner.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 
 void main() {
   final entries = [

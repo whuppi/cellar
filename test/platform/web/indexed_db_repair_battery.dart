@@ -8,21 +8,20 @@ import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart';
-import 'package:test/test.dart';
-import 'package:web/web.dart' as web;
-
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show debugBeforeFormatMark;
+import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart';
+import 'package:test/test.dart';
+import 'package:web/web.dart' as web;
 
 import '../../harness/real_time.dart';
 import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_fixture_loader.dart';
-import 'old_stores.dart';
 import 'new_tab_stand_in.dart' show upgradeToNewer;
+import 'old_stores.dart';
 
 var _repairDatabases = 0;
 

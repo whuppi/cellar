@@ -1,28 +1,28 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/cellar_change.dart';
-import 'package:cellar/src/cellar/default_backend/default_backend.dart';
-import 'package:cellar/src/core/conditions.dart';
-import 'package:cellar/src/core/durability.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/materialized_object.dart';
-import 'package:cellar/src/core/object_info.dart';
-import 'package:cellar/src/core/object_verifier.dart';
-import 'package:cellar/src/core/storage_backend.dart';
-import 'package:cellar/src/core/storage_persistence.dart';
-import 'package:cellar/src/core/store_access.dart';
-import 'package:cellar/src/core/write_options.dart';
-import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/cellar/cellar_encryption.dart';
+import 'package:cellar/src/cellar/default_backend/default_backend.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/cellar/persistence_notice.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
-import 'package:cellar/src/cellar/lifecycle.dart';
-import 'package:cellar/src/cellar/lifecycle_runner.dart';
-import 'package:cellar/src/cellar/persistence_notice.dart';
-import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/volumes.dart';
+import 'package:cellar/src/contract/capabilities/object_verifier.dart';
+import 'package:cellar/src/contract/capabilities/storage_persistence.dart';
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/store_access.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
+import 'package:cellar/src/rules/write_conditions.dart';
 import 'package:meta/meta.dart';
 
 /// Cross-platform object storage.

@@ -231,7 +231,7 @@ void main() {
         () {
           final problems = _shapeProblems(
             'lib/src/format/specs/x/format_1_0.dart',
-            "import 'package:cellar/src/core/errors.dart';\n"
+            "import 'package:cellar/src/contract/errors.dart';\n"
                 'final int n = 1;\n'
                 'class Spec {}\n',
           );

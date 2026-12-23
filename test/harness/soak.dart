@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
     show ObjectNotFoundError, ObjectInfo, PreconditionFailedError, WriteOptions;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 
 /// The keys every writer of the soak works on.
 final List<String> soakKeys = [for (var i = 0; i < 8; i++) 'soak/k$i'];

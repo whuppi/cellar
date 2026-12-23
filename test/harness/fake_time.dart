@@ -16,8 +16,8 @@ library;
 
 import 'dart:async';
 
-import 'package:cellar/src/core/clock.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:fake_async/fake_async.dart';
 
 const bool fakeTimeIsDart2js = bool.fromEnvironment('dart.library.js_util');

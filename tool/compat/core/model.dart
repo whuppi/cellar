@@ -36,8 +36,8 @@ final class ModelObject {
 
 /// The expected state of a store after a run's ops.
 ///
-/// The rules, each from the contract in `lib/src/core/storage_backend.dart`
-/// and its conformance suite in `lib/src/testing/storage_backend_conformance.dart`:
+/// The rules, each from the contract in `lib/src/contract/storage_backend.dart`
+/// and its conformance suite in `lib/src/testing/storage_backend/storage_backend_conformance.dart`:
 /// - a read of a missing key throws `ObjectNotFoundError` (the read is
 ///   declared at line 137); a head of a missing key answers null (line 155,
 ///   answered here as `absent`);
@@ -59,7 +59,7 @@ final class ModelObject {
 /// - a replaceMetadata of a missing key throws `ObjectNotFoundError`. The
 ///   contract is silent on it without `ifMatch` (lines 255 to 256 cover only
 ///   the `ifMatch` case); the file-system backend throws it (lines 1893 and
-///   1912 of `file_system_backend_native.dart`). The runs check the other
+///   1912 of `file_system_backend_io.dart`). The runs check the other
 ///   backends against this reading.
 /// A way a release's real code breaks the contract. A run that uses a defect
 /// table makes the model follow the defect for each op that meets it, so the

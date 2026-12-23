@@ -5,7 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart';
 
 /// `chunk_upgrade move <root> <point>` drains the folder and stops on key `k`

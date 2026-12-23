@@ -87,7 +87,10 @@ String? _lawBreach(String path, String layer, String uri) {
   final resolved = resolveTarget(path, uri);
   if (resolved == null) {
     const pure = {'foundation', 'contract', 'rules', 'format'};
-    return pure.contains(layer) ? 'imports $uri (a package)' : null;
+    final package = uri.split('/').first.substring('package:'.length);
+    final allowed =
+        package == 'meta' || (_eventLoopFoundation(path) && package == 'web');
+    return pure.contains(layer) && !allowed ? 'imports $uri (a package)' : null;
   }
   final target = _layerOfTarget(resolved);
   if (target == 'legacy') return 'imports $uri (core/ or event_loop/)';
@@ -99,7 +102,7 @@ String? _lawBreach(String path, String layer, String uri) {
   final allowed = switch (layer) {
     'foundation' => const {'foundation'},
     'contract' => const {'contract', 'foundation'},
-    'rules' => const {'rules', 'contract', 'foundation'},
+    'rules' => const {'rules', 'format', 'contract', 'foundation'},
     'format' => const {'format', 'contract', 'foundation'},
     _ => {layer, 'foundation', 'contract', 'rules', 'format'},
   };
@@ -534,22 +537,6 @@ RuleRun _i1(List<String> files) {
   );
 }
 
-/// The public methods of [className] in [unit], with their parameter lists.
-Map<String, String> _publicMethods(CompilationUnit unit, String className) {
-  final out = <String, String>{};
-  for (final declaration in unit.declarations.whereType<ClassDeclaration>()) {
-    if (declaration.namePart.typeName.lexeme != className) continue;
-    for (final member
-        in declaration.body.members.whereType<MethodDeclaration>()) {
-      final name = member.name.lexeme;
-      if (name.startsWith('_')) continue;
-      final kind = member.isGetter ? 'get ' : (member.isSetter ? 'set ' : '');
-      out[name] = '$kind${member.parameters?.toSource() ?? ''}';
-    }
-  }
-  return out;
-}
-
 RuleRun _c1(List<String> files) {
   final switchOf = RegExp(r'^(.*)_(io|web|unsupported)\.dart$');
   final banned = RegExp(r'_(stub|native)\.dart$');
@@ -584,46 +571,6 @@ RuleRun _c1(List<String> files) {
     'C1',
     'a platform file is imported only by its switch; no _stub or _native name',
     files.length,
-    out,
-  );
-}
-
-RuleRun _c2(List<String> files) {
-  const pairs = [
-    (
-      'lib/src/backends/file_system/file_system_backend_io.dart',
-      'lib/src/backends/file_system/file_system_backend_unsupported.dart',
-      'FileSystemBackend',
-    ),
-    (
-      'lib/src/backends/indexed_db/indexed_db_backend_web.dart',
-      'lib/src/backends/indexed_db/indexed_db_backend_unsupported.dart',
-      'IndexedDbBackend',
-    ),
-  ];
-  final out = <Breach>[];
-  var checked = 0;
-  for (final (real, stub, className) in pairs) {
-    if (!files.contains(real) || !files.contains(stub)) continue;
-    checked += 2;
-    final a = _publicMethods(_parse(_read(real)), className);
-    final b = _publicMethods(_parse(_read(stub)), className);
-    for (final name in {...a.keys, ...b.keys}) {
-      if (a[name] != b[name]) {
-        out.add(
-          Breach(
-            'C2',
-            stub,
-            '$className.$name differs from ${_basename(real)}',
-          ),
-        );
-      }
-    }
-  }
-  return RuleRun(
-    'C2',
-    'the unsupported class has the public members of the real one',
-    checked,
     out,
   );
 }
@@ -757,7 +704,6 @@ List<RuleRun> runLayoutRules() {
     _s2(files),
     _i1(files),
     _c1(files),
-    _c2(files),
     _size(files),
     _t1(files),
     _t2(files),

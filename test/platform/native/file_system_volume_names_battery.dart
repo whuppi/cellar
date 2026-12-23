@@ -6,9 +6,9 @@ library;
 import 'dart:io' show FileSystemException, OSError;
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart' show VolumeHost;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';

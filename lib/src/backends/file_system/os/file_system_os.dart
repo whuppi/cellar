@@ -32,21 +32,19 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:meta/meta.dart';
-
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show baseForm, nameOf;
-import 'package:cellar/src/backends/file_system/os/android_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/android/android_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/ios/ios_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/store_lock.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/format/file_system_keys.dart'
-    show tombstoneSuffix;
-import 'package:cellar/src/backends/file_system/os/file_system_os_stub.dart';
-import 'package:cellar/src/core/clock.dart';
-import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/backends/file_system/os/unsupported_system.dart';
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/rules/reserved_key_names.dart' show tombstoneSuffix;
+import 'package:meta/meta.dart';
 
 export 'package:cellar/src/backends/file_system/os/store_lock.dart'
     show LockBusy, NoStoreLock, StoreLock, retryLock, storeLockWait;

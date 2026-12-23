@@ -3,7 +3,7 @@
 /// CI run this same file on Windows, and this Mac proves the logic here.
 library;
 
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
 /// Windows' operating system with the clock frozen at one time.

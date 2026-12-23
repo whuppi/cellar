@@ -45,8 +45,6 @@ library;
 
 import 'dart:io' show FileSystemException;
 
-import 'package:cellar/src/backends/file_system/format/file_system_keys.dart'
-    show sidecarSuffix, tombstoneSuffix, writeTempSuffix;
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show nameOf, parentOf;
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
@@ -54,8 +52,10 @@ import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
     show FolderEntry, isGoneNow;
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
-import 'package:cellar/src/core/durability.dart';
-import 'package:cellar/src/core/key_validation.dart' show isStateKey;
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
+import 'package:cellar/src/rules/reserved_key_names.dart'
+    show sidecarSuffix, tombstoneSuffix, writeTempSuffix;
 
 /// How many renames pass between two progress notices.
 const int namesRungNoticeEvery = 5000;

@@ -2,7 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
 /// A store that lets a seeded number of event-loop turns pass before and after
 /// each call, so two instances over it interleave differently for each seed.

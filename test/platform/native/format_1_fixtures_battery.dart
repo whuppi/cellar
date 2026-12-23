@@ -17,10 +17,10 @@ import 'package:cellar/src/format/specs/file_system/format_1_0.dart';
 import 'package:cellar/src/format/specs/indexed_db/format_1_0.dart';
 import 'package:test/test.dart';
 
-import '../web/old_stores.dart';
 import '../../format/store_validator.dart' show validateNames;
 import '../../harness/committed_chunked_store.dart';
 import '../../harness/temp_dir.dart';
+import '../web/old_stores.dart';
 
 /// The manifest's layer names, and the encryption layer's two names, which a
 /// manifest's metadata holds beside the caller's own names.

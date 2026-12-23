@@ -1,4 +1,4 @@
-import 'package:cellar/src/core/storage_persistence.dart';
+import 'package:cellar/src/contract/capabilities/storage_persistence.dart';
 
 /// Whether a storage meant to last may be deleted by the system on its own:
 /// true at the first entry outside the cache root whose permission answers

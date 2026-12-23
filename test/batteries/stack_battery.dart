@@ -1,12 +1,12 @@
 import 'dart:typed_data';
 
-import 'package:cellar/src/testing/list_all.dart';
-import 'package:test/test.dart';
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/core/key_validation.dart' show stateKey;
-import 'package:cellar/src/core/reserved_metadata.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/rules/key_validation.dart' show stateKey;
+import 'package:cellar/src/rules/reserved_metadata.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
+import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';

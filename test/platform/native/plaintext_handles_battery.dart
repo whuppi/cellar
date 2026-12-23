@@ -9,11 +9,11 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' hide FileSystemBackend;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
-import 'package:cellar/src/core/key_validation.dart' as keys;
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show decryptTempMarker, isDecryptedTempKey;
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/rules/key_validation.dart' as keys;
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';

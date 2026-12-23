@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:cellar/src/core/crc32.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 import 'package:test/test.dart';
 
 void registerCrc32Tests() {

@@ -10,11 +10,11 @@ import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/core/durability.dart';
-import 'package:cellar/src/core/key_validation.dart' show reservedFolderName;
+import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/format/name_check.dart';
 import 'package:cellar/src/format/record_check.dart' show FormatSpecViolation;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
+import 'package:cellar/src/rules/key_validation.dart' show reservedFolderName;
 
 /// A [FileSystemOs] for one bucket whose files live under the base folder.
 final class SpecCheckedFileSystemOs implements FileSystemOs {

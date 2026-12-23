@@ -4,8 +4,8 @@
 /// false and the engine takes no lock.
 library;
 
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/key_locks.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/key_locks.dart';
 
 /// The layer's holds on keys, over one store's [KeyLocks].
 final class ChunkedKeyHolds {

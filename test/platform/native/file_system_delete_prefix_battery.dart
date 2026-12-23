@@ -9,8 +9,8 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:cellar/src/core/write_options.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';

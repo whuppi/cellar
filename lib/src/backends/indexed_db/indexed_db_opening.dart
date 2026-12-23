@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
-import 'package:cellar/src/core/clock.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/store_access.dart';
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/store_access.dart';
+import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 

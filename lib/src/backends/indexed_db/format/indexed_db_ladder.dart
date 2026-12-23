@@ -2,11 +2,10 @@
 /// the main path may reach them through.
 library;
 
-import 'package:meta/meta.dart';
-
+import 'package:cellar/src/backends/indexed_db/format/from_1/indexed_db_from_1_reader.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
-import 'package:cellar/src/backends/indexed_db/format/from_1/indexed_db_from_1_reader.dart';
+import 'package:meta/meta.dart';
 
 export 'from_1/indexed_db_from_1_names.dart' show indexedDbFrom1FilesStore;
 
