@@ -357,6 +357,14 @@ Volumes are new in 2.0.0, so nothing migrates. Three things a consumer meets:
 
 When `oldStore` and `current` are the same store, the old chunk layout's key shapes stay reserved: a write, copy or move to a key ending `__manifest` or of the shape `<key>__g<N>__c<I>` throws `InvalidKeyError`, because the 1.0.0 layout owns that shape in this store. With two separate stores nothing is refused, since the current store holds no old records. An old object whose own key has a reserved shape keeps its old records in a single store: it is read, written and deleted there and is not moved to a plain key; with two separate stores it moves as usual. Old chunk records that no manifest names are removed when their key is written or deleted, as 1.0.0 reclaimed them; opening the store does not sweep old chunks.
 
+`ChunkedBackendUpgrade` moves the old objects in the background, one at a time. Until all of them have moved:
+
+- Two instances (isolates, processes or tabs) can share the store when its backend offers `keyLocks`. `FileSystemBackend` does, and so does `IndexedDbBackend` on a secure page. With any other backend keep one instance open; `onNotice` gets a message when this applies to your store.
+- Never run 1.0.0 and 2.0.0 on the same store at the same time. 1.0.0 takes no lock, does not find an object that 2.0.0 has moved, and can show a deleted object as an empty one.
+- An object's etag changes when the object is moved. An `ifMatch` with the etag from before then fails with `PreconditionFailedError`: read the etag again and repeat the call.
+- A change waits while another instance moves or changes the same object. After 30 seconds it fails with `WriteError`. Nothing is changed, and you can try again.
+- While a stream reads an old object, the bytes of that object stay on the disk until the stream ends, also when you delete the object.
+
 Before:
 ```dart
 final backend = ChunkedBackend(backing: FileSystemBackend('/var/data/main'));

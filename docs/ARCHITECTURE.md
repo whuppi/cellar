@@ -285,9 +285,11 @@ Each names the test, or says that none exists.
    `test/batteries/same_key_battery.dart`, run over every stack, and, for
    the instances of one machine, `test/platform/native/file_system_two_instances_battery.dart`,
    `file_system_lock_battery.dart` and `stress/file_system_soak_battery.dart`. The
-   limits: a filesystem with no file locks (a network share), two
-   processes on one chunk-layer store, and a browser page with no Web Locks are
-   not covered. `patchMetadata` on native is a conditional write that retries:
+   limits: a filesystem with no file locks (a network share) and a browser page
+   with no Web Locks coordinate one instance only. Two instances on one
+   chunk-layer store are coordinated by the chunk layer's own key locks, where
+   the backend offers them (see [Two instances on a chunk-layer
+   store](#two-instances-on-a-chunk-layer-store)). `patchMetadata` on native is a conditional write that retries:
    the native backend advertises `capabilities.conditions: true`
    (`lib/src/backends/file_system/file_system_backend_native.dart`), and the
    patch reads again up to 16 times when the object changed (`lib/src/cellar/storage_scope.dart`,
@@ -1528,6 +1530,61 @@ A streamed write moves a visible old object first, then streams with no door
 held: the store checks its `ifAbsent` or `ifMatch` at its own commit. Where the
 move cannot land (a full store, a damaged copy), the stream replaces the old
 object at its commit, and an `ifMatch` then fails.
+
+### Two instances on a chunk-layer store
+
+Two instances (isolates, processes or tabs) may share a store with old chunk
+objects while they are upgraded, when the store's backend offers `keyLocks` and
+both stores check conditions. The filesystem and the browser do. Without
+them the layer is safe for one instance only, and a drain that finds old
+objects says so once through `onNotice`.
+
+The layer holds two kinds of lock, both through the old store's `keyLocks`:
+
+- **The change lock** of a key that has old records, exclusive. Every change
+  of such a key holds it, and so does every move of the drain. A holder is
+  alone with its key: no other instance changes the key between a move's copy
+  and the check of that copy.
+- **The pin** of a key, shared. Each open stream of an old object holds one
+  from its open to its end; a buffered read holds it while it reads. A
+  removal takes the pin exclusively around the deletion of the key's chunks,
+  so a pinned object keeps its chunks.
+
+The order is this instance's door for the key first, then the change lock.
+Everything the holder read before the lock is read again inside it. A
+stream's bytes flow with no door and no change lock held, since the caller
+paces them: the stream holds its pin alone.
+
+Waiting: a change waits for another instance's change lock for the store's
+lock wait, 30 seconds. After that it fails with `WriteError`, changes nothing,
+and may be tried again. A stream waits for a pin the same way. Where a pin
+cannot be taken at all (a lock file that cannot be made), the read goes on
+without it. Nothing else waits. The drain's move and the removal try without
+waiting: a key that another instance holds is skipped, and the next run of the
+drain tries it again. A removal that a pin holds back is owed, and the last
+pin of the key to end finishes it. A process killed while it holds a lock or a
+pin loses it with the process; the next open finishes what the pin held back.
+
+A read takes the current object if there is one. Otherwise it takes the pin,
+reads the current object again, then reads the manifest and the chunks under
+the pin. A removal record is not a manifest, so a read never serves a removed
+object. A buffered read whose pin could not be taken reads again, once, when
+another instance changed the object meanwhile.
+
+Without locks, one instance is safe as before, and two instances are not
+coordinated: a change in one can interleave with a move or a removal in the
+other. The layer says so while old objects remain.
+
+Stated limits: on a filesystem a key's change lock is one of sixteen stripe
+locks, so a long move can make another instance's change of a key in its
+stripe fail with `WriteError` after the wait, and a `deletePrefix` that meets
+it stops half way. A paused stream keeps the bytes of a removed object on the
+disk until the stream ends.
+
+Held by `test/platform/native/chunk_process_native.dart` (real processes on a
+real folder, one killed with SIGKILL at each point of a move and while it holds
+a stream), `test/batteries/chunk_pin_battery.dart` (the pins and the retry of a
+read, in one isolate) and `test/platform/native/chunk_two_instance_native.dart`.
 
 ### The IndexedDB record shape
 
