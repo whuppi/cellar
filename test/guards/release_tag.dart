@@ -1,8 +1,6 @@
-// Compares the fixture lock with the last release that shipped it.
-//
-// Wall 7 reads test/fixtures/stores/lock.sha256 at the newest v* tag that holds
-// the lock. Before any tag holds it, there is nothing to compare with. The CI
-// row fetches full history and tags (fetch-depth: 0 in .github/row-steps.yml).
+// Reads the v* release tags and the files at them, for the guards that compare a
+// committed file with the release that shipped it. The CI row fetches full
+// history and tags (fetch-depth: 0 in .github/row-steps.yml).
 library;
 
 import 'dart:io';
@@ -25,15 +23,6 @@ final List<String> _tags = () {
 
 /// Every v* tag, newest first by semantic-version order.
 List<String> releaseTags() => List.unmodifiable(_tags);
-
-/// The ref the fixture lock is compared with: the newest v* tag that holds the
-/// lock, or null when no tag holds it.
-String? fixtureLockBaseline() {
-  for (final tag in _tags) {
-    if (fileAtTag(tag, 'test/fixtures/stores/lock.sha256') != null) return tag;
-  }
-  return null;
-}
 
 /// The bytes of [path] at [ref], or null when the ref has no such file.
 String? fileAtTag(String ref, String path) {

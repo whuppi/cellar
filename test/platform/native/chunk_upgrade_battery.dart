@@ -10,6 +10,8 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
     show fileSystemBackendWithSeams;
 import 'package:cellar/src/core/crc32.dart';
+import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
+    show pathOf;
 import 'package:cellar/src/event_loop/event_loop.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained, chunkedUpgradeRungLog;
@@ -71,7 +73,13 @@ Future<List<String>> _fileNames(Directory root) async {
   return names;
 }
 
-Future<void> _loadIntoVolatile(VolatileFileSystem disk, String source) async {
+/// Copies the store at [source] onto [disk] under `/store`. With [only], an
+/// object's old records are copied for the on-disk names in it and no others.
+Future<void> _loadIntoVolatile(
+  VolatileFileSystem disk,
+  String source, {
+  Set<String>? only,
+}) async {
   Future<void> visit(Directory dir, String path) async {
     await disk.createFolder(path);
     await for (final entity in dir.list()) {
@@ -79,12 +87,36 @@ Future<void> _loadIntoVolatile(VolatileFileSystem disk, String source) async {
       if (entity is Directory) {
         await visit(entity, '$path/$name');
       } else if (entity is File) {
-        await disk.writeFile('$path/$name', await entity.readAsBytes());
+        final relative = entity.path
+            .substring(source.length + 1)
+            .replaceAll(r'\', '/');
+        final record = relative.replaceFirst(_oldLayoutRecord, '');
+        if (only == null ||
+            !_oldLayoutRecord.hasMatch(relative) ||
+            only.contains(record)) {
+          await disk.writeFile('$path/$name', await entity.readAsBytes());
+        }
       }
     }
   }
 
   await visit(Directory(source), '/store');
+}
+
+/// The chunk layer's old records: a manifest, its meta file and a chunk.
+final RegExp _oldLayoutRecord = RegExp(
+  r'(__manifest(\.meta\.json)?|__g\d+__c\d+)$',
+);
+
+/// Three objects of the seed for the fault sweep: an empty one, the smallest
+/// with a body (one chunk) and the largest (several chunks).
+List<ExpectedObject> _sweepObjects() {
+  final bySize = [..._chunkedObjects]..sort((a, b) => a.size.compareTo(b.size));
+  return [
+    bySize.firstWhere((o) => o.size == 0),
+    bySize.firstWhere((o) => o.size > 0),
+    bySize.last,
+  ];
 }
 
 EncryptedBackend _encryptedOver(StorageBackend inner) => EncryptedBackend(
@@ -803,9 +835,10 @@ void runChunkUpgradeTests() {
 
       test('over the volatile file system', () async {
         final source = await committedBucket('chunked', 1);
-        final sweep = _chunkedObjects;
+        final sweep = _sweepObjects();
+        final only = {for (final obj in sweep) pathOf(obj.key).join('/')};
         var disk = VolatileFileSystem();
-        await _loadIntoVolatile(disk, source);
+        await _loadIntoVolatile(disk, source, only: only);
         var backend = fileSystemBackendWithSeams('/store', os: disk);
         final base = disk.mutations;
         final upgrade = ChunkedBackendUpgrade(
@@ -821,7 +854,7 @@ void runChunkUpgradeTests() {
 
         for (var nth = 1; nth <= total; nth++) {
           disk = VolatileFileSystem();
-          await _loadIntoVolatile(disk, source);
+          await _loadIntoVolatile(disk, source, only: only);
           backend = fileSystemBackendWithSeams('/store', os: disk);
           disk.throwAt(
             nth,

@@ -415,9 +415,6 @@ the heading's version into the tagged commit only.
    GitHub release, then `git-install-note` adds the git install snippet.
 4. Manual: approve the `dev` environment. The publish job runs
    `dart pub publish` and adds the pub.dev install snippet.
-5. After publish: run `make verify-fixture-birth`. If it fails, retract the
-   published version on pub.dev within seven days of publication.
-
 ### Stable
 
 1. Pull request: add `## X.Y.Z` at the top of `CHANGELOG.md`,
@@ -430,20 +427,6 @@ the heading's version into the tagged commit only.
 3. Automatic: the push to `prod` touches `CHANGELOG.md`, so `Release`
    starts and runs the same gate, `discover` and `git-install-note`.
 4. Manual: approve the `prod` environment; publish runs.
-5. After publish: run `make verify-fixture-birth`. If it fails, retract the
-   published version on pub.dev within seven days of publication.
-
-Wall 8 (`make verify-fixture-birth`) runs after publishing because it pulls
-the published package from pub.dev and rebuilds each fixture born at that
-release. Dart's publishing page states the retraction window:
-
-> To prevent new package consumers from adopting a published version of your
-> package within a seven-day window, you can retract that package version
-> within seven days of publication. The retracted version can be restored
-> again within seven days of retraction.
-
-Source: [Publishing packages, "Retract a package version"](https://dart.dev/tools/pub/publishing#retract-a-package-version),
-read on 2026-12-20.
 
 After a promotion the merge commit exists on `prod` only, so `prod` is one
 commit ahead of `dev`.

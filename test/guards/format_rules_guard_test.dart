@@ -19,8 +19,9 @@ import 'formats_table.dart';
 ///   is a JS object (`the objects record carries ...` in
 ///   test/platform/web/indexed_db_storage_battery.dart).
 /// - F2 add only, a name is never reused: the frozen strings battery pins
-///   every stored name and the fixture lock pins every old byte
-///   (`test/fixtures/stores/lock.sha256`), and the F3 laws prove a record
+///   every stored name and the compat fixtures guard keeps every committed
+///   store byte for byte (`test/guards/compat_fixtures_guard_test.dart`), and
+///   the F3 laws prove a record
 ///   with an added field still parses.
 /// - F3 code that changes a record in place keeps the fields it does not know, on
 ///   every record form that holds truth: the file-system sidecar (a marked
@@ -61,10 +62,9 @@ import 'formats_table.dart';
 ///   its reason (and the list of truths is four: the body, the record, the
 ///   encryption framing, the volume's place; a fifth is the user's
 ///   decision).
-/// - F10 a fixture is taken at every change of a format version, with its
-///   `birth.dart` builder: the fixture folders in `tool/formats.yaml`, wall 8
-///   (`make verify-fixture-birth`) and the fixture lock
-///   (`test/fixtures/stores/lock.sha256`).
+/// - F10 a fixture is taken at every change of a format version: a committed
+///   store under `test/fixtures/compat/<tag>/<stack>`, written by that tag's
+///   own code and held by `test/guards/compat_fixtures_guard_test.dart`.
 ///
 /// Wall 1: the format table is whole: every from_N folder and fixture folder
 /// is a row, every row exists, and each owner's constant equals its newest
@@ -110,18 +110,12 @@ int _constantValue(FormatConstant constant) {
 }
 
 /// Every folder that holds stores of a format: `test/fixtures/compat/<tag>/<stack>`,
-/// written by the tag's real code, and a folder under test/fixtures/stores/ with
-/// a fixture.dart at its root, made by hand.
+/// written by the tag's real code.
 Set<String> _fixtureFolders() => {
   for (final tag in Directory('test/fixtures/compat').listSync())
     if (tag is Directory)
       for (final stack in tag.listSync())
         if (stack is Directory) stack.path.replaceAll(r'\', '/'),
-  for (final entity in Directory(
-    'test/fixtures/stores',
-  ).listSync(recursive: true))
-    if (entity is File && entity.path.endsWith('/fixture.dart'))
-      entity.parent.path.replaceAll(r'\', '/'),
 };
 
 /// Every single- or double-quoted string literal on [line] (the line's

@@ -10,9 +10,8 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:test/test.dart';
 
 import 'formats_table.dart';
-import 'release_tag.dart';
 
-/// Format walls 2, 3, 4, 7 and 11 of the format architecture.
+/// Format walls 2, 3, 4 and 11 of the format architecture.
 ///
 /// - Wall 2 (words derived): every string constant in a from_N/*_names.dart
 ///   appears as a literal nowhere in lib/ outside the from_N/ folders,
@@ -23,9 +22,6 @@ import 'release_tag.dart';
 /// - Wall 4 (reader imports): a file under a from_N/ folder imports only its
 ///   row's allowed_imports (dart:* means any dart: library) or its own
 ///   folder.
-/// - Wall 7 (append-only): every line of test/fixtures/stores/lock.sha256
-///   present at the newest release tag that holds the lock is still present and
-///   equal.
 /// - Wall 11 (steps create only): a *_schema.dart file holds no put, delete,
 ///   clear, cursor or deleteObjectStore.
 
@@ -206,34 +202,6 @@ List<String> wall4Hits() {
   return hits;
 }
 
-Map<String, String> parseLock(String content) {
-  final out = <String, String>{};
-  for (final raw in content.split('\n')) {
-    final line = raw.trim();
-    if (line.isEmpty || line.startsWith('#')) continue;
-    final parts = line.split(RegExp(r'\s+'));
-    if (parts.length != 2) fail('bad lock line: $raw');
-    out[parts[1]] = parts[0];
-  }
-  return out;
-}
-
-List<String> appendOnlyProblems(
-  Map<String, String> oldLines,
-  Map<String, String> newLines,
-) {
-  final out = <String>[];
-  for (final entry in oldLines.entries) {
-    final now = newLines[entry.key];
-    if (now == null) {
-      out.add('removed: ${entry.key}');
-    } else if (now != entry.value) {
-      out.add('changed: ${entry.key} (${entry.value} -> $now)');
-    }
-  }
-  return out;
-}
-
 /// Wall 11: mutation words in a schema source.
 List<String> schemaMutationWords(String source) {
   final words = <String>{};
@@ -338,43 +306,6 @@ void main() {
       isNotNull,
       reason: 'sample: an import outside the row is reported',
     );
-  });
-
-  test('wall 7: the fixture lock only grows against the last release tag that '
-      'holds it', () {
-    const lockPath = 'test/fixtures/stores/lock.sha256';
-    final base = fixtureLockBaseline();
-    expect(
-      base == null || releaseTags().contains(base),
-      isTrue,
-      reason:
-          'the baseline is a release tag, or none before one holds the lock',
-    );
-    final oldText = base == null ? null : fileAtTag(base, lockPath);
-    final fixtureOld = oldText == null
-        ? const <String, String>{}
-        : parseLock(oldText);
-    final fixtureNew = parseLock(File(lockPath).readAsStringSync());
-    expect(
-      appendOnlyProblems(fixtureOld, fixtureNew),
-      isEmpty,
-      reason: 'test/fixtures/stores/lock.sha256 changed an old line',
-    );
-
-    expect(appendOnlyProblems({'a': '1'}, {'a': '2'}), [
-      'changed: a (1 -> 2)',
-    ], reason: 'sample: a changed lock line is reported');
-    expect(appendOnlyProblems({'a': '1'}, {'a': '1', 'b': '2'}), isEmpty);
-  });
-
-  test('wall 8: fixture birth is a make target run after publishing, not a '
-      'unit test', () {
-    final makefile = File('Makefile').readAsStringSync();
-    expect(makefile, contains('verify-fixture-birth:'));
-    expect(File('tool/fixture_birth.sh').existsSync(), isTrue);
-    final updating = File('docs/UPDATING.md').readAsStringSync();
-    expect(updating, contains('make verify-fixture-birth'));
-    expect(updating, contains('seven days'));
   });
 
   test('wall 11: a schema step creates stores only, with no put, delete, '

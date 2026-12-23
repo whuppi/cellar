@@ -38,7 +38,7 @@ In any version cellar never:
 - answers a question about objects beyond "what is under this prefix";
 - keeps an index, a schema, or a change across several keys that either all happen or none, beyond a copy or a move of one object.
 
-The line is held by every store fixture under `test/fixtures/stores/`: after any upgrade, drain and crash, the set of keys is the same, each body has the same bytes, each content type and each metadata map is equal (`test/harness/fixture_law.dart`).
+The line is held by every committed store under `test/fixtures/compat/`: after any upgrade, drain and crash, the set of keys is the same, each body has the same bytes, each content type and each metadata map is equal (`test/harness/fixture_law.dart`).
 
 ---
 
@@ -1755,12 +1755,8 @@ Each has a corpus under `test/fixtures/records/<form>/`: one real record and
 the value it must parse to, plus the F3 unknown-field survival check. The
 corpus only grows (wall 13).
 
-The fixtures are under `test/fixtures/stores/<owner>/format_<N>/at_<release>/`,
-one family for each old format and the release that wrote it. The fixture lock
-is `test/fixtures/stores/lock.sha256`. A fixture born at a stable major
-release exists for every owner that writes a current format, with a
-`birth.dart` builder so wall 8 can rebuild it from the published package
-(F10).
+The fixtures are under `test/fixtures/compat/<tag>/<stack>/`, one folder for each
+stack a release tag's own code wrote, and the tag's code writes them (F10).
 
 `IncompatibleStoreError` is only for a store **newer** than this build: a
 format number above the one this code knows (a format mark, the IndexedDB
@@ -1902,8 +1898,7 @@ The format walls, by number, each with the file that holds it:
 | 3 | Current names once: IndexedDB store names and objects-row field names are literals only in `layout/` and the codecs. | `test/guards/format_walls_guard_test.dart`, over `layout/indexed_db_names.dart` and `layout/indexed_db_record.dart` |
 | 4 | Reader imports: a file under `from_N/` imports only its row's `allowed_imports` or its own folder. | `test/guards/format_walls_guard_test.dart` |
 | 5 | Doorway: only the owner's `<owner>_ladder.dart` imports its `from_N/` files. | `test/guards/imports_guard_test.dart`, reading each owner's `ladder` from `tool/formats.yaml` |
-| 7 | Append-only against the last release: every line of `test/fixtures/stores/lock.sha256` at the newest `v*` tag that holds the lock is still present and equal; before any tag holds it, nothing is compared. | `test/guards/format_walls_guard_test.dart` and `test/guards/release_tag.dart` |
-| 8 | Fixture birth: at a release that adds a fixture, rebuild it from the published package of `at_<release>` and compare hashes. The target runs after publishing; if it fails, retract within seven days. | `Makefile` target `verify-fixture-birth`, `tool/fixture_birth.sh`, and `docs/UPDATING.md` release steps |
+| 7 | Append-only: the append-only rule is held by the guard of the committed stores, which keeps each file under `test/fixtures/compat/` byte for byte and never deleted, against the merge base with `origin/dev` (no second mechanism). | `test/guards/compat_fixtures_guard_test.dart` |
 | 9 | Seam add-only: the member list of `format/old_objects.dart` matches a locked snapshot; a member may be added, never changed or removed. | `test/guards/old_objects_seam_guard_test.dart` and `tool/old_objects_seam.txt` |
 | 10 | Seam layout-free: the seam holds no literal or identifier from `layout/indexed_db_names.dart` and no engine-only word. | `test/guards/old_objects_seam_guard_test.dart` |
 | 11 | Steps create only: a `*_schema.dart` file holds no `put`, `delete`, `clear`, cursor or `deleteObjectStore`. | `test/guards/format_walls_guard_test.dart`, over `format/indexed_db_schema.dart` |
@@ -1930,18 +1925,17 @@ The older gates and laws remain beside them:
   current build, every object reads byte for byte and the drain ends with the
   old space empty; after any upgrade, drain and crash the keys, bytes,
   content types and metadata are equal (`test/harness/fixture_law.dart`,
-  `test/fixtures/stores/chunked/format_1/at_1.0.0/`,
-  `test/fixtures/compat/v1.0.0/webPlain` and `webRaw`).
+  `test/fixtures/compat/v1.0.0/chunked`, whose seed 1 `tool/downgrade_driver.dart`
+  drains and reads, `test/fixtures/compat/v1.0.0/webPlain` and `webRaw`).
 - **G4, the ladder is whole**; **G5, a fault at every write leaves every
   object whole**; **G7, a fresh store runs no reader**: in
   `test/platform/native/file_system_migrations_battery.dart`,
   `test/platform/native/chunk_upgrade_battery.dart` and
   `test/platform/web/indexed_db_migrations_battery.dart`.
-- **G6's replacement, the fixture lock**
-  (`test/guards/fixture_lock_guard_test.dart`): the fixture set only grows;
-  every fixture file is listed with its sha256 in
-  `test/fixtures/stores/lock.sha256`, and a new file is locked in the same
-  change that adds it. Wall 7 checks the lock against the release baseline.
+- **G6's replacement, the committed stores**
+  (`test/guards/compat_fixtures_guard_test.dart`): the fixture set only grows;
+  each committed store under `test/fixtures/compat/` is kept byte for byte, and
+  a new one is added in the change that writes it (wall 7).
 - **G8**: the bucket state record of another version is dropped, never
   parsed (`test/batteries/state_record_battery.dart`).
 - **S1-S6, the reserved space**:

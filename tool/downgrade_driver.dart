@@ -38,7 +38,9 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     show pathOf;
 
-import '../test/fixtures/stores/chunked/format_1/at_1.0.0/fixture.dart';
+import 'compat/api_2/adapter.dart';
+import 'compat/core/dump.dart';
+import 'compat/native/pack_io.dart';
 
 /// The path of [key]'s body in a store folder. 1.0.0 takes that path for the
 /// key, so it finds a key only when the two are the same: one with a capital
@@ -110,9 +112,6 @@ Future<void> main(List<String> args) async {
     dart: dart,
     oldDir: oldDir,
     work: work,
-    deleteKey: 'b',
-    replaceKey: 'a.txt',
-    prefixes: const ['a/'],
     failures: failures,
   );
 
@@ -200,25 +199,37 @@ Future<void> _plainShape({
   );
 }
 
+/// The first line of [got] that differs from [want], or null when they are equal.
+String? _firstDifference(String want, String got) {
+  final wanted = want.split('\n');
+  final actual = got.split('\n');
+  for (var i = 0; i < wanted.length || i < actual.length; i++) {
+    final a = i < wanted.length ? wanted[i] : '<no line>';
+    final b = i < actual.length ? actual[i] : '<no line>';
+    if (a != b) return 'line ${i + 1}: recorded "$a", now "$b"';
+  }
+  return null;
+}
+
+/// A key that 1.0.0 and 2.0.0 both name plainly: one lower-case segment.
+final RegExp _plainRootKey = RegExp(r'^[a-z][a-z0-9]*$');
+
 /// The 1.0.0 chunk fixture over the file system, drained by the current
-/// build's [ChunkedBackendUpgrade] into plain files before 1.0.0 opens it.
+/// build's [ChunkedBackendUpgrade] into plain files before 1.0.0 opens it. The
+/// store is the committed seed 1 of tag v1.0.0; its dump is the recorded one.
 Future<void> _chunkedFixtureShape({
   required List<String> dart,
   required String oldDir,
   required Directory work,
-  required String deleteKey,
-  required String replaceKey,
-  required List<String> prefixes,
   required List<String> failures,
 }) async {
   final root = Directory('${work.path}/chunked')..createSync(recursive: true);
   final appRoot = Directory('${root.path}/app')..createSync(recursive: true);
-  final storeDir = Directory('${appRoot.path}/default')
-    ..createSync(recursive: true);
-  _copyTree(
-    Directory('test/fixtures/stores/chunked/format_1/at_1.0.0/fs'),
-    storeDir,
-  );
+  final storeDir = Directory('${appRoot.path}/default');
+  final seed = 'test/fixtures/compat/v1.0.0/chunked/seed_1';
+  await unpackInto(File('$seed.cellarpack.gz').readAsBytesSync(), appRoot.path);
+  final recorded =
+      jsonDecode(File('$seed.json').readAsStringSync())['dump'] as String;
 
   final oldStore = FileSystemBackend(storeDir.path);
   final currentStore = FileSystemBackend(storeDir.path);
@@ -248,25 +259,19 @@ Future<void> _chunkedFixtureShape({
   );
   await cellar.open();
   try {
-    for (final expected in chunkedFileSystemObjects) {
-      final bytes = await backend.read(expected.key);
-      final info = (await backend.head(expected.key))!;
-      if (bytes.length != expected.size ||
-          info.contentType != expected.contentType ||
-          !_sameMeta(
-            info.metadata.map((k, v) => MapEntry(k, v as Object?)),
-            expected.metadata,
-          )) {
-        failures.add(
-          'chunked fixture: the drain changed ${expected.key} before 1.0.0 saw '
-          'it',
-        );
-      }
-      objects[expected.key] = _Expected(
-        bytes,
-        expected.contentType,
-        expected.metadata,
+    final store = CellarCompatStore(cellar);
+    final drained = await StoreDump.of(store);
+    final difference = _firstDifference(recorded, drained);
+    if (difference != null) {
+      failures.add(
+        'chunked fixture: the drained store differs from the recorded dump, '
+        '$difference',
       );
+    }
+    for (final key in await store.listKeys('')) {
+      final bytes = (await store.read(key))!;
+      final facts = (await store.head(key))!;
+      objects[key] = _Expected(bytes, facts.contentType, facts.metadata);
     }
     await _writeVolume(cellar);
     await cellar.runLifecycle();
@@ -275,6 +280,20 @@ Future<void> _chunkedFixtureShape({
     await cellar.dispose();
     await backend.dispose();
   }
+
+  // The keys the 1.0.0 app acts on are picked from the store's own keys: the
+  // first two plain root keys, and up to two prefixes of objects.
+  final keys = objects.keys.toList();
+  final rootKeys = [
+    for (final key in keys)
+      if (_plainRootKey.hasMatch(key)) key,
+  ];
+  final deleteKey = rootKeys.first;
+  final replaceKey = rootKeys[1];
+  final prefixes = <String>{
+    for (final key in keys)
+      if (key.contains('/')) key.substring(0, key.indexOf('/') + 1),
+  }.take(2).toList();
 
   await _runShape(
     label: 'drained chunked 1.0.0 fixture',
@@ -712,16 +731,3 @@ Future<void> _runShape({
 }
 
 String _slug(String label) => label.replaceAll(RegExp(r'[^a-z0-9]+'), '-');
-
-void _copyTree(Directory from, Directory to) {
-  for (final entity in from.listSync(recursive: true)) {
-    final name = entity.path.substring(from.path.length + 1);
-    final target = '${to.path}/$name';
-    if (entity is Directory) {
-      Directory(target).createSync(recursive: true);
-    } else if (entity is File) {
-      File(target).parent.createSync(recursive: true);
-      entity.copySync(target);
-    }
-  }
-}

@@ -27,7 +27,7 @@ VERBOSE := $(if $(CI),--verbose,)
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
         test test-unit test-web test-compat-long test-cross-version compat-fixtures test-device test-tools test-downgrade test-example test-byob verify-example \
-        verify-fixture-birth ask-mutation clean
+        ask-mutation clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -445,13 +445,6 @@ verify-example:
 	@case "$$(uname -s)" in MINGW*|MSYS*|CYGWIN*) out=build/example_cli.exe ;; *) out=build/example_cli ;; esac; \
 	$(DART) compile exe example/main.dart -o "$$out" && "./$$out" && \
 	echo "✓ compiled release executable runs against cellar ($$out)"
-
-# Wall 8: run this AFTER publishing the release. It pulls the published
-# package from pub.dev and rebuilds each fixture born at that release, then
-# compares hashes (tool/fixture_birth.sh). If it fails, retract the published
-# version within seven days of publication (docs/UPDATING.md).
-verify-fixture-birth:
-	@DART="$(DART)" bash tool/fixture_birth.sh
 
 # The browser is a variable: `make test-web BROWSER=firefox` (or safari, on a
 # Mac; or iphone-safari, with an iOS simulator booted: dart_test.yaml names

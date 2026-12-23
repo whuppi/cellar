@@ -1,7 +1,7 @@
 {
   "form": "indexed_db_objects_row",
   "shape": "row with no rev (weak etag)",
-  "source": "test/fixtures/stores/indexed_db/format_1/at_1.0.0/fixture.dart defaultStackStore object 'meta', after the IndexedDB drain moved it on this tree",
+  "source": "the IndexedDB objects row of object 'meta' in the defaultStackStore of tag v1.0.0, read after the IndexedDB drain moved it on this tree",
   "key": "meta",
   "record": {
     "size": 50,

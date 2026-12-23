@@ -8,7 +8,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
+    show pathOf;
 import 'package:cellar/src/core/errors.dart' show InvalidKeyError;
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
+    show ChunkedBackendUpgrade, chunkedBackendUpgradeDrained;
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_1/known_defects.dart';
@@ -28,6 +32,32 @@ const String _fixtureRoot = 'test/fixtures/compat';
 
 /// The marker of a temp entry a 1.0.0 streamed write leaves, `<key>.cellar_write.<hex>`.
 const String _tempMarker = '.cellar_write.';
+
+/// The chunk layer's old records: a manifest, its meta file and a chunk.
+final RegExp _oldLayoutRecord = RegExp(
+  r'(__manifest(\.meta\.json)?|__g\d+__c\d+)$',
+);
+
+/// The on-disk names of the objects that hold old-layout records under [bucket],
+/// without a temp entry.
+Set<String> _oldLayoutKeys(String bucket) => {
+  for (final entity in Directory(bucket).listSync(recursive: true))
+    if (entity is File &&
+        !entity.path.contains(_tempMarker) &&
+        _oldLayoutRecord.hasMatch(_relativeTo(bucket, entity.path)))
+      _relativeTo(bucket, entity.path).replaceFirst(_oldLayoutRecord, ''),
+};
+
+String _relativeTo(String bucket, String path) =>
+    path.substring(bucket.length + 1).replaceAll(r'\', '/');
+
+/// Whether [name] lies above or below another name in [visible], so the drain
+/// cannot move it.
+bool _hasNameConflict(String name, Set<String> visible) => visible.any(
+  (other) =>
+      other != name &&
+      (other.startsWith('$name/') || name.startsWith('$other/')),
+);
 
 /// Checks the committed fixture of [tag] under [stack] for [seed]: the release's
 /// own answers and dump agree with the table the release follows; today's code
@@ -130,6 +160,46 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
       await StoreDump.of(today),
       StoreDump.ofModel(todayModel),
       reason: '$tag $stack seed $seed: the final dump differs',
+    );
+
+    // A key above or below another key keeps an object in the old layout for as
+    // long as both exist, and the drain looks again at the next open. So the
+    // store is opened once more, its drain runs to its end, and then only an
+    // object that still has such a neighbour is in the old layout.
+    await dispose?.call();
+    final (again, againBackends) = todayCellar(stack, folder);
+    await again.open();
+    final reopened = CellarCompatStore(again);
+    dispose = () async {
+      dispose = null;
+      await reopened.dispose();
+      for (final backend in againBackends) {
+        await backend.dispose();
+      }
+    };
+    for (final backend in againBackends) {
+      if (backend is ChunkedBackendUpgrade) {
+        await chunkedBackendUpgradeDrained(backend);
+      }
+    }
+    expect(
+      await StoreDump.of(reopened),
+      StoreDump.ofModel(todayModel),
+      reason: '$tag $stack seed $seed: the dump after another open differs',
+    );
+    final visible = {
+      for (final key in await reopened.listKeys('')) pathOf(key).join('/'),
+    };
+    final leftovers = [
+      for (final key in _oldLayoutKeys(bucket))
+        if (!_hasNameConflict(key, visible)) key,
+    ];
+    expect(
+      leftovers,
+      isEmpty,
+      reason:
+          '$tag $stack seed $seed: old-layout records left after the drain for '
+          'keys with no name conflict: $leftovers',
     );
 
     await dispose?.call();

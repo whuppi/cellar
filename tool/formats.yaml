@@ -233,7 +233,6 @@ formats:
       - test/fixtures/compat/v1.0.0/chunked
       - test/fixtures/compat/v1.0.0/chunked64
       - test/fixtures/compat/v1.0.0/chunkedEncrypted
-      - test/fixtures/stores/chunked/format_1/at_1.0.0
     allowed_imports:
       - dart:*
       - lib/src/core/errors.dart
