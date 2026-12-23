@@ -1,6 +1,5 @@
 /// The deterministic test encryptor of the compat runs. Its bytes are the layout of
-/// the 1.0.0 fixture encryptor (`test/fixtures/stores/chunked/format_1/at_1.0.0/
-/// fixture.dart`): a 32-byte header (magic `FAKE`, the original size as two
+/// the 1.0.0 fixture encryptor the chunk stacks were written with: a 32-byte header (magic `FAKE`, the original size as two
 /// little-endian 32-bit halves, the chunk size, the 16-byte nonce), then each chunk
 /// XORed with the key and followed by a 4-byte sum MAC.
 ///

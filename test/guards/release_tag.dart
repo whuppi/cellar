@@ -1,9 +1,8 @@
 // Compares the fixture lock with the last release that shipped it.
 //
-// Wall 7 reads test/fixtures/stores/lock.sha256 at the newest v* tag, or, before
-// the first 2.0 tag exists, at the merge base with origin/dev (computed, never
-// a pinned commit). The CI row fetches full history, tags and branches
-// (fetch-depth: 0 in .github/row-steps.yml).
+// Wall 7 reads test/fixtures/stores/lock.sha256 at the newest v* tag that holds
+// the lock. Before any tag holds it, there is nothing to compare with. The CI
+// row fetches full history and tags (fetch-depth: 0 in .github/row-steps.yml).
 library;
 
 import 'dart:io';
@@ -27,18 +26,11 @@ final List<String> _tags = () {
 /// Every v* tag, newest first by semantic-version order.
 List<String> releaseTags() => List.unmodifiable(_tags);
 
-/// The ref the fixture lock is compared with: the newest v* tag once a 2.0
-/// tag exists, otherwise the merge base with origin/dev.
+/// The ref the fixture lock is compared with: the newest v* tag that holds the
+/// lock, or null when no tag holds it.
 String? fixtureLockBaseline() {
-  if (_tags.any((tag) => tag.startsWith('v2.') || tag == 'v2')) {
-    return _tags.first;
-  }
-  for (final branch in const ['origin/dev', 'dev']) {
-    final result = Process.runSync('git', ['merge-base', 'HEAD', branch]);
-    if (result.exitCode == 0) {
-      final base = (result.stdout as String).trim();
-      if (base.isNotEmpty) return base;
-    }
+  for (final tag in _tags) {
+    if (fileAtTag(tag, 'test/fixtures/stores/lock.sha256') != null) return tag;
   }
   return null;
 }

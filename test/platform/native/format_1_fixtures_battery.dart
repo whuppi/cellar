@@ -8,6 +8,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cellar/src/format/record_check.dart' show recordProblems;
 import 'package:cellar/src/format/specs/chunked/format_1_0.dart';
@@ -18,8 +19,8 @@ import 'package:test/test.dart';
 
 import '../web/old_stores.dart';
 import '../../format/store_validator.dart' show validateNames;
-
-const String _root = 'test/fixtures/stores/chunked/format_1/at_1.0.0';
+import '../../harness/committed_chunked_store.dart';
+import '../../harness/temp_dir.dart';
 
 /// The manifest's layer names, and the encryption layer's two names, which a
 /// manifest's metadata holds beside the caller's own names.
@@ -58,8 +59,8 @@ Map<String, Object?> _named(
 
 /// The problems of one file-system store at 1.0.0, under the file system's
 /// sidecar spec and the chunked layer's names.
-({List<String> problems, int names}) _fileSystemStore(String store) {
-  final root = Directory('$_root/$store');
+({List<String> problems, int names}) _fileSystemStore(String path) {
+  final root = Directory(path);
   final files = [
     for (final entity in root.listSync(recursive: true))
       if (entity is File) entity.path.substring(root.path.length + 1),
@@ -115,23 +116,45 @@ Map<String, Object?> _named(
 
 void registerFormat1FixtureTests() {
   group('the 1.0.0 stores in the tree validate against format 1', () {
-    for (final store in ['fs', 'encrypted-fs', 'encrypted-fs-streamed']) {
-      test('$store: every name and record matches format 1', () {
-        final result = _fileSystemStore(store);
-        expect(result.names, greaterThan(0));
-        expect(result.problems, isEmpty, reason: result.problems.join('\n'));
-      });
+    for (final (stack, seed) in [('chunked', 1), ('chunkedEncrypted', 303)]) {
+      test(
+        '$stack seed $seed: every name and record matches format 1',
+        () async {
+          final result = _fileSystemStore(await committedBucket(stack, seed));
+          expect(result.names, greaterThan(0));
+          expect(result.problems, isEmpty, reason: result.problems.join('\n'));
+        },
+      );
     }
 
-    test('encrypted-fs-streamed/empty validates: its names and records pass, '
-        'whatever the 1.0.0 reader does with its framing (not run here)', () {
-      final result = _fileSystemStore('encrypted-fs-streamed');
-      expect(
-        result.problems.where((p) => p.contains('empty')),
-        isEmpty,
-        reason: 'the empty object does not validate',
-      );
-    });
+    test(
+      'chunkedEncrypted empty object: its inline record validates',
+      () async {
+        // No committed seed holds an empty object; this record is one tag v1.0.0's
+        // chunk layer under encryption wrote for a 0-byte body.
+        final folder = await makeTempDir('cellar_format_empty_');
+        addTearDown(() => folder.delete(recursive: true));
+        File('${folder.path}/empty__g0__c0').writeAsBytesSync(
+          base64Decode('RkFLRQAAAAAAAAAAQAAAAE1lbHN6gYiPlp2kq7K5wcgAAAkZ'),
+        );
+        File('${folder.path}/empty__manifest').writeAsBytesSync(Uint8List(0));
+        File('${folder.path}/empty__manifest.meta.json').writeAsStringSync(
+          jsonEncode({
+            'contentType': null,
+            'metadata': {
+              'generation': '0',
+              'chunkCount': '1',
+              'totalSize': '36',
+              'encrypted': 'true',
+              'originalSize': '0',
+            },
+          }),
+        );
+        final result = _fileSystemStore(folder.path);
+        expect(result.names, 3);
+        expect(result.problems, isEmpty, reason: result.problems.join('\n'));
+      },
+    );
 
     test('the IndexedDB fixture: every row name matches format 1, and every '
         'row and manifest validates', () {
@@ -189,15 +212,19 @@ void registerFormat1FixtureTests() {
       expect(bareVerdict.foreign, isNotEmpty);
     });
 
-    test('red sample: a field the sidecar spec does not list is named', () {
-      final json = (jsonDecode(
-        File('$_root/fs/a-1__manifest.meta.json').readAsStringSync(),
-      ) as Map).cast<String, Object?>();
-      final tampered = {...json, 'x': 1};
-      expect(
-        recordProblems(fileSystemSidecar1_0, tampered),
-        contains('sidecar: field x is not in the spec'),
-      );
-    });
+    test(
+      'red sample: a field the sidecar spec does not list is named',
+      () async {
+        final bucket = await committedBucket('chunked', 1);
+        final json = (jsonDecode(
+          File('$bucket/k3__manifest.meta.json').readAsStringSync(),
+        ) as Map).cast<String, Object?>();
+        final tampered = {...json, 'x': 1};
+        expect(
+          recordProblems(fileSystemSidecar1_0, tampered),
+          contains('sidecar: field x is not in the spec'),
+        );
+      },
+    );
   });
 }

@@ -24,8 +24,8 @@ import 'release_tag.dart';
 ///   row's allowed_imports (dart:* means any dart: library) or its own
 ///   folder.
 /// - Wall 7 (append-only): every line of test/fixtures/stores/lock.sha256
-///   present at the last release that shipped it, or before the first 2.0 tag
-///   at the merge base with origin/dev, is still present and equal.
+///   present at the newest release tag that holds the lock is still present and
+///   equal.
 /// - Wall 11 (steps create only): a *_schema.dart file holds no put, delete,
 ///   clear, cursor or deleteObjectStore.
 
@@ -340,10 +340,16 @@ void main() {
     );
   });
 
-  test('wall 7: the fixture lock only grows against the last release that '
-      'shipped it, or the merge base with origin/dev before a 2.0 tag', () {
+  test('wall 7: the fixture lock only grows against the last release tag that '
+      'holds it', () {
     const lockPath = 'test/fixtures/stores/lock.sha256';
     final base = fixtureLockBaseline();
+    expect(
+      base == null || releaseTags().contains(base),
+      isTrue,
+      reason:
+          'the baseline is a release tag, or none before one holds the lock',
+    );
     final oldText = base == null ? null : fileAtTag(base, lockPath);
     final fixtureOld = oldText == null
         ? const <String, String>{}

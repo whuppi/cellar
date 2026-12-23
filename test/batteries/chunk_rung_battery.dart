@@ -10,7 +10,9 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
-import '../fixtures/stores/chunked/format_1/at_1.0.0/fixture.dart';
+import '../../tool/compat/api_2/encryptor.dart';
+import '../../tool/compat/core/test_encryptor.dart';
+import 'encrypted_chunk_record.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/fixture_law.dart';
 import '../harness/in_memory_backend.dart';
@@ -449,29 +451,28 @@ void runChunkRungBattery() {
     );
   });
 
-  group('the 1.0.0 streamed encrypted fixture', () {
-    test('each object reads back byte for byte', () async {
+  group('the 1.0.0 encrypted chunk record', () {
+    test('the object reads back byte for byte', () async {
       final store = InMemoryBackend();
-      for (final record in chunkedEncryptedStreamedRecords) {
-        await store.write(
-          record.key,
-          base64Decode(record.bodyBase64),
-          WriteOptions(
-            contentType: record.contentType,
-            metadata: record.metadata,
-          ),
-        );
-      }
+      await store.write('k-1__g0__c0', base64Decode(encryptedChunkBodyBase64));
+      await store.write(
+        'k-1__manifest',
+        Uint8List(0),
+        WriteOptions(
+          contentType: encryptedChunkContentType,
+          metadata: encryptedChunkManifestMetadata,
+        ),
+      );
       final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
       final encrypted = EncryptedBackend(
         inner: upgrade,
-        encryptor: FakeEncryptor(streamChunkSize: 64),
-        keyResolver: const FixedKeyResolver(chunkedEncryptedKey),
+        encryptor: const TestObjectEncryptorV2(),
+        keyResolver: const FixedKeyResolver(testEncryptionKey),
       );
       try {
         await chunkedBackendUpgradeDrained(upgrade);
-        await expectStoreLine(encrypted, chunkedEncryptedStreamedObjects);
-        for (final obj in chunkedEncryptedStreamedObjects) {
+        await expectStoreLine(encrypted, encryptedChunkObjects);
+        for (final obj in encryptedChunkObjects) {
           final whole = await encrypted.read(obj.key);
           expect(
             await encrypted.readRange(obj.key, start: 0, length: obj.size),
