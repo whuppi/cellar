@@ -115,10 +115,9 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
 
   final Win32Calls _calls;
 
-  /// Marker injected into a tombstoned file's name, followed by a
-  /// microsecond timestamp so leftovers never collide with each other.
-  /// A write refuses a key with a segment that contains it, so tombstones
-  /// can't collide with objects written by this version.
+  /// What the name of a tombstone begins with; random hex follows, so two
+  /// leftovers never have one name. A write refuses a key with a segment that
+  /// contains it, so a tombstone never collides with an object.
   static const String tombstoneSuffix = keys.tombstoneSuffix;
 
   @override

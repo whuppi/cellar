@@ -694,52 +694,48 @@ void _stopping() {
       });
     }, timeout: t(30));
 
-    test(
-      'a pass stuck in a backend call makes dispose throw a StateError naming '
-      'the bucket and the step, not hang',
-      () async {
-        final probe = _Probe();
-        for (var i = 0; i < 3; i++) {
-          await probe.write('k$i', _bytes(10));
-        }
-        await runFakeTime((time) async {
-          probe.stuckDelete = Completer<void>();
-          final runner = LifecycleRunner(clock: time.clock(DateTime.utc(2026)));
-          runner.register(
-            'cache',
-            StorageScope(probe),
-            Lifecycle(maxBytes: 10, runInterval: const Duration(days: 30)),
-          );
-          unawaited(
-            runner.evaluate('cache').then<void>((_) {}, onError: (Object _) {}),
-          );
-          await probe.deleteStarted.future;
-          expect(probe.deleteStarted.isCompleted, isTrue);
-          Object? failure;
-          unawaited(
-            runner.dispose().then<void>(
-              (_) {},
-              onError: (Object error) => failure = error,
-            ),
-          );
-          await time.elapse(const Duration(milliseconds: 4999));
-          expect(failure, isNull);
-          await time.elapse(const Duration(milliseconds: 1));
-          expect(
-            failure,
-            isA<LifecycleStopTimeoutError>()
-                .having((error) => error.bucket, 'bucket', 'cache')
-                .having((error) => error.step, 'step', contains('evicting'))
-                .having(
-                  (error) => error.bound,
-                  'bound',
-                  const Duration(seconds: 5),
-                ),
-          );
-        });
-      },
-      timeout: t(30),
-    );
+    test('a pass stuck in a backend call makes dispose throw an error naming '
+        'the bucket and the step, not hang', () async {
+      final probe = _Probe();
+      for (var i = 0; i < 3; i++) {
+        await probe.write('k$i', _bytes(10));
+      }
+      await runFakeTime((time) async {
+        probe.stuckDelete = Completer<void>();
+        final runner = LifecycleRunner(clock: time.clock(DateTime.utc(2026)));
+        runner.register(
+          'cache',
+          StorageScope(probe),
+          Lifecycle(maxBytes: 10, runInterval: const Duration(days: 30)),
+        );
+        unawaited(
+          runner.evaluate('cache').then<void>((_) {}, onError: (Object _) {}),
+        );
+        await probe.deleteStarted.future;
+        expect(probe.deleteStarted.isCompleted, isTrue);
+        Object? failure;
+        unawaited(
+          runner.dispose().then<void>(
+            (_) {},
+            onError: (Object error) => failure = error,
+          ),
+        );
+        await time.elapse(const Duration(milliseconds: 4999));
+        expect(failure, isNull);
+        await time.elapse(const Duration(milliseconds: 1));
+        expect(
+          failure,
+          isA<LifecycleStopTimeoutError>()
+              .having((error) => error.bucket, 'bucket', 'cache')
+              .having((error) => error.step, 'step', contains('evicting'))
+              .having(
+                (error) => error.bound,
+                'bound',
+                const Duration(seconds: 5),
+              ),
+        );
+      });
+    }, timeout: t(30));
 
     test(
       'the stop bound is the runner\'s argument: a runner given a short bound '
