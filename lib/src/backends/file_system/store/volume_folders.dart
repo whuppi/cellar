@@ -516,7 +516,7 @@ final class VolumeFolders {
   /// Renames the staged folder [staging] into place as the new incarnation of
   /// [destKey] and flushes both folders. The caller holds the volume lock. A
   /// volume at the key already is a conflict, found under the lock. A staged
-  /// folder that is gone (a sweep removed a copy that ran past a day) is a
+  /// folder that is gone (another instance's sweep, with no file locks) is a
   /// [WriteError] for [destKey]: nothing is put in place.
   Future<void> _adopt(String staging, String destKey) async {
     if (await _incarnationOf(destKey) != null) {

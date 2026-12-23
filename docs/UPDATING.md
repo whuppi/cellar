@@ -183,7 +183,7 @@ object store cannot, and stays a plain backend.
    store. What a crash leaves behind (a trash folder, a half copy) is
    removed by a sweep at open that never slows the open. What a delete left
    goes at once; what a copy is filling goes only when no instance holds its
-   lock (a day old where there are no locks), since another instance may be
+   lock (with no locks: at an opening on a filesystem, after a day on web), since another instance may be
    running it, and a copy swept late fails instead of committing. No lock is held across a copy or a removal.
 6. The stub mirrors the surface, so the analyzer resolves real
    signatures on every platform.
