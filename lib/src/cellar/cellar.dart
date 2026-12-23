@@ -619,7 +619,8 @@ class Cellar {
   /// [open] and after [dispose].
   ///
   /// Another instance can hold a store closed; a store no other instance can
-  /// hold stays free.
+  /// hold stays free. Once it is [StoreAccess.supersededByNewerBuild], the app
+  /// reloads the page to use the store again.
   StoreAccess get storeAccess {
     var worst = StoreAccess.free;
     for (final reporter in _storeReporters.values) {
@@ -717,7 +718,7 @@ class Cellar {
   /// does not hold when the call starts fails before [byteStream] is read, and
   /// the one that counts is checked at the commit.
   ///
-  /// Not for: a write that must survive the app's restart; use createWriteSession.
+  /// Not for: a write that must survive the app's restart.
   /// Not for: a large file already on disk without passing its bytes through Dart (no call in 2.0.0; this call serves it at the cost of a read of the file).
   /// Not for: several keys as one step (no API; a README pattern).
   Future<void> writeStream(
@@ -754,20 +755,20 @@ class Cellar {
   /// Read the full body at [key]. Throws `ObjectNotFoundError` if absent.
   ///
   /// Not for: anything large, read in order; use readStream.
-  /// Not for: anything large, read in several ranges; use openReader.
+  /// Not for: anything large, read in several ranges.
   Future<Uint8List> read(String key, {String? bucket}) =>
       _scopeForRead(bucket, key).read(key);
 
   /// Stream the body at [key]. Constant memory; throws on missing key.
   ///
-  /// Not for: seeking; use openReader.
+  /// Not for: seeking.
   Stream<List<int>> readStream(String key, {String? bucket}) =>
       _scopeForRead(bucket, key).readStream(key);
 
   /// Read a byte range from [key]. For chunked or encrypted objects,
   /// only the chunks overlapping the range are touched.
   ///
-  /// Not for: several ranges that must agree; use openReader.
+  /// Not for: several ranges that must agree.
   Future<Uint8List> readRange(
     String key, {
     required int start,
@@ -1409,8 +1410,8 @@ class Cellar {
   /// [MaterializedObject.dispose] when done. A bucket whose backend hands out
   /// no handle throws [CapabilityMissingError].
   ///
-  /// Not for: a player, or anything that reads ranges from a URL; use serve.
-  /// Not for: anything that can call Dart; use openReader.
+  /// Not for: a player, or anything that reads ranges from a URL.
+  /// Not for: anything that can call Dart.
   Future<MaterializedObject> materialize(
     String key, {
     String? bucket,

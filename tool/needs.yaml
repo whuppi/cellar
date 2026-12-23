@@ -320,7 +320,7 @@ rows:
   - row: C6
     need: change only if nobody else did
     members: [Cellar.write(ifAbsent), Cellar.write(ifMatch), Cellar.writeStream(ifAbsent), Cellar.writeStream(ifMatch), Cellar.replaceMetadata(ifMatch), Cellar.patchMetadata(ifMatch), Cellar.delete(ifMatch), Cellar.copy(ifAbsent), Cellar.move(ifAbsent), WriteSession.complete(ifMatch), WriteSession.complete(ifAbsent)]
-    call: "ifAbsent and ifMatch on write, writeStream, metadata changes, delete, copy, move and WriteSession.complete"
+    call: "ifAbsent and ifMatch on write, writeStream, metadata changes, delete, copy and move"
     promise: the condition is checked inside the commit; the etag comes from head, list or walk
     cost:
       plain: "checked inside the commit, with no separate round trip"
@@ -337,8 +337,8 @@ rows:
 
   - row: K1
     need: keep a bucket within limits
-    members: [BucketConfig, BucketConfig.lifecycle, BucketConfig.excludeFromBackup, BucketConfig.checksum, BucketConfig.durability, BucketConfig.verifyReads, defaultBucketName, Lifecycle, Lifecycle.maxBytes, Lifecycle.maxAge, Lifecycle.runInterval, Lifecycle.purgeable, Lifecycle.canEvict, Lifecycle.onEvicted, Lifecycle.enforceOnWrite, Lifecycle.evictTo, Lifecycle.order, Lifecycle.clearOnOpen, Lifecycle.hasRules, Lifecycle.cache, Lifecycle.scratch, Lifecycle.writeSessionMaxAge, EvictionOrder, EvictionOrder.oldestFirst, EvictionOrder.unreadFirst, EvictionReason, EvictionReason.maxAge, EvictionReason.maxBytes, EvictionReason.shrinkTo]
-    call: "BucketConfig(lifecycle: Lifecycle(...)): maxBytes, maxAge, writeSessionMaxAge, canEvict, onEvicted, ..."
+    members: [BucketConfig, BucketConfig.lifecycle, BucketConfig.excludeFromBackup, BucketConfig.checksum, BucketConfig.durability, BucketConfig.verifyReads, defaultBucketName, Lifecycle, Lifecycle.maxBytes, Lifecycle.maxAge, Lifecycle.runInterval, Lifecycle.purgeable, Lifecycle.canEvict, Lifecycle.onEvicted, Lifecycle.enforceOnWrite, Lifecycle.evictTo, Lifecycle.order, Lifecycle.clearOnOpen, Lifecycle.hasRules, Lifecycle.cache, Lifecycle.scratch, EvictionOrder, EvictionOrder.oldestFirst, EvictionOrder.unreadFirst, EvictionReason, EvictionReason.maxAge, EvictionReason.maxBytes, EvictionReason.shrinkTo]
+    call: "BucketConfig(lifecycle: Lifecycle(...)): maxBytes, maxAge, canEvict, onEvicted, ..."
     promise: a pass runs on every backend and evicts what violates the rules
 
   - row: K2

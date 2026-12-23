@@ -251,6 +251,34 @@ void main() {
     expect(hits, isEmpty, reason: hits.join('\n'));
   });
 
+  test(
+    'guard 4b: no built row names a call of a row that is only promised',
+    () {
+      final data = loadNeeds();
+      final promised = {
+        for (final row in data.rows)
+          if (row['ruled'] == true)
+            for (final member in (row['members'] as List).cast<String>())
+              member
+                  .split('(')
+                  .first
+                  .split('.')
+                  .firstWhere((part) => part != 'Cellar', orElse: () => member),
+      };
+      final hits = <String>[];
+      for (final row in data.rows) {
+        if (row['ruled'] == true) continue;
+        final call = '${row['call']}';
+        for (final name in promised) {
+          if (RegExp('\\b${RegExp.escape(name)}\\b').hasMatch(call)) {
+            hits.add('${row['row']}: $name is not built');
+          }
+        }
+      }
+      expect(hits, isEmpty, reason: hits.join('\n'));
+    },
+  );
+
   test('guard 5: each call member doc comment holds its row not_for lines', () {
     final hits = _notForHits(loadNeeds());
     expect(

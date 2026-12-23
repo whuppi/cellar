@@ -225,9 +225,9 @@ Every call, by the need it serves. A cost names what is spent; a claim that stat
 | clear a bucket | `clearBucket(bucket)` |  | C3 |
 | copy | `copy(from, to, {bucket, toBucket, ifAbsent}); copyPrefix(fromPrefix, toPrefix, {bucket, toBucket})` |  | C4 |
 | move or rename | `move(from, to, {bucket, toBucket, ifAbsent}); movePrefix(fromPrefix, toPrefix, {bucket, toBucket}); moveBucket(fromBucket:, toBucket:, filter:)` |  | C5 |
-| change only if nobody else did | `ifAbsent and ifMatch on write, writeStream, metadata changes, delete, copy, move and WriteSession.complete` | checked inside the commit, with no separate round trip | C6 |
+| change only if nobody else did | `ifAbsent and ifMatch on write, writeStream, metadata changes, delete, copy and move` | checked inside the commit, with no separate round trip | C6 |
 | a place an engine opens and rewrites | `volumes.create(key, {bucket, form}), forms, list, size, delete, copy, move -> Volume` |  | V1 |
-| keep a bucket within limits | `BucketConfig(lifecycle: Lifecycle(...)): maxBytes, maxAge, writeSessionMaxAge, canEvict, onEvicted, ...` |  | K1 |
+| keep a bucket within limits | `BucketConfig(lifecycle: Lifecycle(...)): maxBytes, maxAge, canEvict, onEvicted, ...` |  | K1 |
 | apply the rules now | `runLifecycle({bucket})` |  | K2 |
 | get down to a size now | `shrinkTo(bytes, {bucket})` |  | K3 |
 | encrypt at rest with my own cipher | `CellarEncryption(encryptor:, keyResolver:); encrypt: on a write` |  | E1 |

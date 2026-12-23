@@ -56,8 +56,8 @@ sealed class MaterializedObject {
   /// - A URI of a stored database: revokes the URL and deletes the stored
   ///   file that it names.
   ///
-  /// Not for: a player, or anything that reads ranges from a URL; use serve.
-  /// Not for: anything that can call Dart; use openReader.
+  /// Not for: a player, or anything that reads ranges from a URL.
+  /// Not for: anything that can call Dart.
   Future<void> dispose() => _disposed ??= _dispose();
 }
 
