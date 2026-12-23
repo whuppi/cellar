@@ -13,6 +13,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/event_loop/event_loop.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show
         debugAfterDeleteLookup,
@@ -20,6 +21,8 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
         indexedDbBackendSettled;
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_ladder.dart'
     show indexedDbLadderProbes, indexedDbReaders, openOldObjects;
+import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart'
+    show openingTimerKey;
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show
@@ -771,7 +774,7 @@ void runIndexedDbMigrationsBattery() {
           await backend.exists('__probe__');
           await indexedDbBackendSettled(backend);
           await backend.dispose();
-        }, allowedFrom: 'IndexedDbOpening');
+        }, allowed: openingTimerKey);
         expect(await rawAllKeys(name, 'files'), isEmpty);
       }, timeout: t(30));
     }
@@ -1900,11 +1903,20 @@ Future<void> _randomRun(int seed) async {
 /// Waits until a Web Lock request for [name] is queued behind its holder.
 Future<void> _untilQueued(String name) async {
   final locks = globalLockManager()!;
-  for (var i = 0; i < 500; i++) {
-    final snapshot = await locks.query().toDart;
-    if (snapshot.pending.toDart.any((info) => info.name == name)) return;
+  var waiting = true;
+  Future<void> look() async {
+    while (waiting) {
+      final snapshot = await locks.query().toDart;
+      if (snapshot.pending.toDart.any((info) => info.name == name)) return;
+      await eventLoopTurn();
+    }
   }
-  fail('no request is queued for $name');
+
+  try {
+    await look().boundedStep(_bound, 'a request is queued for $name');
+  } finally {
+    waiting = false;
+  }
 }
 
 /// Makes `navigator.locks` undefined with an own property, as a page that is

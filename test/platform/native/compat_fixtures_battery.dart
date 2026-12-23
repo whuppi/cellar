@@ -67,6 +67,9 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
   );
 
   final root = await makeTempDir('compat_fixture_');
+  // Disposed on every way out: a system that keeps an open file from being
+  // deleted would else hide the failure behind the clean-up's own.
+  Future<void> Function()? dispose;
   try {
     final folder = '${root.path}/store';
     await unpackInto(gz, folder);
@@ -81,6 +84,13 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
     final (cellar, backends) = todayCellar(stack, folder);
     await cellar.open();
     final today = CellarCompatStore(cellar);
+    dispose = () async {
+      dispose = null;
+      await today.dispose();
+      for (final backend in backends) {
+        await backend.dispose();
+      }
+    };
 
     // Today reads what the release left as the table says it reads: a key the
     // release could not read reads as it does through the table's model.
@@ -122,10 +132,7 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
       reason: '$tag $stack seed $seed: the final dump differs',
     );
 
-    await today.dispose();
-    for (final backend in backends) {
-      await backend.dispose();
-    }
+    await dispose?.call();
     for (final name in temps) {
       expect(
         File('$bucket/$name').existsSync(),
@@ -134,6 +141,7 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
       );
     }
   } finally {
+    await dispose?.call();
     root.deleteSync(recursive: true);
   }
 }

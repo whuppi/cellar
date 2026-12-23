@@ -26,87 +26,155 @@ Future<List<String>> _filesOn(VolatileFileSystem disk) async => [
     if (entry.isFile) entry.path,
 ];
 
-/// A key whose folders go above the 1,023-character limit of a whole path.
-final String _refused = '${'a' * 241}/${'a' * 1000}';
+/// A path longer than this is not probed: a disk that takes it has no limit
+/// worth a test.
+const int _probeBound = 8192;
+
+/// The longest path a folder may have on the disk, by asking it, and a key
+/// whose folders go over that path.
+typedef _DiskLimit = ({int limit, String refused});
+
+/// What the disk refuses, found by asking it. Nested folders of 200 characters
+/// are made until one is refused; the length of the last name is then found
+/// by bisection. Null when the disk takes a path of [_probeBound] characters.
+final _DiskLimit? _diskLimit = _probeDiskLimit();
+
+_DiskLimit? _probeDiskLimit() {
+  final probe = Directory.systemTemp.createTempSync('cellar_probe_');
+  // Every folder made, in order. A recursive delete cannot reach a path the
+  // disk refuses, so they go one at a time, the deepest first.
+  final made = <String>[];
+  try {
+    var path = probe.path;
+    while (true) {
+      final next = '$path/${'p' * 200}';
+      if (next.length >= _probeBound) return null;
+      try {
+        Directory(next).createSync();
+      } on FileSystemException {
+        break;
+      }
+      made.add(next);
+      path = next;
+    }
+    var taken = 0;
+    var refused = 200;
+    while (refused - taken > 1) {
+      final middle = (taken + refused) ~/ 2;
+      final name = '$path/${'p' * middle}';
+      try {
+        Directory(name).createSync();
+        made.add(name);
+        taken = middle;
+      } on FileSystemException {
+        refused = middle;
+      }
+    }
+    final limit = taken == 0 ? path.length : path.length + 1 + taken;
+    return (limit: limit, refused: _keyOver(limit));
+  } finally {
+    for (final folder in made.reversed) {
+      Directory(folder).deleteSync();
+    }
+    probe.deleteSync();
+  }
+}
+
+/// A key whose folders make a path longer than [limit]. Each folder is 241
+/// characters, which the backend keeps in one piece, so only the path is over.
+String _keyOver(int limit) =>
+    List.filled(limit ~/ 242 + 2, 'a' * 241).join('/');
 
 void registerPathTooLongTests() {
-  group('a path the system refuses as too long', () {
-    late Directory tempDir;
+  final found = _diskLimit;
+  group(
+    'a path the system refuses as too long',
+    skip: found == null
+        ? 'the disk took a path of $_probeBound characters: no limit to test'
+        : null,
+    () {
+      late Directory tempDir;
 
-    setUp(() async {
-      tempDir = await makeTempDir('cellar_long_');
-    });
+      setUp(() async {
+        tempDir = await makeTempDir('cellar_long_');
+      });
 
-    tearDown(() async {
-      if (tempDir.existsSync()) await tempDir.delete(recursive: true);
-    });
+      tearDown(() async {
+        if (tempDir.existsSync()) await tempDir.delete(recursive: true);
+      });
 
-    /// The backend and what it lives on: the real folder under the temp
-    /// directory, or the fake disk, which holds the same path limit.
-    ({FileSystemBackend backend, Future<List<String>> Function() listing})
-    open({required bool real}) {
-      if (real) {
-        final root = '${tempDir.path}/store';
+      /// The backend and what it lives on: the real folder under the temp
+      /// directory, or the fake disk, which holds the same path limit.
+      ({FileSystemBackend backend, Future<List<String>> Function() listing})
+      open({required bool real}) {
+        if (real) {
+          final root = '${tempDir.path}/store';
+          return (
+            backend: FileSystemBackend(root),
+            listing: () async => [
+              for (final entity in tempDir.listSync(recursive: true))
+                if (entity is File) entity.path.substring(tempDir.path.length),
+            ],
+          );
+        }
+        final disk = VolatileFileSystem()..pathLimit = found!.limit;
         return (
-          backend: FileSystemBackend(root),
+          backend: fileSystemBackendWithSeams('/store', os: disk),
           listing: () async => [
-            for (final entity in tempDir.listSync(recursive: true))
-              if (entity is File) entity.path.substring(tempDir.path.length),
+            for (final entry
+                in await disk.listFolder('/', recursive: true).toList())
+              if (entry.isFile) entry.path,
           ],
         );
       }
-      final disk = VolatileFileSystem();
-      return (
-        backend: fileSystemBackendWithSeams('/store', os: disk),
-        listing: () async => [
-          for (final entry
-              in await disk.listFolder('/', recursive: true).toList())
-            if (entry.isFile) entry.path,
-        ],
-      );
-    }
 
-    for (final real in [true, false]) {
-      final disk = real ? 'the real disk' : 'the fake disk';
+      for (final real in [true, false]) {
+        final disk = real ? 'the real disk' : 'the fake disk';
 
-      test('on $disk, a write of a refused key throws KeyTooLongError with no '
-          'limit, and leaves nothing it made', () async {
-        final opened = open(real: real);
-        await opened.backend.write('neighbour/x', _bytes('kept'));
-        final before = await opened.listing();
+        test('on $disk, a write of a refused key throws KeyTooLongError with no '
+            'limit, and leaves nothing it made', () async {
+          final opened = open(real: real);
+          await opened.backend.write('neighbour/x', _bytes('kept'));
+          final before = await opened.listing();
 
-        await expectLater(
-          opened.backend.write(_refused, _bytes('x')),
-          throwsA(
-            isA<KeyTooLongError>().having((e) => e.limit, 'limit', isNull),
-          ),
+          await expectLater(
+            opened.backend.write(found!.refused, _bytes('x')),
+            throwsA(
+              isA<KeyTooLongError>().having((e) => e.limit, 'limit', isNull),
+            ),
+          );
+          // The files are compared, not the folders: a refused write may leave
+          // empty folders on its path, as any delete does. Removing them here
+          // would race another write that is about to fill one, and fail it for
+          // no reason of its own. An empty folder is harmless and is never listed.
+          expect(await opened.listing(), before);
+          expect(await opened.backend.read('neighbour/x'), _bytes('kept'));
+        });
+
+        test(
+          'on $disk, a read of a refused key answers not there, and a delete '
+          'does nothing',
+          () async {
+            final opened = open(real: real);
+
+            await expectLater(
+              opened.backend.read(found!.refused),
+              throwsA(isA<ObjectNotFoundError>()),
+            );
+            expect(await opened.backend.exists(found.refused), isFalse);
+            expect(await opened.backend.head(found.refused), isNull);
+            await opened.backend.delete(found.refused);
+            await expectLater(
+              opened.backend.capabilities.materializer!.materialize(
+                found.refused,
+              ),
+              throwsA(isA<ObjectNotFoundError>()),
+            );
+          },
         );
-        // The files are compared, not the folders: a refused write may leave
-        // empty folders on its path, as any delete does. Removing them here
-        // would race another write that is about to fill one, and fail it for
-        // no reason of its own. An empty folder is harmless and is never listed.
-        expect(await opened.listing(), before);
-        expect(await opened.backend.read('neighbour/x'), _bytes('kept'));
-      });
-
-      test('on $disk, a read of a refused key answers not there, and a delete '
-          'does nothing', () async {
-        final opened = open(real: real);
-
-        await expectLater(
-          opened.backend.read(_refused),
-          throwsA(isA<ObjectNotFoundError>()),
-        );
-        expect(await opened.backend.exists(_refused), isFalse);
-        expect(await opened.backend.head(_refused), isNull);
-        await opened.backend.delete(_refused);
-        await expectLater(
-          opened.backend.capabilities.materializer!.materialize(_refused),
-          throwsA(isA<ObjectNotFoundError>()),
-        );
-      });
-    }
-  });
+      }
+    },
+  );
 }
 
 /// 320 capitals under a bucket folder of exactly 250 characters, measured on

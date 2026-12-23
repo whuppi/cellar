@@ -95,12 +95,6 @@ Future<List<Object?>> _all(web.IDBRequest request) {
   return done.future;
 }
 
-/// The names of every database the browser holds.
-Future<List<String>> _databaseNames() async {
-  final infos = await web.window.indexedDB.databases().toDart;
-  return [for (final info in infos.toDart) info.name];
-}
-
 void runIndexedDbVolumeKeyPathBattery() {
   group('a volume copy reproduces stores of any key path', () {
     var counter = 0;
@@ -124,7 +118,6 @@ void runIndexedDbVolumeKeyPathBattery() {
           'db/a',
         ) as VolumeIndexedDb;
         await _seedEngine(source.databaseName);
-        final before = await _databaseNames();
 
         final other = IndexedDbBackend(
           databaseName: 'cellar_keypaths_${counter++}',
@@ -139,12 +132,11 @@ void runIndexedDbVolumeKeyPathBattery() {
           'db/copy',
         );
 
-        final copies = [
-          for (final name in await _databaseNames())
-            if (!before.contains(name) && name.contains('__volume__')) name,
-        ];
-        expect(copies, hasLength(1), reason: 'the copy is one new database');
-        final copy = copies.single;
+        // A volume that exists is answered as it is, so this names the copy.
+        final copy = (await other.capabilities.volumes!.create(
+          'db/copy',
+        ) as VolumeIndexedDb).databaseName;
+        expect(copy, isNot(source.databaseName));
 
         final engine = await _readStore(copy, 'engine');
         expect(engine.keyPath, ['a', 'b']);

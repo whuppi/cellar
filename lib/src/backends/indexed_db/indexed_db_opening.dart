@@ -11,6 +11,22 @@ import 'package:web/web.dart' as web;
 /// often a request that has not been blocked asks the held lock.
 const Duration heldAfter = Duration(seconds: 1);
 
+/// The zone value that marks a timer the opening makes. A test lets through
+/// exactly the timers that carry it, whatever their stacks hold.
+@visibleForTesting
+final Object openingTimerKey = Object();
+
+/// Makes one of the opening's timers, in a zone marked with [openingTimerKey].
+Timer _openingTimer(Duration duration, void Function() callback) => Zone.current
+    .fork(zoneValues: {openingTimerKey: true})
+    .run(() => Timer(duration, callback));
+
+/// Makes the opening's periodic timer, in a zone marked with [openingTimerKey].
+Timer _openingPeriodic(Duration period, void Function(Timer) callback) => Zone
+    .current
+    .fork(zoneValues: {openingTimerKey: true})
+    .run(() => Timer.periodic(period, callback));
+
 /// The one open request of a database name in this page, while it is pending.
 ///
 /// A hold is proven in one of two ways, and only a proven hold counts: the
@@ -32,7 +48,7 @@ final class IndexedDbOpening {
   ) {
     final locks = _locks;
     if (locks != null) {
-      _poll = Timer.periodic(heldAfter, (_) => unawaited(_askHeld(locks)));
+      _poll = _openingPeriodic(heldAfter, (_) => unawaited(_askHeld(locks)));
     }
   }
 
@@ -105,7 +121,7 @@ final class IndexedDbOpening {
       return;
     }
     _boundTimers.add(
-      Timer(remaining, () {
+      _openingTimer(remaining, () {
         if (bound.isCompleted || _ended) return;
         bound.completeError(StoreHeldError(waited: _heldFor));
       }),
@@ -131,7 +147,7 @@ final class IndexedDbOpening {
     if (_proven || _ended || _upgrading) return;
     _proven = true;
     _provenAt = _clock.monotonic();
-    _heldTimer = Timer(heldAfter, _hold);
+    _heldTimer = _openingTimer(heldAfter, _hold);
     for (final entry in _bounds.entries) {
       _armBound(entry.key, entry.value);
     }
