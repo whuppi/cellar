@@ -18,8 +18,8 @@ final class Breach {
   final int count;
 }
 
-/// What one rule found: the files it looked at, and its breaches. Zero
-/// [checked] means the folder the rule names does not exist yet.
+/// What one rule found: the files it looked at, and its breaches.
+
 final class RuleRun {
   const RuleRun(this.rule, this.description, this.checked, this.breaches);
 
@@ -808,62 +808,4 @@ List<RuleRun> runLayoutRules() {
     _t2(files),
     _t3(files),
   ];
-}
-
-/// The breach counts, keyed `rule<TAB>file<TAB>what`.
-Map<String, int> countBreaches(Iterable<Breach> breaches) {
-  final counts = <String, int>{};
-  for (final b in breaches) {
-    final key = '${b.rule}\t${b.file}\t${b.what}';
-    counts[key] = (counts[key] ?? 0) + b.count;
-  }
-  return counts;
-}
-
-/// The ratchet rows, `rule<TAB>file<TAB>what<TAB>count`, as key → count.
-Map<String, int> parseRatchet(String text) {
-  final rows = <String, int>{};
-  for (final raw in text.split('\n')) {
-    final line = raw.trimRight();
-    if (line.isEmpty || line.startsWith('#') || line.startsWith('rule\t')) {
-      continue;
-    }
-    final cols = line.split('\t');
-    if (cols.length != 4) throw FormatException('bad ratchet row: $raw');
-    rows['${cols[0]}\t${cols[1]}\t${cols[2]}'] = int.parse(cols[3]);
-  }
-  return rows;
-}
-
-/// The ratchet file's text for [counts].
-String formatRatchet(Map<String, int> counts) {
-  final buf = StringBuffer()
-    ..writeln('# Layout breaches that exist today: rule, file, what, count.')
-    ..writeln(
-      '# A row changes only in the change that fixes or adds the breach.',
-    )
-    ..writeln('rule\tfile\twhat\tcount');
-  for (final key in counts.keys.toList()..sort()) {
-    buf.writeln('$key\t${counts[key]}');
-  }
-  return buf.toString();
-}
-
-/// What the ratchet and the found breaches disagree on: a breach the ratchet
-/// does not list, or a row whose count is not the count found. Empty when they
-/// agree.
-List<String> ratchetProblems(Map<String, int> listed, Map<String, int> found) {
-  final problems = <String>[];
-  final keys = {...listed.keys, ...found.keys}.toList()..sort();
-  for (final key in keys) {
-    final rows = listed[key];
-    final now = found[key] ?? 0;
-    final shown = key.replaceAll('\t', ' | ');
-    if (rows == null) {
-      problems.add('new breach ($now): $shown');
-    } else if (rows != now) {
-      problems.add('row lists $rows, finds $now: $shown');
-    }
-  }
-  return problems;
 }

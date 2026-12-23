@@ -1,4 +1,0 @@
-# Layout breaches that exist today: rule, file, what, count.
-# A row changes only in the change that fixes or adds the breach.
-rule	file	what	count
-SIZE	lib/src/testing/storage_backend/storage_backend_conformance.dart	non-doc lines	1491

@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'contract_check.dart';
-import 'expect.dart' as kit;
-import 'report.dart';
+import 'package:cellar/src/testing/kit/contract_check.dart';
+import 'package:cellar/src/testing/kit/expect.dart' as kit;
+import 'package:cellar/src/testing/kit/report.dart';
 
 /// Thrown inside a running check to end it as not applicable.
 final class _NotApplicable implements Exception {

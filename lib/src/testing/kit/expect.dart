@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'report.dart';
+import 'package:cellar/src/testing/kit/report.dart';
 
 /// A condition on a value, with the meaning of the matcher of the same name in
 /// `package:matcher`.

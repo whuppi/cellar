@@ -445,9 +445,9 @@ assets/                       ← the README banner images
 
 A file imports only from its own folder and from the layers above it in this
 list, except that `cellar/` and `testing/` may use the backends and decorators.
-`test/guards/layout_guard_test.dart` holds it, with the other layout rules; the
-breaches that still exist are the rows of `tool/layout_ratchet.tsv`, which may
-only shrink.
+`test/guards/layout_guard_test.dart` holds it, with the other layout rules: where
+a platform may be read, where a system's symbols are looked up, that a file has
+at most 600 lines that are not doc lines.
 
 Tree story: **backends** (the storage systems) → **cellar** (the
 assembled product) → **core** (the contract) → **decorators** (the

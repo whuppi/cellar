@@ -12,7 +12,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
 import 'package:cellar/src/testing/kit/list_all.dart';
-import 'package:cellar/src/testing/same_key/same_key_conformance.dart'
+import 'package:cellar/src/testing/same_key/streamed_write.dart'
     show StreamedWrite;
 import 'package:test/test.dart';
 

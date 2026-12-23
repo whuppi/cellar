@@ -4,10 +4,10 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
-import '../kit/contract_check.dart';
-import '../kit/expect.dart';
-import '../kit/report.dart';
-import '../kit/suite.dart';
+import 'package:cellar/src/testing/kit/contract_check.dart';
+import 'package:cellar/src/testing/kit/expect.dart';
+import 'package:cellar/src/testing/kit/report.dart';
+import 'package:cellar/src/testing/kit/suite.dart';
 
 /// A stack built for [KeyLocksConformance]: a backend over an empty store, and
 /// a way to open a second instance of that same store.

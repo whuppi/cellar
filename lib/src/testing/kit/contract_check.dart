@@ -1,8 +1,7 @@
 import 'dart:async';
 
+import 'package:cellar/src/testing/kit/report.dart';
 import 'package:meta/meta.dart';
-
-import 'report.dart';
 
 /// What a check found when it ran without throwing.
 enum CheckOutcome {

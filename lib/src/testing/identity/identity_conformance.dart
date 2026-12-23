@@ -5,10 +5,10 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 
-import '../kit/contract_check.dart';
-import '../kit/expect.dart';
-import '../kit/report.dart';
-import '../kit/suite.dart';
+import 'package:cellar/src/testing/kit/contract_check.dart';
+import 'package:cellar/src/testing/kit/expect.dart';
+import 'package:cellar/src/testing/kit/report.dart';
+import 'package:cellar/src/testing/kit/suite.dart';
 
 /// The identity of stored objects: an etag names one state of an object, and
 /// it changes with every change of that state.

@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/same_key/same_key_conformance.dart';
+import 'package:cellar/src/testing/same_key/same_key_fixture.dart';
+import 'package:cellar/src/testing/same_key/streamed_write.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
