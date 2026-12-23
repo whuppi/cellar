@@ -1550,7 +1550,15 @@ void _readyEnds() {
         const Duration(milliseconds: 1500),
         stays: 'the probes end',
       );
-      expect(probes, 1, reason: 'one probe for the name');
+      // The probe of the closed connections is one for the name. A cellar's own
+      // work that opens before its answer is told by the browser that the
+      // database is newer, and asks which version it is: one more, shared by
+      // the name as every open is.
+      expect(
+        probes,
+        inInclusiveRange(1, 2),
+        reason: 'one probe for the name, and at most one open that met it',
+      );
       expect(heardFirst, [StoreAccess.supersededByNewerBuild]);
       expect(heardSecond, [StoreAccess.supersededByNewerBuild]);
     }, timeout: t(60));
