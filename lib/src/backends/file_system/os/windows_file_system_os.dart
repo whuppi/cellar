@@ -312,8 +312,13 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     try {
       await file.rename(tombstone.path);
     } on FileSystemException {
-      // Even the rename failed — fall back to direct delete (may throw).
-      await file.delete();
+      // Even the rename failed: fall back to a direct delete, which may throw.
+      try {
+        await file.delete();
+      } on FileSystemException catch (error, stack) {
+        if (await isGoneNow(this, path)) return;
+        Error.throwWithStackTrace(error, stack);
+      }
       return;
     }
     try {

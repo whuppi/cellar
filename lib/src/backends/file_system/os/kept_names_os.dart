@@ -353,13 +353,13 @@ final class KeptNamesOs implements FileSystemOs {
   /// hold.
   Future<List<FolderEntry>> _list(String raw, {required bool recursive}) async {
     final path = _bare(raw);
-    final actual = await _found(path);
+    final found = await _where(path);
+    final actual = found ?? path;
     final index = _shadowIndex;
     final listed = <String, FolderEntry>{};
-    final exists = await _inner.folderExists(actual);
-    if (!exists && !index.subfolders.containsKey(path)) {
-      throw _absent(path);
-    }
+    final exists = found != null && await _inner.folderExists(actual);
+    // A missing folder lists as empty, as the port's listing does.
+    if (!exists && !index.subfolders.containsKey(path)) return const [];
     if (exists) {
       for (final item
           in await _inner.listFolder(actual, recursive: false).toList()) {

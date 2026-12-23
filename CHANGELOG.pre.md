@@ -197,6 +197,7 @@ Data written by any 1.0.0 build opens in 2.0.0 and moves forward in the backgrou
 - Fixed turning `excludeFromBackup` back on leaving a bucket's folder excluded — an exclusion an earlier build set is taken off once, at this version's first open with `excludeFromBackup: false`, and one the app or the user sets later stays
 - Fixed a write to a key that a delete left as an empty folder — it now succeeds, where 1.0.0 refused it with a `FileSystemException`
 - Fixed a copy or move from an object with no content type or metadata onto a key that holds some — the destination now loses them, where 1.0.0 kept the destination's old ones
+- Fixed `deletePrefix` on the filesystem failing with an error when another isolate or process removed something under the same prefix at the same time — what is gone already counts as deleted
 
 ## 1.0.0-dev.0
 

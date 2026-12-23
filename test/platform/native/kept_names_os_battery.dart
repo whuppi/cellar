@@ -452,10 +452,7 @@ void registerKeptNamesOsTests() {
         os.readFile('/b/aa'),
         throwsA(isA<PathNotFoundException>()),
       );
-      await expectLater(
-        os.listFolder('/b/aa', recursive: false).toList(),
-        throwsA(isA<PathNotFoundException>()),
-      );
+      expect(await os.listFolder('/b/aa', recursive: false).toList(), isEmpty);
       expect(_s(await os.readFile('/b/a!a')), 'kept-bytes');
       expect(disk.exists('/b/aA'), isTrue);
     });

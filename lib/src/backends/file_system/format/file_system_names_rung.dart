@@ -37,7 +37,7 @@ import 'package:cellar/src/backends/file_system/format/file_system_keys.dart'
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
-    show FolderEntry;
+    show FolderEntry, isGoneNow;
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/core/key_validation.dart' show isStateKey;
@@ -85,6 +85,13 @@ final class FileSystemNamesRung {
   /// The first failure of the rung, of any kind, or null when none came.
   FileSystemException? firstError;
 
+  bool _vanished = false;
+
+  /// Whether a folder the rung listed was gone: its listing was empty because
+  /// it had vanished, not because it was empty. The rung's answer is then no
+  /// answer for the whole store, so no mark may follow it.
+  bool get vanished => _vanished;
+
   /// How many names one rename refused without stopping the rung.
   int get failures => _failures;
 
@@ -109,6 +116,10 @@ final class FileSystemNamesRung {
   Future<Map<String, String>> keptNames() async {
     final kept = <String, String>{};
     await _keptIn(folder, folder, below: false, inPiece: false, kept: kept);
+    // A name another instance removed after its listing is no kept name.
+    for (final MapEntry(:key, :value) in kept.entries.toList()) {
+      if (await isGoneNow(os, value)) kept.remove(key);
+    }
     return kept;
   }
 
@@ -269,7 +280,13 @@ final class FileSystemNamesRung {
           throw FileSystemException('a file holds the name', target);
         }
         if (await os.folderExists(target)) return;
-        await os.renameFolder(sub.path, target);
+        try {
+          await os.renameFolder(sub.path, target);
+        } on FileSystemException catch (error, stack) {
+          // Gone since it was listed: nothing is left to rename.
+          if (await isGoneNow(os, sub.path)) return;
+          Error.throwWithStackTrace(error, stack);
+        }
         _touched
           ..add(_parentOf(sub.path))
           ..add(parent);
@@ -379,10 +396,17 @@ final class FileSystemNamesRung {
   ) async {
     final from = '$src/$name';
     final to = '$dir/$target';
-    if (src != dir && await _isOneFile(from, to)) {
-      await os.deleteFile(from);
-    } else {
-      await os.renameOver(from, to);
+    try {
+      if (src != dir && await _isOneFile(from, to)) {
+        await os.deleteFile(from);
+      } else {
+        await os.renameOver(from, to);
+      }
+    } on FileSystemException catch (error, stack) {
+      // Gone since it was listed, moved by another instance: nothing of this
+      // name is left to rename, which is what the rename wanted.
+      if (!await isGoneNow(os, from)) Error.throwWithStackTrace(error, stack);
+      return;
     }
     _touched
       ..add(src)
@@ -522,8 +546,11 @@ final class FileSystemNamesRung {
     }
   }
 
-  Future<List<FolderEntry>> _list(String dir) =>
-      os.listFolder(dir, recursive: false).toList();
+  Future<List<FolderEntry>> _list(String dir) async {
+    final listed = await os.listFolder(dir, recursive: false).toList();
+    if (listed.isEmpty && await isGoneNow(os, dir)) _vanished = true;
+    return listed;
+  }
 
   static String _nameOf(String path) => path.split('/').last;
 

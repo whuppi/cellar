@@ -253,7 +253,8 @@ abstract interface class FileSystemOs {
   Future<void> copyFile(String fromPath, String toPath);
 
   /// List the folder at [path] without following links. Files and folders
-  /// are reported; links are not.
+  /// are reported; links are not. A folder that is gone lists as empty, also
+  /// one that goes while it is listed.
   Stream<FolderEntry> listFolder(String path, {required bool recursive});
 
   /// Delete the folder at [path]; with [recursive], its content too.
@@ -350,10 +351,25 @@ abstract interface class FileSystemOs {
   Duration monotonic();
 }
 
+/// Whether nothing is left at [path] now: no folder and no file. A step that
+/// failed on [path] asks this before it counts the failure as "already gone".
+Future<bool> isGoneNow(FileSystemOs os, String path) async =>
+    !await os.folderExists(path) && !await os.fileExists(path);
+
 /// The behavior every file system class shares: the file operations that use
 /// `dart:io` alone. A system's class extends it and supplies the ones that need
 /// its own calls (locks, links, the flush); there is no default for those.
 abstract class DefaultFileSystemOs implements FileSystemOs {
+  /// Runs before the listing of each folder that a recursive listing enters.
+  /// A test sets it to make another instance's change land between two levels.
+  @visibleForTesting
+  Future<void> Function(String childPath)? beforeChildListing;
+
+  /// Runs after a delete has checked that the file exists and before it deletes:
+  /// a test removes the file there, as another instance would.
+  @visibleForTesting
+  Future<void> Function(String path)? beforeDelete;
+
   /// `ENOSPC`, "No space left on device", on Linux and Android
   /// (`asm-generic/errno-base.h`: `#define ENOSPC 28`).
   static const int linuxNoSpace = 28;
@@ -419,7 +435,14 @@ abstract class DefaultFileSystemOs implements FileSystemOs {
     // POSIX unlink succeeds with open handles; the file persists until
     // the last one closes.
     final file = File(path);
-    if (await file.exists()) await file.delete();
+    if (!await file.exists()) return;
+    await beforeDelete?.call(path);
+    try {
+      await file.delete();
+    } on FileSystemException catch (error, stack) {
+      if (await isGoneNow(this, path)) return;
+      Error.throwWithStackTrace(error, stack);
+    }
   }
 
   @override
@@ -559,20 +582,58 @@ abstract class DefaultFileSystemOs implements FileSystemOs {
     await File(fromPath).copy(toPath);
   }
 
+  /// One recursive `Directory.list`, with each error taken where it arrives.
+  ///
+  /// It is not an `await for` over the listing: that ends at the first error,
+  /// and a recursive listing goes on after a folder that vanished, so the
+  /// `await for` would hide every sibling of that folder. Here a folder that is
+  /// gone is dropped and the listing goes on. A folder is gone when the system
+  /// says `PathNotFoundException`, or when no folder and no file is left at its
+  /// path: that second question is asked after the error, since the handler
+  /// must answer at once. Any other error ends the listing for the caller.
   @override
-  Stream<FolderEntry> listFolder(
-    String path, {
-    required bool recursive,
-  }) async* {
-    await for (final entity in Directory(
-      path,
-    ).list(recursive: recursive, followLinks: false)) {
-      if (entity is File) {
-        yield FolderEntry(path: entity.path, isFile: true);
-      } else if (entity is Directory) {
-        yield FolderEntry(path: entity.path, isFile: false);
-      }
-    }
+  Stream<FolderEntry> listFolder(String path, {required bool recursive}) {
+    final out = StreamController<FolderEntry>();
+    StreamSubscription<FileSystemEntity>? sub;
+    var settled = Future<void>.value();
+    out.onListen = () {
+      sub = Directory(path)
+          .list(recursive: recursive, followLinks: false)
+          .listen(
+            (entity) {
+              if (entity is File) {
+                out.add(FolderEntry(path: entity.path, isFile: true));
+              } else if (entity is Directory) {
+                out.add(FolderEntry(path: entity.path, isFile: false));
+                final before = beforeChildListing;
+                // The listing waits for the hook, so a folder it removes is
+                // never listed.
+                if (recursive && before != null) {
+                  sub!.pause(before(entity.path));
+                }
+              }
+            },
+            onError: (Object error, StackTrace stack) {
+              if (error is PathNotFoundException) return;
+              settled = settled.then((_) async {
+                final failed = error is FileSystemException
+                    ? error.path ?? path
+                    : path;
+                try {
+                  if (await isGoneNow(this, failed)) return;
+                  out.addError(error, stack);
+                } catch (other, otherStack) {
+                  out.addError(other, otherStack);
+                }
+              });
+            },
+            onDone: () => settled.then((_) => out.close()),
+          );
+    };
+    out.onPause = () => sub?.pause();
+    out.onResume = () => sub?.resume();
+    out.onCancel = () => sub?.cancel();
+    return out.stream;
   }
 
   @override

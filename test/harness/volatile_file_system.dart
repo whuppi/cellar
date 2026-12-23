@@ -171,6 +171,25 @@ class VolatileFileSystem implements FileSystemOs {
   /// Every [listFolder] call, in order.
   final List<({String path, bool recursive})> listings = [];
 
+  /// Runs before a [listFolder] call looks its folder up: a test makes the
+  /// folder vanish at that point.
+  Future<void> Function(String path)? beforeList;
+
+  /// Runs in a recursive listing before a folder below the listed one is looked
+  /// up again: a test makes that folder vanish between two levels.
+  Future<void> Function(String childPath)? beforeDescend;
+
+  /// Runs after a [listFolder] call has taken its folder's entries, before any
+  /// is yielded. Only the folder the call names, never a folder below it.
+  Future<void> Function(String path)? afterList;
+
+  /// Runs before a rename takes its source: a test removes the source there.
+  Future<void> Function(String fromPath)? beforeRename;
+
+  /// Runs before a folder's pending entries are made durable: a test removes
+  /// the folder at that point, as another instance would.
+  Future<void> Function(String path)? beforeFlush;
+
   /// The most [readFile] calls that were running at once. A read finishes at
   /// once unless [readTakesTurn] is set, so a test that counts overlap sets
   /// it.
@@ -582,6 +601,7 @@ class VolatileFileSystem implements FileSystemOs {
   /// order.
   Future<void> flushFolder(String path) async {
     await eventLoopTurn();
+    await beforeFlush?.call(path);
     _mutate();
     final node = _lookup(path);
     if (node is! _Folder) throw _missing(path);
@@ -621,6 +641,7 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> renameOver(String fromPath, String toPath) async {
     await eventLoopTurn();
+    await beforeRename?.call(fromPath);
     _nameFits(toPath);
     _refuseLong(toPath);
     _mutate();
@@ -1044,23 +1065,32 @@ class VolatileFileSystem implements FileSystemOs {
     listings.add((path: path, recursive: recursive));
     _alive();
     _readable(path);
+    await beforeList?.call(path);
     final node = _lookup(path);
-    if (node is! _Folder) throw _missing(path);
-    yield* _list(node, path.endsWith('/') ? path : '$path/', recursive);
+    // A folder that is gone lists as empty, as on the real disk.
+    if (node == null) return;
+    if (node is! _Folder) throw _notAFolder(path);
+    final entries = node.view();
+    await afterList?.call(path);
+    yield* _list(entries, path.endsWith('/') ? path : '$path/', recursive);
   }
 
   Stream<FolderEntry> _list(
-    _Folder folder,
+    Map<String, _Node> entries,
     String prefix,
     bool recursive,
   ) async* {
-    final entries = folder.view();
     for (final name in entries.keys.toList()..sort()) {
       final child = entries[name]!;
       final childPath = '$prefix$name';
       yield FolderEntry(path: childPath, isFile: child is _Inode);
       if (recursive && child is _Folder) {
-        yield* _list(child, '$childPath/', recursive);
+        await beforeDescend?.call(childPath);
+        // Looked up again: a folder another instance removed is not listed.
+        final now = _lookup(childPath);
+        if (now == null) continue;
+        if (now is! _Folder) throw _notAFolder(childPath);
+        yield* _list(now.view(), '$childPath/', recursive);
       }
     }
   }

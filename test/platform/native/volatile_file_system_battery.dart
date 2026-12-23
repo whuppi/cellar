@@ -114,18 +114,15 @@ void registerVolatileFileSystemTests() {
       expect(fs.openWrite('/nope/a'), throwsA(isA<FileSystemException>()));
     });
 
-    test('reading a missing file, renaming a missing source and listing a '
-        'missing folder throw FileSystemException', () async {
+    test('reading a missing file and renaming a missing source throw '
+        'FileSystemException; listing a missing folder is empty', () async {
       final fs = await diskWithFolder();
       expect(fs.readFile('/d/x'), throwsA(isA<FileSystemException>()));
       expect(
         fs.renameOver('/d/x', '/d/y'),
         throwsA(isA<FileSystemException>()),
       );
-      expect(
-        fs.listFolder('/nope', recursive: false).toList(),
-        throwsA(isA<FileSystemException>()),
-      );
+      expect(await fs.listFolder('/nope', recursive: false).toList(), isEmpty);
       expect(
         fs.readFileRange('/d/x', start: 0, length: 1),
         throwsA(isA<FileSystemException>()),

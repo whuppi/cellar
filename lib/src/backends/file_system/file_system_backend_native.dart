@@ -56,6 +56,10 @@ import 'package:cellar/src/core/volume_host.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:meta/meta.dart';
 
+/// What [FileSystemBackend._treeFacts] reads of a tree: its files with their
+/// facts, and its folders, each by its path below the tree.
+typedef _TreeFacts = ({Map<String, FileFacts> files, Set<String> folders});
+
 /// Native filesystem [StorageBackend]; every file operation goes through
 /// the [FileSystemOs] port, whose default implementation uses `dart:io`.
 ///
@@ -464,7 +468,7 @@ class FileSystemBackend
         'renames them. First error: ${rung.firstError}',
       );
     }
-    return renamed && kept.isEmpty;
+    return renamed && kept.isEmpty && !rung.vanished;
   }
 
   /// The mark part of rung 2, after the names were renamed and the takeover
@@ -855,6 +859,8 @@ class FileSystemBackend
     try {
       await _os.deleteFolder(folder, recursive: false);
     } on FileSystemException {
+      // Gone already, removed by another instance: that is the outcome wanted.
+      if (await isGoneNow(_os, folder)) return null;
       return folder;
     }
     return null;
@@ -1294,8 +1300,23 @@ class FileSystemBackend
       for (final folder in folders)
         if (await _os.folderExists(folder)) folder,
     ];
-    if (present.isEmpty) return;
-    await _os.flush(files: const [], folders: present, level: durability);
+    while (present.isNotEmpty) {
+      try {
+        await _os.flush(files: const [], folders: present, level: durability);
+        return;
+      } on FileSystemException catch (error, stack) {
+        // A folder another instance removed after the check has nothing to
+        // make durable: the others are flushed without it. Any other failure
+        // is the flush's own and is thrown.
+        final failed = error.path;
+        if (failed == null ||
+            !present.contains(failed) ||
+            !await isGoneNow(_os, failed)) {
+          Error.throwWithStackTrace(error, stack);
+        }
+        present.remove(failed);
+      }
+    }
   }
 
   /// Sweep up tombstone files (Windows delete-while-open leftovers), and what
@@ -4167,11 +4188,14 @@ class FileSystemBackend
   Future<void> _removeEmptyKeyFolders(String key) async {
     var folder = _volumeFolder(key);
     while (folder.length > _volumesFolder.length) {
+      var removed = true;
       try {
         await _os.deleteFolder(folder, recursive: false);
       } on FileSystemException {
-        break;
+        // A folder gone already counts as removed; one that is still there stops the climb.
+        removed = await isGoneNow(_os, folder);
       }
+      if (!removed) break;
       folder = _parentOf(folder);
     }
     await _flushFolders({folder});
@@ -4232,7 +4256,16 @@ class FileSystemBackend
       for (final entry in entries) {
         final path = '$staging${_keyForm(entry.path).substring(root.length)}';
         if (entry.isFile) {
-          await dest._os.copyFile(entry.path, path);
+          try {
+            await dest._os.copyFile(entry.path, path);
+          } on FileSystemException catch (error, stack) {
+            // A file gone since it was listed: the check after the copy sees
+            // the change and refuses the copy.
+            if (!await isGoneNow(_os, entry.path)) {
+              Error.throwWithStackTrace(error, stack);
+            }
+            continue;
+          }
           copied.add(path);
         } else {
           await dest._os.createFolder(path);
@@ -4267,30 +4300,41 @@ class FileSystemBackend
     }
   }
 
-  /// The size and modification time of every file under [folder], by its path
-  /// below it. A folder that is gone by the time it is listed has none.
-  Future<Map<String, FileFacts>> _treeFacts(String folder) async {
+  /// The size and modification time of every file under [folder], and every
+  /// folder below it, by path below it. A folder that is gone by the time it is
+  /// listed has none. Folders count: an empty one is a volume's incarnation or
+  /// a key's folder, which a copy must not lose.
+  Future<_TreeFacts> _treeFacts(String folder) async {
     final root = _keyForm(folder);
-    final facts = <String, FileFacts>{};
+    final files = <String, FileFacts>{};
+    final folders = <String>{};
     try {
       await for (final entry in _os.listFolder(folder, recursive: true)) {
-        if (!entry.isFile) continue;
-        final stat = await _os.statFile(entry.path);
-        if (stat != null) {
-          facts[_keyForm(entry.path).substring(root.length)] = stat;
+        final below = _keyForm(entry.path).substring(root.length);
+        if (!entry.isFile) {
+          folders.add(below);
+          continue;
         }
+        final stat = await _os.statFile(entry.path);
+        if (stat != null) files[below] = stat;
       }
     } on FileSystemException catch (error, stack) {
-      if (!await _os.folderExists(folder)) return const {};
+      if (!await _os.folderExists(folder)) {
+        return (files: <String, FileFacts>{}, folders: <String>{});
+      }
       Error.throwWithStackTrace(error, stack);
     }
-    return facts;
+    return (files: files, folders: folders);
   }
 
-  bool _sameFacts(Map<String, FileFacts> a, Map<String, FileFacts> b) {
-    if (a.length != b.length) return false;
-    for (final MapEntry(:key, :value) in a.entries) {
-      final other = b[key];
+  bool _sameFacts(_TreeFacts a, _TreeFacts b) {
+    if (a.folders.length != b.folders.length ||
+        !a.folders.containsAll(b.folders)) {
+      return false;
+    }
+    if (a.files.length != b.files.length) return false;
+    for (final MapEntry(:key, :value) in a.files.entries) {
+      final other = b.files[key];
       if (other == null ||
           other.size != value.size ||
           other.modified != value.modified) {
