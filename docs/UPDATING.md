@@ -118,8 +118,9 @@ file and a README, with no platform folders to compare.
    in `lib/src/contract/list_page.dart` does it for a tag and a key).
    Platform-variant code follows the seam rules
    (**The platform seam** in `ARCHITECTURE.md`): plain-named switch,
-   `_native`/`_web` impls, stub default that mirrors the full surface.
-2. `cellar/` and `core/` are not touched. If the backend needs a
+   `_io`/`_web` files, and an `_unsupported` default that mirrors the full surface.
+2. `cellar/` and the shared layers (`foundation/`, `contract/`, `rules/`) are
+   not touched. If the backend needs a
    BYO seam (a transport or client interface), the interface lives in the backend's
    own folder.
 3. Entrypoint: export from `backend.dart`, or give it its own

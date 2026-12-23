@@ -125,8 +125,8 @@ Each names the test, or says that none exists.
    bare `StateError`. A store that cannot be read is a `ReadError`, and a
    missing key is still a `ObjectNotFoundError`, decided by existence. No
    `FileSystemException` and no `StateError` that reports a storage failure
-   reaches a caller of either backend: on the filesystem two private
-   wrappers of `FileSystemBackend` (`_writing` and `_reading`) are the only
+   reaches a caller of either backend: on the filesystem two
+   wrappers of `StoreOpening` (`writing` and `reading`) are the only
    place a `FileSystemException` becomes a `StorageError`, and every public
    method runs in one; the error number for "the disk is full" is the
    operating system's own, answered by `FileSystemOs.isStoreFull`. What
@@ -1232,7 +1232,7 @@ when any segment ends in `.meta.json` or contains `.cellar_write.` or
 facade's calls (`StorageScope` and `Cellar`, including the destinations of
 `copy`, `move`, `copyToScope`, `copyVolumeToScope`, `moveVolumeToScope` and the
 `toBucket` calls), and on each backend every key-taking method, whose file is
-reached through `_file` on the filesystem and through a check on each facade
+reached through `StorePaths.file` on the filesystem and through a check on each facade
 method on web. A prefix is checked the same way by `validatePrefix`, which runs
 `validateKey` on the prefix. The three strings are declared there and the
 filesystem backend takes them from there; the "frozen strings" test pins their
@@ -1487,7 +1487,7 @@ removes every record, every part and the mark.
 
 - **A write** puts the parts of a fresh random generation (32 lower-case hex
   characters), then commits the record naming it in one conditional write.
-  Before any part is put, `_checkProjectedRecord` refuses metadata whose
+  Before any part is put, `PartRecords.checkProjectedRecord` refuses metadata whose
   largest record would not fit `maxValueBytes` (`WriteError` naming the key),
   so a store never fills with parts of an object that could not commit. A
   failed write removes the parts it put.
@@ -1707,7 +1707,7 @@ and writes one record form, with every shape that form ever had.
 
 The current format of an owner lives in `format/`: its number, mark codec and
 refusal site are in `<owner>_format.dart`; its opening steps are in
-`<owner>_steps.dart` or `<owner>_schema.dart`; its ladder is
+`<owner>_schema.dart` or in its ladder; its ladder is
 `<owner>_ladder.dart`; and an old format's frozen code is under
 `<owner>/format/from_N/`. File names repeat the owner and the format, so a tab
 or a stack trace names the format it belongs to. Each owner's current layout
@@ -1914,7 +1914,7 @@ The format walls, by number, each with the file that holds it:
 | 9 | Seam add-only: the member list of `format/old_objects.dart` matches a locked snapshot; a member may be added, never changed or removed. | `test/guards/old_objects_seam_guard_test.dart` and `tool/old_objects_seam.txt` |
 | 10 | Seam layout-free: the seam holds no literal or identifier from `format/indexed_db_names.dart` and no engine-only word. | `test/guards/old_objects_seam_guard_test.dart` |
 | 11 | Steps create only: a `*_schema.dart` file holds no `put`, `delete`, `clear`, cursor or `deleteObjectStore`. | `test/guards/format_walls_guard_test.dart`, over `format/indexed_db_schema.dart` |
-| 12 | Reader stays in its spaces: a reader that asks `OldTx` for a store outside its `spaces` gets an error. | `format/old_objects_engine.dart` (`_ScopedOldTx`) and `test/platform/web/indexed_db_migrations_battery.dart` |
+| 12 | Reader stays in its spaces: a reader that asks `OldTx` for a store outside its `spaces` gets an error. | `format/old_tx_views.dart` (`ScopedOldTx`) and `test/platform/web/indexed_db_migrations_battery.dart` |
 | 13 | Record corpus: every file in `test/fixtures/records/` parses to its expected value and survives a rewrite with unknown fields kept; the corpus only grows. | `test/guards/record_corpus_guard_test.dart`, over the codecs `sidecar.dart`, `format/indexed_db_record.dart` and `encrypted_geometry.dart` |
 | 14 | F12 per fixture: for each store fixture, caller objects whose keys look like old records are byte for byte after the drain. | `test/batteries/chunk_rung_battery.dart`, `test/platform/native/chunk_upgrade_battery.dart`, `test/platform/web/indexed_db_migrations_battery.dart` |
 | 15 | Three layouts at once: a store holding objects in every registered reader's space plus the current one opens, drains and passes the store contract. A second reader joins by being listed in `indexedDbReaders` and its seeder map. | `test/platform/web/indexed_db_migrations_battery.dart`, reading `indexedDbReaders` from `format/indexed_db_ladder.dart` |
@@ -2445,10 +2445,10 @@ parts and compares the record's `crc32`, so any changed part is caught.
 entry holds a CRC-32, a whole read with `verifyReads` and `verify` return the
 bytes the store committed for that object or throw `CorruptedObjectError`,
 whatever any time says. A bucket with `checksum` takes no outside writers. Two
-CRC-32s answer two questions, and the code keeps them apart. `_committedCrc`
+CRC-32s answer two questions, and the code keeps them apart. `committedCrc`
 answers which checksum the entry's committed bytes have, whatever the time: the
 read rule uses it, and a commit that walks no bytes (a metadata change, a move)
-carries it into the sidecar it writes. `_crcIfSame` answers what the file's
+carries it into the sidecar it writes. `crcIfSame` answers what the file's
 CRC-32 is when the entry names the body by size and time, which needs no read:
 the commit path uses it for the `previous` identity, and hashes the file when
 that answer is null. A restore does nothing to the checksum: its times move,
