@@ -9,12 +9,14 @@ import 'package:cellar/src/core/conditions.dart';
 import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/key_locks.dart';
 import 'package:cellar/src/core/key_queue.dart';
 import 'package:cellar/src/core/leftover_sweeper.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_ladder.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
@@ -80,6 +82,18 @@ Future<void> _breathe() async {
 /// that held the records as `oldStore` and the backend that holds objects
 /// now as `current`; for a folder that was both, they are the same object.
 ///
+/// Locks: when the old store offers `keyLocks` and both stores offer
+/// `conditions`, a change of a key that has old records holds the key's change
+/// lock, and each open stream of an old object holds a shared pin of its key.
+/// Instances of one store (isolates, processes, tabs) then never interleave a
+/// change with a move or a removal of the same key. Without locks the layer
+/// is safe for one instance only, and a drain run says so once when it finds
+/// old objects.
+///
+/// A change that fails to take its lock leaves the store as it was: a
+/// `WriteError` changes nothing, and the caller may try again. A read whose
+/// shared pin cannot be taken goes on without it (see `ChunkedKeyHolds.pinShared`).
+///
 /// Retirement: never (a store any released version wrote opens in every later
 /// version).
 class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
@@ -109,11 +123,21 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   /// The pins of open streams of old objects, and the removals they owe.
   final OldPins _pins = OldPins();
 
+  /// The key locks over the old store, when both stores can check conditions.
+  late final ChunkedKeyHolds _holds = ChunkedKeyHolds(
+    _old.capabilities.conditions && _current.capabilities.conditions
+        ? _old.capabilities.keyLocks
+        : null,
+  );
+
   /// Removals finished after a pin ended, which [dispose] waits for.
   final Set<Future<void>> _finishing = {};
   bool _draining = false;
   bool _closing = false;
   bool _loggedRun = false;
+  bool _unsafe = false;
+  bool _unsafeNoticed = false;
+  bool _drainSkipped = false;
   int _moved = 0;
 
   bool get _sameStore => identical(_old, _current);
@@ -210,14 +234,39 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   /// chunk under [key] when [manifest] is null. A pin holds them back, and the
   /// key then owes the removal.
   Future<void> _reapOldChunks(String key, OldChunkObject? manifest) async {
-    if (_pins.isPinned(key)) {
-      _pins.owe(key);
-      return;
-    }
     try {
-      await _reader.reapChunks(_old, key, named: manifest);
+      await _unpinnedReap(
+        key,
+        () => _reader.reapChunks(_old, key, named: manifest),
+      );
     } on StorageError {
       // A leftover is a cost; the next write or open reaps it.
+    }
+  }
+
+  /// Runs [reap], the deletion of chunks under [key], with no pin of [key] held
+  /// by this instance or by another. A pin holds it back: the key then owes the
+  /// removal, and the answer is false. Without key locks only this instance's
+  /// pins are seen, and the notice says so.
+  Future<bool> _unpinnedReap(String key, Future<bool> Function() reap) async {
+    if (_pins.isPinned(key)) {
+      _pins.owe(key);
+      return false;
+    }
+    if (!_holds.offered) {
+      _unsafe = true;
+      return reap();
+    }
+    final hold = await _holds.pinExclusiveNoWait(key);
+    if (hold == null) {
+      _pins.owe(key);
+      return false;
+    }
+    try {
+      if (!hold.holds) _unsafe = true;
+      return await reap();
+    } finally {
+      await hold.release();
     }
   }
 
@@ -379,12 +428,12 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   Future<_Move> _retireAfterCopy(String key) async {
     try {
       await _markOld(key);
+      return await _reapRecord(key) == _Removal.done
+          ? _Move.moved
+          : _Move.oldLeft;
     } on StorageError {
       return _Move.oldLeft;
     }
-    return await _reapRecord(key) == _Removal.done
-        ? _Move.moved
-        : _Move.oldLeft;
   }
 
   /// Step 1 of a removal: the live manifest of [key], if there is one, becomes
@@ -403,13 +452,11 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     final record = await _old.head(_reader.manifestKey(key));
     if (record == null) return _Removal.done;
     if (!isRemovalRecord(record)) return _Removal.left;
-    if (_pins.isPinned(key)) {
-      _pins.owe(key);
-      return _Removal.left;
-    }
-    return await removeRecorded(_old, _reader, key, record)
-        ? _Removal.done
-        : _Removal.left;
+    final done = await _unpinnedReap(
+      key,
+      () => removeRecorded(_old, _reader, key, record),
+    );
+    return done ? _Removal.done : _Removal.left;
   }
 
   /// Finishes what [key] owes: the chunks a pin held back, and its removal
@@ -439,12 +486,64 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     unawaited(done.whenComplete(() => _finishing.remove(done)));
   }
 
-  /// Ends one stream of [key]. The last one finishes what it held back, in the
-  /// key's door. After [dispose] began the stores may be gone: the owed removal
-  /// waits for the next open.
-  void _unpin(String key) {
-    if (!_pins.unpin(key) || !_pins.isOwed(key) || _closing) return;
-    _track(_doors.run(key, () => _finishNow(key)));
+  /// Ends one stream of [key] and gives back its shared pin. When it was the
+  /// key's last stream, the key's removal is finished if a record stands there,
+  /// whoever wrote it, and every key this instance put off is tried again. Each
+  /// try runs in its key's door and never waits for a lock. After [dispose]
+  /// began the stores may be gone: the owed removals wait for the next open.
+  Future<void> _endPin(
+    String key,
+    KeyLock? hold, {
+    required bool served,
+  }) async {
+    final last = _pins.unpin(key);
+    await hold?.release();
+    if (!last || _closing) return;
+    if (!served && !_pins.isOwed(key)) return;
+
+    _track(_doors.run(key, () => _aloneNoWait(key, () => _finishNow(key))));
+    for (final other in _pins.owedKeys) {
+      if (other == key) continue;
+      _track(
+        _doors.run(other, () => _aloneNoWait(other, () => _finishNow(other))),
+      );
+    }
+  }
+
+  /// Whether a change of [key] takes its change lock: the key has old records.
+  /// Without key locks the key is noted as unsafe, once it has old records.
+  Future<bool> _changeLocked(String key) async {
+    if (await _old.head(_reader.manifestKey(key)) == null) return false;
+    if (!_holds.offered) _unsafe = true;
+    return _holds.offered;
+  }
+
+  /// Runs [inner] alone with [key]: when the key has old records, under its
+  /// change lock, waiting for it. [inner] reads everything again; it never
+  /// takes a lock of its own. A caller of this runs in [key]'s door.
+  Future<T> _aloneWait<T>(String key, Future<T> Function() inner) async {
+    if (!await _changeLocked(key)) return inner();
+    final hold = await _holds.changeWait(key);
+    try {
+      if (!hold.holds) _unsafe = true;
+      return await inner();
+    } finally {
+      await hold.release();
+    }
+  }
+
+  /// As [_aloneWait], but never waits: null when the key's change lock is held
+  /// by another, and [inner] does not run.
+  Future<T?> _aloneNoWait<T>(String key, Future<T> Function() inner) async {
+    if (!await _changeLocked(key)) return inner();
+    final hold = await _holds.changeNoWait(key);
+    if (hold == null) return null;
+    try {
+      if (!hold.holds) _unsafe = true;
+      return await inner();
+    } finally {
+      await hold.release();
+    }
   }
 
   /// Writes the copy of an old object into the current backend, only when no
@@ -480,12 +579,17 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   Future<void> _drain() async {
     if (_draining) return;
     _draining = true;
+    _moved = 0;
     _sliceStart = systemClock.monotonic();
     var left = 0;
     try {
       final skipped = <String>{};
       while (!_closing) {
         final found = await _oldKeys('');
+        if (!_holds.offered &&
+            (found.live.isNotEmpty || found.removed.isNotEmpty)) {
+          _unsafe = true;
+        }
         final keys = {...found.live, ...found.removed}.toList()..sort();
         final pending = [
           for (final key in keys)
@@ -506,9 +610,16 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
           if (skipped.contains(key)) continue;
           try {
             final answer = await _doors.run(key, () => _drainKey(key));
-            if (answer == _Move.oldLeft) {
-              // The copy stands and its old side waits: not tried again here.
+            if (answer == _Move.busy) {
+              // Another hold of the key is in the way: this run leaves it, and
+              // the next sweep or open tries it again. No spin.
               skipped.add(key);
+              _drainSkipped = true;
+            } else if (answer == _Move.oldLeft) {
+              // The copy stands and its old side waits: not tried again here,
+              // but the next sweep or open does.
+              skipped.add(key);
+              _drainSkipped = true;
               _moved++;
             } else if (answer == _Move.moved) {
               _moved++;
@@ -518,6 +629,7 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
             }
           } on StorageFullError {
             skipped.add(key);
+            _drainSkipped = true;
           } on CorruptedObjectError {
             skipped.add(key);
             left++;
@@ -534,18 +646,40 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
       // The next open drains what is left.
     } finally {
       _draining = false;
-      if (_moved > 0 || left > 0) {
+      final unsafe = _unsafe && !_unsafeNoticed;
+      if (unsafe) _unsafeNoticed = true;
+      if (_moved > 0 || left > 0 || unsafe) {
         final tail = left > 0 ? '; $left could not be moved' : '';
+        final lockNote = unsafe
+            ? '. This backend has no key locks: another instance on this store '
+                  'is not kept out while old objects remain, so keep one '
+                  'instance open until the store has no old objects'
+            : '';
         _onNotice?.call(
-          'this store held objects in an older layout; $_moved were moved$tail',
+          'this store held objects in an older layout; $_moved were moved$tail$lockNote',
         );
       }
     }
   }
 
-  /// The drain's work on [key], in its door: a live manifest moves, and a key
-  /// with only a removal record is finished.
+  /// Runs the drain again for what an earlier run skipped or put off. A run in
+  /// progress is the one waited for.
+  Future<void> _redrain() async {
+    if (_draining || _closing) return;
+    _drainSkipped = false;
+    _drainFuture = _drain();
+    await _drainFuture;
+  }
+
+  /// The drain's work on [key]: a live manifest moves, and a key with only a
+  /// removal record is finished. Answers busy when the key's change lock is
+  /// held by another instance, and the key waits for the next run.
   Future<_Move> _drainKey(String key) async {
+    final answer = await _aloneNoWait(key, () => _drainInner(key));
+    return answer ?? _Move.busy;
+  }
+
+  Future<_Move> _drainInner(String key) async {
     if (await _oldManifest(key) != null) return _moveNow(key);
     return await _finishNow(key) ? _Move.gone : _Move.stale;
   }
@@ -604,7 +738,8 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
       if (_sameStore) await _reapOrphans(key);
     } on StorageError {
       // The commit stands. A record or an old side left here waits for the
-      // next try.
+      // next sweep or open.
+      _drainSkipped = true;
     }
   }
 
@@ -613,7 +748,7 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   Future<void> _reapOrphans(String key) async {
     if (_pins.isPinned(key)) return;
     if (!await _old.exists(_reader.chunkKey(key, 0, 0))) return;
-    await _reader.reapChunks(_old, key);
+    await _unpinnedReap(key, () => _reader.reapChunks(_old, key));
   }
 
   @override
@@ -623,9 +758,16 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
-    await _doors.run(key, () => _writeNow(key, bytes, options));
+    await _doors.run(
+      key,
+      () => _aloneWait(key, () => _writeNow(key, bytes, options)),
+    );
   }
 
+  /// A buffered write, alone with its key. An old object that is visible with
+  /// no current object beside it is checked here, against its own etag; the
+  /// store then gets `ifAbsent` for the copy it lands. Every other condition
+  /// reaches the store.
   Future<void> _writeNow(
     String key,
     Uint8List bytes,
@@ -634,15 +776,24 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     await _checkReservedWrite(key);
     _checkWriteConditions(key, options);
     final info = await _visibleInfo(key);
-    _checkCaller(
-      key,
-      info,
-      ifAbsent: options.ifAbsent,
-      ifMatch: options.ifMatch,
-    );
     if (_sameStore && _isReservedKey(key)) {
+      _checkCaller(
+        key,
+        info,
+        ifAbsent: options.ifAbsent,
+        ifMatch: options.ifMatch,
+      );
       await _writeOldObject(key, bytes, options, await _oldManifest(key));
       return;
+    }
+    final oldOnly = info != null && await _currentVisible(key) == null;
+    if (oldOnly) {
+      _checkCaller(
+        key,
+        info,
+        ifAbsent: options.ifAbsent,
+        ifMatch: options.ifMatch,
+      );
     }
     await _requireFreeKey(key);
     await _current.write(
@@ -654,6 +805,8 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
         contentType: options.contentType,
         metadata: options.metadata,
         agedFrom: options.agedFrom,
+        ifAbsent: oldOnly ? options.ifMatch != null : options.ifAbsent,
+        ifMatch: oldOnly ? null : options.ifMatch,
       ),
     );
     await _finishAfterCommit(key);
@@ -668,16 +821,35 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     checkNotDisposed();
     if (_sameStore && _isReservedKey(key)) {
       final bytes = await _collect(byteStream, options);
-      await _doors.run(key, () => _writeNow(key, bytes, options));
+      await _doors.run(
+        key,
+        () => _aloneWait(key, () => _writeNow(key, bytes, options)),
+      );
       return;
     }
-    final store = await _doors.run(key, () => _openStream(key, options));
+    final store = await _doors.run(
+      key,
+      () => _aloneWait(key, () => _openStream(key, options)),
+    );
     await _commitStream(key, byteStream, options, store);
-    await _doors.run(key, () => _finishAfterCommit(key));
+    // The write stands already: its old side is removed when the change lock
+    // is free, and otherwise by the drain's next run.
+    try {
+      final finished = await _doors.run(
+        key,
+        () => _aloneNoWait(key, () async {
+          await _finishAfterCommit(key);
+          return true;
+        }),
+      );
+      if (finished == null) _drainSkipped = true;
+    } on StorageError {
+      _drainSkipped = true;
+    }
   }
 
-  /// A streamed write in the key's door, for a copy, which the caller does not
-  /// pace and which holds both doors already.
+  /// A streamed write, for a copy, which the caller does not pace. The caller
+  /// holds the door and the change lock of [key]; the bytes flow under them.
   Future<void> _writeStreamNow(
     String key,
     Stream<List<int>> byteStream,
@@ -714,16 +886,19 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     await _checkReservedWrite(key);
     _checkWriteConditions(key, options);
     final info = await _visibleInfo(key);
-    _checkCaller(
-      key,
-      info,
-      ifAbsent: options.ifAbsent,
-      ifMatch: options.ifMatch,
-    );
+    final oldOnly = info != null && await _currentVisible(key) == null;
+    if (oldOnly) {
+      _checkCaller(
+        key,
+        info,
+        ifAbsent: options.ifAbsent,
+        ifMatch: options.ifMatch,
+      );
+    }
     await _requireFreeKey(key);
     var ifMatch = options.ifMatch;
     var ifAbsent = options.ifAbsent;
-    if (await _currentVisible(key) == null && await _oldManifest(key) != null) {
+    if (oldOnly) {
       var moved = false;
       try {
         final answer = await _moveNow(key);
@@ -761,9 +936,9 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     );
   }
 
-  /// Streams [byteStream] into the current store under [store], then ends the
-  /// key's streaming hold. A condition the store refuses names the caller's
-  /// `ifMatch`.
+  /// Streams [byteStream] into the current store under [store]. The stream runs
+  /// with no door and no change lock held: the caller paces it. A condition the
+  /// store refuses names the caller's `ifMatch`.
   Future<void> _commitStream(
     String key,
     Stream<List<int>> byteStream,
@@ -777,87 +952,105 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     }
   }
 
-  /// Runs [read] outside the key's door, so a read never waits for a move. A
-  /// read of an old object can find its records removed by a move that
-  /// finished after the read chose them: the copy is then in the current
-  /// backend. Such a failure runs [read] once more under the door, where no move
-  /// of the key is in flight, and that answer stands.
-  Future<T> _optimistic<T>(String key, Future<T> Function() read) async {
-    try {
-      return await read();
-    } on ObjectNotFoundError {
-      return _doors.run(key, read);
-    } on CorruptedObjectError {
-      return _doors.run(key, read);
-    }
-  }
-
+  /// Reads [key] under its pin, so no chunk of the manifest that is read can
+  /// go while the read runs. A read takes no door: a pin is what another
+  /// instance must respect, and a rewrite of the manifest by another instance
+  /// leaves the chunks of the manifest read here in place.
   @override
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
-    return _optimistic(key, () => _readNow(key));
-  }
-
-  Future<Uint8List> _readNow(String key) async {
-    final currentInfo = await _current.head(key);
-    if (currentInfo != null && !await _isHiddenRecord(key)) {
-      return _current.read(key);
+    for (var attempt = 1; ; attempt++) {
+      final opened = await _openPinned(key);
+      if (opened == null) throw ObjectNotFoundError(key);
+      try {
+        final manifest = opened.manifest;
+        if (manifest == null) return await _current.read(key);
+        await debugBeforeOldRead?.call(key);
+        return await _oldRead(key, manifest);
+      } on ObjectNotFoundError catch (error, stack) {
+        if (!opened.unlocked || attempt == 2) {
+          Error.throwWithStackTrace(error, stack);
+        }
+      } on CorruptedObjectError catch (error, stack) {
+        if (!opened.unlocked || attempt == 2) {
+          Error.throwWithStackTrace(error, stack);
+        }
+      } finally {
+        await opened.end();
+      }
     }
-    final manifest = await _oldManifest(key);
-    if (manifest == null) throw ObjectNotFoundError(key);
-    await debugBeforeOldRead?.call(key);
-    return _oldRead(key, manifest);
   }
 
-  /// A stream that has yielded nothing when the old records vanish is read
-  /// again under the door, once, as [read] is. A stream that has yielded a
-  /// byte cannot start again, so its failure reaches the caller.
   @override
   Stream<List<int>> readStream(String key) async* {
     checkNotDisposed();
-    var yielded = false;
+    yield* _readStreamNow(key);
+  }
+
+  /// Streams [key] under the pin that [_openPinned] takes.
+  Stream<List<int>> _readStreamNow(String key) async* {
+    final opened = await _openPinned(key);
+    if (opened == null) throw ObjectNotFoundError(key);
     try {
-      await for (final chunk in _readStreamNow(key)) {
-        yielded = true;
-        yield chunk;
-      }
-    } on ObjectNotFoundError catch (error, stack) {
-      if (yielded) Error.throwWithStackTrace(error, stack);
-      yield await _doors.run(key, () => _readNow(key));
-    } on CorruptedObjectError catch (error, stack) {
-      if (yielded) Error.throwWithStackTrace(error, stack);
-      yield await _doors.run(key, () => _readNow(key));
+      yield* opened.openBody();
+    } finally {
+      await opened.end();
     }
   }
 
-  /// Pins the key before its current head is read, so a move that lands after
-  /// the head leaves the old chunks standing until this stream ends.
-  Stream<List<int>> _readStreamNow(String key) async* {
+  /// Opens [key] for a read under a pin of its old chunks, and reads its info
+  /// and body from one manifest. The local count goes first; then current is
+  /// read; a missing object takes the shared pin, reads current again, and
+  /// then reads the manifest. Answers null when the key has no object. A pin
+  /// is kept only for an old object: [_Opened.end] gives it back.
+  Future<_Opened?> _openPinned(String key) async {
     _pins.pin(key);
+    KeyLock? hold;
     var pinned = true;
-    void unpin() {
+    var served = false;
+    Future<void> end() async {
       if (!pinned) return;
       pinned = false;
-      _unpin(key);
+      await _endPin(key, hold, served: served);
     }
 
     try {
-      final currentInfo = await _current.head(key);
-      if (currentInfo != null && !await _isHiddenRecord(key)) {
-        unpin();
-        yield* _current.readStream(key);
-        return;
+      final first = await _currentVisible(key);
+      if (first != null) {
+        await end();
+        return _Opened(first, () => _current.readStream(key), null, end);
+      }
+      if (await _old.head(_reader.manifestKey(key)) == null) {
+        await end();
+        final raw = await _currentVisible(key);
+        if (raw == null) return null;
+        return _Opened(raw, () => _current.readStream(key), null, end);
+      }
+      hold = await _holds.pinShared(key);
+      final second = await _currentVisible(key);
+      if (second != null) {
+        await end();
+        return _Opened(second, () => _current.readStream(key), null, end);
       }
       final manifest = await _oldManifest(key);
       if (manifest == null) {
-        unpin();
-        if (await _current.head(key) == null) throw ObjectNotFoundError(key);
-        yield* _current.readStream(key);
-        return;
+        await end();
+        final raw = await _currentVisible(key);
+        if (raw == null) return null;
+        return _Opened(raw, () => _current.readStream(key), null, end);
       }
-      yield* _reader.body(_old, manifest);
-    } finally {
-      unpin();
+      served = true;
+      final opened = _Opened(
+        _oldInfo(key, manifest),
+        () => _listChunks(_reader.body(_old, manifest)),
+        manifest,
+        end,
+      );
+      opened.unlocked = _holds.offered && hold == null;
+      return opened;
+    } catch (error, stack) {
+      await end();
+      Error.throwWithStackTrace(error, stack);
     }
   }
 
@@ -868,24 +1061,27 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     required int length,
   }) async {
     checkNotDisposed();
-    return _optimistic(
-      key,
-      () => _readRangeNow(key, start: start, length: length),
-    );
-  }
-
-  Future<Uint8List> _readRangeNow(
-    String key, {
-    required int start,
-    required int length,
-  }) async {
-    final currentInfo = await _current.head(key);
-    if (currentInfo != null && !await _isHiddenRecord(key)) {
-      return _current.readRange(key, start: start, length: length);
+    for (var attempt = 1; ; attempt++) {
+      final opened = await _openPinned(key);
+      if (opened == null) throw ObjectNotFoundError(key);
+      try {
+        final manifest = opened.manifest;
+        if (manifest == null) {
+          return await _current.readRange(key, start: start, length: length);
+        }
+        return await _oldReadRange(key, manifest, start, length);
+      } on ObjectNotFoundError catch (error, stack) {
+        if (!opened.unlocked || attempt == 2) {
+          Error.throwWithStackTrace(error, stack);
+        }
+      } on CorruptedObjectError catch (error, stack) {
+        if (!opened.unlocked || attempt == 2) {
+          Error.throwWithStackTrace(error, stack);
+        }
+      } finally {
+        await opened.end();
+      }
     }
-    final manifest = await _oldManifest(key);
-    if (manifest == null) throw ObjectNotFoundError(key);
-    return _oldReadRange(key, manifest, start, length);
   }
 
   @override
@@ -903,7 +1099,10 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   @override
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
-    await _doors.run(key, () => _deleteNow(key, ifMatch));
+    await _doors.run(
+      key,
+      () => _aloneWait(key, () => _deleteNow(key, ifMatch)),
+    );
   }
 
   /// Deletes the object of [key] that this call sees. A rewrite of the old
@@ -925,32 +1124,47 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   }
 
   Future<void> _deleteOnce(String key, String? ifMatch) async {
-    final info = await _visibleInfo(key);
-    if (info == null) {
+    var current = await _currentVisible(key);
+    final manifestKey = _reader.manifestKey(key);
+    final seen = await _old.head(manifestKey);
+    final manifest = seen == null
+        ? null
+        : _reader.manifestOfEntry(manifestKey, seen);
+    if (current == null && manifest == null) {
+      // A move lands its copy before it removes the record, so a second read of
+      // current sees a copy that the first read missed.
+      current = await _currentVisible(key);
+    }
+    final visible =
+        current ?? (manifest == null ? null : _oldInfo(key, manifest));
+    if (visible == null) {
       if (ifMatch != null) {
         throw PreconditionFailedError(key, expected: ifMatch);
       }
       await _finishAfterCommit(key);
       return;
     }
-    if (ifMatch != null && info.etag != ifMatch) {
-      throw PreconditionFailedError(key, expected: ifMatch, actual: info.etag);
+    if (ifMatch != null && visible.etag != ifMatch) {
+      throw PreconditionFailedError(
+        key,
+        expected: ifMatch,
+        actual: visible.etag,
+      );
     }
-    final currentInfo = await _current.head(key);
-    final stored = currentInfo != null && !await _isHiddenRecord(key);
-    // Step 1 comes first: a stale manifest is gone before the current object.
-    // A rewrite of the manifest since the read fails it, and the call reads
-    // again.
-    try {
-      await _markOld(key);
-    } on PreconditionFailedError {
-      throw const _ManifestMoved();
+    // Step 1 removes the manifest this call saw. A rewrite of it since that
+    // read fails the step, and the call reads again.
+    if (manifest != null && seen != null) {
+      try {
+        await markRemoved(_old, manifestKey, seen);
+      } on PreconditionFailedError {
+        throw const _ManifestMoved();
+      }
     }
-    if (currentInfo != null && stored) {
+    if (current != null) {
       await _current.delete(
         key,
         ifMatch: ifMatch != null && _current.capabilities.conditions
-            ? currentInfo.etag
+            ? ifMatch
             : null,
       );
     }
@@ -1028,15 +1242,28 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     ], () => _copyNow(sourceKey, destKey));
   }
 
+  /// The source is pinned before the destination's change lock is taken, so a
+  /// change holds no lock while it waits for a pin. Its info and bytes come from
+  /// the one read under the pin.
   Future<void> _copyNow(String sourceKey, String destKey) async {
     await _checkReservedWrite(destKey);
-    final info = await _visibleInfo(sourceKey);
-    if (info == null) throw ObjectNotFoundError(sourceKey);
-    await _writeStreamNow(
-      destKey,
-      _readStreamNow(sourceKey),
-      WriteOptions(contentType: info.contentType, metadata: info.metadata),
-    );
+    final source = await _openPinned(sourceKey);
+    if (source == null) throw ObjectNotFoundError(sourceKey);
+    try {
+      await _aloneWait(
+        destKey,
+        () => _writeStreamNow(
+          destKey,
+          source.openBody(),
+          WriteOptions(
+            contentType: source.info.contentType,
+            metadata: source.info.metadata,
+          ),
+        ),
+      );
+    } finally {
+      await source.end();
+    }
   }
 
   @override
@@ -1049,11 +1276,14 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     checkNotDisposed();
     await _doors.run(
       key,
-      () => _replaceMetadataNow(
+      () => _aloneWait(
         key,
-        contentType: contentType,
-        metadata: metadata,
-        ifMatch: ifMatch,
+        () => _replaceMetadataNow(
+          key,
+          contentType: contentType,
+          metadata: metadata,
+          ifMatch: ifMatch,
+        ),
       ),
     );
   }
@@ -1085,6 +1315,7 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
         return;
       }
     }
+    var movedOld = false;
     final currentInfo = await _current.head(key);
     if (currentInfo == null || await _isHiddenRecord(key)) {
       var answer = await _moveNow(key);
@@ -1108,15 +1339,21 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
         );
         return;
       }
+      movedOld = true;
     }
-    final landed = ifMatch == null ? null : await _current.head(key);
+    // The caller's etag named the old object, so the copy's etag is read here,
+    // inside the lock, after our own move.
+    String? storeIfMatch = ifMatch;
+    if (movedOld && ifMatch != null) {
+      final copy = await _current.head(key);
+      if (copy == null) throw PreconditionFailedError(key, expected: ifMatch);
+      storeIfMatch = copy.etag;
+    }
     await _current.replaceMetadata(
       key,
       contentType: contentType,
       metadata: metadata,
-      ifMatch: ifMatch != null && _current.capabilities.conditions
-          ? landed?.etag
-          : null,
+      ifMatch: storeIfMatch,
     );
   }
 
@@ -1130,10 +1367,35 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
 }
 
 /// What a move of one key answered.
-enum _Move { moved, oldLeft, gone, stale, cannotMove }
+enum _Move { moved, oldLeft, gone, stale, cannotMove, busy }
 
 /// What a removal of one key's record answered.
 enum _Removal { done, left }
+
+/// The chunks of an old object's body as the list-typed stream that a store's
+/// writeStream reads: its element type is what the store casts to.
+Stream<List<int>> _listChunks(Stream<Uint8List> chunks) async* {
+  yield* chunks;
+}
+
+/// A read opened under its pin: the object's info, its body, the old manifest
+/// the body reads when the object is an old one (null for a current object),
+/// and [end], which gives the pin back once.
+final class _Opened {
+  _Opened(this.info, this.openBody, this.manifest, this.end);
+
+  final ObjectInfo info;
+
+  /// Opens the body when it is read: a store may open what it reads at once.
+  final Stream<List<int>> Function() openBody;
+  final OldChunkObject? manifest;
+  final Future<void> Function() end;
+
+  /// Whether the shared pin was not taken because the store's lock failed: the
+  /// read then may start again, since another instance can have moved the
+  /// object meanwhile.
+  bool unlocked = false;
+}
 
 /// The manifest changed between a delete's read and its step 1.
 final class _ManifestMoved implements Exception {
@@ -1149,6 +1411,9 @@ final class _UpgradeLeftovers implements LeftoverSweeper {
   @override
   Future<void> sweep({DateTime? deletionNow}) async {
     await _upgrade._drainFuture;
+    if (_upgrade._drainSkipped || _upgrade._pins.anyOwed) {
+      await _upgrade._redrain();
+    }
     await _upgrade._current.capabilities.leftovers?.sweep(
       deletionNow: deletionNow,
     );

@@ -28,3 +28,4 @@ tool/bench/layers.dart	stopwatch	1	a benchmark measures real time
 tool/compat/native/cross_version.dart	timeout	1	the bound of a run of a release tag: the process sends no event when it hangs
 tool/compat/native/cross_version.dart	delayed	1	the poll of a release run's process tree until none is alive: the processes send no event when they end
 test/platform/native/compat_cross_version_battery.dart	delayed	1	the poll for a spawned release run to start: the process sends no event when it starts
+test/harness/memory_key_locks.dart	timer	1	the bound of a waiting take in the test double: a hold that another instance never ends would hang the test

@@ -1118,6 +1118,11 @@ class VolatileFileSystem implements FileSystemOs {
     return node is _Folder && node.view().isNotEmpty;
   }
 
+  /// Whether a lock file that does not exist yet can be made. A full disk
+  /// refuses a new file while it still answers reads and changes of existing
+  /// files; a test sets this to model that.
+  bool refusesNewFiles = false;
+
   /// Whether this disk has file locks. A test sets it to false to model a
   /// network volume; [lockFile] then creates the file and holds nothing.
   @override
@@ -1159,6 +1164,13 @@ class VolatileFileSystem implements FileSystemOs {
     final existing = _lookup(path);
     if (existing is _Folder) throw _notAFile(path);
     if (existing is! _Inode) {
+      if (refusesNewFiles) {
+        throw FileSystemException(
+          'No space left on device',
+          path,
+          const OSError('No space left on device', 28),
+        );
+      }
       final folder = path.substring(0, path.lastIndexOf('/'));
       if (_lookup(folder) is! _Folder) {
         await createFolder(folder);

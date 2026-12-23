@@ -36,6 +36,7 @@ import '../platform/native/file_system_kill_battery.dart';
 import '../platform/native/file_system_leftover_battery.dart';
 import '../platform/native/file_system_lifecycle_battery.dart';
 import '../platform/native/native_io_battery.dart';
+import '../platform/native/chunk_two_instance_native.dart';
 import '../platform/native/chunk_upgrade_battery.dart';
 import '../platform/native/file_system_big_folder_battery.dart';
 import '../platform/native/file_system_list_page_battery.dart';
@@ -104,6 +105,7 @@ void main() {
   registerCompatFixturesTests();
   registerAskLawNativeTests();
   runChunkUpgradeTests();
+  registerChunkFolderTwoInstanceTests();
   registerCellarAtPathTests();
   registerCrc32Tests();
   registerFileSystemBackendTests();

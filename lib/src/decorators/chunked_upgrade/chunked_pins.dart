@@ -33,4 +33,10 @@ final class OldPins {
 
   /// Clears the debt of [key].
   void clearOwed(String key) => _owed.remove(key);
+
+  /// Whether any key owes a removal.
+  bool get anyOwed => _owed.isNotEmpty;
+
+  /// The keys that owe a removal, in no order.
+  List<String> get owedKeys => _owed.toList();
 }

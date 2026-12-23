@@ -283,7 +283,7 @@ void runChunkRemovalBattery() {
       final etag = (await up.head('k'))!.etag!;
       old
         ..manifestHeads = 0
-        ..rewriteAt = 2
+        ..rewriteAt = 1
         ..rewrite = () => writeOldTwoChunks(inner, 'k', 1);
       await expectLater(
         up.delete('k', ifMatch: etag),
