@@ -111,7 +111,7 @@ void main() {
     expect(
       importViolation(
         table,
-        'lib/src/backends/indexed_db/indexed_db_store.dart',
+        'lib/src/backends/indexed_db/store/indexed_db_store.dart',
         reader,
       ),
       isNotNull,

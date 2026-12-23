@@ -20,7 +20,7 @@ const partStoreObjectRecord1_0 = _objectRecord;
 /// The format mark `.cellar/format`, as the engine builds and reads it.
 const partStoreFormatMark1_0 = _formatMark;
 
-// One object record (part_store_backend.dart, _newRecord).
+// One object record.
 const _objectRecord = RecordSpec(
   'object record',
   fields: [
@@ -60,7 +60,7 @@ const _objectRecord = RecordSpec(
   ],
 );
 
-// The format mark `.cellar/format` (part_store_format.dart).
+// The format mark `.cellar/format`.
 const _formatMark = RecordSpec(
   'format mark',
   fields: [

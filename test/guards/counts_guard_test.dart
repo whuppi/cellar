@@ -29,70 +29,70 @@ const _sites = <({String file, String member, String reason})>[
     reason: 'the bucket state record is a hint, not a truth: its metadata change counts none',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
+    file: 'lib/src/backends/indexed_db/store/idb_transactions.dart',
     member: 'mark',
     reason: 'a read of the counter: a count that moved on a read would hide another instance\'s commit',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
+    file: 'lib/src/backends/indexed_db/store/object_writes.dart',
     member: '_commitRecord',
     reason:
         'the bucket state record is a hint, not a truth: its write counts none',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
+    file: 'lib/src/backends/indexed_db/store/object_changes.dart',
     member: 'delete',
     reason: 'the bucket state record is a hint, not a truth: its delete counts none',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
+    file: 'lib/src/backends/indexed_db/store/object_changes.dart',
     member: 'replaceMetadata',
     reason: 'the bucket state record is a hint, not a truth: its metadata change counts none',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
+    file: 'lib/src/backends/indexed_db/store/object_transfers.dart',
     member: '_commitCopiedRecord',
     reason:
         'the bucket state record is a hint, not a truth: its copy counts none',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
+    file: 'lib/src/backends/indexed_db/store/object_transfers.dart',
     member: '_commitMovedRecord',
     reason:
         'the bucket state record is a hint, not a truth: its move counts none',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
-    member: '_putPartBlob',
+    file: 'lib/src/backends/indexed_db/store/generation_leases.dart',
+    member: 'putPartBlob',
     reason: 'a part of a generation no record names yet: the record that names it counts',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
-    member: '_deletePart',
+    file: 'lib/src/backends/indexed_db/store/generation_leases.dart',
+    member: 'deletePart',
     reason: 'a part removed by the sweep of a generation no record names: nothing a reader sees changes',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
+    file: 'lib/src/backends/indexed_db/store/generation_leases.dart',
     member: '_deletePartsIfDead',
     reason: 'the sweep of dead parts: the record that replaced them already counted',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
+    file: 'lib/src/backends/indexed_db/store/object_changes.dart',
     member: 'stamp',
     reason: 'an age stamp is not a truth: the body, the content type and the metadata keep their rev',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
+    file: 'lib/src/backends/indexed_db/store/old_objects_host.dart',
     member: 'rungWrite',
     reason: 'a write of an older layout\'s rung: the caller says whether it counts, and the drain does not',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
+    file: 'lib/src/backends/indexed_db/store/volume_registry.dart',
     member: 'putTombstone',
     reason: 'the tombstone of a copy in progress: the copy counts once, when commitVolumeCopy commits it',
   ),
   (
-    file: 'lib/src/backends/indexed_db/indexed_db_store.dart',
+    file: 'lib/src/backends/indexed_db/store/volume_registry.dart',
     member: 'removeTombstone',
     reason: 'the removal of a tombstone a copy or a sweep has already accounted for',
   ),

@@ -81,7 +81,7 @@ const _sidecar = RecordSpec(
   markField: 'v',
 );
 
-// The format mark `.cellar/format` (file_system_format.dart).
+// The format mark `.cellar/format`.
 const _formatMark = RecordSpec(
   'format mark',
   fields: [
@@ -104,7 +104,7 @@ const _clockFile = BinaryLayout(
   ],
 );
 
-// One file or folder name of a key (file_system_names.dart): no capital and no
+// One file or folder name of a key: no capital and no
 // character a volume could fold or refuse, never a dot in front, and never a
 // name a volume strips or takes for a device. Every other character of a key is
 // an escape that starts with `!`.

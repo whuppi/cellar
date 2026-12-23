@@ -253,7 +253,13 @@ void registerFrozenStringsTests() {
       final backend = _read(
         'lib/src/backends/indexed_db/indexed_db_backend_web.dart',
       );
-      final store = _read('lib/src/backends/indexed_db/indexed_db_store.dart');
+      final store = [
+        for (final entity in Directory(
+          'lib/src/backends/indexed_db/store',
+        ).listSync())
+          if (entity is File) entity.readAsStringSync(),
+      ].join('\n');
+      expect(store, contains('final class IdbConnection'));
       final schema = _read(
         'lib/src/backends/indexed_db/format/indexed_db_schema.dart',
       );
@@ -286,7 +292,7 @@ void registerFrozenStringsTests() {
       expect(format, contains('const int indexedDbFormatVersion = 2;'));
       expect(backend, isNot(contains("'engines'")));
       expect(store, isNot(contains("'engines'")));
-      expect('__volume__'.allMatches(backend).length, 1);
+      expect('__volume__'.allMatches('$backend$store').length, 1);
       expect(
         _read(
           'lib/src/decorators/encrypted/format/from_1/'

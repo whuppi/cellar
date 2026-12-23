@@ -2,7 +2,7 @@
 /// record the lifecycle runner writes through the backend. It has no row in
 /// `tool/formats.yaml`; its owner is named here so its shape has a spec.
 ///
-/// The encoder (bucket_state.dart, toBytes) writes every key every time, so
+/// The encoder writes every key every time, so
 /// every key is required. A key that may hold null says what null means in its
 /// doc.
 library;

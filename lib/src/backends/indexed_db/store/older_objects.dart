@@ -1,0 +1,48 @@
+import 'dart:async';
+
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_ladder.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
+import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
+import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
+import 'package:cellar/src/foundation/background_work.dart';
+
+/// The objects an older build stored, moved by their own engine; see
+/// `old_objects_engine.dart`.
+final class OlderObjects {
+  /// Made once by the backend, after the parts it works with.
+  OlderObjects({required this._connection, required this._host});
+  final IdbConnection _connection;
+  final StoreHost _host;
+
+  /// The work of the store no operation waits for.
+  final BackgroundWork background = BackgroundWork();
+
+  /// The engine that serves objects an older layout still holds, or null
+  /// when the store holds none. It is built once, at the opening step.
+  OldObjectsEngine? engine;
+
+  /// The one look for older objects, started by the first operation that needs
+  /// it.
+  Future<void>? olderInit;
+
+  /// What `IndexedDbStore.ensureOlder` does.
+  Future<void> ensure() {
+    if (_connection.isDisposed) return Future<void>.value();
+    return olderInit ??= _openOlder();
+  }
+
+  Future<void> _openOlder() async {
+    try {
+      await _host.rungDatabase('');
+      engine = await openOldObjects(_host, born: _connection.born);
+      final rung = engine;
+      if (rung != null) {
+        background.add(rung.drain());
+      }
+    } catch (error, stack) {
+      // A store that cannot be asked now is asked at the next operation.
+      olderInit = null;
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+}

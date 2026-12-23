@@ -36,11 +36,10 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
         debugBeforeOldMoveCommit,
         debugInPageWait,
         debugOldLeaseHeld;
+import 'package:cellar/src/backends/indexed_db/store/object_changes.dart'
+    show debugAfterDeleteLookup;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show
-        debugAfterDeleteLookup,
-        indexedDbBackendHoldsOlderObjects,
-        indexedDbBackendSettled;
+    show indexedDbBackendHoldsOlderObjects, indexedDbBackendSettled;
 import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart'
     show openingTimerKey;
 import 'package:cellar/src/foundation/crc32.dart';

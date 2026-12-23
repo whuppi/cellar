@@ -15,10 +15,9 @@ import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.da
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show
-        indexedDbBackendCanCreateWritable,
-        indexedDbBackendSettled,
-        volumeCopyBeforeCommit;
+    show indexedDbBackendCanCreateWritable, indexedDbBackendSettled;
+import 'package:cellar/src/backends/indexed_db/store/volume_host.dart'
+    show volumeCopyBeforeCommit;
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';

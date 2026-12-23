@@ -3,7 +3,7 @@
 ///
 /// The layer's objects are the inner store's own (validated by that store's
 /// spec); its metadata names are fields of those objects, not names. The
-/// geometry codec (encrypted_geometry.dart) is not in this spec: no code in
+/// geometry codec is not in this spec: no code in
 /// `lib/` calls its encoder or its parser, so nothing it describes is written.
 library;
 
@@ -50,7 +50,7 @@ const encryptedObjectMetadata2_0 = RecordSpec(
   ],
 );
 
-// The state mark `.cellar-state-encrypted` (encrypted_format.dart).
+// The state mark `.cellar-state-encrypted`.
 const _stateMark = RecordSpec(
   'state mark',
   fields: [

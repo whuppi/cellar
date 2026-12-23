@@ -1,6 +1,6 @@
 /// The doors are the only way cellar changes a store. Two checks hold that in
 /// the source, by a reading of every file: a raw IndexedDB store write sits
-/// only in `_WriteTx`, and the bare file-system port type appears only on the
+/// only in `WriteTx`, and the bare file-system port type appears only on the
 /// lines the backend's construction and the read-only format helpers need.
 library;
 
@@ -65,9 +65,9 @@ final _bareFileSystemOs = RegExp(r'\bFileSystemOs\b|\bcurrentFileSystemOs\(');
 
 void main() {
   group('the IndexedDB door', () {
-    test('a raw store write sits only inside _WriteTx', () {
-      const web = 'lib/src/backends/indexed_db/indexed_db_backend_web.dart';
-      final inside = _classLines(web, '_WriteTx');
+    test('a raw store write sits only inside WriteTx', () {
+      const web = 'lib/src/backends/indexed_db/store/idb_requests.dart';
+      final inside = _classLines(web, 'WriteTx');
       final rawInside = <String>[];
       final outside = <String>[];
       for (final (path, line, text) in _codeLines(
@@ -80,12 +80,12 @@ void main() {
           outside.add('$path:$line: ${text.trim()}');
         }
       }
-      // The check reads real writes: _WriteTx holds the raw calls.
+      // The check reads real writes: WriteTx holds the raw calls.
       expect(rawInside, isNotEmpty, reason: 'the pattern finds no raw write');
       expect(
         outside,
         isEmpty,
-        reason: 'raw store writes outside _WriteTx:\n${outside.join('\n')}',
+        reason: 'raw store writes outside WriteTx:\n${outside.join('\n')}',
       );
     });
   });

@@ -1,0 +1,455 @@
+import 'dart:async';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
+import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
+import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
+import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
+import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
+import 'package:cellar/src/backends/indexed_db/store/object_records.dart';
+import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
+import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
+import 'package:cellar/src/backends/indexed_db/whole_number.dart';
+import 'package:cellar/src/contract/capabilities/object_verifier.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/foundation/crc32.dart';
+import 'package:web/web.dart' as web;
+
+/// One pinned version of an object: its record, its part Blobs and the shared
+/// lease on its generation, which [release] lets go of.
+final class ObjectVersion {
+  /// A version that [release] lets go of.
+  ObjectVersion(this.record, this.parts, this.release);
+
+  /// The row the parts were read under.
+  final ParsedRecord record;
+
+  /// The parts of the body, in order.
+  final List<web.Blob> parts;
+
+  /// Lets the generation go.
+  final Future<void> Function() release;
+}
+
+/// Reads an object under the hold of its generation.
+final class ObjectReads {
+  /// Made once by the backend, after the parts it works with.
+  ObjectReads({
+    required this._connection,
+    required this._leases,
+    required this._older,
+    required this._records,
+    required this._rows,
+    required this._transactions,
+    required this._verifyReads,
+  });
+  final IdbConnection _connection;
+  final GenerationLeases _leases;
+  final OlderObjects _older;
+  final ObjectRecords _records;
+  final ObjectRows _rows;
+  final IdbTransactions _transactions;
+
+  final bool _verifyReads;
+
+  /// A part Blob with its own copy of [blob]'s bytes: a stored Blob put
+  /// into another record shares the first record's on-disk data on Safari,
+  /// which deleting the first record's rows then takes away.
+  Future<web.Blob> ownedPart(web.Blob blob) async =>
+      web.Blob(<web.BlobPart>[(await _leases.blobBytes(blob)).toJS].toJS);
+
+  /// What `IndexedDbStore.pin` does.
+  Future<ObjectVersion> pin(String key) => _transactions.read(key, () async {
+    await _older.ensure();
+    while (true) {
+      final first = await _records.read(key);
+      if (first == null) throw ObjectNotFoundError(key);
+      final lease = await _leases.acquire(first.lease);
+      var keep = false;
+      try {
+        final snapshot = await _readUnderLease(key, first);
+        final still = snapshot.record;
+        final same =
+            still != null &&
+            still.lease == first.lease &&
+            still.generation == first.generation;
+        if (same) {
+          if (!snapshot.complete) {
+            throw CorruptedObjectError(
+              key,
+              cause: 'missing part of generation ${first.generation}',
+            );
+          }
+          keep = true;
+          return ObjectVersion(
+            still,
+            snapshot.parts,
+            () => _leases.release(lease),
+          );
+        }
+        if (snapshot.complete) {
+          keep = true;
+          return ObjectVersion(
+            first,
+            snapshot.parts,
+            () => _leases.release(lease),
+          );
+        }
+      } finally {
+        if (!keep) await _leases.release(lease);
+      }
+    }
+  });
+
+  Future<({ParsedRecord? record, List<web.Blob> parts, bool complete})>
+  _readUnderLease(String key, ParsedRecord first) =>
+      _transactions.read(key, () async {
+        final db = await _connection.toRead(key);
+        final tx = transactionOn(
+          db,
+          [indexedDbObjectsStore.toJS, indexedDbPartsStore.toJS].toJS,
+          'readonly',
+        );
+        final objects = tx.objectStore(indexedDbObjectsStore);
+        final parts = tx.objectStore(indexedDbPartsStore);
+        final range = GenerationLeases.generationRange(key, first.generation);
+        final recReq = objects.get(key.toJS);
+        final valsReq = parts.getAll(range);
+        final keysReq = parts.getAllKeys(range);
+        final recRaw = await readRequest(recReq, key);
+        final vals = (await readRequest(valsReq, key))! as JSArray<JSAny?>;
+        final keys = (await readRequest(keysReq, key))! as JSArray<JSAny?>;
+        final record = recRaw == null ? null : _rows.parse(key, recRaw);
+        final indexed = <int, web.Blob>{};
+        final dartKeys = keys.toDart;
+        final dartVals = vals.toDart;
+        for (var i = 0; i < dartKeys.length; i++) {
+          final cells = (dartKeys[i]!.dartify()! as List).cast<Object?>();
+          final index = wholeNumberOf(cells[2]) ?? (cells[2]! as num).toInt();
+          final value = dartVals[i];
+          if (value == null || !value.isA<JSObject>()) {
+            throw CorruptedObjectError(key, cause: 'part $index is not a Blob');
+          }
+          indexed[index] = value as web.Blob;
+        }
+        final list = <web.Blob>[];
+        var complete = indexed.length == first.partCount;
+        for (var i = 0; i < first.partCount; i++) {
+          final blob = indexed[i];
+          if (blob == null) {
+            complete = false;
+            break;
+          }
+          list.add(blob);
+        }
+        return (record: record, parts: list, complete: complete);
+      });
+
+  void _expectChecksum(String key, String kept, int actual) {
+    if (Crc32.text(actual) == kept) return;
+    throw CorruptedObjectError(key, cause: crcMismatchCause(actual, kept));
+  }
+
+  /// What `IndexedDbStore.read` does.
+  Future<Uint8List> read(String key) async {
+    _connection.checkNotDisposed();
+    await _older.ensure();
+    return _transactions.read(key, () async {
+      for (var attempt = 0; attempt < 4; attempt++) {
+        final found = await _records.find(key);
+        final rec = found.current;
+        final rung = _older.engine;
+        if (rec == null) {
+          final info = found.old;
+          if (rung != null && info != null) {
+            try {
+              return await rung.readRange(key, start: 0, length: info.size);
+            } on ObjectNotFoundError {
+              continue;
+            }
+          }
+          throw ObjectNotFoundError(key);
+        }
+        final v = await pin(key);
+        try {
+          final builder = BytesBuilder(copy: false);
+          for (final blob in v.parts) {
+            builder.add(await _leases.blobBytes(blob));
+          }
+          final bytes = builder.takeBytes();
+          if (_verifyReads && v.record.crc32 != null) {
+            _expectChecksum(key, v.record.crc32!, Crc32.of(bytes));
+          }
+          return bytes;
+        } finally {
+          await v.release();
+        }
+      }
+      throw ObjectNotFoundError(key);
+    });
+  }
+
+  /// What `IndexedDbStore.readStream` does.
+  Stream<List<int>> readStream(String key) async* {
+    _connection.checkNotDisposed();
+    await _older.ensure();
+    for (var attempt = 0; attempt < 4; attempt++) {
+      final found = await _transactions.read(key, () => _records.find(key));
+      final rec = found.current;
+      final rung = _older.engine;
+      if (rec == null) {
+        final info = found.old;
+        if (rung != null && info != null) {
+          Uint8List bytes;
+          try {
+            bytes = info.size == 0
+                ? Uint8List(0)
+                : await _transactions.read(
+                    key,
+                    () => rung.readRange(key, start: 0, length: info.size),
+                  );
+          } on ObjectNotFoundError {
+            continue;
+          }
+          for (var offset = 0; offset < bytes.length; offset += bodyPartSize) {
+            final end = min(offset + bodyPartSize, bytes.length);
+            yield bytes.sublist(offset, end);
+          }
+          return;
+        }
+        throw ObjectNotFoundError(key);
+      }
+      final v = await pin(key);
+      try {
+        final crc = _verifyReads && v.record.crc32 != null ? Crc32() : null;
+        for (final blob in v.parts) {
+          final JSObject reader = blob.stream().getReader();
+          while (true) {
+            // A part's bytes may go with its database while the stream reads.
+            final result = await _transactions.read(
+              key,
+              () => reader.callMethod<JSPromise<JSObject>>('read'.toJS).toDart,
+            );
+            if (result.getProperty<JSBoolean>('done'.toJS).toDart) break;
+            final bytes =
+                (result.getProperty<JSAny?>('value'.toJS)! as JSUint8Array)
+                    .toDart;
+            crc?.add(bytes);
+            yield bytes;
+          }
+        }
+        if (crc != null) {
+          _expectChecksum(key, v.record.crc32!, crc.value);
+        }
+      } finally {
+        await v.release();
+      }
+      return;
+    }
+    throw ObjectNotFoundError(key);
+  }
+
+  /// What `IndexedDbStore.readRange` does.
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    _connection.checkNotDisposed();
+    await _older.ensure();
+    return _transactions.read(key, () async {
+      for (var attempt = 0; attempt < 4; attempt++) {
+        final found = await _records.find(key);
+        final rec = found.current;
+        final rung = _older.engine;
+        if (rec == null) {
+          final info = found.old;
+          if (rung != null && info != null) {
+            final end = min(start + length, info.size);
+            if (start >= info.size || end <= start) return Uint8List(0);
+            try {
+              return await rung.readRange(
+                key,
+                start: start,
+                length: end - start,
+              );
+            } on ObjectNotFoundError {
+              continue;
+            }
+          }
+          throw ObjectNotFoundError(key);
+        }
+        final v = await pin(key);
+        try {
+          final size = v.record.size;
+          final end = min(start + length, size);
+          if (start >= size || end <= start) return Uint8List(0);
+          final builder = BytesBuilder(copy: false);
+          for (var n = start ~/ bodyPartSize; n * bodyPartSize < end; n++) {
+            final partStart = n * bodyPartSize;
+            final partEnd = min(partStart + bodyPartSize, size);
+            final lo = max(start, partStart) - partStart;
+            final hi = min(end, partEnd) - partStart;
+            if (n >= v.parts.length) {
+              throw CorruptedObjectError(
+                key,
+                cause: 'missing part $n of generation ${v.record.generation}',
+              );
+            }
+            final buffer = await v.parts[n].slice(lo, hi).arrayBuffer().toDart;
+            builder.add(buffer.toDart.asUint8List());
+          }
+          return builder.takeBytes();
+        } finally {
+          await v.release();
+        }
+      }
+      throw ObjectNotFoundError(key);
+    });
+  }
+
+  /// What `IndexedDbStore.head` does.
+  Future<ObjectInfo?> head(String key) async {
+    _connection.checkNotDisposed();
+    await _older.ensure();
+    return _transactions.read(key, () async {
+      final found = await _records.find(key);
+      if (found.current != null) return _rows.infoOf(found.current!);
+      return found.old;
+    });
+  }
+
+  /// What `IndexedDbStore.exists` does.
+  Future<bool> exists(String key) async {
+    _connection.checkNotDisposed();
+    await _older.ensure();
+    return _transactions.read(key, () async {
+      final db = await _connection.toRead(key);
+      final store = transactionOn(
+        db,
+        indexedDbObjectsStore.toJS,
+        'readonly',
+      ).objectStore(indexedDbObjectsStore);
+      final result = await readRequest(store.count(key.toJS), key);
+      final found =
+          wholeNumberOf(result?.dartify()) ?? (result! as JSNumber).toDartInt;
+      if (found > 0) return true;
+      final rung = _older.engine;
+      if (rung == null) return false;
+      if (await rung.recordOf(key) != null) return true;
+      return await _records.read(key) != null;
+    });
+  }
+
+  /// What `IndexedDbStore.verify` does.
+  Future<VerifyOutcome> verify(String key) async {
+    _connection.checkNotDisposed();
+    await _older.ensure();
+    return _transactions.read(key, () async {
+      final found = await _records.find(key);
+      final rec = found.current;
+      if (rec == null) {
+        if (found.old != null) return VerifyOutcome.noChecksum;
+        throw ObjectNotFoundError(key);
+      }
+      if (rec.crc32 == null) return VerifyOutcome.noChecksum;
+      final v = await pin(key);
+      try {
+        final crc = Crc32();
+        for (final blob in v.parts) {
+          crc.add(await _leases.blobBytes(blob));
+        }
+        _expectChecksum(key, rec.crc32!, crc.value);
+        return VerifyOutcome.verified;
+      } finally {
+        await v.release();
+      }
+    });
+  }
+
+  Future<bool> _tryMoveNow(String key, OldObjectsEngine rung) async {
+    try {
+      return (await rung.moveNow(key, waitForLease: true)) == OldMove.moved;
+    } on StorageFullError {
+      return false;
+    } on PreconditionFailedError {
+      return false;
+    }
+  }
+
+  /// What `IndexedDbStore.materializeKey` does.
+  Future<MaterializedUri> materializeKey(String key) async {
+    _connection.checkNotDisposed();
+    await _older.ensure();
+    return _transactions.read(key, () async {
+      final rung = _older.engine;
+      final rec = await _records.read(key);
+      if (rec == null && rung != null) {
+        final info = await rung.recordOf(key);
+        if (info != null) {
+          final moved = await _tryMoveNow(key, rung);
+          if (!moved) {
+            final Uint8List bytes;
+            try {
+              bytes = info.size == 0
+                  ? Uint8List(0)
+                  : await rung.readRange(key, start: 0, length: info.size);
+            } on ObjectNotFoundError {
+              // Moved under the read: a new lookup finds it in the current store.
+              return materializeKey(key);
+            }
+            final blob = info.contentType != null
+                ? web.Blob(
+                    <web.BlobPart>[bytes.toJS].toJS,
+                    web.BlobPropertyBag(type: info.contentType!),
+                  )
+                : web.Blob(<web.BlobPart>[bytes.toJS].toJS);
+            final url = web.URL.createObjectURL(blob);
+            return MaterializedUri(
+              uri: Uri.parse(url),
+              key: key,
+              isSnapshot: true,
+              dispose: () async {
+                web.URL.revokeObjectURL(url);
+              },
+            );
+          }
+        }
+      }
+      final v = await pin(key);
+      try {
+        final blob = v.record.contentType != null
+            ? web.Blob(
+                <web.BlobPart>[for (final p in v.parts) p as web.BlobPart].toJS,
+                web.BlobPropertyBag(type: v.record.contentType!),
+              )
+            : web.Blob(
+                <web.BlobPart>[for (final p in v.parts) p as web.BlobPart].toJS,
+              );
+        final url = web.URL.createObjectURL(blob);
+        var released = false;
+        return MaterializedUri(
+          uri: Uri.parse(url),
+          key: key,
+          isSnapshot: true,
+          dispose: () async {
+            if (released) return;
+            released = true;
+            web.URL.revokeObjectURL(url);
+            await v.release();
+          },
+        );
+      } catch (error, stack) {
+        await v.release();
+        Error.throwWithStackTrace(error, stack);
+      }
+    });
+  }
+}

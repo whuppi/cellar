@@ -52,7 +52,10 @@ class IndexedDbBackend
   }
 
   /// The web variant's test switch for Blob handles. Never read on native.
-  static bool handlesInBlobs = false;
+  static bool get handlesInBlobs => false;
+
+  /// Changes nothing here.
+  static set handlesInBlobs(bool value) {}
 
   Never _webOnly() => throw UnsupportedError('IndexedDbBackend is web-only.');
 

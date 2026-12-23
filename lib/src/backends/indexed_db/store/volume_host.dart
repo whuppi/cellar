@@ -1,0 +1,423 @@
+import 'dart:async';
+import 'dart:js_interop';
+
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
+import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
+import 'package:cellar/src/backends/indexed_db/store/handles.dart';
+import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
+import 'package:cellar/src/backends/indexed_db/store/indexed_db_store.dart';
+import 'package:cellar/src/backends/indexed_db/store/volume_databases.dart';
+import 'package:cellar/src/backends/indexed_db/store/volume_opfs.dart';
+import 'package:cellar/src/contract/capabilities/volume_host.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/volume.dart';
+import 'package:cellar/src/foundation/background_work.dart';
+import 'package:cellar/src/rules/key_validation.dart';
+import 'package:meta/meta.dart';
+import 'package:web/web.dart' as web;
+
+// ══════════════════════════════════════════════════════════════════════════
+// The volumes an IndexedDbBackend hosts.
+// ══════════════════════════════════════════════════════════════════════════
+
+/// The volumes an `IndexedDbBackend` hosts: a host of its own, since the
+/// backend's `delete` is an object's.
+final class IndexedDbVolumes implements VolumeHost {
+  /// The host over [VolumeHostStore].
+  IndexedDbVolumes(this._backend);
+
+  final VolumeHostStore _backend;
+
+  @override
+  Future<Volume> create(String key, {VolumeForm? form}) =>
+      _backend._volumeCreate(key, form);
+
+  @override
+  Future<Set<VolumeForm>> forms() => _backend._forms();
+
+  @override
+  Future<List<String>> keys(String prefix) => _backend._volumeKeys(prefix);
+
+  @override
+  Future<int> size(String key) => _backend._volumeSize(key);
+
+  @override
+  Future<void> delete(String key) => _backend.delete(key);
+
+  @override
+  Future<void> copyTo(String key, VolumeHost dest, String destKey) async {
+    await _backend._volumeCopyTo(key, _destination(dest), destKey);
+  }
+
+  @override
+  Future<void> moveTo(String key, VolumeHost dest, String destKey) async {
+    await _backend._volumeMoveTo(key, _destination(dest), destKey);
+  }
+
+  static VolumeHostStore _destination(VolumeHost dest) {
+    if (dest is IndexedDbVolumes) return dest._backend;
+    throw ArgumentError.value(
+      dest,
+      'dest',
+      'an IndexedDB volume can only be copied or moved to an IndexedDB host',
+    );
+  }
+}
+
+/// Called by every volume copy between the fill of its new database and its
+/// commit, with the destination key, so a test can hold a copy at the point
+/// where it is exposed to another tab's sweep. Not exported by the package.
+@visibleForTesting
+Future<void> Function(String destKey)? volumeCopyBeforeCommit;
+
+/// The volumes of a bucket: a database or a folder per key, its copies, and the
+/// removal of what a crash left.
+final class VolumeHostStore {
+  /// Made once by the backend, after the parts it works with.
+  VolumeHostStore({
+    required this._handles,
+    required this._raw,
+    required this.checkNotDisposed,
+  });
+  final Handles _handles;
+  final IndexedDbStore _raw;
+
+  /// Throws a [StateError] once the backend is disposed.
+  final void Function() checkNotDisposed;
+
+  /// The storage removals of deleted volumes the browser finishes on its own.
+  final BackgroundWork released = BackgroundWork();
+
+  // ══════════════════════════════════════════════════════════════════════
+  // VOLUMES — a whole IndexedDB database per key
+  // ══════════════════════════════════════════════════════════════════════
+
+  ({Future<void> settled, Future<void> removed}) _discard(String name) {
+    final settled = Completer<void>();
+    final removed = Completer<void>();
+    released.add(removed.future);
+    void settle() {
+      if (!settled.isCompleted) settled.complete();
+    }
+
+    void finishRemoved() {
+      if (!removed.isCompleted) removed.complete();
+    }
+
+    void send() {
+      final web.IDBOpenDBRequest request;
+      try {
+        request = indexedDb.deleteDatabase(name);
+      } catch (_) {
+        settle();
+        finishRemoved();
+        return;
+      }
+      request.onblocked = (web.Event event) {
+        settle();
+      }.toJS;
+      request.onerror = (web.Event event) {
+        settle();
+        finishRemoved();
+      }.toJS;
+      request.onsuccess = (web.Event event) {
+        unawaited(
+          _forget(name).whenComplete(() {
+            settle();
+            finishRemoved();
+          }),
+        );
+      }.toJS;
+    }
+
+    // At once, or after the page's closed connections of this name are gone,
+    // as an open does.
+    if (hasClosedConnections(name)) {
+      unawaited(awaitClosedConnections(name).then((_) => send()));
+    } else {
+      send();
+    }
+    return (settled: settled.future, removed: removed.future);
+  }
+
+  Future<void> _forget(String name) async {
+    try {
+      await _raw.removeTombstone(name);
+    } catch (_) {
+      // Retried by the next sweep.
+    }
+  }
+
+  /// Removes the databases and folders that tombstones name, then the handles of
+  /// gone instances.
+  Future<void> sweepTombstones({DateTime? deletionNow}) async {
+    checkNotDisposed();
+    for (final tombstone in await _raw.tombstones()) {
+      if (tombstone.copy) {
+        await _sweepCopy(
+          tombstone.name,
+          tombstone.putAt,
+          tombstone.form,
+          deletionNow: deletionNow,
+        );
+      } else {
+        await discard(tombstone.name, tombstone.form);
+      }
+    }
+    await _handles.sweep();
+  }
+
+  Future<void> _sweepCopy(
+    String name,
+    DateTime putAt,
+    VolumeForm form, {
+    DateTime? deletionNow,
+  }) async {
+    final locks = globalLockManager();
+    if (locks == null) {
+      if (deletionNow == null) return;
+      if (putAt.toUtc().isBefore(
+        deletionNow.toUtc().subtract(_copyLeftoverAge),
+      )) {
+        await discard(name, form);
+      }
+      return;
+    }
+    final release = await holdLock(
+      locks,
+      copyLockName(_raw.databaseName, name),
+      ifAvailable: true,
+    );
+    if (release == null) return;
+    try {
+      if (await _raw.hasTombstone(name)) await discard(name, form);
+    } finally {
+      await release();
+    }
+  }
+
+  static const Duration _copyLeftoverAge = Duration(days: 1);
+
+  String _newVolumeName() =>
+      '${_raw.databaseName}__volume__${newIncarnation()}';
+
+  String _newFolderName() => 'v${newIncarnation()}';
+
+  Future<void> _copyVolumeFolder(
+    String key,
+    String sourceName,
+    VolumeHostStore dest,
+    String destName,
+    String destKey,
+  ) async {
+    final source = await VolumeOpfs.at(
+      VolumeOpfs.pathOf(_raw.databaseName, sourceName),
+    );
+    if (source == null) {
+      throw CorruptedMetadataError(
+        key,
+        cause: 'the folder of this volume is missing; its record names it',
+      );
+    }
+    final target = await VolumeOpfs.at(
+      VolumeOpfs.pathOf(dest._raw.databaseName, destName),
+      create: true,
+    );
+    if (target == null) {
+      throw CapabilityMissingError(
+        key: destKey,
+        capability: 'volumes',
+        backend: 'IndexedDbBackend',
+        needed: 'the origin private file system, which this page does not have',
+      );
+    }
+    final before = await VolumeOpfs.stampsOf(source, key);
+    await VolumeOpfs.copy(source, target, key);
+    await volumeCopyBeforeCommit?.call(destKey);
+    final after = await VolumeOpfs.stampsOf(source, key);
+    if (before.length == after.length &&
+        before.entries.every((entry) => after[entry.key] == entry.value)) {
+      return;
+    }
+    await dest._discardFolder(destName);
+    throw VolumeInUseError([key]);
+  }
+
+  Future<void> _removeVolumeFolder(String name) async {
+    final parent = await VolumeOpfs.at(
+      '${VolumeOpfs.root}/d-${Uri.encodeComponent(_raw.databaseName)}',
+    );
+    if (parent == null) return;
+    await parent
+        .removeEntry(name, web.FileSystemRemoveOptions(recursive: true))
+        .toDart;
+  }
+
+  ({Future<void> settled, Future<void> removed}) _discardFolderEnds(
+    String name,
+  ) {
+    late final Future<void> run;
+    run = () async {
+      try {
+        await _removeVolumeFolder(name);
+      } catch (_) {
+        return;
+      }
+      await _forget(name);
+    }();
+    released.add(run);
+    return (settled: run, removed: run);
+  }
+
+  Future<void> _discardFolder(String name) => _discardFolderEnds(name).settled;
+
+  ({Future<void> settled, Future<void> removed}) _discardAnyEnds(
+    String name,
+    VolumeForm form,
+  ) => form == VolumeForm.directory ? _discardFolderEnds(name) : _discard(name);
+
+  /// Removes the database or folder [name] and then its tombstone.
+  Future<void> discard(String name, VolumeForm form) =>
+      _discardAnyEnds(name, form).settled;
+
+  Future<Volume> _volumeCreate(String key, VolumeForm? requested) async {
+    checkNotDisposed();
+    validateKey(key);
+    final form = requested ?? VolumeForm.indexedDb;
+    if (form == VolumeForm.directory && !(await _forms()).contains(form)) {
+      throw CapabilityMissingError(
+        key: key,
+        capability: 'volumes',
+        backend: 'IndexedDbBackend',
+        needed: 'the origin private file system, which this page does not have',
+      );
+    }
+    final made = await _raw.volumeCreate(
+      key,
+      form == VolumeForm.directory ? _newFolderName : _newVolumeName,
+      form,
+    );
+    if (made.form == VolumeForm.directory) {
+      final path = VolumeOpfs.pathOf(_raw.databaseName, made.name);
+      await VolumeOpfs.at(path, create: true);
+      return VolumeOpfsDirectory(key: key, path: path);
+    }
+    return VolumeIndexedDb(key: key, databaseName: made.name);
+  }
+
+  Future<Set<VolumeForm>> _forms() async {
+    checkNotDisposed();
+    final storage = VolumeOpfs.manager();
+    var folder = false;
+    if (storage != null) {
+      try {
+        await storage.getDirectory().toDart;
+        folder = true;
+      } catch (_) {
+        folder = false;
+      }
+    }
+    return {VolumeForm.indexedDb, if (folder) VolumeForm.directory};
+  }
+
+  Future<List<String>> _volumeKeys(String prefix) async {
+    checkNotDisposed();
+    validatePrefix(prefix);
+    return _raw.volumeKeys(prefix);
+  }
+
+  Future<int> _volumeSize(String key) async {
+    checkNotDisposed();
+    validateKey(key);
+    final record = await _raw.volumeName(key);
+    if (record == null) return 0;
+    if (record.form == VolumeForm.directory) {
+      final folder = await VolumeOpfs.at(
+        VolumeOpfs.pathOf(_raw.databaseName, record.name),
+      );
+      return folder == null ? 0 : VolumeOpfs.bytesOf(folder, key);
+    }
+    return volumeDbSize(record.name, key);
+  }
+
+  /// Deletes the volume at [key]. Its database or folder goes after the answer.
+  Future<void> delete(String key) async {
+    checkNotDisposed();
+    validateKey(key);
+    final record = await _raw.deleteVolume(key);
+    if (record != null) unawaited(discard(record.name, record.form));
+  }
+
+  Future<void> _volumeCopyTo(
+    String key,
+    VolumeHostStore dest,
+    String destKey,
+  ) async {
+    checkNotDisposed();
+    dest.checkNotDisposed();
+    validateKey(key);
+    validateKey(destKey);
+    final source = await _raw.volumeName(key);
+    if (source == null) throw ObjectNotFoundError(key);
+    if (await dest._raw.volumeName(destKey) != null) {
+      throw KeyConflictError(destKey, conflictsWith: destKey);
+    }
+    final form = source.form;
+    if (form == VolumeForm.directory && !VolumeOpfs.canWrite()) {
+      throw CapabilityMissingError(
+        key: key,
+        capability: 'volumes',
+        backend: 'IndexedDbBackend',
+        needed: 'createWritable, which a copy of a folder volume writes with',
+      );
+    }
+    final name = form == VolumeForm.directory
+        ? dest._newFolderName()
+        : dest._newVolumeName();
+    final locks = globalLockManager();
+    final release = locks == null
+        ? null
+        : await holdLock(locks, copyLockName(dest._raw.databaseName, name));
+    try {
+      await dest._raw.putTombstone(name, destKey, form);
+      if (form == VolumeForm.directory) {
+        await _copyVolumeFolder(key, source.name, dest, name, destKey);
+      } else {
+        await copyVolumeDb(
+          source.name,
+          key,
+          name,
+          destKey,
+          dest._raw.durability,
+        );
+        await volumeCopyBeforeCommit?.call(destKey);
+      }
+      await dest._raw.commitVolumeCopy(
+        destKey,
+        name,
+        form,
+        carried: source.carried,
+      );
+    } finally {
+      await release?.call();
+    }
+  }
+
+  Future<void> _volumeMoveTo(
+    String key,
+    VolumeHostStore dest,
+    String destKey,
+  ) async {
+    checkNotDisposed();
+    dest.checkNotDisposed();
+    validateKey(key);
+    validateKey(destKey);
+    if (dest._raw.databaseName == _raw.databaseName) {
+      await _raw.moveVolume(key, destKey);
+      return;
+    }
+    await _volumeCopyTo(key, dest, destKey);
+    await delete(key);
+  }
+}

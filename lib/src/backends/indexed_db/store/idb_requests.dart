@@ -1,0 +1,319 @@
+import 'dart:async';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
+
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_door.dart';
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/format/record_check.dart';
+import 'package:web/web.dart' as web;
+
+// ══════════════════════════════════════════════════════════════════════════
+// Transactions, errors and the volume database copy.
+// ══════════════════════════════════════════════════════════════════════════
+
+/// Runs [body] in one read-write transaction and completes when it has
+/// committed.
+Future<T> commit<T>(
+  web.IDBDatabase db,
+  List<String> stores,
+  String key,
+  T Function(WriteTx tx) body, {
+  required Durability durability,
+  required WriteError Function(String key, Object? failure) failed,
+  void Function()? onCommitted,
+}) {
+  final web.IDBTransaction tx;
+  try {
+    tx = transactionOn(
+      db,
+      [for (final store in stores) store.toJS].toJS,
+      'readwrite',
+      web.IDBTransactionOptions(durability: durability.name),
+    );
+  } catch (error) {
+    return Future<T>.error(failed(key, error));
+  }
+
+  final handle = WriteTx._(tx);
+  final completer = Completer<T>();
+  T? result;
+  StorageError failedWrite(Object? failure) => failed(key, failure);
+  tx.oncomplete = guarded(completer, failedWrite, (web.Event event) {
+    onCommitted?.call();
+    completer.complete(result as T);
+  }).toJS;
+  tx.onerror = guarded(completer, failedWrite, (web.Event event) {
+    handle._requestError ??= (event.target as web.IDBRequest?)?.error;
+  }).toJS;
+  tx.onabort = guarded(completer, failedWrite, (web.Event event) {
+    final typed = handle._failure;
+    completer.completeError(
+      typed is StorageError || typed is StateError
+          ? typed!
+          : failed(
+              key,
+              typed ??
+                  tx.error ??
+                  handle._requestError ??
+                  'the transaction was aborted',
+            ),
+    );
+  }).toJS;
+  try {
+    result = body(handle);
+    if ((result as Object?) is Future) {
+      handle.fail(
+        StateError(
+          'The body of a write transaction must be synchronous: an await '
+          'in it lets the transaction commit before its requests are placed.',
+        ),
+      );
+    }
+  } catch (error) {
+    handle.fail(error);
+  }
+  return completer.future;
+}
+
+/// The one place a store is written: a transaction whose failure is kept until it
+/// ends.
+class WriteTx implements OldTx {
+  WriteTx._(this._tx);
+
+  final web.IDBTransaction _tx;
+
+  Object? _failure;
+
+  /// Whether the body gave the transaction a failure.
+  bool get failed => _failure != null;
+
+  web.DOMException? _requestError;
+
+  /// The name of the database this transaction runs in.
+  String get _database => _tx.db.name;
+
+  @override
+  web.IDBObjectStore store(String name) => _tx.objectStore(name);
+
+  /// Writes [value] at [key] of [store], after the row's name passes the
+  /// IndexedDB spec: the only raw put of a store write.
+  @override
+  void put(String store, JSAny? value, JSAny key) {
+    checkIndexedDbWrite(_database, store, key.dartify(), call: 'put');
+    _tx.objectStore(store).put(value, key);
+  }
+
+  /// Writes [value] to [store] at the key the value gives through the store's
+  /// own key path, after that key's row name passes the spec. The key path must
+  /// be one field name: cellar's stores have no key path, so only a copied
+  /// database's store can reach this, and any other key path is refused.
+  void putInline(String store, JSAny? value) {
+    final objectStore = _tx.objectStore(store);
+    final path = objectStore.keyPath;
+    if (path == null ||
+        !path.isA<JSString>() ||
+        value == null ||
+        !value.isA<JSObject>()) {
+      throw FormatSpecViolation('indexed_db names', [
+        '$store writes a value whose key path is not one field name: its row name cannot be checked',
+      ]);
+    }
+    final row = (value as JSObject).dartify();
+    final key = row is Map ? row[(path as JSString).toDart] : null;
+    checkIndexedDbWrite(_database, store, key, call: 'put');
+    objectStore.put(value);
+  }
+
+  /// Writes a row copied from a store of a volume, whatever the store's key path:
+  /// an out-of-line row at [key], an inline row at the key its own key path gives.
+  /// In a volume the spec says only what the store is, `databases/<volume>/<store>`,
+  /// so the check is at that level and the row is never named; the bucket's own
+  /// database keeps the row check.
+  void putCopied(String store, JSAny? value, JSAny? key) {
+    if (isVolumeDatabase(_database)) {
+      checkIndexedDbStore(_database, store, call: 'put');
+      final objectStore = _tx.objectStore(store);
+      if (key == null) {
+        objectStore.put(value);
+      } else {
+        objectStore.put(value, key);
+      }
+      return;
+    }
+    if (key == null) {
+      putInline(store, value);
+    } else {
+      put(store, value, key);
+    }
+  }
+
+  /// Deletes the row at [key] of [store], after its name passes the spec.
+  @override
+  void delete(String store, JSAny key) {
+    checkIndexedDbWrite(_database, store, key.dartify(), call: 'delete');
+    _tx.objectStore(store).delete(key);
+  }
+
+  /// Deletes the rows of [store] in [range], under [prefix], after the prefix
+  /// passes the spec.
+  @override
+  void deletePrefix(String store, String prefix, web.IDBKeyRange range) {
+    checkIndexedDbPrefix(_database, store, prefix, call: 'deletePrefix');
+    _tx.objectStore(store).delete(range);
+  }
+
+  /// Deletes every row of [store], after the store passes the spec.
+  @override
+  void clear(String store) {
+    checkIndexedDbStore(_database, store, call: 'clear');
+    _tx.objectStore(store).clear();
+  }
+
+  /// Deletes the row the cursor [cursor] stands on in [store], after its
+  /// primary key's name passes the spec.
+  @override
+  void deleteAt(String store, web.IDBCursorWithValue cursor) {
+    checkIndexedDbWrite(
+      _database,
+      store,
+      cursor.primaryKey?.dartify(),
+      call: 'deleteAt',
+    );
+    cursor.delete();
+  }
+
+  /// Deletes the parts of generation [generation] of [key] in [range] of the
+  /// parts store. The name checked is the generation's first part, which every
+  /// part of the generation shares the form of.
+  void deleteGeneration(String key, String generation, web.IDBKeyRange range) {
+    checkIndexedDbWrite(_database, indexedDbPartsStore, [
+      key,
+      generation,
+      0,
+    ], call: 'deleteGeneration');
+    _tx.objectStore(indexedDbPartsStore).delete(range);
+  }
+
+  @override
+  void read(web.IDBRequest request, void Function(JSAny? value) then) {
+    request.onsuccess = (web.Event event) {
+      try {
+        then(request.result);
+      } catch (error) {
+        fail(error);
+      }
+    }.toJS;
+  }
+
+  @override
+  void fail(Object error) {
+    if (_failure != null) return;
+    _failure = error;
+    try {
+      _tx.abort();
+    } on Object {
+      // The transaction is already finishing; its own complete or abort
+      // event settles the write.
+    }
+  }
+}
+
+/// The result of [request], a read of [key]; a failure is a [ReadError].
+Future<JSAny?> readRequest(web.IDBRequest request, String key) {
+  final completer = Completer<JSAny?>();
+  StorageError failed(Object? failure) => mapReadFailure(key, failure);
+  request.onsuccess = guarded(completer, failed, (web.Event event) {
+    completer.complete(request.result);
+  }).toJS;
+  request.onerror = guarded(completer, failed, (web.Event event) {
+    completer.completeError(failed(request.error ?? 'the request failed'));
+  }).toJS;
+  return completer.future;
+}
+
+/// Runs [body], a read of [key], with an error of the browser typed as a
+/// [ReadError].
+Future<T> readTyped<T>(String key, Future<T> Function() body) async {
+  try {
+    return await body();
+  } on StorageError catch (error, stack) {
+    Error.throwWithStackTrace(error, stack);
+  } on StateError catch (error, stack) {
+    Error.throwWithStackTrace(error, stack);
+  } on ArgumentError catch (error, stack) {
+    Error.throwWithStackTrace(error, stack);
+  } catch (error, stack) {
+    Error.throwWithStackTrace(mapReadFailure(key, error), stack);
+  }
+}
+
+/// An event handler whose own error fails [completer] instead of the page.
+void Function(E) guarded<E>(
+  Completer<Object?> completer,
+  StorageError Function(Object? failure) failed,
+  void Function(E event) body, {
+  void Function()? onFailure,
+}) => (E event) {
+  try {
+    body(event);
+  } catch (error, stack) {
+    try {
+      onFailure?.call();
+    } catch (_) {
+      // Already finishing; the error being reported is the handler's.
+    }
+    if (completer.isCompleted) return;
+    completer.completeError(
+      error is StorageError || error is StateError ? error : failed(error),
+      stack,
+    );
+  }
+};
+
+@JS()
+extension type _NamedJsError._(JSObject _) implements JSObject {
+  external JSAny? get name;
+  external JSAny? get message;
+}
+
+/// The name of a browser error, or null when it has none.
+String? jsErrorName(Object? error) {
+  if (!error.isA<JSObject>()) return null;
+  final name = ((error as JSObject) as _NamedJsError).name;
+  return name.isA<JSString>() ? (name! as JSString).toDart : null;
+}
+
+/// The message of a browser error, or null when it has none.
+String? jsErrorMessage(Object error) {
+  final message = ((error as JSObject) as _NamedJsError).message;
+  return message.isA<JSString>() ? (message! as JSString).toDart : null;
+}
+
+/// Maps a failed write to [key]: a full store when the browser refused for
+/// lack of quota, a [WriteError] otherwise.
+WriteError mapWriteFailure(String key, Object? failure) {
+  final name = jsErrorName(failure);
+  final cause = name == null
+      ? failure
+      : '$name: ${jsErrorMessage(failure!) ?? ''}';
+  return name == 'QuotaExceededError'
+      ? StorageFullError(key, cause: cause)
+      : WriteError(key, cause: cause);
+}
+
+/// Maps a failed read to [key] as a [ReadError] carrying what failed.
+ReadError mapReadFailure(String key, Object? failure) {
+  final name = jsErrorName(failure);
+  return ReadError(
+    key,
+    cause: name == null ? failure : '$name: ${jsErrorMessage(failure!) ?? ''}',
+  );
+}
+
+/// The IndexedDB of this page or worker.
+web.IDBFactory get indexedDb =>
+    globalContext.getProperty<web.IDBFactory>('indexedDB'.toJS);

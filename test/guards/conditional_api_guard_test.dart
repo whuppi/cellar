@@ -419,7 +419,7 @@ void main() {
           'IndexedDbBackend.dispose',
           'IndexedDbBackend.materialize',
           'IndexedDbBackend.prop:disposeLabel',
-          'IndexedDbBackend.handlesInBlobs',
+          'IndexedDbBackend.prop:handlesInBlobs',
         ]),
       );
     },

@@ -16,7 +16,7 @@ library;
 
 import 'package:cellar/src/format/spec_types.dart';
 
-// One `objects` row (indexed_db_record.dart, encodeIndexedDbObjectRecord).
+// One `objects` row.
 const _objectsRow = RecordSpec(
   'objects row',
   fields: [
@@ -56,7 +56,7 @@ const _objectsRow = RecordSpec(
   ],
 );
 
-// The format mark row `reserved/format` (indexed_db_format.dart).
+// The format mark row `reserved/format`.
 const _formatMark = RecordSpec(
   'format mark row',
   fields: [
@@ -66,7 +66,7 @@ const _formatMark = RecordSpec(
   ],
 );
 
-// A volume row `reserved/volumes/<key>` (indexed_db_store.dart, _volumeRecord).
+// A volume row `reserved/volumes/<key>`.
 const _volumeRow = RecordSpec(
   'volume row',
   fields: [

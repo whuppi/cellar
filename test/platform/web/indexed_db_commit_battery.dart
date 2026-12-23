@@ -18,7 +18,9 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show indexedDbBackendOpening, mapReadFailure, mapWriteFailure;
+    show indexedDbBackendOpening;
+import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart'
+    show mapReadFailure, mapWriteFailure;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/src/testing/kit/real_time.dart';
 import 'package:test/test.dart';

@@ -1,0 +1,272 @@
+import 'dart:async';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
+import 'dart:typed_data';
+
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
+import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
+import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
+import 'package:cellar/src/backends/indexed_db/store/indexed_db_store.dart';
+import 'package:cellar/src/backends/indexed_db/store/volume_opfs.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/rules/key_validation.dart';
+import 'package:web/web.dart' as web;
+
+/// Hands out decrypted objects as files of the origin private file system, or as
+/// Blobs where the page has no such files.
+final class Handles {
+  /// Made once by the backend, after the parts it works with.
+  Handles({
+    required this.checkNotDisposed,
+    required this._raw,
+    required this._onNotice,
+  });
+
+  /// Throws a [StateError] once the backend is disposed.
+  final void Function() checkNotDisposed;
+  final IndexedDbStore _raw;
+  final void Function(String message)? _onNotice;
+
+  /// What `IndexedDbBackend.materializeStream` does.
+  Future<MaterializedUri> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) async {
+    checkNotDisposed();
+    validateBackendKey(key);
+    final folder = await _takeHandleSlot();
+    if (folder == null) return _blobOfBytes(key, stream);
+    return _fileOfBytes(key, stream, folder);
+  }
+
+  Future<MaterializedUri> _blobOfBytes(
+    String key,
+    Stream<List<int>> bytes,
+  ) async {
+    final parts = <JSAny>[];
+    await for (final chunk in bytes) {
+      parts.add(web.Blob([Uint8List.fromList(chunk).toJS].toJS));
+    }
+    final url = web.URL.createObjectURL(web.Blob(parts.toJS));
+    return MaterializedUri(
+      uri: Uri.parse(url),
+      key: key,
+      isSnapshot: true,
+      dispose: () async {
+        web.URL.revokeObjectURL(url);
+      },
+    );
+  }
+
+  Future<MaterializedUri> _fileOfBytes(
+    String key,
+    Stream<List<int>> bytes,
+    web.FileSystemDirectoryHandle folder,
+  ) async {
+    final name = '${_nextHandle++}';
+    final String url;
+    try {
+      final file = await folder
+          .getFileHandle(name, web.FileSystemGetFileOptions(create: true))
+          .toDart;
+      final writable = await file.createWritable().toDart;
+      try {
+        await for (final chunk in bytes) {
+          await writable.write(Uint8List.fromList(chunk).toJS).toDart;
+        }
+        await writable.close().toDart;
+      } catch (error, stack) {
+        try {
+          await writable.abort().toDart;
+        } catch (_) {
+          // The write failed already; the file is removed below.
+        }
+        Error.throwWithStackTrace(error, stack);
+      }
+      url = web.URL.createObjectURL(await file.getFile().toDart);
+    } catch (error, stack) {
+      await _removeHandleFile(folder, name);
+      await _giveBackHandleSlot();
+      if (error is! StorageError &&
+          jsErrorName(error) == 'QuotaExceededError') {
+        Error.throwWithStackTrace(mapWriteFailure(key, error), stack);
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+    return MaterializedUri(
+      uri: Uri.parse(url),
+      key: key,
+      isSnapshot: true,
+      dispose: () async {
+        web.URL.revokeObjectURL(url);
+        await _removeHandleFile(folder, name);
+        await _giveBackHandleSlot();
+      },
+    );
+  }
+
+  Future<void> _removeHandleFile(
+    web.FileSystemDirectoryHandle folder,
+    String name,
+  ) async {
+    try {
+      await folder.removeEntry(name).toDart;
+    } catch (_) {
+      // The sweep of a later backend object takes it.
+    }
+  }
+
+  late final String _handleInstance = newIncarnation();
+
+  int _nextHandle = 0;
+
+  /// The handles handed out and not yet let go of.
+  int live = 0;
+
+  /// Lets the lock of this instance's handle folder go, while it is held.
+  Future<void> Function()? letGo;
+
+  bool? _handlesAreFiles;
+
+  /// Forces the fallback of a page that cannot make files, for a test that
+  /// sets it before the first handle of an object and restores it after.
+  static bool handlesInBlobs = false;
+
+  Future<void> _handleTurn = Future<void>.value();
+
+  /// Runs [body] after every earlier call: handles are counted one at a time.
+  Future<T> inTurn<T>(Future<T> Function() body) {
+    final run = _handleTurn.then((_) => body());
+    _handleTurn = run.then<void>((_) {}, onError: (_) {});
+    return run;
+  }
+
+  Future<web.FileSystemDirectoryHandle?> _takeHandleSlot() => inTurn(() async {
+    if (_handlesAreFiles == false) return null;
+    final locks = globalLockManager();
+    if (_handlesAreFiles == null &&
+        (handlesInBlobs ||
+            locks == null ||
+            VolumeOpfs.manager() == null ||
+            !VolumeOpfs.canWrite())) {
+      _useBlobHandles();
+      return null;
+    }
+    Future<void> Function()? taken;
+    try {
+      if (live == 0) {
+        taken = await holdLock(
+          locks!,
+          handleLockName(_raw.databaseName, _handleInstance),
+        );
+      }
+      var folder = await VolumeOpfs.manager()!.getDirectory().toDart;
+      for (final name in [
+        _handlesFolder,
+        _handleDatabaseFolder,
+        _handleInstance,
+      ]) {
+        folder = await folder
+            .getDirectoryHandle(
+              name,
+              web.FileSystemGetDirectoryOptions(create: true),
+            )
+            .toDart;
+      }
+      if (taken != null) letGo = taken;
+      live++;
+      _handlesAreFiles = true;
+      return folder;
+    } catch (error, stack) {
+      await taken?.call();
+      if (_handlesAreFiles == null && _pageRefusesFiles(error)) {
+        _useBlobHandles();
+        return null;
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+  });
+
+  Future<void> _giveBackHandleSlot() => inTurn(() async {
+    live--;
+    if (live == 0) {
+      final letGo = this.letGo;
+      this.letGo = null;
+      await letGo?.call();
+    }
+  });
+
+  void _useBlobHandles() {
+    _handlesAreFiles = false;
+    try {
+      _onNotice?.call(
+        'The origin private file system or Web Locks are not available '
+        'here: a materialized object of the database "${_raw.databaseName}" is a '
+        'Blob in memory, which may not be readable above a few hundred '
+        'megabytes.',
+      );
+    } catch (_) {
+      // A notice is told, never a reason to fail a materialize.
+    }
+  }
+
+  /// Removes the handle folders of instances that are gone.
+  Future<void> sweep() async {
+    final locks = globalLockManager();
+    final storage = VolumeOpfs.manager();
+    if (locks == null || storage == null) return;
+    try {
+      final root = await storage.getDirectory().toDart;
+      final handles = await root.getDirectoryHandle(_handlesFolder).toDart;
+      final database = await handles
+          .getDirectoryHandle(_handleDatabaseFolder)
+          .toDart;
+      final instances = <String>[];
+      final names = database.callMethod<JSObject>('keys'.toJS);
+      while (true) {
+        final step = await names
+            .callMethod<JSPromise<JSObject>>('next'.toJS)
+            .toDart;
+        if (step.getProperty<JSBoolean>('done'.toJS).toDart) break;
+        instances.add(step.getProperty<JSString>('value'.toJS).toDart);
+      }
+      for (final instance in instances) {
+        if (instance == _handleInstance) continue;
+        try {
+          final letGo = await holdLock(
+            locks,
+            handleLockName(_raw.databaseName, instance),
+            ifAvailable: true,
+          );
+          if (letGo == null) continue;
+          try {
+            await database
+                .removeEntry(
+                  instance,
+                  web.FileSystemRemoveOptions(recursive: true),
+                )
+                .toDart;
+          } finally {
+            await letGo();
+          }
+        } catch (_) {
+          // The next sweep takes it.
+        }
+      }
+    } catch (_) {
+      // No folder of handles yet, or the browser refused the walk.
+    }
+  }
+
+  static const String _handlesFolder = 'cellar-handles';
+
+  String get _handleDatabaseFolder =>
+      'd-${Uri.encodeComponent(_raw.databaseName)}';
+
+  static bool _pageRefusesFiles(Object error) => const {
+    'SecurityError',
+    'NotSupportedError',
+    'TypeError',
+  }.contains(jsErrorName(error));
+}

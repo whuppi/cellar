@@ -10,7 +10,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show indexedDbSchemaVersion;
-import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
+import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart'
     show debugBeforeFormatMark;
 import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart';
 import 'package:test/test.dart';
