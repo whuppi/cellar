@@ -156,5 +156,24 @@ void registerStoreValidatorTests() {
         expect(verdict.foreign, isEmpty);
       },
     );
+
+    test('a stranger named by the caller under a reserved prefix is foreign, '
+        'and the default still flags it', () {
+      final flagged = validateNames(
+        _spec,
+        ['.cellar/later'],
+        reservedPrefixes: const ['.cellar/'],
+      );
+      expect(flagged.problems, hasLength(1));
+
+      final named = validateNames(
+        _spec,
+        ['.cellar/later'],
+        reservedPrefixes: const ['.cellar/'],
+        strangers: const ['.cellar/later'],
+      );
+      expect(named.problems, isEmpty);
+      expect(named.foreign, ['.cellar/later']);
+    });
   });
 }

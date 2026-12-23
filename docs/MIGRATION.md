@@ -298,6 +298,8 @@ return ObjectInfo(
 );
 ```
 
+**Names that begin `cellar.`** — A 1.0.0 object whose metadata holds such a name keeps it in the store, but `head` and `list` no longer show it and an app can no longer write it. Rename the name before the upgrade.
+
 **`generation`** — Three metadata names are cellar's own now: `encrypted`, `originalSize`, and every name that begins `cellar.` (`cellar.encryptionChunkSize` is the first). A write, `replaceMetadata` or `patchMetadata` that uses one throws an `ArgumentError` naming it, on every platform. In 1.0.0 the write went through, and a caller's `encrypted` could make an object unreadable. `generation`, `chunkCount` and `totalSize` are no longer reserved: the 1.0.0 chunk layer that used them is gone (see [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors)), so a caller may use those three names. `validateMetadata` runs the same check on a map before you write it.
 
 Before:

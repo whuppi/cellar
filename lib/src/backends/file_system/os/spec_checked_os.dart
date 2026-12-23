@@ -33,10 +33,31 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   /// newer build opens it.
   static final _oldest = formatSpecs['file_system']!.first;
 
+  /// Whether a whole-bucket clear is running (see [clearingReserved]).
+  bool _clearing = false;
+
+  /// Runs [body], a whole-bucket clear of the reserved folder, which removes
+  /// the names the spec does not list as well: a newer minor's, which only a
+  /// clear may take away. Nothing else is let through by it, and only inside
+  /// the reserved folder.
+  Future<T> clearingReserved<T>(Future<T> Function() body) async {
+    _clearing = true;
+    try {
+      return await body();
+    } finally {
+      _clearing = false;
+    }
+  }
+
+  /// Whether [path] lies in the reserved folder while a clear runs.
+  bool _clearsReserved(String path) =>
+      _clearing && path.startsWith('$_base/$reservedFolderName/');
+
   /// Checks a [path] that [call] takes away: a name of the current spec, or one
   /// the first format wrote. Inside the reserved folder, which the first format
-  /// did not have, only the current spec counts.
+  /// did not have, only the current spec counts, except in a clear.
   void _checkLeaving(String path, String call) {
+    if (_clearsReserved(path)) return;
     if (path.startsWith('$_base/')) {
       final relative = path.substring(_base.length + 1);
       if (relative != reservedFolderName &&
@@ -52,6 +73,7 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   /// to the base folder. [baseAllowed] lets the base folder itself through,
   /// for the calls that act on it (creating it, the backup exclusion).
   void _check(String path, String call, {bool baseAllowed = false}) {
+    if (_clearsReserved(path)) return;
     if (path == _base) {
       if (baseAllowed) return;
       checkChangingName(_spec, '', call: call);

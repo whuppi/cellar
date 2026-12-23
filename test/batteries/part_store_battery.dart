@@ -7,7 +7,10 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/part_store/format/part_store_format.dart'
-    show decodePartStoreFormatMark, encodePartStoreFormatMark;
+    show
+        decodePartStoreFormatMark,
+        encodePartStoreFormatMark,
+        partStoreFormatMarkKey;
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey, partStoreSettled;
 import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
@@ -548,6 +551,37 @@ void runPartStoreBattery() {
         (jsonDecode(utf8.decode((await store.readRecord(key))!.value)) as Map)
             .cast<String, Object?>();
 
+    test(
+      'a clear keeps the minor a later build wrote into the format mark',
+      () async {
+        await backend.write('a', seq(100));
+        final mark = await store.readRecord(partStoreFormatMarkKey);
+        await store.writeRecord(
+          partStoreFormatMarkKey,
+          Uint8List.fromList(
+            utf8.encode(jsonEncode({'v': 1, 'born': 1, 'minor': 1})),
+          ),
+          ifRev: mark?.etag,
+        );
+
+        await backend.clear();
+
+        expect(
+          (await store.readRecord(partStoreFormatMarkKey))!.value,
+          isNotNull,
+        );
+        expect(
+          (jsonDecode(
+            utf8.decode(
+              (await store.readRecord(partStoreFormatMarkKey))!.value,
+            ),
+          ) as Map)['minor'],
+          1,
+          reason: 'the clear lowered the minor',
+        );
+      },
+    );
+
     Future<void> plant(String key, Map<String, Object?> fields) async {
       final record = await store.readRecord(key);
       final raw = (jsonDecode(
@@ -808,7 +842,7 @@ void runPartStoreBattery() {
       );
 
       test('deletePrefix deletes objects and leaves the format mark alone; '
-          'clear removes it too', () async {
+          'clear removes the records and keeps the mark', () async {
         await backend.write('a', seq(10));
         expect(await store.readRecord(partStoreFormatMarkKey), isNotNull);
 
@@ -817,9 +851,10 @@ void runPartStoreBattery() {
         expect(await store.readRecord(partStoreFormatMarkKey), isNotNull);
 
         await backend.capabilities.clearer!.clear();
-        expect(store.recordCount, 0);
+        // The mark is the one record a clear leaves: it keeps the store's minor.
+        expect(store.recordCount, 1);
         expect(store.partCount, 0);
-        expect(await store.readRecord(partStoreFormatMarkKey), isNull);
+        expect(await store.readRecord(partStoreFormatMarkKey), isNotNull);
         await backend.write('b', seq(4));
         expect(await backend.read('b'), seq(4));
       });

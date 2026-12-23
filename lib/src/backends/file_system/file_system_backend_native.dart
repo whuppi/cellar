@@ -18,9 +18,7 @@ import 'package:cellar/src/format/binary_layout.dart';
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
     show fileSystemClockLayout2_0;
-import 'package:cellar/src/format/name_check.dart' show ruleFor;
 import 'package:cellar/src/format/record_check.dart' show Carried;
-import 'package:cellar/src/format/specs.dart' show formatSpecs;
 import 'package:cellar/src/backends/file_system/file_system_key_locks.dart';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show nameOf, parentOf;
@@ -571,7 +569,9 @@ class FileSystemBackend
   String _stripePath(int stripe) =>
       '$_reservedFolder/locks/${stripe.toRadixString(16)}';
 
-  String get _clockPath => '$_reservedFolder/clock';
+  String get _clockPath => '$_reservedFolder/$_clockName';
+
+  static const String _clockName = 'clock';
 
   int _stripeOf(String key) => keyHash(key) & (_stripeCount - 1);
 
@@ -2484,8 +2484,10 @@ class FileSystemBackend
     );
   }
 
-  /// Removes every object and the whole reserved space, strangers included,
-  /// and leaves the bucket at this build's format mark. A volume that cannot
+  /// Removes every object and the reserved space, strangers included, except
+  /// the lock files and the owners folder that live instances hold; the commit
+  /// counter is kept and counts this clear. Leaves the bucket at this build's
+  /// format mark. A volume that cannot
   /// be removed stays and is named in one [VolumeInUseError] after everything
   /// else is gone. A store whose format mark is newer than this build is
   /// refused with [IncompatibleStoreError] before anything changes: this build
@@ -2496,6 +2498,12 @@ class FileSystemBackend
     checkNotDisposed();
     if (!await _os.folderExists(_baseDir)) return;
     await _startOpening();
+    // The mark goes with the reserved space; its minor is read first, so the
+    // clear keeps a minor a later build wrote.
+    final storedMinor = (await readFileSystemFormatMark(
+      _os,
+      _reservedFolder,
+    )).minor;
     final refused = <String>[];
     for (final key in await _volumeKeys('')) {
       try {
@@ -2514,7 +2522,8 @@ class FileSystemBackend
             ifAbsent: () {},
             () async {
               await _deletePrefix('');
-              await _clearReserved(refused);
+              await _os.clearingReserved(() => _clearReserved(refused));
+              await _countCommit();
             },
           ),
         );
@@ -2522,13 +2531,13 @@ class FileSystemBackend
         _reports.unknown('');
       }
     });
-    _own = 0;
     _forgetStore();
     if (await _os.folderExists(_baseDir)) {
       if (!await _os.folderExists(_reservedFolder)) {
         await _os.createFolder(_reservedFolder);
       }
       await _ownership();
+      final minor = storedMinor > _markMinor ? storedMinor : _markMinor;
       await _writeTyped(
         '',
         () => writeFileSystemFormatMark(
@@ -2537,30 +2546,21 @@ class FileSystemBackend
           version: fileSystemFormatVersion,
           born: fileSystemFormatVersion,
           tempName: _tempName(),
-          minor: _markMinor,
+          minor: minor,
           durability: durability,
         ),
       );
       _formatMarked = true;
-      _storeMinor = _markMinor;
+      _storeMinor = minor;
       _storeBorn = fileSystemFormatVersion;
       _storeCarried = Carried.none;
     }
     if (refused.isNotEmpty) throw VolumeInUseError(refused);
   }
 
-  /// Whether the current file-system spec lists the entry [name] of the
-  /// reserved folder.
-  static bool _listedInReserved(String name) =>
-      ruleFor(
-        formatSpecs['file_system']!.last,
-        '${keys.reservedFolderName}/$name',
-      ) !=
-      null;
-
-  /// Removes everything in the reserved folder that the spec lists, except the
-  /// lock and owner files live instances hold, keeping the folders of refused
-  /// volumes. A name the spec does not list is left where it is.
+  /// Removes everything in the reserved folder except the lock files and the
+  /// owners folder, which live instances hold, and the commit counter, which
+  /// the clear raises instead, keeping the folders of refused volumes.
   Future<void> _clearReserved(List<String> refused) async {
     if (!await _os.folderExists(_reservedFolder)) return;
     final changed = <String>{};
@@ -2571,9 +2571,9 @@ class FileSystemBackend
       recursive: false,
     )) {
       final name = nameOf(entry.path);
-      if (name == 'locks' || name == _ownersFolderName) continue;
-      // A name the spec does not list is a newer minor's: it is left alone.
-      if (!_listedInReserved(name)) continue;
+      if (name == 'locks' || name == _ownersFolderName || name == _clockName) {
+        continue;
+      }
       if (entry.isFile) {
         files.add(entry.path);
       } else if (name == _volumesFolderName && kept.isNotEmpty) {
@@ -4053,6 +4053,7 @@ class FileSystemBackend
         final fresh = '${_volumeFolder(key)}/.v${_randomTempName()}';
         await _os.createFolder(fresh);
         await _flushChain(fresh);
+        await _countCommit();
         return fresh;
       });
     });
@@ -4139,6 +4140,7 @@ class FileSystemBackend
           for (final incarnation in await _incarnationsOf(key)) {
             trashed.add(await _trashIncarnation(key, incarnation));
           }
+          if (trashed.isNotEmpty) await _countCommit();
         }),
       );
     } finally {
@@ -4222,6 +4224,7 @@ class FileSystemBackend
       try {
         await dest._underVolumeLock(() async {
           await dest._adopt(staging, destKey);
+          await dest._countCommit();
         });
       } catch (error, stack) {
         await dest._discardStaging(staging);
@@ -4414,8 +4417,10 @@ class FileSystemBackend
           if (now == null) throw ObjectNotFoundError(key);
           if (now != crossing) throw VolumeInUseError([key]);
           await dest._adopt(copy, destKey);
+          await dest._countCommit();
           try {
             trashed.add((this, await _trashIncarnation(key, crossing)));
+            await _countCommit();
           } on VolumeInUseError catch (error, stack) {
             // The source cannot go from under an engine: take the committed
             // copy back, so the move has changed nothing.
@@ -4436,7 +4441,15 @@ class FileSystemBackend
     }
   }
 
-  /// The move of [_volumeMoveTo], run holding the volume lock of both buckets:
+  /// Counts a move: one change of this bucket, and one of [dest] when it is
+  /// another bucket. A move within one bucket counts once.
+  Future<void> _countMove(FileSystemBackend dest) async {
+    await _countCommit();
+    if (identical(dest, this) || await _isSameFolder(dest)) return;
+    await dest._countCommit();
+  }
+
+  /// The move of `_volumeMoveTo`, run holding the volume lock of both buckets:
   /// one rename of the incarnation folder to a new incarnation under [destKey].
   /// Answers null when it is done, and the path of the source's incarnation
   /// when the system says the two folders are on different filesystems and
@@ -4465,6 +4478,7 @@ class FileSystemBackend
     await _flushFolders({parentOf(source)});
     await dest._flushFolders({folder});
     await _removeEmptyKeyFolders(key);
+    await _countMove(dest);
     return null;
   }
 

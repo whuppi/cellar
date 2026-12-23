@@ -533,6 +533,7 @@ void runIndexedDbCommitBattery() {
         _restorePatches();
         expect(await volumes.keys(''), ['db/a']);
         expect(await _storeKeys(databaseName, 'reserved'), [
+          'commits',
           'format',
           'volumes/db/a',
         ]);
@@ -674,6 +675,7 @@ void runIndexedDbCommitBattery() {
         _restorePatches();
         expect(await volumes.keys(''), isEmpty);
         expect(await _storeKeys(databaseName, 'reserved'), [
+          'commits',
           'format',
           'volumes/.tombstone/${volume.databaseName}',
         ]);

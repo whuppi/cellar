@@ -182,7 +182,11 @@ class IndexedDbBackend
     final keys = await _raw.volumeKeys('');
     final tombstones = await _raw.tombstones();
     for (final key in keys) {
-      await _volumeDelete(key);
+      try {
+        await _volumeDelete(key);
+      } on CorruptedMetadataError {
+        // A volume of a form this build cannot read stays for the clear below.
+      }
     }
     for (final tombstone in tombstones) {
       await _discardAny(tombstone.name, tombstone.form);

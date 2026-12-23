@@ -734,7 +734,9 @@ class EncryptedBackend
   /// can't even parse means the object can't be decrypted at all — surface
   /// that as corruption instead of quietly reporting ciphertext size.
   Future<ObjectInfo> _asSeenInfo(ObjectInfo info) async {
-    if (info.metadata[metaEncrypted] != 'true') return info;
+    if (info.metadata[metaEncrypted] != 'true') {
+      return info.copyWith(metadata: withoutCellarNames(info.metadata));
+    }
     final named = _namedSize(info, strict: true);
     if (named != null) return _asSeen(info, size: named);
     final g = await _resolveGeometry(info.key, info);
@@ -764,17 +766,22 @@ class EncryptedBackend
 
   /// [info] as a caller sees it: an encrypted object's metadata holds only
   /// what the caller wrote, since [encryptedMetadataNames] are this layer's
-  /// own, and [ObjectInfo.encrypted] says what they said.
-  /// [size] replaces the stored (ciphertext) size.
+  /// own and every name cellar keeps is left out, and [ObjectInfo.encrypted]
+  /// says what they said. [size] replaces the stored (ciphertext) size.
   ObjectInfo _asSeen(ObjectInfo info, {required int size}) => info.copyWith(
     size: size,
     metadata: _withoutOwnNames(info.metadata),
     encrypted: true,
   );
 
+  /// [metadata] without the names this layer keeps and the names cellar keeps
+  /// (see [isCellarName]): what a caller of the object sees, and what a new
+  /// copy of its bytes starts with.
   Map<String, String> _withoutOwnNames(Map<String, String> metadata) => {
     for (final entry in metadata.entries)
-      if (!encryptedMetadataNames.contains(entry.key)) entry.key: entry.value,
+      if (!encryptedMetadataNames.contains(entry.key) &&
+          !isCellarName(entry.key))
+        entry.key: entry.value,
   };
 
   /// Refuses a name this layer keeps in the record: the record is written
@@ -1037,20 +1044,23 @@ class EncryptedBackend
     // [encryptedMetadataNames] — leaving readStream, readRange, and head
     // unable to tell the object is encrypted, handing back ciphertext as
     // plaintext. The head and the update are one step of the key's queue.
+    // The names cellar keeps that a caller does not see (a later build's) are
+    // carried from the stored record too, encrypted or not.
     return _queue.run(key, () async {
       final info = await _inner.head(key);
+      final kept = cellarNamesOf(info?.metadata ?? const {});
       if (info == null || info.metadata[metaEncrypted] != 'true') {
         return _inner.replaceMetadata(
           key,
           contentType: contentType,
-          metadata: metadata,
+          metadata: {...metadata, ...kept},
           ifMatch: ifMatch,
         );
       }
       return _inner.replaceMetadata(
         key,
         contentType: contentType,
-        metadata: {...metadata, ..._copiedNames(info.metadata)},
+        metadata: {...metadata, ...kept, ..._copiedNames(info.metadata)},
         ifMatch: ifMatch,
       );
     });

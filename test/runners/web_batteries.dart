@@ -54,6 +54,7 @@ import '../format/door_battery.dart';
 import '../format/file_system_names_battery.dart';
 import '../format/name_check_battery.dart';
 import '../format/record_build_battery.dart';
+import '../batteries/rev_law_battery.dart';
 import '../format/store_validator_battery.dart';
 import '../batteries/persistence_battery.dart';
 import '../batteries/rethrow_battery.dart';
@@ -120,6 +121,14 @@ void runWebBatteries() {
   );
   // ── The same contract runs, byte-identical to the VM ──
   runStorageBackendConformance('InMemoryBackend', create: InMemoryBackend.new);
+  runRevLaw('InMemoryBackend', InMemoryBackend.new);
+  runRevLaw('PartStoreBackend', () => partStoreBackend(partSize: 1024));
+  runRevLaw(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(
+      databaseName: 'cellar_rev_${DateTime.now().microsecondsSinceEpoch}',
+    ),
+  );
   for (final limit in [1024, 400 * 1024, 1024 * 1024]) {
     runStorageBackendConformance(
       'PartStoreBackend on a capped fake of $limit bytes',

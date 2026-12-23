@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
@@ -184,6 +185,110 @@ void registerFileSystemClockTests() {
         expect(await fileSystemBackendReadClock(backend), 2);
       },
     );
+
+    test('a volume created, copied, moved or deleted counts one each, and a '
+        'stamp counts none', () async {
+      await backend.write('r', _bytes(5, 1));
+      final volumes = backend.capabilities.volumes!;
+      await expectDelta('a volume created', 1, () => volumes.create('db/a'));
+      await expectDelta(
+        'a volume copied',
+        1,
+        () => volumes.copyTo('db/a', volumes, 'db/b'),
+      );
+      await expectDelta(
+        'a volume moved',
+        1,
+        () => volumes.moveTo('db/b', volumes, 'db/c'),
+      );
+      await expectDelta('a volume deleted', 1, () => volumes.delete('db/c'));
+      await expectDelta(
+        'a stamp',
+        0,
+        () async => backend.capabilities.ageStamps!.stamp(
+          'r',
+          agedFrom: DateTime.utc(2025),
+          ifMatch: (await backend.head('r'))!.etag!,
+        ),
+      );
+    });
+
+    test(
+      'a volume moved to another bucket is one change of each bucket: a live '
+      'instance of either sees its mark move',
+      () async {
+        final source = fileSystemBackendWithSeams('/src', os: disk);
+        final target = fileSystemBackendWithSeams('/dst', os: disk);
+        await source.write('r', _bytes(5, 1));
+        await source.capabilities.volumes!.create('db/a');
+        final liveSource = fileSystemBackendWithSeams('/src', os: disk);
+        final liveTarget = fileSystemBackendWithSeams('/dst', os: disk);
+        final sourceBefore = await liveSource.mark();
+        final targetBefore = await liveTarget.mark();
+
+        await source.capabilities.volumes!.moveTo(
+          'db/a',
+          target.capabilities.volumes!,
+          'db/a',
+        );
+
+        expect(
+          await liveSource.mark() - sourceBefore,
+          1,
+          reason: 'the source lost a volume and its count did not move',
+        );
+        expect(
+          await liveTarget.mark() - targetBefore,
+          1,
+          reason: 'the target gained a volume and its count did not move',
+        );
+      },
+    );
+
+    test(
+      'a clear keeps the minor a later build wrote into the format mark',
+      () async {
+        await backend.write('a', _bytes(5, 1));
+        await disk.writeFile(
+          '/store/.cellar/format',
+          Uint8List.fromList(
+            utf8.encode(jsonEncode({'v': 2, 'born': 2, 'minor': 1})),
+          ),
+        );
+
+        await backend.clear();
+
+        final mark = jsonDecode(
+          utf8.decode(await disk.readFile('/store/.cellar/format')),
+        ) as Map<String, Object?>;
+        expect(mark['minor'], 1, reason: 'the clear lowered the minor');
+      },
+    );
+
+    test('a clear by another instance raises the count and keeps it: the mark '
+        'of a live instance never goes back to an older value', () async {
+      final other = fileSystemBackendWithSeams('/store', os: disk);
+      await backend.write('a', _bytes(5, 1));
+      await backend.write('b', _bytes(5, 2));
+      await backend.write('c', _bytes(5, 3));
+      final before = await backend.mark();
+
+      await other.clear();
+      expect(
+        await backend.mark(),
+        greaterThanOrEqualTo(before),
+        reason: 'the clear took the count back',
+      );
+
+      for (var i = 0; i < 3; i++) {
+        await other.write('n$i', _bytes(5, 4));
+      }
+      expect(
+        await backend.mark(),
+        greaterThan(before),
+        reason: 'the commits after the clear did not pass the older count',
+      );
+    });
   });
 
   group('the temp of a body at each durability', () {

@@ -123,16 +123,35 @@ void registerFileSystemStrangerTests() {
     await backend.capabilities.leftovers!.sweep();
     await expectStrangersIntact();
 
-    // The explicit clear of the whole bucket removes the objects and cellar's
-    // own reserved files. A name in the reserved folder that this build's spec
-    // does not list is a newer minor's, and it survives the clear too.
+    // The explicit clear of the whole bucket removes the objects and the whole
+    // reserved space, strangers included, except the lock files and the owners
+    // folder that live instances hold. The commit counter is kept: a clear
+    // raises it, so no instance reads an older count again.
     await cellar.clearBucket('main');
     await expectLater(cellar.listKeys(''), completion(isEmpty));
+    for (final entry in strangers.entries) {
+      expect(
+        File('${reserved.path}/${entry.key}').existsSync(),
+        isFalse,
+        reason: '${entry.key} survived clearBucket',
+      );
+    }
+    for (final folderPath in folders) {
+      expect(
+        Directory('${reserved.path}/$folderPath').existsSync(),
+        isFalse,
+        reason: '$folderPath survived clearBucket',
+      );
+    }
     expect(
       File('${reserved.path}/clock').existsSync(),
-      isFalse,
-      reason: 'cellar\'s clock survived clearBucket',
+      isTrue,
+      reason: 'the commit counter was removed by clearBucket',
     );
-    await expectStrangersIntact();
+    expect(
+      Directory('${reserved.path}/locks').existsSync(),
+      isTrue,
+      reason: 'the lock files were removed by clearBucket',
+    );
   }, timeout: t(60));
 }

@@ -725,6 +725,58 @@ void registerFileSystemSidecarTests() {
     );
   });
 
+  group(
+    'a crash before the rename keeps an unknown field of the old entry',
+    () {
+      test(
+        'in every state the crash leaves, the old entry keeps the field',
+        () async {
+          final oldBytes = Uint8List.fromList([1, 2, 3]);
+          final newBytes = Uint8List.fromList([4, 5, 6, 7]);
+          for (var kill = 1; kill <= 12; kill++) {
+            final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
+            final backend = fileSystemBackendWithSeams('/store', os: disk);
+            await backend.write(
+              'k',
+              oldBytes,
+              const WriteOptions(contentType: 'old/t', metadata: {'m': '1'}),
+            );
+            final json = (jsonDecode(
+              utf8.decode(await disk.readFile('/store/k.meta.json')),
+            ) as Map).cast<String, Object?>()..['futureField'] = 'kept';
+            await disk.writeFile(
+              '/store/k.meta.json',
+              Uint8List.fromList(utf8.encode(jsonEncode(json))),
+            );
+            disk.settle();
+
+            disk.failAt(kill);
+            try {
+              await backend.write(
+                'k',
+                newBytes,
+                const WriteOptions(contentType: 'new/t', metadata: {'m': '2'}),
+              );
+            } on Object {
+              // The crash, or a write that finished before the kill point.
+            }
+            for (final state in disk.crashStates()) {
+              if (!await state.fileExists('/store/k.meta.json')) continue;
+              final sidecar = utf8.decode(
+                await state.readFile('/store/k.meta.json'),
+              );
+              expect(
+                sidecar,
+                contains('"futureField":"kept"'),
+                reason: 'the field was lost at kill $kill',
+              );
+            }
+          }
+        },
+      );
+    },
+  );
+
   group('F3: a sidecar field this build does not know', () {
     final when = DateTime.utc(2026, 1, 1, 12);
     late VolatileFileSystem disk;

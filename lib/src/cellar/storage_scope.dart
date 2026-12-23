@@ -16,6 +16,7 @@ import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/object_materializer.dart';
 import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
+import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/core/storage_persistence.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/volume.dart';
@@ -222,15 +223,16 @@ class StorageScope {
 
   /// Strip the tenant prefix off a backend-returned [ObjectInfo], so
   /// results speak the same scope-relative keys callers write with —
-  /// a listed key must round-trip into [read] unchanged. No-op when
-  /// [keyPrefix] is null.
+  /// a listed key must round-trip into [read] unchanged. The names cellar
+  /// keeps are left out of its metadata: the caller never sees them.
   ObjectInfo _unscoped(ObjectInfo info) {
+    final visible = info.copyWith(metadata: withoutCellarNames(info.metadata));
     final p = keyPrefix;
-    if (p == null) return info;
+    if (p == null) return visible;
     final scoped = '$p/';
-    return info.key.startsWith(scoped)
-        ? info.copyWith(key: info.key.substring(scoped.length))
-        : info;
+    return visible.key.startsWith(scoped)
+        ? visible.copyWith(key: visible.key.substring(scoped.length))
+        : visible;
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -371,12 +373,64 @@ class StorageScope {
     validateKey(key);
     validateMetadata(metadata);
     return _forCaller(
-      () => _backend.replaceMetadata(
+      () => _replaceKeepingCellarNames(
         backendKey(key),
         contentType: contentType,
         metadata: metadata,
         ifMatch: ifMatch,
       ),
+    );
+  }
+
+  /// Replaces the metadata of the backend key [full] with [metadata] and the
+  /// names cellar keeps in its stored record, which the caller never sees and
+  /// a change of the caller's must not lose. The record is read first. With
+  /// conditions the write is conditional on the etag read, and a change
+  /// between the two reads again, at most [_patchAttempts] times, and then
+  /// writes without a condition.
+  Future<void> _replaceKeepingCellarNames(
+    String full, {
+    String? contentType,
+    required Map<String, String> metadata,
+    String? ifMatch,
+  }) async {
+    if (ifMatch != null || !_backend.capabilities.conditions) {
+      final info = await _backend.head(full);
+      return _backend.replaceMetadata(
+        full,
+        contentType: contentType,
+        metadata: {...metadata, ...cellarNamesOf(info?.metadata ?? const {})},
+        ifMatch: ifMatch,
+      );
+    }
+    var kept = const <String, String>{};
+    for (var attempt = 0; attempt < _patchAttempts; attempt++) {
+      final info = await _backend.head(full);
+      if (info == null) {
+        return _backend.replaceMetadata(
+          full,
+          contentType: contentType,
+          metadata: metadata,
+        );
+      }
+      kept = cellarNamesOf(info.metadata);
+      try {
+        return await _backend.replaceMetadata(
+          full,
+          contentType: contentType,
+          metadata: {...metadata, ...kept},
+          ifMatch: info.etag,
+        );
+      } on PreconditionFailedError {
+        continue;
+      }
+    }
+    // Contention never refuses an unconditional metadata change: the last
+    // attempt's names go with the write, as a plain change keeps the last one.
+    return _backend.replaceMetadata(
+      full,
+      contentType: contentType,
+      metadata: {...metadata, ...kept},
     );
   }
 
@@ -416,19 +470,26 @@ class StorageScope {
     if (ifMatch != null && !conditions) {
       throw conditionsMissing(key, _backend.runtimeType.toString());
     }
+    final full = backendKey(key);
+    // The stored record, names cellar keeps included: they are not removable
+    // by [remove] and so the change carries them.
+    Future<ObjectInfo?> stored() => _forCaller(() => _backend.head(full));
     Future<void> change(ObjectInfo info, {required String? matching}) =>
-        replaceMetadata(
-          key,
-          contentType: info.contentType,
-          metadata: {
-            for (final entry in info.metadata.entries)
-              if (!remove.contains(entry.key)) entry.key: entry.value,
-            ...set,
-          },
-          ifMatch: matching,
+        _forCaller(
+          () => _backend.replaceMetadata(
+            full,
+            contentType: info.contentType,
+            metadata: {
+              for (final entry in info.metadata.entries)
+                if (isCellarName(entry.key) || !remove.contains(entry.key))
+                  entry.key: entry.value,
+              ...set,
+            },
+            ifMatch: matching,
+          ),
         );
     if (ifMatch != null) {
-      final info = await head(key);
+      final info = await stored();
       if (info == null || info.etag != ifMatch) {
         throw PreconditionFailedError(
           key,
@@ -439,12 +500,12 @@ class StorageScope {
       return change(info, matching: ifMatch);
     }
     if (!conditions) {
-      final info = await head(key);
+      final info = await stored();
       if (info == null) throw ObjectNotFoundError(key);
       return change(info, matching: null);
     }
     for (var attempt = 0; attempt < _patchAttempts; attempt++) {
-      final info = await head(key);
+      final info = await stored();
       if (info == null) throw ObjectNotFoundError(key);
       try {
         return await change(info, matching: info.etag);

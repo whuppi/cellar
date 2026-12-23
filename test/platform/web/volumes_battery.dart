@@ -1597,8 +1597,8 @@ void runVolumesBattery() {
         },
       );
 
-      test('no object listing sees a volume or a tombstone, and a change of '
-          'the registry is no commit', () async {
+      test('no object listing sees a volume or a tombstone, and each change of '
+          'the registry is one commit', () async {
         await backend.write('o', Uint8List(3));
         final marks = backend.capabilities.otherWriters!;
         final other = open(databaseName);
@@ -1613,7 +1613,8 @@ void runVolumesBattery() {
         expect([for (final info in await backend.list('')) info.key], ['o']);
         final page = await backend.listPage('', limit: 10);
         expect([for (final e in page.entries) e.key], ['o']);
-        expect(await other.capabilities.otherWriters!.mark(), before);
+        // Create, create, move, delete, delete: five changes of the registry.
+        expect(await other.capabilities.otherWriters!.mark(), before + 5);
         expect(marks, isNotNull);
       });
     });

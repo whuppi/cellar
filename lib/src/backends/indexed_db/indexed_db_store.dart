@@ -655,10 +655,7 @@ class _RawIndexedDbBackend
         if (counts) {
           final reserved = tx.store(indexedDbReservedStore);
           tx.read(reserved.get(indexedDbCommitsKey.toJS), (current) {
-            final count = current == null
-                ? 0
-                : wholeNumberOf(current.dartify()) ??
-                      (current as JSNumber).toDartInt;
+            final count = _commitsOf(current);
             tx.put(
               indexedDbReservedStore,
               (count + 1).toJS,
@@ -667,10 +664,15 @@ class _RawIndexedDbBackend
           });
         }
         if (writeMark) {
-          tx.put(
-            indexedDbReservedStore,
-            _formatMark(),
-            indexedDbFormatKey.toJS,
+          tx.read(
+            tx.store(indexedDbReservedStore).get(indexedDbFormatKey.toJS),
+            (row) {
+              tx.put(
+                indexedDbReservedStore,
+                _formatMarkOver(row),
+                indexedDbFormatKey.toJS,
+              );
+            },
           );
         }
         return body(tx);
@@ -752,6 +754,30 @@ class _RawIndexedDbBackend
           ).jsify()
           as JSObject;
 
+  /// The commits a counter row holds, read in a transaction that changes it. A
+  /// value that is no whole number of 0 or more counts as 0, so a damaged
+  /// counter never stops a write, a count or a clear.
+  static int _commitsOf(JSAny? row) {
+    if (row == null) return 0;
+    final count = wholeNumberOf(row.dartify());
+    return count == null || count < 0 ? 0 : count;
+  }
+
+  /// The format mark a transaction puts over the row it read, so a newer minor
+  /// and the fields of a newer mark that another instance wrote since this one
+  /// opened survive. A row that is gone gets this build's mark.
+  JSObject _formatMarkOver(JSAny? row) {
+    if (row == null) return _formatMark();
+    const key = '$indexedDbReservedStore/$indexedDbFormatKey';
+    final mark = readIndexedDbFormatMark((row as JSObject).dartify(), key: key);
+    return encodeIndexedDbFormatMark(
+          born: mark.born,
+          minor: indexedDbMarkMinor(mark.minor),
+          carried: mark.carried,
+        ).jsify()
+        as JSObject;
+  }
+
   /// Reads the format mark and refuses a store newer than this build. A
   /// missing mark reads as version 1, as on the file system; a present row
   /// that cannot be read throws CorruptedMetadataError.
@@ -791,10 +817,7 @@ class _RawIndexedDbBackend
         tx.read(
           tx.store(indexedDbReservedStore).get(indexedDbCommitsKey.toJS),
           (current) {
-            count = current == null
-                ? 0
-                : wholeNumberOf(current.dartify()) ??
-                      (current as JSNumber).toDartInt;
+            count = _commitsOf(current);
           },
         );
       },
@@ -1969,8 +1992,9 @@ class _RawIndexedDbBackend
     await sweepGenerations();
   }
 
-  /// Removes every row of every store, writes the current format mark and
-  /// sweeps the parts no record names. A held generation's parts stay for its
+  /// Removes every row of every store except the commit counter, which the
+  /// clear raises; writes the current format mark and sweeps the parts no
+  /// record names. A held generation's parts stay for its
   /// reader and go when it lets go.
   Future<void> clearStore() async {
     checkNotDisposed();
@@ -1996,11 +2020,29 @@ class _RawIndexedDbBackend
           '',
           (tx) {
             tx.clear(indexedDbObjectsStore);
-            tx.clear(indexedDbReservedStore);
-            tx.put(
-              indexedDbReservedStore,
-              _formatMark(),
-              indexedDbFormatKey.toJS,
+            // The commit counter is kept and counts this clear, so no instance
+            // reads an older count again. Every other reserved row goes.
+            tx.read(
+              tx.store(indexedDbReservedStore).get(indexedDbCommitsKey.toJS),
+              (current) {
+                final count = _commitsOf(current);
+                tx.read(
+                  tx.store(indexedDbReservedStore).get(indexedDbFormatKey.toJS),
+                  (row) {
+                    tx.clear(indexedDbReservedStore);
+                    tx.put(
+                      indexedDbReservedStore,
+                      (count + 1).toJS,
+                      indexedDbCommitsKey.toJS,
+                    );
+                    tx.put(
+                      indexedDbReservedStore,
+                      _formatMarkOver(row),
+                      indexedDbFormatKey.toJS,
+                    );
+                  },
+                );
+              },
             );
             for (final space in oldSpaces) {
               tx.clear(space);
@@ -2013,7 +2055,7 @@ class _RawIndexedDbBackend
     } finally {
       _reports.unknown('');
     }
-    _own = 0;
+    _own++;
     _formatMarked = true;
     _born = indexedDbFormatVersion;
     _markCarried = Carried.none;
@@ -2902,7 +2944,7 @@ class _RawIndexedDbBackend
           rowKey.toJS,
         );
       });
-    }, counts: false);
+    });
     return made!;
   }
 
@@ -2941,7 +2983,7 @@ class _RawIndexedDbBackend
           _tombstoneRowKey(found.name).toJS,
         );
       });
-    }, counts: false);
+    });
     return deleted;
   }
 
@@ -2974,7 +3016,6 @@ class _RawIndexedDbBackend
         });
       });
     },
-    counts: false,
   );
 
   Future<void> putTombstone(String name, String key, VolumeForm form) =>
@@ -3029,7 +3070,7 @@ class _RawIndexedDbBackend
         tx.delete(indexedDbReservedStore, tombstoneKey.toJS);
       });
     });
-  }, counts: false);
+  });
 
   Future<List<({String name, bool copy, DateTime putAt, VolumeForm form})>>
   tombstones() => _reading('', () async {
@@ -3042,13 +3083,18 @@ class _RawIndexedDbBackend
         (await _readRequest(store.getAll(range), ''))! as JSArray<JSAny?>;
     final dartKeys = keys.toDart;
     final dartValues = values.toDart;
-    return [
-      for (var i = 0; i < dartKeys.length; i++)
-        _parseTombstone(
-          (dartKeys[i]! as JSString).toDart.substring(prefix.length),
-          dartValues[i]!,
-        ),
-    ];
+    final found =
+        <({String name, bool copy, DateTime putAt, VolumeForm form})>[];
+    for (var i = 0; i < dartKeys.length; i++) {
+      final name = (dartKeys[i]! as JSString).toDart.substring(prefix.length);
+      try {
+        found.add(_parseTombstone(name, dartValues[i]!));
+      } on CorruptedMetadataError {
+        // A row of a form this build cannot read stays where it is: the sweep
+        // goes on past it, and a clear removes it with the rest.
+      }
+    }
+    return found;
   });
 
   Future<bool> hasTombstone(String name) => _reading('', () async {

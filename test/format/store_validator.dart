@@ -26,11 +26,13 @@ typedef NameVerdict = ({
 /// Holds [names] of a store to [spec]: each name matches exactly one rule of
 /// the spec, a name matching two is a problem, and a name matching none is
 /// foreign, unless it lies under one of [reservedPrefixes], where it is a
-/// problem.
+/// problem, unless the caller names it in [strangers]: a name a later minor
+/// wrote under a reserved prefix, which an older build leaves alone.
 NameVerdict validateNames(
   StoreSpec spec,
   List<String> names, {
   required List<String> reservedPrefixes,
+  List<String> strangers = const [],
 }) {
   final problems = <String>[];
   final matched = <String, NameRule>{};
@@ -47,7 +49,8 @@ NameVerdict validateNames(
         '$name matches ${hits.length} rules: '
         '${hits.map((rule) => rule.id).join(', ')}',
       );
-    } else if (reservedPrefixes.any(name.startsWith)) {
+    } else if (reservedPrefixes.any(name.startsWith) &&
+        !strangers.contains(name)) {
       problems.add('$name lies under a reserved folder and matches no rule');
     } else {
       foreign.add(name);

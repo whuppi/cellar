@@ -1072,6 +1072,12 @@ class PartStoreBackend
   Future<void> clear() async {
     checkNotDisposed();
     await _checkMark(create: false);
+    // The mark goes with the records; it is written back after them, with the
+    // minor and the fields a later build wrote into it.
+    final stored = await _store.readRecord(partStoreFormatMarkKey);
+    final existing = stored == null
+        ? null
+        : decodePartStoreFormatMark(stored.value);
     _reports.unknown('');
     try {
       await _queue.runPrefix('', () async {
@@ -1108,6 +1114,15 @@ class PartStoreBackend
     _reads.clear();
     _markKnown = false;
     _markWritten = false;
+    if (existing != null) {
+      await _store.writeRecord(
+        partStoreFormatMarkKey,
+        encodePartStoreFormatMark(existing: existing),
+        ifAbsent: _conditional,
+      );
+      _markKnown = true;
+      _markWritten = true;
+    }
   }
 
   // ── List ────────────────────────────────────────────────────────────

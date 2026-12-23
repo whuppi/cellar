@@ -39,3 +39,19 @@ const Set<String> reservedMetadataNames = {...encryptedMetadataNames};
 /// A prefix reserved for names cellar adds in later versions. The
 /// application cannot use a name that begins with it.
 const String reservedMetadataPrefix = 'cellar.';
+
+/// Whether [name] is one cellar keeps: it begins with [reservedMetadataPrefix],
+/// including a name a later version adds that this build does not list.
+bool isCellarName(String name) => name.startsWith(reservedMetadataPrefix);
+
+/// The entries of [metadata] whose names cellar keeps (see [isCellarName]).
+Map<String, String> cellarNamesOf(Map<String, String> metadata) => {
+  for (final entry in metadata.entries)
+    if (isCellarName(entry.key)) entry.key: entry.value,
+};
+
+/// [metadata] without the names cellar keeps (see [isCellarName]).
+Map<String, String> withoutCellarNames(Map<String, String> metadata) => {
+  for (final entry in metadata.entries)
+    if (!isCellarName(entry.key)) entry.key: entry.value,
+};
