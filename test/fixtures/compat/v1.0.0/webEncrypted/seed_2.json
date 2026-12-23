@@ -1,0 +1,38 @@
+{
+  "seed": 2,
+  "first": 0,
+  "answers": [
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "bytes size=200000 fnv=4840116e mur=b0f384bf",
+      "defect": null
+    },
+    {
+      "text": "keys f/moved,f/streamed",
+      "defect": null
+    }
+  ],
+  "interrupted": [
+    {
+      "key": "interrupted/new",
+      "error": "StateError"
+    },
+    {
+      "key": "f/moved",
+      "error": "StateError"
+    }
+  ],
+  "maxBody": 200000,
+  "dump": "f/moved size=200000 type=- meta={} fnv=4840116e mur=b0f384bf\nf/streamed size=130000 type=application/octet-stream meta={n=1} fnv=20d69447 mur=0466969d"
+}

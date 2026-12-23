@@ -404,7 +404,10 @@ const List<ModelDefect> api1ChunkedKnownDefects = [ConflictingChunkedWrite()];
 /// The table the release's [stack] follows: the chunked table for `chunked`, the
 /// encrypted table for `encrypted`, the plain table for the rest.
 List<ModelDefect> api1KnownDefectsFor(String stack) => switch (stack) {
-  'chunked' || 'chunked64' => api1ChunkedKnownDefects,
+  'chunked' ||
+  'chunked64' ||
+  'webPlain' ||
+  'webChunk64' => api1ChunkedKnownDefects,
   'encrypted' => api1EncryptedKnownDefects,
   // The table of the chunk layer under encryption, from the evidence of its runs: a
   // zero-byte write is unreadable even when the chunk layer accepted it with a conflict
@@ -412,7 +415,7 @@ List<ModelDefect> api1KnownDefectsFor(String stack) => switch (stack) {
   // accepts a conflicting write (D3). D1, D2 and D5 are not shown on this stack
   // (tlogs/conditions-*.log): D2 is absent (the encrypted copy takes the source's
   // metadata), and the rest are tested before they are listed.
-  'chunkedEncrypted' => [
+  'chunkedEncrypted' || 'webEncrypted' => [
     EmptyEncryptedStream(conflictsAccepted: true),
     ...api1ChunkedKnownDefects,
   ],

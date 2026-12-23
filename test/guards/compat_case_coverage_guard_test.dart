@@ -15,6 +15,7 @@ import 'package:test/test.dart';
 import '../../tool/compat/core/fixture_plan.dart';
 import '../../tool/compat/core/fixture_stacks.dart';
 import '../../tool/compat/core/ops.dart';
+import '../../tool/compat/core/web_encrypted_plan.dart';
 
 /// One committed run: the stack its fixture was written under, and its ops.
 final class _Run {
@@ -265,9 +266,13 @@ List<_Run> _committedRuns() {
     final seed = int.parse(match.group(1)!);
     final parts = file.path.split('/');
     final stack = parts[parts.length - 2];
-    runs.add(
-      _Run(stack, generateOps(seed, fixtureTotalOps, mix: opMixOfSeed(seed))),
-    );
+    // The encrypted web runs are planned, not seeded; the raw web run has no ops.
+    final ops = switch (stack) {
+      'webEncrypted' => webEncryptedPlan(seed),
+      'webRaw' => const <Op>[],
+      _ => generateOps(seed, fixtureTotalOps, mix: opMixOfSeed(seed)),
+    };
+    runs.add(_Run(stack, ops));
   }
   return runs;
 }
@@ -289,6 +294,26 @@ void main() {
       missing,
       isEmpty,
       reason: 'no committed fixture holds these cases:\n${missing.join('\n')}',
+    );
+  });
+
+  test('every row of the encrypted web table is held by a committed run', () {
+    final runs = _committedRuns()
+        .where((run) => run.stack == 'webEncrypted')
+        .toList();
+    expect(runs, isNotEmpty, reason: 'no committed encrypted web run');
+    final missing = <String>[];
+    final report = StringBuffer('encrypted web runs: ${runs.length}\n');
+    for (final (name, holds) in webEncryptedCases) {
+      final count = runs.where((run) => holds(run.ops)).length;
+      report.writeln('${count.toString().padLeft(3)} runs  $name');
+      if (count == 0) missing.add(name);
+    }
+    stdout.write(report);
+    expect(
+      missing,
+      isEmpty,
+      reason: 'no committed encrypted web run holds:\n${missing.join('\n')}',
     );
   });
 }

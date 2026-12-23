@@ -112,14 +112,22 @@ String dumpLine(
 /// What one op answered: its text, and for a read the bytes themselves, so that
 /// a read is compared byte for byte.
 final class Answer {
-  const Answer(this.text, [this.bytes]) : defectId = null;
+  const Answer(this.text, [this.bytes]) : defectId = null, detail = null;
 
   /// An answer a known defect of a release gives: the error the release throws,
   /// marked with the defect's id.
-  const Answer.defect(this.text, this.defectId) : bytes = null;
+  const Answer.defect(this.text, this.defectId) : bytes = null, detail = null;
+
+  /// An error a store threw: [text] is the answer, and [detail] says what the
+  /// error carries in full, its cause included. The detail is for a failure
+  /// report and never compared.
+  const Answer.thrown(this.text, this.detail) : bytes = null, defectId = null;
 
   /// The text of the answer, the same text a model and a backend both give.
   final String text;
+
+  /// What a thrown error says in full, or null for an answer that is no error.
+  final String? detail;
 
   /// The bytes of a read, or null for any other op.
   final Uint8List? bytes;

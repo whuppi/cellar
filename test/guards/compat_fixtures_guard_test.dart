@@ -24,6 +24,9 @@ const _root = 'test/fixtures/compat';
 const _maxPack = 512 * 1024;
 const _maxFolder = 8 * 1024 * 1024;
 
+/// The file endings the fixture folder may hold: each is counted by the size caps.
+const _counted = ['.cellarpack.gz', '.idb.json.gz', '.json'];
+
 /// The bytes of [path] at [ref], or null when the ref has no such file.
 Uint8List? _gitBytes(String ref, String path) {
   final result = Process.runSync('git', [
@@ -96,7 +99,11 @@ void main() {
       if (entity is! File) continue;
       final size = entity.lengthSync();
       total += size;
-      if (entity.path.endsWith('.cellarpack.gz')) {
+      if (!_counted.any(entity.path.endsWith)) {
+        problems.add('${entity.path} is a file no rule counts');
+      }
+      if (entity.path.endsWith('.cellarpack.gz') ||
+          entity.path.endsWith('.idb.json.gz')) {
         if (size > largest) {
           largest = size;
           largestPath = entity.path;
@@ -113,6 +120,21 @@ void main() {
       'compat fixtures: $total bytes in total; largest pack $largest bytes '
       '($largestPath)',
     );
+    expect(problems, isEmpty, reason: problems.join('\n'));
+  });
+
+  test('every web stack has a dump and a record for every seed it holds', () {
+    final problems = <String>[];
+    for (final tag in compatWebTagStacks.keys) {
+      for (final stack in compatWebTagStacks[tag]!) {
+        for (final seed in webStackSeeds[stack]!) {
+          for (final ext in const ['idb.json.gz', 'json']) {
+            final path = '$_root/$tag/$stack/seed_$seed.$ext';
+            if (!File(path).existsSync()) problems.add('missing $path');
+          }
+        }
+      }
+    }
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
 

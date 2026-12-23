@@ -371,6 +371,12 @@ compat-fixtures:
 	@mkdir -p $(TEST_RESULTS_DIR)/compat-fixtures
 	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/compat-fixtures $(DART) run tool/compat/make_fixtures.dart
 
+# Writes the committed web fixtures from the release tag's real web code, in Chrome.
+# Never in check: a file that exists is never overwritten, so a run only adds files.
+compat-web-fixtures:
+	@mkdir -p $(TEST_RESULTS_DIR)/compat-web-fixtures
+	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/compat-web-fixtures bash tool/compat/web/run_compat_web.sh v1.0.0 test/fixtures/compat/v1.0.0
+
 test-compat-long:
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -n compat

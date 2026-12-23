@@ -173,9 +173,12 @@ void registerCompatDriverTests({
 /// A store that drops the metadata of every 50th write, silently: the red
 /// sample that [compareToModel] must report.
 final class _DroppingMetadataStore implements CompatStore {
-  _DroppingMetadataStore(this._inner);
+  _DroppingMetadataStore(this._inner, {this.writeError});
 
   final CompatStore _inner;
+
+  /// The error every write throws instead of writing, when set.
+  final Object? writeError;
   int _writes = 0;
 
   bool _dropNow() => ++_writes % 50 == 0;
@@ -186,12 +189,15 @@ final class _DroppingMetadataStore implements CompatStore {
     Uint8List bytes, {
     String? contentType,
     Map<String, String> metadata = const {},
-  }) => _inner.write(
-    key,
-    bytes,
-    contentType: contentType,
-    metadata: _dropNow() ? const {} : metadata,
-  );
+  }) async {
+    if (writeError != null) throw writeError!;
+    await _inner.write(
+      key,
+      bytes,
+      contentType: contentType,
+      metadata: _dropNow() ? const {} : metadata,
+    );
+  }
 
   @override
   Future<void> writeStream(
@@ -343,6 +349,30 @@ void registerCompatSharedTests({
         await store.dispose();
       }
     }, timeout: t(60));
+
+    test('a write the store fails with a cause shows the cause in the '
+        'divergence, and its answer text stays as it was', () async {
+      const ops = [WriteOp('a', 1, 0, null, {})];
+      final cellar = Cellar.withBackends({
+        'default': InMemoryBackend(),
+      }, defaultBucket: 'default');
+      await cellar.open();
+      final store = _DroppingMetadataStore(
+        CellarCompatStore(cellar),
+        writeError: WriteError(
+          'a',
+          cause: StateError('Directory listing failed: /store/d11/'),
+        ),
+      );
+      try {
+        final divergence = await compareToModel(store, ops);
+        expect(divergence, isNotNull, reason: 'no divergence was reported');
+        expect(divergence!.actual, 'error WriteError');
+        expect(divergence.actualDetail, contains('Directory listing failed'));
+      } finally {
+        await store.dispose();
+      }
+    });
   });
 }
 

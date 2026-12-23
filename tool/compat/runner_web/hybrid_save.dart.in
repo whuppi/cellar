@@ -1,0 +1,31 @@
+// vm-only: the VM side of the web generator. It names the output folder and the
+// runs to make (CELLAR_COMPAT_OUT, CELLAR_COMPAT_ONLY, both from the environment),
+// and writes what the browser sends: `gzip` writes the gzip of the bytes, `text`
+// writes them as they are. A file that already exists is never overwritten.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+/// Serves the browser's requests over the hybrid channel.
+void hybridMain(dynamic channel) {
+  final out = Platform.environment['CELLAR_COMPAT_OUT'];
+  final only = Platform.environment['CELLAR_COMPAT_ONLY'] ?? '';
+  channel.stream.listen((Object? message) {
+    final request = message! as Map<Object?, Object?>;
+    if (request['op'] == 'settings') {
+      channel.sink.add(<String, Object?>{'out': out, 'only': only});
+      return;
+    }
+    final path = request['path']! as String;
+    final file = File(path);
+    if (file.existsSync()) {
+      channel.sink.add(<String, Object?>{'error': 'exists: $path'});
+      return;
+    }
+    final bytes = base64.decode(request['bytes']! as String);
+    file.createSync(recursive: true);
+    file.writeAsBytesSync(request['op'] == 'gzip' ? gzip.encode(bytes) : bytes);
+    channel.sink.add(<String, Object?>{'ok': true});
+  });
+}

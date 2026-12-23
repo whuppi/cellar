@@ -11,8 +11,9 @@
 /// - a key path is `null`, a string, or a list of strings;
 /// - a key or a value is tagged `{"t": ..., "v": ...}`: `null` (no `v`), `bool`,
 ///   `str`, `num` (the Dart text of the number, so `-0.0`, `NaN` and `1.0` stay
-///   exact), `arr` (a list), `map` (a map of strings), and `blob` (`v` is base64
-///   of the bytes, `type` is the blob's type);
+///   exact), `arr` (a list), `map` (a map of strings), `u8` (a Uint8Array: `v` is
+///   base64 of the bytes), and `blob` (`v` is base64 of the bytes, `type` is the
+///   blob's type);
 /// - databases, stores and rows are written in the order the caller gives them,
 ///   and the caller gives them sorted, so the same store gives the same bytes.
 ///
@@ -182,6 +183,7 @@ Object? encodeIdbValue(Object? value) {
   if (value is bool) return {'t': 'bool', 'v': value};
   if (value is String) return {'t': 'str', 'v': value};
   if (value is num) return {'t': 'num', 'v': value.toString()};
+  if (value is Uint8List) return {'t': 'u8', 'v': base64.encode(value)};
   if (value is List) {
     return {
       't': 'arr',
@@ -229,6 +231,8 @@ Object? decodeIdbValue(Object? json) {
         throw FormatException('not a number: "$text"');
       }
       return fraction;
+    case 'u8':
+      return Uint8List.fromList(base64.decode(_string(map['v'], 'bytes')));
     case 'arr':
       return [
         for (final item in _list(map['v'], 'an array')) decodeIdbValue(item),

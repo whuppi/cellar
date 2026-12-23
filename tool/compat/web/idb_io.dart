@@ -215,6 +215,7 @@ Future<Object?> _fromJs(JSAny? value) async {
     final buffer = await blob.arrayBuffer().toDart;
     return IdbBlob(buffer.toDart.asUint8List(), blob.type);
   }
+  if (value.isA<JSUint8Array>()) return (value as JSUint8Array).toDart;
   if (value.isA<JSArray<JSAny?>>()) {
     final items = (value as JSArray<JSAny?>).toDart;
     return [for (final item in items) await _fromJs(item)];
@@ -227,6 +228,7 @@ JSAny? _toJs(Object? value) {
   if (value == null) return null;
   if (value is String) return value.toJS;
   if (value is bool) return value.toJS;
+  if (value is Uint8List) return value.toJS;
   if (value is num) return value.toDouble().toJS;
   if (value is IdbBlob) {
     return web.Blob(

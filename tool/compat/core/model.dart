@@ -93,12 +93,16 @@ abstract interface class ModelDefect {
 
 final class ModelStore {
   /// A model that follows [defects] for the ops that meet them.
-  ModelStore({this.defects = const []});
+  ModelStore({this.defects = const [], this.existingKeyOverwrites = false});
 
   /// A model with the same objects and folders as [from], following [defects]
   /// (none by default): how a build that follows the contract continues a store
   /// another build left.
-  ModelStore.continuing(ModelStore from, {this.defects = const []}) {
+  ModelStore.continuing(
+    ModelStore from, {
+    this.defects = const [],
+    this.existingKeyOverwrites = false,
+  }) {
     // A continuing build reads the bytes the release left, so no object keeps
     // the release's unreadable mark.
     for (final entry in from._objects.entries) {
@@ -114,6 +118,13 @@ final class ModelStore {
 
   /// The defects this model follows, in order.
   final List<ModelDefect> defects;
+
+  /// Whether a write, copy or move onto a key that is an object already is
+  /// never refused by the key rule, as the IndexedDB store places an existing
+  /// key. A store holds such a pair only when an older layout wrote it, and no
+  /// pair is made new. The native stacks refuse it, so the switch is on for the
+  /// web stacks alone.
+  final bool existingKeyOverwrites;
   final Map<String, ModelObject> _objects = {};
 
   /// The folders the store holds on disk: every ancestor of a key that was
@@ -317,6 +328,7 @@ final class ModelStore {
   /// Refuses a key that lies below an object or is the folder of objects. The
   /// key itself is not a conflict: an overwrite is never one.
   void _checkFree(String key) {
+    if (existingKeyOverwrites && _objects.containsKey(key)) return;
     if (conflicts(key)) throw const ModelError('KeyConflictError');
   }
 }

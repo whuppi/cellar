@@ -41,3 +41,21 @@ const Map<String, List<int>> stackSeeds = {
 /// today's code continues them to 299 in the battery.
 const int fixtureReleaseOps = 150;
 const int fixtureTotalOps = 300;
+
+/// The web stacks each release tag's IndexedDB fixtures cover, by tag name. The
+/// release's web code builds them (`tool/compat/runner_web`), and each is written
+/// as a dump, not a pack.
+const Map<String, List<String>> compatWebTagStacks = {
+  'v1.0.0': ['webPlain', 'webChunk64', 'webEncrypted', 'webRaw'],
+};
+
+/// The seeds each web stack's fixtures hold. `webRaw` writes one fixed set of raw
+/// records, so its only seed is 0 and names no op mix.
+const Map<String, List<int>> webStackSeeds = {
+  'webPlain': [...fixtureSeeds, ...edgeSeeds],
+  'webChunk64': chunk64Seeds,
+  // Four scripted runs and one seeded run, each under the body limit of its plan
+  // (core/web_encrypted_plan.dart).
+  'webEncrypted': [1, 2, 3, 4, 5],
+  'webRaw': [0],
+};

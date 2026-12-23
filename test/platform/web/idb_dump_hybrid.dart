@@ -12,7 +12,11 @@ void hybridMain(dynamic channel) {
   channel.stream.listen((Object? message) {
     final request = message! as Map<Object?, Object?>;
     final path = request['path']! as String;
-    if (request['op'] == 'save') {
+    if (request['op'] == 'text') {
+      channel.sink.add(<String, Object?>{
+        'text': File(path).readAsStringSync(),
+      });
+    } else if (request['op'] == 'save') {
       final bytes = base64.decode(request['bytes']! as String);
       File(path)
         ..createSync(recursive: true)

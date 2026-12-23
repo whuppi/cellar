@@ -18,6 +18,7 @@ final class Divergence {
     required this.description,
     required this.expected,
     required this.actual,
+    this.actualDetail,
   });
 
   /// The position of the op, or the number of ops for the final dumps.
@@ -32,9 +33,13 @@ final class Divergence {
   /// The store's answer.
   final String actual;
 
+  /// What the store's error carries in full, when its answer was an error.
+  final String? actualDetail;
+
   @override
   String toString() =>
-      'divergence at op $index ($description)\n  expected: $expected\n  actual:   $actual';
+      'divergence at op $index ($description)\n  expected: $expected\n  actual:   $actual'
+      '${actualDetail == null ? '' : '\n  store:    $actualDetail'}';
 }
 
 /// The answer of one op on [store]: the same text the model gives, and for a
@@ -107,7 +112,7 @@ Future<Answer> runOne(CompatStore store, Op op) async {
     // model mismatch shows the failure itself.
     final text = '$error';
     if (text.startsWith('UnknownReleaseFailure:')) return Answer('error $text');
-    return Answer('error ${error.runtimeType}');
+    return Answer.thrown('error ${error.runtimeType}', text);
   }
 }
 
@@ -144,6 +149,7 @@ Future<Divergence?> compareToModel(CompatStore store, List<Op> ops) async {
         description: op.describe(),
         expected: expected.text,
         actual: actual.text,
+        actualDetail: actual.detail,
       );
     }
   }

@@ -9,6 +9,7 @@ import '../batteries/capability_law_battery.dart';
 import '../batteries/compat_driver_battery.dart';
 import '../batteries/idb_dump_codec_battery.dart';
 import '../batteries/pack_battery.dart';
+import '../platform/web/compat_fixtures_web_battery.dart';
 import '../platform/web/idb_dump_battery.dart';
 import '../platform/web/compat_driver_web.dart';
 import '../batteries/cellar_battery.dart';
@@ -107,6 +108,7 @@ void runWebBatteries() {
   registerPackTests();
   registerIdbDumpCodecTests();
   registerIdbDumpTests();
+  registerCompatWebFixturesBattery();
   registerCompatSharedTests(
     selection: compatSeedsFromHybrid,
     replay: compatWebReplay,
