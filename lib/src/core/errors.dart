@@ -123,6 +123,45 @@ class InvalidKeyError extends StorageError {
   String toString() => 'InvalidKeyError($key): $message';
 }
 
+/// A key cannot be created because it is longer than the store keeps. The
+/// limit counts the characters of the key a backend is given, a scope's prefix
+/// included, and is the same on every platform. A call that would create the
+/// key is refused before the backend is called, and an object already stored
+/// under a longer key is only read, listed, deleted or, when overwritten, kept.
+///
+/// A backend whose system refuses the path as too long throws this error too,
+/// with [limit] null: the limit is then the system's own.
+final class KeyTooLongError extends InvalidKeyError {
+  /// [key] is the refused key, [length] its length in characters.
+  KeyTooLongError(
+    String key, {
+    required this.length,
+    this.limit,
+    this.prefixed = false,
+  }) : super(
+         key,
+         limit == null
+             ? 'the system refused a key of $length characters as too long'
+             : 'the key is $length characters long${prefixed ? ' with the '
+                             'prefix of its scope' : ''}; a key may have $limit at '
+                   'most',
+       );
+
+  /// The length of the key the refused call would create, in characters.
+  final int length;
+
+  /// The most characters a key may have, or null when the system refused the
+  /// path and set the limit.
+  final int? limit;
+
+  /// Whether the key is counted with the prefix of a scope, which the caller
+  /// did not type.
+  final bool prefixed;
+
+  @override
+  String toString() => 'KeyTooLongError($key): $message';
+}
+
 /// A key cannot be created because it would be both an object and a folder
 /// of objects.
 ///

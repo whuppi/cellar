@@ -622,6 +622,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<void> renameOver(String fromPath, String toPath) async {
     await eventLoopTurn();
     _nameFits(toPath);
+    _refuseLong(toPath);
     _mutate();
     _refuseRename(fromPath);
     final node = _lookup(fromPath);
@@ -648,6 +649,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<void> renameFolder(String fromPath, String toPath) async {
     await eventLoopTurn();
     _nameFits(toPath);
+    _refuseLong(toPath);
     _mutate();
     _refuseRename(fromPath);
     final node = _lookup(fromPath);
@@ -684,6 +686,11 @@ class VolatileFileSystem implements FileSystemOs {
   bool isCrossDevice(FileSystemException error) =>
       error.osError?.errorCode == 18;
 
+  /// The fake's disk is a Mac's: a path too long answers `ENAMETOOLONG`, 63.
+  @override
+  bool isPathTooLong(FileSystemException error) =>
+      error.osError?.errorCode == 63;
+
   @override
   Future<List<String>> createFolder(String path) async {
     await eventLoopTurn();
@@ -699,6 +706,7 @@ class VolatileFileSystem implements FileSystemOs {
       if (child is _Folder) {
         folder = child;
       } else {
+        _refuseLong('$lead${names.sublist(0, i + 1).join('/')}');
         final created = _Folder()..modified = _folderNow();
         folder.modified = created.modified;
         folder.pending.add(_Link(names[i], created));
@@ -731,6 +739,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<void> writeFile(String path, Uint8List bytes) async {
     await eventLoopTurn();
     _nameFits(path);
+    _refuseLong(path);
     // Two mutations, as the real call has two: it truncates or creates the
     // file, then writes the data, which stays pending until a flush.
     _mutate();
@@ -756,6 +765,7 @@ class VolatileFileSystem implements FileSystemOs {
     await eventLoopTurn();
     onOpenWrite?.call(path);
     _nameFits(path);
+    _refuseLong(path);
     _mutate();
     final parent = _parentOf(path);
     if (parent == null) throw _missing(path);
@@ -774,6 +784,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<void> copyFile(String fromPath, String toPath) async {
     await eventLoopTurn();
     _nameFits(toPath);
+    _refuseLong(toPath);
     // Two mutations, as the real call has two: it opens the destination,
     // truncating it or creating it, then copies the data in.
     _mutate();
@@ -822,6 +833,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<void> hardLink(String existingPath, String linkPath) async {
     await eventLoopTurn();
     _nameFits(linkPath);
+    _refuseLong(linkPath);
     _mutate();
     if (refuseHardLinks) {
       throw FileSystemException(
@@ -946,6 +958,13 @@ class VolatileFileSystem implements FileSystemOs {
     await eventLoopTurn();
     _count('readFile');
     _alive();
+    if (path.length > pathLimit) {
+      throw FileSystemException(
+        'Cannot open file',
+        path,
+        const OSError('File name too long', 63),
+      );
+    }
     _readable(path);
     _readsInFlight++;
     if (_readsInFlight > maxReadsInFlight) maxReadsInFlight = _readsInFlight;
@@ -1062,6 +1081,21 @@ class VolatileFileSystem implements FileSystemOs {
   /// Whether every mutating call throws `EROFS`, as a read-only volume does.
   /// Reads are answered as before.
   bool readOnly = false;
+
+  /// The longest path the fake's disk takes: 1,023 characters, the limit of a
+  /// Mac's whole path. A longer path is refused by a change with the system's
+  /// own error, and a lookup of it finds nothing, as the real disk answers.
+  int pathLimit = 1023;
+
+  void _refuseLong(String path) {
+    if (path.length > pathLimit) {
+      throw FileSystemException(
+        'File name too long',
+        path,
+        const OSError('File name too long', 63),
+      );
+    }
+  }
 
   /// The fake numbers `EROFS` as Linux does: 30.
   @override
@@ -1290,6 +1324,7 @@ class VolatileFileSystem implements FileSystemOs {
   String _nameOf(String path) => _segments(path).last;
 
   _Node? _lookup(String path) {
+    if (path.length > pathLimit) return null;
     _Node node = _root;
     for (final name in _segments(path)) {
       if (node is! _Folder) return null;

@@ -483,6 +483,9 @@ final class KeptNamesOs implements FileSystemOs {
   bool isCrossDevice(FileSystemException error) => _inner.isCrossDevice(error);
 
   @override
+  bool isPathTooLong(FileSystemException error) => _inner.isPathTooLong(error);
+
+  @override
   Future<bool> sameFile(String pathA, String pathB) async =>
       _inner.sameFile(await _found(pathA), await _found(pathB));
 

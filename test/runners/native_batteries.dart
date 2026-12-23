@@ -28,6 +28,7 @@ import '../batteries/eviction_order_battery.dart';
 import '../batteries/fake_time_battery.dart';
 import '../batteries/eviction_order_model_battery.dart';
 import '../batteries/key_hash_battery.dart';
+import '../batteries/key_length_battery.dart';
 import '../batteries/key_namespace_battery.dart';
 import '../batteries/key_queue_battery.dart';
 import '../batteries/legacy_pair_battery.dart';
@@ -76,6 +77,7 @@ import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/testing.dart' show MemoryPartStore;
 
 void registerNativeBatteries() {
+  registerKeyLengthTests();
   // ── The contract, over every pure backend ──
   runStorageBackendConformance('InMemoryBackend', create: InMemoryBackend.new);
   for (final limit in [1024, 400 * 1024, 1024 * 1024]) {

@@ -66,6 +66,9 @@ import '../platform/native/file_system_stranger_battery.dart';
 import '../platform/native/file_system_volumes_battery.dart';
 import '../platform/native/file_system_walk_battery.dart';
 import '../platform/native/bucket_folder_battery.dart';
+import '../platform/native/key_length_file_system_battery.dart';
+import '../platform/native/path_too_long_battery.dart';
+import '../platform/native/windows_api_path_battery.dart';
 import '../platform/native/file_system_long_names_battery.dart';
 import '../platform/native/file_system_volume_names_battery.dart';
 import '../platform/native/file_system_write_temp_battery.dart';
@@ -91,7 +94,6 @@ import '../platform/native/compat_fixtures_battery.dart';
 import '../platform/native/compat_driver_native.dart';
 import '../platform/native/pack_native_battery.dart';
 import '../platform/native/windows_separators_battery.dart';
-import '../platform/native/windows_api_path_battery.dart';
 
 void main() {
   registerCompatFileSystemTests();
@@ -172,6 +174,10 @@ void main() {
   registerFileSystemWriteTempTests();
   registerFileSystemLongNamesTests();
   registerBucketFolderTests();
+  registerKeyLengthFileSystemTests();
+  registerWindowsApiPathTests();
+  registerPathTooLongTests();
+  registerCapitalsPathTests();
   registerFileSystemVolumeNamesTests();
   registerFrozenStringsTests();
   registerMaterializeBehaviorTests();
@@ -181,5 +187,4 @@ void main() {
   registerSidecarTests();
   registerVolatileFileSystemTests();
   registerWindowsSeparatorsTests();
-  registerWindowsApiPathTests();
 }

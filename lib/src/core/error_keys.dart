@@ -35,6 +35,12 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
   ),
   ChunkVerificationError() => ChunkVerificationError(key, error.chunkIndex),
   InvalidHeaderError() => InvalidHeaderError(key, cause: error.cause ?? error),
+  KeyTooLongError() => KeyTooLongError(
+    key,
+    length: error.length,
+    limit: error.limit,
+    prefixed: error.prefixed,
+  ),
   InvalidKeyError() => InvalidKeyError(key, error.message),
   KeyConflictError() => KeyConflictError(
     key,

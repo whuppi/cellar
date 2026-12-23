@@ -5,6 +5,13 @@ import '../backends/file_system/format/file_system_keys.dart';
 export '../backends/file_system/format/file_system_keys.dart'
     show sidecarSuffix, writeTempSuffix, tombstoneSuffix;
 
+/// The most characters a key may have, counted as Dart counts a string's
+/// length, of the key a backend is given (a scope's prefix included). It is the
+/// same on every platform, so a store that works on one works on the others.
+/// Only a call that would create a longer key is refused: see
+/// `KeyTooLongError`.
+const int maxKeyLength = 320;
+
 /// Valid characters for a single key segment.
 ///
 /// Must start with alphanumeric. May contain alphanumeric, hyphen,
@@ -16,6 +23,10 @@ export '../backends/file_system/format/file_system_keys.dart'
 final _validSegment = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]*$');
 
 /// Validate a storage key.
+///
+/// The length limit, [maxKeyLength], is not checked here: a read of a key that
+/// an older build stored longer must still work. A call that creates a key
+/// checks the length in `StorageScope.checkCreatable`.
 ///
 /// Keys are relative paths with `/` as the separator. Each segment
 /// between slashes must match `[a-zA-Z0-9][a-zA-Z0-9._-]*`.

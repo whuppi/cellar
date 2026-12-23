@@ -980,6 +980,11 @@ class Cellar {
     final dst = _scopeFor(to);
     await _refuseVolumesInto(src, dst, fromPrefix);
     final keys = await src.listKeys(fromPrefix);
+    // Every target is checked before the first object is copied.
+    for (final key in keys) {
+      await dst.checkCreatable('$toPrefix${key.substring(fromPrefix.length)}');
+    }
+    await _checkVolumeTargets(src, dst, fromPrefix, toPrefix);
     for (final key in keys) {
       final target = '$toPrefix${key.substring(fromPrefix.length)}';
       if (to == from) {
@@ -1045,6 +1050,11 @@ class Cellar {
     final keys = await src.listKeys(fromPrefix);
     final sameBucket = to == from;
     if (sameBucket && fromPrefix == toPrefix) return;
+    // Every target is checked before the first object is moved.
+    for (final key in keys) {
+      await dst.checkCreatable('$toPrefix${key.substring(fromPrefix.length)}');
+    }
+    await _checkVolumeTargets(src, dst, fromPrefix, toPrefix);
     final mover = src.backend.capabilities.mover;
     for (final key in keys) {
       final target = '$toPrefix${key.substring(fromPrefix.length)}';
@@ -1355,6 +1365,21 @@ class Cellar {
     final permission = scope.persistence;
     if (permission == null) return Future.value(StoragePersistence.unknown);
     return permission.request();
+  }
+
+  /// Checks the target of every volume under [fromPrefix] before the first
+  /// object of the prefix moves: the volumes are copied after the objects, so
+  /// a target too long for the key limit must be found first.
+  Future<void> _checkVolumeTargets(
+    StorageScope src,
+    StorageScope dst,
+    String fromPrefix,
+    String toPrefix,
+  ) async {
+    if (src.backend.capabilities.volumes == null) return;
+    for (final key in await src.volumeKeys(fromPrefix)) {
+      await dst.checkCreatable('$toPrefix${key.substring(fromPrefix.length)}');
+    }
   }
 
   /// Refuses a copy or a move that would bring volumes from [src] into [dst]

@@ -189,6 +189,20 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   bool isCrossDevice(FileSystemException error) =>
       error.osError?.errorCode == notSameDevice;
 
+  /// `ERROR_FILENAME_EXCED_RANGE`, "The filename or extension is too long",
+  /// 206 (winerror.h).
+  static const int filenameExceedsRange = 206;
+
+  /// `ERROR_BUFFER_OVERFLOW`, "The file name is too long", 111 (winerror.h),
+  /// which a name over 255 characters answers.
+  static const int bufferOverflow = 111;
+
+  @override
+  bool isPathTooLong(FileSystemException error) {
+    final code = error.osError?.errorCode;
+    return code == filenameExceedsRange || code == bufferOverflow;
+  }
+
   /// `ERROR_LOCK_VIOLATION`, "The process cannot access the file because
   /// another process has locked a portion of the file." (Win32 system error
   /// code 33, 0x21, in `winerror.h`).

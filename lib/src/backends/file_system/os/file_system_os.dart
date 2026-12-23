@@ -165,6 +165,11 @@ abstract interface class FileSystemOs {
   /// copied.
   bool isCrossDevice(FileSystemException error);
 
+  /// Whether [error] says the system refused a path as too long: a name or a
+  /// whole path over the limit the system keeps. The numbers differ between
+  /// operating systems, so each OS class answers for its own.
+  bool isPathTooLong(FileSystemException error);
+
   /// Whether [pathA] and [pathB] name one file: two names of the same file on
   /// one filesystem, which a rename between them leaves as they are. Two files that
   /// hold the same bytes are two files. Both paths must exist; a missing one
@@ -433,6 +438,23 @@ abstract class DefaultFileSystemOs implements FileSystemOs {
   @override
   bool isCrossDevice(FileSystemException error) =>
       error.osError?.errorCode == crossDevice;
+
+  /// `ENAMETOOLONG`, "File name too long", on Apple: `bsd/sys/errno.h`,
+  /// `#define ENAMETOOLONG 63`.
+  static const int pathTooLongApple = 63;
+
+  /// `ENAMETOOLONG`, "File name too long", on Linux and Android:
+  /// `asm-generic/errno-base.h`, `#define ENAMETOOLONG 36`.
+  static const int pathTooLongLinux = 36;
+
+  @override
+  bool isPathTooLong(FileSystemException error) {
+    final code = error.osError?.errorCode;
+    final expected = Platform.isMacOS || Platform.isIOS
+        ? pathTooLongApple
+        : pathTooLongLinux;
+    return code == expected;
+  }
 
   @override
   Future<void> sweepTombstones(String baseDir) async {

@@ -25,6 +25,7 @@ import '../batteries/eviction_order_battery.dart';
 import '../batteries/fake_time_battery.dart';
 import '../batteries/eviction_order_model_battery.dart';
 import '../batteries/key_hash_battery.dart';
+import '../batteries/key_length_battery.dart';
 import '../batteries/key_namespace_battery.dart';
 import '../batteries/key_queue_battery.dart';
 import '../batteries/legacy_pair_battery.dart';
@@ -92,6 +93,7 @@ import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
 import 'package:cellar/testing.dart' show MemoryPartStore;
 
 void runWebBatteries() {
+  registerKeyLengthTests();
   registerPackTests();
   registerIdbDumpCodecTests();
   registerIdbDumpTests();

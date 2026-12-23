@@ -1080,9 +1080,14 @@ class FileSystemBackend
     try {
       return await body();
     } on FileSystemException catch (error, stack) {
+      // A path the system refuses leaves no file: the temp is removed by the
+      // write's own cleanup. Empty folders the refused call made stay, as they
+      // do after any delete: another write may be about to fill one.
       Error.throwWithStackTrace(
         _os.isStoreFull(error)
             ? StorageFullError(key, cause: error)
+            : _os.isPathTooLong(error)
+            ? KeyTooLongError(key, length: key.length)
             : WriteError(key, cause: error),
         stack,
       );
@@ -1525,6 +1530,9 @@ class FileSystemBackend
       final created = await _os.createFolder(_parentOf(path));
       return created.contains(_baseDir);
     } on FileSystemException catch (error, stack) {
+      // A path the system refuses as too long goes up unchanged to the one
+      // mapping place in [_writeTyped].
+      if (_os.isPathTooLong(error)) Error.throwWithStackTrace(error, stack);
       // The one failure that is a conflict: a name on the way is an object.
       final above = await _objectAbove(_keyOfPath(path));
       if (above == null) Error.throwWithStackTrace(error, stack);

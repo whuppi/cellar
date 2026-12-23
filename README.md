@@ -132,6 +132,8 @@ Keys are a grammar, not file paths: `/`-separated segments of `[a-zA-Z0-9][a-zA-
 
 Two more rules apply to every key, and they are the same on every platform. A segment may not end in `.meta.json` or contain `.cellar_write.` or `.cellar_tombstone.`, because on the filesystem cellar keeps its own files under those names, so every operation that takes a key refuses such a key with `InvalidKeyError`, reads and deletes included. A key with one of these segments is not a key. And a key cannot be both an object and a folder of other objects: while `albums/summer` is an object, `albums/summer/1` is refused, and the other way round (`KeyConflictError`, naming both keys). An object lives at its key's path, and a path is a file or a folder, never both. Overwriting is fine, a key is free again after you delete the object in the way, and a web store that an earlier version filled with both keys keeps working for both.
 
+A key may have at most 320 characters, counted as the key the backend is given, a scope's prefix included, and the same on every platform. A call that would create a longer key is refused before anything is written, with `KeyTooLongError` (a kind of `InvalidKeyError` that names the key, its length and the limit): a write, a streamed write, a copy or move onto it, a volume, and a prefix copy or move whose one destination (an object or a volume) is too long, which moves nothing. A metadata change of a key that does not exist stays `ObjectNotFoundError`. Reads, listings, deletes and the source of a copy or move are never refused, and an object an older build stored under a longer key can still be overwritten. 320 characters fit every system when the bucket's folder is at most 250 characters long. A longer folder can make macOS refuse a key, with the same error; Windows takes about 32,000 characters for a whole path, so it does not.
+
 Listing and bulk deletion use **raw string prefixes**, S3-style: `list('photos')` matches `photos/a` *and* `photos_old/b` — end with `/` to scope to a pseudo-directory.
 
 ### Buckets
@@ -937,6 +939,7 @@ try {
 | `ChunkVerificationError` | A chunk's MAC failed — carries the chunk index |
 | `InvalidHeaderError` | Encrypted-format header unparseable |
 | `InvalidKeyError` | Key violates the grammar, or a key has a segment that names one of cellar's own filesystem files (`.meta.json`, `.cellar_write.`, `.cellar_tombstone.`) |
+| `KeyTooLongError` | A call would create a key of more than 320 characters, or the system refused the path as too long; a kind of `InvalidKeyError`, carrying the key, its `length` and its `limit`, and nothing was written |
 | `KeyConflictError` | A write would make a key both an object and a folder of objects (`a` and `a/x`); carries `key` and `conflictsWith`, and nothing was written |
 | `PreconditionFailedError` | A write with `ifAbsent` or `ifMatch`, or a delete or metadata change with `ifMatch`, found the object in another state; carries `key`, `expected` and `actual` (the etag now, null for no object), and nothing was changed |
 | `WriteError` | The write itself failed (permission denied, a failed flush, a device error, the browser aborted the transaction); on the filesystem, any `FileSystemException` of a write, delete, copy or metadata change |

@@ -237,6 +237,37 @@ class StorageScope {
   // WRITE
   // ══════════════════════════════════════════════════════════════════════════
 
+  /// The one check every call that would CREATE [key] makes before the backend
+  /// is called, the prefix operations and volumes included. Null when there is
+  /// nothing to wait for: the key is within `maxKeyLength`, so the call goes to
+  /// the backend at once, in the order it was made. A longer key is refused
+  /// with `KeyTooLongError`, unless an object already stands under it, found by
+  /// one lookup, so an older build's keys can be overwritten.
+  @internal
+  Future<void>? checkCreatable(String key) {
+    final full = backendKey(key);
+    if (full.length <= maxKeyLength) return null;
+    return _refuseIfNew(full);
+  }
+
+  Future<void> _refuseIfNew(String full) async {
+    if (await _forCaller(() => _backend.exists(full))) return;
+    throw KeyTooLongError(
+      full,
+      length: full.length,
+      limit: maxKeyLength,
+      prefixed: keyPrefix != null,
+    );
+  }
+
+  /// [call] once the check of [key] has passed. Within the limit it is called
+  /// at once, so a backend sees the calls of this scope in the order they were
+  /// made.
+  Future<T> _whenCreatable<T>(String key, Future<T> Function() call) {
+    final check = checkCreatable(key);
+    return check == null ? call() : check.then((_) => call());
+  }
+
   /// Validate [key] and the metadata in [options], apply the prefix, write
   /// [bytes] at the scoped key.
   ///
@@ -249,8 +280,11 @@ class StorageScope {
   ]) {
     validateKey(key);
     validateMetadata(options.metadata);
-    return _forCaller(
-      () => _backend.write(backendKey(key), bytes, _stamped(options)),
+    return _whenCreatable(
+      key,
+      () => _forCaller(
+        () => _backend.write(backendKey(key), bytes, _stamped(options)),
+      ),
     );
   }
 
@@ -262,9 +296,15 @@ class StorageScope {
   ]) {
     validateKey(key);
     validateMetadata(options.metadata);
-    return _forCaller(
-      () =>
-          _backend.writeStream(backendKey(key), byteStream, _stamped(options)),
+    return _whenCreatable(
+      key,
+      () => _forCaller(
+        () => _backend.writeStream(
+          backendKey(key),
+          byteStream,
+          _stamped(options),
+        ),
+      ),
     );
   }
 
@@ -548,6 +588,8 @@ class StorageScope {
   Future<void> copy(String fromKey, String toKey) async {
     validateKey(fromKey);
     validateKey(toKey);
+    final check = checkCreatable(toKey);
+    if (check != null) await check;
     await _forCaller(
       () => _backend.copy(backendKey(fromKey), backendKey(toKey)),
     );
@@ -596,6 +638,8 @@ class StorageScope {
       return;
     }
     validateKey(toKey);
+    final check = checkCreatable(toKey);
+    if (check != null) await check;
     final dest = backendKey(toKey);
     final mover = _backend.capabilities.mover;
     if (mover != null) {
@@ -630,6 +674,8 @@ class StorageScope {
   ) async {
     validateKey(fromKey);
     validateKey(toKey);
+    final check = dest.checkCreatable(toKey);
+    if (check != null) await check;
     await _forCaller(
       () => _backend.copy(backendKey(fromKey), dest.backendKey(toKey)),
       known: {backendKey(fromKey): fromKey, dest.backendKey(toKey): toKey},
@@ -686,6 +732,8 @@ class StorageScope {
   Future<Volume> volumeCreate(String key, VolumeForm? form) async {
     validateKey(key);
     refuseVolume();
+    final check = checkCreatable(key);
+    if (check != null) await check;
     final host = _volumeHost(key: key);
     final volume = await _forCaller(
       () => host.create(backendKey(key), form: form),
@@ -753,6 +801,8 @@ class StorageScope {
     validateKey(fromKey);
     validateKey(toKey);
     dest.refuseVolume();
+    final check = dest.checkCreatable(toKey);
+    if (check != null) await check;
     final sourceHost = _volumeHost(key: fromKey);
     final destHost = dest._volumeHost(key: toKey);
     await _forCaller(
@@ -777,6 +827,8 @@ class StorageScope {
     validateKey(fromKey);
     validateKey(toKey);
     dest.refuseVolume();
+    final check = dest.checkCreatable(toKey);
+    if (check != null) await check;
     final sourceHost = _volumeHost(key: fromKey);
     final destHost = dest._volumeHost(key: toKey);
     await _forCaller(

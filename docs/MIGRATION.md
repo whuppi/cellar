@@ -306,6 +306,10 @@ After:
 await cellar.write('docs/report', bytes, metadata: {'revision': '3'});
 ```
 
+### Keys of more than 320 characters
+
+A key may have at most 320 characters, counted with a scope's prefix. A call that would create a longer key now throws `KeyTooLongError` before anything is written. Keys that 1.0.0 stored longer keep working: they can be read, listed, deleted and overwritten, and the source of a copy or move may be one of them. Copy such a key to a short one to rename it. Nothing in your store is changed by the upgrade, and no key is refused on open.
+
 ### Keys
 
 **`x.meta.json`** — On the filesystem cellar keeps three kinds of file beside your objects: the metadata of an object `x` in `x.meta.json`, the file a write fills before it replaces the object in a name that contains `.cellar_write.`, and the file a Windows delete leaves in a name that contains `.cellar_tombstone.`. A key with a segment that ends in `.meta.json` or contains one of the two markers could be overwritten by one of those files, and a listing hides it. Now every operation that takes a key or a prefix throws `InvalidKeyError` naming the segment for such a key, on every platform: a read, `head`, `exists`, a delete, a copy or move on either side, a metadata change, `materialize`, a volume, and the listing and delete-by-prefix calls. An object that an earlier version stored under such a key is therefore unreachable from this version, on web and on the filesystem alike: on web it stays in the database, and on the filesystem it stays on disk. Read it out with the earlier version before you upgrade, or rename it there. (On the filesystem a listing already hid it, because a listing hides cellar's own files.) The code compiles unchanged: search for keys that end in `.meta.json`.
