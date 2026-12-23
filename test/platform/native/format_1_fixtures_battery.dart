@@ -16,7 +16,7 @@ import 'package:cellar/src/format/specs/file_system/format_1_0.dart';
 import 'package:cellar/src/format/specs/indexed_db/format_1_0.dart';
 import 'package:test/test.dart';
 
-import '../../fixtures/stores/indexed_db/format_1/at_1.0.0/fixture.dart' as idb;
+import '../web/old_stores.dart';
 import '../../format/store_validator.dart' show validateNames;
 
 const String _root = 'test/fixtures/stores/chunked/format_1/at_1.0.0';
@@ -32,6 +32,20 @@ const _encryptionNames = ['encrypted', 'originalSize'];
 /// it, so its raw names are not held to the format 1 names. Its record is still
 /// checked.
 const _notWrittenByPublicCall = 'bareStore';
+
+/// The store of the committed dump [seed], read from disk on the VM.
+StoreFixture _dumped(String seed) {
+  final store = StoreFixture(seed);
+  fillStoreFromDump(
+    store,
+    utf8.decode(
+      gzip.decode(
+        File('test/fixtures/compat/v1.0.0/$seed.idb.json.gz').readAsBytesSync(),
+      ),
+    ),
+  );
+  return store;
+}
 
 /// The metadata of [metadata] under [names], as a record's map.
 Map<String, Object?> _named(
@@ -123,8 +137,8 @@ void registerFormat1FixtureTests() {
         'row and manifest validates', () {
       final problems = <String>[];
       final stores = {
-        'defaultStackStore': idb.defaultStackStore,
-        _notWrittenByPublicCall: idb.bareStore,
+        'defaultStackStore': _dumped(defaultStackSeed),
+        _notWrittenByPublicCall: _dumped(bareStoreSeed),
       };
       for (final entry in stores.entries) {
         final rows = entry.value.records;
@@ -155,7 +169,8 @@ void registerFormat1FixtureTests() {
 
     test('the IndexedDB fixture row names match format 1 for the public store, '
         'and bareStore is excluded as not written by a public call', () {
-      final rows = idb.defaultStackStore.records.map((r) => 'files/${r.key}');
+      final rows = _dumped(defaultStackSeed).records
+          .map((r) => 'files/${r.key}');
       final verdict = validateNames(
         indexedDbFormat1_0,
         rows.toList(),
@@ -165,7 +180,7 @@ void registerFormat1FixtureTests() {
       expect(verdict.foreign, isEmpty);
       // bareStore's names are raw keys, which format 1 does not list: the
       // reason it is excluded from the name check.
-      final bare = idb.bareStore.records.map((r) => 'files/${r.key}');
+      final bare = _dumped(bareStoreSeed).records.map((r) => 'files/${r.key}');
       final bareVerdict = validateNames(
         indexedDbFormat1_0,
         bare.toList(),

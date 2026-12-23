@@ -17,12 +17,11 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show debugBeforeFormatMark;
 
-import '../../fixtures/stores/indexed_db/format_1/at_1.0.0/fixture.dart'
-    show defaultStackStore;
 import '../../harness/real_time.dart';
 import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_fixture_loader.dart';
+import 'old_stores.dart';
 import 'new_tab_stand_in.dart' show upgradeToNewer;
 
 var _repairDatabases = 0;
@@ -140,11 +139,12 @@ void _registerRepairStates() {
     await _makeDatabase(name, 2000, ['files']);
     await plantStoreFixture(name, defaultStackStore);
     final b = IndexedDbBackend(databaseName: name);
+    final one = defaultStackStore.aSmallOne;
     try {
       final small = await b
-          .read('small')
+          .read(one.key)
           .boundedStep(const Duration(seconds: 20), 'the 1.0.0 object');
-      expect(small, hasLength(12));
+      expect(small, hasLength(one.size));
     } finally {
       await b.dispose();
     }
@@ -398,6 +398,7 @@ void _registerRaceStates() {
 
 /// Registers the repair tests of an IndexedDB database whose upgrade ran empty.
 void runIndexedDbRepairBattery() {
+  setUpAll(loadOldStores);
   group(
     'web: a database whose upgrade ran empty is repaired',
     _registerRepairStates,

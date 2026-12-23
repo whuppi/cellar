@@ -1,5 +1,5 @@
 /// SHA-256 in plain Dart, for comparing stored fixture bodies with the
-/// hashes kept in fixture.dart.
+/// hashes the batteries hold.
 library;
 
 import 'dart:typed_data';

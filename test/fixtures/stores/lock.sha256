@@ -75,5 +75,3 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  chunked/format
 e740a6faf2db65f5853148d75d9a335d7c4b94ab106fe5f237bc34fdcfc74584  chunked/format_1/at_1.0.0/fs/b__g1__c0
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  chunked/format_1/at_1.0.0/fs/b__manifest
 b869be2ac7ed113c7f8ae6b82080a330b871015e9bb52690994686a2edec663c  chunked/format_1/at_1.0.0/fs/b__manifest.meta.json
-cb3ba5ae17830cda90d503af9a400d9894279fba050600abec8f99dcb4fc9f6d  indexed_db/format_1/at_1.0.0/fixture.dart
-ac1b58ebf801e86ea1fb51c836ac084fa5925e003f319affa22db9be8c809005  indexed_db/format_1/at_1.0.0/sha256.dart

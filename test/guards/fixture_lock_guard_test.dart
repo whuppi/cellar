@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../fixtures/stores/indexed_db/format_1/at_1.0.0/sha256.dart';
+import '../harness/sha256.dart';
 
 /// The fixture-set wall (G6's replacement): the fixture set only grows.
 ///

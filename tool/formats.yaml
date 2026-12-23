@@ -22,8 +22,9 @@
 #   reason           F9: why F1 to F4 cannot carry this layout's change
 #   reader           the folder holding this format's reader; null when the
 #                    format is current only or has no reader
-#   fixtures         fixture folders under test/fixtures/stores/ holding a
-#                    store in this format
+#   fixtures         the folders of committed stores in this format: under
+#                    test/fixtures/compat/<tag>/ what the tag's real code
+#                    wrote, which a released format must have
 #   allowed_imports  the imports this row's reader may use (dart:* allows
 #                    every SDK library)
 #   still_current    the words in this row's from_N/*_names.dart that current
@@ -99,7 +100,9 @@ formats:
       existed: plain files with sidecars, which F1 to F4 carry unchanged.
       The absence of a mark is itself format 1.
     reader: null
-    fixtures: []
+    fixtures:
+      - test/fixtures/compat/v1.0.0/plain
+      - test/fixtures/compat/v1.0.0/encrypted
     allowed_imports: []
 
   - owner: file_system
@@ -131,7 +134,10 @@ formats:
       which no added field carries.
     reader: lib/src/backends/indexed_db/format/from_1
     fixtures:
-      - test/fixtures/stores/indexed_db/format_1/at_1.0.0
+      - test/fixtures/compat/v1.0.0/webPlain
+      - test/fixtures/compat/v1.0.0/webChunk64
+      - test/fixtures/compat/v1.0.0/webEncrypted
+      - test/fixtures/compat/v1.0.0/webRaw
     allowed_imports:
       - dart:*
       - package:web/web.dart
@@ -169,7 +175,10 @@ formats:
       and temp objects in the plaintext and inner stores; removing what a
       1.0.0 build wrote is a sweep of the old names, not a field to add.
     reader: lib/src/decorators/encrypted/format/from_1
-    fixtures: []
+    fixtures:
+      - test/fixtures/compat/v1.0.0/encrypted
+      - test/fixtures/compat/v1.0.0/chunkedEncrypted
+      - test/fixtures/compat/v1.0.0/webEncrypted
     allowed_imports:
       - dart:*
       - lib/src/core/errors.dart
@@ -221,6 +230,9 @@ formats:
       space differ, so F1 to F4 cannot carry it.
     reader: lib/src/decorators/chunked_upgrade/from_1
     fixtures:
+      - test/fixtures/compat/v1.0.0/chunked
+      - test/fixtures/compat/v1.0.0/chunked64
+      - test/fixtures/compat/v1.0.0/chunkedEncrypted
       - test/fixtures/stores/chunked/format_1/at_1.0.0
     allowed_imports:
       - dart:*

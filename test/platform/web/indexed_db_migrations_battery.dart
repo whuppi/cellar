@@ -49,14 +49,14 @@ import 'package:cellar/src/testing/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../fixtures/stores/indexed_db/format_1/at_1.0.0/fixture.dart';
-import '../../fixtures/stores/indexed_db/format_1/at_1.0.0/sha256.dart';
+import '../../harness/sha256.dart';
 import '../../harness/fixture_law.dart';
 import '../../harness/no_timers.dart';
 import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_fixture_loader.dart';
 import 'indexed_db_helpers.dart';
+import 'old_stores.dart';
 
 var _databases = 0;
 
@@ -68,6 +68,22 @@ final List<(String, StoreFixture)> _fixtures = [
   ('default stack', defaultStackStore),
   ('bare store', bareStore),
 ];
+
+/// The old records of [store] that hold [object]: its manifest, its chunks in
+/// every generation, or the raw record itself when the store has no manifest.
+List<String> oldRowKeysOf(StoreFixture store, ObjectFixture object) {
+  final key = object.key;
+  return [
+    for (final record in store.records)
+      if (record.key == key ||
+          record.key == '${key}__manifest' ||
+          (_chunkKey.hasMatch(record.key) &&
+              record.key.replaceFirst(_chunkKey, '') == key))
+        record.key,
+  ];
+}
+
+final _chunkKey = RegExp(r'__g\d+__c\d+$');
 
 /// A 1.0.0 record holding [body] in a manifest's chunk or in the row itself,
 /// with [stored] as the bytes on disk and [crc] as the checksum kept.
@@ -88,7 +104,8 @@ StoreFixture _checksumFixture({
     etag: 't$writtenAt',
   );
   if (plain) {
-    return StoreFixture(
+    return StoreFixture.inline(
+      name: 'checked',
       version: 1,
       stores: ['files'],
       records: [
@@ -103,7 +120,8 @@ StoreFixture _checksumFixture({
       objects: [object],
     );
   }
-  return StoreFixture(
+  return StoreFixture.inline(
+    name: 'checked',
     version: 1,
     stores: ['files'],
     records: [
@@ -357,6 +375,7 @@ final class _RefuseWrites {
 
 /// Runs the walls of the IndexedDB 1.0.0 data rung.
 void runIndexedDbMigrationsBattery() {
+  setUpAll(loadOldStores);
   tearDown(() {
     _restorePatches();
     debugBeforeOldLease = null;
@@ -576,8 +595,8 @@ void runIndexedDbMigrationsBattery() {
         final total = counter.writes;
         _restorePatches();
         await clean.dispose();
-        // The move's writes and the format mark the first write adds.
-        expect(total, store == defaultStackStore ? 20 : 15);
+        // A move writes at least each object's row and removes its old rows.
+        expect(total, greaterThanOrEqualTo(2 * store.objects.length));
 
         for (var nth = 1; nth <= total; nth++) {
           final name = _name('fault');
@@ -605,6 +624,22 @@ void runIndexedDbMigrationsBattery() {
           } finally {
             await reopened.dispose();
           }
+        }
+
+        // One fault index past the last write never fires: the drain then
+        // finishes untouched, which proves the count above was every write.
+        final pastName = _name('fault_past');
+        await loadStoreFixture(pastName, store);
+        final past = _WriteFault(total + 1)..install();
+        final pastBackend = IndexedDbBackend(databaseName: pastName);
+        try {
+          expect(await pastBackend.exists('__probe__'), isFalse);
+          await waitForOldStoreDrained(pastName, pastBackend);
+          expect(past.triggered.isCompleted, isFalse);
+          expect(past.writes, total);
+        } finally {
+          await pastBackend.dispose();
+          _restorePatches();
         }
       }, timeout: t(60));
     }
@@ -644,19 +679,18 @@ void runIndexedDbMigrationsBattery() {
           final before = await rawAllKeys(name, 'files');
           expect(
             before,
-            hasLength(store == defaultStackStore ? 10 : 5),
+            hasLength(store.records.length),
             reason: 'the drain changed nothing in files',
           );
 
           await _expectAllObjects(backend, store);
 
-          await backend.delete('small');
-          expect(await backend.head('small'), isNull);
-          expect(await backend.exists('small'), isFalse);
+          final gone = store.aSmallOne;
+          await backend.delete(gone.key);
+          expect(await backend.head(gone.key), isNull);
+          expect(await backend.exists(gone.key), isFalse);
           final after = await rawAllKeys(name, 'files');
-          final goneKeys = store == defaultStackStore
-              ? ['small__manifest', 'small__g0__c0']
-              : ['small'];
+          final goneKeys = oldRowKeysOf(store, gone);
           expect(
             after,
             hasLength(before.length - goneKeys.length),
@@ -671,7 +705,7 @@ void runIndexedDbMigrationsBattery() {
 
           final remaining = [
             for (final obj in store.objects)
-              if (obj.key != 'small') obj,
+              if (obj.key != gone.key) obj,
           ];
           final listed = [for (final entry in await backend.list('')) entry.key]
             ..sort();
@@ -680,7 +714,7 @@ void runIndexedDbMigrationsBattery() {
             await _expectObject(backend, obj);
           }
           await expectLater(
-            backend.read('small'),
+            backend.read(gone.key),
             throwsA(isA<ObjectNotFoundError>()),
           );
         } finally {
@@ -694,9 +728,10 @@ void runIndexedDbMigrationsBattery() {
           expect(await reopened.exists('__probe__'), isFalse);
           await waitForOldStoreDrained(name, reopened);
           await reopened.capabilities.leftovers!.sweep();
+          final gone = store.aSmallOne;
           final remaining = [
             for (final obj in store.objects)
-              if (obj.key != 'small') obj,
+              if (obj.key != gone.key) obj,
           ];
           final listed = [
             for (final entry in await reopened.list('')) entry.key,

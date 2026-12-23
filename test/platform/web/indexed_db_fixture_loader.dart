@@ -29,7 +29,7 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
 import 'package:web/web.dart' as web;
 
-import '../../fixtures/stores/indexed_db/format_1/at_1.0.0/fixture.dart';
+import 'old_stores.dart';
 
 Future<void> _commit(web.IDBTransaction tx) {
   final done = Completer<void>();

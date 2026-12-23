@@ -109,23 +109,20 @@ int _constantValue(FormatConstant constant) {
   return int.parse(match.group(1)!);
 }
 
-/// Every fixture folder under test/fixtures/stores/: a folder holding a
-/// fixture.dart at its root.
+/// Every folder that holds stores of a format: `test/fixtures/compat/<tag>/<stack>`,
+/// written by the tag's real code, and a folder under test/fixtures/stores/ with
+/// a fixture.dart at its root, made by hand.
 Set<String> _fixtureFolders() => {
+  for (final tag in Directory('test/fixtures/compat').listSync())
+    if (tag is Directory)
+      for (final stack in tag.listSync())
+        if (stack is Directory) stack.path.replaceAll(r'\', '/'),
   for (final entity in Directory(
     'test/fixtures/stores',
   ).listSync(recursive: true))
     if (entity is File && entity.path.endsWith('/fixture.dart'))
       entity.parent.path.replaceAll(r'\', '/'),
 };
-
-String _fixtureFamilyOf(String fixtureFolder) {
-  const root = 'test/fixtures/stores/';
-  if (!fixtureFolder.startsWith(root)) {
-    fail('$fixtureFolder is not under $root');
-  }
-  return fixtureFolder.substring(root.length).split('/').first;
-}
 
 /// Every single- or double-quoted string literal on [line] (the line's
 /// contents, not its comments), with escapes kept as written.
@@ -269,8 +266,8 @@ void main() {
       fixtureFolders,
       listedFixtures,
       reason:
-          'every fixture folder under test/fixtures/stores/ is a row\'s '
-          'fixture, and every listed fixture exists',
+          'every folder of committed stores is a row\'s fixture, and every '
+          'listed fixture exists',
     );
     for (final folder in listedFixtures) {
       expect(
@@ -309,35 +306,17 @@ void main() {
     }
   });
 
-  test('F10: every fixture family under test/fixtures/stores/ is in the '
-      'format table and locked, and a stable major has a fixture born at it '
-      'for every owner', () {
-    final root = Directory('test/fixtures/stores');
-    final families = {
-      for (final entity in root.listSync())
-        if (entity is Directory) entity.path.split('/').last,
-    };
-    final table = loadFormatsTable();
-    final listedFamilies = {
-      for (final row in table.formats)
-        for (final fixture in row.fixtures) _fixtureFamilyOf(fixture),
-    };
-    expect(
-      listedFamilies,
-      families,
-      reason: 'a new fixture family is a new format to own for ever',
-    );
-    final lock = File('test/fixtures/stores/lock.sha256').readAsLinesSync();
-    final locked = <String>{
-      for (final line in lock)
-        if (line.trim().isNotEmpty && !line.trim().startsWith('#'))
-          line.trim().split(RegExp(r'\s+')).last,
-    };
-    for (final family in families) {
+  test('F10: every format a release tag\'s code writes has stores written by '
+      'that code', () {
+    for (final row in loadFormatsTable().formats) {
+      final tag = row.tag;
+      if (tag == null) continue;
       expect(
-        locked.any((path) => path.startsWith('$family/')),
-        isTrue,
-        reason: '$family has a locked fixture',
+        row.fixtures.where((folder) => folder.contains('/compat/$tag/')),
+        isNotEmpty,
+        reason:
+            '${row.owner} format ${row.number} was released with $tag, so its '
+            'fixtures hold a folder of test/fixtures/compat/$tag/',
       );
     }
   });

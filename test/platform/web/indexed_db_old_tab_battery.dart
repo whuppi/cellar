@@ -23,8 +23,8 @@ import '../../harness/fake_encryptor.dart';
 import '../../harness/real_time.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/step_log.dart';
-import '../../fixtures/stores/indexed_db/format_1/at_1.0.0/fixture.dart'
-    show defaultStackStore;
+import '../../harness/sha256.dart';
+import 'old_stores.dart' show defaultStackStore, loadOldStores;
 import 'indexed_db_fixture_loader.dart';
 import 'new_tab_stand_in.dart';
 import 'old_tab_stand_in.dart';
@@ -778,6 +778,7 @@ void _registerLetGoTests() {
 
 /// Registers the old-tab tests of `IndexedDbBackend`.
 void runIndexedDbOldTabBattery() {
+  setUpAll(loadOldStores);
   group(
     'old tab: a newer build closes the connection inside a call',
     _registerMidCallTests,
@@ -1636,10 +1637,10 @@ void _registerCellarTests() {
       'the free notice arrives once the older tab lets go',
     );
     await cellar.open();
-    expect(
-      await cellar.read('dir/nested'),
-      orderedEquals([9, 16, 23, 30, 37, 44, 51]),
-    );
+    final one = defaultStackStore.aNestedOne;
+    final bytes = await cellar.read(one.key);
+    expect(bytes, hasLength(one.size));
+    expect(sha256Hex(bytes), one.sha256);
     await cellar.write('k', Uint8List.fromList([1, 2]));
     expect(await cellar.read('k'), orderedEquals([1, 2]));
     expect(heard, [StoreAccess.heldByOlderBuild, StoreAccess.free]);

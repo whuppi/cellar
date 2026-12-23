@@ -1881,7 +1881,7 @@ law for every converter.
 | F7 | A store carries a version number, one number in a map (the feature list is deferred). | each mark is a JSON map with `v`: the filesystem format mark (`{"v": 2, "born": 2}`), the IndexedDB reserved `format` row (`{"v": 2, "born": 2}`), the encryption state mark (`{"v": 2, "born": 2}`), the part-store mark (`{"v": 1, "born": 1}`); the IndexedDB database version; a newer mark refuses with `IncompatibleStoreError` |
 | F8 | Derived data is dropped, never migrated. | the G8 state-record law; a hint or leftover of another version is discarded |
 | F9 | A new layout needs a written reason why F1 to F4 cannot carry the change, in the same change as its reader and fixture; the list of truths is four. | `tool/formats.yaml`: every format row states its reason, every `from_N/` folder is a row's reader, and a new one fails wall 1 until added with its reason |
-| F10 | A fixture is taken at every stable major release for every owner that writes a current format, with its `birth.dart` builder, and at every change of a format version. | `test/guards/format_rules_guard_test.dart`, `test/fixtures/stores/lock.sha256`, and wall 8 (`make verify-fixture-birth`) |
+| F10 | A format that a release tag's code writes has committed stores written by that code, one folder per stack; the set only grows. | `test/guards/format_rules_guard_test.dart`, `test/guards/compat_fixtures_guard_test.dart` |
 | F12 | A converter deletes or hides a record only when it can prove the record is the old format's: the old format's own index names it, or the converter keeps the old format's key shapes reserved in that store, so that no current writer can make one. It deletes only under the guard the old writer held while it wrote, rechecked in the same atomic step as the delete, or, where the old store has no such guard, only by the old format's own reclaim rule. A record it cannot prove is the old format's is left where it is and shown as what it is. A leftover is a cost; lost or hidden data is a failure. | `test/batteries/chunk_rung_battery.dart`, wall 14 in `test/platform/native/chunk_upgrade_battery.dart` and `test/platform/web/indexed_db_migrations_battery.dart` |
 
 ### The walls
@@ -1924,7 +1924,7 @@ The older gates and laws remain beside them:
   old space empty; after any upgrade, drain and crash the keys, bytes,
   content types and metadata are equal (`test/harness/fixture_law.dart`,
   `test/fixtures/stores/chunked/format_1/at_1.0.0/`,
-  `test/fixtures/stores/indexed_db/format_1/at_1.0.0/`).
+  `test/fixtures/compat/v1.0.0/webPlain` and `webRaw`).
 - **G4, the ladder is whole**; **G5, a fault at every write leaves every
   object whole**; **G7, a fresh store runs no reader**: in
   `test/platform/native/file_system_migrations_battery.dart`,
