@@ -103,7 +103,15 @@ void registerHelperIsolateTests() {
 
   test('an isolate that never disposes its backend ends', () async {
     final root = await makeTempDir('never_disposed_');
-    addTearDown(() => root.delete(recursive: true));
+    addTearDown(() async {
+      try {
+        await root.delete(recursive: true);
+      } on FileSystemException {
+        // The isolate gave its lock file up without closing it: the system
+        // closes it when the memory of the isolate is collected, and Windows
+        // deletes no open file before that.
+      }
+    });
     final ended = ReceivePort();
     addTearDown(ended.close);
     await Isolate.spawn(

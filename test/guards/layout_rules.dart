@@ -19,7 +19,6 @@ final class Breach {
 }
 
 /// What one rule found: the files it looked at, and its breaches.
-
 final class RuleRun {
   const RuleRun(this.rule, this.description, this.checked, this.breaches);
 
