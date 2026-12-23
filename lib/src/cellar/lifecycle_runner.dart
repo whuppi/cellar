@@ -306,10 +306,29 @@ class LifecycleRunner {
   Future<void> loadStates() async {
     for (final bucket in _buckets.values.toList()) {
       if (!bucket.keepsState) continue;
-      try {
-        final bytes = await bucket.scope.readState();
-        final state = bytes == null ? null : BucketState.parse(bytes);
-        if (state == null) continue;
+      await _loadRecord(bucket);
+    }
+    // Each bucket with a rule gets one pass shortly after open, which is the
+    // first observation of this run. Open is not held for it.
+    for (final bucket in _buckets.values.toList()) {
+      if (bucket.lifecycle?.hasRules ?? false) {
+        final pass = _openPass(bucket);
+        _openPasses.add(pass);
+        unawaited(pass.whenComplete(() => _openPasses.remove(pass)));
+      }
+    }
+  }
+
+  /// Reads the saved record of [bucket] and applies it. A read that fails
+  /// leaves the bucket unloaded: no save writes its record until a read has
+  /// worked, and the next pass reads it again. An absent record is a loaded
+  /// one, and so is a damaged one: no later read would answer it, and the next
+  /// save replaces it.
+  Future<void> _loadRecord(_Bucket bucket) async {
+    try {
+      final bytes = await bucket.scope.readState();
+      final state = bytes == null ? null : BucketState.parse(bytes);
+      if (state != null) {
         final marks = bucket.marks;
         if (marks != null && state.bits != 0) {
           marks.load(state.bits, state.current, state.previous);
@@ -320,18 +339,11 @@ class LifecycleRunner {
         bucket.lastPassAt = state.lastPassAt;
         bucket.witnessed = state.witnessed;
         bucket.believed = state.believed;
-      } catch (error) {
-        onEvictionError?.call(bucket.name, null, error);
       }
-    }
-    // Each bucket with a rule gets one pass shortly after open, which is the
-    // first observation of this run. Open is not held for it.
-    for (final bucket in _buckets.values.toList()) {
-      if (bucket.lifecycle?.hasRules ?? false) {
-        final pass = _openPass(bucket);
-        _openPasses.add(pass);
-        unawaited(pass.whenComplete(() => _openPasses.remove(pass)));
-      }
+      bucket.recordLoaded = true;
+    } catch (error) {
+      bucket.recordLoaded = error is CorruptedObjectError;
+      onEvictionError?.call(bucket.name, null, error);
     }
   }
 
@@ -358,7 +370,8 @@ class LifecycleRunner {
     if (!bucket.dirty) return;
     try {
       await _exclusive(bucket, () async {
-        if (!bucket.dirty) return;
+        if (!bucket.recordLoaded) await _loadRecord(bucket);
+        if (!bucket.recordLoaded || !bucket.dirty) return;
         bucket.saving = true;
         bucket.dirty = false;
         try {
@@ -760,6 +773,7 @@ class LifecycleRunner {
     bool writesOnly = false,
     bool fromTimer = false,
   }) async {
+    if (bucket.keepsState && !bucket.recordLoaded) await _loadRecord(bucket);
     final source = _trustedSource;
     if (source != null) {
       final deviceNow = _now().toUtc(); // clock-ok: size order, not age
@@ -1502,6 +1516,10 @@ class _Bucket {
   /// Whether the bucket saves a record: it has marks or `enforceOnWrite`, and
   /// does not clear on open.
   final bool keepsState;
+
+  /// Whether the saved record was read (an absent one counts as read) since
+  /// this run began. A bucket that keeps state saves nothing until it is.
+  bool recordLoaded = false;
 
   /// The objects the last walk of the bucket met, or null before one (or from
   /// the loaded record).

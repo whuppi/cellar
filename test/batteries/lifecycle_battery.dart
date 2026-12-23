@@ -43,6 +43,7 @@ void runLifecycleBattery() {
   _enforcingCellar();
   _oversized();
   _candidateSet();
+  _recordLoad();
 }
 
 /// An in-memory bucket that records every call the runner makes, can hold a
@@ -69,6 +70,24 @@ class _Probe extends ForwardingBackend {
 
   /// Set by a test when `Cellar.close` has returned.
   bool closed = false;
+
+  /// The reads of the saved record that fail next, one each.
+  int stateReadsToFail = 0;
+
+  /// Whether every read of the saved record finds it damaged.
+  bool stateDamaged = false;
+
+  @override
+  Future<Uint8List> read(String key) async {
+    if (key == stateKey && stateDamaged) {
+      throw CorruptedObjectError(key, cause: 'the record is damaged');
+    }
+    if (key == stateKey && stateReadsToFail > 0) {
+      stateReadsToFail--;
+      throw ReadError(key, cause: 'the record read failed');
+    }
+    return super.read(key);
+  }
 
   /// Listings that began with no cursor: the walks started.
   int walksStarted = 0;
@@ -194,6 +213,83 @@ class _Probe extends ForwardingBackend {
     await super.delete(key, ifMatch: ifMatch);
     deleted.add(key);
   }
+}
+
+/// A saved record that could not be read is never written over, and it is
+/// read again at the next pass: the store, not the runner, is the failure.
+void _recordLoad() {
+  group('Lifecycle record: a record that did not load is never saved over', () {
+    Lifecycle lifecycle() =>
+        Lifecycle.cache(maxBytes: 1 << 20, order: EvictionOrder.unreadFirst);
+
+    Future<Cellar> openOver(_Probe probe, List<Object> errors) async {
+      final cellar = Cellar.withBackends(
+        {'cache': probe},
+        defaultBucket: 'cache',
+        lifecycles: {'cache': lifecycle()},
+        onEvictionError: (bucket, key, error) => errors.add(error),
+      );
+      await cellar.open();
+      return cellar;
+    }
+
+    test('a save after a failed read of the record leaves the stored record '
+        'as it was', () async {
+      final probe = _Probe();
+      final first = await _open(probe, lifecycle());
+      await first.write('k', _bytes(100));
+      await first.read('k');
+      await first.dispose();
+      final saved = await probe.memory.read(stateKey);
+
+      probe.stateReadsToFail = 1 << 20;
+      final errors = <Object>[];
+      final cellar = await openOver(probe, errors);
+      await cellar.write('k2', _bytes(100));
+      await cellar.read('k2');
+      await cellar.dispose();
+
+      expect(await probe.memory.read(stateKey), saved);
+      expect(errors, isNotEmpty);
+    });
+
+    for (final damaged in [true, false]) {
+      test('a ${damaged ? 'damaged record' : 'record that does not parse'} is '
+          'replaced by the next save', () async {
+        final probe = _Probe();
+        await probe.memory.write(stateKey, _bytes(3));
+        probe.stateDamaged = damaged;
+        final errors = <Object>[];
+        final cellar = await openOver(probe, errors);
+        await cellar.write('k', _bytes(100));
+        await cellar.read('k');
+        await cellar.dispose();
+        expect(await probe.memory.read(stateKey), isNot(_bytes(3)));
+        expect(errors, hasLength(damaged ? 1 : 0));
+      });
+    }
+
+    test('the next pass reads the record again, and a save after it that '
+        'worked writes the record', () async {
+      final probe = _Probe();
+      final first = await _open(probe, lifecycle());
+      await first.write('k', _bytes(100));
+      await first.read('k');
+      await first.dispose();
+      final saved = await probe.memory.read(stateKey);
+
+      probe.stateReadsToFail = 1;
+      final errors = <Object>[];
+      final cellar = await openOver(probe, errors);
+      await cellar.write('k2', _bytes(100));
+      await cellar.read('k2');
+      await cellar.runLifecycle();
+      await cellar.dispose();
+
+      expect(errors, hasLength(1));
+      expect(await probe.memory.read(stateKey), isNot(saved));
+    });
+  });
 }
 
 Uint8List _bytes(int n, [int fill = 7]) =>
