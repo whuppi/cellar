@@ -1,0 +1,314 @@
+/// The release's own page of cellar 1.0.0, run in a worker beside today's
+/// build in this origin. The page is the file `make test-cross-version`
+/// built; a run without it skips with the reason. Invoked ONLY by the
+/// cross-version web suite.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
+    show databaseVersionOf, indexedDbSchemaVersion;
+import 'package:test/test.dart';
+import 'package:web/web.dart' as web;
+
+import '../../harness/real_time.dart';
+import '../../harness/step_log.dart';
+import '../../harness/timeouts.dart';
+import 'old_page_worker.dart';
+
+var _databases = 0;
+
+const int _nineMiB = 9 * 1024 * 1024;
+
+const String _notBuilt =
+    'the 1.0.0 page is not built: make test-cross-version builds it, and '
+    'CELLAR_OLD_PAGE_JS names it';
+
+/// The text of the built page, or an empty string when the run has none.
+Future<String> _builtPage() async {
+  final channel = spawnHybridUri('../platform/web/old_page_hybrid.dart');
+  final text = await (channel as dynamic).stream.first;
+  return text as String;
+}
+
+/// Counts the notices of a held store, which say `older build`.
+void Function(String) _heldNotices(void Function() onHeld) => (String message) {
+  if (message.contains('older build')) onHeld();
+};
+
+/// A database name no other test uses.
+String _nameFor(String label) => 'cellar_old_page_${label}_${_databases++}';
+
+/// Today's cellar over [name], opened the way an app opens it.
+Cellar _today(
+  String name, {
+  required Duration? heldStoreWait,
+  void Function(String)? onNotice,
+}) => Cellar(name: name, heldStoreWait: heldStoreWait, onNotice: onNotice);
+
+/// The 1.0.0 page, started on [name] with one object written by 1.0.0.
+Future<OldPageWorker> _pageWithOneObject(String page, String name) async {
+  final old = OldPageWorker.start(page);
+  addTearDown(old.terminate);
+  await old.open(name);
+  await old.write(
+    'kept/one',
+    'written by 1.0.0',
+    contentType: 'text/plain',
+    metadata: {'owner': 'ada'},
+  );
+  return old;
+}
+
+/// Every object of [cellar] as the page reports them: key, size, content type,
+/// metadata and last-modified time.
+Future<List<Map<String, Object?>>> _objectsOf(Cellar cellar) async => [
+  for (final info in await cellar.list(''))
+    {
+      'key': info.key,
+      'size': info.size,
+      'contentType': info.contentType,
+      'metadata': info.metadata,
+      'lastModified': info.lastModified.toUtc().toIso8601String(),
+    },
+];
+
+/// The version of the database [name], read by an open that changes nothing.
+Future<int> _databaseVersion(String name) {
+  final done = Completer<int>();
+  final request = web.window.indexedDB.open(name);
+  request.onsuccess = ((web.Event event) {
+    final db = request.result as web.IDBDatabase;
+    done.complete(db.version);
+    db.close();
+  }).toJS;
+  request.onerror = ((web.Event event) {
+    done.completeError(StateError('the version of $name could not be read'));
+  }).toJS;
+  return done.future.boundedStep(
+    const Duration(seconds: 20),
+    'read the version of $name',
+  );
+}
+
+void registerOldPageTests() {
+  group('the 1.0.0 page holds the store', () {
+    test('today ends its wait with StoreHeldError; the page keeps working, '
+        'closes, and today opens every object of the page', () async {
+      final page = await _builtPage();
+      if (page.isEmpty) {
+        markTestSkipped(_notBuilt);
+        return;
+      }
+      final name = _nameFor('bound');
+      final old = await _pageWithOneObject(page, name);
+
+      var notices = 0;
+      final cellar = _today(
+        name,
+        heldStoreWait: const Duration(seconds: 2),
+        onNotice: _heldNotices(() => notices++),
+      );
+      addTearDown(cellar.dispose);
+
+      final started = DateTime.now();
+      await expectLater(
+        cellar.open().boundedStep(
+          const Duration(seconds: 20),
+          'today opens the store the 1.0.0 page holds',
+        ),
+        throwsA(isA<StoreHeldError>()),
+        reason: 'today gives up on the held store',
+      );
+      expect(
+        DateTime.now().difference(started),
+        greaterThanOrEqualTo(
+          const Duration(seconds: 2) - const Duration(milliseconds: 100),
+        ),
+        reason: 'today waits for its bound first',
+      );
+      expect(cellar.storeAccess, StoreAccess.heldByOlderBuild);
+      expect(notices, 1);
+
+      await old.write(
+        'kept/two',
+        'written during the hold',
+        contentType: 'text/plain',
+        metadata: {'owner': 'grace'},
+      );
+      expect(await old.read('kept/one'), 'written by 1.0.0');
+      expect(await old.read('kept/two'), 'written during the hold');
+      final objects = await old.list();
+
+      final freed = cellar.storeAccessChanges
+          .firstWhere((access) => access == StoreAccess.free)
+          .boundedStep(
+            const Duration(seconds: 20),
+            'today hears the store is free once the 1.0.0 page closes',
+          );
+      await old.close();
+      await freed;
+
+      await cellar.open().boundedStep(
+        const Duration(seconds: 20),
+        'today opens the store once the 1.0.0 page has closed',
+      );
+      expect(await _objectsOf(cellar), unorderedEquals(objects));
+      expect(utf8.decode(await cellar.read('kept/one')), 'written by 1.0.0');
+      expect(
+        utf8.decode(await cellar.read('kept/two')),
+        'written during the hold',
+      );
+      expect(notices, 1);
+    }, timeout: t(60));
+
+    test('with no bound, today waits until the 1.0.0 page closes', () async {
+      final page = await _builtPage();
+      if (page.isEmpty) {
+        markTestSkipped(_notBuilt);
+        return;
+      }
+      final name = _nameFor('unbounded');
+      final old = await _pageWithOneObject(page, name);
+
+      final cellar = _today(name, heldStoreWait: null);
+      addTearDown(cellar.dispose);
+      var opened = false;
+      final opening = cellar.open().then<void>((_) {
+        opened = true;
+      });
+
+      await givenTime(
+        const Duration(milliseconds: 2500),
+        stays: 'today is still waiting on the store the 1.0.0 page holds',
+      );
+      expect(opened, isFalse);
+      expect(cellar.storeAccess, StoreAccess.heldByOlderBuild);
+
+      final objects = await old.list();
+      await old.close();
+      await opening.boundedStep(
+        const Duration(seconds: 20),
+        'today opens once the 1.0.0 page has closed',
+      );
+      expect(opened, isTrue);
+      expect(await _objectsOf(cellar), unorderedEquals(objects));
+    }, timeout: t(60));
+
+    test('a 9 MiB write in the 1.0.0 page ends whole, then the hold goes on '
+        'until the page closes', () async {
+      final page = await _builtPage();
+      if (page.isEmpty) {
+        markTestSkipped(_notBuilt);
+        return;
+      }
+      final name = _nameFor('big');
+      final old = await _pageWithOneObject(page, name);
+
+      final big = old.startBigWrite('big/one');
+      final bigEnded = big.then<void>((_) {});
+      final cellar = _today(name, heldStoreWait: null);
+      addTearDown(cellar.dispose);
+      var opened = false;
+      final opening = cellar.open().then<void>((_) {
+        opened = true;
+      });
+
+      await bigEnded.boundedStep(
+        const Duration(seconds: 30),
+        'the 1.0.0 page ends its 9 MiB write',
+      );
+      await givenTime(
+        const Duration(milliseconds: 2500),
+        stays: 'today is still waiting after the write has ended',
+      );
+      expect(opened, isFalse);
+      expect(cellar.storeAccess, StoreAccess.heldByOlderBuild);
+
+      final objects = await old.list();
+      final whole = objects.singleWhere((item) => item['key'] == 'big/one');
+      expect(whole['size'], _nineMiB, reason: 'the write ended whole');
+
+      await old.close();
+      await opening.boundedStep(
+        const Duration(seconds: 20),
+        'today opens once the 1.0.0 page has closed',
+      );
+      expect(opened, isTrue);
+      expect((await cellar.read('big/one')).length, _nineMiB);
+      expect(await _objectsOf(cellar), unorderedEquals(objects));
+    }, timeout: t(60));
+
+    test(
+      'after the upgrade, the 1.0.0 page fails with VersionError and changes '
+      'nothing; today goes on',
+      () async {
+        final page = await _builtPage();
+        if (page.isEmpty) {
+          markTestSkipped(_notBuilt);
+          return;
+        }
+        final name = _nameFor('after');
+        final database = '${name}__$defaultBucketName';
+        final old = await _pageWithOneObject(page, name);
+        await old.close();
+
+        final cellar = _today(name, heldStoreWait: const Duration(seconds: 10));
+        addTearDown(cellar.dispose);
+        await cellar.open().boundedStep(
+          const Duration(seconds: 20),
+          'today upgrades the store',
+        );
+        expect(
+          await _databaseVersion(database),
+          databaseVersionOf(indexedDbSchemaVersion),
+        );
+        final before = await _objectsOf(cellar);
+        final bytesBefore = utf8.decode(await cellar.read('kept/one'));
+
+        await old.open(name);
+        const versionError = TypeMatcher<StateError>();
+        await expectLater(
+          old.list(),
+          throwsA(
+            versionError.having(
+              (error) => error.message,
+              'message',
+              contains('is less than the existing version'),
+            ),
+          ),
+          reason: 'the 1.0.0 page fails its first read on the upgraded store',
+        );
+        await expectLater(
+          old.write('kept/late', 'written by 1.0.0 after the upgrade'),
+          throwsA(
+            versionError.having(
+              (error) => error.message,
+              'message',
+              contains('is less than the existing version'),
+            ),
+          ),
+          reason: 'the 1.0.0 page fails its first write on the upgraded store',
+        );
+        expect(
+          await _databaseVersion(database),
+          databaseVersionOf(indexedDbSchemaVersion),
+          reason: 'the failed open leaves the version alone',
+        );
+        expect(await _objectsOf(cellar), before);
+        expect(utf8.decode(await cellar.read('kept/one')), bytesBefore);
+
+        await cellar.write(
+          'kept/two',
+          Uint8List.fromList(utf8.encode('written by today')),
+        );
+        expect(utf8.decode(await cellar.read('kept/two')), 'written by today');
+      },
+      timeout: t(60),
+    );
+  });
+}

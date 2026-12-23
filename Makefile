@@ -362,8 +362,11 @@ test-guards: words-guard
 test: test-unit test-web
 
 test-cross-version:
-	@mkdir -p $(TEST_RESULTS_DIR)/cross-version
+	@mkdir -p $(TEST_RESULTS_DIR)/cross-version/old_page
+	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/cross-version bash tool/compat/web/build_old_page.sh v1.0.0 $(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js
 	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/cross-version $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -t cross-version
+	CELLAR_OLD_PAGE_JS=$(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js $(DART) test $(TIMEOUT) -p chrome test/runners/cross_version_web_runner_test.dart -t cross-version
+	CELLAR_OLD_PAGE_JS=$(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js $(DART) test $(TIMEOUT) -p chrome -c dart2wasm test/runners/cross_version_web_runner_test.dart -t cross-version
 
 # Writes the committed compat fixtures from the release tags' real code, by hand.
 # Never in check: it writes test/fixtures/compat/ only where a file is missing.

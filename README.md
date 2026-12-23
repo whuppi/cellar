@@ -196,6 +196,44 @@ The one crossover: `clearBucket` ignores the prefix — clearing is a bucket-lev
 
 ---
 
+## When your app is open in two tabs
+
+On the web, a new build of your app may need to upgrade the store while an older build still has it open in another tab. The browser then makes the new tab wait until that tab closes or reloads, and cellar cannot end that wait. What holds the store is usually an older build; a tab that hangs looks the same.
+
+1. Listen to `storeAccessChanges` before you call `open()`, and show your first screen before you await `open()`. In Flutter, a `StreamBuilder` on `storeAccessChanges` can show a notice while `storeAccess` is `heldByOlderBuild`, and delete it when it is `free`.
+2. By default `open()` waits ten seconds, then throws `StoreHeldError`. Nothing was changed, and the same call succeeds once the hold ends. Pass `heldStoreWait: null` to wait without a limit instead.
+3. When `storeAccess` is `supersededByNewerBuild`, this tab runs an older build, and every call throws `IncompatibleStoreError`. Reload the page.
+4. A reload must fetch the new build. Serve `index.html` and `flutter_bootstrap.js` with a `Cache-Control` header that makes the browser check them on every load, as [Flutter's web FAQ](https://docs.flutter.dev/platform-integration/web/faq) shows.
+
+<!-- readme-drift: lib/old_tab.dart -->
+```dart
+import 'dart:async';
+
+import 'package:cellar/cellar.dart';
+
+final cellar = Cellar(name: 'app');
+
+void main() {
+  // Show the first screen first; the store opens behind it.
+  unawaited(openStore());
+}
+
+Future<void> openStore() async {
+  while (true) {
+    try {
+      await cellar.open();
+      return;
+    } on StoreHeldError {
+      await cellar.storeAccessChanges.firstWhere(
+        (access) => access != StoreAccess.heldByOlderBuild,
+      );
+    }
+  }
+}
+```
+
+---
+
 ## Which call do I use
 
 Every call, by the need it serves. A cost names what is spent; a claim that states a number names the test that measures it. The table is generated from `tool/needs.yaml`, which is the API's spec; edit the map, not the table.

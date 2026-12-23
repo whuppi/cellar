@@ -1,0 +1,93 @@
+// The release's own page of cellar, compiled to JavaScript by
+// build_old_page.sh and run in a worker by the cross-version web suite. It
+// answers one request at a time, by id, so requests may overlap:
+//
+//   request: `<id>\n<op>\n<arguments>`
+//   reply:   `<id>\nok\n<result>` or `<id>\nerror\n<message>`
+//
+// Ops: open (a Cellar named by the arguments, opened), write (JSON: `key`,
+// `text`, `contentType`, `metadata`), read (`<key>`), list (every object as
+// JSON), startBigWrite (`<key>`, a 9 MiB object, replied when it ends), close
+// (the Cellar disposed).
+import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+
+Cellar? _cellar;
+
+void main() {
+  globalContext.setProperty('onmessage'.toJS, _onMessage.toJS);
+}
+
+void _onMessage(JSObject event) {
+  final data = (event.getProperty<JSString>('data'.toJS)).toDart;
+  final idEnd = data.indexOf('\n');
+  final id = data.substring(0, idEnd);
+  final opEnd = data.indexOf('\n', idEnd + 1);
+  final op = opEnd < 0
+      ? data.substring(idEnd + 1)
+      : data.substring(idEnd + 1, opEnd);
+  final arguments = opEnd < 0 ? '' : data.substring(opEnd + 1);
+  _run(op, arguments).then(
+    (result) => _reply('$id\nok\n$result'),
+    onError: (Object error) => _reply('$id\nerror\n$error'),
+  );
+}
+
+void _reply(String message) {
+  globalContext.callMethod<JSAny?>('postMessage'.toJS, message.toJS);
+}
+
+Cellar _open() {
+  final cellar = _cellar;
+  if (cellar == null) throw StateError('the page has no open Cellar');
+  return cellar;
+}
+
+Future<String> _run(String op, String arguments) async {
+  switch (op) {
+    case 'open':
+      final cellar = Cellar(name: arguments);
+      _cellar = cellar;
+      await cellar.open();
+      return '';
+    case 'write':
+      final args = jsonDecode(arguments) as Map<String, dynamic>;
+      await _open().write(
+        args['key'] as String,
+        Uint8List.fromList(utf8.encode(args['text'] as String)),
+        contentType: args['contentType'] as String?,
+        metadata: (args['metadata'] as Map<String, dynamic>)
+            .cast<String, String>(),
+      );
+      return '';
+    case 'read':
+      final bytes = await _open().read(arguments);
+      return utf8.decode(bytes);
+    case 'list':
+      final infos = await _open().list('');
+      return jsonEncode([
+        for (final info in infos)
+          {
+            'key': info.key,
+            'size': info.size,
+            'contentType': info.contentType,
+            'metadata': info.metadata,
+            'lastModified': info.lastModified.toUtc().toIso8601String(),
+          },
+      ]);
+    case 'startBigWrite':
+      final big = Uint8List(9 * 1024 * 1024);
+      await _open().write(arguments, big);
+      return '';
+    case 'close':
+      await _cellar?.close();
+      _cellar = null;
+      return '';
+    default:
+      throw StateError('no such op: $op');
+  }
+}

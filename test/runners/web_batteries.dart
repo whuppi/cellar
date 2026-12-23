@@ -95,6 +95,7 @@ import '../platform/web/indexed_db_persistence_battery.dart';
 import '../platform/web/indexed_db_storage_battery.dart';
 import '../platform/web/chunk_two_instance_indexed_db.dart';
 import '../platform/web/indexed_db_key_locks_battery.dart';
+import '../platform/web/indexed_db_old_page_battery.dart';
 import '../platform/web/indexed_db_old_tab_battery.dart';
 import '../platform/web/indexed_db_repair_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
@@ -597,6 +598,7 @@ void runWebBatteries() {
   registerIndexedDbSpecTests();
   registerIndexedDbKeyLocksTests();
   runIndexedDbOldTabBattery();
+  registerOldPageTests();
   runIndexedDbRepairBattery();
   registerChunkIndexedDbTwoInstanceTests();
   runIndexedDbStrangerBattery();
