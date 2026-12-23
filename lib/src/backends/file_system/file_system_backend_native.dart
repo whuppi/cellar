@@ -278,6 +278,8 @@ class FileSystemBackend
     ageStamps: this,
     clearer: this,
     keyLocks: _keyLocks,
+    // Always free: no other build can hold the files of a native store closed.
+    storeAccess: null,
   );
 
   late final KeyLocks _keyLocks = FileSystemKeyLocks(

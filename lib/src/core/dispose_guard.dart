@@ -46,8 +46,9 @@ mixin DisposeGuard {
   /// Throws [StateError] when this object has been disposed. Call as the
   /// first statement of every public method.
   void checkNotDisposed() {
-    if (_disposed) {
-      throw StateError('$disposeLabel has been disposed');
-    }
+    if (_disposed) throw disposedError();
   }
+
+  /// The error every call on this object throws once it is disposed.
+  StateError disposedError() => StateError('$disposeLabel has been disposed');
 }

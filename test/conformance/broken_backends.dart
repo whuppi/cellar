@@ -469,6 +469,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
       ageStamps: null,
       clearer: null,
       keyLocks: _offersKeyLocks ? _keyLocks : null,
+      storeAccess: null,
     );
   }
 

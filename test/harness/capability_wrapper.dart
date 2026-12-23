@@ -25,6 +25,7 @@ class CapabilityWrapper extends ForwardingBackend {
           ageStamps: inner.capabilities.ageStamps,
           clearer: inner.capabilities.clearer,
           keyLocks: inner.capabilities.keyLocks,
+          storeAccess: inner.capabilities.storeAccess,
         )
       : super.capabilities;
 }

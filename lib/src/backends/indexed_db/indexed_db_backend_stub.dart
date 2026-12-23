@@ -37,12 +37,14 @@ class IndexedDbBackend
     bool verifyReads = false,
     void Function(String message)? onNotice,
     Clock? clock,
+    Duration? heldStoreWait = const Duration(seconds: 10),
   }) {
     throw UnsupportedError(
       'IndexedDbBackend("$databaseName", durability: ${durability.name}, '
       'checksum: $checksum, verifyReads: $verifyReads, '
       'onNotice: ${onNotice == null ? 'none' : 'set'}, '
-      'clock: ${clock == null ? 'none' : 'set'}) requires dart:js_interop and is web-only. '
+      'clock: ${clock == null ? 'none' : 'set'}, '
+      'heldStoreWait: $heldStoreWait) requires dart:js_interop and is web-only. '
       'On native, construct a Cellar with the default constructor — it '
       'selects the correct backend automatically — or use FileSystemBackend '
       'directly from backend.dart.',

@@ -15,6 +15,25 @@ part of 'indexed_db_backend_web.dart';
 @visibleForTesting
 Future<void> Function(String key)? debugAfterDeleteLookup;
 
+/// The access of the database one backend opens: the state of its open
+/// request while that is pending, free otherwise. Its changes are those of
+/// the database name, so they outlive this backend while a listener remains.
+final class _IndexedDbStoreAccess implements StoreAccessReporter {
+  _IndexedDbStoreAccess(this._raw);
+
+  final _RawIndexedDbBackend _raw;
+
+  @override
+  StoreAccess get access =>
+      pendingOpenOf(_raw.databaseName)?.access ?? StoreAccess.free;
+
+  @override
+  Stream<StoreAccess> get changes => accessChangesOf(_raw.databaseName);
+
+  @override
+  Future<void> ready() => _raw.readyForOpen();
+}
+
 /// The fixed size of one stored part: 4 MiB. Measured on the web bench:
 /// 16 MiB wrote small objects three times slower in the first prototype, and
 /// 4 MiB is the default the design was proven at.
@@ -70,6 +89,7 @@ class _RawIndexedDbBackend
     required this._clock,
     required this._checksum,
     required this._verifyReads,
+    required this.heldStoreWait,
     this.onNotice,
   });
 
@@ -79,6 +99,10 @@ class _RawIndexedDbBackend
   final bool _checksum;
   final bool _verifyReads;
   final void Function(String message)? onNotice;
+
+  /// The longest a call waits for a store an older build holds, counted from
+  /// the moment the hold was proven, or null for no limit.
+  final Duration? heldStoreWait;
 
   /// The bucket's database name — the stem every volume this bucket owns is
   /// named from.
@@ -108,11 +132,74 @@ class _RawIndexedDbBackend
   @override
   String get disposeLabel => 'IndexedDbBackend';
 
+  /// Completes when this backend is disposed: a call that waits for the store
+  /// then ends with the disposed error.
+  final Completer<void> _disposing = Completer<void>();
+
+  /// The open requests this backend waits for or sent, while they are pending:
+  /// it is an owner of each until it is disposed or stops waiting.
+  final Set<IndexedDbOpening> _ownerOf = {};
+
   Future<void> dispose() async {
     markDisposed();
+    if (!_disposing.isCompleted) _disposing.complete();
+    for (final opening in _ownerOf) {
+      opening.disown(this);
+    }
+    _ownerOf.clear();
     await background.idle;
     _db?.close();
     _db = null;
+  }
+
+  /// [future], or the disposed error once this backend is disposed. A call
+  /// that waits for a request of its database ends at once with that error.
+  Future<T> _untilDisposed<T>(Future<T> future) {
+    final result = Completer<T>();
+    unawaited(
+      future.then<void>(
+        (value) {
+          if (!result.isCompleted) result.complete(value);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!result.isCompleted) result.completeError(error, stack);
+        },
+      ),
+    );
+    unawaited(
+      _disposing.future.then<void>((_) {
+        if (!result.isCompleted) result.completeError(disposedError());
+      }),
+    );
+    return result.future;
+  }
+
+  /// Waits until [entry] ends, or until the bound of this backend runs out.
+  /// This backend is an owner of [entry] while it waits.
+  Future<void> _waitOn(IndexedDbOpening entry) {
+    entry.own(this);
+    _ownerOf.add(entry);
+    final wait = heldStoreWait;
+    final waiting = wait == null ? entry.settled : entry.waitFor(wait);
+    return _untilDisposed(waiting).whenComplete(() {
+      entry.disown(this);
+      _ownerOf.remove(entry);
+    });
+  }
+
+  /// Completes when the store is open for this backend, sending the open when
+  /// nothing is pending and none is connected, as the first call does; throws
+  /// its [StoreHeldError] or the disposed error (see [StoreAccessReporter]).
+  Future<void> readyForOpen() async {
+    checkNotDisposed();
+    try {
+      await _getDb(_openFailure);
+    } catch (error, stack) {
+      // Any other failure is reported by the first operation, as before.
+      if (error is StoreHeldError || isDisposed) {
+        Error.throwWithStackTrace(error, stack);
+      }
+    }
   }
 
   /// Asks once whether the store holds objects an older layout still holds,
@@ -153,7 +240,42 @@ class _RawIndexedDbBackend
   ) async {
     checkNotDisposed();
     if (_db != null) return _db!;
+    // A request of this database that another backend holds is waited for:
+    // it ends with the store open or refused, and this call then sends its
+    // own, so each caller meets its own failure.
+    for (
+      var pending = pendingOpenOf(_databaseName);
+      pending != null;
+      pending = pendingOpenOf(_databaseName)
+    ) {
+      await _waitOn(pending);
+      if (_db != null) return _db!;
+    }
+    final request = runOpenRequest(
+      _databaseName,
+      (opening) => _requestDb(failed, opening),
+      notice: () => onNotice?.call(
+        'another tab of this application runs an older build and holds '
+        'the store "$_databaseName"; this open continues when that tab '
+        'closes or reloads.',
+      ),
+      heldWait: heldStoreWait,
+      clock: _clock,
+      locks: globalLockManager(),
+    );
+    // The request goes on after this call ends at dispose, so its own error
+    // is not reported to the zone.
+    request.ignore();
+    return _untilDisposed(request);
+  }
 
+  /// Sends this backend's open request and returns its connection.
+  Future<web.IDBDatabase> _requestDb(
+    StorageError Function(Object? failure) failed,
+    IndexedDbOpening opening,
+  ) async {
+    opening.own(this);
+    _ownerOf.add(opening);
     final completer = Completer<web.IDBDatabase>();
     final web.IDBOpenDBRequest request;
     try {
@@ -166,6 +288,13 @@ class _RawIndexedDbBackend
       completer,
       failed,
       (web.IDBVersionChangeEvent event) {
+        // Without an owner nothing is left to open the store for: the upgrade
+        // is aborted, so the database keeps its version.
+        if (!opening.hasOwner) {
+          request.transaction?.abort();
+          return;
+        }
+        opening.upgrading();
         if (event.oldVersion == 0) _born = indexedDbFormatVersion;
         upgradeIndexedDbSchema(
           request.result as web.IDBDatabase,
@@ -179,20 +308,8 @@ class _RawIndexedDbBackend
 
     // A blocked open is not a failure: another connection still has the
     // database open, and the open proceeds the moment that connection closes.
-    // The application hears of it once, and the wait goes on.
-    var blockedNoticed = false;
     request.onblocked = ((web.Event event) {
-      if (blockedNoticed) return;
-      blockedNoticed = true;
-      try {
-        onNotice?.call(
-          'another tab of this application runs an older build and holds '
-          'the store "$_databaseName"; this open continues when that tab '
-          'closes or reloads.',
-        );
-      } catch (_) {
-        // A notice is told, never a reason to fail the open.
-      }
+      opening.blocked();
     }).toJS;
 
     request.onsuccess = ((web.Event event) {
@@ -201,6 +318,14 @@ class _RawIndexedDbBackend
       unawaited(() async {
         try {
           await _checkFormatMark(db);
+          // A backend disposed while its request ran keeps no connection.
+          if (isDisposed) {
+            db.close();
+            if (!completer.isCompleted) {
+              completer.completeError(disposedError());
+            }
+            return;
+          }
           _db = db;
           if (!_operationStarted) {
             _operationStarted = true;

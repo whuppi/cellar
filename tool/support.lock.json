@@ -903,6 +903,22 @@
       }
     },
     {
+      "call": "web member DOMStringList.contains",
+      "key": "api.DOMStringList.contains",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1.5",
+        "safari": "5.1",
+        "safari_ios": "5",
+        "edge": "12",
+        "opera": "12.1",
+        "samsunginternet_android": "1.0",
+        "webview_android": "3",
+        "firefox_android": "4"
+      }
+    },
+    {
       "call": "web member DOMStringList.item",
       "key": "api.DOMStringList.item",
       "since": {

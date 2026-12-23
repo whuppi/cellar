@@ -73,6 +73,7 @@ class _PlacedBackend extends ForwardingBackend {
     ageStamps: inner.capabilities.ageStamps,
     clearer: null,
     keyLocks: null,
+    storeAccess: null,
   );
 }
 

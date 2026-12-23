@@ -118,6 +118,7 @@ final class _Permission extends ForwardingBackend {
     ageStamps: inner.capabilities.ageStamps,
     clearer: null,
     keyLocks: null,
+    storeAccess: null,
   );
 }
 

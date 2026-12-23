@@ -15,6 +15,7 @@ import 'package:cellar/src/core/leftover_sweeper.dart';
 import 'package:cellar/src/core/list_page.dart';
 import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/core/store_access.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_ladder.dart';
@@ -165,6 +166,13 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
 
   late final _UpgradeLeftovers _leftovers = _UpgradeLeftovers(this);
 
+  /// The worse of the two stores' access: an old store that an older build
+  /// holds is a hold of this layer too.
+  late final StoreAccessReporter? _storeAccess = worseStoreAccess(
+    _old.capabilities.storeAccess,
+    _current.capabilities.storeAccess,
+  );
+
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: _current.capabilities.volumes,
@@ -179,6 +187,7 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     ageStamps: null,
     clearer: null,
     keyLocks: null,
+    storeAccess: _storeAccess,
   );
 
   // ── Old records ─────────────────────────────────────────────────────

@@ -257,6 +257,24 @@ class StoreOpenError extends StorageError {
       '${causeName != null || causeMessage != null ? ', cause: $causeName: $causeMessage' : ''}';
 }
 
+/// The store is held by an older build's tab, and the wait for it ran out.
+///
+/// The open of this build's store stays pending while an older tab holds the
+/// database; a call that waited [waited] gave up and changed nothing. The open
+/// goes on until the older tab lets go, so a later call works then.
+class StoreHeldError extends StorageError {
+  /// [waited] is the time since the hold was proven, when the call gave up.
+  const StoreHeldError({super.key, required this.waited})
+    : super('Store is held by an older build of this application');
+
+  /// The time the open request had been pending when the call gave up.
+  final Duration waited;
+
+  @override
+  String toString() =>
+      'StoreHeldError${key != null ? '($key)' : ''}, waited ${waited.inMilliseconds} ms';
+}
+
 /// The store is newer than this build of cellar.
 ///
 /// Thrown when a build opens a store that carries a format version above the

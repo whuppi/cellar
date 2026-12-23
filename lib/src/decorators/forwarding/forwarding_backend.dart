@@ -72,6 +72,7 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
     ageStamps: inner.capabilities.ageStamps,
     clearer: inner.capabilities.clearer,
     keyLocks: null,
+    storeAccess: inner.capabilities.storeAccess,
   );
 
   @override

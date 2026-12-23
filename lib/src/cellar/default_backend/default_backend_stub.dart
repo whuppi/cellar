@@ -14,6 +14,7 @@ Future<StorageBackend> initBackendForBucket({
   bool verifyReads = false,
   StorageRoots? roots,
   void Function(String message)? onNotice,
+  Duration? heldStoreWait,
 }) {
   throw UnsupportedError('Platform not supported');
 }

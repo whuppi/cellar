@@ -188,6 +188,8 @@ class EncryptedBackend
     },
     // The keys are the inner backend's keys: this layer changes the bytes only.
     keyLocks: _inner.capabilities.keyLocks,
+    // The store is the inner backend's, so its access is too.
+    storeAccess: _inner.capabilities.storeAccess,
   );
 
   final StorageBackend _inner;

@@ -23,9 +23,11 @@ final List<int> indexedDbLadderProbes = [];
 /// returns the engine over them, or null when the store holds no old object.
 ///
 /// A reader whose format is below [born] is skipped without a probe: a
-/// store created at a later format cannot hold an earlier one. `born` is
-/// only a hint from the format mark; a wrong or missing value costs extra
-/// probes, never a wrong read.
+/// store created at a later format cannot hold an earlier one. A reader whose
+/// stores the database does not have is skipped too, since a database that
+/// no cellar build made holds no record of that layout. `born` is only a hint
+/// from the format mark; a wrong or missing value costs extra probes, never a
+/// wrong read.
 Future<OldObjectsEngine?> openOldObjects(
   OldObjectsHost host, {
   required int born,
@@ -34,6 +36,8 @@ Future<OldObjectsEngine?> openOldObjects(
   final present = <OldObjectReader>[];
   for (final reader in indexedDbReaders.reversed) {
     if (reader.format < born) continue;
+    final names = db.objectStoreNames;
+    if (!reader.spaces.every((space) => names.contains(space))) continue;
     indexedDbLadderProbes.add(reader.format);
     if (await reader.holdsAny(db)) present.add(reader);
   }

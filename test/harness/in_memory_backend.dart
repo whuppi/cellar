@@ -55,6 +55,7 @@ class InMemoryBackend
     ageStamps: this,
     clearer: null,
     keyLocks: keyLocks,
+    storeAccess: null,
   );
 
   /// An etag no record has had before.

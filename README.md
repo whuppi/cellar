@@ -234,6 +234,7 @@ Every call, by the need it serves. A cost names what is spent; a claim that stat
 | how hard a commit is flushed | `Durability.relaxed, Durability.strict` |  | D1 |
 | make, open and close a store | `Cellar(name:, roots:, buckets:); Cellar.withBackends(backends); open(); dispose(); isOpen` |  | A1 |
 | check a key or metadata before use | `validateKey, validatePrefix, validateMetadata` |  | A2 |
+| tell that a store is held by an older tab, and stop waiting for it | `Cellar.storeAccess, Cellar.storeAccessChanges` |  | H1 |
 | tell failures apart | `StorageError and its subtypes; CapabilityMissingError` |  | A3 |
 <!-- needs:end -->
 
@@ -897,6 +898,9 @@ class AuditedBackend extends ForwardingBackend {
     persistence: inner.capabilities.persistence,
     leftovers: inner.capabilities.leftovers,
     ageStamps: inner.capabilities.ageStamps,
+    clearer: null,
+    keyLocks: inner.capabilities.keyLocks,
+    storeAccess: inner.capabilities.storeAccess,
   );
 }
 ```

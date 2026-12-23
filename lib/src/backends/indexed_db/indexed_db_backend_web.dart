@@ -16,6 +16,7 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_door.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_key_locks.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_ranges.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_record.dart';
@@ -46,6 +47,7 @@ import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/rev.dart';
 import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/core/store_access.dart';
 import 'package:cellar/src/core/store_clearer.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/volume.dart';
@@ -97,6 +99,7 @@ class IndexedDbBackend
     bool verifyReads = false,
     void Function(String message)? onNotice,
     Clock? clock,
+    Duration? heldStoreWait = const Duration(seconds: 10),
   }) : _onNotice = onNotice,
        _raw = _RawIndexedDbBackend(
          databaseName: databaseName,
@@ -105,6 +108,7 @@ class IndexedDbBackend
          checksum: checksum,
          verifyReads: verifyReads,
          onNotice: onNotice,
+         heldStoreWait: heldStoreWait,
        ) {
     _raw.onFirstOperation = _startOpening;
     if (globalLockManager() == null) {
@@ -205,7 +209,10 @@ class IndexedDbBackend
     ageStamps: _raw,
     clearer: this,
     keyLocks: _keyLocksOffer(),
+    storeAccess: _storeAccess,
   );
+
+  late final StoreAccessReporter _storeAccess = _IndexedDbStoreAccess(_raw);
 
   /// The key locks of this database, or null where the page has no lock
   /// manager (a page that is not a secure context, or an old browser).

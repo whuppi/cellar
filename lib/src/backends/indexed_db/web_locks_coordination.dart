@@ -25,6 +25,12 @@ String copyLockName(String databaseName, String database) =>
     'cellar c ${Uri.encodeComponent(databaseName)} '
     '${Uri.encodeComponent(database)}';
 
+/// The Web Lock that a tab whose open of [databaseName] was blocked holds until
+/// its request ends. A request queued behind it asks for this lock to learn
+/// that an older tab holds the database.
+String heldLockName(String databaseName) =>
+    'cellar held ${Uri.encodeComponent(databaseName)}';
+
 /// The longest a key lock's take waits. It equals the filesystem's default
 /// lock wait.
 const Duration keyLockWait = Duration(seconds: 30);

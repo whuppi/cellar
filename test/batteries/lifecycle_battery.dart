@@ -1361,6 +1361,7 @@ final class _PageHook extends CapabilityWrapper {
     ageStamps: inner.capabilities.ageStamps,
     clearer: null,
     keyLocks: null,
+    storeAccess: null,
   );
 
   @override

@@ -34,6 +34,7 @@ Future<StorageBackend> initBackendForBucket({
   bool verifyReads = false,
   StorageRoots? roots,
   void Function(String message)? onNotice,
+  Duration? heldStoreWait,
 }) async {
   if (excludeFromBackup) {
     onNotice?.call(
@@ -47,6 +48,7 @@ Future<StorageBackend> initBackendForBucket({
     checksum: checksum,
     verifyReads: verifyReads,
     onNotice: onNotice,
+    heldStoreWait: heldStoreWait,
   );
 }
 

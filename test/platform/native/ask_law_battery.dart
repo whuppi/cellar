@@ -177,10 +177,16 @@ void _registerTrustedNowAsk() {
 void _askNative(
   String name,
   List<Object?> values,
-  Future<AskSeen> Function(Object? value) observe,
-) {
+  Future<AskSeen> Function(Object? value) observe, {
+  String? metWithoutAction,
+}) {
   test(name, () async {
-    final outcome = await askLaw(name, values: values, observe: observe);
+    final outcome = await askLaw(
+      name,
+      values: values,
+      observe: observe,
+      metWithoutAction: metWithoutAction,
+    );
     expect(
       outcome,
       anyOf(AskOutcome.kept, AskOutcome.declared, AskOutcome.argued),
@@ -394,6 +400,28 @@ void _registerDefaultConstructorAsks() {
       await cellar.dispose();
       return AskSeen(notices.isEmpty ? 'none' : 'noticed');
     }),
+  );
+
+  _askNative(
+    'ask: Cellar.heldStoreWait',
+    <Object?>[null, Duration(milliseconds: 1)],
+    (value) => withFileSystemOs(VolatileFileSystem(), () async {
+      final cellar = Cellar(
+        name: 'app',
+        roots: StorageRoots(persistent: '/p', purgeable: '/c'),
+        buckets: {'main': const BucketConfig()},
+        defaultBucket: 'main',
+        heldStoreWait: value as Duration?,
+      );
+      await cellar.open();
+      await cellar.write('k', Uint8List(1));
+      final read = (await cellar.read('k')).length;
+      await cellar.dispose();
+      return AskSeen('read $read');
+    }),
+    metWithoutAction:
+        'a folder store is held by no other instance, so nothing waits for a '
+        'held store on this platform; the bound applies to the web backend',
   );
 }
 
@@ -818,6 +846,7 @@ final class _BestEffortWrapper extends ForwardingBackend {
     ageStamps: inner.capabilities.ageStamps,
     clearer: null,
     keyLocks: null,
+    storeAccess: null,
   );
 }
 

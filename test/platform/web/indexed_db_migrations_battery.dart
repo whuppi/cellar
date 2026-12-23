@@ -764,12 +764,14 @@ void runIndexedDbMigrationsBattery() {
       test('the drain of the $label fixture makes no timer', () async {
         final name = _name('g9');
         await loadStoreFixture(name, store);
+        // The open's own watch is the one timer the drain may make; any other
+        // timer, in the drain or beside it, still fails.
         await withoutTimers(() async {
           final backend = IndexedDbBackend(databaseName: name);
           await backend.exists('__probe__');
           await indexedDbBackendSettled(backend);
           await backend.dispose();
-        });
+        }, allowedFrom: 'IndexedDbOpening');
         expect(await rawAllKeys(name, 'files'), isEmpty);
       }, timeout: t(30));
     }

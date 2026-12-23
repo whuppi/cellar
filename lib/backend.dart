@@ -44,6 +44,7 @@ export 'src/core/materialized_object.dart'
     show MaterializedFile, MaterializedObject, MaterializedUri;
 export 'src/core/dispose_guard.dart' show DisposeGuard;
 export 'src/core/durability.dart' show Durability;
+export 'src/core/store_access.dart' show StoreAccess, StoreAccessReporter;
 
 // What a backend can do beyond the contract, as a value read from
 // `StorageBackend.capabilities`. The volume host is the first.

@@ -165,6 +165,7 @@ class PartStoreBackend
     ageStamps: _conditional ? this : null,
     clearer: this,
     keyLocks: null,
+    storeAccess: null,
   );
 
   // ── The format mark ─────────────────────────────────────────────────

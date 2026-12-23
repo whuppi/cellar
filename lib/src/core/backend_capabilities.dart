@@ -6,6 +6,7 @@ import 'package:cellar/src/core/object_mover.dart';
 import 'package:cellar/src/core/object_verifier.dart';
 import 'package:cellar/src/core/other_writers.dart';
 import 'package:cellar/src/core/storage_persistence.dart';
+import 'package:cellar/src/core/store_access.dart';
 import 'package:cellar/src/core/store_clearer.dart';
 import 'package:cellar/src/core/stored_bytes.dart';
 import 'package:cellar/src/core/volume_host.dart';
@@ -37,6 +38,7 @@ final class BackendCapabilities {
     required this.ageStamps,
     required this.clearer,
     required this.keyLocks,
+    required this.storeAccess,
   });
 
   /// A backend that offers nothing beyond the contract.
@@ -56,7 +58,8 @@ final class BackendCapabilities {
       leftovers = null,
       ageStamps = null,
       clearer = null,
-      keyLocks = null;
+      keyLocks = null,
+      storeAccess = null;
 
   /// The host of volumes, or null when this backend cannot hold a space an
   /// engine opens in place.
@@ -130,4 +133,10 @@ final class BackendCapabilities {
   /// backend's object only when its keys are the inner backend's keys. The
   /// `ForwardingBackend` offers null, since a subclass may rename keys.
   final KeyLocks? keyLocks;
+
+  /// Whether this build can use the store now, and each change of that, or
+  /// null when the store has no other opener to wait for: a native store is
+  /// always free. A wrapper offers its inner backend's reporter, since the
+  /// store is the inner one's.
+  final StoreAccessReporter? storeAccess;
 }

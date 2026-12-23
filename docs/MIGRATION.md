@@ -383,6 +383,8 @@ final backend = ChunkedBackendUpgrade(
 
 **`StoreOpenError`** — A new `StorageError` carrying the browser's own name and message when an IndexedDB database cannot be opened; nothing was read or written.
 
+**`StoreHeldError`** — A new `StorageError` with `waited`, the bound that passed: an open on the web that waits for a database an older tab or build holds gives up with it after `heldStoreWait` (`Cellar(heldStoreWait:)`, 10 seconds by default; `null` for no limit). Nothing was read or written → catch it where a web open can wait, and add a case for it to any exhaustive `switch` over `StorageError`.
+
 **`IncompatibleStoreError`** — A new `StorageError` for a store newer than this build: a format mark or database version above the one this code knows, or a part-store record whose `v` is above it. It carries `found`, `opensOldest` and `opensNewest`; nothing in the store is read or changed, and `clearBucket` refuses it too. The one ways to reset such a store are a build that knows its format or deleting its folder outside cellar. Add a case for both new errors to any exhaustive `switch` over `StorageError`.
 
 **`FileSystemOs`** — Custom implementations of the seam also see `removeOwnExclusion` (takes off only the exclusion cellar set on the folder).
@@ -453,6 +455,9 @@ BackendCapabilities get capabilities => BackendCapabilities(
   persistence: inner.capabilities.persistence,
   leftovers: inner.capabilities.leftovers,
   ageStamps: inner.capabilities.ageStamps,
+  clearer: null,
+  keyLocks: inner.capabilities.keyLocks,
+  storeAccess: inner.capabilities.storeAccess,
 );
 ```
 **`persistence`** is a `PersistencePermission` (`state()` and `request()`, each answering a `StoragePersistence`) that says whether the system may delete the bytes of the storage your backend writes to without asking, or null when your backend cannot tell where its bytes live. Pass `persistence: null` unless your backend writes to a store whose system keeps such a rule (a browser origin, a cache folder). Pass `inner.capabilities.persistence` in a wrapper: it does not change where the bytes live. `FileSystemBackend` offers it: pass `purgeable: true` when the folder sits where the system may reclaim it, and it answers `bestEffort` only where the system cleans that folder file by file, and `persistent` otherwise.
@@ -512,6 +517,9 @@ class MyFileBackend implements StorageBackend, ObjectMaterializer {
     persistence: null,
     leftovers: null,
     ageStamps: null,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
   );
 }
 

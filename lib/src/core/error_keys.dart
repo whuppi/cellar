@@ -54,6 +54,7 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
     causeName: error.causeName,
     causeMessage: error.causeMessage,
   ),
+  StoreHeldError() => StoreHeldError(key: key, waited: error.waited),
   IncompatibleStoreError() => IncompatibleStoreError(
     key: key,
     found: error.found,

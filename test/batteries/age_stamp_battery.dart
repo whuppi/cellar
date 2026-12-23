@@ -125,6 +125,7 @@ final class _RacingBackend extends ForwardingBackend {
       ageStamps: stamps,
       clearer: null,
       keyLocks: null,
+      storeAccess: null,
     );
   }
 }

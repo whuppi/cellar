@@ -433,6 +433,7 @@ class _MoverSpyBackend extends ForwardingBackend {
       ageStamps: innerCaps.ageStamps,
       clearer: null,
       keyLocks: null,
+      storeAccess: null,
     );
   }
 

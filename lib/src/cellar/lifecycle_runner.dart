@@ -341,7 +341,9 @@ class LifecycleRunner {
         bucket.believed = state.believed;
       }
       bucket.recordLoaded = true;
-    } catch (error) {
+    } catch (error, stack) {
+      // A held store is the open's to end, not a failed read to report.
+      if (error is StoreHeldError) Error.throwWithStackTrace(error, stack);
       bucket.recordLoaded = error is CorruptedObjectError;
       onEvictionError?.call(bucket.name, null, error);
     }

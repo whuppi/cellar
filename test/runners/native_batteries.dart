@@ -11,6 +11,8 @@ import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
 
 import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
+import '../batteries/cellar_dispose_open_battery.dart';
+import '../batteries/store_access_battery.dart';
 import '../batteries/changes_battery.dart';
 import '../batteries/chunk_drain_race_battery.dart';
 import '../batteries/chunk_removal_battery.dart';
@@ -214,6 +216,8 @@ void registerNativeBatteries() {
     () => (store: partStoreBackend(partSize: 1024), close: () async {}),
   );
   runCellarBattery();
+  runCellarDisposeOpenBattery();
+  runStoreAccessBattery();
   runChangesBattery();
   runLifecycleBattery();
   runTrustedNowBattery();

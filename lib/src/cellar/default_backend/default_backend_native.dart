@@ -43,6 +43,7 @@ Future<StorageBackend> initBackendForBucket({
   bool verifyReads = false,
   StorageRoots? roots,
   void Function(String message)? onNotice,
+  Duration? heldStoreWait,
 }) async {
   if (roots == null) {
     throw StateError(
