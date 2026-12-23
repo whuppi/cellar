@@ -58,14 +58,19 @@ class FormatRow {
     required this.allowedImports,
     required this.stillCurrent,
     this.schema,
+    this.stores = const [],
   });
 
   final String owner;
   final int number;
 
-  /// For an indexed_db format, the database version its major opens at; null
-  /// for every other owner.
+  /// For an indexed_db format, the schema its major opens at; null for every
+  /// other owner.
   final int? schema;
+
+  /// For an indexed_db format, the stores its schema holds, by name; empty for
+  /// every other owner.
+  final List<String> stores;
 
   /// The release tag whose real code writes this format, or null while no
   /// release tag holds it.
@@ -196,6 +201,7 @@ FormatRow _row(Object? value, int index) {
     'allowed_imports',
     'still_current',
     'schema',
+    'stores',
   }, where);
   final number = map['number'];
   if (number is! int) throw FormatException('$where.number must be an int');
@@ -211,6 +217,9 @@ FormatRow _row(Object? value, int index) {
     number: number,
     tag: _nullableString(map['tag'], '$where.tag'),
     schema: schema as int?,
+    stores: map.containsKey('stores')
+        ? _strings(map['stores'], '$where.stores')
+        : const [],
     mark: _string(map['mark'], '$where.mark'),
     reason: _text(map['reason'], '$where.reason'),
     reader: _nullableString(map['reader'], '$where.reader'),

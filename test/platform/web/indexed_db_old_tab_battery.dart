@@ -11,7 +11,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
-    show indexedDbSchemaVersion;
+    show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart'
     show indexedDbObjectsStore, indexedDbPartsStore;
@@ -117,7 +117,10 @@ void _restoreMidCall() {
 /// synchronous upgrade first dispatches `versionchange` at [db], which closes
 /// the connection before the call goes on.
 void _newerBuildUpgrades(String name, _MidMode mode, JSObject db) {
-  final request = web.window.indexedDB.open(name, indexedDbSchemaVersion + 1);
+  final request = web.window.indexedDB.open(
+    name,
+    databaseVersionOf(indexedDbSchemaVersion + 1),
+  );
   request.onsuccess = ((web.Event _) {
     (request.result as web.IDBDatabase).close();
   }).toJS;
@@ -685,8 +688,10 @@ void _registerLetGoTests() {
       }
       await saver.dispose();
       await other.dispose();
-      if (fired && ledger.probes != 1) {
-        ledger.failures.add('probes ${ledger.probes}, want 1');
+      // The closed connection's probe, and the second cellar's versionless open
+      // of the VersionError it meets: at most two.
+      if (fired && ledger.probes > 2) {
+        ledger.failures.add('probes ${ledger.probes}, want at most 2');
       }
       if (fired && heard.any((count) => count != 1)) {
         ledger.failures.add('listeners heard the change $heard times, want 1');
@@ -1122,7 +1127,7 @@ void runIndexedDbOldTabBattery() {
               const Duration(seconds: 20),
               'the database opens once the older tab lets go',
             ),
-            2,
+            databaseVersionOf(indexedDbSchemaVersion),
             reason: 'an upgrade of an existing database is never aborted',
           );
           await _expectLetGo(name);
@@ -1679,7 +1684,10 @@ void _registerCellarTests() {
         isNotNull,
       );
       await tab.close();
-      expect(await _storedVersion(dbName), 2);
+      expect(
+        await _storedVersion(dbName),
+        databaseVersionOf(indexedDbSchemaVersion),
+      );
       await _expectLetGo(dbName);
     },
     timeout: t(60),

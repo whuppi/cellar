@@ -15,6 +15,11 @@ part of 'indexed_db_backend_web.dart';
 @visibleForTesting
 Future<void> Function(String key)? debugAfterDeleteLookup;
 
+/// Test hook: awaited before a connection's format mark is read, the moment a
+/// browser can close the connection under an open. Null outside tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeFormatMark;
+
 /// The access of the database one backend opens: the state of its open
 /// request while that is pending, free otherwise. Its changes are those of
 /// the database name, so they outlive this backend while a listener remains.
@@ -37,6 +42,28 @@ final class _IndexedDbStoreAccess implements StoreAccessReporter {
 /// 16 MiB wrote small objects three times slower in the first prototype, and
 /// 4 MiB is the default the design was proven at.
 const int _partSize = 4 * 1024 * 1024;
+
+/// How many opens a backend makes before it gives up on a database that does
+/// not hold every store of the current schema.
+const int _openRounds = 5;
+
+/// One open round's answer: the connection with the stores of the current
+/// schema it lacks, a VersionError, or a versionless open that found no
+/// database.
+final class _OpenAnswer {
+  _OpenAnswer._(this.db, this.missing, this.versionError);
+
+  factory _OpenAnswer.opened(web.IDBDatabase db, List<String> missing) =>
+      _OpenAnswer._(db, missing, false);
+
+  factory _OpenAnswer.versionError() => _OpenAnswer._(null, const [], true);
+
+  factory _OpenAnswer.none() => _OpenAnswer._(null, const [], false);
+
+  final web.IDBDatabase? db;
+  final List<String> missing;
+  final bool versionError;
+}
 
 /// One object's record, parsed from the `objects` store.
 typedef _ParsedRecord = IndexedDbObjectRecord;
@@ -278,17 +305,79 @@ class _RawIndexedDbBackend
   }
 
   /// Sends this backend's open request and returns its connection.
+  /// Opens the database until it holds every store of the current schema, in
+  /// at most [_openRounds] rounds. An open at the current schema's version
+  /// answers the connection; a store missing from it is repaired by one open
+  /// at the next version, which creates the stores. A browser VersionError
+  /// means the database is at a higher version, and its versionless open
+  /// answers the connection instead. A database of a newer schema supersedes
+  /// the name. A repair never crosses into the next schema.
   Future<web.IDBDatabase> _requestDb(
     StorageError Function(Object? failure) failed,
     IndexedDbOpening opening,
   ) async {
     opening.own(this);
     _ownerOf.add(opening);
-    await awaitClosedConnections(_databaseName);
-    final completer = Completer<web.IDBDatabase>();
+    var version = databaseVersionOf(indexedDbSchemaVersion);
+    for (var round = 1; round <= _openRounds; round++) {
+      final refusal = supersededOf(_databaseName);
+      if (refusal != null) throw refusal;
+      await awaitClosedConnections(_databaseName);
+      var answer = await _openRound(version, failed, opening);
+      if (answer.versionError) {
+        answer = await _openRound(null, failed, opening);
+      }
+      final db = answer.db;
+      if (db == null) {
+        version = databaseVersionOf(indexedDbSchemaVersion);
+        continue;
+      }
+      final found = db.version;
+      if (schemaOf(found) > indexedDbSchemaVersion) {
+        connectionClosed(db);
+        final error = newerIndexedDbSchemaError(
+          found: schemaOf(found),
+          opensNewest: indexedDbSchemaVersion,
+        );
+        supersede(_databaseName, error);
+        throw error;
+      }
+      if (answer.missing.isEmpty) {
+        final kept = await _keep(db, failed, opening);
+        if (kept != null) return kept;
+        version = databaseVersionOf(indexedDbSchemaVersion);
+        continue;
+      }
+      connectionClosed(db);
+      if (isLastRepairOf(found)) {
+        throw StoreOpenError(
+          causeMessage:
+              'the database is at its last repair (version $found) and still '
+              'lacks ${answer.missing.join(', ')}',
+        );
+      }
+      version = nextRepairOf(found);
+    }
+    throw StoreOpenError(
+      causeMessage:
+          'the database did not hold every store after $_openRounds opens',
+    );
+  }
+
+  /// One open of the database at [version], or versionless when null. The
+  /// answer is the connection with the stores it lacks, the VersionError, or
+  /// a versionless open that found no database.
+  Future<_OpenAnswer> _openRound(
+    int? version,
+    StorageError Function(Object? failure) failed,
+    IndexedDbOpening opening,
+  ) async {
+    final completer = Completer<Object?>();
     final web.IDBOpenDBRequest request;
     try {
-      request = _indexedDb.open(_databaseName, indexedDbSchemaVersion);
+      request = version == null
+          ? _indexedDb.open(_databaseName)
+          : _indexedDb.open(_databaseName, version);
     } catch (error) {
       throw _openFailure(error);
     }
@@ -308,14 +397,14 @@ class _RawIndexedDbBackend
           return;
         }
         opening.upgrading();
-        if (event.oldVersion == 0) _born = indexedDbFormatVersion;
-        upgradeIndexedDbSchema(
-          request.result as web.IDBDatabase,
-          event.oldVersion,
-        );
+        final db = request.result as web.IDBDatabase;
+        if (!db.objectStoreNames.contains(indexedDbFrom1FilesStore)) {
+          _born = indexedDbFormatVersion;
+        }
+        upgradeIndexedDbSchema(db);
       },
-      // A rung that failed leaves the schema half built: the upgrade must
-      // not commit.
+      // A step that failed leaves the schema half built: the upgrade must not
+      // commit.
       onFailure: () => request.transaction?.abort(),
     ).toJS;
 
@@ -325,60 +414,65 @@ class _RawIndexedDbBackend
       opening.blocked();
     }).toJS;
 
-    request.onsuccess = ((web.Event event) {
+    request.onsuccess = _guarded(completer, failed, (web.Event event) {
       final db = request.result as web.IDBDatabase;
       connectionOpened(_databaseName, db, onVersionChange: _afterVersionChange);
-      unawaited(() async {
-        try {
-          await _checkFormatMark(db);
-          // A backend disposed while its request ran keeps no connection.
-          if (isDisposed) {
-            connectionClosed(db);
-            if (!completer.isCompleted) {
-              completer.completeError(disposedError());
-            }
-            return;
-          }
-          _db = db;
-          _connections++;
-          db.onclose = ((web.Event event) {
-            connectionClosed(db);
-            if (identical(_db, db)) _afterVersionChange();
-          }).toJS;
-          if (!_operationStarted) {
-            _operationStarted = true;
-            onFirstOperation?.call();
-          }
-          if (!completer.isCompleted) completer.complete(db);
-        } catch (error, stack) {
-          connectionClosed(db);
-          if (!completer.isCompleted) {
-            completer.completeError(
-              error is StorageError || error is StateError
-                  ? error
-                  : failed(error),
-              stack,
-            );
-          }
-        }
-      }());
+      final names = db.objectStoreNames;
+      completer.complete(
+        _OpenAnswer.opened(db, [
+          for (final store in indexedDbStoresOfCurrentSchema())
+            if (!names.contains(store)) store,
+        ]),
+      );
     }).toJS;
 
     request.onerror = _guarded(completer, failed, (web.Event event) {
       final failure = request.error;
       if (_jsErrorName(failure) == 'VersionError') {
-        unawaited(
-          _newerStoreError().then((error) {
-            supersede(_databaseName, error);
-            if (!completer.isCompleted) completer.completeError(error);
-          }),
-        );
+        completer.complete(_OpenAnswer.versionError());
+        return;
+      }
+      if (version == null && _jsErrorName(failure) == 'AbortError') {
+        completer.complete(_OpenAnswer.none());
         return;
       }
       completer.completeError(_openFailure(failure));
     }).toJS;
 
-    return completer.future;
+    return (await completer.future) as _OpenAnswer;
+  }
+
+  /// Keeps [db], a connection with every store of the current schema, as this
+  /// backend's connection, once its format mark is read. Answers null when the
+  /// page or the browser closed [db] meanwhile: the open then goes round again.
+  Future<web.IDBDatabase?> _keep(
+    web.IDBDatabase db,
+    StorageError Function(Object? failure) failed,
+    IndexedDbOpening opening,
+  ) async {
+    try {
+      await _checkFormatMark(db);
+    } catch (error) {
+      final closed = !isOpenConnection(db);
+      connectionClosed(db);
+      if (closed) return null;
+      throw error is StorageError || error is StateError
+          ? error
+          : failed(error);
+    }
+    if (!isOpenConnection(db)) return null;
+    // A backend disposed while its request ran keeps no connection.
+    if (isDisposed) {
+      connectionClosed(db);
+      throw disposedError();
+    }
+    _db = db;
+    _connections++;
+    if (!_operationStarted) {
+      _operationStarted = true;
+      onFirstOperation?.call();
+    }
+    return db;
   }
 
   /// A newer build's upgrade closed this connection. Asks what became of the
@@ -395,28 +489,13 @@ class _RawIndexedDbBackend
   Future<void> _probeAfterClose() async {
     if (supersededOf(_databaseName) != null) return;
     final found = await _openedVersion();
-    if (found == null || found <= indexedDbSchemaVersion) return;
+    if (found == null || schemaOf(found) <= indexedDbSchemaVersion) return;
     supersede(
       _databaseName,
       newerIndexedDbSchemaError(
-        found: found,
+        found: schemaOf(found),
         opensNewest: indexedDbSchemaVersion,
       ),
-    );
-  }
-
-  /// The refusal for a store newer than this build: `found` is the database's
-  /// version, read by opening it without a version. A browser that says
-  /// nothing gets the first version above this build's.
-  Future<IncompatibleStoreError> _newerStoreError() async {
-    // A probe already pending or done answers for the name: one probe, not two.
-    await probingOf(_databaseName)?.catchError((Object _) {});
-    final known = supersededOf(_databaseName);
-    if (known != null) return known;
-    final found = await _openedVersion();
-    return newerIndexedDbSchemaError(
-      found: found ?? indexedDbSchemaVersion + 1,
-      opensNewest: indexedDbSchemaVersion,
     );
   }
 
@@ -668,17 +747,12 @@ class _RawIndexedDbBackend
   /// missing mark reads as version 1, as on the file system; a present row
   /// that cannot be read throws CorruptedMetadataError.
   Future<void> _checkFormatMark(web.IDBDatabase db) async {
-    final JSAny? raw;
-    try {
-      final tx = transactionOn(db, indexedDbReservedStore.toJS, 'readonly');
-      raw = await _readRequest(
-        tx.objectStore(indexedDbReservedStore).get(indexedDbFormatKey.toJS),
-        '',
-      );
-    } on Object {
-      // A store without the reserved store has no mark to read.
-      return;
-    }
+    await debugBeforeFormatMark?.call();
+    final tx = transactionOn(db, indexedDbReservedStore.toJS, 'readonly');
+    final raw = await _readRequest(
+      tx.objectStore(indexedDbReservedStore).get(indexedDbFormatKey.toJS),
+      '',
+    );
     if (raw == null) return;
     const key = '$indexedDbReservedStore/$indexedDbFormatKey';
     if (!raw.isA<JSObject>()) {

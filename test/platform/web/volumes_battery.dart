@@ -15,6 +15,8 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
         indexedDbBackendCanCreateWritable,
         indexedDbBackendSettled,
         volumeCopyBeforeCommit;
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
+    show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart'
     show copyLockName, globalLockManager, holdLock;
 import 'package:cellar/src/core/clock.dart';
@@ -1523,7 +1525,7 @@ void runVolumesBattery() {
         await fresh.capabilities.volumes!.create('db/a');
 
         final (version, stores) = await _shapeOf(databaseName);
-        expect(version, 2);
+        expect(version, databaseVersionOf(indexedDbSchemaVersion));
         expect(stores, ['files', 'objects', 'parts', 'reserved']);
       });
     });

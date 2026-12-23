@@ -12,7 +12,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
-    show indexedDbSchemaVersion;
+    show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/whole_number.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
@@ -114,7 +114,10 @@ void runIndexedDbReservedSpaceBattery() {
         'parts',
         'reserved',
       ]);
-      expect(await _databaseVersion(name), indexedDbSchemaVersion);
+      expect(
+        await _databaseVersion(name),
+        databaseVersionOf(indexedDbSchemaVersion),
+      );
 
       final keys = await rawStringKeys(name, 'reserved');
       expect(keys, contains('commits'));
@@ -171,7 +174,10 @@ void runIndexedDbReservedSpaceBattery() {
           await backend.dispose();
         }
 
-        expect(await _databaseVersion(name), indexedDbSchemaVersion);
+        expect(
+          await _databaseVersion(name),
+          databaseVersionOf(indexedDbSchemaVersion),
+        );
         expect(await _reservedValue(name, 'futureKind/abc'), stranger);
       },
       timeout: t(30),
@@ -208,7 +214,10 @@ void runIndexedDbReservedSpaceBattery() {
           'born': indexedDbSchemaVersion,
           'minor': 0,
         });
-        expect(await _databaseVersion(name), indexedDbSchemaVersion);
+        expect(
+          await _databaseVersion(name),
+          databaseVersionOf(indexedDbSchemaVersion),
+        );
         expect(await rawStringKeys(name, 'files'), isEmpty);
 
         final reopened = IndexedDbBackend(databaseName: name);

@@ -31,9 +31,14 @@
 #   tag              the release tag whose real code writes this format, or
 #                    null while no release tag holds it (the format guard
 #                    checks which)
-#   schema           for an indexed_db format, the database version its major
-#                    opens at, higher than the major below; null for every
+#   schema           for an indexed_db format, the schema its major opens at,
+#                    higher than the major below; its database opens at
+#                    schema * 1000, 1.0.0's version 1 excepted; null for every
 #                    other owner (the IndexedDB schema guard checks it)
+#   stores           for an indexed_db format, the stores its schema holds, in
+#                    the code's list for that schema; a released row never
+#                    changes, and a new store is a new schema (the guard
+#                    checks both)
 owners:
   file_system:
     born: born
@@ -117,6 +122,7 @@ formats:
     number: 1
     tag: v1.0.0
     schema: 1
+    stores: [files]
     mark: none (1.0.0 wrote no format row; database version 1)
     reason: >-
       1.0.0 kept each object whole in one `files` record (and chunks in
@@ -142,6 +148,7 @@ formats:
     number: 2
     tag: null
     schema: 2
+    stores: [files, objects, parts, reserved]
     mark: the `reserved` store's `format` row in the IndexedDB database
     reason: >-
       The body layout moved from one `files` record to an `objects` row with

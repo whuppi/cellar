@@ -25,7 +25,7 @@ import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
-    show indexedDbSchemaVersion;
+    show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
 import 'package:web/web.dart' as web;
 
@@ -130,7 +130,7 @@ Future<void> plantCurrentObject(
   final opened = Completer<web.IDBDatabase>();
   final request = web.window.indexedDB.open(
     databaseName,
-    indexedDbSchemaVersion,
+    databaseVersionOf(indexedDbSchemaVersion),
   );
   request.onupgradeneeded = ((web.IDBVersionChangeEvent event) {
     final db = request.result as web.IDBDatabase;

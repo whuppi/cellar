@@ -9,12 +9,15 @@ import 'dart:js_interop';
 
 import 'package:web/web.dart' as web;
 
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
+    show databaseVersionOf, indexedDbSchemaVersion;
+
 import '../../harness/step_log.dart';
 
 const _blockedScript = r'''
 self.onmessage = (event) => {
   const name = event.data;
-  const request = indexedDB.open(name, 2);
+  const request = indexedDB.open(name, __CURRENT__);
   request.onblocked = () => {
     navigator.locks.request(
       'cellar held ' + encodeURIComponent(name),
@@ -33,7 +36,7 @@ self.onmessage = (event) => {
 
 const _slowScript = r'''
 self.onmessage = (event) => {
-  const request = indexedDB.open(event.data, 2);
+  const request = indexedDB.open(event.data, __CURRENT__);
   request.onupgradeneeded = () => {
     request.transaction.objectStore('files').put(
       new Uint8Array(64 * 1024 * 1024),
@@ -49,9 +52,18 @@ self.onmessage = (event) => {
 };
 ''';
 
+/// The script with its database versions filled in: the version this code
+/// opens, and the version a newer build opens.
+String _withVersions(String script) => script
+    .replaceAll('__CURRENT__', '${databaseVersionOf(indexedDbSchemaVersion)}')
+    .replaceAll(
+      '__NEWER__',
+      '${databaseVersionOf(indexedDbSchemaVersion + 1)}',
+    );
+
 web.Worker _newWorker(String script, void Function(String) onMessage) {
   final blob = web.Blob(
-    [script.toJS].toJS,
+    [_withVersions(script).toJS].toJS,
     web.BlobPropertyBag(type: 'text/javascript'),
   );
   final url = web.URL.createObjectURL(blob);
@@ -138,7 +150,7 @@ final class SlowUpgrade {
 
 const _newerScript = r'''
 self.onmessage = (event) => {
-  const request = indexedDB.open(event.data, 3);
+  const request = indexedDB.open(event.data, __NEWER__);
   request.onsuccess = () => {
     self.postMessage('success');
     request.result.close();

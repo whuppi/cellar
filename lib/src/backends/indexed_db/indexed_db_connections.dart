@@ -38,8 +38,24 @@ void connectionOpened(
   required void Function() onVersionChange,
 }) {
   final list = _byName.putIfAbsent(name, () => []);
-  list.add(_Connection(name, db, onVersionChange));
+  final conn = _Connection(name, db, onVersionChange);
+  list.add(conn);
   db.onversionchange = ((web.Event _) => _versionChanged(name)).toJS;
+  db.onclose = ((web.Event _) => _browserClosed(conn)).toJS;
+}
+
+/// Whether [db] is a connection the page holds and has not closed, by the
+/// page or by the browser.
+bool isOpenConnection(web.IDBDatabase db) {
+  final conn = _connectionOf(db);
+  return conn != null && !conn.closed;
+}
+
+void _browserClosed(_Connection conn) {
+  if (conn.closed) return;
+  conn.closed = true;
+  if (conn.running == 0) _letGo(conn);
+  conn.onVersionChange();
 }
 
 /// Closes [db], a connection the page holds, and leaves it to finish the
