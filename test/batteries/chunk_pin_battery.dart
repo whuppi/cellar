@@ -93,6 +93,25 @@ Future<List<String>> _records(StorageBackend store) async => [
     if (key.contains('__')) key,
 ];
 
+/// Key locks whose shared holds fail, as they do where a lock file cannot be
+/// made. Exclusive holds pass through to [_inner].
+final class _SharedRefused implements KeyLocks {
+  _SharedRefused(this._inner);
+
+  final KeyLocks _inner;
+
+  @override
+  Future<KeyLock?> take(
+    String key,
+    KeyLockSpace space, {
+    required bool exclusive,
+    required bool wait,
+  }) async {
+    if (!exclusive) throw WriteError(key, cause: 'a lock file cannot be made');
+    return _inner.take(key, space, exclusive: exclusive, wait: wait);
+  }
+}
+
 void runChunkPinBattery() {
   group('the pins of the chunk layer', () {
     setUp(() {
@@ -160,6 +179,39 @@ void runChunkPinBattery() {
       expect(spy.takes, isEmpty, reason: 'no object, no lock');
       await up.dispose();
     }, timeout: t(30));
+
+    test(
+      'a buffered read whose shared pin cannot be taken answers the new object '
+      'when another instance replaces the object after its manifest was chosen',
+      () async {
+        final table = MemoryKeyLocks();
+        final shared = InMemoryBackend();
+        final old = InMemoryBackend(keyLocks: _SharedRefused(table));
+        await writeOldTwoChunks(old, 'k', 0);
+        final reader = ChunkedBackendUpgrade(
+          oldStore: old,
+          current: GatedStore(shared)..refuseWrites = true,
+        );
+        await chunkedBackendUpgradeDrained(reader);
+        final other = ChunkedBackendUpgrade(oldStore: old, current: shared);
+        var replaced = false;
+        debugBeforeOldRead = (key) async {
+          if (replaced) return;
+          replaced = true;
+          await other.write('k', Uint8List.fromList([7, 7]));
+        };
+        expect(await reader.read('k'), [7, 7]);
+        expect(
+          replaced,
+          isTrue,
+          reason: 'the replacement ran after the choice',
+        );
+        await other.dispose();
+        await reader.dispose();
+        expect(await keysOf(old), isEmpty);
+      },
+      timeout: t(30),
+    );
 
     test('a streamed write whose change lock another holds finishes without '
         'failing: the old side waits for the sweep', () async {

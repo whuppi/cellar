@@ -44,6 +44,11 @@ Future<void> Function(String key)? debugAfterMoveWrite;
 @visibleForTesting
 Future<void> Function(String key)? debugBeforeOldRead;
 
+/// Test hook: awaited by the drain after it has written a key's removal record
+/// and before the record's chunks are removed. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugAfterRemovalRecord;
+
 Duration _sliceStart = systemClock.monotonic();
 
 /// Lets the event loop turn when this drain has worked for a slice.
@@ -428,6 +433,7 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   Future<_Move> _retireAfterCopy(String key) async {
     try {
       await _markOld(key);
+      await debugAfterRemovalRecord?.call(key);
       return await _reapRecord(key) == _Removal.done
           ? _Move.moved
           : _Move.oldLeft;
