@@ -59,6 +59,7 @@ Every call the code makes outside the package, and the first version that has it
 | `construct StreamPipeOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
 | `member AbortController.abort` | `api.AbortController.abort` | 66 | 66 | 57 | 12.1 | 12.2 | 16 | 53 | 9.0 | 66 | 57 |  |
 | `member AbortController.signal` | `api.AbortController.signal` | 66 | 66 | 57 | 12.1 | 12.2 | 16 | 53 | 9.0 | 66 | 57 |  |
+| `member AbortSignal.aborted` | `api.AbortSignal.aborted` | 66 | 66 | 57 | 11.1 | 11.3 | 16 | 53 | 9.0 | 66 | 57 |  |
 | `member Blob.arrayBuffer` | `api.Blob.arrayBuffer` | 76 | 76 | 69 | 14 | 14.5 | 79 | 63 | 12.0 | 76 | 79 |  |
 | `member Blob.size` | `api.Blob.size` | 5 | 18 | 4 | 6 | 6 | 12 | 11 | 1.0 | 4.4 | 4 |  |
 | `member Blob.slice` | `api.Blob.slice` | 21 | 25 | 13 | 7 | 7 | 12 | 12 | 1.5 | 4.4 | 14 |  |

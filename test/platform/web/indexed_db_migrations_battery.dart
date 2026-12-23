@@ -25,7 +25,16 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart'
     show OldObject, OldObjectReader, OldTx;
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
-    show OldObjectsEngine, OldObjectsHost;
+    show
+        OldObjectsEngine,
+        OldObjectsHost,
+        OldMove,
+        debugAfterOldMoveCommit,
+        debugBeforeDrain,
+        debugBeforeOldLease,
+        debugBeforeOldMoveCommit,
+        debugInPageWait,
+        debugOldLeaseHeld;
 import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart'
     show generationLockName, globalLockManager, holdLock;
@@ -323,7 +332,15 @@ final class _RefuseWrites {
 
 /// Runs the walls of the IndexedDB 1.0.0 data rung.
 void runIndexedDbMigrationsBattery() {
-  tearDown(_restorePatches);
+  tearDown(() {
+    _restorePatches();
+    debugBeforeOldLease = null;
+    debugAfterOldMoveCommit = null;
+    debugBeforeOldMoveCommit = null;
+    debugBeforeDrain = null;
+    debugOldLeaseHeld = null;
+    debugInPageWait = null;
+  });
 
   group('G3: a 1.0.0 fixture opens and every object reads byte for byte', () {
     for (final (label, store) in _fixtures) {
@@ -901,7 +918,7 @@ void runIndexedDbMigrationsBattery() {
       try {
         final rung = await openOldObjects(host, born: 1);
         expect(rung, isNotNull);
-        expect(await rung!.moveNow('k'), isFalse);
+        expect(await rung!.moveNow('k'), OldMove.changed);
         expect(host.writes, 0, reason: 'nothing is written on a collision');
         expect(await rawGet(name, 'objects', 'k'.toJS), isNull);
       } finally {
@@ -1089,6 +1106,541 @@ void runIndexedDbMigrationsBattery() {
       }
     }, timeout: t(40));
   });
+
+  group('the key rule beside an older pair', () {
+    test(
+      'a write, a stream write, a copy and a move onto each key of the pair '
+      'are placed and a new key below it is refused, drain held or done',
+      () async {
+        final held = await _runPair(_name('pair_held'), drained: false);
+        final done = await _runPair(_name('pair_drained'), drained: true);
+        expect(done, held, reason: 'a held drain and a done one answer alike');
+        expect(held, [
+          ...List.filled(8, 'ok'),
+          ...List.filled(3, 'error KeyConflictError'),
+          'a/b: source t',
+          'a/b/c: source t',
+        ]);
+      },
+      timeout: t(60),
+    );
+  });
+
+  group('an old object read while the drain changes it', () {
+    final ops = <(String, Future<Object?> Function(IndexedDbBackend))>[
+      ('read', (b) => b.read('k')),
+      ('readRange', (b) => b.readRange('k', start: 0, length: 14)),
+      (
+        'readStream',
+        (b) async {
+          final out = <int>[];
+          await for (final chunk in b.readStream('k')) {
+            out.addAll(chunk);
+          }
+          return Uint8List.fromList(out);
+        },
+      ),
+      (
+        'copy',
+        (b) async {
+          await b.copy('k', 'k2');
+          return b.read('k2');
+        },
+      ),
+    ];
+    for (final variant in ['moved', 'overwritten', 'deleted']) {
+      for (final (label, op) in ops) {
+        test(
+          '$label while its object is $variant after the read chose it',
+          () async {
+            final outcome = await _opAcrossChange(
+              _name('lookup_${label}_$variant'),
+              op,
+              variant,
+            );
+            if (variant == 'deleted') {
+              expect(outcome.error, isA<ObjectNotFoundError>());
+              expect(outcome.value, isNull);
+              return;
+            }
+            expect(outcome.error, isNull, reason: '$label answered an error');
+            final expected = variant == 'moved'
+                ? _bytesOf('old bytes of k')
+                : _bytesOf('NEW');
+            expect(outcome.value, expected, reason: '$label, $variant');
+          },
+          timeout: t(30),
+        );
+      }
+    }
+  });
+
+  group('a damaged old object', () {
+    test('the drain leaves it, moves the objects after it, and one notice '
+        'counts both', () async {
+      final name = _name('damaged');
+      await ensureStoreSchema(name);
+      final crc = Crc32.text(Crc32.of(Uint8List.fromList([9, 9, 9, 9])));
+      await rawPut(
+        name,
+        'files',
+        'bad'.toJS,
+        _oldRecord(Uint8List.fromList([1, 2, 3, 4]), {
+          'cellar.crc32': crc,
+        }, DateTime.utc(2024, 5, 6)),
+      );
+      await plantPlainOldRecord(name, 'g1', _bytesOf('good one'));
+      await plantPlainOldRecord(name, 'g2', _bytesOf('good two'));
+      final notices = <String>[];
+      final backend = IndexedDbBackend(
+        databaseName: name,
+        onNotice: notices.add,
+      );
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+        expect(
+          [
+            for (final key in await rawAllKeys(name, 'files'))
+              (key! as JSString).toDart,
+          ],
+          ['bad'],
+        );
+        expect(await backend.read('g1'), _bytesOf('good one'));
+        expect(await backend.read('g2'), _bytesOf('good two'));
+        expect(notices.where((m) => m.contains('older layout')).toList(), [
+          'this store held objects in an older layout; 2 were moved; 1 could not be moved',
+        ]);
+      } finally {
+        await backend.dispose();
+      }
+    }, timeout: t(30));
+  });
+
+  group('a change waits for a move it meets', () {
+    final changes = <(String, Future<Object?> Function(IndexedDbBackend))>[
+      (
+        'replaceMetadata',
+        (b) async {
+          await b.replaceMetadata('k', contentType: 'text/changed');
+          return 'ok';
+        },
+      ),
+      (
+        'move',
+        (b) async {
+          await b.capabilities.mover!.move('k', 'm');
+          return 'ok';
+        },
+      ),
+      (
+        'stamp',
+        (b) async {
+          await b.capabilities.ageStamps!.stamp(
+            'k',
+            agedFrom: DateTime.utc(2025),
+            ifMatch: 't${DateTime.utc(2024, 5, 6).millisecondsSinceEpoch}',
+          );
+          return 'ok';
+        },
+      ),
+      (
+        'materialize',
+        (b) async {
+          final made = await b.capabilities.materializer!.materialize('k');
+          await made.dispose();
+          return 'ok';
+        },
+      ),
+      (
+        'copy',
+        (b) async {
+          await b.copy('k', 'c');
+          return 'ok';
+        },
+      ),
+    ];
+    for (final (label, change) in changes) {
+      test('$label queues for the lease a drain holds, then answers ok when it '
+          'lets go', () async {
+        final name = _name('waits_$label');
+        await ensureStoreSchema(name);
+        await _plantChunked(name, 'k', _bytesOf('old bytes of k'));
+        final committed = Completer<void>();
+        final leave = Completer<void>();
+        debugBeforeOldMoveCommit = (key) async {
+          if (key != 'k' || committed.isCompleted) return;
+          committed.complete();
+          await leave.future;
+        };
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await backend.exists('__probe__'), isFalse);
+          await committed.future.boundedStep(_bound, 'the drain holds k');
+          final outcome = change(backend)
+              .then<({Object? value, Object? error})>(
+                (value) => (value: value, error: null),
+                onError: (Object error) => (value: null, error: error),
+              );
+          final lease = generationLockName(name, 'v1:0:k');
+          var queued = false;
+          var seen = <String>[];
+          for (var i = 0; i < 500 && !queued; i++) {
+            final snapshot = await globalLockManager()!.query().toDart;
+            final pending = snapshot.pending.toDart;
+            seen = [
+              for (final info in pending) info.name,
+              for (final info in snapshot.held.toDart) 'held ${info.name}',
+            ];
+            queued = pending.any((info) => info.name == lease);
+          }
+          expect(
+            queued,
+            isTrue,
+            reason: '$label does not wait for $lease; locks seen: $seen',
+          );
+          leave.complete();
+          final result = await outcome;
+          expect(result.error, isNull, reason: '$label answered an error');
+        } finally {
+          if (!leave.isCompleted) leave.complete();
+          debugBeforeOldMoveCommit = null;
+          await backend.dispose();
+        }
+      }, timeout: t(40));
+    }
+  });
+
+  group('a change that waits meets what another instance left', () {
+    for (final variant in ['overwritten', 'overwrittenWithEtag', 'deleted']) {
+      test('$variant while the change waits for the lease', () async {
+        final name = _name('meets_$variant');
+        await ensureStoreSchema(name);
+        await _plantChunked(name, 'k', _bytesOf('old bytes of k'));
+        final committed = Completer<void>();
+        final leave = Completer<void>();
+        debugBeforeOldMoveCommit = (key) async {
+          if (key != 'k' || committed.isCompleted) return;
+          committed.complete();
+          await leave.future;
+        };
+        final first = IndexedDbBackend(databaseName: name);
+        final second = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await first.exists('__probe__'), isFalse);
+          await committed.future.boundedStep(_bound, 'the drain holds k');
+          final oldEtag = 't${DateTime.utc(2024, 5, 6).millisecondsSinceEpoch}';
+          final change = first
+              .replaceMetadata(
+                'k',
+                contentType: 'text/changed',
+                ifMatch: variant == 'overwrittenWithEtag' ? oldEtag : null,
+              )
+              .then<({Object? value, Object? error})>(
+                (_) => (value: 'ok', error: null),
+                onError: (Object error) => (value: null, error: error),
+              );
+          await _untilQueued(generationLockName(name, 'v1:0:k'));
+          if (variant == 'deleted') {
+            await second.delete('k');
+          } else {
+            await second.write('k', _bytesOf('NEW'));
+          }
+          leave.complete();
+          final outcome = await change;
+          if (variant == 'deleted') {
+            expect(outcome.error, isA<ObjectNotFoundError>());
+          } else if (variant == 'overwritten') {
+            expect(outcome.error, isNull);
+            expect(await first.read('k'), _bytesOf('NEW'));
+            expect((await first.head('k'))!.contentType, 'text/changed');
+          } else {
+            expect(outcome.error, isA<PreconditionFailedError>());
+            expect(await first.read('k'), _bytesOf('NEW'));
+          }
+        } finally {
+          if (!leave.isCompleted) leave.complete();
+          debugBeforeOldMoveCommit = null;
+          await second.dispose();
+          await first.dispose();
+        }
+      }, timeout: t(40));
+    }
+  });
+
+  test('without a lock manager a change waits for the read that holds the '
+      'object, then answers ok', () async {
+    final name = _name('no_locks_wait');
+    await ensureStoreSchema(name);
+    await _plantChunked(name, 'k', _bytesOf('old bytes of k'));
+    final drainStarted = Completer<void>();
+    final drainGo = Completer<void>();
+    debugBeforeDrain = () async {
+      if (drainStarted.isCompleted) return;
+      drainStarted.complete();
+      await drainGo.future;
+    };
+    final readHolds = Completer<void>();
+    final readGo = Completer<void>();
+    debugOldLeaseHeld = (key) async {
+      if (key != 'k' || readHolds.isCompleted) return;
+      readHolds.complete();
+      await readGo.future;
+    };
+    final waiting = Completer<void>();
+    debugInPageWait = (String lease) async {
+      if (lease != 'v1:0:k' || waiting.isCompleted) return;
+      waiting.complete();
+    };
+    _shadowLocks();
+    final backend = IndexedDbBackend(databaseName: name);
+    try {
+      expect(await backend.exists('__probe__'), isFalse);
+      await drainStarted.future.boundedStep(_bound, 'the drain starts');
+      final reading = backend.read('k');
+      await readHolds.future.boundedStep(_bound, 'the read holds the lease');
+      drainGo.complete();
+      final changing = backend.replaceMetadata(
+        'k',
+        contentType: 'text/changed',
+      );
+      await waiting.future.boundedStep(
+        _bound,
+        'the change waits for the lease',
+      );
+      readGo.complete();
+      expect(await reading, _bytesOf('old bytes of k'));
+      await changing;
+      expect((await backend.head('k'))!.contentType, 'text/changed');
+      expect(await backend.read('k'), _bytesOf('old bytes of k'));
+    } finally {
+      if (!readGo.isCompleted) readGo.complete();
+      if (!drainGo.isCompleted) drainGo.complete();
+      _restoreLocks();
+      await backend.dispose();
+    }
+  }, timeout: t(40));
+}
+
+/// Waits until a Web Lock request for [name] is queued behind its holder.
+Future<void> _untilQueued(String name) async {
+  final locks = globalLockManager()!;
+  for (var i = 0; i < 500; i++) {
+    final snapshot = await locks.query().toDart;
+    if (snapshot.pending.toDart.any((info) => info.name == name)) return;
+  }
+  fail('no request is queued for $name');
+}
+
+/// Makes `navigator.locks` undefined with an own property, as a page that is
+/// not a secure context has it.
+void _shadowLocks() {
+  final descriptor = JSObject()
+    ..setProperty('value'.toJS, globalContext.getProperty('undefined'.toJS))
+    ..setProperty('configurable'.toJS, true.toJS);
+  globalContext.getProperty<JSObject>('Object'.toJS).callMethodVarArgs(
+    'defineProperty'.toJS,
+    [_navigatorObject, 'locks'.toJS, descriptor],
+  );
+}
+
+/// Removes the shadow over `navigator.locks`.
+void _restoreLocks() {
+  globalContext.getProperty<JSObject>('Reflect'.toJS).callMethodVarArgs(
+    'deleteProperty'.toJS,
+    [_navigatorObject, 'locks'.toJS],
+  );
+}
+
+JSObject get _navigatorObject =>
+    globalContext.getProperty<JSObject>('navigator'.toJS);
+
+Uint8List _bytesOf(String text) => Uint8List.fromList(utf8.encode(text));
+
+/// The answer of a call as the contract names it: `ok`, or the error's name.
+Future<String> _answerOf(Future<void> Function() call) async {
+  try {
+    await call();
+    return 'ok';
+  } catch (error) {
+    return 'error ${error.runtimeType}';
+  }
+}
+
+/// Holds the shared lock of each plain 1.0.0 object in [keys], so the drain
+/// skips them.
+Future<List<Future<void> Function()>> _holdLeases(
+  String databaseName,
+  List<String> keys,
+) async {
+  final locks = globalLockManager()!;
+  final releases = <Future<void> Function()>[];
+  for (final key in keys) {
+    final release = await holdLock(
+      locks,
+      generationLockName(databaseName, 'v1:0:$key'),
+      shared: true,
+    );
+    releases.add(release!);
+  }
+  return releases;
+}
+
+/// Loads a pair `a/b` and `a/b/c` as 1.0.0 left it, then runs the same calls
+/// with the drain held ([drained] false) or after it; answers each call and
+/// the final bytes.
+Future<List<String>> _runPair(String name, {required bool drained}) async {
+  await ensureStoreSchema(name);
+  await plantPlainOldRecord(name, 'a/b', _bytesOf('old parent'));
+  await plantPlainOldRecord(name, 'a/b/c', _bytesOf('old child'));
+  final releases = drained
+      ? <Future<void> Function()>[]
+      : await _holdLeases(name, ['a/b', 'a/b/c']);
+  final backend = IndexedDbBackend(databaseName: name);
+  final answers = <String>[];
+  try {
+    expect(await backend.exists('__probe__'), isFalse);
+    if (drained) await waitForOldStoreDrained(name, backend);
+    await backend.write('s', _bytesOf('source s'));
+    await backend.write('t', _bytesOf('source t'));
+    for (final key in ['a/b', 'a/b/c']) {
+      answers.add(await _answerOf(() => backend.write(key, _bytesOf('write'))));
+      answers.add(
+        await _answerOf(
+          () => backend.writeStream(
+            key,
+            Stream<List<int>>.value(_bytesOf('stream')),
+          ),
+        ),
+      );
+      answers.add(await _answerOf(() => backend.copy('s', key)));
+      answers.add(
+        await _answerOf(() => backend.capabilities.mover!.move('t', key)),
+      );
+      await backend.write('t', _bytesOf('source t'));
+    }
+    const fresh = 'a/b/d';
+    answers.add(await _answerOf(() => backend.write(fresh, _bytesOf('new'))));
+    answers.add(await _answerOf(() => backend.copy('s', fresh)));
+    answers.add(
+      await _answerOf(() => backend.capabilities.mover!.move('t', fresh)),
+    );
+    for (final release in releases) {
+      await release();
+    }
+    await waitForOldStoreDrained(name, backend);
+    answers.add('a/b: ${utf8.decode(await backend.read('a/b'))}');
+    answers.add('a/b/c: ${utf8.decode(await backend.read('a/b/c'))}');
+    return answers;
+  } finally {
+    await backend.dispose();
+  }
+}
+
+/// Reads `k`, a plain 1.0.0 object, while the read waits between its choice
+/// of the old record and its lease, and runs [variant] meanwhile: the object
+/// is moved by a replace of its metadata, overwritten, or deleted. Answers
+/// the read's value or error.
+Future<({Object? value, Object? error})> _opAcrossChange(
+  String name,
+  Future<Object?> Function(IndexedDbBackend backend) op,
+  String variant,
+) async {
+  await ensureStoreSchema(name);
+  await _plantChunked(name, 'k', _bytesOf('old bytes of k'));
+  final hold = await _holdLeases(name, ['k']);
+  final backend = IndexedDbBackend(databaseName: name);
+  final paused = Completer<void>();
+  final resume = Completer<void>();
+  debugBeforeOldLease = (key) async {
+    if (key != 'k' || paused.isCompleted) return;
+    paused.complete();
+    await resume.future;
+  };
+  try {
+    expect(await backend.exists('__probe__'), isFalse);
+    await indexedDbBackendSettled(backend);
+    final pending = op(backend).then<({Object? value, Object? error})>(
+      (value) => (value: value, error: null),
+      onError: (Object error) => (value: null, error: error),
+    );
+    await paused.future.boundedStep(_bound, 'the read holds its old record');
+    for (final release in hold) {
+      await release();
+    }
+    if (variant == 'moved') {
+      await _moveWhileRead(backend, resume);
+    } else if (variant == 'deleted') {
+      await backend.delete('k');
+      resume.complete();
+    } else {
+      await backend.write('k', _bytesOf('NEW'));
+      resume.complete();
+    }
+    return await pending;
+  } finally {
+    debugBeforeOldLease = null;
+    debugAfterOldMoveCommit = null;
+    await backend.dispose();
+  }
+}
+
+/// Moves `k` by a replace of its metadata, and lets the read go on once the
+/// move has committed and before the move releases the old lease.
+Future<void> _moveWhileRead(
+  IndexedDbBackend backend,
+  Completer<void> resume,
+) async {
+  final committed = Completer<void>();
+  final leaveCommit = Completer<void>();
+  debugAfterOldMoveCommit = (key) async {
+    if (key != 'k' || committed.isCompleted) return;
+    committed.complete();
+    await leaveCommit.future;
+  };
+  final moving = backend.replaceMetadata('k', contentType: 'text/plain');
+  await committed.future.boundedStep(_bound, 'the move commits');
+  resume.complete();
+  leaveCommit.complete();
+  await moving;
+}
+
+/// A 1.0.0 record with [body], [metadata] and [writtenAt], as the store holds.
+JSObject _oldRecord(
+  Uint8List body,
+  Map<String, String> metadata,
+  DateTime writtenAt,
+) =>
+    <String, Object?>{
+          'body': body.toJS,
+          'contentType': null,
+          'metadata': metadata
+              .map((key, value) => MapEntry(key, value.toJS))
+              .jsify(),
+          'writtenAt': writtenAt.millisecondsSinceEpoch.toJS,
+        }.jsify()
+        as JSObject;
+
+/// Plants the chunked 1.0.0 object [key] of [bytes]: a manifest that names one
+/// chunk row, as 1.0.0 wrote it.
+Future<void> _plantChunked(String name, String key, Uint8List bytes) async {
+  final writtenAt = DateTime.utc(2024, 5, 6);
+  await rawPut(
+    name,
+    'files',
+    '${key}__g0__c0'.toJS,
+    _oldRecord(bytes, const {}, writtenAt),
+  );
+  await rawPut(
+    name,
+    'files',
+    '${key}__manifest'.toJS,
+    _oldRecord(Uint8List(0), {
+      'generation': '0',
+      'chunkCount': '1',
+      'totalSize': '${bytes.length}',
+    }, writtenAt),
+  );
 }
 
 final class _NeverOldTx implements OldTx {
@@ -1233,8 +1785,10 @@ final class _NullLockHost implements OldObjectsHost {
   Future<Future<void> Function()?> lockGeneration(String token) async => null;
 
   @override
-  Future<Future<void> Function()?> tryExclusive(String lease) async =>
-      () async {};
+  Future<Future<void> Function()?> takeExclusive(
+    String lease, {
+    required bool wait,
+  }) async => () async {};
 
   @override
   Future<Future<void> Function()> holdShared(String lease) async => () async {};

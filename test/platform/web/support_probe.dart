@@ -50,6 +50,12 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web member AbortSignal.aborted',
+    owner: 'AbortSignal.prototype',
+    property: 'aborted',
+    excepted: false,
+  ),
+  (
     call: 'web member Blob.arrayBuffer',
     owner: 'Blob.prototype',
     property: 'arrayBuffer',

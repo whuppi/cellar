@@ -37,6 +37,10 @@ final class _Lease {
   int count = 0;
   final Completer<void> ready = Completer<void>();
   Future<void> Function()? release;
+
+  /// What a take that waits for this lease is woken by, when the count falls
+  /// to zero.
+  final List<void Function()> onIdle = [];
 }
 
 final class _LeaseHandle {
@@ -1010,6 +1014,9 @@ class _RawIndexedDbBackend
     entry.count--;
     if (entry.count > 0) return;
     if (identical(_leases[handle.lease], entry)) _leases.remove(handle.lease);
+    for (final wake in List.of(entry.onIdle)) {
+      wake();
+    }
     await entry.release?.call();
   }
 
@@ -1398,9 +1405,26 @@ class _RawIndexedDbBackend
     });
   }
 
+  /// Makes the old object at [key] current for a user's change: moved here, by
+  /// another instance or tab, or gone. A move that finds the record changed
+  /// looks the key up again, at most a few times; a lease held past the wait
+  /// throws a [WriteError], since a change cannot wait for ever.
+  Future<void> _makeCurrent(String key, OldObjectsEngine rung) async {
+    for (var attempt = 0; attempt < 4; attempt++) {
+      final found = await _lookup(key);
+      if (found.current != null || found.old == null) return;
+      final answer = await rung.moveNow(key, waitForLease: true);
+      if (answer == OldMove.moved) return;
+      if (answer == OldMove.held) {
+        throw WriteError(key, cause: 'the object is held by a reader');
+      }
+    }
+    throw WriteError(key, cause: 'the object kept changing');
+  }
+
   Future<bool> _tryMoveNow(String key, OldObjectsEngine rung) async {
     try {
-      return await rung.moveNow(key);
+      return (await rung.moveNow(key, waitForLease: true)) == OldMove.moved;
     } on StorageFullError {
       return false;
     } on PreconditionFailedError {
@@ -1419,9 +1443,15 @@ class _RawIndexedDbBackend
         if (info != null) {
           final moved = await _tryMoveNow(key, rung);
           if (!moved) {
-            final bytes = info.size == 0
-                ? Uint8List(0)
-                : await rung.readRange(key, start: 0, length: info.size);
+            final Uint8List bytes;
+            try {
+              bytes = info.size == 0
+                  ? Uint8List(0)
+                  : await rung.readRange(key, start: 0, length: info.size);
+            } on ObjectNotFoundError {
+              // Moved under the read: a new lookup finds it in the current store.
+              return materializeKey(key);
+            }
             final blob = info.contentType != null
                 ? web.Blob(
                     <web.BlobPart>[bytes.toJS].toJS,
@@ -1671,16 +1701,14 @@ class _RawIndexedDbBackend
     final rung = _older;
     final pre = await _lookup(key);
     if (rung != null && pre.current == null && pre.old != null) {
-      final moved = await rung.moveNow(key);
-      if (!moved) {
-        throw WriteError(key, cause: 'the object is held by a reader');
-      }
+      await _makeCurrent(key, rung);
     }
     await _queue.run(key, () async {
       final found = await _lookup(key);
       var current = found.current;
       if (current == null && found.old != null && rung != null) {
-        if (await rung.moveNow(key)) current = await _readRecord(key);
+        await _makeCurrent(key, rung);
+        current = await _readRecord(key);
       }
       if (current == null) {
         if (ifMatch != null) {
@@ -1747,10 +1775,7 @@ class _RawIndexedDbBackend
     final rung = _older;
     final pre = await _lookup(key);
     if (rung != null && pre.current == null && pre.old != null) {
-      final moved = await rung.moveNow(key);
-      if (!moved) {
-        throw WriteError(key, cause: 'the object is held by a reader');
-      }
+      await _makeCurrent(key, rung);
     }
     await _write([indexedDbObjectsStore], key, (tx) {
       final objects = tx.store(indexedDbObjectsStore);
@@ -1994,9 +2019,15 @@ class _RawIndexedDbBackend
     if (sourceRec == null) {
       final old = found.old;
       if (old == null) throw ObjectNotFoundError(sourceKey);
-      final bytes = old.size == 0
-          ? Uint8List(0)
-          : await rung!.readRange(sourceKey, start: 0, length: old.size);
+      final Uint8List bytes;
+      try {
+        bytes = old.size == 0
+            ? Uint8List(0)
+            : await rung!.readRange(sourceKey, start: 0, length: old.size);
+      } on ObjectNotFoundError {
+        // Moved under the read: a new lookup finds it in the current store.
+        return copy(sourceKey, destKey);
+      }
       final token = _newIncarnation();
       final letGo = await _holdWriter(token);
       var released = false;
@@ -2219,10 +2250,7 @@ class _RawIndexedDbBackend
       throw ObjectNotFoundError(sourceKey);
     }
     if (rung != null && pre.current == null && pre.old != null) {
-      final moved = await rung.moveNow(sourceKey);
-      if (!moved) {
-        throw WriteError(sourceKey, cause: 'the object is held by a reader');
-      }
+      await _makeCurrent(sourceKey, rung);
     }
     for (var attempt = 0; attempt < 32; attempt++) {
       final first = await _readRecord(sourceKey);
@@ -2352,18 +2380,54 @@ class _RawIndexedDbBackend
   }
 
   @override
-  Future<Future<void> Function()?> tryExclusive(String lease) async {
+  Future<Future<void> Function()?> takeExclusive(
+    String lease, {
+    required bool wait,
+  }) async {
     final locks = globalLockManager();
-    if (locks == null) {
-      final entry = _leases[lease];
-      if (entry != null && entry.count > 0) return null;
-      return () async {};
+    if (locks == null) return _takeInPage(lease, wait: wait);
+    final name = generationLockName(_databaseName, lease);
+    if (!wait) {
+      return holdLock(locks, name, ifAvailable: true);
     }
-    return holdLock(
-      locks,
-      generationLockName(_databaseName, lease),
-      ifAvailable: true,
-    );
+    final controller = web.AbortController();
+    final timer = Timer(keyLockWait, () => controller.abort());
+    try {
+      return await holdLock(locks, name, signal: controller.signal);
+    } catch (error, stack) {
+      if (controller.signal.aborted) return null;
+      Error.throwWithStackTrace(error, stack);
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  /// The take of [lease] when the page has no lock manager: the page's own
+  /// counts decide. A take that waits is woken by the last release, or ends
+  /// after [keyLockWait] with the lease still held.
+  Future<Future<void> Function()?> _takeInPage(
+    String lease, {
+    required bool wait,
+  }) async {
+    final entry = _leases[lease];
+    if (entry == null || entry.count == 0) return () async {};
+    if (!wait) return null;
+    final woken = Completer<void>();
+    void wake() {
+      if (!woken.isCompleted) woken.complete();
+    }
+
+    entry.onIdle.add(wake);
+    final timer = Timer(keyLockWait, wake);
+    try {
+      await debugInPageWait?.call(lease);
+      await woken.future;
+    } finally {
+      timer.cancel();
+      entry.onIdle.remove(wake);
+    }
+    final after = _leases[lease];
+    return after == null || after.count == 0 ? () async {} : null;
   }
 
   @override

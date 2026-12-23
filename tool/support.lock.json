@@ -823,6 +823,22 @@
       }
     },
     {
+      "call": "web member AbortSignal.aborted",
+      "key": "api.AbortSignal.aborted",
+      "since": {
+        "chrome": "66",
+        "chrome_android": "66",
+        "firefox": "57",
+        "safari": "11.1",
+        "safari_ios": "11.3",
+        "edge": "16",
+        "opera": "53",
+        "samsunginternet_android": "9.0",
+        "webview_android": "66",
+        "firefox_android": "57"
+      }
+    },
+    {
       "call": "web member Blob.arrayBuffer",
       "key": "api.Blob.arrayBuffer",
       "since": {

@@ -7,6 +7,7 @@ import 'dart:js_interop';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
@@ -14,6 +15,50 @@ import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
 import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/object_info.dart';
+
+/// Test hook: awaited by a read of an old object after it has chosen the
+/// object's record and before it takes the object's lease. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeOldLease;
+
+/// Test hook: awaited by a read of an old object after it holds the object's
+/// shared lease. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugOldLeaseHeld;
+
+/// Test hook: awaited by a take of a lease on a page with no lock manager,
+/// once the take waits. Null outside tests.
+Future<void> Function(String lease)? debugInPageWait;
+
+/// Test hook: awaited when the drain starts, before it moves anything. Null
+/// outside tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeDrain;
+
+/// Test hook: awaited by a move after it has read the object's parts into the
+/// current layout and before it commits them, while it holds the old
+/// object's lease. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeOldMoveCommit;
+
+/// Test hook: awaited by a move after it has committed the object into the
+/// current layout and before it releases the old object's lease. Null outside
+/// tests.
+@visibleForTesting
+Future<void> Function(String key)? debugAfterOldMoveCommit;
+
+/// How a move of an old object ended. See [OldObjectsEngine.moveNow].
+enum OldMove {
+  /// The object is current: moved now, moved by another, or gone.
+  moved,
+
+  /// The record changed under the move, or a token collided: look it up again.
+  changed,
+
+  /// Another holder kept the object's lease for the whole wait, or the move
+  /// was not asked to wait.
+  held,
+}
 
 /// The main path's side of the engine: the current layout's store, parts,
 /// locks and record builder. No reader sees this interface.
@@ -43,9 +88,13 @@ abstract interface class OldObjectsHost {
   /// answers the release, or null when a token collision holds it.
   Future<Future<void> Function()?> lockGeneration(String token);
 
-  /// Takes the exclusive lock of [lease] only when it is free; answers null
-  /// when it is held.
-  Future<Future<void> Function()?> tryExclusive(String lease);
+  /// Takes the exclusive lock of [lease] answering its release, or null when
+  /// it is held: at once when not [wait], else after waiting for the holders
+  /// to let go, and null when that wait runs out.
+  Future<Future<void> Function()?> takeExclusive(
+    String lease, {
+    required bool wait,
+  });
 
   /// Takes the shared lock of [lease] and answers the release.
   Future<Future<void> Function()> holdShared(String lease);
@@ -90,6 +139,9 @@ final class OldObjectsEngine {
   final List<OldObjectReader> _readers;
   bool _draining = false;
   int _moved = 0;
+
+  /// Objects the drain could not read and so left old, counted in the notice.
+  int _damaged = 0;
   final Set<String> _noticedUnknown = {};
 
   /// The old spaces of every present reader, in order.
@@ -275,48 +327,84 @@ final class OldObjectsEngine {
     final end = min(start + length, first.size);
     final reader = found.reader;
     final db = await _host.rungDatabase(key);
+    await debugBeforeOldLease?.call(key);
     final release = await _host.holdShared(first.lease);
+    await debugOldLeaseHeld?.call(key);
     try {
-      final builder = BytesBuilder(copy: false);
-      await for (final piece in reader.body(
-        db,
-        first,
-        start: start,
-        end: end,
-      )) {
-        builder.add(piece);
+      // The drain may have moved the object while this read waited for the lease:
+      // the lease is held now, so the record found here is the one to read.
+      final now = await _findWith(reader, key);
+      if (now == null || now.proof != first.proof) {
+        throw ObjectNotFoundError(key);
       }
-      return builder.takeBytes();
+      return await _checkedAgainst(reader, key, first, () async {
+        final builder = BytesBuilder(copy: false);
+        await for (final piece in reader.body(
+          db,
+          first,
+          start: start,
+          end: end,
+        )) {
+          builder.add(piece);
+        }
+        return builder.takeBytes();
+      });
     } finally {
       await release();
     }
   }
 
+  /// Runs a read of the object [first] at [key]. When the read fails with a
+  /// corrupted object and the key no longer holds the same record (it was moved,
+  /// overwritten or deleted meanwhile), the failure is [ObjectNotFoundError]: the
+  /// caller looks the key up again. The same record keeps its failure.
+  Future<T> _checkedAgainst<T>(
+    OldObjectReader reader,
+    String key,
+    OldObject first,
+    Future<T> Function() read,
+  ) async {
+    try {
+      return await read();
+    } on CorruptedObjectError catch (error, stack) {
+      final now = await _findWith(reader, key);
+      if (now == null || now.proof != first.proof) {
+        throw ObjectNotFoundError(key);
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
   /// Rewrites the object at [key] in the current format, keeping its etag,
-  /// dates and metadata. Answers false when the record changed under the
-  /// move or there is no room, and true when it is current (moved now or by
-  /// another).
-  Future<bool> moveNow(String key) async {
+  /// dates and metadata, and answers how it ended: [OldMove.moved] when the
+  /// object is current (moved now, by another, or gone), [OldMove.changed]
+  /// when the record changed under the move, and [OldMove.held] when another
+  /// holder kept the lease, past the wait when [waitForLease] is on. No room
+  /// is a [StorageFullError]. A caller of a user's change passes
+  /// [waitForLease]; the drain never waits. The waiter holds no lock the
+  /// mover needs: a reader holds a lease only inside a read, and the mover
+  /// takes no lock a waiter holds.
+  Future<OldMove> moveNow(String key, {bool waitForLease = false}) async {
     final initial = await _find(key);
-    if (initial == null) return true;
+    if (initial == null) return OldMove.moved;
     final reader = initial.reader;
     final first = initial.object;
-    final letGoOld = await _host.tryExclusive(first.lease);
-    if (letGoOld == null) return false;
+    final letGoOld = await _host.takeExclusive(first.lease, wait: waitForLease);
+    if (letGoOld == null) return OldMove.held;
     String? token;
     Future<void> Function()? letGoNew;
     var committed = false;
     try {
       final again = await _findWith(reader, key);
-      if (again == null) return true;
-      if (again.proof != first.proof) return false;
+      if (again == null) return OldMove.moved;
+      if (again.proof != first.proof) return OldMove.changed;
 
       token = _host.newToken();
       letGoNew = await _host.lockGeneration(token);
       // A token is new and random; null is a collision, so leave it unmoved.
       if (letGoNew == null) {
         token = null;
-        return false;
+        return OldMove.changed;
       }
       final crc = Crc32();
       var size = 0;
@@ -347,8 +435,15 @@ final class OldObjectsEngine {
       }
 
       final db = await _host.rungDatabase(key);
-      await for (final piece in reader.body(db, first)) {
-        await addBytes(piece);
+      try {
+        await _checkedAgainst(reader, key, first, () async {
+          await for (final piece in reader.body(db, first)) {
+            await addBytes(piece);
+          }
+        });
+      } on ObjectNotFoundError {
+        // Overwritten or deleted under the move: the record is not this move's.
+        return OldMove.changed;
       }
       if (fill > 0) await flush();
       if (size != first.size) {
@@ -364,6 +459,7 @@ final class OldObjectsEngine {
           cause: 'the moved copy did not match the bytes read',
         );
       }
+      await debugBeforeOldMoveCommit?.call(key);
       try {
         await _host.rungWrite<void>(
           [indexedDbObjectsStore, ...reader.spaces],
@@ -403,15 +499,16 @@ final class OldObjectsEngine {
           counts: false,
         );
         committed = true;
+        await debugAfterOldMoveCommit?.call(key);
       } on PreconditionFailedError {
         committed = false;
       }
-      if (!committed) return false;
+      if (!committed) return OldMove.changed;
       _moved++;
       final releaseNew = letGoNew;
       letGoNew = null;
       await releaseNew();
-      return true;
+      return OldMove.moved;
     } on StorageFullError catch (error, stack) {
       Error.throwWithStackTrace(error, stack);
     } finally {
@@ -431,14 +528,16 @@ final class OldObjectsEngine {
     }
   }
 
-  Future<bool> _moveOrSkip(String key, void Function() noRoom) async {
+  Future<void> _moveOrSkip(String key, void Function() noRoom) async {
     try {
-      return await moveNow(key);
+      await moveNow(key);
     } on StorageFullError {
       noRoom();
-      return false;
     } on PreconditionFailedError {
-      return false;
+      // Changed under the move: the object stays as it is for the next open.
+    } on CorruptedObjectError {
+      // One damaged object does not stop the drain: the others still move.
+      _damaged++;
     }
   }
 
@@ -446,6 +545,8 @@ final class OldObjectsEngine {
   Future<void> drain() async {
     if (_draining) return;
     _draining = true;
+    _damaged = 0;
+    await debugBeforeDrain?.call();
     var noRoom = false;
     try {
       for (final reader in _readers) {
@@ -471,9 +572,10 @@ final class OldObjectsEngine {
       }
     } finally {
       _draining = false;
-      if (_moved > 0) {
+      if (_moved > 0 || _damaged > 0) {
+        final tail = _damaged > 0 ? '; $_damaged could not be moved' : '';
         _host.notice(
-          'this store held objects in an older layout; $_moved were moved',
+          'this store held objects in an older layout; $_moved were moved$tail',
         );
       }
     }
