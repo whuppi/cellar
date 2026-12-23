@@ -65,6 +65,7 @@ import '../batteries/checksum_cellar_battery.dart';
 import '../batteries/same_key_battery.dart';
 import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/key_length_stacks.dart';
 import '../harness/checksum_stacks.dart';
 import '../harness/part_stacks.dart';
 import '../harness/same_key_stacks.dart';
@@ -93,7 +94,7 @@ import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
 import 'package:cellar/testing.dart' show MemoryPartStore;
 
 void runWebBatteries() {
-  registerKeyLengthTests();
+  runPureKeyLengthBatteries();
   registerPackTests();
   registerIdbDumpCodecTests();
   registerIdbDumpTests();
@@ -237,6 +238,24 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  runKeyLengthBattery(
+    'IndexedDbBackend',
+    () async => keyLengthStackOf(
+      IndexedDbBackend(databaseName: 'cellar_key_length_${dbCounter++}'),
+    ),
+  );
+  runKeyLengthBattery(
+    'EncryptedBackend over IndexedDbBackend',
+    () async => keyLengthStackOf(
+      EncryptedBackend(
+        inner: IndexedDbBackend(
+          databaseName: 'cellar_key_length_${dbCounter++}',
+        ),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('key-length-key'),
+      ),
+    ),
+  );
   runWalkBattery(
     'IndexedDbBackend',
     () => IndexedDbBackend(databaseName: 'cellar_walk_${dbCounter++}'),

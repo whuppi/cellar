@@ -8,6 +8,8 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
+    show formatMarkName;
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
@@ -162,8 +164,71 @@ void registerKeyLengthFileSystemTests() {
         throwsA(isA<KeyTooLongError>()),
       );
       expect(await cellar.read('short-copy'), _bytes('new'));
+      await cellar.copy('short-copy', other);
+      expect(await cellar.read(other), _bytes('new'));
       await cellar.delete(other);
       expect(await cellar.exists(other), isFalse);
     });
+
+    test(
+      'a store of plain names from an older build, with a key of 320 capitals '
+      'whose escaped path is over the limit of a whole path: the key reads, '
+      'lists and deletes, a write of it is refused with the object whole, the '
+      'other names are renamed, no mark is written, and a second open is the '
+      'same',
+      () async {
+        // A name on disk holds 255 characters, and the sidecar adds ten, so the
+        // key is 240 capitals. Under a bucket of 600 characters, three folders
+        // deep, its plain path is 841 and its escaped one (two characters a
+        // capital, cut into pieces) is over the 1,023 of the fake disk.
+        final base = '/${'b' * 249}/${'c' * 249}/${'d' * 99}';
+        final deep = 'A' * 240;
+        final disk = VolatileFileSystem();
+        await disk.createFolder('/${'b' * 249}');
+        await disk.createFolder('/${'b' * 249}/${'c' * 249}');
+        await disk.createFolder(base);
+        await disk.createFolder('$base/Photos');
+        await disk.writeFile('$base/$deep', _bytes('deep'));
+        await disk.writeFile(
+          '$base/$deep.meta.json',
+          _bytes('{"contentType":"text/plain","metadata":{"d":"1"}}'),
+        );
+        await disk.writeFile('$base/aA', _bytes('upper'));
+        await disk.writeFile('$base/Photos/IMG_1.JPG', _bytes('photo'));
+
+        final backend = fileSystemBackendWithSeams(base, os: disk);
+        expect(await backend.read(deep), _bytes('deep'));
+        expect((await backend.head(deep))!.metadata, {'d': '1'});
+        expect(
+          [
+            for (final info in (await backend.listPage('', limit: 10)).entries)
+              info.key,
+          ]..sort(),
+          ['aA', 'Photos/IMG_1.JPG', deep]..sort(),
+        );
+
+        await expectLater(
+          backend.write(deep, _bytes('new')),
+          throwsA(
+            isA<KeyTooLongError>().having((e) => e.limit, 'limit', isNull),
+          ),
+        );
+        expect(await backend.read(deep), _bytes('deep'));
+        expect((await backend.head(deep))!.metadata, {'d': '1'});
+
+        expect(await disk.fileExists('$base/a!a'), isTrue);
+        expect(await disk.fileExists('$base/aA'), isFalse);
+        expect(await disk.fileExists('$base/.cellar/$formatMarkName'), isFalse);
+
+        final again = fileSystemBackendWithSeams(base, os: disk);
+        expect(await again.read(deep), _bytes('deep'));
+        expect(await again.read('aA'), _bytes('upper'));
+        expect(await disk.fileExists('$base/.cellar/$formatMarkName'), isFalse);
+
+        await backend.delete(deep);
+        expect(await backend.exists(deep), isFalse);
+        expect(await backend.read('aA'), _bytes('upper'));
+      },
+    );
   });
 }

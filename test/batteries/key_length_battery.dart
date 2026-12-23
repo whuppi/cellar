@@ -1,7 +1,8 @@
 /// A key may have at most 320 characters: a call that would create a longer
 /// one is refused before the backend is called, and a key stored longer by an
 /// older build is still read, listed and deleted, and overwritten once a head
-/// finds it.
+/// finds it. Every stack the front API meets runs these checks: each runner
+/// calls [runKeyLengthBattery] once for each of its stacks.
 library;
 
 import 'dart:typed_data';
@@ -9,8 +10,6 @@ import 'dart:typed_data';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
-
-import '../harness/in_memory_backend.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);
 
@@ -75,22 +74,49 @@ Matcher _tooLong(int length) => isA<KeyTooLongError>()
     .having((e) => e.length, 'length', length)
     .having((e) => e.limit, 'limit', 320);
 
-void registerKeyLengthTests() {
-  group('a key of at most 320 characters', () {
-    late InMemoryBackend memory;
+/// A stack the length checks run over: `backend` is the outermost
+/// StorageBackend, the one the front API wraps, and `close` releases it.
+typedef KeyLengthStack = ({
+  StorageBackend backend,
+  Future<void> Function() close,
+});
+
+/// The stack of [backend] alone, closed by its own dispose.
+KeyLengthStack keyLengthStackOf(StorageBackend backend) =>
+    (backend: backend, close: backend.dispose);
+
+/// Runs the length checks over the stack [create] builds, a fresh one for each
+/// test, under the name [label].
+void runKeyLengthBattery(
+  String label,
+  Future<KeyLengthStack> Function() create,
+) {
+  group('a key of at most 320 characters on $label', () {
+    late KeyLengthStack stack;
     late _CountingBackend backend;
     late StorageScope scope;
 
-    setUp(() {
-      memory = InMemoryBackend();
-      backend = _CountingBackend(memory);
+    setUp(() async {
+      stack = await create();
+      backend = _CountingBackend(stack.backend);
       scope = StorageScope(backend);
     });
 
-    test('a write of 320 characters lands; 321 is refused, and the backend is '
-        'not called', () async {
+    tearDown(() => stack.close());
+
+    test('a key of 320 characters is written, read, listed and deleted; 321 is '
+        'refused, and the backend is not called', () async {
       await scope.write(_chars(320), _bytes('x'));
-      expect(await memory.exists(_chars(320)), isTrue);
+      expect(await scope.read(_chars(320)), _bytes('x'));
+      expect(
+        [
+          for (final info in (await scope.listPage('', limit: 10)).entries)
+            info.key,
+        ],
+        [_chars(320)],
+      );
+      await scope.delete(_chars(320));
+      expect(await stack.backend.exists(_chars(320)), isFalse);
 
       final before = backend.mutations;
       await expectLater(
@@ -98,7 +124,7 @@ void registerKeyLengthTests() {
         throwsA(_tooLong(321)),
       );
       expect(backend.mutations, before);
-      expect(await memory.exists(_chars(321)), isFalse);
+      expect(await stack.backend.exists(_chars(321)), isFalse);
     });
 
     test('a streamed write of 321 characters is refused before any byte is '
@@ -129,6 +155,23 @@ void registerKeyLengthTests() {
       expect(await scope.read('source'), _bytes('kept'));
     });
 
+    test(
+      'a copy into another scope onto a key of 321 characters is refused and '
+      'the source stays',
+      () async {
+        await scope.write('source', _bytes('kept'));
+        final other = StorageScope(stack.backend, keyPrefix: 'q');
+        final before = backend.mutations;
+
+        await expectLater(
+          scope.copyToScope('source', other, _chars(319)),
+          throwsA(_tooLong(321)),
+        );
+        expect(backend.mutations, before);
+        expect(await scope.read('source'), _bytes('kept'));
+      },
+    );
+
     test('a move onto a key of 321 characters is refused and the source '
         'stays', () async {
       await scope.write('source', _bytes('kept'));
@@ -148,7 +191,7 @@ void registerKeyLengthTests() {
           scope.replaceMetadata(_chars(321), contentType: 'a/b'),
           throwsA(isA<ObjectNotFoundError>()),
         );
-        expect(await memory.exists(_chars(321)), isFalse);
+        expect(await stack.backend.exists(_chars(321)), isFalse);
       },
     );
 
@@ -156,7 +199,7 @@ void registerKeyLengthTests() {
       'an object stored under a key of 321 characters by an older build is '
       'read, listed, deleted, and its metadata and bytes are overwritten',
       () async {
-        await memory.write(_chars(321), _bytes('old'));
+        await stack.backend.write(_chars(321), _bytes('old'));
 
         expect(await scope.read(_chars(321)), _bytes('old'));
         expect(await scope.exists(_chars(321)), isTrue);
@@ -177,7 +220,7 @@ void registerKeyLengthTests() {
 
     test('the copy of an object under a key of 321 characters onto a short '
         'key lands, and onto another long key is refused', () async {
-      await memory.write(_chars(321), _bytes('old'));
+      await stack.backend.write(_chars(321), _bytes('old'));
 
       await scope.copy(_chars(321), 'short');
       expect(await scope.read('short'), _bytes('old'));
@@ -201,7 +244,7 @@ void registerKeyLengthTests() {
     test('a copy of a prefix whose one destination is over the limit moves '
         'nothing', () async {
       final cellar = Cellar.withBackends({
-        'main': InMemoryBackend(),
+        'main': stack.backend,
       }, defaultBucket: 'main');
       addTearDown(cellar.dispose);
       await cellar.open();
@@ -220,7 +263,7 @@ void registerKeyLengthTests() {
     test('a move of a prefix whose one destination is over the limit moves '
         'nothing', () async {
       final cellar = Cellar.withBackends({
-        'main': InMemoryBackend(),
+        'main': stack.backend,
       }, defaultBucket: 'main');
       addTearDown(cellar.dispose);
       await cellar.open();
@@ -245,7 +288,7 @@ void registerKeyLengthTests() {
     ]) {
       test('$name and a delete of the same key made at once reach the backend '
           'in the order they were made', () async {
-        final recorder = _RecordingBackend(InMemoryBackend());
+        final recorder = _RecordingBackend(stack.backend);
         final scope = StorageScope(recorder);
         await scope.write('src', _bytes('s'));
         recorder.log.clear();
@@ -267,7 +310,11 @@ void registerKeyLengthTests() {
       'a move onto a key within the limit, on a backend with a mover, reaches '
       'the backend in the order it was made, before a delete of that key',
       () async {
-        final recorder = _RecordingBackend(InMemoryBackend());
+        if (stack.backend.capabilities.mover == null) {
+          markTestSkipped('this stack offers no mover');
+          return;
+        }
+        final recorder = _RecordingBackend(stack.backend);
         final scope = StorageScope(recorder);
         await scope.write('src', _bytes('s'));
         recorder.log.clear();
@@ -286,9 +333,11 @@ void registerKeyLengthTests() {
 
     test('a copy of 321 characters into another bucket is refused, and the '
         'source stays', () async {
+      final second = await create();
+      addTearDown(second.close);
       final cellar = Cellar.withBackends({
-        'a': InMemoryBackend(),
-        'b': InMemoryBackend(),
+        'a': stack.backend,
+        'b': second.backend,
       }, defaultBucket: 'a');
       addTearDown(cellar.dispose);
       await cellar.open();
@@ -304,9 +353,11 @@ void registerKeyLengthTests() {
 
     test('a move of 321 characters into another bucket is refused, and the '
         'source stays', () async {
+      final second = await create();
+      addTearDown(second.close);
       final cellar = Cellar.withBackends({
-        'a': InMemoryBackend(),
-        'b': InMemoryBackend(),
+        'a': stack.backend,
+        'b': second.backend,
       }, defaultBucket: 'a');
       addTearDown(cellar.dispose);
       await cellar.open();
@@ -319,6 +370,53 @@ void registerKeyLengthTests() {
       expect(await cellar.read('src'), _bytes('s'));
     });
 
+    test(
+      'an old key of 500 characters, stored straight through the backend, is '
+      'read, listed, overwritten, has its metadata replaced, is copied and '
+      'moved to short keys, is refused as a copy onto a fresh long key and '
+      'allowed onto an existing one, and is deleted',
+      () async {
+        final old = _chars(500, 'o');
+        final other = _chars(500, 'p');
+        await stack.backend.write(old, _bytes('old'));
+        await stack.backend.write(other, _bytes('other'));
+
+        expect(await scope.read(old), _bytes('old'));
+        expect((await scope.head(old))!.size, 3);
+        expect([
+          for (final info in (await scope.listPage('', limit: 10)).entries)
+            info.key,
+        ], containsAll([old, other]));
+
+        await scope.write(old, _bytes('new'));
+        expect(await scope.read(old), _bytes('new'));
+        await scope.replaceMetadata(old, contentType: 'a/b');
+        expect((await scope.head(old))!.contentType, 'a/b');
+
+        await scope.copy(old, 'short-copy');
+        expect(await scope.read('short-copy'), _bytes('new'));
+
+        await expectLater(
+          scope.copy(old, _chars(500, 'q')),
+          throwsA(_tooLong(500)),
+        );
+        expect(await scope.read(old), _bytes('new'));
+        expect(await scope.exists(_chars(500, 'q')), isFalse);
+
+        await scope.copy(old, other);
+        expect(await scope.read(other), _bytes('new'));
+
+        await scope.move(old, 'short-moved');
+        expect(await scope.read('short-moved'), _bytes('new'));
+        expect(await scope.exists(old), isFalse);
+
+        await scope.delete(other);
+        expect(await scope.exists(other), isFalse);
+        await scope.delete('short-moved');
+        await scope.delete('short-copy');
+      },
+    );
+
     test('a refusal under no prefix names the key, its length and the limit in '
         'the words of the limit alone', () {
       final error = KeyTooLongError(_chars(321), length: 321, limit: 320);
@@ -330,7 +428,7 @@ void registerKeyLengthTests() {
 
     test('a refusal under a scope prefix says that the length counts the '
         'prefix', () async {
-      final scope = StorageScope(InMemoryBackend(), keyPrefix: 'p');
+      final scope = StorageScope(stack.backend, keyPrefix: 'p');
       await expectLater(
         scope.write(_chars(320), _bytes('x')),
         throwsA(

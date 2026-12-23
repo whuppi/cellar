@@ -67,6 +67,7 @@ import '../batteries/two_writers_battery.dart';
 import '../batteries/whole_number_battery.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/key_length_stacks.dart';
 import '../harness/checksum_stacks.dart';
 import '../harness/part_stacks.dart';
 import '../harness/same_key_stacks.dart';
@@ -77,7 +78,23 @@ import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/testing.dart' show MemoryPartStore;
 
 void registerNativeBatteries() {
-  registerKeyLengthTests();
+  runPureKeyLengthBatteries();
+  runKeyLengthBattery(
+    'FileSystemBackend on the volatile disk',
+    () async => keyLengthStackOf(
+      fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
+    ),
+  );
+  runKeyLengthBattery(
+    'EncryptedBackend over FileSystemBackend',
+    () async => keyLengthStackOf(
+      EncryptedBackend(
+        inner: fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('key-length-key'),
+      ),
+    ),
+  );
   // ── The contract, over every pure backend ──
   runStorageBackendConformance('InMemoryBackend', create: InMemoryBackend.new);
   for (final limit in [1024, 400 * 1024, 1024 * 1024]) {
