@@ -58,8 +58,7 @@ final class ModelObject {
 ///   236 and the mover group, lines 795 to 803);
 /// - a replaceMetadata of a missing key throws `ObjectNotFoundError`. The
 ///   contract is silent on it without `ifMatch` (lines 255 to 256 cover only
-///   the `ifMatch` case); the file-system backend throws it (lines 1893 and
-///   1912 of `file_system_backend_io.dart`). The runs check the other
+///   the `ifMatch` case); the file-system backend throws it too. The runs check the other
 ///   backends against this reading.
 /// A way a release's real code breaks the contract. A run that uses a defect
 /// table makes the model follow the defect for each op that meets it, so the

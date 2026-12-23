@@ -482,8 +482,8 @@ them:
 
 | Rule | Detail |
 |---|---|
-| Plain name = the switch | `x.dart` is the conditional re-export and the ONLY file anything outside the folder imports. `x_native.dart` / `x_web.dart` are the impls; `x_stub.dart` is the default target. Nothing outside a backend's folder imports a suffixed file. |
-| Stub is the default target | pub.dev's analyzer attributes to every platform whatever the DEFAULT conditional target imports; a `dart:io` default silently drops web. Stubs mirror the impl's full cross-platform surface so the analyzer resolves real signatures. `make platforms` (pana) guards this. |
+| Plain name = the switch | `x.dart` is the conditional re-export and the ONLY file anything outside the folder imports. `x_io.dart` / `x_web.dart` are the implementations; `x_unsupported.dart` stands in where one world has none. Nothing outside a backend's folder imports a suffixed file. |
+| The default target | pub.dev's analyzer attributes to every platform whatever the DEFAULT conditional target imports; a `dart:io` default silently drops web, so the default is the web file or an `_unsupported` one. An `_unsupported` file mirrors the full surface of the real one, so the analyzer resolves real signatures. `make platforms` (pana) guards this. |
 | Suffix trio → folders at three | A world's side holds at most two files as suffixed siblings. The day one side reaches three files, it graduates to `native/` / `web/` subfolders with plain filenames inside. `file_system/os/` is the shipped example of a graduated concern. |
 
 **The FileSystemOs seam** is the one place OS identity exists:
@@ -2030,7 +2030,7 @@ backend whose `conditions` is false throws the same error, before it changes
 anything, through `refuseWriteConditions` and `refuseMatchCondition`
 (`lib/src/rules/write_conditions.dart`). Two walls hold it: `make test-guards`
 refuses a `throw UnsupportedError` or `throw UnimplementedError` in `lib/`
-outside a `*_stub.dart`, and `test/batteries/capability_law_battery.dart`
+outside a `*_unsupported.dart`, and `test/batteries/capability_law_battery.dart`
 states, by hand for every stack the runners build, the exact set of
 capabilities the stack declares (`offers`), serves one small real use of each
 it declares through a `StorageScope`, and checks that each one it does not

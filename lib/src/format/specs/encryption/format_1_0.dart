@@ -1,5 +1,5 @@
-/// The encryption layer at 1.0.0, transcribed from the 1.0.0 tree
-/// (`scratch/t-1185/inventory-1.md`, encryption). Format 1 has no state mark:
+/// The encryption layer at 1.0.0, transcribed from the code of
+/// tag v1.0.0. Format 1 has no state mark:
 /// an object is encrypted when its metadata says so. The encrypted file's
 /// framing (the header, the chunk units and their MACs) belongs to the app's
 /// encryptor, not to cellar, so no layout is listed here. Its literal names and

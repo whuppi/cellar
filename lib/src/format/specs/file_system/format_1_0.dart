@@ -1,5 +1,5 @@
-/// The file-system store at 1.0.0, transcribed from the 1.0.0 tree
-/// (`scratch/t-1185/inventory-1.md`, file_system). Format 1 has no mark and no
+/// The file-system store at 1.0.0, transcribed from the code of
+/// tag v1.0.0. Format 1 has no mark and no
 /// reserved folder: a store is plain files, a body at its key and a sidecar
 /// beside it. Its literal names and values are frozen: this file imports the
 /// vocabulary only.

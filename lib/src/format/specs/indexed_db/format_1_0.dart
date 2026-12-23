@@ -1,5 +1,5 @@
-/// The IndexedDB backend at 1.0.0, transcribed from the 1.0.0 tree
-/// (`scratch/t-1185/inventory-1.md`, indexed_db). A 1.0.0 database is
+/// The IndexedDB backend at 1.0.0, transcribed from the code of
+/// tag v1.0.0. A 1.0.0 database is
 /// `{name}__{partition}` at version 1, with one object store, `files`, whose
 /// rows are the chunked layer's manifests and chunks. Its literal names and
 /// values are frozen: this file imports the vocabulary only.

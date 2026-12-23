@@ -212,10 +212,13 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           return cellar;
         }
 
+        // [volumes] is how many volumes were created: each is one change of the
+        // store, so the mark counts it, and nothing else may differ.
         Future<Map<String, Object?>> snapshot(
           Cellar cellar,
-          FileSystemBackend other,
-        ) async => {
+          FileSystemBackend other, {
+          int volumes = 0,
+        }) async => {
           'list': [
             for (final info in await cellar.list(''))
               '${info.key}:${info.size}',
@@ -230,7 +233,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           'read': await cellar.read('k3'),
           'stored': await cellar.storedBytes(),
           'total': await cellar.storedBytes(prefix: ''),
-          'mark': await other.capabilities.otherWriters!.mark(),
+          'mark': (await other.capabilities.otherWriters!.mark()) - volumes,
         };
 
         final plain = await open('${tempDir.path}/plain');
@@ -248,18 +251,19 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           await _engineWrites(volume, 'journal', _bytes(500));
         }
         expect(
-          await snapshot(withVolumes, withOther),
+          await snapshot(withVolumes, withOther, volumes: 3),
           before,
           reason:
               'a volume at the key of an object, and an engine writing '
-              'into it, change no listing, read, count or mark',
+              'into it, change no listing, read or count, and an engine write '
+              'moves no mark',
         );
 
         await plain.runLifecycle();
         await withVolumes.runLifecycle();
         expect(await withVolumes.listKeys(''), ['k3', 'k4']);
         expect(
-          await snapshot(withVolumes, withOther),
+          await snapshot(withVolumes, withOther, volumes: 3),
           await snapshot(plain, plainOther),
         );
         expect(await withVolumes.volumes.list(), [

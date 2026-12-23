@@ -1,5 +1,5 @@
-/// The chunked layer at 1.0.0, transcribed from the 1.0.0 tree
-/// (`scratch/t-1185/inventory-1.md`, chunked). The layer keeps each object as a
+/// The chunked layer at 1.0.0, transcribed from the code of
+/// tag v1.0.0. The layer keeps each object as a
 /// manifest and its chunks, as records of the backing store. Format 1 has no
 /// mark: a key with a manifest is chunked, and there is no version. Its literal
 /// names and values are frozen: this file imports the vocabulary only.
