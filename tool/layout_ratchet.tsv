@@ -1,83 +1,8 @@
 # Layout breaches that exist today: rule, file, what, count.
 # A row changes only in the change that fixes or adds the breach.
 rule	file	what	count
-P1	lib/src/backends/file_system/os/file_system_os.dart	reads Platform.isIOS	1
-P1	lib/src/backends/file_system/os/file_system_os.dart	reads Platform.isMacOS	1
-P1	lib/src/backends/file_system/os/file_system_os.dart	reads Platform.isWindows	1
-P1	lib/src/backends/file_system/os/file_system_os.dart	reads Platform.operatingSystem	3
-P1	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	reads Platform.isWindows	4
-P1	lib/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart	reads Platform.isIOS	1
-P1	lib/src/backends/file_system/os/shared/unix/unix_file_system_os.dart	reads Platform.isAndroid	1
-P1	lib/src/backends/file_system/os/shared/unix/unix_file_system_os.dart	reads Platform.isLinux	1
-P3	lib/src/backends/file_system/os/file_system_os.dart	imports shared/unix from outside os/platform	1
-P3	lib/src/backends/file_system/os/shared/unix/unix_file_system_os.dart	imports shared/linux_kernel from shared:unix	1
-P5	lib/src/backends/file_system/os/shared/linux_kernel/proc_fd_hold.dart	looks up close	1
-P5	lib/src/backends/file_system/os/shared/linux_kernel/proc_fd_hold.dart	looks up open	1
-P5	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	looks up __errno	2
-P5	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	looks up __errno_location	2
-P5	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	looks up __error	2
-P5	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	looks up fcntl	1
-P6	lib/src/backends/file_system/os/file_system_os.dart	const int crossDevice	1
-P6	lib/src/backends/file_system/os/file_system_os.dart	const int linuxNoSpace	1
-P6	lib/src/backends/file_system/os/file_system_os.dart	const int linuxOverQuota	1
-P6	lib/src/backends/file_system/os/file_system_os.dart	const int noSpace	1
-P6	lib/src/backends/file_system/os/file_system_os.dart	const int overQuota	1
-P6	lib/src/backends/file_system/os/file_system_os.dart	const int pathTooLongApple	1
-P6	lib/src/backends/file_system/os/file_system_os.dart	const int pathTooLongLinux	1
-P6	lib/src/backends/file_system/os/file_system_os.dart	const int readOnlyFileSystem	1
-P6	lib/src/backends/file_system/os/helper_isolate.dart	const int _stopId	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _attributeNormal	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _deleteAccess	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _fileBegin	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _fileRenameInfoEx	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _flushFlagsNoSync	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _genericRead	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _genericWrite	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _invalidHandle	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _longestPlainPath	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _openExisting	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _readChunk	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _renameLengthOffset	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _renameNameOffset	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _renamePosixSemantics	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _renameReplaceIfExists	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _sequentialScan	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _shareDelete	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _shareRead	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _shareWrite	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int _synchronize	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int bufferOverflow	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int diskFull	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int filenameExceedsRange	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int handleDiskFull	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int lockViolation	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int notSameDevice	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int windowsAccessDenied	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int windowsSharingViolation	1
-P6	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	const int writeProtect	1
-P6	lib/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart	const int _enoattr	1
-P6	lib/src/backends/file_system/os/shared/linux_kernel/proc_fd_hold.dart	const int _openReadOnly	1
-P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _interrupted	1
-P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _lockExclusive	1
-P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _lockNonBlocking	1
-P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _lockShared	1
-P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _lockUnlock	1
-P6	lib/src/backends/file_system/os/shared/unix/unix_flock.dart	const int _openReadWrite	1
-P6	lib/src/backends/file_system/os/shared/unix/unix_link.dart	const int _noSuchFile	1
-P6	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	const int _fcntlBarrierFsync	1
-P6	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	const int _fcntlFullFsync	1
-P6	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	const int _openReadOnly	1
-P6	lib/src/backends/file_system/os/shared/unix/unix_sync.dart	const int _statBytes	1
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/platform/android/android_file_system_os.dart	1
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/platform/ios/ios_file_system_os.dart	1
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/platform/macos/macos_file_system_os.dart	1
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	1
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/shared/unix/unix_file_system_os.dart	1
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/store_lock.dart	2
-P8	lib/src/backends/file_system/os/file_system_os.dart	imports lib/src/backends/file_system/os/unsupported_system.dart	1
 I1	lib/src/backends/indexed_db/format/old_objects_engine.dart	pageIn takes a transaction and is async or returns a Future	1
 SIZE	lib/src/backends/file_system/format/file_system_names_rung.dart	non-doc lines	650
-SIZE	lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart	non-doc lines	796
 SIZE	lib/src/backends/indexed_db/format/from_1/indexed_db_from_1_reader.dart	non-doc lines	655
 SIZE	lib/src/backends/indexed_db/format/old_objects_engine.dart	non-doc lines	695
 SIZE	lib/src/backends/indexed_db/indexed_db_backend_web.dart	non-doc lines	1790

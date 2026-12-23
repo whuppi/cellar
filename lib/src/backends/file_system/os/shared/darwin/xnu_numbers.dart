@@ -1,0 +1,43 @@
+import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_errno.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart';
+
+/// The numbers of XNU, the kernel of macOS and iOS (xnu `bsd/sys/errno.h` and
+/// `bsd/sys/fcntl.h`).
+const UnixNumbers xnuNumbers = UnixNumbers(
+  wouldBlock: 35, // EWOULDBLOCK, the same number as EAGAIN
+  unsupported: {
+    45, // ENOTSUP
+    77, // ENOLCK
+    78, // ENOSYS
+    102, // EOPNOTSUPP
+  },
+  closeOnExec: 0x1000000, // O_CLOEXEC
+  pathTooLong: xnuPathTooLong,
+  noSpace: xnuNoSpace,
+  overQuota: xnuOverQuota,
+  flushRefusals: xnuFlushRefusals,
+  errno: darwinErrno,
+);
+
+/// `ENOSPC`, "No space left on device" (`#define ENOSPC 28`).
+const int xnuNoSpace = 28;
+
+/// `EDQUOT`, "Disc quota exceeded" (`#define EDQUOT 69`).
+const int xnuOverQuota = 69;
+
+/// `EPERM` 1, `EACCES` 13, `EINVAL` 22, `EROFS` 30, `ENOTSUP` 45 and `EOPNOTSUPP`
+/// 102 on Apple platforms.
+const List<int> xnuFlushRefusals = [1, 13, 22, 30, 45, 102];
+
+/// `ENAMETOOLONG`, "File name too long" (`#define ENAMETOOLONG 63`).
+const int xnuPathTooLong = 63;
+
+/// `ENOATTR` (`#define ENOATTR 93`): the errno of removing an absent extended
+/// attribute on iOS and macOS.
+const int xnuEnoattr = 93;
+
+/// `F_FULLFSYNC`, `#define F_FULLFSYNC 51` in XNU's `bsd/sys/fcntl.h`.
+const int xnuFcntlFullFsync = 51;
+
+/// `F_BARRIERFSYNC`, `#define F_BARRIERFSYNC 85` in XNU's `bsd/sys/fcntl.h`.
+const int xnuFcntlBarrierFsync = 85;

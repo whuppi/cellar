@@ -13,14 +13,16 @@
 // IndexedDB is web-only; tested by interface contract conformance
 // when a web test harness is wired up. Not exercised here.
 
+import '../../harness/host_win32_calls.dart';
+
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show decryptTempMarker;
 import 'package:cellar/src/testing/kit/list_all.dart';
@@ -140,10 +142,12 @@ mixin _RefusesHardLinks on FileSystemOs {
   );
 }
 
-final class _PosixNoLinksOs extends PosixFileSystemOs with _RefusesHardLinks {}
+final class _PosixNoLinksOs extends LinuxFileSystemOs with _RefusesHardLinks {}
 
 final class _WindowsNoLinksOs extends WindowsFileSystemOs
-    with _RefusesHardLinks {}
+    with _RefusesHardLinks {
+  _WindowsNoLinksOs() : super(calls: hostWin32Calls());
+}
 
 FileSystemOs _noLinksOs() =>
     Platform.isWindows ? _WindowsNoLinksOs() : _PosixNoLinksOs();

@@ -297,7 +297,16 @@ RuleRun _p5(List<String> files) {
 }
 
 final _constInt = RegExp(r'\bconst int (\w+)');
-const _notOsNumbers = {'_interruptedTries', '_lockedByte'};
+
+/// The `const int`s that are not OS numbers, each with its reason: a retry
+/// count, the byte a lock is taken on, a read's buffer size, and the message
+/// id of the helper's stop request.
+const _notOsNumbers = {
+  '_interruptedTries',
+  '_lockedByte',
+  '_readChunk',
+  '_stopId',
+};
 
 RuleRun _p6(List<String> files) {
   final out = <Breach>[];
@@ -362,11 +371,95 @@ final class _ClosureBody extends RecursiveAstVisitor<void> {
   }
 }
 
+/// The non-static members a class or mixin declares: its methods, getters,
+/// setters and fields. A nested class or mixin has its own members.
+final class _InstanceMembers extends RecursiveAstVisitor<void> {
+  final Set<String> names = {};
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    if (!node.isStatic) names.add(node.name.lexeme);
+  }
+
+  @override
+  void visitFieldDeclaration(FieldDeclaration node) {
+    if (node.isStatic) return;
+    for (final v in node.fields.variables) {
+      names.add(v.name.lexeme);
+    }
+  }
+
+  @override
+  void visitClassDeclaration(ClassDeclaration node) {}
+
+  @override
+  void visitMixinDeclaration(MixinDeclaration node) {}
+}
+
+/// The bare references in a closure body to a member of its enclosing class:
+/// a name that is none of the closure's own declarations, and is not the field
+/// or method of another object.
+final class _BareMemberRefs extends RecursiveAstVisitor<void> {
+  _BareMemberRefs(this.members);
+
+  final Set<String> members;
+  final Set<String> declared = {};
+  final Set<String> refs = {};
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    declared.add(node.name.lexeme);
+    super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final parent = node.parent;
+    if (parent is FormalParameter && parent.name?.lexeme == node.name) {
+      declared.add(node.name);
+    }
+    if (members.contains(node.name) && _isBare(node)) refs.add(node.name);
+    super.visitSimpleIdentifier(node);
+  }
+
+  bool _isBare(SimpleIdentifier node) {
+    final parent = node.parent;
+    if (parent is PrefixedIdentifier) return parent.prefix == node;
+    if (parent is PropertyAccess) return parent.target == node;
+    if (parent is MethodInvocation) {
+      if (parent.methodName != node) return true;
+      return parent.target == null;
+    }
+    if (parent is Label) return false;
+    if (parent is VariableDeclaration) return parent.name.lexeme != node.name;
+    if (parent is FormalParameter) return parent.name?.lexeme != node.name;
+    return true;
+  }
+}
+
 final class _RunClosures extends RecursiveAstVisitor<void> {
   _RunClosures(this.topLevel, this.report);
 
   final Set<String> topLevel;
   final void Function(String what) report;
+  Set<String> _members = {};
+
+  void _within(AstNode node, void Function() visit) {
+    final outer = _members;
+    final collector = _InstanceMembers();
+    node.visitChildren(collector);
+    _members = collector.names;
+    visit();
+    _members = outer;
+  }
+
+  @override
+  void visitClassDeclaration(ClassDeclaration node) =>
+      _within(node, () => super.visitClassDeclaration(node));
+
+  @override
+  void visitMixinDeclaration(MixinDeclaration node) =>
+      _within(node, () => super.visitMixinDeclaration(node));
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
@@ -379,6 +472,12 @@ final class _RunClosures extends RecursiveAstVisitor<void> {
       if (body.usesThis) report('a closure given to run uses this');
       for (final name in body.privateNames.toList()..sort()) {
         report('a closure given to run names $name');
+      }
+      final refs = _BareMemberRefs(_members);
+      args.first.accept(refs);
+      final members = refs.refs.difference(refs.declared);
+      for (final name in members.toList()..sort()) {
+        report('a closure given to run names the member $name without this');
       }
     }
     super.visitMethodInvocation(node);

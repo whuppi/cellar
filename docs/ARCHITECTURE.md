@@ -390,9 +390,21 @@ lib/
                                          gate, clock, owners, commit, reads, sweep, volumes
         format/                        ← names, sidecar, mark and ladder
         os/                            ← the FileSystemOs seam (see **The platform seam**)
-          file_system_os.dart          ← the port
-          platform/<system>/           ← what one system alone does
-          shared/<layer>/              ← what several share: unix, linux_kernel, darwin
+          file_system_os.dart          ← the port: the interface and its value types
+          current_file_system_os.dart  ← the one runtime choice, currentFileSystemOs()
+          helper_isolate.dart          ← the helper isolate every synchronous native call runs on
+          store_lock.dart, unsupported_system.dart, kept_names_os.dart, spec_checked_os.dart
+          platform/linux/, platform/android/, platform/macos/, platform/ios/
+                                       ← what one system alone does
+          platform/windows/            ← Windows' rules (windows_file_system_os.dart), its
+                                       Win32Calls (win32_calls.dart), the real calls through
+                                       dart:ffi (win32_ffi_calls.dart), its numbers and retry
+          shared/dart_io/              ← the behaviour dart:io shares: DartIoFileSystemOs, and
+                                       NoBackupExclusion for a system with no backup exclusion
+          shared/unix/                 ← the POSIX calls and UnixFileSystemOs (abstract)
+          shared/linux_kernel/         ← the asm-generic numbers and the proc fd of a held file
+          shared/darwin/               ← XNU's numbers, the fcntl flushes, errno, and the backup
+                                       attribute through core_foundation_calls.dart and xattr_calls.dart
       indexed_db/
         indexed_db_backend.dart        ← conditional switch: import this
         browser/                       ← what is read from the browser: locks, storage
@@ -489,7 +501,7 @@ them:
 | Suffix trio → folders at three | A world's side holds at most two files as suffixed siblings. The day one side reaches three files, it graduates to `native/` / `web/` subfolders with plain filenames inside. `file_system/os/` is the shipped example of a graduated concern. |
 
 **The FileSystemOs seam** is the one place OS identity exists:
-`FileSystemOs.current()` is the package's one read of
+`currentFileSystemOs()` is the package's one read of
 `Platform.operatingSystem` and names every system the support model claims,
 sending any other to `unsupportedSystem()` (`os/unsupported_system.dart`),
 which throws `UnsupportedError`. The interface is the port for every file
@@ -497,7 +509,7 @@ operation of `FileSystemBackend`, the OS quirk points (locks, flush,
 rename-over, tombstone sweep, backup exclusion, links, handles) among them;
 a step that needs its own system's call is a method on it. It speaks paths
 and small value types, never a `dart:io` type, so an implementation needs no
-real file: a test can stand an in-memory disk behind it. `DefaultFileSystemOs`
+real file: a test can stand an in-memory disk behind it. `DartIoFileSystemOs`
 is the base; Windows/macOS/iOS/Android subclasses override ONLY their own
 calls. `FileSystemBackend` itself is OS-blind and takes `os:` for cross-OS
 testing. A new OS quirk is a new method or override, never an inline branch.
@@ -584,7 +596,7 @@ the facade.
 | The facade, `lib/src/cellar/` and the shared layers | needs | no: not in a name, a parameter, an enum value, an error or a branch |
 | A doc comment of the facade | the promise | only in a paragraph that begins "For example" |
 
-A system cellar does not claim gets no default. `FileSystemOs.current()`
+A system cellar does not claim gets no default. `currentFileSystemOs()`
 names every system the support model claims and sends any other to
 `unsupportedSystem()` (`os/unsupported_system.dart`), which throws
 `UnsupportedError`. It surfaces at `Cellar.open`, before anything is

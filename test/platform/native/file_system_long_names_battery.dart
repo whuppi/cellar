@@ -10,6 +10,7 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
+import '../../harness/host_win32_calls.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);
 
@@ -90,9 +91,8 @@ void registerFileSystemLongNamesTests() {
 
     test('a Windows tombstone of a long name fits 255 bytes and stays in the '
         'folder of the file', () {
-      final tombstone = WindowsFileSystemOs().tombstonePath(
-        '/store/${'a' * 245}',
-      );
+      final tombstone = WindowsFileSystemOs(calls: hostWin32Calls())
+          .tombstonePath('/store/${'a' * 245}');
       final slash = tombstone.lastIndexOf('/');
       expect(tombstone.substring(0, slash), '/store');
       final name = tombstone.substring(slash + 1);

@@ -7,16 +7,18 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/helper_isolate.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart';
 import 'package:test/test.dart';
 
+import '../../harness/host_win32_calls.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 
-final class _RecordingNativeIo implements NativeIo {
-  _RecordingNativeIo(this.delegate);
+final class _RecordingHelperIsolate implements HelperIsolate {
+  _RecordingHelperIsolate(this.delegate);
 
-  final NativeIo delegate;
+  final HelperIsolate delegate;
   final caller = Isolate.current.debugName;
   final isolates = <String?>[];
   var users = 0;
@@ -49,9 +51,9 @@ final class _RecordingNativeIo implements NativeIo {
 Future<void> _writeAndLeave(String root) =>
     FileSystemBackend(root).write('k', Uint8List.fromList([1, 2]));
 
-void registerNativeIoTests() {
+void registerHelperIsolateTests() {
   test('native calls run off the caller isolate', () async {
-    final io = _RecordingNativeIo(nativeIo);
+    final io = _RecordingHelperIsolate(helperIsolate);
     io.acquire();
     expect(await io.run(() => 42), 42);
     expect(io.isolates, hasLength(1));
@@ -60,7 +62,7 @@ void registerNativeIoTests() {
   });
 
   test('helper starts on first call and can be killed and restarted', () async {
-    final io = _RecordingNativeIo(nativeIo);
+    final io = _RecordingHelperIsolate(helperIsolate);
     io.acquire();
     expect(await io.run(() => 1), 1);
     await io.killForTesting();
@@ -69,7 +71,7 @@ void registerNativeIoTests() {
   });
 
   test('two users share lifecycle and release the helper at zero', () async {
-    final io = _RecordingNativeIo(nativeIo);
+    final io = _RecordingHelperIsolate(helperIsolate);
     io.acquire();
     io.acquire();
     expect(await io.run(() => 7), 7);
@@ -120,7 +122,7 @@ void registerNativeIoTests() {
   test(
     'Windows streamed reads keep one chunk in flight and close on cancel',
     () async {
-      final io = _RecordingNativeIo(nativeIo);
+      final io = _RecordingHelperIsolate(helperIsolate);
       io.acquire();
       final file = File(
         '${Directory.systemTemp.path}${Platform.pathSeparator}native-io-stream',
@@ -130,7 +132,9 @@ void registerNativeIoTests() {
         await file.delete();
         await io.release();
       });
-      final stream = WindowsFileSystemOs(nativeIoPort: io).openRead(file.path);
+      final stream = WindowsFileSystemOs(
+        calls: Win32FfiCalls(helperIsolate: io),
+      ).openRead(file.path);
       late StreamSubscription<List<int>> subscription;
       final first = Completer<void>();
       subscription = stream.listen((_) async {
@@ -147,7 +151,7 @@ void registerNativeIoTests() {
     final root = await Directory.systemTemp.createTemp('native-io-backend-');
     final backend = fileSystemBackendWithSeams(
       root.path,
-      os: WindowsFileSystemOs(),
+      os: WindowsFileSystemOs(calls: hostWin32Calls()),
     );
     final bytes = List<int>.generate(3 * 1024 * 1024, (i) => i & 0xff);
     await backend.write('stream', Uint8List.fromList(bytes));

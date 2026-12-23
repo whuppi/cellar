@@ -9,14 +9,15 @@ import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/format/record_check.dart' show FormatSpecViolation;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
+import '../../harness/host_win32_calls.dart';
 
 /// A port whose listing is the given entries, whatever folder is asked.
 final class _Listing implements FileSystemOs {
@@ -39,9 +40,12 @@ void registerFileSystemPathsTests() {
     test(
       'POSIX and the default fake keep them; the Windows port drops them',
       () {
-        expect(PosixFileSystemOs().dropsTrailingDots, isFalse);
+        expect(LinuxFileSystemOs().dropsTrailingDots, isFalse);
         expect(VolatileFileSystem().dropsTrailingDots, isFalse);
-        expect(WindowsFileSystemOs().dropsTrailingDots, isTrue);
+        expect(
+          WindowsFileSystemOs(calls: hostWin32Calls()).dropsTrailingDots,
+          isTrue,
+        );
       },
     );
 
@@ -139,7 +143,7 @@ void registerFileSystemPathsTests() {
     });
 
     test('the port itself gives the same form', () {
-      final os = WindowsFileSystemOs();
+      final os = WindowsFileSystemOs(calls: hostWin32Calls());
       expect(os.baseOf(r'C:\a\b\'), 'C:/a/b');
       expect(os.baseOf(r'\\?\UNC\s\x\y'), '//s/x/y');
     });
@@ -220,7 +224,10 @@ void registerFileSystemPathsTests() {
       expect(error, isA<FileSystemException>());
       final path = (error! as FileSystemException).path!;
       expect(path, r'\\?\C:\Users\x\store\*');
-      expect(WindowsFileSystemOs().folderOfListingError(path), base);
+      expect(
+        WindowsFileSystemOs(calls: hostWin32Calls()).folderOfListingError(path),
+        base,
+      );
     });
 
     test('a store on C:\\Users\\x\\store keeps the cellar form and answers in backslashes', () async {

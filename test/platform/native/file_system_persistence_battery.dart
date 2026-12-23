@@ -1,14 +1,14 @@
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
-import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 
 /// A system whose cache folder it cleans file by file.
-final class _CleaningOs extends PosixFileSystemOs {
+final class _CleaningOs extends LinuxFileSystemOs {
   @override
   bool get cacheRootIsCleanedFileByFile => true;
 }
@@ -26,7 +26,7 @@ void registerFileSystemPersistenceTests() {
         final keeping = fileSystemBackendWithSeams(
           '${folder.path}/keeping',
           purgeable: true,
-          os: PosixFileSystemOs(),
+          os: LinuxFileSystemOs(),
         );
         final cleaning = fileSystemBackendWithSeams(
           '${folder.path}/cleaning',
@@ -85,7 +85,7 @@ void registerFileSystemPersistenceTests() {
         );
         await cellar.open();
         addTearDown(cellar.dispose);
-        final cleaned = FileSystemOs.current().cacheRootIsCleanedFileByFile;
+        final cleaned = currentFileSystemOs().cacheRootIsCleanedFileByFile;
         expect(await cellar.persistence(), StoragePersistence.persistent);
         expect(
           await cellar.persistence(bucket: 'thumbs'),

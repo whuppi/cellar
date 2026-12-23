@@ -59,8 +59,9 @@ final _rawStoreWrite = RegExp(
   r'|\b(?:cursor|c)\.delete\(',
 );
 
-/// The bare file-system port type, as a whole word.
-final _bareFileSystemOs = RegExp(r'\bFileSystemOs\b');
+/// The bare file-system port type, as a whole word, and the selector that hands
+/// out a bare port.
+final _bareFileSystemOs = RegExp(r'\bFileSystemOs\b|\bcurrentFileSystemOs\(');
 
 void main() {
   group('the IndexedDB door', () {
@@ -103,7 +104,7 @@ void main() {
       ),
       (
         'lib/src/backends/file_system/bucket_folder.dart',
-        'final os = FileSystemOs.current();',
+        'final os = currentFileSystemOs();',
         1,
       ),
       (
@@ -113,12 +114,12 @@ void main() {
       ),
       (
         'lib/src/backends/file_system/file_system_backend_io.dart',
-        'port: os ?? FileSystemOs.current(),',
+        'port: os ?? currentFileSystemOs(),',
         1,
       ),
       (
         'lib/src/backends/file_system/file_system_backend_io.dart',
-        'port: FileSystemOs.current(),',
+        'port: currentFileSystemOs(),',
         1,
       ),
       (

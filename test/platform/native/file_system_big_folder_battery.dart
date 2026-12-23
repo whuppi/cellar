@@ -4,14 +4,16 @@
 /// 20,000 writes there are quadratic and take minutes.
 library;
 
+import '../../harness/host_win32_calls.dart';
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:test/test.dart';
 
@@ -38,13 +40,15 @@ mixin _CountsFolders on FileSystemOs {
   }
 }
 
-final class _PosixCountingOs extends PosixFileSystemOs
+final class _PosixCountingOs extends LinuxFileSystemOs
     with _CountsFolders
     implements _CountingOs {}
 
 final class _WindowsCountingOs extends WindowsFileSystemOs
     with _CountsFolders
-    implements _CountingOs {}
+    implements _CountingOs {
+  _WindowsCountingOs() : super(calls: hostWin32Calls());
+}
 
 void registerFileSystemBigFolderTests() {
   group('one folder of 20,000 objects on a real folder', () {

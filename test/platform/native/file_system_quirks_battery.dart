@@ -208,9 +208,9 @@ void registerFileSystemQuirksTests() {
       final apple = Platform.isMacOS || Platform.isIOS;
       final skipUnlessApple = apple ? null : 'needs an Apple host';
 
-      AppleBackupExclusion appleOs() =>
+      DarwinBackupExclusion appleOs() =>
           (Platform.isIOS ? IosFileSystemOs() : MacosFileSystemOs())
-              as AppleBackupExclusion;
+              as DarwinBackupExclusion;
 
       StorageRoots rootsIn(String dir) =>
           StorageRoots(persistent: '$dir/support', purgeable: '$dir/cache');
@@ -297,9 +297,7 @@ void registerFileSystemQuirksTests() {
           await os.writeRawAttribute(
             folder,
             'com.apple.metadata:com_apple_backup_excludeItem',
-            Platform.isIOS
-                ? AppleBackupExclusion.iosExclusionValue
-                : AppleBackupExclusion.macosExclusionValue,
+            Platform.isIOS ? iosExclusionValue : macosExclusionValue,
           ),
           isTrue,
         );
@@ -423,7 +421,7 @@ void registerFileSystemQuirksTests() {
         expect(notices, isEmpty);
         expect(await os.isExcludedFromBackup(folder), isFalse);
         expect(
-          await os.readRawAttribute(folder, AppleBackupExclusion.ownMark),
+          await os.readRawAttribute(folder, DarwinBackupExclusion.ownMark),
           isNull,
         );
       }, skip: skipUnlessApple);

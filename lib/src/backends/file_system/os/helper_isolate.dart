@@ -14,7 +14,7 @@ import 'dart:isolate';
 ///
 /// Locks are the exception: a lock belongs to the isolate that holds it, so
 /// lock files are opened and locked by their owner.
-abstract interface class NativeIo {
+abstract interface class HelperIsolate {
   /// Runs [call] on the helper isolate and answers its value or its error.
   ///
   /// [call] must be synchronous and capture only values that can be sent
@@ -33,9 +33,9 @@ abstract interface class NativeIo {
 }
 
 /// The process-wide native I/O helper.
-final NativeIo nativeIo = _SharedNativeIo();
+final HelperIsolate helperIsolate = _SharedHelperIsolate();
 
-final class _SharedNativeIo implements NativeIo {
+final class _SharedHelperIsolate implements HelperIsolate {
   int _users = 0;
 
   /// The helper that takes new calls, or null when none runs.

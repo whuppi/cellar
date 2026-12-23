@@ -2,8 +2,10 @@
 import 'dart:io';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
+
+import 'host_win32_calls.dart';
 
 /// The systems whose backup rule the model states.
 enum BackupSystem { apple, android, linux, windows }
@@ -47,7 +49,7 @@ mixin _BackupModel on FileSystemOs {
   };
 }
 
-final class _PosixBackupModelOs extends PosixFileSystemOs
+final class _PosixBackupModelOs extends LinuxFileSystemOs
     with _BackupModel
     implements BackupModelOs {
   _PosixBackupModelOs(this.system, this.noBackupPlaces);
@@ -61,7 +63,8 @@ final class _PosixBackupModelOs extends PosixFileSystemOs
 final class _WindowsBackupModelOs extends WindowsFileSystemOs
     with _BackupModel
     implements BackupModelOs {
-  _WindowsBackupModelOs(this.system, this.noBackupPlaces);
+  _WindowsBackupModelOs(this.system, this.noBackupPlaces)
+    : super(calls: hostWin32Calls());
 
   @override
   final BackupSystem system;

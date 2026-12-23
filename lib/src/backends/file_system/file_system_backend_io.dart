@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_key_locks.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/helper_isolate.dart';
 import 'package:cellar/src/backends/file_system/store/backup_setting.dart';
@@ -114,7 +115,7 @@ import 'package:meta/meta.dart';
 /// This class is OS-blind. Everything that differs between operating
 /// systems (delete-while-open semantics, rename-over rules, backup
 /// exclusion) goes through the [FileSystemOs] seam — common behavior in
-/// [DefaultFileSystemOs], one subclass per OS overriding only its own
+/// `DartIoFileSystemOs`, one subclass per OS overriding only its own
 /// quirk. Inject a specific OS in tests to exercise its paths anywhere.
 ///
 /// ## iCloud / Time Machine backup exclusion
@@ -179,7 +180,7 @@ class FileSystemBackend
     void Function(String message)? onNotice,
   }) : this._seamed(
          baseDir,
-         port: FileSystemOs.current(),
+         port: currentFileSystemOs(),
          excludeFromBackup: excludeFromBackup,
          durability: durability,
          checksum: checksum,
@@ -343,7 +344,7 @@ class FileSystemBackend
       failures: failures,
       volumes: volumes,
     );
-    nativeIo.acquire();
+    helperIsolate.acquire();
   }
 
   final bool _purgeable;
@@ -376,7 +377,7 @@ class FileSystemBackend
   late final StoreClear _clearing;
 
   /// Suffix marking Windows delete-while-open leftovers — see
-  /// [FileSystemOs.current], which picks the Windows class, the quirk's home.
+  /// `currentFileSystemOs`, which picks the Windows class, the quirk's home.
   static const String tombstoneSuffix = keys.tombstoneSuffix;
 
   /// Suffix for in-flight write temp files. A body is filled into a temp
@@ -644,7 +645,7 @@ class FileSystemBackend
     // A handle outlives this backend: the owner stays while one is live, and
     // the last handle's release gives it up (see _uncountHandle).
     if (_handles.live == 0) await _owners.giveUp();
-    await nativeIo.release();
+    await helperIsolate.release();
   }
 }
 
@@ -717,7 +718,7 @@ FileSystemBackend fileSystemBackendWithSeams(
   checksum: checksum,
   verifyReads: verifyReads,
   purgeable: purgeable,
-  port: os ?? FileSystemOs.current(),
+  port: os ?? currentFileSystemOs(),
   lockWait: lockWait ?? storeLockWait,
   tempName: tempName,
   ownerId: ownerId,

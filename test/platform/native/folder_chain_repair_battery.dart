@@ -10,7 +10,9 @@ import 'package:cellar/backend.dart' show WriteError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show FileSystemBackend, fileSystemBackendWithSeams;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
-    show AppleStoreFull, DefaultFileSystemOs, StoreLock, storeLockWait;
+    show StoreLock, storeLockWait;
+import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_numbers.dart';
+import 'package:cellar/src/backends/file_system/os/shared/linux_kernel/linux_kernel_numbers.dart';
 import 'package:cellar/src/contract/durability.dart' show Durability;
 import 'package:test/test.dart';
 
@@ -119,7 +121,7 @@ Future<(VolatileFileSystem, FileSystemBackend)> wipedBase({
 void registerFolderChainRepairTests() {
   group('folder chain repairs', () {
     test('a flush refused above the bucket by a listed number stops the pass; EIO fails the write', () async {
-      for (final code in DefaultFileSystemOs.linuxFlushRefusals) {
+      for (final code in linuxFlushRefusals) {
         final disk = RefusingDisk(code)..settle();
         await open(disk, base: '/root/store').write('b/x', body);
         final fresh = open(disk, base: '/root/store');
@@ -138,18 +140,12 @@ void registerFolderChainRepairTests() {
     });
 
     test('the Apple and Linux classes each answer with their own numbers', () {
-      expect(
-        AppleStoreFull.appleFlushRefusals,
-        containsAll([1, 13, 22, 30, 45, 102]),
-      );
-      expect(AppleStoreFull.appleFlushRefusals, isNot(contains(95)));
-      expect(
-        DefaultFileSystemOs.linuxFlushRefusals,
-        containsAll([1, 13, 22, 30, 95]),
-      );
-      expect(DefaultFileSystemOs.linuxFlushRefusals, isNot(contains(45)));
-      expect(AppleStoreFull.appleFlushRefusals, isNot(contains(5)));
-      expect(DefaultFileSystemOs.linuxFlushRefusals, isNot(contains(5)));
+      expect(xnuFlushRefusals, containsAll([1, 13, 22, 30, 45, 102]));
+      expect(xnuFlushRefusals, isNot(contains(95)));
+      expect(linuxFlushRefusals, containsAll([1, 13, 22, 30, 95]));
+      expect(linuxFlushRefusals, isNot(contains(45)));
+      expect(xnuFlushRefusals, isNot(contains(5)));
+      expect(linuxFlushRefusals, isNot(contains(5)));
     });
 
     test(

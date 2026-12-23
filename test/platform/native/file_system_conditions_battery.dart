@@ -22,6 +22,7 @@ import 'package:cellar/backend.dart'
         WriteError,
         WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
@@ -60,7 +61,7 @@ void registerFileSystemConditionsTests() {
       final backend = FileSystemBackend(root);
       return (
         stack: wrap == null ? backend : wrap(backend),
-        files: () => _filesUnder(FileSystemOs.current(), root),
+        files: () => _filesUnder(currentFileSystemOs(), root),
         dispose: null,
       );
     }

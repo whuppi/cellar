@@ -1,5 +1,6 @@
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
+import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/contract/key_locks.dart';
 
 /// The key locks of one bucket, taken as lock files of its reserved folder.

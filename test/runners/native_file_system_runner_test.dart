@@ -138,7 +138,7 @@ void main() {
   registerFileSystemKillTests();
   registerFileSystemLeftoverTests();
   registerFileSystemLifecycleTests();
-  registerNativeIoTests();
+  registerHelperIsolateTests();
   registerFileSystemListPageTests();
   registerFileSystemListPageTests(windowsStyle: true);
   registerFileSystemLockTests();

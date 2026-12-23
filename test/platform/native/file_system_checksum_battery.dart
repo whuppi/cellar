@@ -4,6 +4,8 @@
 /// routine, for a bucket that asked for one.
 library;
 
+import '../../harness/host_win32_calls.dart';
+
 import 'dart:collection';
 import 'dart:convert' show utf8;
 import 'dart:io' show Directory, FileSystemException, Platform;
@@ -13,9 +15,10 @@ import 'package:cellar/backend.dart'
     show CorruptedObjectError, EncryptedBackend, VerifyOutcome;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:test/test.dart';
@@ -153,10 +156,11 @@ mixin _HoldsBodyReads on FileSystemOs {
   }
 }
 
-final class _HoldingPosixOs extends PosixFileSystemOs with _HoldsBodyReads {}
+final class _HoldingPosixOs extends LinuxFileSystemOs with _HoldsBodyReads {}
 
-final class _HoldingWindowsOs extends WindowsFileSystemOs
-    with _HoldsBodyReads {}
+final class _HoldingWindowsOs extends WindowsFileSystemOs with _HoldsBodyReads {
+  _HoldingWindowsOs() : super(calls: hostWin32Calls());
+}
 
 final class _HoldingDisk extends VolatileFileSystem with _HoldsBodyReads {}
 
@@ -251,7 +255,7 @@ void registerFileSystemChecksumTests() {
     ) async {
       final dir = await makeTempDir('checksum_cellar_');
       addTearDown(() => dir.delete(recursive: true));
-      final os = FileSystemOs.current();
+      final os = currentFileSystemOs();
       return (
         cellar: cellarAtPath(dir.path, name: 'app', buckets: buckets),
         corrupt: (String bucket, String key) =>

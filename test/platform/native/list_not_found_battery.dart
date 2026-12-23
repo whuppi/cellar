@@ -5,11 +5,12 @@ library;
 
 import 'dart:io';
 
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
+import '../../harness/host_win32_calls.dart';
 
 /// Registers the listing tests: a seam makes the system answer "not found" for
 /// a folder that is there, and for one that is gone.
@@ -24,7 +25,7 @@ void registerListNotFoundTests() {
         leftover.writeAsBytesSync(const [1]);
         final keeper = File('$folder/a');
         keeper.writeAsBytesSync(const [2]);
-        await PosixFileSystemOs().sweepTombstones('${root.path}/store');
+        await LinuxFileSystemOs().sweepTombstones('${root.path}/store');
         expect(leftover.existsSync(), isFalse, reason: 'swept');
         expect(keeper.existsSync(), isTrue, reason: 'a key is kept');
       } finally {
@@ -45,7 +46,7 @@ void registerListNotFoundTests() {
     test('a folder that is there is an error, not an empty listing', () async {
       final folder = '${root.path}/there';
       Directory(folder).createSync();
-      final os = PosixFileSystemOs()
+      final os = LinuxFileSystemOs()
         ..listSourceForTesting = (path, {required recursive}) =>
             Stream<FileSystemEntity>.error(
               PathNotFoundException(path, const OSError('not found')),
@@ -62,7 +63,7 @@ void registerListNotFoundTests() {
       () async {
         final folder = '${root.path}/there';
         Directory(folder).createSync();
-        final os = WindowsFileSystemOs()
+        final os = WindowsFileSystemOs(calls: hostWin32Calls())
           ..listSourceForTesting = (path, {required recursive}) =>
               Stream<FileSystemEntity>.error(
                 PathNotFoundException('$folder\\*', const OSError('not found')),
@@ -76,7 +77,7 @@ void registerListNotFoundTests() {
 
     test('a folder that is gone is an empty listing', () async {
       final folder = '${root.path}/gone';
-      final os = PosixFileSystemOs()
+      final os = LinuxFileSystemOs()
         ..listSourceForTesting = (path, {required recursive}) =>
             Stream<FileSystemEntity>.error(
               PathNotFoundException(path, const OSError('not found')),

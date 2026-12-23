@@ -6,17 +6,9 @@ library;
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
+    show StoreLock;
 import 'package:cellar/src/foundation/clock.dart';
-
-/// How long [retryLock] waits for a lock another instance holds, by default.
-const Duration storeLockWait = Duration(seconds: 30);
-
-/// An exclusive lock on a file, held until [release]. Every instance on the
-/// machine that locks the same file sees it.
-abstract interface class StoreLock {
-  /// Gives the lock up. Calling it again does nothing.
-  Future<void> release();
-}
 
 /// The store is busy: another hold excluded the lock for the whole wait. Only
 /// [retryLock] throws it, so a caller that waits for nothing can tell a held

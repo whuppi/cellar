@@ -8,26 +8,33 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/ios/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/retry_while_shared.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_numbers.dart';
+
+import '../../harness/dart_io_win32_calls.dart';
+
 import 'package:test/test.dart';
 
 import '../../harness/real_time.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
+import '../../harness/host_win32_calls.dart';
 
 // The seam's payoff: any OS's code paths run on any machine by
 // injection. (POSIX can't simulate Windows' sharing violations, so
 // these prove the happy paths and the wiring — the violation branch is
 // covered by the Windows CI leg.)
-/// A [WindowsFlushCalls] that records the call made for each path without
+/// A `Win32Calls` that records the call made for each path without
 /// calling ntdll, so the flush order runs on every host.
-final class _RecordingWindowsFlush implements WindowsFlushCalls {
+class _RecordingWindowsFlush extends DartIoWin32Calls {
   final List<(String path, bool sync)> calls = [];
 
   @override
@@ -51,11 +58,9 @@ void registerAppleBackupEncodingTest() {
       addTearDown(() => dir.delete(recursive: true));
       final os =
           (Platform.isIOS ? IosFileSystemOs() : MacosFileSystemOs())
-              as AppleBackupExclusion;
+              as DarwinBackupExclusion;
       const attribute = 'com.apple.metadata:com_apple_backup_excludeItem';
-      final expected = Platform.isIOS
-          ? AppleBackupExclusion.iosExclusionValue
-          : AppleBackupExclusion.macosExclusionValue;
+      final expected = Platform.isIOS ? iosExclusionValue : macosExclusionValue;
 
       final other = await Directory('${dir.path}/other').create();
       expect(await os.setExclusion(other.path), isTrue);
@@ -129,7 +134,7 @@ void registerFileSystemOsTests() {
       test('writes every file but the last without a device sync, then syncs '
           'the last at ${level.name}', () async {
         final calls = _RecordingWindowsFlush();
-        await WindowsFileSystemOs(flushCalls: calls).flush(
+        await WindowsFileSystemOs(calls: calls).flush(
           files: const ['/a', '/b', '/c'],
           folders: const [],
           level: level,
@@ -139,7 +144,7 @@ void registerFileSystemOsTests() {
 
       test('one file is one device flush at ${level.name}', () async {
         final calls = _RecordingWindowsFlush();
-        await WindowsFileSystemOs(flushCalls: calls)
+        await WindowsFileSystemOs(calls: calls)
             .flush(files: const ['/a'], folders: const [], level: level);
         expect(calls.calls, [('/a', true)]);
       });
@@ -147,7 +152,7 @@ void registerFileSystemOsTests() {
 
     test('no files makes no call, and folders are ignored', () async {
       final calls = _RecordingWindowsFlush();
-      await WindowsFileSystemOs(flushCalls: calls).flush(
+      await WindowsFileSystemOs(calls: calls).flush(
         files: const [],
         folders: const ['/missing'],
         level: Durability.strict,
@@ -163,7 +168,7 @@ void registerFileSystemOsTests() {
       final second = File('${dir.path}\\b')
         ..writeAsBytesSync(Uint8List.fromList([4, 5, 6]));
       for (final level in Durability.values) {
-        await WindowsFileSystemOs().flush(
+        await WindowsFileSystemOs(calls: hostWin32Calls()).flush(
           files: [first.path, second.path],
           folders: const [],
           level: level,
@@ -181,7 +186,7 @@ void registerFileSystemOsTests() {
       addTearDown(() => dir.delete(recursive: true));
       final backend = fileSystemBackendWithSeams(
         dir.path,
-        os: WindowsFileSystemOs(),
+        os: WindowsFileSystemOs(calls: hostWin32Calls()),
       );
       addTearDown(backend.dispose);
 
@@ -202,7 +207,7 @@ void registerFileSystemOsTests() {
       addTearDown(() => dir.delete(recursive: true));
       final backend = fileSystemBackendWithSeams(
         dir.path,
-        os: WindowsFileSystemOs(),
+        os: WindowsFileSystemOs(calls: hostWin32Calls()),
       );
       addTearDown(backend.dispose);
 
@@ -222,7 +227,8 @@ void registerFileSystemOsTests() {
         await from.writeAsBytes([9, 9]);
         await to.writeAsBytes([1]);
 
-        await WindowsFileSystemOs().renameOver(from.path, to.path);
+        await WindowsFileSystemOs(calls: hostWin32Calls())
+            .renameOver(from.path, to.path);
 
         expect(await to.readAsBytes(), Uint8List.fromList([9, 9]));
         expect(await from.exists(), isFalse);
@@ -251,7 +257,7 @@ void registerFileSystemOsTests() {
         final firstChunk = Completer<void>();
         final holderDone = Completer<void>();
         late final StreamSubscription<List<int>> holder;
-        holder = WindowsFileSystemOs()
+        holder = WindowsFileSystemOs(calls: hostWin32Calls())
             .openRead(to.path)
             .listen(
               (chunk) {
@@ -279,7 +285,8 @@ void registerFileSystemOsTests() {
         });
         addTearDown(watch.cancel);
 
-        await WindowsFileSystemOs().renameOver(from.path, to.path);
+        await WindowsFileSystemOs(calls: hostWin32Calls())
+            .renameOver(from.path, to.path);
 
         expect(await to.readAsBytes(), Uint8List.fromList([9, 9]));
         expect(await from.exists(), isFalse);
@@ -337,7 +344,7 @@ void registerFileSystemOsTests() {
         });
 
         var through = false;
-        final rename = WindowsFileSystemOs()
+        final rename = WindowsFileSystemOs(calls: hostWin32Calls())
             .renameOver(from.path, to.path)
             .whenComplete(() => through = true);
         await givenTime(
@@ -404,7 +411,7 @@ void registerFileSystemOsTests() {
 
         var replacing = true;
         final replaced = Isolate.run(() async {
-          final os = FileSystemOs.current();
+          final os = currentFileSystemOs();
           for (var round = 1; round <= 400; round++) {
             final temp = '$path.next';
             await File(temp).writeAsBytes([round & 0xff]);
@@ -414,7 +421,7 @@ void registerFileSystemOsTests() {
 
         var reads = 0;
         final absent = <String>[];
-        final os = WindowsFileSystemOs();
+        final os = WindowsFileSystemOs(calls: hostWin32Calls());
         while (replacing) {
           try {
             await os.readFilePrefix(path, max: 1);
@@ -442,7 +449,7 @@ void registerFileSystemOsTests() {
           List<int>.generate(4 * 1024 * 1024 + 123, (i) => i % 251),
         );
         await File(path).writeAsBytes(written);
-        final os = WindowsFileSystemOs();
+        final os = WindowsFileSystemOs(calls: hostWin32Calls());
 
         expect(await os.readFile(path), written);
         expect(
@@ -554,7 +561,7 @@ void registerFileSystemOsTests() {
       setUp(() async {
         dir = await makeTempDir('os_link_');
         addTearDown(() => dir.delete(recursive: true));
-        os = FileSystemOs.current();
+        os = currentFileSystemOs();
         first = '${dir.path}${Platform.pathSeparator}first';
         link = '${dir.path}${Platform.pathSeparator}link';
         await File(first).writeAsBytes([1, 2, 3]);
@@ -607,7 +614,7 @@ void registerFileSystemOsTests() {
       setUp(() async {
         dir = await makeTempDir('os_hold_');
         addTearDown(() => dir.delete(recursive: true));
-        os = FileSystemOs.current();
+        os = currentFileSystemOs();
         name = '${dir.path}${Platform.pathSeparator}name';
         await File(name).writeAsBytes([1, 2, 3]);
       });
@@ -685,7 +692,7 @@ void registerFileSystemOsTests() {
     });
 
     test('current() returns the implementation of this system', () {
-      expect(FileSystemOs.current(), isA<FileSystemOs>());
+      expect(currentFileSystemOs(), isA<FileSystemOs>());
     });
 
     test('an unclaimed system throws UnsupportedError at open and creates no '

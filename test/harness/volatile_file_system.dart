@@ -9,6 +9,9 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart'
     show listedForm, listingPath;
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_separators.dart';
+import 'package:cellar/src/backends/file_system/os/shared/linux_kernel/linux_kernel_numbers.dart';
+import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
@@ -1220,10 +1223,10 @@ class VolatileFileSystem implements FileSystemOs {
   bool isReadOnlyVolume(FileSystemException error) =>
       error.osError?.errorCode == 30;
 
-  /// The fake answers as Linux does: see [DefaultFileSystemOs.linuxFlushRefusals].
+  /// The fake answers as Linux does: see [linuxFlushRefusals].
   @override
   bool isFlushRefusal(FileSystemException error) =>
-      DefaultFileSystemOs.linuxFlushRefusals.contains(error.osError?.errorCode);
+      linuxFlushRefusals.contains(error.osError?.errorCode);
 
   /// Whether a file or folder is at [path] now, with pending work applied.
   /// Counts no mutation, so a hook may ask it.

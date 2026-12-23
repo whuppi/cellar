@@ -11,15 +11,16 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     as native;
 import 'package:cellar/src/backends/file_system/format/file_system_names_rung.dart';
-import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/dart_io/dart_io_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
+import '../../harness/host_win32_calls.dart';
 
 Uint8List _bytes(int length) => Uint8List.fromList(List.filled(length, 7));
 
@@ -34,9 +35,9 @@ void registerFileSystemVanishTests() {
         for (var k = 0; k < 12; k++) {
           await File('${root.path}/d$k/f').create(recursive: true);
         }
-        final DefaultFileSystemOs os = Platform.isWindows
-            ? WindowsFileSystemOs()
-            : PosixFileSystemOs();
+        final DartIoFileSystemOs os = Platform.isWindows
+            ? WindowsFileSystemOs(calls: hostWin32Calls())
+            : LinuxFileSystemOs();
         os.beforeChildListing = (path) async {
           if (_lastSegment(path) == 'd3') {
             await Directory(path).delete(recursive: true);
@@ -229,9 +230,9 @@ void registerFileSystemVanishTests() {
       final root = await makeTempDir('cellar_vanish_delete_');
       try {
         final file = File('${root.path}/x')..writeAsBytesSync([1]);
-        final DefaultFileSystemOs os = Platform.isWindows
-            ? WindowsFileSystemOs()
-            : PosixFileSystemOs();
+        final DartIoFileSystemOs os = Platform.isWindows
+            ? WindowsFileSystemOs(calls: hostWin32Calls())
+            : LinuxFileSystemOs();
         os.beforeDelete = (path) async => File(path).deleteSync();
         await os.deleteFile(file.path);
         expect(file.existsSync(), isFalse);
@@ -299,7 +300,7 @@ void registerFileSystemVanishTests() {
             await File('${root.path}/d$k/f').create(recursive: true);
           }
           Process.runSync('chmod', ['000', locked]);
-          final os = PosixFileSystemOs();
+          final os = LinuxFileSystemOs();
           await expectLater(
             os.listFolder(root.path, recursive: true).toList(),
             throwsA(isA<FileSystemException>()),
@@ -324,9 +325,9 @@ void registerFileSystemVanishTests() {
           await File('${root.path}/d1/s/f').create(recursive: true);
           await File('${root.path}/d7/s/t/f').create(recursive: true);
           const gone = ['/d3', '/d1/s', '/d7/s/t'];
-          final os = Platform.isWindows
-              ? WindowsFileSystemOs()
-              : PosixFileSystemOs();
+          final DartIoFileSystemOs os = Platform.isWindows
+              ? WindowsFileSystemOs(calls: hostWin32Calls())
+              : LinuxFileSystemOs();
           os.beforeChildListing = (path) async {
             final name = path.replaceAll(r'\', '/');
             if (gone.any(name.endsWith)) {

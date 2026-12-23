@@ -2,7 +2,7 @@ import 'dart:io' show FileSystemException;
 
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
-import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 
 /// The folder of [bucket] inside [bucketsFolder], which ends in a `/`: the
 /// bucket's name through the file system's name rule. Only a Windows device
@@ -18,7 +18,7 @@ Future<String> fileSystemBucketFolder(
 }) async {
   final encoded = fsnames.fileNameOf(bucket);
   if (encoded == bucket) return '$bucketsFolder$bucket';
-  final os = FileSystemOs.current();
+  final os = currentFileSystemOs();
   final plain = '$bucketsFolder$bucket';
   final target = '$bucketsFolder$encoded';
   if (!adoptPlain ||

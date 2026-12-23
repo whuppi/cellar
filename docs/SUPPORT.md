@@ -210,9 +210,9 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol ReadFile` |  |  |  |  | 5.1 |  |  |
 | `symbol SetFileInformationByHandle` |  |  |  |  | 6.0 |  |  |
 | `symbol SetFilePointerEx` |  |  |  |  | 5.1 |  |  |
-| `symbol __errno` |  | 9 |  |  |  |  | ignored: looked up only after providesSymbol says the name is there (unix_sync.dart); where it is not, the call takes another path and sets no floor |
-| `symbol __errno_location` |  |  |  |  |  | 2.17 | ignored: looked up only after providesSymbol says the name is there (unix_sync.dart); where it is not, the call takes another path and sets no floor |
-| `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (unix_sync.dart); where it is not, the call takes another path and sets no floor |
+| `symbol __errno` |  | 9 |  |  |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
+| `symbol __errno_location` |  |  |  |  |  | 2.17 | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
+| `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol close` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol fcntl` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol flock` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
