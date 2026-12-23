@@ -51,8 +51,8 @@ class ObjectInfo {
   /// Size of the object body in bytes.
   ///
   /// **Always non-null.** Universal — every backend reports byte counts.
-  /// For chunked objects, this is the logical (assembled) size, not the
-  /// sum of chunk record sizes.
+  /// It is the size the caller wrote: for an encrypted object the plain
+  /// size, not what its ciphertext takes.
   final int size;
 
   /// The bytes the store holds for the object: what `ObjectEntry.storedBytes`
@@ -107,8 +107,8 @@ class ObjectInfo {
   /// It is cellar's own age stamp, written when the object is written and,
   /// for an object without one, at a pass that can vouch for the time; it is
   /// never a date to show a caller. A backend stores it beside the object —
-  /// in the filesystem's sidecar, in the IndexedDB record, in the chunk
-  /// manifest — and writes it with `AgeStamper.stamp` without changing the
+  /// in the filesystem's sidecar, in the record of IndexedDB or of a
+  /// part store — and writes it with `AgeStamper.stamp` without changing the
   /// object's etag or [lastModified].
   final DateTime? agedFrom;
 

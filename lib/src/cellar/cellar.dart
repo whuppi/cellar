@@ -84,7 +84,7 @@ import 'package:meta/meta.dart';
 /// One cellar has one `keyPrefix`; all buckets share it. For multiple
 /// namespaces alive at once, open multiple cellars.
 ///
-/// See `docs/architecture.md` for the full model.
+/// See `docs/ARCHITECTURE.md` for the full model.
 class Cellar {
   /// Standard constructor — the store this platform opens by default.
   ///
@@ -123,8 +123,9 @@ class Cellar {
   ///
   /// [onNotice] is the cellar's own notice callback, as in the standard
   /// constructor. A held store is waited for by the `heldStoreWait` of the
-  /// caller's own backend, such as `IndexedDbBackend(heldStoreWait:)`. A notice a backend sends goes to the backend's own
-  /// `onNotice`, given when you build it.
+  /// caller's own backend, such as `IndexedDbBackend(heldStoreWait:)`. A
+  /// notice a backend sends goes to the backend's own `onNotice`, given when
+  /// you build it.
   Cellar.withBackends(
     Map<String, StorageBackend> backends, {
     required String defaultBucket,
@@ -218,10 +219,10 @@ class Cellar {
   /// by age until it can, and a size limit still holds. The dates of your
   /// objects, the timers and the order of size eviction stay as they are.
   ///
-  /// It protects against a clock that is wrong when cellar looks; it does not
-  /// correct an object that was written while the clock was wrong, which
-  /// carries the date it was given. Cellar never contacts a time service
-  /// itself.
+  /// It protects against a clock that is wrong at a write and at a look: an
+  /// object written while the clock was wrong ages from the trusted time, and
+  /// keeps the date it was given for display. Cellar never contacts a time
+  /// service itself.
   final Future<DateTime?> Function()? trustedNow;
 
   /// Internal variant — which origin this cellar was constructed with.
@@ -307,13 +308,12 @@ class Cellar {
   /// is the resolved one — match with [CellarChange.touches].
   ///
   /// Events reach a listener in the order their calls returned, and a call
-  /// that throws announces nothing, except a volume refusal on [deletePrefix]
-  /// or [clearBucket], which announces its prefix before throwing.
+  /// that throws announces nothing, except a volume refusal on [clearBucket],
+  /// which announces its prefix before throwing.
   ///
   /// What an engine keeps in a volume belongs to the engine that holds it
   /// open, and a volume is no object, so nothing this cellar does to one
-  /// is announced here. A prefix delete that carried volumes announces its
-  /// prefix. The stream ends at [dispose], when a listener next runs.
+  /// is announced here. The stream ends at [dispose], when a listener next runs.
   Stream<CellarChange> get changes => _stores.changes;
 
   /// The store access of this cellar: the worst of its buckets' accesses,
@@ -466,15 +466,13 @@ class Cellar {
       _stores.scopeFor(bucket).exists(key);
 
   /// Reads the stored bytes of [key] once and compares them with the checksum
-  /// kept with the object, to notice damage the disk did to them. On the
-  /// filesystem only damage that leaves the body's size and modification time
-  /// as they were is noticed: a file another program rewrote has another
-  /// time, is that program's object, and answers [VerifyOutcome.noChecksum].
+  /// kept with the object, to notice damage the disk did to them, or a file
+  /// that another program rewrote.
   ///
   /// [VerifyOutcome.verified] means the bytes match. [VerifyOutcome.noChecksum]
   /// means the object has no checksum, so nothing was checked: it was written
   /// before the bucket's [BucketConfig.checksum] was set, or the bucket keeps
-  /// none and the object has no metadata file that holds one. A mismatch
+  /// none. A mismatch
   /// throws [CorruptedObjectError], a missing key [ObjectNotFoundError], and a
   /// bucket whose stack keeps no checksums [CapabilityMissingError].
   ///
@@ -573,19 +571,12 @@ class Cellar {
   }
 
   /// Delete every object whose key starts with [prefix] within the
-  /// chosen bucket (honors [keyPrefix]), and then every volume under the same
-  /// prefix. A volume that refuses (see [VolumeInUseError]) does not stop the
-  /// rest: everything else is deleted, the prefix is announced, and then one
-  /// error names the volumes that stayed.
+  /// chosen bucket (honors [keyPrefix]). Volumes under the prefix are left
+  /// alone: `volumes.delete` deletes one, and [clearBucket] deletes them all.
   ///
   /// Not for: everything of a bucket; use clearBucket.
   Future<void> deletePrefix(String prefix, {String? bucket}) async {
-    try {
-      await _stores.scopeFor(bucket).deletePrefix(prefix);
-    } on VolumeInUseError catch (error, stack) {
-      _stores.announce(PrefixChanged(bucket ?? _defaultBucket, prefix));
-      Error.throwWithStackTrace(error, stack);
-    }
+    await _stores.scopeFor(bucket).deletePrefix(prefix);
     _stores.announce(PrefixChanged(bucket ?? _defaultBucket, prefix));
   }
 

@@ -5,7 +5,7 @@ import 'dart:async';
 /// "Stored bytes" is exactly what `StorageBackend.listPage` answers as
 /// `ObjectEntry.storedBytes` for a key, on the same backend at the same
 /// moment. A key that a listing does not return (a sidecar, a write temp, a
-/// chunk record, a hidden decrypt temp) has none and is never reported.
+/// part of a body) has none and is never reported.
 sealed class StoredBytesReport {
   /// Base of the two reports.
   const StoredBytesReport();
