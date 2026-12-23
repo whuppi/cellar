@@ -150,6 +150,11 @@ abstract interface class FileSystemOs {
   /// handle's URI is built here, never from the text of its path elsewhere.
   Uri fileUri(String path);
 
+  /// Whether this system drops the trailing dots of a name: Windows does, for a
+  /// path without `\\?\`. An earlier build wrote such
+  /// names as they were given, so its files lack the dots.
+  bool get dropsTrailingDots;
+
   /// The base folder in the form cellar uses: absolute, `/` between names, no
   /// trailing or doubled separator and no `.` name. The backend asks once, at
   /// its opening, and works with the answer.
@@ -415,6 +420,9 @@ abstract class DefaultFileSystemOs implements FileSystemOs {
 
   @override
   Uri fileUri(String path) => Uri.file(systemPath(path));
+
+  @override
+  bool get dropsTrailingDots => false;
 
   // The host's form, not the port's: `dart:io` of the host takes the path, and
   // a port of one system is tested on another.

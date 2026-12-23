@@ -506,14 +506,16 @@ class VolatileFileSystem implements FileSystemOs {
     final copier = _KilledCopy();
     final root = copier.node(_root) as _Folder;
     return VolatileFileSystem._(
-      root,
-      _now,
-      _folderNow,
-      _roundTo,
-      _foldsCase,
-      _renameKeeps,
-      _windowsStyle,
-    )..lockSupported = lockSupported;
+        root,
+        _now,
+        _folderNow,
+        _roundTo,
+        _foldsCase,
+        _renameKeeps,
+        _windowsStyle,
+      )
+      ..dropsTrailingDots = dropsTrailingDots
+      ..lockSupported = lockSupported;
   }
 
   /// Makes everything pending durable, as an orderly shutdown would, so a
@@ -613,14 +615,16 @@ class VolatileFileSystem implements FileSystemOs {
     };
     final root = _copyFolder(_root, keep, copyNode);
     return VolatileFileSystem._(
-      root,
-      _now,
-      _folderNow,
-      _roundTo,
-      _foldsCase,
-      _renameKeeps,
-      _windowsStyle,
-    )..lockSupported = lockSupported;
+        root,
+        _now,
+        _folderNow,
+        _roundTo,
+        _foldsCase,
+        _renameKeeps,
+        _windowsStyle,
+      )
+      ..dropsTrailingDots = dropsTrailingDots
+      ..lockSupported = lockSupported;
   }
 
   _Folder _copyFolder(
@@ -1241,6 +1245,11 @@ class VolatileFileSystem implements FileSystemOs {
   /// network volume; [lockFile] then creates the file and holds nothing.
   @override
   bool lockSupported = true;
+
+  /// Whether this disk drops the trailing dots of a name, as Windows does for a
+  /// path without the long form. Off by default; a test turns it on.
+  @override
+  bool dropsTrailingDots = false;
 
   /// Whether this disk's system cleans its cache folder file by file.
   @override

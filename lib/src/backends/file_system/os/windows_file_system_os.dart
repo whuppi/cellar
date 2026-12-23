@@ -193,6 +193,9 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
   Uri fileUri(String path) => Uri.file(systemPath(path), windows: true);
 
   @override
+  bool get dropsTrailingDots => true;
+
+  @override
   String baseOf(String given) =>
       baseForm(given, windows: true, cwd: Directory.current.path);
 

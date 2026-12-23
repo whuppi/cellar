@@ -9,6 +9,7 @@ import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:cellar/src/format/record_check.dart' show FormatSpecViolation;
@@ -34,6 +35,22 @@ final class _Listing implements FileSystemOs {
 
 /// Registers the path tests.
 void registerFileSystemPathsTests() {
+  group('the port says whether it drops trailing dots', () {
+    test(
+      'POSIX and the default fake keep them; the Windows port drops them',
+      () {
+        expect(PosixFileSystemOs().dropsTrailingDots, isFalse);
+        expect(VolatileFileSystem().dropsTrailingDots, isFalse);
+        expect(WindowsFileSystemOs().dropsTrailingDots, isTrue);
+      },
+    );
+
+    test('the fake can be set to drop them', () {
+      final disk = VolatileFileSystem()..dropsTrailingDots = true;
+      expect(disk.dropsTrailingDots, isTrue);
+    });
+  });
+
   group('the folders above a path', () {
     test('a POSIX path walks up to its root, once each', () {
       expect(foldersAbove('/store/x'), ['/store', '/']);

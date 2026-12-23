@@ -35,13 +35,14 @@ mixin _BackupModel on FileSystemOs {
   @override
   Future<bool> excludeFromBackup(String directoryPath) async {
     if (system != BackupSystem.apple) return false;
-    _excluded.add(directoryPath);
+    _excluded.add(baseOf(directoryPath));
     return true;
   }
 
   bool wouldBackUp(String folder) => switch (system) {
-    BackupSystem.apple => !_excluded.contains(folder),
-    BackupSystem.android => !noBackupPlaces.contains(folder),
+    BackupSystem.apple => !_excluded.contains(baseOf(folder)),
+    BackupSystem.android =>
+      !noBackupPlaces.map(baseOf).contains(baseOf(folder)),
     BackupSystem.linux || BackupSystem.windows => false,
   };
 }

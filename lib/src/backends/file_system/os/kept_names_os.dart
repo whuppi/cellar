@@ -417,6 +417,9 @@ final class KeptNamesOs implements FileSystemOs {
   Uri fileUri(String path) => _inner.fileUri(_mapped(path));
 
   @override
+  bool get dropsTrailingDots => _inner.dropsTrailingDots;
+
+  @override
   String baseOf(String given) => _inner.baseOf(given);
 
   /// Deletes the file [path] names. A kept name whose canonical name is also a

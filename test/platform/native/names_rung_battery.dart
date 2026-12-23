@@ -404,6 +404,107 @@ Future<int> _plainNames(VolatileFileSystem disk) => FileSystemNamesRung(
   durability: Durability.relaxed,
 ).countPlain();
 
+/// The files a system that drops trailing dots kept for keys that end in them:
+/// the body without the dots, the sidecar as it was written.
+void _registerDroppedDots() {
+  Future<List<_Old>> dotted(VolatileFileSystem disk) async {
+    disk.dropsTrailingDots = true;
+    await disk.createFolder('$_root/Tracks');
+    Future<_Old> one(String folder, String key, String file) async {
+      final path = '$_root/$folder$file';
+      await disk.writeFile(path, _bytes('body of $folder$key'));
+      await disk.writeFile(
+        '$_root/$folder$key.meta.json',
+        _sidecar({'k': key}),
+      );
+      return (
+        key: '$folder$key',
+        path: path,
+        body: 'body of $folder$key',
+        metadata: {'k': key},
+      );
+    }
+
+    return [
+      await one('', 'v1.', 'v1'),
+      await one('', 'Mr...', 'Mr'),
+      await one('Tracks/', 'a.b.', 'a.b'),
+    ];
+  }
+
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    test('a key that lost its trailing dots on a $volume disk is found under '
+        'them, whole, at every cut of the open', () async {
+      await _everyCut(folds: folds, arrange: dotted);
+    });
+  }
+
+  test('a refused rename keeps the object whole for the run, and the next open '
+      'moves it', () async {
+    final disk = VolatileFileSystem(foldsCase: true, windowsStyle: _windows);
+    final old = await dotted(disk);
+    final path = '$_root/v1';
+    disk.refuseRename(path, _refusalOf(path));
+    final first = fileSystemBackendWithSeams(_rootArg, os: disk);
+    for (final object in old) {
+      expect(await first.read(object.key), _bytes(object.body));
+      expect((await first.head(object.key))?.metadata, object.metadata);
+    }
+    await first.dispose();
+    disk.allowRename(path);
+    final next = fileSystemBackendWithSeams(_rootArg, os: disk);
+    addTearDown(next.dispose);
+    for (final object in old) {
+      expect(await next.read(object.key), _bytes(object.body));
+      expect((await next.head(object.key))?.metadata, object.metadata);
+    }
+    expect(await _plainNames(disk), 0);
+  });
+
+  // Each case: the files beside the body `v1`, and why the body stays `v1`.
+  for (final (what, others, drops) in [
+    ('no sidecar proves nothing', <String>[], true),
+    (
+      'its own sidecar and a dotted one',
+      ['v1.meta.json', 'v1..meta.json'],
+      true,
+    ),
+    ('two dotted sidecars', ['v1..meta.json', 'v1...meta.json'], true),
+    ('a file with the dot is there', ['v1.', 'v1..meta.json'], true),
+    ('the name of the dotted key is taken', ['v1.!', 'v1..meta.json'], true),
+    ('the system keeps trailing dots', ['v1..meta.json'], false),
+  ]) {
+    test('a body stays under its own name: $what', () async {
+      final disk = VolatileFileSystem(foldsCase: true, windowsStyle: _windows)
+        ..dropsTrailingDots = drops;
+      await disk.createFolder(_root);
+      await disk.writeFile('$_root/v1', _bytes('plain'));
+      // A name that makes the rung run whatever the case holds.
+      await disk.writeFile('$_root/Other', _bytes('other'));
+      for (final name in others) {
+        await disk.writeFile(
+          '$_root/$name',
+          name.endsWith('.json') ? _sidecar({'of': name}) : _bytes('of $name'),
+        );
+      }
+      final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+      addTearDown(backend.dispose);
+      expect(await backend.read('v1'), _bytes('plain'));
+      final keys = [for (final info in await listAll(backend, '')) info.key];
+      expect(keys, contains('v1'));
+      final hasDotted = others.any((name) => name == 'v1.' || name == 'v1.!');
+      expect(keys.contains('v1.'), hasDotted);
+      if (hasDotted) {
+        expect(
+          await backend.read('v1.'),
+          _bytes('of ${others.firstWhere((name) => !name.endsWith('.json'))}'),
+        );
+      }
+    });
+  }
+}
+
 /// The rung over a real folder of this machine's temp area, whatever that
 /// volume does with letter case.
 void _registerRealFolder() {
@@ -1336,6 +1437,7 @@ void registerNamesRungTests({bool windowsStyle = false}) {
 
 void _namesRungTests() {
   _registerCasePairs();
+  _registerDroppedDots();
   _registerListingProof();
   _registerNotice();
   _registerFullFrom();

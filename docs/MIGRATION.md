@@ -749,6 +749,8 @@ await photo.dispose();
 
 **A key must be spelled the same everywhere.** On macOS and Windows, 1.0.0 found the object `aA` when you asked for `AA`. Now `AA` is another key, and the read throws `ObjectNotFoundError`, as it always did on Linux, iOS and web. Search for keys that your code writes in one spelling and reads in another. Two keys that a 1.0.0 store had already merged into one file stay one object: the file does not say that there were two.
 
+**A key that ends in a dot, on Windows.** Windows drops the dots at the end of a file name, so 1.0.0 kept the object `v1.` in a file named `v1` and listed it as `v1`. An object with a content type or metadata is listed as `v1.` after the upgrade, since its metadata file still holds the full name; read it by that key, not by `v1`. An object with neither stays `v1`, as 1.0.0 listed it. The same goes for a folder in a key: `Mr./photo` stays `Mr/photo`. When in doubt, list the bucket and read by the keys you get.
+
 **1.0.0 does not find these objects afterwards.** Going back to 1.0.0 is not supported. If a 1.0.0 build opens the store anyway, it does not find an object whose key holds a capital letter, and it does not delete it. What it writes is found by the next open of 2.0.0; where both wrote one key, the object that 1.0.0 wrote replaces the older one. Never run both versions on one store at the same time.
 
 ### Backends, leftovers and your own folder

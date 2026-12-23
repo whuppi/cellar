@@ -14,6 +14,13 @@
 /// folding disk left beside this body. A refused rename leaves the pair plain
 /// for this run, and `keptNames` reads it whole.
 ///
+/// A body whose name lost its trailing dots: some systems drop them from a file's
+/// name, so the object `v1.` lies in the file `v1`, while its sidecar, whose dots
+/// are not trailing, is `v1..meta.json`. That sidecar is the only evidence. On a
+/// port that says its system drops them, such a body goes to the name of the key
+/// the sidecar spells, with the bodies, and its sidecar follows with the
+/// sidecars. Two sidecars that could claim one body prove nothing: both stay.
+///
 /// 0. Folders, top down: a plain folder whose target is free is renamed; one
 ///    whose target exists is merged into it, its contents moving on in the
 ///    later phases.
@@ -156,11 +163,22 @@ final class FileSystemNamesRung {
       final canonical = '${_piecesOf(body).join('/')}$sidecarSuffix';
       kept['$canonicalDir/$canonical'] = '$actualDir/$sidecar';
     }
-    final paired = pairs.values.toSet();
+    final dotted = await _dottedIn(names, canonicalDir);
+    for (final MapEntry(key: body, value: key) in dotted.entries) {
+      final canonical = fsnames.pathOf(key).join('/');
+      kept['$canonicalDir/$canonical'] = '$actualDir/$body';
+      kept['$canonicalDir/$canonical$sidecarSuffix'] =
+          '$actualDir/$key$sidecarSuffix';
+    }
+    final paired = {
+      ...pairs.values,
+      ...dotted.keys,
+      for (final key in dotted.values) '$key$sidecarSuffix',
+    };
     for (final entry in entries) {
       final name = nameOf(entry.path);
       if (_isLeftAlone(name)) continue;
-      // The entry of a paired sidecar is above; its own name is none.
+      // The entries of a pair are above; its own names are none.
       if (entry.isFile && paired.contains(name)) continue;
       final actual = '$actualDir/$name';
       if (!entry.isFile) {
@@ -316,6 +334,44 @@ final class FileSystemNamesRung {
     }
   }
 
+  /// The bodies of a listing [names] whose name lost its trailing dots, each
+  /// with the segment its lone sidecar spells, when the name that segment gets
+  /// under [dst] is free. Empty where the system keeps every name as given.
+  Future<Map<String, String>> _dottedIn(Set<String> names, String dst) async {
+    if (!os.dropsTrailingDots) return const {};
+    final claims = <String, List<String>>{};
+    for (final name in names) {
+      if (!_isSidecar(name) || _isLeftAlone(name)) continue;
+      final segment = _bodyOf(name);
+      final stored = _withoutTrailingDots(segment);
+      if (stored != segment) claims.putIfAbsent(stored, () => []).add(segment);
+    }
+    final dotted = <String, String>{};
+    for (final MapEntry(key: stored, value: segments) in claims.entries) {
+      if (segments.length != 1 ||
+          !names.contains(stored) ||
+          names.contains(segments.single) ||
+          names.contains('$stored$sidecarSuffix')) {
+        continue;
+      }
+      if (await os.fileExists(
+        [dst, ...fsnames.pathOf(segments.single)].join('/'),
+      )) {
+        continue;
+      }
+      dotted[stored] = segments.single;
+    }
+    return dotted;
+  }
+
+  static String _withoutTrailingDots(String name) {
+    var end = name.length;
+    while (end > 0 && name[end - 1] == '.') {
+      end--;
+    }
+    return name.substring(0, end);
+  }
+
   /// The pairs of [dir], whose files are [names]: a body to the sidecar whose
   /// name differs from its own only in case. Neither has a partner of its exact
   /// name, and the disk itself answers for the body's sidecar, which only a
@@ -386,11 +442,13 @@ final class FileSystemNamesRung {
   Future<void> _stalePhase(String src, String dst) async {
     final entries = await _list(src);
     final names = {for (final entry in entries) nameOf(entry.path)};
+    final dotted = await _dottedIn(names, dst);
     for (final entry in entries) {
       final name = nameOf(entry.path);
       if (!entry.isFile || !_bodyMoves(name, src, dst)) continue;
       if (_paired.contains('$src/$name')) continue;
       if (names.contains('$name$sidecarSuffix')) continue;
+      if (dotted.containsKey(name)) continue;
       final pieces = _piecesOf(name);
       final dir = await _existingFolder(
         dst,
@@ -413,12 +471,21 @@ final class FileSystemNamesRung {
 
   // Phase 2: every body that moves is renamed over its target.
   Future<void> _bodiesPhase(String src, String dst) async {
-    for (final entry in await _list(src)) {
+    final entries = await _list(src);
+    final dotted = await _dottedIn({
+      for (final entry in entries)
+        if (entry.isFile) nameOf(entry.path),
+    }, dst);
+    for (final entry in entries) {
       final name = nameOf(entry.path);
-      if (!entry.isFile || !_bodyMoves(name, src, dst)) continue;
+      final segment = dotted[name];
+      if (!entry.isFile) continue;
+      if (segment == null && !_bodyMoves(name, src, dst)) continue;
       if (_paired.contains('$src/$name')) continue;
-      final pieces = _piecesOf(name);
-      await _attempt(() async {
+      final pieces = segment == null
+          ? _piecesOf(name)
+          : fsnames.pathOf(segment);
+      final moved = await _attempt(() async {
         final dir = await _folderFor(dst, pieces.sublist(0, pieces.length - 1));
         final target = '$dir/${pieces.last}';
         if (await os.folderExists(target)) {
@@ -426,6 +493,12 @@ final class FileSystemNamesRung {
         }
         await _moveFile(src, name, dir, pieces.last);
       });
+      // Its sidecar stays beside it: alone it would be evidence of nothing.
+      if (!moved && segment != null) {
+        _paired
+          ..add('$src/$name')
+          ..add('$src/$segment$sidecarSuffix');
+      }
     }
     for (final child in await _children(src, dst)) {
       await _bodiesPhase(child.src, child.dst);
@@ -602,7 +675,11 @@ final class FileSystemNamesRung {
       if (sub.plain && !await _isLeftover(sub.path, dir, sub.pieces)) count++;
       count += await _countIn(sub.path);
     }
-    return count;
+    final files = {
+      for (final entry in entries)
+        if (entry.isFile) nameOf(entry.path),
+    };
+    return count + (await _dottedIn(files, dir)).length;
   }
 
   /// Whether the plain folder at [path] is what a finished merge leaves: its

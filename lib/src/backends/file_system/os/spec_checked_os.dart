@@ -87,6 +87,9 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   Uri fileUri(String path) => _inner.fileUri(path);
 
   @override
+  bool get dropsTrailingDots => _inner.dropsTrailingDots;
+
+  @override
   String baseOf(String given) => _inner.baseOf(given);
 
   @override
