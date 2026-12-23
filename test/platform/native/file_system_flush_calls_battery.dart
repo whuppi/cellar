@@ -204,6 +204,22 @@ void registerFileSystemFlushCallsTests() {
         ]);
       });
 
+      test('a change of the metadata alone flushes the sidecar, renames it, '
+          'then flushes the whole chain', () async {
+        await backend.write('d/k', bytes('x'));
+        disk.events.clear();
+        final from = drawn.length;
+        await backend.replaceMetadata('d/k', metadata: {'a': 'b'});
+        final commit = drawn.sublist(from);
+        expect(commit, hasLength(1), reason: 'the body is not written again');
+        final sidecarTemp = _tempIn('/store/d', commit.single);
+        expect(disk.events, [
+          'flush ${level.name} files=[$sidecarTemp] folders=[]',
+          'rename /store/d/k$sidecarSuffix',
+          'flush ${level.name} files=[] folders=[/store/d, /store]',
+        ]);
+      });
+
       test('delete flushes the folder of the key', () async {
         await backend.write('d/k', bytes('x'));
         disk.events.clear();
