@@ -51,12 +51,13 @@ import '../batteries/list_page_keys_battery.dart';
 import '../batteries/move_bucket_battery.dart';
 import '../batteries/move_prefix_battery.dart';
 import '../batteries/move_time_battery.dart';
+import '../batteries/later_minor_part_store_battery.dart';
 import '../batteries/pack_battery.dart';
+import '../batteries/same_key_battery.dart';
 import '../batteries/part_store_battery.dart';
 import '../batteries/persistence_battery.dart';
 import '../batteries/rethrow_battery.dart';
 import '../batteries/rev_law_battery.dart';
-import '../batteries/same_key_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../batteries/state_record_battery.dart';
@@ -196,6 +197,7 @@ void registerNativeBatteries() {
   }, seeds: 10);
   runPartStoreBattery();
   registerPartStoreSpecTests();
+  registerLaterMinorPartStoreTests();
   registerPackTests();
   registerIdbDumpCodecTests();
   registerCompatSharedTests(

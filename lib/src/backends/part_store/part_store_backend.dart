@@ -102,7 +102,7 @@ class PartStoreBackend
     }
   }
 
-  final PartStore _store;
+  final SpecCheckedPartStore _store;
 
   /// Whether the store checks conditions in its own writes.
   final bool _conditional;
@@ -574,7 +574,7 @@ class PartStoreBackend
         throw rekeyed(error, prefix);
       }
       for (final key in page.keys) {
-        if (key != partStoreFormatMarkKey) keys.add(key);
+        if (!isReservedRecordName(key)) keys.add(key);
       }
       cursor = page.cursor;
     } while (cursor != null);
@@ -1043,7 +1043,7 @@ class PartStoreBackend
       await _queue.runPrefix(prefix, () async {
         final keys = await _listAllKeys(prefix);
         for (final key in keys) {
-          if (key == partStoreFormatMarkKey) continue;
+          if (isReservedRecordName(key)) continue;
           final rec = await _readRec(key);
           if (rec == null) continue;
           try {
@@ -1085,7 +1085,7 @@ class PartStoreBackend
           final page = await _store.listRecords('', cursor: cursor, limit: 256);
           for (final key in page.keys) {
             try {
-              await _store.deleteRecord(key);
+              await _store.unchecked.deleteRecord(key);
             } on StorageError catch (error) {
               throw rekeyed(error, '');
             }
@@ -1144,7 +1144,7 @@ class PartStoreBackend
     }
     final entries = <ObjectEntry>[];
     for (final key in page.keys) {
-      if (key == partStoreFormatMarkKey) continue;
+      if (isReservedRecordName(key)) continue;
       final rec = await _readRec(key);
       if (rec == null) continue;
       entries.add(

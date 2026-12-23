@@ -17,6 +17,10 @@ final class SpecCheckedPartStore implements PartStore {
 
   final PartStore _inner;
 
+  /// The store under the door, for the one call that may remove a reserved
+  /// record no rule lists: the whole-bucket clear (S4).
+  PartStore get unchecked => _inner;
+
   @override
   int get maxValueBytes => _inner.maxValueBytes;
 

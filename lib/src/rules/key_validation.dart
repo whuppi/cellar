@@ -138,6 +138,12 @@ const String stateKey = '.cellar-state';
 /// callers as [stateKey] is.
 const String encryptedStateKey = '.cellar-state-encrypted';
 
+/// Whether [name] is a record of a backend's reserved space: under the
+/// [reservedFolderName] prefix. No caller key can begin with a dot (S5), so
+/// every enumerating operation skips such a name whole and never decodes it.
+bool isReservedRecordName(String name) =>
+    name.startsWith('$reservedFolderName/');
+
 /// Whether the backend key [backendKey] is one of the bucket's own records,
 /// under any prefix: the runner's [stateKey] or the encryption layer's
 /// [encryptedStateKey].
