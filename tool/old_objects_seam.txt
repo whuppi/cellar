@@ -22,6 +22,8 @@ OldObjectReader.removeIn method void((OldTx tx, OldObject object, void Function(
 OldObjectReader.removeUnderIn method void((OldTx tx, String prefix))
 OldObjectReader.spaces get List<String>()
 OldObjectReader.unknownKeys method Future<List<String>>((web.IDBDatabase db))
+OldObjectReader.probeIn method void((OldTx tx, String key, void Function(OldObject? object) then))
+OldObjectReader.scanIn method void((OldTx tx, String prefix, {String? after, required int limit, required void Function(List<OldObject> objects) then}))
 OldTx.clear method void((String store))
 OldTx.delete method void((String store, JSAny key))
 OldTx.deleteAt method void((String store, web.IDBCursorWithValue cursor))

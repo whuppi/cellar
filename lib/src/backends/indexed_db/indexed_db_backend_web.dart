@@ -17,6 +17,7 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_door.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_key_locks.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/layout/indexed_db_ranges.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_record.dart';
 import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/whole_number.dart';

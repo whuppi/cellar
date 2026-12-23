@@ -14,6 +14,7 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
 import 'package:cellar/src/core/crc32.dart';
 import 'package:cellar/src/core/errors.dart';
+import 'package:cellar/src/core/list_page.dart' show probePrefixesOf;
 import 'package:cellar/src/core/object_info.dart';
 
 /// Test hook: awaited by a read of an old object after it has chosen the
@@ -254,6 +255,72 @@ final class OldObjectsEngine {
     }
 
     next();
+  }
+
+  /// What a listing answers for [object].
+  ObjectInfo infoOf(OldObject object) => _infoOf(object);
+
+  /// The old objects of one page of a listing, placed in [tx], the listing's
+  /// transaction over the current store and the old spaces. Each reader's
+  /// first [limit] objects with a key after [after], in record order, and the
+  /// objects held under the proper prefixes of its last one: the candidates
+  /// the page's merge needs (see `mergePageKeys`).
+  Future<({List<OldObject> scanned, List<OldObject> probed})> pageIn(
+    web.IDBTransaction tx,
+    String prefix, {
+    String? after,
+    required int limit,
+  }) {
+    final done =
+        Completer<({List<OldObject> scanned, List<OldObject> probed})>();
+    final oldTx = _ReadOldTx(tx, spaces.toSet(), (error, stack) {
+      if (!done.isCompleted) done.completeError(error, stack);
+    });
+    final scanned = <OldObject>[];
+    final probed = <OldObject>[];
+    var readerAt = 0;
+    void nextReader() {
+      if (readerAt >= _readers.length) {
+        done.complete((scanned: scanned, probed: probed));
+        return;
+      }
+      final reader = _readers[readerAt++];
+      final scope = _ScopedOldTx(oldTx, reader.spaces);
+      reader.scanIn(
+        scope,
+        prefix,
+        after: after,
+        limit: limit,
+        then: (objects) {
+          scanned.addAll(objects);
+          if (objects.length < limit) {
+            nextReader();
+            return;
+          }
+          final probes = probePrefixesOf(
+            objects.last.key,
+            prefix: prefix,
+            after: after,
+          );
+          var probeAt = 0;
+          void nextProbe() {
+            if (probeAt >= probes.length) {
+              nextReader();
+              return;
+            }
+            reader.probeIn(scope, probes[probeAt++], (object) {
+              if (object != null) probed.add(object);
+              nextProbe();
+            });
+          }
+
+          nextProbe();
+        },
+      );
+    }
+
+    nextReader();
+    return done.future;
   }
 
   /// Up to [limit] records held under [prefix] after [after] in the readers'

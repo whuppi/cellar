@@ -572,6 +572,12 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web static IDBKeyRange.lowerBound',
+    owner: 'IDBKeyRange',
+    property: 'lowerBound',
+    excepted: false,
+  ),
+  (
     call: 'web static URL.createObjectURL',
     owner: 'URL',
     property: 'createObjectURL',

@@ -20,6 +20,7 @@ import '../batteries/chunk_window_battery.dart';
 import '../batteries/chunk_random_battery.dart';
 import '../batteries/chunk_two_instance_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
+import '../batteries/list_page_keys_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/compat_driver_battery.dart';
 import '../batteries/idb_dump_codec_battery.dart';
@@ -149,6 +150,7 @@ void registerNativeBatteries() {
   // ── The feature batteries ──
   runTestingLibraryBattery();
   runBrokenFakesBattery();
+  runListPageKeysBattery();
   runFakeTimeBattery();
   runCoreBattery();
   runEventLoopBattery();

@@ -21,6 +21,7 @@ import '../batteries/chunk_window_battery.dart';
 import '../batteries/chunk_random_battery.dart';
 import '../batteries/chunk_two_instance_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
+import '../batteries/list_page_keys_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
@@ -572,6 +573,7 @@ void runWebBatteries() {
   });
   runTestingLibraryBattery();
   runBrokenFakesBattery();
+  runListPageKeysBattery();
   runIndexedDbAskLawBattery();
   runIndexedDbBlobBattery();
   runIndexedDbPlaintextHandlesBattery();

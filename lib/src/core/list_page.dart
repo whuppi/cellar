@@ -126,6 +126,62 @@ String? cursorKey(String? cursor, String tag, String prefix) {
   );
 }
 
+/// The exclusive upper bound of the keys that begin with [prefix]: the prefix
+/// with its last code unit raised by one, after its trailing U+FFFF units are
+/// dropped. Null when no key can lie beyond the prefix: an empty prefix or one
+/// made of U+FFFF alone, which every key at or after it begins with.
+///
+/// Keys sort by code unit, so every key from [prefix] up to this bound begins
+/// with [prefix], and every key that begins with [prefix] lies below it.
+String? prefixEnd(String prefix) {
+  var end = prefix.length;
+  while (end > 0 && prefix.codeUnitAt(end - 1) == 0xFFFF) {
+    end--;
+  }
+  if (end == 0) return null;
+  return prefix.substring(0, end - 1) +
+      String.fromCharCode(prefix.codeUnitAt(end - 1) + 1);
+}
+
+/// The proper prefixes of [last] that begin with [prefix] and sort after
+/// [after], shortest first. A listing that met [last] in record order probes
+/// these for the old objects it has not met (see the IndexedDB `listPage`).
+List<String> probePrefixesOf(
+  String last, {
+  required String prefix,
+  String? after,
+}) {
+  final out = <String>[];
+  for (var length = 1; length < last.length; length++) {
+    final candidate = last.substring(0, length);
+    if (!candidate.startsWith(prefix)) continue;
+    if (after != null && candidate.compareTo(after) <= 0) continue;
+    out.add(candidate);
+  }
+  return out;
+}
+
+/// The keys of one page of a listing, in key order: the union of [current],
+/// [scanned] and [probed], each sorted and without repeats, cut at [limit].
+/// The cursor is the last key when the page is full, else null.
+///
+/// Correct for a listing whose old objects come in record order: every old
+/// object not in [scanned] sorts after the last scanned key or is one of the
+/// probed prefixes, so [probed] makes the cut exact.
+({List<String> keys, String? cursor}) mergePageKeys({
+  required Iterable<String> current,
+  required Iterable<String> scanned,
+  required Iterable<String> probed,
+  required int limit,
+}) {
+  final keys = {...current, ...scanned, ...probed}.toList()..sort();
+  final page = keys.length > limit ? keys.sublist(0, limit) : keys;
+  return (
+    keys: page,
+    cursor: page.length == limit && page.isNotEmpty ? page.last : null,
+  );
+}
+
 /// One object of a [ListPage].
 final class ObjectEntry {
   /// An entry for the object at [key]. [info] is null unless the page was

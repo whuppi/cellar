@@ -16,6 +16,7 @@ import 'dart:typed_data';
 import 'package:web/web.dart' as web;
 
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
+import 'package:cellar/src/backends/indexed_db/layout/indexed_db_ranges.dart';
 import 'package:cellar/src/core/errors.dart'
     show CorruptedObjectError, ObjectNotFoundError;
 
@@ -71,7 +72,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void firstUnderIn(OldTx tx, String prefix, void Function(String? key) then) {
-    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+    final range = keysUnder(prefix);
     tx.read(tx.store(indexedDbFrom1FilesStore).openCursor(range), (cursor) {
       if (cursor == null) {
         then(null);
@@ -108,9 +109,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     required int limit,
   }) async {
     final tx = db.transaction(indexedDbFrom1FilesStore.toJS, 'readonly');
-    final range = after == null
-        ? web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS)
-        : web.IDBKeyRange.bound(after.toJS, '$prefix\uffff'.toJS, true);
+    final range = keysUnder(prefix, after: after);
     final request = tx.objectStore(indexedDbFrom1FilesStore).openCursor(range);
     final done = Completer<({List<OldObject> objects, String? next})>();
     final objects = <OldObject>[];
@@ -153,6 +152,80 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       }
     }).toJS;
     return done.future;
+  }
+
+  /// A listing's scan: the key cursor walks the record keys, a chunk-shaped
+  /// key is skipped without its value, and every other record is read once.
+  /// The objects are kept in record order, and only those whose key sorts
+  /// after [after] count toward [limit].
+  @override
+  void scanIn(
+    OldTx tx,
+    String prefix, {
+    String? after,
+    required int limit,
+    required void Function(List<OldObject> objects) then,
+  }) {
+    final store = tx.store(indexedDbFrom1FilesStore);
+    final objects = <OldObject>[];
+    tx.read(store.openKeyCursor(keysUnder(prefix, after: after)), (cursor) {
+      if (cursor == null) {
+        then(objects);
+        return;
+      }
+      final c = cursor as web.IDBCursor;
+      final recordKey = (c.key! as JSString).toDart;
+      if (_chunkKey.hasMatch(recordKey)) {
+        c.continue_();
+        return;
+      }
+      tx.read(store.get(recordKey.toJS), (value) {
+        final found = _listedAt(recordKey, value);
+        if (found != null &&
+            (after == null || found.key.compareTo(after) > 0)) {
+          objects.add(found);
+          if (objects.length == limit) {
+            then(objects);
+            return;
+          }
+        }
+        c.continue_();
+      });
+    });
+  }
+
+  /// The object a listing answers for the record [key] of [value], or null
+  /// when the record is no object of this layout.
+  OldObject? _listedAt(String key, JSAny? value) {
+    if (value == null) return null;
+    if (_isManifestShape(value) && key.endsWith(indexedDbFrom1ManifestSuffix)) {
+      return _parseOld(
+        key.substring(0, key.length - indexedDbFrom1ManifestSuffix.length),
+        value,
+      ).object();
+    }
+    if (_isPlainShape(value)) return _parsePlain(key, value).object();
+    return null;
+  }
+
+  /// The object a listing's probe finds at [key]: a manifest, or a plain
+  /// record whose key is not chunk-shaped. The chunk-shaped rule is the scan's
+  /// own, so a probe never answers for a record the scan skips (see
+  /// [scanIn]). A read of such a key still answers from [findIn].
+  @override
+  void probeIn(OldTx tx, String key, void Function(OldObject? object) then) {
+    final store = tx.store(indexedDbFrom1FilesStore);
+    tx.read(store.get(_manifestKey(key).toJS), (raw) {
+      if (raw != null && _isManifestShape(raw)) {
+        then(_parseOld(key, raw).object());
+        return;
+      }
+      if (_chunkKey.hasMatch(key)) {
+        then(null);
+        return;
+      }
+      tx.read(store.get(key.toJS), (row) => then(_listedAt(key, row)));
+    });
   }
 
   @override
@@ -273,10 +346,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       final manifest = manifestRaw != null && _isManifestShape(manifestRaw)
           ? _parseOld(key, manifestRaw)
           : null;
-      final range = web.IDBKeyRange.bound(
-        '${key}__g'.toJS,
-        '${key}__g\uffff'.toJS,
-      );
+      final range = keysUnder('${key}__g');
       tx.read(store.getAllKeys(range), (rawKeys) {
         if (rawKeys == null) return;
         for (final entry in (rawKeys as JSArray<JSAny?>).toDart) {
@@ -297,7 +367,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void removeUnderIn(OldTx tx, String prefix) {
-    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+    final range = keysUnder(prefix);
     tx.read(tx.store(indexedDbFrom1FilesStore).openCursor(range), (cursor) {
       if (cursor == null) return;
       final c = cursor as web.IDBCursorWithValue;

@@ -150,6 +150,7 @@ Every call the code makes outside the package, and the first version that has it
 | `setter IDBTransaction.onerror` | `api.IDBTransaction.error_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `setter MessagePort.onmessage` | `api.MessagePort.message_event` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
 | `static IDBKeyRange.bound` | `api.IDBKeyRange.bound_static` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `static IDBKeyRange.lowerBound` | `api.IDBKeyRange.lowerBound_static` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `static URL.createObjectURL` | `api.URL.createObjectURL_static` | 19 | 25 | 19 | 6 | 6 | 12 | 15 | 1.5 | 4.4 | 19 |  |
 | `static URL.revokeObjectURL` | `api.URL.revokeObjectURL_static` | 19 | 25 | 19 | 6 | 6 | 12 | 15 | 1.5 | 4.4 | 19 |  |
 | `type AbortController` | `api.AbortController` | 66 | 66 | 57 | 12.1 | 12.2 | 16 | 53 | 9.0 | 66 | 57 |  |

@@ -2232,6 +2232,22 @@
       }
     },
     {
+      "call": "web static IDBKeyRange.lowerBound",
+      "key": "api.IDBKeyRange.lowerBound_static",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8",
+        "edge": "12",
+        "opera": "15",
+        "samsunginternet_android": "1.5",
+        "webview_android": "4.4",
+        "firefox_android": "22"
+      }
+    },
+    {
       "call": "web static URL.createObjectURL",
       "key": "api.URL.createObjectURL_static",
       "since": {

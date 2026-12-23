@@ -294,6 +294,24 @@ final class _WriteFault {
   }
 }
 
+/// Aborts the transaction of the next [method] call on an object store, after
+/// the call: every request the transaction still has pending fails.
+void _abortAfter(String method) {
+  final proto = _prototype('IDBObjectStore');
+  final original = proto.getProperty<JSFunction>(method.toJS);
+  final factory = globalContext
+      .getProperty<JSFunction>('Function'.toJS)
+      .callAsConstructor<JSFunction>(
+        'original'.toJS,
+        'return function () {'
+                ' var request = original.apply(this, arguments);'
+                ' this.transaction.abort();'
+                ' return request; };'
+            .toJS,
+      );
+  _patch(proto, method, factory.callAsFunction(null, original)! as JSFunction);
+}
+
 /// Refuses every write of a record or a part with a `QuotaExceededError`,
 /// leaving deletes and the reserved store's commit counter to succeed, as a
 /// delete on a full store does.
@@ -1420,6 +1438,284 @@ void runIndexedDbMigrationsBattery() {
       await backend.dispose();
     }
   }, timeout: t(40));
+  runListingAcrossLayoutsBattery();
+}
+
+/// Every key a listing returns, once, in key order, and the total of the
+/// listed sizes. A listing reads what the stores hold, never a cache.
+Future<List<String>> _listedKeys(
+  IndexedDbBackend backend,
+  String prefix,
+) async {
+  final keys = <String>[];
+  String? cursor;
+  do {
+    final page = await backend.listPage(prefix, cursor: cursor, limit: 1);
+    keys.addAll([for (final entry in page.entries) entry.key]);
+    cursor = page.cursor;
+  } while (cursor != null);
+  return keys;
+}
+
+Future<int> _listedTotal(IndexedDbBackend backend) async {
+  var total = 0;
+  await for (final entry in backend.walk('')) {
+    total += entry.storedBytes;
+  }
+  return total;
+}
+
+/// The listing across the old layout and the current one: each object is
+/// listed once, whatever moves between two pages, two reads or two calls.
+void runListingAcrossLayoutsBattery() {
+  group('a listing across the old layout and the current one', () {
+    test(
+      'a page after the first meets an object moved between two pages',
+      () async {
+        final name = _name('list_between_pages');
+        await ensureStoreSchema(name);
+        for (final key in ['a', 'b', 'c']) {
+          await _plantChunked(name, key, _bytesOf(key));
+        }
+        final drainGo = Completer<void>();
+        debugBeforeDrain = () => drainGo.future;
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await backend.exists('__probe__'), isFalse);
+          final first = await backend.listPage('', limit: 1);
+          final second = await backend.listPage(
+            '',
+            cursor: first.cursor,
+            limit: 1,
+          );
+          await backend.replaceMetadata('c', contentType: 'text/moved');
+          final third = await backend.listPage(
+            '',
+            cursor: second.cursor,
+            limit: 1,
+          );
+          expect(
+            [
+              for (final page in [first, second, third])
+                for (final entry in page.entries) entry.key,
+            ],
+            ['a', 'b', 'c'],
+          );
+        } finally {
+          if (!drainGo.isCompleted) drainGo.complete();
+          debugBeforeDrain = null;
+          await backend.dispose();
+        }
+      },
+      timeout: t(40),
+    );
+
+    test(
+      'a move held after its commit is listed once, again and again',
+      () async {
+        final name = _name('list_held_move');
+        await ensureStoreSchema(name);
+        await _plantChunked(name, 'j', _bytesOf('j bytes'));
+        await _plantChunked(name, 'k', _bytesOf('k bytes'));
+        final committed = Completer<void>();
+        final leave = Completer<void>();
+        debugAfterOldMoveCommit = (key) async {
+          if (key != 'k' || committed.isCompleted) return;
+          committed.complete();
+          await leave.future;
+        };
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await backend.exists('__probe__'), isFalse);
+          final moving = backend.replaceMetadata('k', contentType: 'text/held');
+          await committed.future.boundedStep(_bound, 'the move of k commits');
+          for (var round = 0; round < 3; round++) {
+            expect(await _listedKeys(backend, ''), [
+              'j',
+              'k',
+            ], reason: 'round $round');
+          }
+          leave.complete();
+          await moving;
+        } finally {
+          if (!leave.isCompleted) leave.complete();
+          debugAfterOldMoveCommit = null;
+          await backend.dispose();
+        }
+      },
+      timeout: t(40),
+    );
+
+    test(
+      'pages of limit 1 meet every key once while the drain moves them',
+      () async {
+        for (var round = 0; round < 4; round++) {
+          final name = _name('list_drain_round');
+          await ensureStoreSchema(name);
+          final keys = [
+            for (var i = 0; i < 12; i++) 'k${i.toString().padLeft(2, '0')}',
+          ];
+          for (final key in keys) {
+            await _plantChunked(name, key, _bytesOf(key));
+          }
+          await plantCurrentObject(name, key: 'z', bytes: _bytesOf('z'));
+          final backend = IndexedDbBackend(databaseName: name);
+          try {
+            expect(await backend.exists('__probe__'), isFalse);
+            final listed = await _listedKeys(backend, '');
+            expect(listed, [...keys, 'z']..sort(), reason: 'round $round');
+            await indexedDbBackendSettled(backend);
+          } finally {
+            await backend.dispose();
+          }
+        }
+      },
+      timeout: t(60),
+    );
+
+    test('a listing whose transaction aborts raises one error and nothing in '
+        'the zone', () async {
+      final name = _name('list_abort');
+      await ensureStoreSchema(name);
+      await _plantChunked(name, 'a', _bytesOf('a'));
+      await _plantChunked(name, 'b', _bytesOf('b'));
+      final drainGo = Completer<void>();
+      debugBeforeDrain = () => drainGo.future;
+      final backend = IndexedDbBackend(databaseName: name);
+      final zoneErrors = <Object>[];
+      Object? caught;
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await runZonedGuarded(() async {
+          _abortAfter('openKeyCursor');
+          try {
+            await backend.listPage('', limit: 1);
+          } catch (error) {
+            caught = error;
+          } finally {
+            _restorePatches();
+          }
+        }, (error, stack) => zoneErrors.add(error));
+        // The aborted transaction's request events are delivered before a
+        // later transaction on the same database completes: that read is the
+        // point after which a late error of the listing has reached the zone.
+        expect(await backend.exists('after_abort'), isFalse);
+        await Future<void>.value();
+        expect(caught, isA<ReadError>());
+        expect(zoneErrors, isEmpty);
+      } finally {
+        _restorePatches();
+        if (!drainGo.isCompleted) drainGo.complete();
+        debugBeforeDrain = null;
+        await backend.dispose();
+      }
+    }, timeout: t(60));
+
+    test('a clear between two pages ends the walk without an error', () async {
+      final name = _name('list_clear_between');
+      await ensureStoreSchema(name);
+      await _plantChunked(name, 'a', _bytesOf('a'));
+      await _plantChunked(name, 'b', _bytesOf('b'));
+      final drainGo = Completer<void>();
+      debugBeforeDrain = () => drainGo.future;
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        final first = await backend.listPage('', limit: 1);
+        expect([for (final entry in first.entries) entry.key], ['a']);
+        await backend.clear();
+        final rest = await backend.listPage('', cursor: first.cursor, limit: 1);
+        expect(rest.entries, isEmpty);
+        expect(rest.cursor, isNull);
+      } finally {
+        if (!drainGo.isCompleted) drainGo.complete();
+        debugBeforeDrain = null;
+        await backend.dispose();
+      }
+    }, timeout: t(40));
+
+    test(
+      'a key with a U+FFFF unit after its prefix is under the prefix',
+      () async {
+        final name = _name('list_uffff');
+        await ensureStoreSchema(name);
+        final keys = ['a', 'ab', 'a\uffffb', 'b'];
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          for (final key in keys) {
+            await backend.write(key, _bytesOf(key));
+          }
+          expect(await _listedKeys(backend, 'a'), ['a', 'ab', 'a\uffffb']);
+          expect(await _listedKeys(backend, ''), ['a', 'ab', 'a\uffffb', 'b']);
+          await backend.deletePrefix('a');
+          expect(await _listedKeys(backend, ''), ['b']);
+        } finally {
+          await backend.dispose();
+        }
+      },
+      timeout: t(40),
+    );
+
+    test('the reported total is the listing after each change, held and after '
+        'the drain', () async {
+      final name = _name('list_accounting');
+      await ensureStoreSchema(name);
+      for (final key in ['o1', 'o2']) {
+        await _plantChunked(name, key, _bytesOf('old $key'));
+      }
+      final drainGo = Completer<void>();
+      debugBeforeDrain = () => drainGo.future;
+      final backend = IndexedDbBackend(databaseName: name);
+      final reporter = backend.capabilities.storedBytes!;
+      var total = 0;
+      final stop = reporter.listen((report) {
+        switch (report) {
+          case StoredBytesChanged():
+            total += report.after - report.before;
+          case StoredBytesUnknown():
+            total = -1;
+          case StoredBytesChanging():
+            break;
+        }
+      });
+      Future<void> agree(String step) async {
+        if (total == -1) total = await _listedTotal(backend);
+        expect(total, await _listedTotal(backend), reason: step);
+      }
+
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        total = await _listedTotal(backend);
+        await backend.write('c1', _bytesOf('current bytes'));
+        await agree('write of a current key');
+        await backend.write('o1', _bytesOf('a new body of o1'));
+        await agree('write over an old object');
+        await backend.copy('c1', 'o2');
+        await agree('copy over an old object');
+        await backend.writeStream(
+          'o2',
+          Stream.value(_bytesOf('streamed over o2')),
+        );
+        await agree('stream over an old object');
+        await backend.capabilities.mover!.move('c1', 'm1');
+        await agree('move of a current object');
+        await backend.delete('o2');
+        await agree('delete of an old object');
+        await backend.deletePrefix('m');
+        await agree('deletePrefix');
+        drainGo.complete();
+        await indexedDbBackendSettled(backend);
+        await agree('after the drain');
+        await backend.write('o1', _bytesOf('after the drain'));
+        await agree('write after the drain');
+      } finally {
+        stop();
+        if (!drainGo.isCompleted) drainGo.complete();
+        debugBeforeDrain = null;
+        await backend.dispose();
+      }
+    }, timeout: t(60));
+  });
 }
 
 /// Waits until a Web Lock request for [name] is queued behind its holder.
@@ -1691,6 +1987,24 @@ final class _CrossSpaceReader implements OldObjectReader {
 
   @override
   void findIn(OldTx tx, String key, void Function(OldObject? object) then) {
+    tx.store(indexedDbObjectsStore);
+    then(null);
+  }
+
+  @override
+  void scanIn(
+    OldTx tx,
+    String prefix, {
+    String? after,
+    required int limit,
+    required void Function(List<OldObject> objects) then,
+  }) {
+    tx.store(indexedDbObjectsStore);
+    then(const []);
+  }
+
+  @override
+  void probeIn(OldTx tx, String key, void Function(OldObject? object) then) {
     tx.store(indexedDbObjectsStore);
     then(null);
   }

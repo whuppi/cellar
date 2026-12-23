@@ -621,8 +621,8 @@ class _RawIndexedDbBackend
       if (fill > 0) await flushPart();
       final crc32 = crc == null ? null : Crc32.text(crc.value);
       await _queue.run(key, () async {
-        final before = await _readRecord(key);
-        final beforeSize = before?.size ?? 0;
+        final found = await _lookup(key);
+        final beforeSize = found.current?.size ?? found.old?.size ?? 0;
         _reports.changing(key, before: beforeSize);
         _ParsedRecord? replaced;
         try {
@@ -723,9 +723,7 @@ class _RawIndexedDbBackend
     final tx = db.transaction(indexedDbObjectsStore.toJS, 'readonly');
     final objects = tx.objectStore(indexedDbObjectsStore);
     final counts = [for (final a in ancestors) objects.count(a.toJS)];
-    final cursorReq = objects.openKeyCursor(
-      web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS),
-    );
+    final cursorReq = objects.openKeyCursor(keysUnder(prefix));
     final results = await Future.wait([
       for (final request in counts) _readRequest(request, key),
     ]);
@@ -765,19 +763,14 @@ class _RawIndexedDbBackend
 
     void checkUnder() {
       final prefix = '$key/';
-      tx.read(
-        objects.openKeyCursor(
-          web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS),
-        ),
-        (cursor) {
-          if (cursor != null) {
-            final first = ((cursor as web.IDBCursor).key! as JSString).toDart;
-            tx.fail(KeyConflictError(key, conflictsWith: first));
-            return;
-          }
-          checkOldUnder();
-        },
-      );
+      tx.read(objects.openKeyCursor(keysUnder(prefix)), (cursor) {
+        if (cursor != null) {
+          final first = ((cursor as web.IDBCursor).key! as JSString).toDart;
+          tx.fail(KeyConflictError(key, conflictsWith: first));
+          return;
+        }
+        checkOldUnder();
+      });
     }
 
     void next() {
@@ -1602,11 +1595,7 @@ class _RawIndexedDbBackend
         [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
         prefix,
         (tx) {
-          final range = web.IDBKeyRange.bound(
-            prefix.toJS,
-            '$prefix\uffff'.toJS,
-          );
-          tx.deletePrefix(indexedDbObjectsStore, prefix, range);
+          tx.deletePrefix(indexedDbObjectsStore, prefix, keysUnder(prefix));
           rung?.removeUnderIn(tx, prefix);
         },
       );
@@ -1802,10 +1791,15 @@ class _RawIndexedDbBackend
 
   // ── List and walk ───────────────────────────────────────────────────
 
-  web.IDBKeyRange _recordRange(String prefix, String? after) => after == null
-      ? web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS)
-      : web.IDBKeyRange.bound(after.toJS, '$prefix\uffff'.toJS, true);
-
+  /// One page of the listing, in key order, from the cursor after [cursor]. The
+  /// current store and every old space are read in one read-only transaction,
+  /// so an object moved between the two stores while the page is read is met
+  /// once, and a key that a page returns is never returned again by the next
+  /// page. A cursor is the last key of its page.
+  ///
+  /// A page holds the first [limit] keys after the cursor. Its old objects are
+  /// found by the scan of `OldObjectReader.scanIn` in record order, with the
+  /// probes that `mergePageKeys` needs; see `OldObjectsEngine.pageIn`.
   Future<ListPage> listPage(
     String prefix, {
     String? cursor,
@@ -1816,97 +1810,66 @@ class _RawIndexedDbBackend
     await ensureOlder();
     return _reading(prefix, () async {
       validatePageLimit(limit);
+      final after = cursorKey(cursor, 'r', prefix);
       final rung = _older;
-      String? after;
-      var rungPhase = false;
-      if (cursor != null) {
-        if (cursor.startsWith('o')) {
-          after = cursor.substring(1);
-          if (!after.startsWith(prefix)) {
-            throw ArgumentError.value(
-              cursor,
-              'cursor',
-              'not a cursor this backend made for the prefix "$prefix"',
-            );
-          }
-          rungPhase = true;
-        } else {
-          after = cursorKey(cursor, 'r', prefix);
-        }
-      }
-      if (rungPhase) {
-        final more = await rung!.recordsUnder(
-          prefix,
-          after: after,
-          limit: limit,
-        );
-        return ListPage(
-          entries: [
-            for (final info in more.records)
-              ObjectEntry(
-                key: info.key,
-                storedBytes: info.storedBytes,
-                lastModified: info.lastModified,
-                info: withInfo ? info : null,
-              ),
-          ],
-          cursor: more.next == null ? null : 'o${more.next}',
-        );
-      }
       final db = await _getDbToRead(prefix);
-      final range = _recordRange(prefix, after);
-      final store = db
-          .transaction(indexedDbObjectsStore.toJS, 'readonly')
-          .objectStore(indexedDbObjectsStore);
-      final keysReq = store.getAllKeys(range, limit);
-      final valuesReq = store.getAll(range, limit);
-      final replies = await Future.wait([
+      final stores = [indexedDbObjectsStore, ...?rung?.spaces];
+      final tx = db.transaction(
+        [for (final store in stores) store.toJS].toJS,
+        'readonly',
+      );
+      final objects = tx.objectStore(indexedDbObjectsStore);
+      final range = keysUnder(prefix, after: after);
+      final keysReq = objects.getAllKeys(range, limit);
+      final valuesReq = objects.getAll(range, limit);
+      final oldPage = rung?.pageIn(tx, prefix, after: after, limit: limit);
+      // One wait for every request of the transaction: when it aborts, the
+      // wait throws the one error, and no request's error goes unheard.
+      final replies = await Future.wait<Object?>([
         _readRequest(keysReq, prefix),
         _readRequest(valuesReq, prefix),
+        ?oldPage,
       ]);
-      final keys = replies[0]! as JSArray<JSAny?>;
-      final values = replies[1]! as JSArray<JSAny?>;
-      final entries = <ObjectEntry>[];
-      final dartKeys = keys.toDart;
-      final dartValues = values.toDart;
+      final dartKeys = (replies[0]! as JSArray<JSAny?>).toDart;
+      final dartValues = (replies[1]! as JSArray<JSAny?>).toDart;
+      final current = <String, ObjectEntry>{};
       for (var i = 0; i < dartKeys.length; i++) {
         final key = (dartKeys[i]! as JSString).toDart;
         final info = _infoOf(_parseRecord(key, dartValues[i]!));
-        entries.add(
-          ObjectEntry(
-            key: key,
-            storedBytes: info.size,
-            lastModified: info.lastModified,
-            info: withInfo ? info : null,
-          ),
+        current[key] = ObjectEntry(
+          key: key,
+          storedBytes: info.size,
+          lastModified: info.lastModified,
+          info: withInfo ? info : null,
         );
       }
-      if (dartKeys.length == limit) {
-        return ListPage(
-          entries: entries,
-          cursor: 'r${(dartKeys.last! as JSString).toDart}',
-        );
-      }
-      if (rung != null && entries.length < limit) {
-        final more = await rung.recordsUnder(
-          prefix,
-          limit: limit - entries.length,
-        );
-        entries.addAll([
-          for (final info in more.records)
-            ObjectEntry(
-              key: info.key,
-              storedBytes: info.storedBytes,
-              lastModified: info.lastModified,
-              info: withInfo ? info : null,
-            ),
-        ]);
-        return ListPage(
-          entries: entries,
-          cursor: more.next == null ? null : 'o${more.next}',
-        );
-      }
-      return ListPage(entries: entries, cursor: null);
+      final found = oldPage == null
+          ? null
+          : replies[2]! as ({List<OldObject> scanned, List<OldObject> probed});
+      final oldInfo = <String, ObjectInfo>{
+        if (found != null)
+          for (final object in [...found.scanned, ...found.probed])
+            object.key: rung!.infoOf(object),
+      };
+      final page = mergePageKeys(
+        current: current.keys,
+        scanned: found?.scanned.map((object) => object.key) ?? const [],
+        probed: found?.probed.map((object) => object.key) ?? const [],
+        limit: limit,
+      );
+      return ListPage(
+        entries: [
+          for (final key in page.keys)
+            current[key] ??
+                ObjectEntry(
+                  key: key,
+                  storedBytes: oldInfo[key]!.size,
+                  lastModified: oldInfo[key]!.lastModified,
+                  info: withInfo ? oldInfo[key] : null,
+                ),
+        ],
+        cursor: page.cursor == null ? null : 'r${page.cursor}',
+      );
     });
   }
 
@@ -2049,10 +2012,8 @@ class _RawIndexedDbBackend
           await _putPartBlob(destKey, token, partCount++, blob);
         }
         await _queue.run(destKey, () async {
-          final beforeRec = await _readRecord(destKey);
-          final before =
-              beforeRec?.size ??
-              (rung == null ? 0 : (await rung.recordOf(destKey))?.size ?? 0);
+          final found = await _lookup(destKey);
+          final before = found.current?.size ?? found.old?.size ?? 0;
           _reports.changing(destKey, before: before);
           _ParsedRecord? replaced;
           try {
@@ -2107,10 +2068,8 @@ class _RawIndexedDbBackend
         await _putPartBlob(destKey, token, i, await _ownedPart(v.parts[i]));
       }
       await _queue.run(destKey, () async {
-        final beforeRec = await _readRecord(destKey);
-        final before =
-            beforeRec?.size ??
-            (rung == null ? 0 : (await rung.recordOf(destKey))?.size ?? 0);
+        final found = await _lookup(destKey);
+        final before = found.current?.size ?? found.old?.size ?? 0;
         _reports.changing(destKey, before: before);
         _ParsedRecord? replaced;
         try {
@@ -2545,9 +2504,9 @@ class _RawIndexedDbBackend
   });
 
   Future<List<String>> volumeKeys(String prefix) => _reading(prefix, () async {
-    final range = web.IDBKeyRange.bound(
-      _volumeRowKey(prefix.isEmpty ? '0' : prefix).toJS,
-      '${_volumeRowKey(prefix)}\uffff'.toJS,
+    final range = keysFrom(
+      _volumeRowKey(prefix.isEmpty ? '0' : prefix),
+      prefix: _volumeRowKey(prefix),
     );
     final store = await _readStoreNamed(indexedDbReservedStore, prefix);
     final keys = await _readRequest(store.getAllKeys(range), prefix);
@@ -2666,7 +2625,7 @@ class _RawIndexedDbBackend
   Future<List<({String name, bool copy, DateTime putAt, VolumeForm form})>>
   tombstones() => _reading('', () async {
     final prefix = _tombstoneRowKey('');
-    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+    final range = keysUnder(prefix);
     final store = await _readStoreNamed(indexedDbReservedStore, '');
     final keys =
         (await _readRequest(store.getAllKeys(range), ''))! as JSArray<JSAny?>;
