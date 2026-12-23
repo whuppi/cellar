@@ -1344,23 +1344,7 @@ void runIndexedDbMigrationsBattery() {
                 (value) => (value: value, error: null),
                 onError: (Object error) => (value: null, error: error),
               );
-          final lease = generationLockName(name, 'v1:0:k');
-          var queued = false;
-          var seen = <String>[];
-          for (var i = 0; i < 500 && !queued; i++) {
-            final snapshot = await globalLockManager()!.query().toDart;
-            final pending = snapshot.pending.toDart;
-            seen = [
-              for (final info in pending) info.name,
-              for (final info in snapshot.held.toDart) 'held ${info.name}',
-            ];
-            queued = pending.any((info) => info.name == lease);
-          }
-          expect(
-            queued,
-            isTrue,
-            reason: '$label does not wait for $lease; locks seen: $seen',
-          );
+          await _untilQueued(generationLockName(name, 'v1:0:k'));
           leave.complete();
           final result = await outcome;
           expect(result.error, isNull, reason: '$label answered an error');
