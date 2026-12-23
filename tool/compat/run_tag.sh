@@ -3,9 +3,10 @@
 # tag's real code opens, and prints one JSON line: the answers and the final dump.
 #
 # usage: tool/compat/run_tag.sh <tag> <api> <store folder> <seed> <count> <first> [stack]
-#   api: 1 (the tag's own public API; tool/compat/api_1). Only api 1 is defined.
+#   api: 1 (the tag's own public API; tool/compat/api_1) or 2 (tool/compat/api_2).
 #   stack: plain (the default), chunked, chunked64 or encrypted: the stack the store is
-#     opened under, as the release's own docs open it.
+#     opened under, as the release's own docs open it. Api 2 writes plain,
+#     encrypted and partStore.
 #   stack encrypt-check: prints the release encryptor's bytes for the check
 #     plaintexts instead of running ops (the folder, seed, count and first are
 #     then ignored).
@@ -31,17 +32,27 @@ count="$5"
 first="$6"
 stack="${7:-plain}"
 
-case "$stack" in
-  plain|chunked|chunked64|chunkedEncrypted|encrypted|encrypt-check) ;;
-  *) echo "run_tag.sh: stack $stack is not defined" >&2; exit 2 ;;
-esac
-
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 
 case "$api" in
-  1) ;;
-  *) echo "run_tag.sh: api $api is not defined (only 1)" >&2; exit 2 ;;
+  1)
+    case "$stack" in
+      plain|chunked|chunked64|chunkedEncrypted|encrypted|encrypt-check) ;;
+      *) echo "run_tag.sh: stack $stack is not defined" >&2; exit 2 ;;
+    esac
+    adapter_src=adapter.dart.in
+    encryptor_src=encryptor.dart.in
+    ;;
+  2)
+    case "$stack" in
+      plain|encrypted|partStore) ;;
+      *) echo "run_tag.sh: api 2 writes no stack $stack (plain, encrypted, partStore)" >&2; exit 2 ;;
+    esac
+    adapter_src=adapter.dart
+    encryptor_src=encryptor.dart
+    ;;
+  *) echo "run_tag.sh: api $api is not defined (1 or 2)" >&2; exit 2 ;;
 esac
 
 scratch="${CELLAR_COMPAT_SCRATCH:?set CELLAR_COMPAT_SCRATCH to a scratch folder}"
@@ -75,9 +86,12 @@ fi
 
 mkdir -p "$pkg/lib/api" "$pkg/bin"
 cp -R "$here/core" "$pkg/lib/core"
-cp "$here/api_$api/adapter.dart.in" "$pkg/lib/api/adapter.dart"
+cp "$here/api_$api/$adapter_src" "$pkg/lib/api/adapter.dart"
 cp "$here/api_$api/known_defects.dart" "$pkg/lib/api/known_defects.dart"
-cp "$here/api_$api/encryptor.dart.in" "$pkg/lib/api/encryptor.dart"
+cp "$here/api_$api/$encryptor_src" "$pkg/lib/api/encryptor.dart"
+for extra in part_folder compat_part_store; do
+  if [ -f "$here/api_$api/$extra.dart" ]; then cp "$here/api_$api/$extra.dart" "$pkg/lib/api/$extra.dart"; fi
+done
 cp "$here/runner/open_api_$api.dart.in" "$pkg/lib/api/open.dart"
 cp "$here/runner/bin/run.dart.in" "$pkg/bin/run.dart"
 sed -e "s|@SDK_CONSTRAINT@|$sdk_constraint|" \

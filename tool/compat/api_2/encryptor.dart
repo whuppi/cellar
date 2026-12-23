@@ -81,3 +81,8 @@ final class TestObjectEncryptorV2 implements ObjectEncryptor {
   @override
   bool isEncrypted(Uint8List bytes) => testIsEncrypted(bytes);
 }
+
+/// The encryptor the encrypt check runs through (run.dart.in). Api 2 has no
+/// encrypt check: run_tag.sh refuses it, so this is never called.
+dynamic checkEncryptor() =>
+    throw UnsupportedError('api 2 has no encrypt check');

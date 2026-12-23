@@ -9,24 +9,36 @@ import 'package:test/test.dart';
 import 'formats_table.dart';
 import 'release_tag.dart';
 
-/// The format-tag guard. Each row of tool/formats.yaml names, in `tag`, the release
-/// tag whose real code writes that format, or null while no release tag holds it.
-/// The guard checks the table against the local git tags:
-/// 1. a row's tag resolves in the local clone;
-/// 2. a row of major 2 or more names a tag whose tree holds that format's spec
-///    file at minor 0 and no higher minor of that owner;
-/// 3. a format 1 row names a tag whose tree holds no file under the spec folder,
-///    since format 1 predates the specs;
-/// 4. a row is null only when no release tag holds that format's spec file;
-/// 5. a tag that holds the spec file of an owner's current major is named by that
-///    owner's row for that major, or by a newer tag of the same row.
+/// The format-tag guard. Each row of tool/formats.yaml names, in `tags`, the
+/// release tag whose real code writes each minor of that format, keyed by minor.
+/// A spec file `format_<major>_<minor>.dart` is frozen from the first release tag
+/// that holds it, so the guard computes that tag per minor from git and demands
+/// exactly the map the row names:
+/// 1. a minor a tag holds is named by the first tag, in semantic-version order,
+///    whose tree holds its spec file, and a minor no tag holds is not named;
+/// 2. a format 1 minor 0 may name a tag that holds no spec folder at all: format 1
+///    of an owner born before the specs (file_system, indexed_db, encryption and
+///    chunked) was written by that tag, and its spec came later;
+/// 3. a tag that does not resolve is loud.
 /// Tags are read from the local clone only; a check that cannot see a tag it needs
 /// fails and says how to fetch it.
 
 const _specsFolder = 'lib/src/format/specs';
 
-/// The problems of [table] against the release tags, given as the tag names
-/// [tags] and each tag's spec files [specFilesOf]. [resolves] says whether a tag
+/// The spec files of [owner] at [major]: `format_<major>_<minor>.dart`, with the
+/// minor as its first group.
+RegExp _specOf(String owner, int major) => RegExp(
+  '^${RegExp.escape('$_specsFolder/$owner/format_${major}_')}(\\d+)\\.dart\$',
+);
+
+/// Whether [tag]'s tree holds no spec folder at all.
+bool _holdsNoSpecs(String tag, Map<String, List<String>> specFilesOf) =>
+    !(specFilesOf[tag] ?? const <String>[]).any(
+      (path) => path.startsWith('$_specsFolder/'),
+    );
+
+/// The problems of [table] against the release tags [tags] (any order) and each
+/// tag's files under the spec folder, [specFilesOf]. [resolves] says whether a tag
 /// name exists in the clone.
 List<String> formatTagProblems({
   required FormatsTable table,
@@ -35,105 +47,60 @@ List<String> formatTagProblems({
   required bool Function(String tag) resolves,
 }) {
   final problems = <String>[];
+  final oldestFirst = [...tags]..sort(compareReleases);
   for (final row in table.formats) {
     final where = '${row.owner} format ${row.number}';
-    final tag = row.tag;
-    if (tag != null) {
-      if (!resolves(tag)) {
-        problems.add(
-          '$where names tag $tag, which is not visible: run '
-          '`git fetch --tags origin`',
-        );
-        continue;
-      }
-      final specs = specFilesOf[tag] ?? const <String>[];
-      if (row.number == 1) {
-        final held = specs.where((path) => path.startsWith('$_specsFolder/'));
-        if (held.isNotEmpty) {
-          problems.add(
-            '$where names $tag, but format 1 predates the specs and $tag holds '
-            '${held.first}',
-          );
-        }
-      } else {
-        final own = '$_specsFolder/${row.owner}/format_${row.number}_';
-        if (!specs.contains('${own}0.dart')) {
-          problems.add('$where names $tag, whose tree lacks ${own}0.dart');
-        }
-        final higher = RegExp('^${RegExp.escape(own)}([1-9]\\d*)\\.dart\$');
-        for (final path in specs) {
-          if (higher.hasMatch(path)) {
-            problems.add(
-              '$where names $tag, whose tree holds a higher minor: $path',
-            );
-          }
-        }
-      }
-    } else {
-      for (final other in tags) {
-        final own = '$_specsFolder/${row.owner}/format_${row.number}_';
-        final held = (specFilesOf[other] ?? const <String>[]).where(
-          (path) => path.startsWith(own),
-        );
-        if (row.number > 1 && held.isNotEmpty) {
-          problems.add(
-            '$where is null, but $other holds ${held.first}: the row must name '
-            '$other',
-          );
+    final spec = _specOf(row.owner, row.number);
+    final expected = <int, String>{};
+    for (final tag in oldestFirst) {
+      for (final path in specFilesOf[tag] ?? const <String>[]) {
+        final match = spec.firstMatch(path);
+        if (match != null) {
+          expected.putIfAbsent(int.parse(match.group(1)!), () => tag);
         }
       }
     }
-  }
-  // Every tag that holds an owner's current major is named by that owner's row
-  // for the major, or by a newer tag of it.
-  final currentMajor = <String, int>{};
-  for (final row in table.formats) {
-    final so = currentMajor[row.owner];
-    if (so == null || row.number > so) currentMajor[row.owner] = row.number;
-  }
-  for (final owner in currentMajor.keys) {
-    final major = currentMajor[owner]!;
-    if (major < 2) continue;
-    final prefix = '$_specsFolder/$owner/format_${major}_';
-    for (final tag in tags) {
-      final holds = (specFilesOf[tag] ?? const <String>[]).any(
-        (path) => path.startsWith(prefix),
-      );
-      if (!holds) continue;
-      final named = table.formats.any(
-        (row) =>
-            row.owner == owner &&
-            row.number == major &&
-            row.tag != null &&
-            (row.tag == tag || _newer(row.tag!, tag)),
-      );
-      if (!named) {
+    for (final tag in row.tags.values) {
+      if (!resolves(tag)) {
         problems.add(
-          '$tag holds $owner format $major, and no row of $owner names $tag or '
-          'a newer tag',
+          '$where names tag $tag, which is not visible. If the release is '
+          'published, run `git fetch --tags origin`. If it is not yet tagged, '
+          'tag it first, then `make compat-fixtures TAG=$tag` and `make '
+          'compat-web-fixtures TAG=$tag`, and name the tag in the row.',
+        );
+      }
+    }
+    for (final minor in {...expected.keys, ...row.tags.keys}.toList()..sort()) {
+      final named = row.tags[minor];
+      final first = expected[minor];
+      if (named != null && !resolves(named)) continue;
+      if (named != null &&
+          row.number == 1 &&
+          minor == 0 &&
+          _holdsNoSpecs(named, specFilesOf)) {
+        continue;
+      }
+      if (named == null) {
+        problems.add(
+          '$where minor $minor is written by $first, which holds its spec: name '
+          'it under $minor in tool/formats.yaml, then write its fixtures with '
+          '`make compat-fixtures TAG=$first` and `make compat-web-fixtures '
+          'TAG=$first`',
+        );
+      } else if (first == null) {
+        problems.add(
+          '$where names $named under minor $minor, but no release tag holds '
+          'its spec ${spec.pattern}',
+        );
+      } else if (named != first) {
+        problems.add(
+          '$where names $named under minor $minor, but the first tag holding it '
+          'is $first',
         );
       }
     }
   }
   return problems;
-}
-
-/// Whether tag [a] is a newer release than tag [b], by the numbers after `v`.
-bool _newer(String a, String b) {
-  final left = _versionOf(a);
-  final right = _versionOf(b);
-  for (var i = 0; i < 3; i++) {
-    if (left[i] != right[i]) return left[i] > right[i];
-  }
-  return false;
-}
-
-List<int> _versionOf(String tag) {
-  final parts = tag.replaceFirst('v', '').split('.');
-  return [
-    for (var i = 0; i < 3; i++)
-      i < parts.length ? int.tryParse(parts[i]) ?? 0 : 0,
-  ];
 }
 
 bool _resolves(String tag) =>
@@ -146,7 +113,7 @@ bool _resolves(String tag) =>
     0;
 
 void main() {
-  test('every format row names a tag that the table and the tags agree on', () {
+  test('every format row names the first tag of each minor its spec files show', () {
     final table = loadFormatsTable();
     final tags = releaseTags();
     final specFilesOf = {
@@ -161,7 +128,7 @@ void main() {
     );
     final named = {
       for (final row in table.formats)
-        if (row.tag != null) row.tag!,
+        for (final tag in row.tags.values) tag,
     };
     print(
       'format tags: ${tags.length} release tags, ${named.length} named by rows, '
@@ -170,17 +137,35 @@ void main() {
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
 
-  group('red samples: the guard refuses a table that breaks each rule', () {
+  group('release order', () {
+    test('a prerelease sorts below its release and above the one before', () {
+      expect(compareReleases('v2.0.0-dev.3', 'v2.0.0'), isNegative);
+      expect(compareReleases('v2.0.0-dev.3', 'v1.9.9'), isPositive);
+      expect(compareReleases('v2.0.0', 'v2.0.0-dev.3'), isPositive);
+    });
+
+    test('prerelease numbers compare as numbers, not as text', () {
+      expect(compareReleases('v2.0.0-dev.3', 'v2.0.0-dev.10'), isNegative);
+      expect(compareReleases('v2.0.0-alpha', 'v2.0.0-dev.1'), isNegative);
+      expect(compareReleases('v2.1.0', 'v2.0.9'), isPositive);
+    });
+  });
+
+  group('red samples: the guard judges each case by the tags alone', () {
     FormatsTable tableWith(List<FormatRow> rows) => FormatsTable(
       owners: const [FormatOwner(name: 'file_system')],
       formats: rows,
       refusals: const [],
     );
 
-    FormatRow row(int number, String? tag) => FormatRow(
-      owner: 'file_system',
+    FormatRow row(
+      int number,
+      Map<int, String> tags, {
+      String owner = 'file_system',
+    }) => FormatRow(
+      owner: owner,
       number: number,
-      tag: tag,
+      tags: tags,
       mark: 'none',
       reason: 'sample',
       reader: null,
@@ -189,9 +174,8 @@ void main() {
       stillCurrent: const [],
     );
 
-    const spec2 = '$_specsFolder/file_system/format_2_0.dart';
-    const spec2Minor = '$_specsFolder/file_system/format_2_1.dart';
-    const spec1 = '$_specsFolder/file_system/format_1_0.dart';
+    String spec(int major, int minor, {String owner = 'file_system'}) =>
+        '$_specsFolder/$owner/format_${major}_$minor.dart';
 
     List<String> run(
       FormatsTable table,
@@ -204,60 +188,183 @@ void main() {
       resolves: (tag) => !unresolved.contains(tag),
     );
 
-    test('a tag that does not resolve is loud', () {
+    test('a new minor in v2.1.0 is green when the row names both minors', () {
       final problems = run(
-        tableWith([row(1, 'v9.9.9')]),
+        tableWith([
+          row(2, {0: 'v2.0.0', 1: 'v2.1.0'}),
+        ]),
+        {
+          'v2.0.0': [spec(2, 0)],
+          'v2.1.0': [spec(2, 0), spec(2, 1)],
+        },
+      );
+      expect(problems, isEmpty);
+    });
+
+    test('a new minor the row does not name is refused', () {
+      final problems = run(
+        tableWith([
+          row(2, {0: 'v2.0.0'}),
+        ]),
+        {
+          'v2.0.0': [spec(2, 0)],
+          'v2.1.0': [spec(2, 0), spec(2, 1)],
+        },
+      );
+      expect(problems.single, contains('minor 1 is written by v2.1.0'));
+    });
+
+    test('a patch release holding the same specs is not the writer', () {
+      final trees = {
+        'v2.0.0': [spec(2, 0)],
+        'v2.0.1': [spec(2, 0)],
+      };
+      expect(
+        run(
+          tableWith([
+            row(2, {0: 'v2.0.0'}),
+          ]),
+          trees,
+        ),
+        isEmpty,
+      );
+      final problems = run(
+        tableWith([
+          row(2, {0: 'v2.0.1'}),
+        ]),
+        trees,
+      );
+      expect(problems.single, contains('first tag holding it is v2.0.0'));
+    });
+
+    test(
+      'a prerelease first and its release after: the prerelease writes it',
+      () {
+        final trees = {
+          'v2.0.0-dev.3': [spec(2, 0)],
+          'v2.0.0': [spec(2, 0)],
+        };
+        expect(
+          run(
+            tableWith([
+              row(2, {0: 'v2.0.0-dev.3'}),
+            ]),
+            trees,
+          ),
+          isEmpty,
+        );
+        final problems = run(
+          tableWith([
+            row(2, {0: 'v2.0.0'}),
+          ]),
+          trees,
+        );
+        expect(
+          problems.single,
+          contains('first tag holding it is v2.0.0-dev.3'),
+        );
+      },
+    );
+
+    test(
+      'a format 1 born in 2.0.0 is named by 2.0.0, and an empty map is refused',
+      () {
+        const part = '$_specsFolder/part_store/format_1_0.dart';
+        final trees = {
+          'v2.0.0': [part],
+        };
+        expect(
+          run(
+            tableWith([
+              row(1, {0: 'v2.0.0'}, owner: 'part_store'),
+            ]),
+            trees,
+          ),
+          isEmpty,
+        );
+        final problems = run(
+          tableWith([row(1, const {}, owner: 'part_store')]),
+          trees,
+        );
+        expect(problems.single, contains('name it under 0'));
+      },
+    );
+
+    test(
+      'format 1 of file_system written by v1.0.0, which holds no specs, passes',
+      () {
+        final problems = run(
+          tableWith([
+            row(1, {0: 'v1.0.0'}),
+          ]),
+          {
+            'v1.0.0': const [],
+            'v2.0.0': [spec(1, 0)],
+          },
+        );
+        expect(problems, isEmpty);
+      },
+    );
+
+    test('a minor no tag holds, named by a row, is refused', () {
+      final problems = run(
+        tableWith([
+          row(2, {0: 'v2.0.0'}),
+        ]),
+        {'v2.0.0': const []},
+      );
+      expect(problems.single, contains('no release tag holds'));
+    });
+
+    test('a tag that does not resolve is loud, and names the make target', () {
+      final problems = run(
+        tableWith([
+          row(2, {0: 'v9.9.9'}),
+        ]),
         {'v9.9.9': const []},
         unresolved: {'v9.9.9'},
       );
       expect(problems.single, contains('not visible'));
+      expect(problems.single, contains('make compat-fixtures TAG=v9.9.9'));
     });
 
-    test('format 1 naming a tag that holds a spec file is refused', () {
-      final problems = run(tableWith([row(1, 'v1.0.0')]), {
-        'v1.0.0': const [spec1],
-      });
-      expect(problems.single, contains('predates the specs'));
+    test('format 1 naming a pre-spec prerelease or its release passes', () {
+      final trees = {
+        'v1.0.0-dev.0': const <String>[],
+        'v1.0.0': const <String>[],
+        'v2.0.0': [spec(1, 0)],
+      };
+      expect(
+        run(
+          tableWith([
+            row(1, {0: 'v1.0.0-dev.0'}),
+          ]),
+          trees,
+        ),
+        isEmpty,
+      );
+      expect(
+        run(
+          tableWith([
+            row(1, {0: 'v1.0.0'}),
+          ]),
+          trees,
+        ),
+        isEmpty,
+      );
     });
 
-    test('format 1 naming a tag with no spec files passes', () {
-      final problems = run(tableWith([row(1, 'v1.0.0')]), {'v1.0.0': const []});
-      expect(problems, isEmpty);
-    });
-
-    test('a major 2 row whose tag lacks the spec file is refused', () {
-      final problems = run(tableWith([row(2, 'v2.0.0')]), {'v2.0.0': const []});
-      expect(problems.single, contains('lacks'));
-    });
-
-    test('a major 2 row whose tag holds a higher minor is refused', () {
-      final problems = run(tableWith([row(2, 'v2.0.0')]), {
-        'v2.0.0': const [spec2, spec2Minor],
-      });
-      expect(problems.single, contains('higher minor'));
-    });
-
-    test('a null major 2 row over a tag that holds the format is refused', () {
-      final problems = run(tableWith([row(2, null)]), {
-        'v2.0.0': const [spec2],
-      });
-      expect(problems, anyElement(contains('must name')));
-    });
-
-    test('a tag holding the current major that no row names is refused', () {
-      final problems = run(tableWith([row(2, 'v2.0.0')]), {
-        'v2.0.0': const [spec2],
-        'v2.0.1': const [spec2],
-      });
-      expect(problems.single, contains('v2.0.1 holds'));
-    });
-
-    test('a newer tag of the same major is named by the row', () {
-      final problems = run(tableWith([row(2, 'v2.0.1')]), {
-        'v2.0.0': const [spec2],
-        'v2.0.1': const [spec2],
-      });
-      expect(problems, isEmpty);
+    test('format 1 naming a tag that does not exist is refused', () {
+      final problems = run(
+        tableWith([
+          row(1, {0: 'v1.0.1'}),
+        ]),
+        {
+          'v2.0.0': [spec(1, 0)],
+        },
+        unresolved: {'v1.0.1'},
+      );
+      expect(problems.single, contains('not visible'));
     });
   });
 }

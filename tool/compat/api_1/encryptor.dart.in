@@ -78,3 +78,6 @@ final class TestFileEncryptorV1 implements FileEncryptor {
   @override
   bool isEncrypted(Uint8List bytes) => testIsEncrypted(bytes);
 }
+
+/// The encryptor the encrypt check runs through (run.dart.in).
+dynamic checkEncryptor() => const TestFileEncryptorV1();

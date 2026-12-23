@@ -369,16 +369,22 @@ test-cross-version:
 	CELLAR_OLD_PAGE_JS=$(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js $(DART) test $(TIMEOUT) -p chrome -c dart2wasm test/runners/cross_version_web_runner_test.dart -t cross-version
 
 # Writes the committed compat fixtures from the release tags' real code, by hand.
+# TAG=<tag> names one tag of tool/compat/core/fixture_stacks.dart; without it every
+# tag of the table is written. A run whose files are there is skipped.
 # Never in check: it writes test/fixtures/compat/ only where a file is missing.
+COMPAT_TAGS := $(shell sed -n "s/^  '\([^']*\)': CompatTag.*/\1/p" tool/compat/core/fixture_stacks.dart)
+
 compat-fixtures:
 	@mkdir -p $(TEST_RESULTS_DIR)/compat-fixtures
-	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/compat-fixtures $(DART) run tool/compat/make_fixtures.dart
+	CELLAR_COMPAT_TAG=$(TAG) CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/compat-fixtures $(DART) run tool/compat/make_fixtures.dart
 
 # Writes the committed web fixtures from the release tag's real web code, in Chrome.
 # Never in check: a file that exists is never overwritten, so a run only adds files.
 compat-web-fixtures:
 	@mkdir -p $(TEST_RESULTS_DIR)/compat-web-fixtures
-	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/compat-web-fixtures bash tool/compat/web/run_compat_web.sh v1.0.0 test/fixtures/compat/v1.0.0
+	@for tag in $(or $(TAG),$(COMPAT_TAGS)); do \
+	  CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/compat-web-fixtures bash tool/compat/web/run_compat_web.sh $$tag test/fixtures/compat/$$tag || exit 1; \
+	done
 
 test-compat-long:
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat

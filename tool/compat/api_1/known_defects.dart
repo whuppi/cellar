@@ -401,6 +401,10 @@ const List<ModelDefect> api1EncryptedKnownDefects = [
 /// The defects a 1.0.0 build follows on the chunked stack.
 const List<ModelDefect> api1ChunkedKnownDefects = [ConflictingChunkedWrite()];
 
+/// The table the release's [stack] follows, under the name every api gives it.
+List<ModelDefect> knownDefectsOfStack(String stack) =>
+    api1KnownDefectsFor(stack);
+
 /// The table the release's [stack] follows: the chunked table for `chunked`, the
 /// encrypted table for `encrypted`, the plain table for the rest.
 List<ModelDefect> api1KnownDefectsFor(String stack) => switch (stack) {

@@ -50,7 +50,7 @@ class FormatRow {
   const FormatRow({
     required this.owner,
     required this.number,
-    required this.tag,
+    required this.tags,
     required this.mark,
     required this.reason,
     required this.reader,
@@ -72,9 +72,9 @@ class FormatRow {
   /// every other owner.
   final List<String> stores;
 
-  /// The release tag whose real code writes this format, or null while no
-  /// release tag holds it.
-  final String? tag;
+  /// The release tag whose real code writes each minor of this format, by
+  /// minor number: empty while no release tag holds a minor.
+  final Map<int, String> tags;
   final String mark;
   final String reason;
   final String? reader;
@@ -138,6 +138,24 @@ String _string(Object? value, String where) {
   throw FormatException('$where must be a non-empty string');
 }
 
+/// A map of minor number (a key of text, as the YAML gives it) to a tag name.
+Map<int, String> _tags(Object? value, String where) {
+  final map = _map(value, where);
+  return {
+    for (final entry in map.entries)
+      () {
+        final minor = int.tryParse(entry.key);
+        if (minor == null || minor < 0) {
+          throw FormatException('$where: ${entry.key} is not a minor number');
+        }
+        return minor;
+      }(): _string(
+        entry.value,
+        '$where.${entry.key}',
+      ),
+  };
+}
+
 String? _nullableString(Object? value, String where) {
   if (value == null) return null;
   if (value is String && value.isNotEmpty) return value;
@@ -193,7 +211,7 @@ FormatRow _row(Object? value, int index) {
   _onlyKeys(map, const {
     'owner',
     'number',
-    'tag',
+    'tags',
     'mark',
     'reason',
     'reader',
@@ -205,8 +223,8 @@ FormatRow _row(Object? value, int index) {
   }, where);
   final number = map['number'];
   if (number is! int) throw FormatException('$where.number must be an int');
-  if (!map.containsKey('tag')) {
-    throw FormatException('$where.tag is required: a tag name, or null');
+  if (!map.containsKey('tags')) {
+    throw FormatException('$where.tags is required: a map of minor to tag');
   }
   final schema = map['schema'];
   if (schema != null && schema is! int) {
@@ -215,7 +233,7 @@ FormatRow _row(Object? value, int index) {
   return FormatRow(
     owner: _string(map['owner'], '$where.owner'),
     number: number,
-    tag: _nullableString(map['tag'], '$where.tag'),
+    tags: _tags(map['tags'], '$where.tags'),
     schema: schema as int?,
     stores: map.containsKey('stores')
         ? _strings(map['stores'], '$where.stores')

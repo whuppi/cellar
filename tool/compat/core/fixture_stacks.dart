@@ -4,10 +4,45 @@
 /// all read this one table.
 library;
 
+/// A release tag the committed fixtures cover: the api its code is driven through
+/// (`tool/compat/api_<api>`), its native stacks and its web stacks.
+final class CompatTag {
+  const CompatTag({
+    required this.api,
+    required this.stacks,
+    required this.webStacks,
+  });
+
+  final int api;
+  final List<String> stacks;
+  final List<String> webStacks;
+}
+
+/// The release tags with committed fixtures, by tag name. A release adds its row
+/// here with its api and stacks; the generators, the batteries and the guards read
+/// this table and nothing else about a tag.
+const Map<String, CompatTag> compatTags = {
+  'v1.0.0': CompatTag(
+    api: 1,
+    stacks: ['plain', 'chunked', 'encrypted', 'chunked64', 'chunkedEncrypted'],
+    webStacks: ['webPlain', 'webChunk64', 'webEncrypted', 'webRaw'],
+  ),
+};
+
 /// The stacks each release tag's fixtures cover, by tag name. A tag listed here
-/// has fixtures for every stack in its list, for every seed in [fixtureSeeds].
-const Map<String, List<String>> compatTagStacks = {
-  'v1.0.0': ['plain', 'chunked', 'encrypted', 'chunked64', 'chunkedEncrypted'],
+/// has fixtures for every stack in its list, for every seed of [seedsOf].
+final Map<String, List<String>> compatTagStacks = {
+  for (final entry in compatTags.entries) entry.key: entry.value.stacks,
+};
+
+/// The seeds of an api 2 tag, for every stack: 1 to 4 and 101 to 104.
+const List<int> apiTwoSeeds = [1, 2, 3, 4, 101, 102, 103, 104];
+
+/// The seeds [stack] holds under [tag]: the v1.0.0 sets of [stackSeeds] and
+/// [webStackSeeds] for api 1, [apiTwoSeeds] for api 2.
+List<int> seedsOf(String tag, String stack) => switch (compatTags[tag]!.api) {
+  1 => (stackSeeds[stack] ?? webStackSeeds[stack])!,
+  _ => apiTwoSeeds,
 };
 
 /// The seeds of the committed fixtures, 1 to 8, drawn by `fixtureOpMix`.
@@ -45,8 +80,8 @@ const int fixtureTotalOps = 300;
 /// The web stacks each release tag's IndexedDB fixtures cover, by tag name. The
 /// release's web code builds them (`tool/compat/runner_web`), and each is written
 /// as a dump, not a pack.
-const Map<String, List<String>> compatWebTagStacks = {
-  'v1.0.0': ['webPlain', 'webChunk64', 'webEncrypted', 'webRaw'],
+final Map<String, List<String>> compatWebTagStacks = {
+  for (final entry in compatTags.entries) entry.key: entry.value.webStacks,
 };
 
 /// The seeds each web stack's fixtures hold. `webRaw` writes one fixed set of raw

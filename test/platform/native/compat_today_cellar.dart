@@ -7,6 +7,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 
 import '../../../tool/compat/api_2/encryptor.dart';
+import '../../../tool/compat/api_2/part_folder.dart';
 import '../../../tool/compat/core/test_encryptor.dart';
 import '../../harness/fake_encryptor.dart';
 
@@ -55,6 +56,14 @@ import '../../harness/fake_encryptor.dart';
           ),
         ),
         [backend, oldStore, current],
+      );
+    // The part store a 2.x build wrote, unpacked into its records and parts and
+    // opened by today's PartStoreBackend.
+    case 'partStore':
+      final backend = PartStoreBackend(store: loadPartFolder(bucket));
+      return (
+        Cellar.withBackends({'default': backend}, defaultBucket: 'default'),
+        [backend],
       );
     case 'encrypted':
       final backend = FileSystemBackend(bucket);

@@ -113,7 +113,7 @@ Future<_Run> _cellarRun(String stack, int seed, String name) async {
       ? webEncryptedPlan(seed)
       : generateOps(seed, fixtureReleaseOps, mix: opMixOfSeed(seed));
   final model = ModelStore(
-    defects: api1KnownDefectsFor(stack),
+    defects: knownDefectsOfStack(stack),
     existingKeyOverwrites: stack.startsWith('web'),
   );
   final (store, cellar, databases) = await _openWeb(stack, name);
@@ -230,10 +230,12 @@ void main() {
         .split(',')
         .where((run) => run.isNotEmpty)
         .toSet();
+    final tag = settings['tag']! as String;
     final failures = <String>[];
     final saved = <String>[];
-    for (final stack in compatWebTagStacks['v1.0.0']!) {
-      for (final seed in webStackSeeds[stack]!) {
+    for (final stack in compatWebTagStacks[tag] ??
+        (throw StateError('CELLAR_COMPAT_TAG $tag is not in the table'))) {
+      for (final seed in seedsOf(tag, stack)) {
         final label = '$stack/$seed';
         if (only.isNotEmpty && !only.contains(label)) continue;
         final name = 'cellar_gen_${stack}_$seed';

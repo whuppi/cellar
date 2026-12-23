@@ -291,7 +291,7 @@ void main() {
             FormatRow(
               owner: 'sample',
               number: 2,
-              tag: null,
+              tags: {},
               mark: 'none',
               reason: 'sample',
               reader: null,

@@ -14,9 +14,9 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
-import '../../../tool/compat/api_1/known_defects.dart';
 import '../../../tool/compat/api_2/adapter.dart';
 import '../../../tool/compat/api_2/encryptor.dart';
+import '../../../tool/compat/known_defects_of.dart';
 import '../../../tool/compat/core/dump.dart';
 import '../../../tool/compat/core/fixture_plan.dart';
 import '../../../tool/compat/core/fixture_stacks.dart';
@@ -30,7 +30,7 @@ import '../../../tool/compat/web/idb_io.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/timeouts.dart';
 
-const String _fixtureRoot = 'test/fixtures/compat/v1.0.0';
+const String _fixtureRoot = 'test/fixtures/compat';
 
 /// One request to the VM side over the hybrid channel, and its reply.
 Future<dynamic> _ask(
@@ -58,9 +58,9 @@ Cellar _todayCellar(String stack, String name) {
   return Cellar.withBackends({'default': backing}, defaultBucket: 'default');
 }
 
-/// Checks one committed run of [stack] under [seed].
-Future<void> _checkRun(String stack, int seed) async {
-  final base = '$_fixtureRoot/$stack/seed_$seed';
+/// Checks one committed run of [stack] under [seed], written by [tag].
+Future<void> _checkRun(String tag, String stack, int seed) async {
+  final base = '$_fixtureRoot/$tag/$stack/seed_$seed';
   final channel = spawnHybridUri('../platform/web/idb_dump_hybrid.dart');
   final replies = StreamIterator<Object?>(channel.stream);
   try {
@@ -107,7 +107,7 @@ Future<void> _checkRun(String stack, int seed) async {
       }
       final webStack = stack.startsWith('web');
       final model = ModelStore(
-        defects: api1KnownDefectsFor(stack),
+        defects: knownDefectsOf(tag, stack),
         existingKeyOverwrites: webStack,
       );
       // The release's ops, then the ops today continues with: the encrypted runs
@@ -170,15 +170,17 @@ Future<void> _checkRun(String stack, int seed) async {
 /// Runs the battery over every web fixture the generator wrote.
 void registerCompatWebFixturesBattery() {
   group('today opens every IndexedDB store the release wrote', () {
-    for (final stack in compatWebTagStacks['v1.0.0']!) {
-      for (final seed in webStackSeeds[stack]!) {
-        test(
-          '$stack/$seed: opened, equal to the model, and the next ops agree',
-          () {
-            return _checkRun(stack, seed);
-          },
-          timeout: t(60),
-        );
+    for (final tag in compatWebTagStacks.keys) {
+      for (final stack in compatWebTagStacks[tag]!) {
+        for (final seed in seedsOf(tag, stack)) {
+          test(
+            '$tag $stack/$seed: opened, equal to the model, and the next ops agree',
+            () {
+              return _checkRun(tag, stack, seed);
+            },
+            timeout: t(60),
+          );
+        }
       }
     }
   });

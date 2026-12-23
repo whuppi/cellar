@@ -89,7 +89,7 @@ List<String> indexedDbSchemaProblems({
       );
     }
     final released = _releasedStores[schema];
-    if (row.tag != null &&
+    if (row.tags.isNotEmpty &&
         released != null &&
         !_sameNames(row.stores, released)) {
       problems.add(
@@ -183,7 +183,7 @@ void main() {
         FormatRow(
           owner: 'indexed_db',
           number: 1,
-          tag: 'v1.0.0',
+          tags: {0: 'v1.0.0'},
           mark: '',
           reason: '',
           reader: null,
@@ -196,7 +196,7 @@ void main() {
         FormatRow(
           owner: 'indexed_db',
           number: 2,
-          tag: null,
+          tags: {},
           mark: '',
           reason: '',
           reader: null,
@@ -240,7 +240,7 @@ void main() {
         FormatRow(
           owner: 'indexed_db',
           number: 1,
-          tag: 'v1.0.0',
+          tags: {0: 'v1.0.0'},
           mark: '',
           reason: '',
           reader: null,

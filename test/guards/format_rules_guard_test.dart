@@ -303,15 +303,15 @@ void main() {
   test('F10: every format a release tag\'s code writes has stores written by '
       'that code', () {
     for (final row in loadFormatsTable().formats) {
-      final tag = row.tag;
-      if (tag == null) continue;
-      expect(
-        row.fixtures.where((folder) => folder.contains('/compat/$tag/')),
-        isNotEmpty,
-        reason:
-            '${row.owner} format ${row.number} was released with $tag, so its '
-            'fixtures hold a folder of test/fixtures/compat/$tag/',
-      );
+      for (final tag in row.tags.values) {
+        expect(
+          row.fixtures.where((folder) => folder.contains('/compat/$tag/')),
+          isNotEmpty,
+          reason:
+              '${row.owner} format ${row.number} was released with $tag, so its '
+              'fixtures hold a folder of test/fixtures/compat/$tag/',
+        );
+      }
     }
   });
 

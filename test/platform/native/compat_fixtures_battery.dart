@@ -15,8 +15,8 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
     show ChunkedBackendUpgrade, chunkedBackendUpgradeDrained;
 import 'package:test/test.dart';
 
-import '../../../tool/compat/api_1/known_defects.dart';
 import '../../../tool/compat/api_2/adapter.dart';
+import '../../../tool/compat/known_defects_of.dart';
 import '../../../tool/compat/core/dump.dart';
 import '../../../tool/compat/core/fixture_plan.dart';
 import '../../../tool/compat/core/fixture_stacks.dart';
@@ -72,7 +72,7 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
     File('$dir/seed_$seed.cellarpack.gz').readAsBytesSync(),
   );
   final ops = generateOps(seed, fixtureTotalOps, mix: opMixOfSeed(seed));
-  final model = ModelStore(defects: api1KnownDefectsFor(stack));
+  final model = ModelStore(defects: knownDefectsOf(tag, stack));
 
   // The release's answers and dump, through the table it follows.
   final answers = (record['answers']! as List<Object?>)
@@ -218,6 +218,7 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
 
 /// The stacks whose committed fixtures the battery checks.
 const Set<String> _checkedStacks = {
+  'partStore',
   'plain',
   'encrypted',
   'chunked',
@@ -231,7 +232,7 @@ void registerCompatFixturesTests() {
       for (final stack in compatTagStacks[tag]!.where(
         _checkedStacks.contains,
       )) {
-        for (final seed in stackSeeds[stack]!) {
+        for (final seed in seedsOf(tag, stack)) {
           test(
             '$tag $stack seed $seed: the release wrote ops 0 to '
             '${fixtureReleaseOps - 1}, today reads them and continues to '

@@ -44,10 +44,10 @@ final class FixtureJob {
 }
 
 /// Every committed run, in order: each tag, each stack of it in
-/// `compatTagStacks`, each seed of that stack in `stackSeeds`.
+/// `compatTagStacks`, each seed of that stack under that tag (`seedsOf`).
 List<FixtureJob> fixturePlan() => [
   for (final tag in compatTagStacks.keys)
     for (final stack in compatTagStacks[tag]!)
-      for (final seed in stackSeeds[stack]!)
+      for (final seed in seedsOf(tag, stack))
         FixtureJob(tag, stack, seed, mixNameOfSeed(seed)),
 ];

@@ -20,7 +20,7 @@ import '../lib/core/test_encryptor.dart';
 /// decrypts back. The battery compares this line with the same check of today's
 /// encryptor, so both builds must write the same bytes.
 Future<void> encryptCheck() async {
-  const encryptor = TestFileEncryptorV1();
+  final encryptor = checkEncryptor();
   final entries = <Map<String, Object?>>[];
   for (final plain in testEncryptorCheckInputs()) {
     final whole = await encryptor.encryptBytes(plain, testEncryptionKey);
@@ -84,7 +84,7 @@ Future<void> main(List<String> args) async {
   }
   // The model follows the table's defects, so each op that meets one is marked
   // in the RunLog with the defect's id; the run goes on.
-  final model = ModelStore(defects: api1KnownDefectsFor(stack));
+  final model = ModelStore(defects: knownDefectsOfStack(stack));
   final store = await openCompatStore(folder, stack);
   try {
     // CELLAR_COMPAT_HEAD=<key> prints the head of one key and stops, with no ops

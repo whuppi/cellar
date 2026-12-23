@@ -21,6 +21,12 @@ tag="$1"
 out="$2"
 
 here="$(cd "$(dirname "$0")" && pwd)"
+# The tag's api, from its row of the table (tool/compat/core/fixture_stacks.dart).
+api="$(grep -A3 "^  '$tag': CompatTag(" "$here/../core/fixture_stacks.dart" | sed -n 's/.*api: \([0-9]*\),.*/\1/p' | sed -n 1p)"
+if [ "$api" != "1" ]; then
+  echo "run_compat_web.sh: the web driver builds api 1 only; tag $tag has api ${api:-none}" >&2
+  exit 2
+fi
 repo="$(cd "$here/../../.." && pwd)"
 scratch="${CELLAR_COMPAT_SCRATCH:?set CELLAR_COMPAT_SCRATCH to a scratch folder}"
 scratch="$(cd "$scratch" && pwd)"
@@ -74,4 +80,4 @@ else
   echo "pub get: online" >&2
 fi
 
-CELLAR_COMPAT_OUT="$out" "$sdk_dart" test -p chrome test/generate_test.dart
+CELLAR_COMPAT_OUT="$out" CELLAR_COMPAT_TAG="$tag" "$sdk_dart" test -p chrome test/generate_test.dart

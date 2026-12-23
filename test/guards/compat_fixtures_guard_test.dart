@@ -22,7 +22,7 @@ import 'formats_table.dart';
 
 const _root = 'test/fixtures/compat';
 const _maxPack = 512 * 1024;
-const _maxFolder = 8 * 1024 * 1024;
+const _maxFolder = 4 * 1024 * 1024;
 
 /// The file endings the fixture folder may hold: each is counted by the size caps.
 const _counted = ['.cellarpack.gz', '.idb.json.gz', '.json'];
@@ -90,15 +90,16 @@ void main() {
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
 
-  test('each pack is at most 512 KiB, the whole folder at most 8 MiB', () {
-    var total = 0;
+  test('each pack is at most 512 KiB, each tag folder at most 4 MiB', () {
+    final totals = <String, int>{};
     var largest = 0;
     var largestPath = '';
     final problems = <String>[];
     for (final entity in Directory(_root).listSync(recursive: true)) {
       if (entity is! File) continue;
       final size = entity.lengthSync();
-      total += size;
+      final tag = entity.uri.pathSegments[entity.uri.pathSegments.length - 3];
+      totals[tag] = (totals[tag] ?? 0) + size;
       if (!_counted.any(entity.path.endsWith)) {
         problems.add('${entity.path} is a file no rule counts');
       }
@@ -113,12 +114,16 @@ void main() {
         }
       }
     }
-    if (total > _maxFolder) {
-      problems.add('the folder is $total bytes, over $_maxFolder');
+    for (final tag in totals.keys) {
+      if (totals[tag]! > _maxFolder) {
+        problems.add(
+          'the $tag folder is ${totals[tag]} bytes, over $_maxFolder',
+        );
+      }
     }
     print(
-      'compat fixtures: $total bytes in total; largest pack $largest bytes '
-      '($largestPath)',
+      'compat fixtures: ${totals.map((t, b) => MapEntry(t, '$b bytes')).toString()}; '
+      'largest pack $largest bytes ($largestPath)',
     );
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
@@ -127,10 +132,14 @@ void main() {
     final problems = <String>[];
     for (final tag in compatWebTagStacks.keys) {
       for (final stack in compatWebTagStacks[tag]!) {
-        for (final seed in webStackSeeds[stack]!) {
+        for (final seed in seedsOf(tag, stack)) {
           for (final ext in const ['idb.json.gz', 'json']) {
             final path = '$_root/$tag/$stack/seed_$seed.$ext';
-            if (!File(path).existsSync()) problems.add('missing $path');
+            if (!File(path).existsSync()) {
+              problems.add(
+                'missing $path: run `make compat-web-fixtures TAG=$tag`',
+              );
+            }
           }
         }
       }
@@ -143,23 +152,28 @@ void main() {
     final table = loadFormatsTable();
     final named = {
       for (final row in table.formats)
-        if (row.tag != null) row.tag!,
+        for (final tag in row.tags.values) tag,
     };
     final problems = <String>[];
     for (final tag in named) {
       final stacks = compatTagStacks[tag];
       if (stacks == null) {
         problems.add(
-          '$tag is named by tool/formats.yaml but has no entry in '
-          'compatTagStacks',
+          '$tag is named by tool/formats.yaml but has no row in compatTags '
+          '(tool/compat/core/fixture_stacks.dart): add its api and stacks there, '
+          'then run `make compat-fixtures TAG=$tag`',
         );
         continue;
       }
       for (final stack in stacks) {
-        for (final seed in stackSeeds[stack]!) {
+        for (final seed in seedsOf(tag, stack)) {
           for (final ext in const ['cellarpack.gz', 'json']) {
             final path = '$_root/$tag/$stack/seed_$seed.$ext';
-            if (!File(path).existsSync()) problems.add('missing $path');
+            if (!File(path).existsSync()) {
+              problems.add(
+                'missing $path: run `make compat-fixtures TAG=$tag`',
+              );
+            }
           }
         }
       }
