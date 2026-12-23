@@ -3,7 +3,8 @@ import 'dart:js_interop';
 
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_ranges.dart';
-import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
+    show OldObjectsPage;
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
@@ -51,13 +52,16 @@ final class ObjectListing {
       final range = keysUnder(prefix, after: after);
       final keysReq = objects.getAllKeys(range, limit);
       final valuesReq = objects.getAll(range, limit);
-      final oldPage = rung?.pageIn(tx, prefix, after: after, limit: limit);
+      final oldPage = rung == null ? null : Completer<OldObjectsPage>();
+      if (oldPage != null) {
+        rung!.pageIn(tx, prefix, after: after, limit: limit, into: oldPage);
+      }
       // One wait for every request of the transaction: when it aborts, the
       // wait throws the one error, and no request's error goes unheard.
       final replies = await Future.wait<Object?>([
         readRequest(keysReq, prefix),
         readRequest(valuesReq, prefix),
-        ?oldPage,
+        ?oldPage?.future,
       ]);
       final dartKeys = (replies[0]! as JSArray<JSAny?>).toDart;
       final dartValues = (replies[1]! as JSArray<JSAny?>).toDart;
@@ -72,9 +76,7 @@ final class ObjectListing {
           info: withInfo ? info : null,
         );
       }
-      final found = oldPage == null
-          ? null
-          : replies[2]! as ({List<OldObject> scanned, List<OldObject> probed});
+      final found = oldPage == null ? null : replies[2]! as OldObjectsPage;
       final oldInfo = <String, ObjectInfo>{
         if (found != null)
           for (final object in [...found.scanned, ...found.probed])

@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_tx_views.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart' show probePrefixesOf;
@@ -47,6 +48,10 @@ Future<void> Function(String key)? debugBeforeOldMoveCommit;
 /// tests.
 @visibleForTesting
 Future<void> Function(String key)? debugAfterOldMoveCommit;
+
+/// The old objects of one page of a listing: those the readers scanned, and
+/// those found under the prefixes of the last one.
+typedef OldObjectsPage = ({List<OldObject> scanned, List<OldObject> probed});
 
 /// How a move of an old object ended. See [OldObjectsEngine.moveNow].
 enum OldMove {
@@ -180,7 +185,7 @@ final class OldObjectsEngine {
       'readonly',
     );
     final completer = Completer<OldObject?>();
-    final oldTx = _ReadOldTx(tx, reader.spaces.toSet(), (error, stack) {
+    final oldTx = ReadOldTx(tx, reader.spaces.toSet(), (error, stack) {
       if (!completer.isCompleted) completer.completeError(error, stack);
     });
     try {
@@ -215,7 +220,7 @@ final class OldObjectsEngine {
         return;
       }
       final reader = _readers[index++];
-      reader.findIn(_ScopedOldTx(tx, reader.spaces), key, (object) {
+      reader.findIn(ScopedOldTx(tx, reader.spaces), key, (object) {
         if (object != null) {
           then((reader: reader, object: object));
           return;
@@ -262,7 +267,7 @@ final class OldObjectsEngine {
         return;
       }
       final reader = _readers[index++];
-      reader.firstUnderIn(_ScopedOldTx(tx, reader.spaces), prefix, (key) {
+      reader.firstUnderIn(ScopedOldTx(tx, reader.spaces), prefix, (key) {
         if (key != null) {
           then(key);
           return;
@@ -281,28 +286,29 @@ final class OldObjectsEngine {
   /// transaction over the current store and the old spaces. Each reader's
   /// first [limit] objects with a key after [after], in record order, and the
   /// objects held under the proper prefixes of its last one: the candidates
-  /// the page's merge needs (see `mergePageKeys`).
-  Future<({List<OldObject> scanned, List<OldObject> probed})> pageIn(
+  /// the page's merge needs (see `mergePageKeys`). Every request is placed from
+  /// the answer of the one before it, inside the transaction, and [into] gets the
+  /// page or the first error.
+  void pageIn(
     web.IDBTransaction tx,
     String prefix, {
     String? after,
     required int limit,
+    required Completer<OldObjectsPage> into,
   }) {
-    final done =
-        Completer<({List<OldObject> scanned, List<OldObject> probed})>();
-    final oldTx = _ReadOldTx(tx, spaces.toSet(), (error, stack) {
-      if (!done.isCompleted) done.completeError(error, stack);
+    final oldTx = ReadOldTx(tx, spaces.toSet(), (error, stack) {
+      if (!into.isCompleted) into.completeError(error, stack);
     });
     final scanned = <OldObject>[];
     final probed = <OldObject>[];
     var readerAt = 0;
     void nextReader() {
       if (readerAt >= _readers.length) {
-        done.complete((scanned: scanned, probed: probed));
+        into.complete((scanned: scanned, probed: probed));
         return;
       }
       final reader = _readers[readerAt++];
-      final scope = _ScopedOldTx(oldTx, reader.spaces);
+      final scope = ScopedOldTx(oldTx, reader.spaces);
       reader.scanIn(
         scope,
         prefix,
@@ -337,7 +343,6 @@ final class OldObjectsEngine {
     }
 
     nextReader();
-    return done.future;
   }
 
   /// Up to [limit] records held under [prefix] after [after] in the readers'
@@ -371,7 +376,7 @@ final class OldObjectsEngine {
   /// the main path's transaction.
   void reapIn(OldTx tx, String key) {
     for (final reader in _readers) {
-      reader.reapIn(_ScopedOldTx(tx, reader.spaces), key);
+      reader.reapIn(ScopedOldTx(tx, reader.spaces), key);
     }
   }
 
@@ -381,7 +386,7 @@ final class OldObjectsEngine {
       if (found == null) return;
       final reader = found.reader;
       final object = found.object;
-      final readerTx = _ScopedOldTx(tx, reader.spaces);
+      final readerTx = ScopedOldTx(tx, reader.spaces);
       reader.removeIn(readerTx, object, (removed) {
         if (removed) reader.reclaim(readerTx, object);
       });
@@ -392,7 +397,7 @@ final class OldObjectsEngine {
   /// path's transaction.
   void removeUnderIn(OldTx tx, String prefix) {
     for (final reader in _readers) {
-      reader.removeUnderIn(_ScopedOldTx(tx, reader.spaces), prefix);
+      reader.removeUnderIn(ScopedOldTx(tx, reader.spaces), prefix);
     }
   }
 
@@ -571,7 +576,7 @@ final class OldObjectsEngine {
                 ),
                 key.toJS,
               );
-              final readerTx = _ScopedOldTx(tx, reader.spaces);
+              final readerTx = ScopedOldTx(tx, reader.spaces);
               reader.removeIn(readerTx, first, (removed) {
                 if (!removed) {
                   tx.fail(PreconditionFailedError(key, expected: first.etag));
@@ -664,122 +669,5 @@ final class OldObjectsEngine {
         );
       }
     }
-  }
-}
-
-/// An [OldTx] view that returns stores only from its reader's spaces; every
-/// reader call sees one of these, so a reader that asks for another layout's
-/// store gets an error before the browser sees the request (wall 12).
-final class _ScopedOldTx implements OldTx {
-  _ScopedOldTx(this._inner, List<String> spaces) : _spaces = spaces.toSet();
-
-  final OldTx _inner;
-  final Set<String> _spaces;
-
-  @override
-  web.IDBObjectStore store(String name) {
-    if (!_spaces.contains(name)) {
-      throw StateError('the reader asked for a store outside its spaces');
-    }
-    return _inner.store(name);
-  }
-
-  @override
-  void put(String store, JSAny? value, JSAny key) {
-    _checkSpace(store);
-    _inner.put(store, value, key);
-  }
-
-  @override
-  void delete(String store, JSAny key) {
-    _checkSpace(store);
-    _inner.delete(store, key);
-  }
-
-  @override
-  void deletePrefix(String store, String prefix, web.IDBKeyRange range) {
-    _checkSpace(store);
-    _inner.deletePrefix(store, prefix, range);
-  }
-
-  @override
-  void clear(String store) {
-    _checkSpace(store);
-    _inner.clear(store);
-  }
-
-  @override
-  void deleteAt(String store, web.IDBCursorWithValue cursor) {
-    _checkSpace(store);
-    _inner.deleteAt(store, cursor);
-  }
-
-  void _checkSpace(String name) {
-    if (!_spaces.contains(name)) {
-      throw StateError('the reader asked for a store outside its spaces');
-    }
-  }
-
-  @override
-  void read(web.IDBRequest request, void Function(JSAny? value) then) =>
-      _inner.read(request, then);
-
-  @override
-  void fail(Object error) => _inner.fail(error);
-}
-
-final class _ReadOldTx implements OldTx {
-  _ReadOldTx(this._tx, this._spaces, this._onError);
-
-  final web.IDBTransaction _tx;
-  final Set<String> _spaces;
-  final void Function(Object error, StackTrace stack) _onError;
-
-  @override
-  web.IDBObjectStore store(String name) {
-    if (!_spaces.contains(name)) {
-      throw StateError('the reader asked for a store outside its spaces');
-    }
-    return _tx.objectStore(name);
-  }
-
-  /// A read transaction writes nothing: a write through it is a bug in cellar.
-  Never _readOnly(String call) =>
-      throw StateError('$call writes through a read transaction');
-
-  @override
-  void put(String store, JSAny? value, JSAny key) => _readOnly('put');
-
-  @override
-  void delete(String store, JSAny key) => _readOnly('delete');
-
-  @override
-  void deletePrefix(String store, String prefix, web.IDBKeyRange range) =>
-      _readOnly('deletePrefix');
-
-  @override
-  void clear(String store) => _readOnly('clear');
-
-  @override
-  void deleteAt(String store, web.IDBCursorWithValue cursor) =>
-      _readOnly('deleteAt');
-
-  @override
-  void read(web.IDBRequest request, void Function(JSAny? value) then) {
-    request.onsuccess = ((web.Event _) {
-      try {
-        then(request.result);
-      } catch (error, stack) {
-        _onError(error, stack);
-      }
-    }).toJS;
-    request.onerror = ((web.Event _) {
-      _onError(StateError('request failed'), StackTrace.current);
-    }).toJS;
-  }
-
-  @override
-  void fail(Object error) {
-    _onError(error, StackTrace.current);
   }
 }

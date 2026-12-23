@@ -49,13 +49,13 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show nameOf, parentOf;
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
+import 'package:cellar/src/backends/file_system/format/names_tree.dart';
+import 'package:cellar/src/backends/file_system/format/plain_names.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
     show FolderEntry, isGoneNow;
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/contract/durability.dart';
-import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
-import 'package:cellar/src/rules/reserved_key_names.dart'
-    show sidecarSuffix, tombstoneSuffix, writeTempSuffix;
+import 'package:cellar/src/rules/reserved_key_names.dart' show sidecarSuffix;
 
 /// How many renames pass between two progress notices.
 const int namesRungNoticeEvery = 5000;
@@ -70,6 +70,8 @@ final class FileSystemNamesRung {
     this.onNotice,
     this.noticeEvery = namesRungNoticeEvery,
   });
+
+  late final NamesTree _tree = NamesTree(os: os, durability: durability);
 
   /// The operating system behind the format's door.
   final SpecCheckedFileSystemOs os;
@@ -104,12 +106,10 @@ final class FileSystemNamesRung {
   /// The first failure of the rung, of any kind, or null when none came.
   FileSystemException? firstError;
 
-  bool _vanished = false;
-
   /// Whether a folder the rung listed was gone: its listing was empty because
   /// it had vanished, not because it was empty. The rung's answer is then no
   /// answer for the whole store, so no mark may follow it.
-  bool get vanished => _vanished;
+  bool get vanished => _tree.vanished;
 
   /// How many names one rename refused without stopping the rung.
   int get failures => _failures;
@@ -119,9 +119,11 @@ final class FileSystemNamesRung {
   /// reads it with the pieces before it.
   static bool looksPlain(FolderEntry entry) {
     final name = nameOf(entry.path);
-    if (name.startsWith('!-') || _isPiece(name)) return false;
-    if (!entry.isFile) return _isPlainFolder(name);
-    return _isSidecar(name) ? _isPlainOrphanSidecar(name) : _isPlainFile(name);
+    if (name.startsWith('!-') || PlainNames.isPiece(name)) return false;
+    if (!entry.isFile) return PlainNames.isPlainFolder(name);
+    return PlainNames.isSidecar(name)
+        ? PlainNames.isPlainOrphanSidecar(name)
+        : PlainNames.isPlainFile(name);
   }
 
   /// How many names are plain under the bucket. Reads only.
@@ -152,7 +154,7 @@ final class FileSystemNamesRung {
     required bool inPiece,
     required Map<String, String> kept,
   }) async {
-    final entries = await _list(actualDir);
+    final entries = await _tree.list(actualDir);
     final names = {
       for (final entry in entries)
         if (entry.isFile) nameOf(entry.path),
@@ -177,12 +179,12 @@ final class FileSystemNamesRung {
     };
     for (final entry in entries) {
       final name = nameOf(entry.path);
-      if (_isLeftAlone(name)) continue;
+      if (PlainNames.isLeftAlone(name)) continue;
       // The entries of a pair are above; its own names are none.
       if (entry.isFile && paired.contains(name)) continue;
       final actual = '$actualDir/$name';
       if (!entry.isFile) {
-        if (_isPiece(name)) {
+        if (PlainNames.isPiece(name)) {
           await _keptIn(
             actual,
             '$canonicalDir/$name',
@@ -192,7 +194,7 @@ final class FileSystemNamesRung {
           );
           continue;
         }
-        final plain = !inPiece && _isPlainFolder(name);
+        final plain = !inPiece && PlainNames.isPlainFolder(name);
         final canonical = plain
             ? '$canonicalDir/${fsnames.pathOf(name).join('/')}'
             : '$canonicalDir/$name';
@@ -212,15 +214,15 @@ final class FileSystemNamesRung {
       }
       final plain = inPiece
           ? false
-          : _isSidecar(name)
-          ? _isPlainOrphanSidecar(name)
-          : _isPlainFile(name);
+          : PlainNames.isSidecar(name)
+          ? PlainNames.isPlainOrphanSidecar(name)
+          : PlainNames.isPlainFile(name);
       if (!plain && !below) continue;
       final String canonical;
       if (!plain) {
         canonical = '$canonicalDir/$name';
-      } else if (_isSidecar(name)) {
-        final pieces = _piecesOf(_bodyOf(name));
+      } else if (PlainNames.isSidecar(name)) {
+        final pieces = _piecesOf(PlainNames.bodyOf(name));
         final last = '${pieces.last}$sidecarSuffix';
         canonical =
             '$canonicalDir/${[...pieces.sublist(0, pieces.length - 1), last].join('/')}';
@@ -314,7 +316,7 @@ final class FileSystemNamesRung {
   // the rename happens there alone; the folder is flushed with phase 1.
   Future<void> _pairsPhase(String dir) async {
     final names = {
-      for (final entry in await _list(dir))
+      for (final entry in await _tree.list(dir))
         if (entry.isFile) nameOf(entry.path),
     };
     final pairs = await _pairsIn(dir, names);
@@ -329,7 +331,7 @@ final class FileSystemNamesRung {
           ..add('$dir/$sidecar');
       }
     }
-    for (final sub in await _foldersOf(dir)) {
+    for (final sub in await _tree.foldersOf(dir)) {
       await _pairsPhase(sub.path);
     }
   }
@@ -341,8 +343,8 @@ final class FileSystemNamesRung {
     if (!os.dropsTrailingDots) return const {};
     final claims = <String, List<String>>{};
     for (final name in names) {
-      if (!_isSidecar(name) || _isLeftAlone(name)) continue;
-      final segment = _bodyOf(name);
+      if (!PlainNames.isSidecar(name) || PlainNames.isLeftAlone(name)) continue;
+      final segment = PlainNames.bodyOf(name);
       final stored = _withoutTrailingDots(segment);
       if (stored != segment) claims.putIfAbsent(stored, () => []).add(segment);
     }
@@ -379,15 +381,15 @@ final class FileSystemNamesRung {
   Future<Map<String, String>> _pairsIn(String dir, Set<String> names) async {
     final lone = <String, String>{
       for (final name in names)
-        if (_isSidecar(name) &&
-            !_isLeftAlone(name) &&
-            !names.contains(_bodyOf(name)))
-          _bodyOf(name).toLowerCase(): name,
+        if (PlainNames.isSidecar(name) &&
+            !PlainNames.isLeftAlone(name) &&
+            !names.contains(PlainNames.bodyOf(name)))
+          PlainNames.bodyOf(name).toLowerCase(): name,
     };
     if (lone.isEmpty) return const {};
     final pairs = <String, String>{};
     for (final body in names) {
-      if (_isSidecar(body) || _isLeftAlone(body)) continue;
+      if (PlainNames.isSidecar(body) || PlainNames.isLeftAlone(body)) continue;
       final sidecar = lone[body.toLowerCase()];
       if (sidecar == null || names.contains('$body$sidecarSuffix')) continue;
       if (await os.fileExists('$dir/$body$sidecarSuffix')) {
@@ -400,7 +402,7 @@ final class FileSystemNamesRung {
   // Phase 0: folders, top down. A folder whose target exists stays: the next
   // phases take its content over.
   Future<void> _foldersPhase(String src, String dst) async {
-    for (final sub in await _foldersOf(src)) {
+    for (final sub in await _tree.foldersOf(src)) {
       if (_stopped != null) return;
       if (src == dst && !sub.plain) {
         await _foldersPhase(sub.path, sub.path);
@@ -411,7 +413,7 @@ final class FileSystemNamesRung {
       var target = '';
       var renamed = false;
       final done = await _attempt(() async {
-        final parent = await _folderFor(
+        final parent = await _tree.folderFor(
           dst,
           sub.pieces.sublist(0, sub.pieces.length - 1),
         );
@@ -440,7 +442,7 @@ final class FileSystemNamesRung {
 
   // Phase 1: a body with no sidecar beside it takes its target's sidecar away.
   Future<void> _stalePhase(String src, String dst) async {
-    final entries = await _list(src);
+    final entries = await _tree.list(src);
     final names = {for (final entry in entries) nameOf(entry.path)};
     final dotted = await _dottedIn(names, dst);
     for (final entry in entries) {
@@ -450,7 +452,7 @@ final class FileSystemNamesRung {
       if (names.contains('$name$sidecarSuffix')) continue;
       if (dotted.containsKey(name)) continue;
       final pieces = _piecesOf(name);
-      final dir = await _existingFolder(
+      final dir = await _tree.existingFolder(
         dst,
         pieces.sublist(0, pieces.length - 1),
       );
@@ -464,14 +466,14 @@ final class FileSystemNamesRung {
         _touched.add(dir);
       }, gated: false);
     }
-    for (final child in await _children(src, dst)) {
+    for (final child in await _tree.children(src, dst)) {
       await _stalePhase(child.src, child.dst);
     }
   }
 
   // Phase 2: every body that moves is renamed over its target.
   Future<void> _bodiesPhase(String src, String dst) async {
-    final entries = await _list(src);
+    final entries = await _tree.list(src);
     final dotted = await _dottedIn({
       for (final entry in entries)
         if (entry.isFile) nameOf(entry.path),
@@ -486,7 +488,10 @@ final class FileSystemNamesRung {
           ? _piecesOf(name)
           : fsnames.pathOf(segment);
       final moved = await _attempt(() async {
-        final dir = await _folderFor(dst, pieces.sublist(0, pieces.length - 1));
+        final dir = await _tree.folderFor(
+          dst,
+          pieces.sublist(0, pieces.length - 1),
+        );
         final target = '$dir/${pieces.last}';
         if (await os.folderExists(target)) {
           throw FileSystemException('a folder holds the name', target);
@@ -500,28 +505,31 @@ final class FileSystemNamesRung {
           ..add('$src/$segment$sidecarSuffix');
       }
     }
-    for (final child in await _children(src, dst)) {
+    for (final child in await _tree.children(src, dst)) {
       await _bodiesPhase(child.src, child.dst);
     }
   }
 
   // Phase 3: every sidecar whose body has moved is renamed over its target.
   Future<void> _sidecarsPhase(String src, String dst) async {
-    final entries = await _list(src);
+    final entries = await _tree.list(src);
     final names = {for (final entry in entries) nameOf(entry.path)};
     for (final entry in entries) {
       final name = nameOf(entry.path);
-      if (!entry.isFile || !_isSidecar(name)) continue;
-      final body = _bodyOf(name);
+      if (!entry.isFile || !PlainNames.isSidecar(name)) continue;
+      final body = PlainNames.bodyOf(name);
       if (names.contains(body) || !_bodyMoves(body, src, dst)) continue;
       if (_paired.contains('$src/$name')) continue;
       final pieces = _piecesOf(body);
       await _attempt(() async {
-        final dir = await _folderFor(dst, pieces.sublist(0, pieces.length - 1));
+        final dir = await _tree.folderFor(
+          dst,
+          pieces.sublist(0, pieces.length - 1),
+        );
         await _moveFile(src, name, dir, '${pieces.last}$sidecarSuffix');
       });
     }
-    for (final child in await _children(src, dst)) {
+    for (final child in await _tree.children(src, dst)) {
       await _sidecarsPhase(child.src, child.dst);
     }
   }
@@ -530,9 +538,9 @@ final class FileSystemNamesRung {
   // a file that is not the store's (a stranger, a write temp) stays: no key
   // names it, so no listing enters it.
   Future<void> _removeMergedPhase(String src, String dst) async {
-    for (final child in await _children(src, dst)) {
+    for (final child in await _tree.children(src, dst)) {
       await _removeMergedPhase(child.src, child.dst);
-      if (child.src == child.dst || (await _list(child.src)).isNotEmpty) {
+      if (child.src == child.dst || (await _tree.list(child.src)).isNotEmpty) {
         continue;
       }
       await _attempt(() async {
@@ -577,101 +585,25 @@ final class FileSystemNamesRung {
   Future<bool> _isOneFile(String a, String b) async =>
       await os.fileExists(b) && await os.sameFile(a, b);
 
-  /// The folders of [src] that a phase walks into, each with the folder its
-  /// content goes to under [dst]; a folder that is in place goes to itself.
-  Future<List<({String src, String dst})>> _children(
-    String src,
-    String dst,
-  ) async {
-    final children = <({String src, String dst})>[];
-    for (final sub in await _foldersOf(src)) {
-      if (src == dst && !sub.plain) {
-        children.add((src: sub.path, dst: sub.path));
-        continue;
-      }
-      final to = await _existingFolder(dst, sub.pieces);
-      if (to != null) children.add((src: sub.path, dst: to));
-    }
-    return children;
-  }
-
-  /// The folders of keys in [dir]. A split name is one folder: its path runs
-  /// through its pieces, so what lies in it is walked like any other content.
-  Future<List<({String path, List<String> pieces, bool plain})>> _foldersOf(
-    String dir, [
-    List<String> before = const [],
-  ]) async {
-    final folders = <({String path, List<String> pieces, bool plain})>[];
-    for (final entry in await _list(dir)) {
-      if (entry.isFile) continue;
-      final name = nameOf(entry.path);
-      final path = '$dir/$name';
-      final names = [...before, name];
-      if (_isPiece(name)) {
-        folders.addAll(await _foldersOf(path, names));
-      } else if (before.isNotEmpty) {
-        if (fsnames.segmentOf(names) != null) {
-          folders.add((path: path, pieces: names, plain: false));
-        }
-      } else if (!_isStranger(name)) {
-        final plain = _isPlainFolder(name);
-        folders.add((
-          path: path,
-          pieces: plain ? fsnames.pathOf(name) : names,
-          plain: plain,
-        ));
-      }
-    }
-    return folders;
-  }
-
-  /// The folder [pieces] makes under [dir], created where it is missing. Each
-  /// folder created is flushed before anything is renamed into it, so its name
-  /// is on the disk first.
-  Future<String> _folderFor(String dir, List<String> pieces) async {
-    var current = dir;
-    for (final piece in pieces) {
-      final next = '$current/$piece';
-      if (await os.fileExists(next)) {
-        throw FileSystemException('a file holds the name', next);
-      }
-      if (!await os.folderExists(next)) {
-        await os.createFolder(next);
-        await os.flush(files: const [], folders: [current], level: durability);
-      }
-      current = next;
-    }
-    return current;
-  }
-
-  /// The folder [pieces] names under [dir], or null when one of them is missing.
-  Future<String?> _existingFolder(String dir, List<String> pieces) async {
-    var current = dir;
-    for (final piece in pieces) {
-      current = [current, piece].join('/');
-      if (!await os.folderExists(current)) return null;
-    }
-    return current;
-  }
-
   /// Counts the plain names under [dir]: bodies, orphan sidecars and folders.
   Future<int> _countIn(String dir) async {
     var count = 0;
-    final entries = await _list(dir);
+    final entries = await _tree.list(dir);
     final names = {for (final entry in entries) nameOf(entry.path)};
     for (final entry in entries) {
       final name = nameOf(entry.path);
       if (entry.isFile) {
-        if (_isSidecar(name)) {
-          if (!names.contains(_bodyOf(name)) && _isPlainOrphanSidecar(name)) {
+        if (PlainNames.isSidecar(name)) {
+          if (!names.contains(PlainNames.bodyOf(name)) &&
+              PlainNames.isPlainOrphanSidecar(name)) {
             count++;
           }
-        } else if (_isPlainFile(name)) {
+        } else if (PlainNames.isPlainFile(name)) {
           count++;
         }
       }
     }
-    for (final sub in await _foldersOf(dir)) {
+    for (final sub in await _tree.foldersOf(dir)) {
       if (sub.plain && !await _isLeftover(sub.path, dir, sub.pieces)) count++;
       count += await _countIn(sub.path);
     }
@@ -685,15 +617,19 @@ final class FileSystemNamesRung {
   /// Whether the plain folder at [path] is what a finished merge leaves: its
   /// target exists, and it holds only files that are not the store's.
   Future<bool> _isLeftover(String path, String dir, List<String> pieces) async {
-    if (await _existingFolder(dir, pieces) == null) return false;
+    if (await _tree.existingFolder(dir, pieces) == null) return false;
     return _holdsOnlyStrangers(path);
   }
 
   Future<bool> _holdsOnlyStrangers(String path) async {
-    final entries = await _list(path);
+    final entries = await _tree.list(path);
     for (final entry in entries) {
       final name = nameOf(entry.path);
-      if (entry.isFile ? _isLeftAlone(name) : _isStranger(name)) continue;
+      if (entry.isFile
+          ? PlainNames.isLeftAlone(name)
+          : PlainNames.isStranger(name)) {
+        continue;
+      }
       if (entry.isFile || !await _holdsOnlyStrangers('$path/$name')) {
         return false;
       }
@@ -710,60 +646,16 @@ final class FileSystemNamesRung {
     }
   }
 
-  Future<List<FolderEntry>> _list(String dir) async {
-    final listed = await os.listFolder(dir, recursive: false).toList();
-    if (listed.isEmpty && await isGoneNow(os, dir)) _vanished = true;
-    return listed;
-  }
-
-  static String _bodyOf(String sidecar) =>
-      sidecar.substring(0, sidecar.length - sidecarSuffix.length);
-
-  static bool _isSidecar(String name) => name.endsWith(sidecarSuffix);
-
-  /// A dot name that is no record: a stranger the rung does not touch.
-  static bool _isStranger(String name) =>
-      name.startsWith('.') && !isStateKey(name);
-
-  /// A non-final piece of a split name: a folder whose name ends in the split
-  /// marker.
-  static bool _isPiece(String name) => name.endsWith('!-');
-
-  /// A write temp, a tombstone or a stranger: never renamed.
-  static bool _isLeftAlone(String name) =>
-      _isStranger(name) ||
-      name.contains(writeTempSuffix) ||
-      name.contains(tombstoneSuffix);
-
-  /// Whether the format gives [name] to a segment, or it is one of the bucket's
-  /// records. A segment is asked and not a whole key: a record under a folder is
-  /// a segment that starts with an escaped dot, which alone would be no key.
-  static bool _isNamed(String name) =>
-      fsnames.segmentOf([name]) != null || isStateKey(name);
-
-  /// Whether the file [name] is a plain body: a name no key's segment gives.
-  static bool _isPlainFile(String name) =>
-      !_isSidecar(name) && !_isLeftAlone(name) && !_isNamed(name);
-
-  /// Whether the sidecar [name] is plain with no body beside it: its body is
-  /// the name of no key.
-  static bool _isPlainOrphanSidecar(String name) {
-    if (_isLeftAlone(name)) return false;
-    return !_isNamed(_bodyOf(name));
-  }
-
   /// Whether the body [name] of [src] goes over to [dst]: a plain one always,
   /// and any body of a folder that is merged into another.
   static bool _bodyMoves(String name, String src, String dst) =>
-      _isPlainFile(name) ||
-      (src != dst && !_isSidecar(name) && !_isLeftAlone(name));
+      PlainNames.isPlainFile(name) ||
+      (src != dst &&
+          !PlainNames.isSidecar(name) &&
+          !PlainNames.isLeftAlone(name));
 
   /// The names [name] gets: its own when a key gives it, else those of the key
   /// the name spells.
   static List<String> _piecesOf(String name) =>
-      _isNamed(name) ? [name] : fsnames.pathOf(name);
-
-  /// Whether the folder [name] is plain: its segment is no key's.
-  static bool _isPlainFolder(String name) =>
-      !_isLeftAlone(name) && fsnames.segmentOf([name]) == null;
+      PlainNames.isNamed(name) ? [name] : fsnames.pathOf(name);
 }
