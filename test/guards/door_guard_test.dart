@@ -97,6 +97,11 @@ void main() {
     // (file, trimmed line, count of that line in the file).
     const allowed = [
       (
+        'lib/src/backends/file_system/store/store_context.dart',
+        'required FileSystemOs port,',
+        1,
+      ),
+      (
         'lib/src/backends/file_system/bucket_folder.dart',
         'final os = FileSystemOs.current();',
         1,

@@ -259,7 +259,8 @@ A capability is something only some backends can do, offered as a field of
 One new override of a `FileSystemOs` port member on the subclass for that
 OS (or a new subclass wired into `current()` — the package's only
 `Platform.isX` site). A member the port lacks is added to the port, to
-`DefaultFileSystemOs` and to `VolatileFileSystem` together. Never an inline branch in `file_system_backend_io.dart`.
+`DefaultFileSystemOs` and to `VolatileFileSystem` together. Never an inline branch in
+the backend or under `store/`.
 White-box tests import the native file directly and inject `os:`;
 cross-OS behavior is testable from any host that way, with the real-OS
 CI leg as the final proof. The gate is `make check`.

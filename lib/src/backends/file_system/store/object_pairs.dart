@@ -1,0 +1,353 @@
+import 'dart:async';
+import 'dart:io' show FileSystemException;
+import 'dart:typed_data';
+
+import 'package:cellar/src/backends/file_system/format/sidecar.dart';
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
+import 'package:cellar/src/backends/file_system/store/owners.dart';
+import 'package:cellar/src/backends/file_system/store/store_context.dart';
+import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/format/record_check.dart' show Carried;
+import 'package:cellar/src/foundation/crc32.dart';
+
+/// One object on the disk: its body file and its sidecar, read as a pair that
+/// belongs together, and the sidecar written.
+final class ObjectPairs {
+  /// Made once by the backend, after the parts it works with.
+  ObjectPairs({
+    required this._context,
+    required this._owners,
+    required this._paths,
+  });
+  final StoreContext _context;
+  final Owners _owners;
+  final StorePaths _paths;
+
+  /// The bytes of [path], or null when it is gone.
+  Future<Uint8List?> readFileIfPresent(String path) async {
+    try {
+      return await _context.os.readFile(path);
+    } on FileSystemException catch (error, stack) {
+      if (await _context.os.fileExists(path)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+      return null;
+    }
+  }
+
+  /// Copies [source] onto [temp]; a source that is gone by then is the
+  /// missing key [sourceKey], decided by existence as a read is.
+  Future<void> copyBody(String source, String sourceKey, String temp) async {
+    try {
+      await _context.os.copyFile(source, temp);
+    } on FileSystemException catch (error, stack) {
+      if (!await _context.os.fileExists(source)) {
+        throw ObjectNotFoundError(sourceKey);
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// The etag of the object at [path], or null when there is none: the
+  /// modification times of its body and of its metadata file. Inside the
+  /// stripe lock of the key it is exact. Outside it, a commit in flight may
+  /// show the body of one commit with the metadata file of the next, which no
+  /// commit leaves: a check that reads it fails, and the check under the lock
+  /// decides.
+  Future<String?> _etagAt(String path) async {
+    final body = await _context.os.statFile(path);
+    if (body == null) return null;
+    final (:entry, :sidecarModified, carried: _) = await readEntry(path, body);
+    return etagOf(body, entry, sidecarModified);
+  }
+
+  /// The etag of the body [body] read with the [entry] its sidecar gave it.
+  String etagOf(FileFacts body, SidecarEntry entry, int? sidecarModified) =>
+      fileSystemEtag(
+        bodyModified: body.modified.microsecondsSinceEpoch,
+        sidecarModified: sidecarModified,
+        size: body.size,
+        entry: entry,
+      );
+
+  /// Throws [PreconditionFailedError] unless the object at [path] meets the
+  /// condition: no object for [ifAbsent], the etag [ifMatch] for that. A
+  /// call with neither does nothing and touches no file. It changes nothing.
+  Future<void> checkCondition(
+    String path, {
+    required bool ifAbsent,
+    required String? ifMatch,
+  }) async {
+    if (!ifAbsent && ifMatch == null) return;
+    final actual = await _etagAt(path);
+    if (ifAbsent ? actual == null : actual == ifMatch) return;
+    throw PreconditionFailedError(
+      _paths.keyOfPath(path),
+      expected: ifMatch,
+      actual: actual,
+    );
+  }
+
+  /// Writes [sidecar] to [sidecarPath] the way a body is written: a temp,
+  /// flushed, renamed over, and [folders] flushed: the leaf for a body's
+  /// commit, the chain for a metadata change. The temp joins [temps] so
+  /// a failure can remove it. When [bodyTemp] is given it is flushed in the
+  /// same call as the sidecar's temp.
+  Future<void> commitSidecar(
+    String sidecarPath,
+    Sidecar sidecar,
+    List<String> temps, {
+    String? bodyTemp,
+    required List<String> folders,
+  }) async {
+    await _owners.take();
+    final temp = _owners.tempBeside(sidecarPath);
+    temps.add(temp);
+    await _context.os.writeFile(temp, Uint8List.fromList(sidecar.encode()));
+    // The body temp and the sidecar temp must both be on disk before either
+    // rename publishes them; one flush carries both so Windows spends one
+    // device flush on the pair.
+    await _context.os.flush(
+      files: [if (bodyTemp != null) bodyTemp, temp],
+      folders: const [],
+      level: _context.durability,
+    );
+    await _context.os.renameOver(temp, sidecarPath);
+    await _context.os.flush(
+      files: const [],
+      folders: folders,
+      level: _context.durability,
+    );
+  }
+
+  /// Removes the temps of a commit that failed.
+  Future<void> removeTemps(List<String> temps) async {
+    for (final temp in temps) {
+      try {
+        await _context.os.deleteFile(temp);
+      } on FileSystemException {
+        // The failure being reported is the write's; a temp that cannot be
+        // removed now is removed by the sweep at the next open.
+      }
+    }
+  }
+
+  /// What a sidecar names a body with [facts] by.
+  BodyIdentity identityOf(FileFacts facts, {int? crc32}) => BodyIdentity(
+    size: facts.size,
+    modified: facts.modified.microsecondsSinceEpoch,
+    crc32: crc32,
+  );
+
+  /// The CRC-32 the committed bytes of [entry]'s body have, whatever time the
+  /// disk now gives that body. It answers "which checksum did the commit that
+  /// wrote this entry record?", so a commit that walks no bytes carries it, and
+  /// the read rule checks against it. Compare [crcIfSame], which answers a
+  /// different question.
+  int? committedCrc(SidecarEntry entry) => entry.body?.crc32;
+
+  /// The CRC-32 of the file on disk now, when the entry names the body with
+  /// [facts] by its size and time, which needs no read of the bytes. Null when
+  /// the entry names another body. Compare [committedCrc], which answers
+  /// which checksum was committed, whatever the body's time.
+  int? crcIfSame(SidecarEntry entry, FileFacts facts) {
+    final body = entry.body;
+    if (body == null) return null;
+    return body.matches(facts.size, facts.modified.microsecondsSinceEpoch)
+        ? body.crc32
+        : null;
+  }
+
+  /// Whether two stats are of one body: every commit gives its body a
+  /// modification time no other commit of the bucket has.
+  bool sameBody(FileFacts a, FileFacts b) =>
+      a.size == b.size &&
+      a.modified.microsecondsSinceEpoch == b.modified.microsecondsSinceEpoch;
+
+  /// The CRC-32s the sidecar at [path] commits for its bodies: the current
+  /// body's and, when a replace was prepared, the previous body's, each with
+  /// the size that body had. Read from the sidecar alone, whatever time either
+  /// body has now; a body without a checksum adds none.
+  Future<List<({int size, int crc})>> committedCrcsAt(String path) async {
+    final sidecarPath = _paths.sidecarOf(path);
+    if (!await _context.os.fileExists(sidecarPath)) return const [];
+    final Sidecar? sidecar;
+    try {
+      sidecar = Sidecar.parse(await _context.os.readFile(sidecarPath));
+    } on FileSystemException {
+      return const [];
+    }
+    if (sidecar == null) return const [];
+    return [
+      for (final body in [sidecar.current.body, sidecar.previous?.body])
+        if (body case BodyIdentity(:final size, crc32: final crc?))
+          (size: size, crc: crc),
+    ];
+  }
+
+  /// What `head` answers for the object [key] at [path] whose body is [stat]:
+  /// one sidecar read. [sidecarListed] is as [readEntry] takes it.
+  Future<ObjectInfo> infoOf(
+    String key,
+    String path,
+    FileFacts stat, {
+    bool? sidecarListed,
+  }) async {
+    final (:entry, :sidecarModified, carried: _) = await readEntry(
+      path,
+      stat,
+      sidecarListed: sidecarListed,
+    );
+    return ObjectInfo(
+      key: key,
+      size: stat.size,
+      storedBytes: stat.size,
+      contentType: entry.contentType,
+      metadata: entry.metadata,
+      lastModified: stat.modified.toUtc(),
+      encrypted: false,
+      etag: etagOf(stat, entry, sidecarModified),
+      agedFrom: entry.agedFrom,
+    );
+  }
+
+  // ── Internal: metadata sidecar ──
+
+  /// The content type and metadata of the body at [path], which has [facts];
+  /// the caller took them just now. A sidecar that is absent or is not a JSON
+  /// object says nothing, and is left where it is: the next write of the key
+  /// replaces it.
+  ///
+  /// The entry's body is the identity the sidecar gave the answer by: the
+  /// body's own when it matched, else the current entry's. The returned
+  /// `carried` is the top-level fields of the sidecar's record that this build
+  /// does not know. It also answers the modification time of the sidecar it
+  /// read, in microseconds since the epoch, null when there is none.
+  ///
+  /// [sidecarListed] says whether the folder listing showed the sidecar: false
+  /// means it did not, and the sidecar is not read; null and true read it.
+  ///
+  /// A sidecar with a rev describing the body gives the rev etag, which needs
+  /// no stat. Only the weak etag needs the sidecar's time, and then the time is
+  /// stated after the bytes are read, and the bytes are read again: when the
+  /// second read differs from the first, a sidecar was replaced in between, and
+  /// the entry starts again. That keeps the time and the entry's metadata from
+  /// two different sidecars. A bounded number of rounds, then a `Contended`
+  /// that the read's caller answers (`CommitGate.readingPair`).
+  Future<({SidecarEntry entry, int? sidecarModified, Carried carried})>
+  readEntry(String path, FileFacts facts, {bool? sidecarListed}) async {
+    if (sidecarListed == false) {
+      return (
+        entry: SidecarEntry.none,
+        sidecarModified: null,
+        carried: Carried.none,
+      );
+    }
+    final sidecarPath = _paths.sidecarOf(path);
+    for (var round = 1; ; round++) {
+      final raw = await _readSidecarOnce(sidecarPath);
+      if (raw == null) {
+        return (
+          entry: SidecarEntry.none,
+          sidecarModified: null,
+          carried: Carried.none,
+        );
+      }
+      // A read that comes back short does not parse, and would count as no
+      // sidecar: the whole file is read once before that is believed.
+      final sidecar = Sidecar.parse(raw) ?? await _parseWhole(sidecarPath);
+      final entry = sidecar == null
+          ? SidecarEntry.none
+          : sidecar.resolve(
+              size: facts.size,
+              modified: facts.modified.microsecondsSinceEpoch,
+            );
+      // The fields of the sidecar's top-level record that this build does
+      // not know, whoever its current entry is.
+      final carried = sidecar?.current.carried ?? Carried.none;
+      final describes =
+          entry.rev != null &&
+          (entry.body?.matches(
+                facts.size,
+                facts.modified.microsecondsSinceEpoch,
+              ) ??
+              false);
+      if (describes) {
+        return (entry: entry, sidecarModified: null, carried: carried);
+      }
+      final sidecarModified = (await _context.os.statFile(sidecarPath))
+          ?.modified
+          .microsecondsSinceEpoch;
+      final again = await _readSidecarOnce(sidecarPath);
+      if (again != null && sameBytes(raw, again)) {
+        return (
+          entry: entry,
+          sidecarModified: sidecarModified,
+          carried: carried,
+        );
+      }
+      if (round == weakRounds) {
+        throw Contended(
+          _paths.keyOfPath(path),
+          'the sidecar changed in each of $weakRounds reads of its time',
+        );
+      }
+    }
+  }
+
+  /// The sidecar's bytes, or null when there is none. One call of up to
+  /// [_sidecarHead] bytes; a file that fills it is longer, and is read whole.
+  Future<Uint8List?> _readSidecarOnce(String path) async {
+    try {
+      final head = await _context.os.readFilePrefix(path, max: _sidecarHead);
+      return head.length < _sidecarHead
+          ? head
+          : await _context.os.readFile(path);
+    } on FileSystemException catch (error, stack) {
+      if (await _context.os.fileExists(path)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+      return null;
+    }
+  }
+
+  /// The sidecar at [path] parsed from the whole file, or null when it is
+  /// gone or does not parse.
+  Future<Sidecar?> _parseWhole(String path) async {
+    try {
+      return Sidecar.parse(await _context.os.readFile(path));
+    } on FileSystemException catch (error, stack) {
+      if (await _context.os.fileExists(path)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+      return null;
+    }
+  }
+
+  /// Whether two files read the same.
+  static bool sameBytes(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// How many times a weak etag's sidecar is read before a replace in between
+  /// is an error.
+  static const int weakRounds = 3;
+
+  static const int _sidecarHead = 4096;
+
+  /// The CRC-32 of the file at [path], read whole.
+  Future<int> crcOf(String path) async {
+    final crc = Crc32();
+    await for (final chunk in _context.os.openRead(path)) {
+      crc.add(chunk);
+    }
+    return crc.value;
+  }
+}

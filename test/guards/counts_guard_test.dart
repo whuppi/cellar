@@ -13,18 +13,18 @@ import 'package:test/test.dart';
 /// names its member here, with its reason, or the guard fails.
 const _sites = <({String file, String member, String reason})>[
   (
-    file: 'lib/src/backends/file_system/file_system_backend_io.dart',
-    member: '_commitLocked',
+    file: 'lib/src/backends/file_system/store/object_commit.dart',
+    member: 'commitLocked',
     reason:
         'the bucket state record is a hint, not a truth: its write counts none',
   ),
   (
-    file: 'lib/src/backends/file_system/file_system_backend_io.dart',
+    file: 'lib/src/backends/file_system/store/object_deletes.dart',
     member: 'delete',
     reason: 'the bucket state record is a hint, not a truth: its delete counts none',
   ),
   (
-    file: 'lib/src/backends/file_system/file_system_backend_io.dart',
+    file: 'lib/src/backends/file_system/store/object_metadata.dart',
     member: '_replaceMetadata',
     reason: 'the bucket state record is a hint, not a truth: its metadata change counts none',
   ),

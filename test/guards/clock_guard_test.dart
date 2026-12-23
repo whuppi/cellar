@@ -35,13 +35,26 @@ List<String> clockReads(Directory root) {
   return found;
 }
 
-/// The files that delete by age. Each read of the clock in them is a read a
-/// deletion may act on, so it is refused unless its line says why.
-const _deletingFiles = [
-  'lib/src/cellar/lifecycle/lifecycle_runner.dart',
+/// The files that delete by age, and every file of a folder that does. Each read
+/// of the clock in them is a read a deletion may act on, so it is refused unless
+/// its line says why.
+const _deletingPaths = [
+  'lib/src/cellar/lifecycle/',
   'lib/src/backends/file_system/file_system_backend_io.dart',
+  'lib/src/backends/file_system/store/',
   'lib/src/backends/indexed_db/indexed_db_backend_web.dart',
+  'lib/src/backends/indexed_db/store/',
 ];
+
+final List<String> _deletingFiles = [
+  for (final path in _deletingPaths)
+    if (path.endsWith('.dart'))
+      path
+    else if (Directory(path).existsSync())
+      for (final entity in Directory(path).listSync(recursive: true))
+        if (entity is File && entity.path.endsWith('.dart'))
+          entity.path.replaceAll(r'\', '/'),
+]..sort();
 
 final _clockCall = RegExp(r'\b_?now\(\)');
 

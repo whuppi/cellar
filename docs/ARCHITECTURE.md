@@ -386,6 +386,8 @@ lib/
         file_system_backend.dart       ← conditional switch: import this
         file_system_backend_io.dart    ← the dart:io backend, OS-blind
         file_system_backend_unsupported.dart ← where there is no dart:io
+        store/                         ← the parts of the backend, each with one job:
+                                         gate, clock, owners, commit, reads, sweep, volumes
         format/                        ← names, sidecar, mark and ladder
         os/                            ← the FileSystemOs seam (see **The platform seam**)
           file_system_os.dart          ← the port
