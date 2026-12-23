@@ -8,6 +8,12 @@
 /// The rung works in phases over the whole store, each walk with one rule, and
 /// each phase from the second on ends with one flush of the folders changed:
 ///
+/// Pairs, before all others: a sidecar that differs from its body's name only
+/// in case is renamed to the body's spelling, so the object keeps its content
+/// type and metadata. Such a sidecar is an earlier object's spelling that a
+/// folding disk left beside this body. A refused rename leaves the pair plain
+/// for this run, and `keptNames` reads it whole.
+///
 /// 0. Folders, top down: a plain folder whose target is free is renamed; one
 ///    whose target exists is merged into it, its contents moving on in the
 ///    later phases.
@@ -34,6 +40,8 @@ import 'dart:io' show FileSystemException;
 
 import 'package:cellar/src/backends/file_system/format/file_system_keys.dart'
     show sidecarSuffix, tombstoneSuffix, writeTempSuffix;
+import 'package:cellar/src/backends/file_system/file_system_paths.dart'
+    show nameOf, parentOf;
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
@@ -74,6 +82,10 @@ final class FileSystemNamesRung {
   /// The folders the current phase changed, by their path.
   final Set<String> _touched = {};
 
+  /// The bodies and sidecars of pairs whose rename was refused: they move in
+  /// no phase of this run, so each keeps its partner beside it.
+  final Set<String> _paired = {};
+
   int _pending = 0;
   int _renamed = 0;
   int _failures = 0;
@@ -99,7 +111,7 @@ final class FileSystemNamesRung {
   /// may be plain. A piece of a split name is answered no: only [countPlain]
   /// reads it with the pieces before it.
   static bool looksPlain(FolderEntry entry) {
-    final name = _nameOf(entry.path.replaceAll(r'\', '/'));
+    final name = nameOf(entry.path);
     if (name.startsWith('!-') || _isPiece(name)) return false;
     if (!entry.isFile) return _isPlainFolder(name);
     return _isSidecar(name) ? _isPlainOrphanSidecar(name) : _isPlainFile(name);
@@ -133,9 +145,23 @@ final class FileSystemNamesRung {
     required bool inPiece,
     required Map<String, String> kept,
   }) async {
-    for (final entry in await _list(actualDir)) {
-      final name = _nameOf(entry.path);
+    final entries = await _list(actualDir);
+    final names = {
+      for (final entry in entries)
+        if (entry.isFile) nameOf(entry.path),
+    };
+    final pairs = await _pairsIn(actualDir, names);
+    for (final MapEntry(key: body, value: sidecar) in pairs.entries) {
+      // Read whole under the body's spelling; it moves at the next open.
+      final canonical = '${_piecesOf(body).join('/')}$sidecarSuffix';
+      kept['$canonicalDir/$canonical'] = '$actualDir/$sidecar';
+    }
+    final paired = pairs.values.toSet();
+    for (final entry in entries) {
+      final name = nameOf(entry.path);
       if (_isLeftAlone(name)) continue;
+      // The entry of a paired sidecar is above; its own name is none.
+      if (entry.isFile && paired.contains(name)) continue;
       final actual = '$actualDir/$name';
       if (!entry.isFile) {
         if (_isPiece(name)) {
@@ -190,8 +216,14 @@ final class FileSystemNamesRung {
   /// Renames every plain name under the bucket, in the phases of the library
   /// comment, flushing at the end of each. Answers how many names it renamed.
   Future<int> renameAll() async {
+    // Pairs are not plain names: they are renamed before the count, and are
+    // not counted in the notices.
+    await _pairsPhase(folder);
     final count = await countPlain();
-    if (count == 0) return 0;
+    if (count == 0) {
+      await _flushPhase();
+      return 0;
+    }
     onNotice?.call(
       'cellar: renaming $count names an earlier build wrote plain',
     );
@@ -221,7 +253,7 @@ final class FileSystemNamesRung {
       var current = dir;
       while (current.length > folder.length) {
         chains.add(current);
-        current = _parentOf(current);
+        current = parentOf(current);
       }
     }
     _touched.clear();
@@ -259,6 +291,56 @@ final class FileSystemNamesRung {
     }
   }
 
+  // Pairs: a sidecar of another spelling of its body's name takes the body's
+  // spelling. Only a folding disk answers the body's exact sidecar name yes, so
+  // the rename happens there alone; the folder is flushed with phase 1.
+  Future<void> _pairsPhase(String dir) async {
+    final names = {
+      for (final entry in await _list(dir))
+        if (entry.isFile) nameOf(entry.path),
+    };
+    final pairs = await _pairsIn(dir, names);
+    for (final MapEntry(key: name, value: sidecar) in pairs.entries) {
+      final moved = await _attempt(() async {
+        await os.renameOverPlain('$dir/$sidecar', '$dir/$name$sidecarSuffix');
+        _touched.add(dir);
+      });
+      if (!moved) {
+        _paired
+          ..add('$dir/$name')
+          ..add('$dir/$sidecar');
+      }
+    }
+    for (final sub in await _foldersOf(dir)) {
+      await _pairsPhase(sub.path);
+    }
+  }
+
+  /// The pairs of [dir], whose files are [names]: a body to the sidecar whose
+  /// name differs from its own only in case. Neither has a partner of its exact
+  /// name, and the disk itself answers for the body's sidecar, which only a
+  /// folding disk does. A listing with no lone sidecar costs one pass over it.
+  Future<Map<String, String>> _pairsIn(String dir, Set<String> names) async {
+    final lone = <String, String>{
+      for (final name in names)
+        if (_isSidecar(name) &&
+            !_isLeftAlone(name) &&
+            !names.contains(_bodyOf(name)))
+          _bodyOf(name).toLowerCase(): name,
+    };
+    if (lone.isEmpty) return const {};
+    final pairs = <String, String>{};
+    for (final body in names) {
+      if (_isSidecar(body) || _isLeftAlone(body)) continue;
+      final sidecar = lone[body.toLowerCase()];
+      if (sidecar == null || names.contains('$body$sidecarSuffix')) continue;
+      if (await os.fileExists('$dir/$body$sidecarSuffix')) {
+        pairs[body] = sidecar;
+      }
+    }
+    return pairs;
+  }
+
   // Phase 0: folders, top down. A folder whose target exists stays: the next
   // phases take its content over.
   Future<void> _foldersPhase(String src, String dst) async {
@@ -268,6 +350,8 @@ final class FileSystemNamesRung {
         await _foldersPhase(sub.path, sub.path);
         continue;
       }
+      // A folder that holds a refused pair stays under its name for this run.
+      if (_paired.any((path) => path.startsWith('${sub.path}/'))) continue;
       var target = '';
       var renamed = false;
       final done = await _attempt(() async {
@@ -288,7 +372,7 @@ final class FileSystemNamesRung {
           Error.throwWithStackTrace(error, stack);
         }
         _touched
-          ..add(_parentOf(sub.path))
+          ..add(parentOf(sub.path))
           ..add(parent);
         _count();
         renamed = true;
@@ -301,10 +385,11 @@ final class FileSystemNamesRung {
   // Phase 1: a body with no sidecar beside it takes its target's sidecar away.
   Future<void> _stalePhase(String src, String dst) async {
     final entries = await _list(src);
-    final names = {for (final entry in entries) _nameOf(entry.path)};
+    final names = {for (final entry in entries) nameOf(entry.path)};
     for (final entry in entries) {
-      final name = _nameOf(entry.path);
+      final name = nameOf(entry.path);
       if (!entry.isFile || !_bodyMoves(name, src, dst)) continue;
+      if (_paired.contains('$src/$name')) continue;
       if (names.contains('$name$sidecarSuffix')) continue;
       final pieces = _piecesOf(name);
       final dir = await _existingFolder(
@@ -329,8 +414,9 @@ final class FileSystemNamesRung {
   // Phase 2: every body that moves is renamed over its target.
   Future<void> _bodiesPhase(String src, String dst) async {
     for (final entry in await _list(src)) {
-      final name = _nameOf(entry.path);
+      final name = nameOf(entry.path);
       if (!entry.isFile || !_bodyMoves(name, src, dst)) continue;
+      if (_paired.contains('$src/$name')) continue;
       final pieces = _piecesOf(name);
       await _attempt(() async {
         final dir = await _folderFor(dst, pieces.sublist(0, pieces.length - 1));
@@ -349,12 +435,13 @@ final class FileSystemNamesRung {
   // Phase 3: every sidecar whose body has moved is renamed over its target.
   Future<void> _sidecarsPhase(String src, String dst) async {
     final entries = await _list(src);
-    final names = {for (final entry in entries) _nameOf(entry.path)};
+    final names = {for (final entry in entries) nameOf(entry.path)};
     for (final entry in entries) {
-      final name = _nameOf(entry.path);
+      final name = nameOf(entry.path);
       if (!entry.isFile || !_isSidecar(name)) continue;
       final body = _bodyOf(name);
       if (names.contains(body) || !_bodyMoves(body, src, dst)) continue;
+      if (_paired.contains('$src/$name')) continue;
       final pieces = _piecesOf(body);
       await _attempt(() async {
         final dir = await _folderFor(dst, pieces.sublist(0, pieces.length - 1));
@@ -377,7 +464,7 @@ final class FileSystemNamesRung {
       }
       await _attempt(() async {
         await os.deleteFolder(child.src, recursive: false);
-        _touched.add(_parentOf(child.src));
+        _touched.add(parentOf(child.src));
         _count();
       });
     }
@@ -444,7 +531,7 @@ final class FileSystemNamesRung {
     final folders = <({String path, List<String> pieces, bool plain})>[];
     for (final entry in await _list(dir)) {
       if (entry.isFile) continue;
-      final name = _nameOf(entry.path);
+      final name = nameOf(entry.path);
       final path = '$dir/$name';
       final names = [...before, name];
       if (_isPiece(name)) {
@@ -498,9 +585,9 @@ final class FileSystemNamesRung {
   Future<int> _countIn(String dir) async {
     var count = 0;
     final entries = await _list(dir);
-    final names = {for (final entry in entries) _nameOf(entry.path)};
+    final names = {for (final entry in entries) nameOf(entry.path)};
     for (final entry in entries) {
-      final name = _nameOf(entry.path);
+      final name = nameOf(entry.path);
       if (entry.isFile) {
         if (_isSidecar(name)) {
           if (!names.contains(_bodyOf(name)) && _isPlainOrphanSidecar(name)) {
@@ -528,7 +615,7 @@ final class FileSystemNamesRung {
   Future<bool> _holdsOnlyStrangers(String path) async {
     final entries = await _list(path);
     for (final entry in entries) {
-      final name = _nameOf(entry.path);
+      final name = nameOf(entry.path);
       if (entry.isFile ? _isLeftAlone(name) : _isStranger(name)) continue;
       if (entry.isFile || !await _holdsOnlyStrangers('$path/$name')) {
         return false;
@@ -551,11 +638,6 @@ final class FileSystemNamesRung {
     if (listed.isEmpty && await isGoneNow(os, dir)) _vanished = true;
     return listed;
   }
-
-  static String _nameOf(String path) => path.split('/').last;
-
-  static String _parentOf(String path) =>
-      path.substring(0, path.lastIndexOf('/'));
 
   static String _bodyOf(String sidecar) =>
       sidecar.substring(0, sidecar.length - sidecarSuffix.length);

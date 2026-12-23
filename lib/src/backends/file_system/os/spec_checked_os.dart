@@ -58,8 +58,9 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
       return;
     }
     if (!path.startsWith('$_base/')) {
+      final base = _inner.systemPath(_base);
       throw FormatSpecViolation('file_system names', [
-        '$call changes $path, outside the base folder $_base',
+        '$call changes ${_inner.systemPath(path)}, outside the base folder $base',
       ]);
     }
     checkChangingName(_spec, path.substring(_base.length + 1), call: call);
@@ -83,6 +84,12 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   String systemPath(String path) => _inner.systemPath(path);
 
   @override
+  Uri fileUri(String path) => _inner.fileUri(path);
+
+  @override
+  String baseOf(String given) => _inner.baseOf(given);
+
+  @override
   Future<void> deleteFile(String path) {
     _checkLeaving(path, 'deleteFile');
     return _inner.deleteFile(path);
@@ -92,6 +99,15 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   Future<void> renameOver(String fromPath, String toPath) {
     _checkLeaving(fromPath, 'renameOver');
     _check(toPath, 'renameOver');
+    return _inner.renameOver(fromPath, toPath);
+  }
+
+  /// Renames [fromPath] over [toPath], both plain names of the oldest spec: the
+  /// names rung's pair move, which gives a sidecar its body's own spelling
+  /// before the body moves. The current spec gives no name to a plain key.
+  Future<void> renameOverPlain(String fromPath, String toPath) {
+    _checkLeaving(fromPath, 'renameOver');
+    _checkLeaving(toPath, 'renameOver');
     return _inner.renameOver(fromPath, toPath);
   }
 
@@ -193,8 +209,31 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   }
 
   @override
-  Stream<FolderEntry> listFolder(String path, {required bool recursive}) =>
-      _inner.listFolder(path, recursive: recursive);
+  Stream<FolderEntry> listFolder(
+    String path, {
+    required bool recursive,
+  }) async* {
+    await for (final entry in _inner.listFolder(path, recursive: recursive)) {
+      _checkListed(path, entry.path);
+      yield entry;
+    }
+  }
+
+  /// Refuses a listed path that is not below the asked folder, or that has an
+  /// empty name in it: the system answered something the spec cannot hold.
+  void _checkListed(String asked, String listed) {
+    final prefix = asked.endsWith('/') ? asked : '$asked/';
+    final below = listed.startsWith(prefix)
+        ? listed.substring(prefix.length)
+        : null;
+    if (below == null ||
+        below.isEmpty ||
+        below.split('/').any((s) => s.isEmpty)) {
+      throw FormatSpecViolation('file_system names', [
+        'a listing of $asked gives $listed, which is not a name below it',
+      ]);
+    }
+  }
 
   @override
   Future<void> deleteFolder(String path, {required bool recursive}) {

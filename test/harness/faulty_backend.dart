@@ -328,6 +328,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     }
     return MaterializedFile(
       path: key,
+      uri: Uri.file(key),
       key: key,
       isSnapshot: false,
       dispose: () async {},

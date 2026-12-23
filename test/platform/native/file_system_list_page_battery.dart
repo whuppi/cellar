@@ -19,7 +19,26 @@ import 'disk_name_order.dart';
 
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
-void registerFileSystemListPageTests() {
+/// The base as the backend is given it, the cellar form of it for the paths
+/// the battery expects, and the style of the run; set by each group's setUp.
+String _storeArg = '/store';
+String _store = '/store';
+bool _windows = false;
+
+/// Registers the list-page battery in the style given.
+void registerFileSystemListPageTests({bool windowsStyle = false}) {
+  final style = windowsStyle ? 'Windows style' : 'POSIX style';
+  group('list pages, $style', () {
+    setUp(() {
+      _storeArg = windowsStyle ? r'C:\Users\x\store' : '/store';
+      _store = windowsStyle ? 'C:/Users/x/store' : '/store';
+      _windows = windowsStyle;
+    });
+    _listPageTests();
+  });
+}
+
+void _listPageTests() {
   group('listing order on the filesystem', () {
     // Names that sit around `/` in plain order: `-`, `.`, `_` and digits
     // sort before it, letters and uppercase after, and non-ASCII names
@@ -41,8 +60,8 @@ void registerFileSystemListPageTests() {
     for (final seed in [1, 2, 3]) {
       test('a walk of generated keys yields them in the order of the names on disk, seed '
           '$seed', () async {
-        final disk = VolatileFileSystem();
-        final backend = fileSystemBackendWithSeams('/store', os: disk);
+        final disk = VolatileFileSystem(windowsStyle: _windows);
+        final backend = fileSystemBackendWithSeams(_storeArg, os: disk);
         final random = Random(seed);
         final written = <String>{};
         for (var i = 0; i < 120; i++) {
@@ -79,8 +98,8 @@ void registerFileSystemListPageTests() {
     late VolatileFileSystem disk;
     late FileSystemBackend backend;
     setUp(() {
-      disk = VolatileFileSystem();
-      backend = fileSystemBackendWithSeams('/store', os: disk);
+      disk = VolatileFileSystem(windowsStyle: _windows);
+      backend = fileSystemBackendWithSeams(_storeArg, os: disk);
     });
 
     /// Ten folders of ten folders of ten objects: `g00/s00/o0` to `g09/s09/o9`,
@@ -118,7 +137,7 @@ void registerFileSystemListPageTests() {
           'the other nine whole', () async {
         final unreadable = keys[5];
         disk.throwOnRead(
-          '/store/$unreadable$sidecarSuffix',
+          '$_store/$unreadable$sidecarSuffix',
           const FileSystemException('denied'),
         );
 
@@ -136,7 +155,7 @@ void registerFileSystemListPageTests() {
       test('a sidecar whose reads all come back short, and so do not parse, is '
           'read whole once before it counts as none', () async {
         final key = keys[7];
-        disk.shortPrefix('/store/$key$sidecarSuffix', 3);
+        disk.shortPrefix('$_store/$key$sidecarSuffix', 3);
 
         final page = await backend.listPage('', limit: 10, withInfo: true);
 
@@ -193,17 +212,17 @@ void registerFileSystemListPageTests() {
         // w/1 (10 bytes) carries the sidecar of w/2 (11 bytes): the weak form,
         // and that sidecar's metadata. Its replace is the sidecar of w/3.
         await disk.writeFile(
-          '/store/w/1.meta.json',
-          await disk.readFile('/store/w/2.meta.json'),
+          '$_store/w/1.meta.json',
+          await disk.readFile('$_store/w/2.meta.json'),
         );
-        final replacement = await disk.readFile('/store/w/3.meta.json');
+        final replacement = await disk.readFile('$_store/w/3.meta.json');
         late Future<void> Function(String path) replace;
         replace = (path) async {
-          if (path != '/store/w/1.meta.json') {
+          if (path != '$_store/w/1.meta.json') {
             disk.beforeStat = replace;
             return;
           }
-          await disk.writeFile('/store/w/1.meta.json', replacement);
+          await disk.writeFile('$_store/w/1.meta.json', replacement);
         };
         disk.beforeStat = replace;
 
@@ -260,8 +279,8 @@ void registerFileSystemListPageTests() {
         }
         final head = await backend.head('p/0');
         await disk.writeFile(
-          '/store/p/0.meta.json',
-          await disk.readFile('/store/p/1.meta.json'),
+          '$_store/p/0.meta.json',
+          await disk.readFile('$_store/p/1.meta.json'),
         );
         disk.resetCounts();
 
@@ -286,10 +305,10 @@ void registerFileSystemListPageTests() {
         await backend.listPage('', limit: 10);
 
         expect(disk.listings.map((listing) => listing.path), [
-          '/store/',
-          '/store/g00',
-          '/store/g00/s00',
-          '/store/g00/s01',
+          '$_store/',
+          '$_store/g00',
+          '$_store/g00/s00',
+          '$_store/g00/s01',
         ]);
       });
 
@@ -307,10 +326,10 @@ void registerFileSystemListPageTests() {
           // g09/s08), and each folder entered after it to fill the page
           // (g09/s09). The 98 folders before the cursor are never listed.
           expect(disk.listings.map((listing) => listing.path), [
-            '/store/',
-            '/store/g09',
-            '/store/g09/s08',
-            '/store/g09/s09',
+            '$_store/',
+            '$_store/g09',
+            '$_store/g09/s08',
+            '$_store/g09/s09',
           ]);
           expect(disk.calls['statFile'], 10);
           expect(disk.calls['readFile'], isNull);

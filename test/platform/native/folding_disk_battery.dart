@@ -25,6 +25,21 @@ bool _tempFolderFolds() {
   }
 }
 
+/// Whether a rename over an entry of another case leaves the new spelling on
+/// the temp folder of this machine (as NTFS does), or the entry's (as APFS
+/// does). Probed on the folder, never assumed from the platform.
+bool _renameKeepsHere() {
+  final probe = Directory.systemTemp.createTempSync('cellar-keep-probe-');
+  try {
+    File('${probe.path}/aA').writeAsBytesSync(const [1]);
+    File('${probe.path}/tmp').writeAsBytesSync(const [2]);
+    File('${probe.path}/tmp').renameSync('${probe.path}/aa');
+    return _realNames(probe.path).single == 'aa';
+  } finally {
+    probe.deleteSync(recursive: true);
+  }
+}
+
 /// The names of the files and folders directly in [folder], as the disk spells
 /// them, sorted.
 List<String> _realNames(String folder) => [
@@ -46,6 +61,7 @@ Future<List<String>> _fakeNames(VolatileFileSystem disk, String folder) async {
 /// machine, one sequence at a time.
 void registerFoldingDiskTests() {
   final folds = _tempFolderFolds();
+  final keeps = folds && _renameKeepsHere();
   group('the folding fake against the temp folder of this machine', () {
     late Directory root;
     setUp(() {
@@ -69,20 +85,17 @@ void registerFoldingDiskTests() {
       },
     );
 
-    test(
-      'a rename of aa over aA replaces the entry, spelled aA, on both',
-      () async {
-        final disk = VolatileFileSystem(foldsCase: true);
-        await disk.createFolder('/store');
-        await disk.writeFile('/store/aA', Uint8List.fromList([1]));
-        await disk.writeFile('/store/aa.tmp', Uint8List.fromList([2]));
-        await disk.renameOver('/store/aa.tmp', '/store/aa');
-        File('${root.path}/aA').writeAsBytesSync(const [1]);
-        File('${root.path}/aa.tmp').writeAsBytesSync(const [2]);
-        File('${root.path}/aa.tmp').renameSync('${root.path}/aa');
-        expect(_realNames(root.path), await _fakeNames(disk, '/store'));
-      },
-    );
+    test('a rename of aa over aA replaces the entry, spelled as this machine keeps it, on both', () async {
+      final disk = VolatileFileSystem(foldsCase: true, renameKeeps: keeps);
+      await disk.createFolder('/store');
+      await disk.writeFile('/store/aA', Uint8List.fromList([1]));
+      await disk.writeFile('/store/aa.tmp', Uint8List.fromList([2]));
+      await disk.renameOver('/store/aa.tmp', '/store/aa');
+      File('${root.path}/aA').writeAsBytesSync(const [1]);
+      File('${root.path}/aa.tmp').writeAsBytesSync(const [2]);
+      File('${root.path}/aa.tmp').renameSync('${root.path}/aa');
+      expect(_realNames(root.path), await _fakeNames(disk, '/store'));
+    });
 
     test('a file of a distinct name is not folded into another', () async {
       final disk = VolatileFileSystem(foldsCase: true);
@@ -101,6 +114,45 @@ void registerFoldingDiskTests() {
       await disk.writeFile('/store/aA', Uint8List.fromList([1]));
       await disk.writeFile('/store/aa', Uint8List.fromList([2]));
       expect(await _fakeNames(disk, '/store'), ['aA', 'aa']);
+    });
+
+    test(
+      'a rename over an entry of another case keeps the spelling this machine '
+      'keeps, on both',
+      () async {
+        final disk = VolatileFileSystem(foldsCase: true, renameKeeps: keeps);
+        await disk.createFolder('/store');
+        await disk.writeFile('/store/aA', Uint8List.fromList([1]));
+        await disk.writeFile('/store/aa.tmp', Uint8List.fromList([2]));
+        await disk.renameOver('/store/aa.tmp', '/store/aa');
+        File('${root.path}/aA').writeAsBytesSync(const [1]);
+        File('${root.path}/aa.tmp').writeAsBytesSync(const [2]);
+        File('${root.path}/aa.tmp').renameSync('${root.path}/aa');
+        expect(_realNames(root.path), await _fakeNames(disk, '/store'));
+      },
+    );
+
+    test(
+      'a rename to the entry\'s own other case spells the new name on both',
+      () async {
+        final disk = VolatileFileSystem(foldsCase: true, renameKeeps: keeps);
+        await disk.createFolder('/store');
+        await disk.writeFile('/store/aA', Uint8List.fromList([1]));
+        await disk.renameOver('/store/aA', '/store/aa');
+        File('${root.path}/aA').writeAsBytesSync(const [1]);
+        File('${root.path}/aA').renameSync('${root.path}/aa');
+        expect(_realNames(root.path), ['aa']);
+        expect(await _fakeNames(disk, '/store'), ['aa']);
+      },
+    );
+
+    test('a fake told to keep the new spelling spells the new name', () async {
+      final disk = VolatileFileSystem(foldsCase: true, renameKeeps: true);
+      await disk.createFolder('/store');
+      await disk.writeFile('/store/aA', Uint8List.fromList([1]));
+      await disk.writeFile('/store/aa.tmp', Uint8List.fromList([2]));
+      await disk.renameOver('/store/aa.tmp', '/store/aa');
+      expect(await _fakeNames(disk, '/store'), ['aa']);
     });
   }, skip: folds ? null : 'the temp folder of this machine is case-exact');
 }

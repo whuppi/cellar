@@ -16,15 +16,22 @@ import 'package:test/test.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
-const String _base = '/s/default';
-const String _reserved = '$_base/.cellar';
-const String _owners = '$_reserved/owners';
+/// The base folder and the style of the run, set by [setUp] of each group.
+String _base = '/s/default';
+bool _windows = false;
+
+/// The base as the backend writes it: the cellar form of [_base].
+String get _cellarBase =>
+    VolatileFileSystem(windowsStyle: _windows).baseOf(_base);
+
+String get _reserved => '$_cellarBase/.cellar';
+String get _owners => '$_reserved/owners';
 const String _deadOwner = '0123456789abcdef';
 
 /// The disk records, for each write of a format mark temp, whether the owner
 /// file of the writing instance already existed.
 final class _RecordingDisk extends VolatileFileSystem {
-  _RecordingDisk(this.ownerFile);
+  _RecordingDisk(this.ownerFile) : super(windowsStyle: _windows);
 
   final String ownerFile;
   final List<bool> ownerFirst = [];
@@ -74,12 +81,25 @@ Future<int> _expectTempsOwned(VolatileFileSystem state, String at) async {
 
 Uint8List _text(String text) => Uint8List.fromList(text.codeUnits);
 
-void runOwnerTempsBattery() {
+/// Registers the owner-temps battery in the style given: the base and the disks
+/// of every test follow it.
+void runOwnerTempsBattery({bool windowsStyle = false}) {
+  final style = windowsStyle ? 'Windows style' : 'POSIX style';
+  group('owner temps, $style', () {
+    setUp(() {
+      _base = windowsStyle ? r'C:\Users\x\s\default' : '/s/default';
+      _windows = windowsStyle;
+    });
+    _ownerTemps();
+  });
+}
+
+void _ownerTemps() {
   group('a power cut during a first write', () {
     test('no state leaves a temp without its owner file', () async {
       const ownerId = 'aaaaaaaaaaaaaaaa';
       final bytes = Uint8List.fromList([1, 2, 3]);
-      final counting = VolatileFileSystem();
+      final counting = VolatileFileSystem(windowsStyle: _windows);
       counting.settle();
       final probed = fileSystemBackendWithSeams(
         _base,
@@ -92,7 +112,7 @@ void runOwnerTempsBattery() {
       expect(points, greaterThan(0));
       var temps = 0;
       for (var kill = 1; kill <= points; kill++) {
-        final disk = VolatileFileSystem();
+        final disk = VolatileFileSystem(windowsStyle: _windows);
         disk.settle();
         final backend = fileSystemBackendWithSeams(
           _base,
@@ -124,7 +144,7 @@ void runOwnerTempsBattery() {
       'succeeds and no power cut during it leaves a temp without its owner',
       () async {
         final bytes = _text('first');
-        final counting = VolatileFileSystem();
+        final counting = VolatileFileSystem(windowsStyle: _windows);
         counting.settle();
         final first = fileSystemBackendWithSeams(
           _base,
@@ -141,7 +161,7 @@ void runOwnerTempsBattery() {
         Future<(VolatileFileSystem, StorageBackend)> failedFirstWrite(
           int n,
         ) async {
-          final disk = VolatileFileSystem();
+          final disk = VolatileFileSystem(windowsStyle: _windows);
           disk.settle();
           final backend = fileSystemBackendWithSeams(
             _base,
@@ -193,7 +213,7 @@ void runOwnerTempsBattery() {
     /// A store with its format mark but no owners folder: the mark was written
     /// before the owners folder existed, so the next instance's attempt creates it.
     Future<VolatileFileSystem> markedWithoutOwners() async {
-      final disk = VolatileFileSystem();
+      final disk = VolatileFileSystem(windowsStyle: _windows);
       disk.settle();
       final warm = fileSystemBackendWithSeams(
         _base,
@@ -258,7 +278,7 @@ void runOwnerTempsBattery() {
   group('a stripe lock file lost in a power cut', () {
     test('the next write through the backend recreates it, and the other '
         'objects keep their bytes and metadata', () async {
-      final disk = VolatileFileSystem();
+      final disk = VolatileFileSystem(windowsStyle: _windows);
       final backend = fileSystemBackendWithSeams(_base, os: disk);
       addTearDown(() => backend.dispose());
       await backend.write(
@@ -306,7 +326,7 @@ void runOwnerTempsBattery() {
     const other = 'fedcba9876543210';
 
     test('a dead owner\'s handle folder and staging leftover go, and its owner file goes last', () async {
-      final disk = VolatileFileSystem();
+      final disk = VolatileFileSystem(windowsStyle: _windows);
       await disk.createFolder(_base);
       await disk.createFolder(_reserved);
       await disk.createFolder(_owners);
@@ -332,7 +352,7 @@ void runOwnerTempsBattery() {
     }, timeout: t(30));
 
     test('a handle folder and a staging leftover of an owner with no owner file stay', () async {
-      final disk = VolatileFileSystem();
+      final disk = VolatileFileSystem(windowsStyle: _windows);
       await disk.createFolder(_base);
       await disk.createFolder(_reserved);
       await disk.createFolder('$_reserved/handles/$other');
@@ -355,7 +375,7 @@ void runOwnerTempsBattery() {
     'the open sweep removes a write temp only when its owner is provably gone',
     () {
       test('a temp with no owner file survives an open', () async {
-        final disk = VolatileFileSystem();
+        final disk = VolatileFileSystem(windowsStyle: _windows);
         await disk.createFolder(_base);
         const name = 'x.cellar_write.0123456789abcdef0123456789abcdef';
         await disk.writeFile('$_base/$name', Uint8List.fromList([1]));
@@ -366,7 +386,7 @@ void runOwnerTempsBattery() {
       }, timeout: t(30));
 
       test('a temp whose owner file exists and is unlocked is removed, and so is the owner file', () async {
-        final disk = VolatileFileSystem();
+        final disk = VolatileFileSystem(windowsStyle: _windows);
         await disk.createFolder(_base);
         await disk.createFolder(_reserved);
         await disk.createFolder(_owners);
@@ -381,7 +401,7 @@ void runOwnerTempsBattery() {
       }, timeout: t(30));
 
       test('a dead owner with three temps loses all three', () async {
-        final disk = VolatileFileSystem();
+        final disk = VolatileFileSystem(windowsStyle: _windows);
         await disk.createFolder(_base);
         await disk.createFolder(_reserved);
         await disk.createFolder(_owners);
@@ -417,7 +437,7 @@ void runOwnerTempsBattery() {
       }, timeout: t(30));
 
       test('a crash-free first open leaves no mark temp behind', () async {
-        final disk = VolatileFileSystem();
+        final disk = VolatileFileSystem(windowsStyle: _windows);
         final backend = fileSystemBackendWithSeams(_base, os: disk);
         addTearDown(() => backend.dispose());
         await backend.write('k', Uint8List.fromList([1]));

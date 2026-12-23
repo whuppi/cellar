@@ -1313,8 +1313,9 @@ class EncryptedBackend
     required bool isSnapshot,
   }) {
     return switch (handle) {
-      MaterializedFile(:final path) => MaterializedFile(
+      MaterializedFile(:final path, :final uri) => MaterializedFile(
         path: path,
+        uri: uri,
         key: key,
         isSnapshot: isSnapshot,
         dispose: release,

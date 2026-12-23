@@ -1,5 +1,9 @@
 /// The file-system port of `FileSystemBackend`.
 ///
+/// One path form runs inside cellar: a path is absolute, uses `/` between names
+/// and ends in no separator. The port takes and gives only that form, and
+/// `systemPath()` is the one way out to an app.
+///
 /// A system cellar does not claim gets [unsupportedSystem]'s refusal: the
 /// selector names every system the support model claims and throws
 /// `UnsupportedError` for any other, at open, before anything is written.
@@ -30,12 +34,16 @@ import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
 
+import 'package:cellar/src/backends/file_system/file_system_paths.dart'
+    show baseForm, nameOf;
 import 'package:cellar/src/backends/file_system/os/android_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/format/file_system_keys.dart'
+    show tombstoneSuffix;
 import 'package:cellar/src/backends/file_system/os/file_system_os_stub.dart';
 import 'package:cellar/src/core/clock.dart';
 import 'package:cellar/src/core/durability.dart';
@@ -137,6 +145,15 @@ abstract interface class FileSystemOs {
   /// The path as this system writes it. Cellar joins with `/` inside; every
   /// path that leaves cellar goes through here.
   String systemPath(String path);
+
+  /// The `file:` URI of [path], made by this system's rules for its paths: a
+  /// handle's URI is built here, never from the text of its path elsewhere.
+  Uri fileUri(String path);
+
+  /// The base folder in the form cellar uses: absolute, `/` between names, no
+  /// trailing or doubled separator and no `.` name. The backend asks once, at
+  /// its opening, and works with the answer.
+  String baseOf(String given);
 
   /// Delete the file at [path] with POSIX-equivalent semantics: succeeds
   /// even while another handle holds the file open. No-op when absent.
@@ -365,6 +382,17 @@ abstract class DefaultFileSystemOs implements FileSystemOs {
   @visibleForTesting
   Future<void> Function(String childPath)? beforeChildListing;
 
+  /// The folder a failed listing names, in cellar's form, for the question
+  /// whether that folder is gone. The system's own error path may name more
+  /// than the folder (see the Windows port).
+  String folderOfListingError(String errorPath) => errorPath;
+
+  /// Answers the listing of a folder in place of `dart:io`, so a test can make
+  /// the system fail a listing whose folder is there.
+  @visibleForTesting
+  Stream<FileSystemEntity> Function(String path, {required bool recursive})?
+  listSourceForTesting;
+
   /// Runs after a delete has checked that the file exists and before it deletes:
   /// a test removes the file there, as another instance would.
   @visibleForTesting
@@ -384,6 +412,15 @@ abstract class DefaultFileSystemOs implements FileSystemOs {
 
   @override
   String systemPath(String path) => path;
+
+  @override
+  Uri fileUri(String path) => Uri.file(systemPath(path));
+
+  // The host's form, not the port's: `dart:io` of the host takes the path, and
+  // a port of one system is tested on another.
+  @override
+  String baseOf(String given) =>
+      baseForm(given, windows: Platform.isWindows, cwd: Directory.current.path);
 
   @override
   bool isStoreFull(FileSystemException error) {
@@ -485,9 +522,22 @@ abstract class DefaultFileSystemOs implements FileSystemOs {
     return code == expected;
   }
 
+  /// Removes the tombstones a delete left under [baseDir] on any system: a file
+  /// held open at its delete is renamed to a tombstone, and removed here once
+  /// the holder lets go.
   @override
   Future<void> sweepTombstones(String baseDir) async {
-    // POSIX deletes never defer — nothing to reap.
+    if (!await folderExists(baseDir)) return;
+    await for (final entry in listFolder(baseDir, recursive: true)) {
+      if (!entry.isFile || !nameOf(entry.path).contains(tombstoneSuffix)) {
+        continue;
+      }
+      try {
+        await File(entry.path).delete();
+      } on FileSystemException {
+        // Still held by something. Try again next sweep.
+      }
+    }
   }
 
   @override
@@ -597,38 +647,39 @@ abstract class DefaultFileSystemOs implements FileSystemOs {
     StreamSubscription<FileSystemEntity>? sub;
     var settled = Future<void>.value();
     out.onListen = () {
-      sub = Directory(path)
-          .list(recursive: recursive, followLinks: false)
-          .listen(
-            (entity) {
-              if (entity is File) {
-                out.add(FolderEntry(path: entity.path, isFile: true));
-              } else if (entity is Directory) {
-                out.add(FolderEntry(path: entity.path, isFile: false));
-                final before = beforeChildListing;
-                // The listing waits for the hook, so a folder it removes is
-                // never listed.
-                if (recursive && before != null) {
-                  sub!.pause(before(entity.path));
-                }
-              }
-            },
-            onError: (Object error, StackTrace stack) {
-              if (error is PathNotFoundException) return;
-              settled = settled.then((_) async {
-                final failed = error is FileSystemException
-                    ? error.path ?? path
-                    : path;
-                try {
-                  if (await isGoneNow(this, failed)) return;
-                  out.addError(error, stack);
-                } catch (other, otherStack) {
-                  out.addError(other, otherStack);
-                }
-              });
-            },
-            onDone: () => settled.then((_) => out.close()),
-          );
+      sub =
+          (listSourceForTesting?.call(path, recursive: recursive) ??
+                  Directory(path)
+                      .list(recursive: recursive, followLinks: false))
+              .listen(
+                (entity) {
+                  if (entity is File) {
+                    out.add(FolderEntry(path: entity.path, isFile: true));
+                  } else if (entity is Directory) {
+                    out.add(FolderEntry(path: entity.path, isFile: false));
+                    final before = beforeChildListing;
+                    // The listing waits for the hook, so a folder it removes is
+                    // never listed.
+                    if (recursive && before != null) {
+                      sub!.pause(before(entity.path));
+                    }
+                  }
+                },
+                onError: (Object error, StackTrace stack) {
+                  settled = settled.then((_) async {
+                    final failed = error is FileSystemException
+                        ? folderOfListingError(error.path ?? path)
+                        : path;
+                    try {
+                      if (await isGoneNow(this, failed)) return;
+                      out.addError(error, stack);
+                    } catch (other, otherStack) {
+                      out.addError(other, otherStack);
+                    }
+                  });
+                },
+                onDone: () => settled.then((_) => out.close()),
+              );
     };
     out.onPause = () => sub?.pause();
     out.onResume = () => sub?.resume();

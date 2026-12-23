@@ -98,11 +98,21 @@ void main() {
       (
         'lib/src/backends/file_system/file_system_backend_native.dart',
         'FileSystemOs? os,',
-        2,
+        1,
       ),
       (
         'lib/src/backends/file_system/file_system_backend_native.dart',
-        'os ?? FileSystemOs.current(),',
+        'port: os ?? FileSystemOs.current(),',
+        1,
+      ),
+      (
+        'lib/src/backends/file_system/file_system_backend_native.dart',
+        'port: FileSystemOs.current(),',
+        1,
+      ),
+      (
+        'lib/src/backends/file_system/file_system_backend_native.dart',
+        'required FileSystemOs port,',
         1,
       ),
       (

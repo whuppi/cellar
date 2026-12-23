@@ -57,6 +57,7 @@ void runCapabilityLaw(
   StorageBackend Function() create, {
   required Set<String> offers,
   Future<void> Function()? closeInner,
+  bool windowsPaths = false,
 }) {
   group('capability law over $label', () {
     for (final name in offers) {
@@ -291,7 +292,7 @@ void runCapabilityLaw(
       switch (handle) {
         case MaterializedFile(:final path):
           expect(handle.uri.scheme, 'file');
-          expect(handle.uri, Uri.file(path));
+          expect(handle.uri, Uri.file(path, windows: windowsPaths));
         case MaterializedUri():
           expect(handle.uri.scheme, isNot('file'));
       }

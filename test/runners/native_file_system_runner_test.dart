@@ -71,6 +71,8 @@ import '../platform/native/file_system_volumes_battery.dart';
 import '../platform/native/file_system_walk_battery.dart';
 import '../platform/native/bucket_folder_battery.dart';
 import '../platform/native/key_length_file_system_battery.dart';
+import '../platform/native/file_system_paths_battery.dart';
+import '../platform/native/list_not_found_battery.dart';
 import '../platform/native/path_too_long_battery.dart';
 import '../platform/native/windows_api_path_battery.dart';
 import '../platform/native/file_system_long_names_battery.dart';
@@ -115,6 +117,7 @@ void main() {
   registerFileSystemClockTests();
   registerFileSystemConditionsTests();
   registerFileSystemConformanceTests();
+  registerFileSystemConformanceTests(windowsStyle: true);
   registerFileSystemDeletePrefixTests();
   registerFileSystemEncryptedOneCommitTests();
   registerFileSystemEnforceOnWriteTests();
@@ -127,6 +130,7 @@ void main() {
   registerFileSystemKeyNamespaceTests();
   registerKeyNamesTests();
   registerNamesRungTests();
+  registerNamesRungTests(windowsStyle: true);
   registerOneOffStatesTests();
   registerFoldingDiskTests();
   registerFileSystemKillTests();
@@ -134,6 +138,7 @@ void main() {
   registerFileSystemLifecycleTests();
   registerNativeIoTests();
   registerFileSystemListPageTests();
+  registerFileSystemListPageTests(windowsStyle: true);
   registerFileSystemLockTests();
   registerKeyLocksTests();
   registerFileSystemMigrationsTests();
@@ -162,12 +167,14 @@ void main() {
   registerFileSystemTwoInstancesTests();
   registerKeptNamesOsTests();
   runOwnerTempsBattery();
+  runOwnerTempsBattery(windowsStyle: true);
   registerFileSystemA5Tests();
   registerFileSystemClockA7Tests();
   registerFileSystemIdentityTests();
   registerFileSystemLivenessTests();
   registerFileSystemInstanceTests();
   registerFileSystemRestoreTests();
+  registerFileSystemRestoreTests(windowsStyle: true);
   registerFileSystemTieTests();
   registerSoakOracleTests();
   registerFileSystemVersionTests();
@@ -176,6 +183,7 @@ void main() {
   registerFileSystemVolumeConcurrencyTests();
   registerFileSystemVolumeCrashTests();
   registerFileSystemVolumesTests();
+  registerFileSystemVolumesTests(windowsStyle: true);
   registerFileSystemWalkTests();
   registerFileSystemVanishTests();
   registerFileSystemBigFolderTests();
@@ -185,6 +193,8 @@ void main() {
   registerKeyLengthFileSystemTests();
   registerWindowsApiPathTests();
   registerPathTooLongTests();
+  registerListNotFoundTests();
+  registerFileSystemPathsTests();
   registerCapitalsPathTests();
   registerFileSystemVolumeNamesTests();
   registerFrozenStringsTests();

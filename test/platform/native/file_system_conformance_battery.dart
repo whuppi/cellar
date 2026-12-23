@@ -19,8 +19,16 @@ import '../../harness/fake_encryptor.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
-void registerFileSystemConformanceTests() {
-  group('the contract over the filesystem', () {
+/// A base folder on the volatile disk, in the style of the run.
+String _volatileBase(bool windowsStyle, String name) =>
+    windowsStyle ? r'C:\Users\x\store\' + name : '/volatile/$name';
+
+/// Registers the contract over the filesystem. With [windowsStyle] the volatile
+/// disks answer as Windows does, at a base `C:\Users\x\store`; the runs on this
+/// machine's real disk are skipped, since the real disk is not that style.
+void registerFileSystemConformanceTests({bool windowsStyle = false}) {
+  final style = windowsStyle ? 'Windows style' : 'POSIX style';
+  group('the contract over the filesystem, $style', () {
     late Directory tempRoot;
     var counter = 0;
     setUpAll(() async => tempRoot = await makeTempDir('conformance_fs_'));
@@ -40,11 +48,28 @@ void registerFileSystemConformanceTests() {
 
     // Once per level: each runs its own flush calls against the real disk,
     // which on this OS is the FFI path of `FileSystemOs.flush`.
+    if (!windowsStyle) {
+      for (final level in Durability.values) {
+        runStorageBackendConformance(
+          'FileSystemBackend at $level',
+          create: () => tracked(
+            FileSystemBackend(
+              '${tempRoot.path}/${counter++}',
+              durability: level,
+            ),
+          ),
+          supportsMaterialize: true,
+        );
+      }
+    }
+
     for (final level in Durability.values) {
       runStorageBackendConformance(
-        'FileSystemBackend at $level',
-        create: () => tracked(
-          FileSystemBackend('${tempRoot.path}/${counter++}', durability: level),
+        'FileSystemBackend over VolatileFileSystem at $level',
+        create: () => fileSystemBackendWithSeams(
+          _volatileBase(windowsStyle, '${counter++}'),
+          os: VolatileFileSystem(windowsStyle: windowsStyle),
+          durability: level,
         ),
         supportsMaterialize: true,
       );
@@ -53,8 +78,8 @@ void registerFileSystemConformanceTests() {
     runStorageBackendConformance(
       'FileSystemBackend over VolatileFileSystem',
       create: () => fileSystemBackendWithSeams(
-        '/volatile/${counter++}',
-        os: VolatileFileSystem(),
+        _volatileBase(windowsStyle, '${counter++}'),
+        os: VolatileFileSystem(windowsStyle: windowsStyle),
       ),
       supportsMaterialize: true,
     );
@@ -64,8 +89,9 @@ void registerFileSystemConformanceTests() {
     runStorageBackendConformance(
       'FileSystemBackend over a disk without file locks',
       create: () => fileSystemBackendWithSeams(
-        '/volatile/${counter++}',
-        os: VolatileFileSystem()..lockSupported = false,
+        _volatileBase(windowsStyle, '${counter++}'),
+        os: VolatileFileSystem(windowsStyle: windowsStyle)
+          ..lockSupported = false,
       ),
       supportsMaterialize: true,
     );
@@ -75,8 +101,8 @@ void registerFileSystemConformanceTests() {
     runStorageBackendConformance(
       'FileSystemBackend over a disk that folds case',
       create: () => fileSystemBackendWithSeams(
-        '/volatile/${counter++}',
-        os: VolatileFileSystem(foldsCase: true),
+        _volatileBase(windowsStyle, '${counter++}'),
+        os: VolatileFileSystem(foldsCase: true, windowsStyle: windowsStyle),
       ),
       supportsMaterialize: true,
     );
@@ -87,8 +113,8 @@ void registerFileSystemConformanceTests() {
       'EncryptedBackend over FileSystemBackend',
       create: () => EncryptedBackend(
         inner: fileSystemBackendWithSeams(
-          '/volatile/${counter++}',
-          os: VolatileFileSystem(),
+          _volatileBase(windowsStyle, '${counter++}'),
+          os: VolatileFileSystem(windowsStyle: windowsStyle),
         ),
         encryptor: FakeEncryptor(),
         keyResolver: const FixedKeyResolver('conformance-key'),
@@ -96,28 +122,31 @@ void registerFileSystemConformanceTests() {
     );
 
     // What each filesystem stack declares, and what a scope does without it.
-    runCapabilityLaw(
-      'FileSystemBackend',
-      () => FileSystemBackend('${tempRoot.path}/${counter++}'),
-      offers: {
-        'volumes',
-        'mover',
-        'storedBytes',
-        'conditions',
-        'verifier',
-        'materializer',
-        'persistence',
-        'ageStamps',
-        'clearer',
-      },
-    );
+    if (!windowsStyle) {
+      runCapabilityLaw(
+        'FileSystemBackend',
+        () => FileSystemBackend('${tempRoot.path}/${counter++}'),
+        offers: {
+          'volumes',
+          'mover',
+          'storedBytes',
+          'conditions',
+          'verifier',
+          'materializer',
+          'persistence',
+          'ageStamps',
+          'clearer',
+        },
+        windowsPaths: Platform.isWindows,
+      );
+    }
     late FileSystemBackend encryptedFiles;
     runCapabilityLaw(
       'EncryptedBackend over FileSystemBackend',
       () {
         encryptedFiles = fileSystemBackendWithSeams(
-          '/volatile/${counter++}',
-          os: VolatileFileSystem(),
+          _volatileBase(windowsStyle, '${counter++}'),
+          os: VolatileFileSystem(windowsStyle: windowsStyle),
         );
         return EncryptedBackend(
           inner: encryptedFiles,
@@ -126,6 +155,7 @@ void registerFileSystemConformanceTests() {
         );
       },
       closeInner: () => encryptedFiles.dispose(),
+      windowsPaths: windowsStyle,
       offers: {
         'volumes',
         'mover',
@@ -141,15 +171,17 @@ void registerFileSystemConformanceTests() {
 
     // The jump battery over each filesystem stack: a real folder, then the
     // chunk and encryption layers over the volatile disk.
-    runJumpBattery(
-      'FileSystemBackend',
-      () => FileSystemBackend('${tempRoot.path}/jump${counter++}'),
-    );
+    if (!windowsStyle) {
+      runJumpBattery(
+        'FileSystemBackend',
+        () => FileSystemBackend('${tempRoot.path}/jump${counter++}'),
+      );
+    }
     late FileSystemBackend jumpEncryptedFiles;
     runJumpBattery('EncryptedBackend over FileSystemBackend', () {
       jumpEncryptedFiles = fileSystemBackendWithSeams(
-        '/volatile/jump${counter++}',
-        os: VolatileFileSystem(),
+        _volatileBase(windowsStyle, 'jump${counter++}'),
+        os: VolatileFileSystem(windowsStyle: windowsStyle),
       );
       return EncryptedBackend(
         inner: jumpEncryptedFiles,

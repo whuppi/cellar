@@ -42,7 +42,9 @@ Map<String, List<int>> _filesOf(Volume volume) {
   };
 }
 
-void registerFileSystemVolumesTests() {
+void registerFileSystemVolumesTests({bool windowsStyle = false}) {
+  _registerCopyNet(windowsStyle: windowsStyle);
+  if (windowsStyle) return;
   group('volumes on the filesystem', () {
     late Directory tempDir;
 
@@ -61,7 +63,7 @@ void registerFileSystemVolumesTests() {
       () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
         addTearDown(backend.dispose);
-        final volume = await hostOf(backend).create('db/a') as VolumeDirectory;
+        final volume = await _hostOf(backend).create('db/a') as VolumeDirectory;
 
         expect(Uri.file(volume.path).toFilePath(), volume.path);
         expect(Directory(volume.path).existsSync(), isTrue);
@@ -75,7 +77,7 @@ void registerFileSystemVolumesTests() {
           'volume of the key is another place', () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
         addTearDown(backend.dispose);
-        final host = hostOf(backend);
+        final host = _hostOf(backend);
         final first = await host.create('db/a') as VolumeDirectory;
         await _engineWrites(first, 'data', [1, 2, 3]);
         final file = File('${first.path}/data');
@@ -156,7 +158,7 @@ void registerFileSystemVolumesTests() {
       test('a key and a key below it are both volumes at once', () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
         addTearDown(backend.dispose);
-        final host = hostOf(backend);
+        final host = _hostOf(backend);
         final outer = await host.create('a');
         final inner = await host.create('a/b');
         expect(outer, isNot(inner));
@@ -174,12 +176,12 @@ void registerFileSystemVolumesTests() {
         final backend = FileSystemBackend('${tempDir.path}/main');
         addTearDown(backend.dispose);
         await backend.write('k', _bytes(10));
-        final volume = await hostOf(backend).create('k');
+        final volume = await _hostOf(backend).create('k');
         await _engineWrites(volume, 'f', _bytes(50));
         expect(await backend.read('k'), _bytes(10));
-        expect(await hostOf(backend).size('k'), 50);
+        expect(await _hostOf(backend).size('k'), 50);
         await backend.delete('k');
-        expect(await hostOf(backend).keys(''), ['k']);
+        expect(await _hostOf(backend).keys(''), ['k']);
       });
     });
 
@@ -506,9 +508,9 @@ void registerFileSystemVolumesTests() {
       test('a copy to a host of another kind is an ArgumentError', () async {
         final backend = FileSystemBackend('${tempDir.path}/main');
         addTearDown(backend.dispose);
-        await hostOf(backend).create('k');
+        await _hostOf(backend).create('k');
         await expectLater(
-          hostOf(backend).copyTo('k', _OtherHost(), 'k'),
+          _hostOf(backend).copyTo('k', _OtherHost(), 'k'),
           throwsArgumentError,
         );
       });
@@ -569,48 +571,6 @@ void registerFileSystemVolumesTests() {
         expect(await capped.volumes.size('big'), 1000);
       });
     });
-
-    group('the copy net', () {
-      test('a file that changed during a copy fails it with VolumeInUseError '
-          'and leaves no staging folder', () async {
-        final disk = VolatileFileSystem();
-        final backend = fileSystemBackendWithSeams('/store', os: disk);
-        final volume = await hostOf(backend).create('db') as VolumeDirectory;
-        await disk.writeFile('${volume.path}/data', _bytes(10));
-        await disk.writeFile('${volume.path}/other', _bytes(10));
-        disk.onCopyFile = (from, to) async {
-          if (from.endsWith('/data')) {
-            await disk.writeFile(from, _bytes(11));
-          }
-        };
-
-        await expectLater(
-          hostOf(backend).copyTo('db', hostOf(backend), 'copy'),
-          throwsA(
-            isA<VolumeInUseError>().having((e) => e.keys, 'keys', ['db']),
-          ),
-        );
-
-        expect(await hostOf(backend).keys(''), ['db']);
-        expect([
-          await for (final e in disk.listFolder(
-            '/store/.cellar/staging',
-            recursive: false,
-          ))
-            e,
-        ], isEmpty);
-      });
-
-      test('a copy of files that did not change commits', () async {
-        final disk = VolatileFileSystem();
-        final backend = fileSystemBackendWithSeams('/store', os: disk);
-        final volume = await hostOf(backend).create('db') as VolumeDirectory;
-        await disk.writeFile('${volume.path}/data', _bytes(10));
-        await hostOf(backend).copyTo('db', hostOf(backend), 'copy');
-        expect(await hostOf(backend).size('copy'), 10);
-      });
-    });
-
     group('the cache root refuses a volume', () {
       late Directory support;
       late Directory cache;
@@ -783,4 +743,56 @@ final class _OtherHost implements VolumeHost {
 
   @override
   Future<void> moveTo(String key, VolumeHost dest, String destKey) async {}
+}
+
+/// The volume host of a backend.
+VolumeHost _hostOf(FileSystemBackend backend) => backend.capabilities.volumes!;
+
+/// The base folder of the copy-net tests, in the style of the run.
+String _copyNetBase(bool windowsStyle) =>
+    windowsStyle ? r'C:\Users\x\store' : '/store';
+
+/// The copy net on the volatile disk, in the style of the run.
+void _registerCopyNet({required bool windowsStyle}) {
+  final style = windowsStyle ? 'Windows style' : 'POSIX style';
+  group('the copy net, $style', () {
+    test('a file that changed during a copy fails it with VolumeInUseError '
+        'and leaves no staging folder', () async {
+      final base = _copyNetBase(windowsStyle);
+      final disk = VolatileFileSystem(windowsStyle: windowsStyle);
+      final backend = fileSystemBackendWithSeams(base, os: disk);
+      final volume = await _hostOf(backend).create('db') as VolumeDirectory;
+      await disk.writeFile('${volume.path}/data', _bytes(10));
+      await disk.writeFile('${volume.path}/other', _bytes(10));
+      disk.onCopyFile = (from, to) async {
+        if (from.endsWith('/data')) {
+          await disk.writeFile(from, _bytes(11));
+        }
+      };
+
+      await expectLater(
+        _hostOf(backend).copyTo('db', _hostOf(backend), 'copy'),
+        throwsA(isA<VolumeInUseError>().having((e) => e.keys, 'keys', ['db'])),
+      );
+
+      expect(await _hostOf(backend).keys(''), ['db']);
+      expect([
+        await for (final e in disk.listFolder(
+          '$base/.cellar/staging',
+          recursive: false,
+        ))
+          e,
+      ], isEmpty);
+    });
+
+    test('a copy of files that did not change commits', () async {
+      final base = _copyNetBase(windowsStyle);
+      final disk = VolatileFileSystem(windowsStyle: windowsStyle);
+      final backend = fileSystemBackendWithSeams(base, os: disk);
+      final volume = await _hostOf(backend).create('db') as VolumeDirectory;
+      await disk.writeFile('${volume.path}/data', _bytes(10));
+      await _hostOf(backend).copyTo('db', _hostOf(backend), 'copy');
+      expect(await _hostOf(backend).size('copy'), 10);
+    });
+  });
 }

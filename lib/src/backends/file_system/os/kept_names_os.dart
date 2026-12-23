@@ -24,19 +24,15 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/format/file_system_keys.dart'
     show sidecarSuffix;
+import 'package:cellar/src/backends/file_system/file_system_paths.dart'
+    show foldersAbove, nameOf, parentOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/core/durability.dart';
-
-/// The last name of [path].
-String _last(String path) => path.substring(path.lastIndexOf('/') + 1);
 
 /// [path] without the `/` that ends a folder's path: the form the entries use.
 String _bare(String path) => path.length > 1 && path.endsWith('/')
     ? path.substring(0, path.length - 1)
     : path;
-
-/// The folder [path] lies in.
-String _parentOf(String path) => path.substring(0, path.lastIndexOf('/'));
 
 /// What the port reads many times while entries exist, built on first use and
 /// dropped on every change of the entries.
@@ -47,17 +43,15 @@ final class _Index {
       canonicalOf[entry.value] = entry.key;
       shadows
           .putIfAbsent(
-            '${_parentOf(entry.value)}/${_last(entry.value).toLowerCase()}',
+            '${parentOf(entry.value)}/${nameOf(entry.value).toLowerCase()}',
             () => [],
           )
           .add(entry.key);
-      children.putIfAbsent(_parentOf(entry.key), () => []).add(entry.key);
+      children.putIfAbsent(parentOf(entry.key), () => []).add(entry.key);
       var child = entry.key;
-      var parent = _parentOf(child);
-      while (parent.isNotEmpty) {
+      for (final parent in foldersAbove(entry.key)) {
         subfolders.putIfAbsent(parent, () => {}).add(child);
         child = parent;
-        parent = _parentOf(child);
       }
     }
   }
@@ -125,8 +119,8 @@ final class KeptNamesOs implements FileSystemOs {
     _index = null;
     _twins.clear();
     for (final entry in _entries.entries) {
-      final canonical = _parentOf(entry.key);
-      final actual = _parentOf(entry.value);
+      final canonical = parentOf(entry.key);
+      final actual = parentOf(entry.value);
       if (canonical != actual) {
         (_twins[canonical] ??= {}).add(actual);
       }
@@ -215,7 +209,7 @@ final class KeptNamesOs implements FileSystemOs {
       final shadows =
           _shadowIndex.shadows['$folder/${name.toLowerCase()}'] ?? const [];
       for (final canonical in shadows) {
-        if (_last(_entries[canonical]!) == name) continue;
+        if (nameOf(_entries[canonical]!) == name) continue;
         if (await _spelledIn(folder, name)) break;
         return canonical;
       }
@@ -227,7 +221,7 @@ final class KeptNamesOs implements FileSystemOs {
   Future<bool> _spelledIn(String folder, String name) async {
     if (!await _inner.folderExists(folder)) return false;
     final listed = await _inner.listFolder(folder, recursive: false).toList();
-    return listed.any((entry) => _last(entry.path) == name);
+    return listed.any((entry) => nameOf(entry.path) == name);
   }
 
   Future<bool> _live(String path) async =>
@@ -330,7 +324,7 @@ final class KeptNamesOs implements FileSystemOs {
 
   Future<void> _flushParentOf(String path) => _inner.flush(
     files: const [],
-    folders: [_parentOf(path)],
+    folders: [parentOf(path)],
     level: _durability,
   );
 
@@ -363,8 +357,8 @@ final class KeptNamesOs implements FileSystemOs {
     if (exists) {
       for (final item
           in await _inner.listFolder(actual, recursive: false).toList()) {
-        final own = '$path/${_last(item.path)}';
-        final mapped = index.canonicalOf['$actual/${_last(item.path)}'];
+        final own = '$path/${nameOf(item.path)}';
+        final mapped = index.canonicalOf['$actual/${nameOf(item.path)}'];
         final canonical = mapped != null && mapped.startsWith('$path/')
             ? mapped
             : own;
@@ -374,7 +368,7 @@ final class KeptNamesOs implements FileSystemOs {
     for (final child in index.children[path] ?? const <String>[]) {
       await _reconcile(child);
       final where = _entries[child];
-      if (where == null || _parentOf(where) == actual) continue;
+      if (where == null || parentOf(where) == actual) continue;
       _showUnder(listed, path, child, isFile: await _inner.fileExists(where));
     }
     for (final sub in index.subfolders[path] ?? const <String>{}) {
@@ -404,7 +398,7 @@ final class KeptNamesOs implements FileSystemOs {
   }) {
     final below = canonical.startsWith('$path/')
         ? canonical.substring(path.length + 1)
-        : _last(canonical);
+        : nameOf(canonical);
     final slash = below.indexOf('/');
     final name = slash < 0 ? below : below.substring(0, slash);
     if (!replace && listed.containsKey(name)) return;
@@ -418,6 +412,12 @@ final class KeptNamesOs implements FileSystemOs {
 
   @override
   String systemPath(String path) => _inner.systemPath(_mapped(path));
+
+  @override
+  Uri fileUri(String path) => _inner.fileUri(_mapped(path));
+
+  @override
+  String baseOf(String given) => _inner.baseOf(given);
 
   /// Deletes the file [path] names. A kept name whose canonical name is also a
   /// file of its own is a merge that did not finish: the older object at that
@@ -434,7 +434,7 @@ final class KeptNamesOs implements FileSystemOs {
       await _inner.deleteFile(_bare(path));
       await _inner.flush(
         files: const [],
-        folders: [_parentOf(_bare(path))],
+        folders: [parentOf(_bare(path))],
         level: _durability,
       );
     }

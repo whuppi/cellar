@@ -4,7 +4,11 @@ import 'dart:convert';
 import 'dart:io' show FileSystemException, OSError, PathNotFoundException;
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/file_system_paths.dart'
+    show baseForm;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart'
+    show listedForm, listingPath;
 import 'package:cellar/src/core/clock.dart';
 import 'package:cellar/src/core/durability.dart';
 import 'package:cellar/src/event_loop/event_loop.dart';
@@ -65,12 +69,16 @@ class VolatileFileSystem implements FileSystemOs {
     DateTime Function()? now,
     int roundTo = 1,
     bool foldsCase = false,
+    bool renameKeeps = false,
+    bool windowsStyle = false,
   }) : this._(
          _Folder(),
          now ?? _counterClock(),
          now ?? _counterClock(),
          roundTo,
          foldsCase,
+         renameKeeps,
+         windowsStyle,
        );
 
   VolatileFileSystem._(
@@ -79,15 +87,50 @@ class VolatileFileSystem implements FileSystemOs {
     this._folderNow,
     this._roundTo,
     this._foldsCase,
+    this._renameKeeps,
+    this._windowsStyle,
   );
 
   int _roundTo;
 
   final bool _foldsCase;
 
+  final bool _renameKeeps;
+
+  /// Whether this disk answers as Windows does: a drive root `C:`, a `\` that
+  /// separates names as a `/` does, and listings and errors in the system's
+  /// own form.
+  final bool _windowsStyle;
+
+  /// Whether this disk answers as Windows does.
+  bool get windowsStyle => _windowsStyle;
+
+  /// The path [path] as the disk reads it: in the Windows style a backslash
+  /// separates names, as a `/` does.
+  String _in(String path) => _windowsStyle ? path.replaceAll(r'\', '/') : path;
+
+  @override
+  String baseOf(String given) => baseForm(
+    given,
+    windows: _windowsStyle,
+    cwd: _windowsStyle ? 'C:/cwd' : '/',
+  );
+
+  @override
+  String systemPath(String path) =>
+      _windowsStyle ? windowsSeparators(path) : path;
+
+  @override
+  Uri fileUri(String path) =>
+      Uri.file(systemPath(path), windows: _windowsStyle);
+
   /// Whether this disk folds case: a name matches an entry equal to it after
   /// lowering.
   bool get foldsCase => _foldsCase;
+
+  /// Whether a rename over an entry of another case keeps the new name's
+  /// spelling (as NTFS does) rather than the entry's (as APFS does).
+  bool get renameKeeps => _renameKeeps;
 
   /// Simulates a remount onto a coarser disk: every stored file time is rounded
   /// to the whole second, and so is every time written from now on, as FAT
@@ -462,8 +505,15 @@ class VolatileFileSystem implements FileSystemOs {
   VolatileFileSystem killed() {
     final copier = _KilledCopy();
     final root = copier.node(_root) as _Folder;
-    return VolatileFileSystem._(root, _now, _folderNow, _roundTo, _foldsCase)
-      ..lockSupported = lockSupported;
+    return VolatileFileSystem._(
+      root,
+      _now,
+      _folderNow,
+      _roundTo,
+      _foldsCase,
+      _renameKeeps,
+      _windowsStyle,
+    )..lockSupported = lockSupported;
   }
 
   /// Makes everything pending durable, as an orderly shutdown would, so a
@@ -562,8 +612,15 @@ class VolatileFileSystem implements FileSystemOs {
           ..modified = node.modified,
     };
     final root = _copyFolder(_root, keep, copyNode);
-    return VolatileFileSystem._(root, _now, _folderNow, _roundTo, _foldsCase)
-      ..lockSupported = lockSupported;
+    return VolatileFileSystem._(
+      root,
+      _now,
+      _folderNow,
+      _roundTo,
+      _foldsCase,
+      _renameKeeps,
+      _windowsStyle,
+    )..lockSupported = lockSupported;
   }
 
   _Folder _copyFolder(
@@ -653,15 +710,29 @@ class VolatileFileSystem implements FileSystemOs {
     if (toParent == null) throw _missing(toPath);
     final existing = toParent.view()[_nameOf(toPath)];
     if (existing is _Folder) throw _notAFile(toPath);
-    // Two names of one file: the rename does nothing and reports success.
-    if (identical(existing, node)) return;
+    final fromName = _nameOf(fromPath);
+    final toName = _rawNameOf(toPath);
+    // Two names of one file: a rename to the file's own other case spells the
+    // new name, and any other rename between them does nothing.
+    if (identical(existing, node)) {
+      if (identical(fromParent, toParent) && toName != fromName) {
+        fromParent.pending.add(_Rename(fromName, toName));
+      }
+      return;
+    }
+    // Over an entry of another case the spelling is the disk's choice: the new
+    // one as NTFS keeps it, else the entry's own as APFS keeps it.
+    final target = _renameKeeps ? toName : _nameOf(toPath);
+    if (target != _nameOf(toPath)) {
+      toParent.pending.add(_Unlink(_nameOf(toPath)));
+    }
     if (identical(fromParent, toParent)) {
-      fromParent.pending.add(_Rename(_nameOf(fromPath), _nameOf(toPath)));
+      fromParent.pending.add(_Rename(fromName, target));
     } else {
-      final link = _Link(_nameOf(toPath), node);
+      final link = _Link(target, node);
       toParent.pending.add(link);
       fromParent.pending.add(
-        _Unlink(_nameOf(fromPath), link: link, linkFolder: toParent),
+        _Unlink(fromName, link: link, linkFolder: toParent),
       );
     }
   }
@@ -944,8 +1015,8 @@ class VolatileFileSystem implements FileSystemOs {
     _alive();
     final a = _lookup(pathA);
     final b = _lookup(pathB);
-    if (a is! _Inode) throw _missing(pathA);
-    if (b is! _Inode) throw _missing(pathB);
+    if (a == null) throw _missing(pathA);
+    if (b == null) throw _missing(pathB);
     return identical(a, b);
   }
 
@@ -1064,7 +1135,7 @@ class VolatileFileSystem implements FileSystemOs {
     _count('listFolder');
     listings.add((path: path, recursive: recursive));
     _alive();
-    _readable(path);
+    _readableFolder(path);
     await beforeList?.call(path);
     final node = _lookup(path);
     // A folder that is gone lists as empty, as on the real disk.
@@ -1072,7 +1143,20 @@ class VolatileFileSystem implements FileSystemOs {
     if (node is! _Folder) throw _notAFolder(path);
     final entries = node.view();
     await afterList?.call(path);
-    yield* _list(entries, path.endsWith('/') ? path : '$path/', recursive);
+    final folder = _in(path);
+    final prefix = folder.endsWith('/') ? folder : '$folder/';
+    final listed = _list(entries, prefix, recursive);
+    if (!_windowsStyle) {
+      yield* listed;
+      return;
+    }
+    // The system lists below the long form of the folder, with a backslash
+    // between names; the shipped functions cut each entry back to cellar's form.
+    await for (final entry in listed) {
+      final below = entry.path.substring(prefix.length).replaceAll('/', r'\');
+      final native = '${listingPath(folder)}\\$below';
+      yield FolderEntry(path: listedForm(native, folder), isFile: entry.isFile);
+    }
   }
 
   Stream<FolderEntry> _list(
@@ -1201,7 +1285,7 @@ class VolatileFileSystem implements FileSystemOs {
           const OSError('No space left on device', 28),
         );
       }
-      final folder = path.substring(0, path.lastIndexOf('/'));
+      final folder = _in(path).substring(0, _in(path).lastIndexOf('/'));
       if (_lookup(folder) is! _Folder) {
         await createFolder(folder);
       }
@@ -1210,17 +1294,20 @@ class VolatileFileSystem implements FileSystemOs {
           .add(_Link(_nameOf(path), _Inode()..durable = Uint8List(0)));
     }
     if (!lockSupported || ignoreLocks) return const NoStoreLock();
+    // A lock belongs to the file, not to the spelling of its path: two spellings
+    // of one file hold one lock, as an OS lock does.
+    final key = '/${_segments(path).join('/')}';
     return retryLock(path, wait, () async {
       _alive();
-      final held = _lockedPaths[path];
+      final held = _lockedPaths[key];
       if (held == null) {
-        _lockedPaths[path] = shared ? 1 : _exclusiveHold;
+        _lockedPaths[key] = shared ? 1 : _exclusiveHold;
       } else if (shared && held > 0) {
-        _lockedPaths[path] = held + 1;
+        _lockedPaths[key] = held + 1;
       } else {
         return null;
       }
-      return _HeldLock(_lockedPaths, path, shared: shared);
+      return _HeldLock(_lockedPaths, key, shared: shared);
     });
   }
 
@@ -1251,9 +1338,6 @@ class VolatileFileSystem implements FileSystemOs {
     if (node is! _Inode) throw _missing(path);
     node.modified = _rounded(time);
   }
-
-  @override
-  String systemPath(String path) => path;
 
   /// What [now] answers when set: a law that must show the backend never reads
   /// the clock sets this to a function that throws. File times still come from
@@ -1339,6 +1423,19 @@ class VolatileFileSystem implements FileSystemOs {
     if (error != null) throw error;
   }
 
+  /// The error of a listing of [path]. Windows names the folder of a failed
+  /// listing with a `\*` at its end, in the long form.
+  void _readableFolder(String path) {
+    final error = _readErrors[path];
+    if (error == null) return;
+    if (!_windowsStyle) throw error;
+    throw FileSystemException(
+      error.message,
+      '${listingPath(_in(path))}\\*',
+      error.osError,
+    );
+  }
+
   void _answerable(String path) {
     final error = _existenceErrors[path];
     if (error != null) throw error;
@@ -1348,7 +1445,7 @@ class VolatileFileSystem implements FileSystemOs {
   /// when the disk folds case. A name with no entry is kept as it is.
   List<String> _segments(String path) {
     final names = [
-      for (final s in path.split('/'))
+      for (final s in _in(path).split('/'))
         if (s.isNotEmpty && s != '.') s,
     ];
     if (!_foldsCase) return names;
@@ -1375,6 +1472,10 @@ class VolatileFileSystem implements FileSystemOs {
 
   String _nameOf(String path) => _segments(path).last;
 
+  /// The last name of [path] as it is spelled there, not as the disk finds it.
+  String _rawNameOf(String path) =>
+      _in(path).split('/').lastWhere((s) => s.isNotEmpty && s != '.');
+
   _Node? _lookup(String path) {
     if (path.length > pathLimit) return null;
     _Node node = _root;
@@ -1398,7 +1499,7 @@ class VolatileFileSystem implements FileSystemOs {
   /// Refuses a path with a name over 255 UTF-8 bytes, as every disk does. The
   /// number is macOS's `ENAMETOOLONG`, measured on the Mac; Linux's is 36.
   void _nameFits(String path) {
-    for (final name in path.split('/')) {
+    for (final name in _in(path).split('/')) {
       if (utf8.encode(name).length > 255) {
         throw FileSystemException(
           'File name too long',

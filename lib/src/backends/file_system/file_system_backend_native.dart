@@ -22,6 +22,8 @@ import 'package:cellar/src/format/name_check.dart' show ruleFor;
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
 import 'package:cellar/src/backends/file_system/file_system_key_locks.dart';
+import 'package:cellar/src/backends/file_system/file_system_paths.dart'
+    show nameOf, parentOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/kept_names_os.dart';
 import 'package:cellar/src/backends/file_system/os/native_io.dart';
@@ -191,6 +193,7 @@ class FileSystemBackend
     void Function(String message)? onNotice,
   }) : this._seamed(
          baseDir,
+         port: FileSystemOs.current(),
          excludeFromBackup: excludeFromBackup,
          durability: durability,
          checksum: checksum,
@@ -203,21 +206,19 @@ class FileSystemBackend
   /// temp names and the owner id. [fileSystemBackendWithSeams] is the only
   /// caller that passes them.
   FileSystemBackend._seamed(
-    this._baseDir, {
+    String baseDir, {
     required this._excludeFromBackup,
     required this.durability,
     required this.checksum,
     required this.verifyReads,
     required this._purgeable,
-    FileSystemOs? os,
+    required FileSystemOs port,
     String Function()? tempName,
     String? ownerId,
     this._lockWait = storeLockWait,
     this._onNotice,
-  }) : _kept = KeptNamesOs(
-         os ?? FileSystemOs.current(),
-         durability: durability,
-       ),
+  }) : _baseDir = port.baseOf(baseDir),
+       _kept = KeptNamesOs(port, durability: durability),
        _nonce = tempName ?? _countingNonce(),
        _ownerId = ownerId ?? _randomTempName() {
     _os = SpecCheckedFileSystemOs(_kept, base: _baseDir);
@@ -259,7 +260,7 @@ class FileSystemBackend
     '${RegExp.escape(keys.writeTempSuffix)}(?:[0-9a-f]{16}|[0-9a-f]{32})\$',
   );
 
-  bool _isWriteTemp(String path) => _writeTempEnd.hasMatch(_keyForm(path));
+  bool _isWriteTemp(String path) => _writeTempEnd.hasMatch(path);
 
   @override
   String get disposeLabel => 'FileSystemBackend';
@@ -331,7 +332,7 @@ class FileSystemBackend
   /// A new write temp of the file at [path], in its folder. The temp carries
   /// no part of the file's name, so its length never depends on the key's.
   String _tempBeside(String path) =>
-      '${_parentOf(path)}/$writeTempSuffix${_tempName()}';
+      '${parentOf(path)}/$writeTempSuffix${_tempName()}';
   bool _backupSettingApplied = false;
 
   /// The one-time opening step, started at the first operation. The native
@@ -407,7 +408,7 @@ class FileSystemBackend
       // next open to try again.
       _rungsFailed = true;
       _onNotice?.call(
-        'cellar: could not take over the backup exclusion at $_baseDir: $takeover',
+        'cellar: could not take over the backup exclusion at ${_os.systemPath(_baseDir)}: $takeover',
       );
     }
   }
@@ -658,7 +659,7 @@ class FileSystemBackend
     _noticed = true;
     try {
       _onNotice?.call(
-        'The filesystem of $_baseDir has no file locks: other processes or '
+        'The filesystem of ${_os.systemPath(_baseDir)} has no file locks: other processes or '
         'isolates that write to it are not coordinated with this one.',
       );
     } catch (_) {
@@ -808,7 +809,7 @@ class FileSystemBackend
   /// key (a stranger's, or a name a listing found). A caller that passes a path
   /// made by [_file] uses [_keyOfPath] instead.
   String? _keyOfListedPath(String path) {
-    final below = _keyForm(path.substring(_baseDir.length + 1));
+    final below = path.substring(_baseDir.length + 1);
     return fsnames.keyOf(below.split('/'));
   }
 
@@ -915,7 +916,7 @@ class FileSystemBackend
       );
     }
     final body = path.substring(0, path.length - keys.sidecarSuffix.length);
-    if (!_keyForm(body).startsWith('${_keyForm(_baseDir)}/')) return false;
+    if (!body.startsWith('$_baseDir/')) return false;
     if (!_os.lockSupported) {
       if (!atOpen) return false;
       if (await _os.fileExists(body)) return false;
@@ -1071,21 +1072,9 @@ class FileSystemBackend
   String? _keyOfWriteTemp(String path) {
     final match = _writeTempEnd.firstMatch(path);
     if (match == null) return null;
-    final before = _keyForm(path.substring(0, match.start));
-    final base = _keyForm(_baseDir);
-    if (!before.startsWith('$base/') || before.endsWith('/')) return null;
+    final before = path.substring(0, match.start);
+    if (!before.startsWith('$_baseDir/') || before.endsWith('/')) return null;
     return _keyOfListedPath(before);
-  }
-
-  /// The folder that holds [path]: everything before its last separator
-  /// (`\` counts on Windows paths).
-  String _parentOf(String path) {
-    final slash = path.lastIndexOf('/');
-    final backslash = path.lastIndexOf('\\');
-    final cut = slash > backslash ? slash : backslash;
-    if (cut < 0) return '.';
-    if (cut == 0) return path.substring(0, 1);
-    return path.substring(0, cut);
   }
 
   // ── Typed failures ──
@@ -1192,7 +1181,7 @@ class FileSystemBackend
       }
       if (!excluded) {
         _onNotice?.call(
-          'cellar: this system cannot keep the bucket at $_baseDir out of its '
+          'cellar: this system cannot keep the bucket at ${_os.systemPath(_baseDir)} out of its '
           'backup, so the system may back it up',
         );
       }
@@ -1202,7 +1191,7 @@ class FileSystemBackend
         _backupSettingApplied = true;
       } catch (error) {
         _onNotice?.call(
-          'cellar: could not return the bucket at $_baseDir to the system\'s '
+          'cellar: could not return the bucket at ${_os.systemPath(_baseDir)} to the system\'s '
           'backup: $error',
         );
       }
@@ -1220,7 +1209,7 @@ class FileSystemBackend
   /// Flushes the parent of each folder in [created], so the new folders'
   /// own entries are on the disk.
   Future<void> _flushCreated(List<String> created) =>
-      _flushFolders({for (final folder in created) _parentOf(folder)});
+      _flushFolders({for (final folder in created) parentOf(folder)});
 
   /// The folders whose entries name [folder] durably: [folder] and each folder
   /// above it up to and including the bucket. A commit that returns success
@@ -1231,11 +1220,13 @@ class FileSystemBackend
     var current = folder;
     while (true) {
       if (current != _baseDir && !current.startsWith('$_baseDir/')) {
-        throw StateError('$folder is not inside $_baseDir');
+        throw StateError(
+          '${_os.systemPath(folder)} is not inside ${_os.systemPath(_baseDir)}',
+        );
       }
       chain.add(current);
       if (current == _baseDir) return chain;
-      current = _parentOf(current);
+      current = parentOf(current);
     }
   }
 
@@ -1280,7 +1271,7 @@ class FileSystemBackend
     }
     var folder = _baseDir;
     while (true) {
-      final parent = _parentOf(folder);
+      final parent = parentOf(folder);
       if (parent == folder) return;
       try {
         await _os.flush(files: const [], folders: [parent], level: durability);
@@ -1364,8 +1355,7 @@ class FileSystemBackend
         _reservedFolder,
         recursive: false,
       ))
-        if (entry.isFile &&
-            formatMarkTempName.hasMatch(entry.path.split('/').last))
+        if (entry.isFile && formatMarkTempName.hasMatch(nameOf(entry.path)))
           entry.path,
     ];
     for (final path in temps) {
@@ -1376,9 +1366,7 @@ class FileSystemBackend
         }
         final facts = await _os.statFile(path);
         if (facts == null) continue;
-        final owner = formatMarkTempName
-            .firstMatch(path.split('/').last)!
-            .group(1)!;
+        final owner = formatMarkTempName.firstMatch(nameOf(path))!.group(1)!;
         await _removeOwnedTempIfGone(path, facts, owner);
       } on FileSystemException {
         // Left for the next open.
@@ -1570,7 +1558,7 @@ class FileSystemBackend
   /// [_forgetStore].
   Future<bool> _createFolderOf(String path) async {
     try {
-      final created = await _os.createFolder(_parentOf(path));
+      final created = await _os.createFolder(parentOf(path));
       return created.contains(_baseDir);
     } on FileSystemException catch (error, stack) {
       // A path the system refuses as too long goes up unchanged to the one
@@ -1650,7 +1638,7 @@ class FileSystemBackend
     bool sourceHasSidecar = false,
     Carried incomingCarried = Carried.none,
   }) async {
-    final folder = _parentOf(path);
+    final folder = parentOf(path);
     final sidecarPath = _sidecarOf(path);
     var committedSidecar = false;
     var sourceHoldsAnother = false;
@@ -1805,7 +1793,7 @@ class FileSystemBackend
       // empty folder when it deletes its last object. Only that one is
       // checked; a folder of the chain that is gone fails the commit.
       final chain = _chainOf(folder);
-      final sourceFolder = moved ? _parentOf(bodyPath) : null;
+      final sourceFolder = moved ? parentOf(bodyPath) : null;
       await _os.flush(
         files: const [],
         folders: [
@@ -2451,14 +2439,14 @@ class FileSystemBackend
               try {
                 await _os.deleteFile(file);
                 after = 0;
-                await _flushFolders({_parentOf(file)});
+                await _flushFolders({parentOf(file)});
               } finally {
                 _reports.changed(key, before: facts.size, after: after);
               }
             }
             if (await _os.fileExists(sidecar)) {
               await _os.deleteFile(sidecar);
-              await _flushFolders({_parentOf(sidecar)});
+              await _flushFolders({parentOf(sidecar)});
             }
           },
         ),
@@ -2582,7 +2570,7 @@ class FileSystemBackend
       _reservedFolder,
       recursive: false,
     )) {
-      final name = _keyForm(entry.path).split('/').last;
+      final name = nameOf(entry.path);
       if (name == 'locks' || name == _ownersFolderName) continue;
       // A name the spec does not list is a newer minor's: it is left alone.
       if (!_listedInReserved(name)) continue;
@@ -2615,16 +2603,17 @@ class FileSystemBackend
       Error.throwWithStackTrace(error, stack);
     }
     for (final entry in entries) {
-      final path = _keyForm(entry.path);
-      if (keep.any((k) => path == k || path.startsWith('$k/'))) continue;
-      if (!entry.isFile && keep.any((k) => k.startsWith('$path/'))) {
+      if (keep.any((k) => entry.path == k || entry.path.startsWith('$k/'))) {
+        continue;
+      }
+      if (!entry.isFile && keep.any((k) => k.startsWith('${entry.path}/'))) {
         await _pruneVolumeFolder(entry.path, keep, changed);
         continue;
       }
       if (entry.isFile) {
         try {
           await _os.deleteFile(entry.path);
-          changed.add(_parentOf(entry.path));
+          changed.add(parentOf(entry.path));
         } on FileSystemException {
           // Left for the sweep if it cannot be removed.
         }
@@ -2710,7 +2699,7 @@ class FileSystemBackend
     String prefix,
     String partial,
   ) {
-    final name = _keyForm(entry.path).split('/').last;
+    final name = nameOf(entry.path);
     if (startNames.isEmpty && name == keys.reservedFolderName) return false;
     if (entry.isFile) {
       final key = _keyOfFileName(name, startNames);
@@ -2724,7 +2713,7 @@ class FileSystemBackend
   /// Whether the entry of the top folder is a key's name or a split piece, the
   /// entries an empty prefix clears. A stranger's name is left alone.
   bool _isKeyName(FolderEntry entry) {
-    final name = _keyForm(entry.path).split('/').last;
+    final name = nameOf(entry.path);
     if (entry.isFile) return _keyOfFileName(name, const []) != null;
     return fsnames.isSplitPiece(name) || fsnames.segmentOf([name]) != null;
   }
@@ -2760,9 +2749,8 @@ class FileSystemBackend
   ) async {
     final pieces = {
       for (final entry in listed)
-        if (!entry.isFile &&
-            fsnames.isSplitPiece(_keyForm(entry.path).split('/').last))
-          _keyForm(entry.path).split('/').last,
+        if (!entry.isFile && fsnames.isSplitPiece(nameOf(entry.path)))
+          nameOf(entry.path),
     };
     if (pieces.isEmpty) return const [];
     final files = <String>[];
@@ -2819,7 +2807,7 @@ class FileSystemBackend
           if (!_isWriteTemp(file)) Error.throwWithStackTrace(error, stack);
         }
       }
-      await _flushFolders({for (final file in phase) _parentOf(file)});
+      await _flushFolders({for (final file in phase) parentOf(file)});
     }
   }
 
@@ -2830,7 +2818,7 @@ class FileSystemBackend
   /// [_deleteFiles].
   Future<void> _deleteSubtree(String dir, Set<String> changed) async {
     if (!await _os.folderExists(dir)) return;
-    final parent = _parentOf(
+    final parent = parentOf(
       dir.endsWith('/') ? dir.substring(0, dir.length - 1) : dir,
     );
     changed.add(parent);
@@ -3209,7 +3197,7 @@ class FileSystemBackend
                   ),
                 ),
                 temps,
-                folders: [_parentOf(sidecarPath)],
+                folders: [parentOf(sidecarPath)],
               );
               if (entry.rev == null) {
                 await _os.setModified(
@@ -3392,7 +3380,7 @@ class FileSystemBackend
           ),
         ),
         temps,
-        folders: _chainOf(_parentOf(path)),
+        folders: _chainOf(parentOf(path)),
       );
     } catch (error, stack) {
       await _removeTemps(temps);
@@ -3406,12 +3394,10 @@ class FileSystemBackend
   /// paths on Windows; keys are always `/`-separated (the grammar forbids
   /// `\`), so both prefix filtering and key reconstruction compare in
   /// key form.
-  String _keyForm(String path) => path.replaceAll('\\', '/');
 
   /// Whether [path], an entry of the bucket's root folder, is the folder of
   /// cellar's own files.
-  bool _isReservedName(String path) =>
-      _keyForm(path).split('/').last == keys.reservedFolderName;
+  bool _isReservedName(String path) => nameOf(path) == keys.reservedFolderName;
 
   bool _isUserFile(String path) {
     if (path.endsWith(keys.sidecarSuffix)) return false;
@@ -3475,7 +3461,7 @@ class FileSystemBackend
     final entries = <(String, FolderEntry)>[];
     try {
       await for (final entry in _os.listFolder(folder, recursive: false)) {
-        entries.add((_keyForm(entry.path).split('/').last, entry));
+        entries.add((nameOf(entry.path), entry));
       }
     } on FileSystemException catch (error, stack) {
       // A folder removed since the walk reached it holds no keys.
@@ -3510,7 +3496,7 @@ class FileSystemBackend
       }
       final ended = pending.isEmpty ? [name] : [...pending, name];
       if (entry.isFile) {
-        if (!_isUserFile(_keyForm(entry.path))) continue;
+        if (!_isUserFile(entry.path)) continue;
         final String? key;
         if (pending.isEmpty && level == 0) {
           key = fsnames.keyOf([name]);
@@ -3586,7 +3572,7 @@ class FileSystemBackend
           ? _writing(key, _holdHandles)
           : _reading(key, _holdHandles));
       final folder = '$_handleFolder/${_handleCounter++}';
-      final path = '$folder/${file.split('/').last}';
+      final path = '$folder/${nameOf(file)}';
       final MaterializedFile? handle;
       try {
         handle = privateCopy
@@ -3605,6 +3591,7 @@ class FileSystemBackend
       if (held != null) {
         return MaterializedFile(
           path: _os.systemPath(held.path),
+          uri: _os.fileUri(held.path),
           key: key,
           isSnapshot: true,
           dispose: held.close,
@@ -3613,6 +3600,7 @@ class FileSystemBackend
       _noticeMissingLinks();
       return MaterializedFile(
         path: _os.systemPath(file),
+        uri: _os.fileUri(file),
         key: key,
         isSnapshot: false,
         dispose: () async {},
@@ -3634,7 +3622,7 @@ class FileSystemBackend
     await _startOpening();
     _liveHandles++;
     final folder = '$_handleFolder/${_handleCounter++}';
-    final path = '$folder/${key.split('/').last}';
+    final path = '$folder/${nameOf(key)}';
     try {
       await _holdHandles();
       await _os.createFolder(folder);
@@ -3728,6 +3716,7 @@ class FileSystemBackend
   MaterializedFile _handle(String key, String folder, String path) {
     return MaterializedFile(
       path: _os.systemPath(path),
+      uri: _os.fileUri(path),
       key: key,
       isSnapshot: true,
       dispose: () async {
@@ -3756,7 +3745,7 @@ class FileSystemBackend
     _linksNoticed = true;
     try {
       _onNotice?.call(
-        'The filesystem of $_baseDir makes no hard links and this system '
+        'The filesystem of ${_os.systemPath(_baseDir)} makes no hard links and this system '
         'gives an open file no path: the path that materialize hands out is '
         'the stored file itself, so a write of the key changes it and a '
         'delete of the key removes it.',
@@ -3923,7 +3912,6 @@ class FileSystemBackend
   /// instance's own folder stays.
   Future<void> _sweepHandles({required bool atOpen}) async {
     if (!await _os.folderExists(_handlesFolder)) return;
-    final handles = _keyForm(_handlesFolder);
     final instances = [
       await for (final entry in _os.listFolder(
         _handlesFolder,
@@ -3931,9 +3919,8 @@ class FileSystemBackend
       ))
         if (!entry.isFile) entry.path,
     ];
-    for (final path in instances) {
-      final key = _keyForm(path);
-      final owner = key.substring(handles.length + 1);
+    for (final key in instances) {
+      final owner = key.substring(_handlesFolder.length + 1);
       if (owner == _ownerId) continue;
       try {
         if (_os.lockSupported) {
@@ -3941,7 +3928,7 @@ class FileSystemBackend
         } else if (!atOpen) {
           continue;
         }
-        await _os.deleteFolder(path, recursive: true);
+        await _os.deleteFolder(key, recursive: true);
       } on FileSystemException {
         // Left for the next sweep, and the owner's file with it.
         _sweepOwners?.kept.add(owner);
@@ -4007,14 +3994,27 @@ class FileSystemBackend
   Future<T> _underVolumeLocks<T>(
     FileSystemBackend other,
     Future<T> Function() body,
-  ) {
-    if (identical(other, this) || other._baseDir == _baseDir) {
+  ) async {
+    if (identical(other, this) || await _isSameFolder(other)) {
       return _underVolumeLock(body);
     }
     final (first, second) = _baseDir.compareTo(other._baseDir) < 0
         ? (this, other)
         : (other, this);
     return first._underVolumeLock(() => second._underVolumeLock(body));
+  }
+
+  /// Whether [other] is this store's folder under another spelling: the same
+  /// text, or two folders that both exist and that the system says are one.
+  Future<bool> _isSameFolder(FileSystemBackend other) async {
+    if (other._baseDir == _baseDir) return true;
+    try {
+      return await _os.folderExists(_baseDir) &&
+          await _os.folderExists(other._baseDir) &&
+          await _os.sameFile(_baseDir, other._baseDir);
+    } on FileSystemException {
+      return false;
+    }
   }
 
   /// The path of the first incarnation of [key], by name, or null when the
@@ -4031,7 +4031,7 @@ class FileSystemBackend
     final names = <String>[];
     try {
       await for (final entry in _os.listFolder(folder, recursive: false)) {
-        final name = _keyForm(entry.path).split('/').last;
+        final name = nameOf(entry.path);
         if (!entry.isFile && _incarnationName.hasMatch(name)) names.add(name);
       }
     } on FileSystemException catch (error, stack) {
@@ -4084,7 +4084,7 @@ class FileSystemBackend
           Error.throwWithStackTrace(error, stack);
         }
         for (final entry in folders) {
-          final name = _keyForm(entry.path).split('/').last;
+          final name = nameOf(entry.path);
           if (_incarnationName.hasMatch(name)) {
             final key = names.isEmpty ? null : fsnames.keyOf(names);
             if (key != null) found.add(key);
@@ -4157,8 +4157,7 @@ class FileSystemBackend
   /// [VolumeInUseError] with nothing changed. The caller holds the volume
   /// lock.
   Future<String> _trashIncarnation(String key, String incarnation) async {
-    final trash =
-        '$_trashFolder/${_keyForm(incarnation).split('/').last.substring(2)}';
+    final trash = '$_trashFolder/${nameOf(incarnation).substring(2)}';
     await _flushCreated(await _os.createFolder(_trashFolder));
     try {
       await _os.renameFolder(incarnation, trash);
@@ -4166,7 +4165,7 @@ class FileSystemBackend
       if (_os.isFolderInUse(error)) throw VolumeInUseError([key]);
       Error.throwWithStackTrace(error, stack);
     }
-    await _flushFolders({_parentOf(incarnation), _trashFolder});
+    await _flushFolders({parentOf(incarnation), _trashFolder});
     await _removeEmptyKeyFolders(key);
     return trash;
   }
@@ -4198,7 +4197,7 @@ class FileSystemBackend
         removed = await isGoneNow(_os, folder);
       }
       if (!removed) break;
-      folder = _parentOf(folder);
+      folder = parentOf(folder);
     }
     await _flushFolders({folder});
   }
@@ -4250,13 +4249,12 @@ class FileSystemBackend
       final created = await dest._os.createFolder(staging);
       final folders = <String>{staging, ...created};
       final copied = <String>[];
-      final root = _keyForm(source);
       final entries = [
         await for (final entry in _os.listFolder(source, recursive: true))
           entry,
       ]..sort((a, b) => a.path.compareTo(b.path));
       for (final entry in entries) {
-        final path = '$staging${_keyForm(entry.path).substring(root.length)}';
+        final path = '$staging${entry.path.substring(source.length)}';
         if (entry.isFile) {
           try {
             await dest._os.copyFile(entry.path, path);
@@ -4288,7 +4286,7 @@ class FileSystemBackend
       );
       await dest._flushFolders({
         dest._stagingFolder,
-        for (final folder in created) _parentOf(folder),
+        for (final folder in created) parentOf(folder),
       });
       return staging;
     } catch (error, stack) {
@@ -4307,12 +4305,12 @@ class FileSystemBackend
   /// listed has none. Folders count: an empty one is a volume's incarnation or
   /// a key's folder, which a copy must not lose.
   Future<_TreeFacts> _treeFacts(String folder) async {
-    final root = _keyForm(folder);
+    final root = folder;
     final files = <String, FileFacts>{};
     final folders = <String>{};
     try {
       await for (final entry in _os.listFolder(folder, recursive: true)) {
-        final below = _keyForm(entry.path).substring(root.length);
+        final below = entry.path.substring(root.length);
         if (!entry.isFile) {
           folders.add(below);
           continue;
@@ -4464,7 +4462,7 @@ class FileSystemBackend
       if (!_os.isCrossDevice(error)) Error.throwWithStackTrace(error, stack);
       return source;
     }
-    await _flushFolders({_parentOf(source)});
+    await _flushFolders({parentOf(source)});
     await dest._flushFolders({folder});
     await _removeEmptyKeyFolders(key);
     return null;
@@ -4611,7 +4609,7 @@ FileSystemBackend fileSystemBackendWithSeams(
   checksum: checksum,
   verifyReads: verifyReads,
   purgeable: purgeable,
-  os: os,
+  port: os ?? FileSystemOs.current(),
   lockWait: lockWait ?? storeLockWait,
   tempName: tempName,
   ownerId: ownerId,

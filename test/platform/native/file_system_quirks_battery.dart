@@ -97,16 +97,10 @@ void registerFileSystemQuirksTests() {
         await fake.writeAsBytes([0]);
         expect(await fake.exists(), isTrue);
 
-        // Sweep on POSIX is a no-op; on Windows it deletes the tombstone.
+        // Tombstones are swept on every system: a store moved between systems
+        // carries them.
         await backend.capabilities.leftovers!.sweep();
-
-        if (Platform.isWindows) {
-          expect(await fake.exists(), isFalse);
-        } else {
-          // POSIX skips — tombstones are a Windows-only concept and the sweep
-          // does nothing intentionally. The leftover survives.
-          expect(await fake.exists(), isTrue);
-        }
+        expect(await fake.exists(), isFalse);
       });
     });
 

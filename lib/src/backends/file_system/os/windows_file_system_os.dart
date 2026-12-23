@@ -29,6 +29,8 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'package:cellar/src/backends/file_system/file_system_paths.dart'
+    show baseForm;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/native_io.dart';
 import 'package:cellar/src/core/clock.dart';
@@ -101,12 +103,47 @@ const int _longestPlainPath = 247;
 String winApiPath(String path) {
   final native = path.replaceAll('/', r'\');
   if (native.length <= _longestPlainPath) return path;
+  return _longForm(native);
+}
+
+/// The long form of an absolute [native] path: `\\?\C:\…`, or
+/// `\\?\UNC\server\share\…`. Windows resolves nothing under the prefix, so `.`,
+/// `..` and empty names are resolved here, never climbing over the drive or the
+/// share. A path that has the form already, or is relative, is kept.
+String _longForm(String native) {
   if (native.startsWith(r'\\?\') || native.startsWith(r'\\.\')) return native;
   if (native.startsWith(r'\\')) {
     return r'\\?\UNC\' + _resolved(native.substring(2), keep: 2);
   }
   final absolute = RegExp(r'^[a-zA-Z]:\\').hasMatch(native);
-  return absolute ? r'\\?\' + _resolved(native, keep: 1) : native;
+  if (!absolute) return native;
+  final drive = _resolved(native, keep: 1);
+  // A drive alone is still a root: `C:` is `C:\`.
+  return r'\\?\' + (drive.length == 2 ? '$drive\\' : drive);
+}
+
+/// The path a listing of [path] is asked with, always in the `\\?\` form, however
+/// short the folder: `C:/x` becomes `\\?\C:\x`, and `//s/x` becomes
+/// `\\?\UNC\s\x`. A listing without the form misses every entry whose full path
+/// is over 260 characters. A path of another system, which a test of this port
+/// on that system lists, has no such form and stays as it is.
+String listingPath(String path) {
+  final long = _longForm(path.replaceAll('/', r'\'));
+  return long.startsWith(r'\\') ? long : path;
+}
+
+/// The entry [listed], which a listing of [asked] gave in the form
+/// [listingPath] makes, in cellar's form. Throws a [StateError] when [listed] is
+/// not below [asked]: the system answered for another folder.
+String listedForm(String listed, String asked) {
+  final prefix = listingPath(asked).replaceAll('/', r'\');
+  final stem = prefix.endsWith(r'\') ? prefix : '$prefix\\';
+  final native = listed.replaceAll('/', r'\');
+  if (!native.startsWith(stem)) {
+    throw StateError('a listing of $asked gives $listed, not below it');
+  }
+  final below = native.substring(stem.length).replaceAll(r'\', '/');
+  return asked.endsWith('/') ? '$asked$below' : '$asked/$below';
 }
 
 /// [path] with `.`, `..` and empty names resolved; the first [keep] names, the
@@ -151,6 +188,13 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
 
   @override
   String systemPath(String path) => windowsSeparators(path);
+
+  @override
+  Uri fileUri(String path) => Uri.file(systemPath(path), windows: true);
+
+  @override
+  String baseOf(String given) =>
+      baseForm(given, windows: true, cwd: Directory.current.path);
 
   @override
   bool isStoreFull(FileSystemException error) {
@@ -248,15 +292,58 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
     return retryLock(path, wait, tryOpenAndLock);
   }
 
+  /// The answers of Windows to "is it there?" for a path that can name nothing:
+  /// `ERROR_INVALID_NAME` (123), `ERROR_BAD_PATHNAME` (161), and
+  /// `ERROR_DIRECTORY` (267), which a path below a FILE gets. Every other system
+  /// answers no, so this one does too (winerror.h).
+  static const Set<int> _namesNothing = {123, 161, 267};
+
+  Future<bool> _isThere(Future<bool> Function() ask) async {
+    try {
+      return await ask();
+    } on FileSystemException catch (error, stack) {
+      if (_namesNothing.contains(error.osError?.errorCode)) return false;
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  @override
+  Future<bool> fileExists(String path) =>
+      _isThere(() => super.fileExists(path));
+
+  @override
+  Future<bool> folderExists(String path) =>
+      _isThere(() => super.folderExists(path));
+
+  /// Windows names a folder whose listing failed with a `\*` at its end: the
+  /// folder itself is what the question of "gone" is asked of.
+  @override
+  String folderOfListingError(String errorPath) {
+    final folder = errorPath.endsWith(r'\*')
+        ? errorPath.substring(0, errorPath.length - 2)
+        : errorPath;
+    return baseForm(folder, windows: true, cwd: Directory.current.path);
+  }
+
+  /// A listing is always asked in the `\\?\` form (see [listingPath]), and each
+  /// entry comes back in cellar's form (see [listedForm]).
+  @override
+  Stream<FolderEntry> listFolder(String path, {required bool recursive}) =>
+      super
+          .listFolder(listingPath(path), recursive: recursive)
+          .map(
+            (entry) => FolderEntry(
+              path: listedForm(entry.path, path),
+              isFile: entry.isFile,
+            ),
+          );
+
   /// The name a delete renames [filePath] to before it removes it: in the same
   /// folder, the tombstone marker and a random stamp, so no clock can repeat a
   /// name. The file's own name is left out, so a long name still fits.
   String tombstonePath(String filePath) {
     final stamp = randomHex16();
-    final folder = filePath.substring(
-      0,
-      max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1,
-    );
+    final folder = filePath.substring(0, filePath.lastIndexOf('/') + 1);
     return '$folder$tombstoneSuffix$stamp';
   }
 
@@ -391,21 +478,6 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
         await _flushCalls.flushSync(path);
       } else {
         await _flushCalls.flushNoSync(path);
-      }
-    }
-  }
-
-  @override
-  Future<void> sweepTombstones(String baseDir) async {
-    final root = Directory(baseDir);
-    if (!await root.exists()) return;
-    await for (final entity in root.list(recursive: true, followLinks: false)) {
-      if (entity is! File) continue;
-      if (!entity.path.contains(tombstoneSuffix)) continue;
-      try {
-        await entity.delete();
-      } on FileSystemException {
-        // Still held by something. Try again next sweep.
       }
     }
   }

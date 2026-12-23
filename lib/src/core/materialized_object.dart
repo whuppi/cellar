@@ -63,13 +63,15 @@ sealed class MaterializedObject {
 
 /// A file of this device, with its [dispose].
 final class MaterializedFile extends MaterializedObject {
-  /// The file at [path] on this device.
+  /// The file at [path] on this device. [uri] is the same file as a `file:`
+  /// URI; left out, it is made from [path] by this system's rules.
   MaterializedFile({
     required this.path,
+    Uri? uri,
     required super.key,
     required super.isSnapshot,
     required super.dispose,
-  });
+  }) : uri = uri ?? Uri.file(path);
 
   /// The filesystem path of the file, in the filesystem's own form. Give it
   /// to code that opens a file (FFI, platform channels, plugins, mmap). Never
@@ -79,7 +81,7 @@ final class MaterializedFile extends MaterializedObject {
 
   /// The same file as a `file:` URI.
   @override
-  late final Uri uri = Uri.file(path);
+  final Uri uri;
 }
 
 /// Something only a URI names, with its [dispose]: no file of this device.

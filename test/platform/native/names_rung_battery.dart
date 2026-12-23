@@ -30,7 +30,11 @@ import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
 /// The bucket of every case.
-const _root = '/store';
+/// The base of the cases: the cellar form, and the base as the backend is
+/// given it. Each group's setUp sets them for its style.
+String _root = '/store';
+String _rootArg = '/store';
+bool _windows = false;
 
 /// A name of 200 capitals: over the limit an escaped name may take whole.
 final String _long = 'A' * 200;
@@ -169,8 +173,8 @@ Future<List<_Old>> _writeInterrupted(VolatileFileSystem disk) async {
 /// beside `!photos`, after an interrupted run: the plain folder holds the newer
 /// objects, a folder both have, one only it has, and a stranger's file.
 Future<List<_Old>> _writeMerged(VolatileFileSystem disk) async {
-  const old = '$_root/!photos';
-  const again = '$_root/Photos';
+  final old = '$_root/!photos';
+  final again = '$_root/Photos';
   for (final folder in ['$old/both', '$again/both', '$again/Sub']) {
     await disk.createFolder(folder);
   }
@@ -218,7 +222,7 @@ Future<void> _everyCut({
   required bool folds,
   required Future<List<_Old>> Function(VolatileFileSystem disk) arrange,
 }) async {
-  final probe = VolatileFileSystem(foldsCase: folds);
+  final probe = VolatileFileSystem(foldsCase: folds, windowsStyle: _windows);
   final old = await arrange(probe);
   final modified = {
     for (final object in old)
@@ -226,7 +230,7 @@ Future<void> _everyCut({
   };
   probe.settle();
   final before = probe.mutations;
-  await listAll(fileSystemBackendWithSeams(_root, os: probe), '');
+  await listAll(fileSystemBackendWithSeams(_rootArg, os: probe), '');
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'the open made no mutation');
   for (final state in probe.oneOffStates()) {
@@ -238,12 +242,12 @@ Future<void> _everyCut({
     );
   }
   for (var kill = 1; kill <= points; kill++) {
-    final disk = VolatileFileSystem(foldsCase: folds);
+    final disk = VolatileFileSystem(foldsCase: folds, windowsStyle: _windows);
     await arrange(disk);
     disk.settle();
     disk.failAt(kill);
     await expectLater(
-      listAll(fileSystemBackendWithSeams(_root, os: disk), ''),
+      listAll(fileSystemBackendWithSeams(_rootArg, os: disk), ''),
       throwsA(isA<SimulatedCrash>()),
       reason: 'the open survived a kill at mutation $kill of $points',
     );
@@ -268,7 +272,7 @@ Future<void> _checkCut(
       reason: 'the mark is on a disk with a plain name, $at',
     );
   }
-  final fresh = fileSystemBackendWithSeams(_root, os: state);
+  final fresh = fileSystemBackendWithSeams(_rootArg, os: state);
   addTearDown(fresh.dispose);
   for (final object in old) {
     expect(
@@ -322,19 +326,29 @@ Future<void> _rungAct(VolatileFileSystem disk) async {
 Future<void> _rungCut({
   required bool folds,
   required Future<List<_Old>> Function(VolatileFileSystem disk) arrange,
+  bool renameKeeps = false,
+  bool pairs = false,
 }) async {
-  final probe = VolatileFileSystem(foldsCase: folds);
-  await arrange(probe);
+  final probe = VolatileFileSystem(
+    foldsCase: folds,
+    renameKeeps: renameKeeps,
+    windowsStyle: _windows,
+  );
+  final objects = await arrange(probe);
   probe.settle();
   final before = probe.mutations;
   await _rungAct(probe);
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'the rung made no mutation');
   for (final state in probe.crashStates()) {
-    await _checkMark(state, 'after the rung');
+    await _checkState(state, objects, pairs, 'after the rung');
   }
   for (var kill = 1; kill <= points; kill++) {
-    final disk = VolatileFileSystem(foldsCase: folds);
+    final disk = VolatileFileSystem(
+      foldsCase: folds,
+      renameKeeps: renameKeeps,
+      windowsStyle: _windows,
+    );
     await arrange(disk);
     disk.settle();
     disk.failAt(kill);
@@ -344,8 +358,31 @@ Future<void> _rungCut({
       reason: 'the rung survived a kill at mutation $kill of $points',
     );
     for (final state in disk.crashStates()) {
-      await _checkMark(state, 'a kill at mutation $kill of the rung');
+      await _checkState(
+        state,
+        objects,
+        pairs,
+        'a kill at mutation $kill of the rung',
+      );
     }
+  }
+}
+
+/// A state of the rung: its mark holds no plain name, and with [pairs] the next
+/// open reads every object of [objects] with its content type and metadata.
+Future<void> _checkState(
+  VolatileFileSystem state,
+  List<_Old> objects,
+  bool pairs,
+  String at,
+) async {
+  await _checkMark(state, at);
+  if (!pairs) return;
+  final backend = fileSystemBackendWithSeams(_rootArg, os: state);
+  try {
+    await _expectPairs(backend, objects, at: 'the next open, $at');
+  } finally {
+    await backend.dispose();
   }
 }
 
@@ -471,7 +508,7 @@ Future<void> _checkLegal(
   String at, {
   Set<String> mayBeGone = const {},
 }) async {
-  final fresh = fileSystemBackendWithSeams(_root, os: state);
+  final fresh = fileSystemBackendWithSeams(_rootArg, os: state);
   addTearDown(fresh.dispose);
   final listed = [for (final info in await listAll(fresh, '')) info.key];
   final known = {for (final object in old) object.key};
@@ -528,13 +565,16 @@ void _registerNotice() {
       'a refused open on a $volume disk gives one notice with the count of the '
       'names kept',
       () async {
-        final disk = VolatileFileSystem(foldsCase: folds);
+        final disk = VolatileFileSystem(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
         await _writeOldStore(disk);
         disk.settle();
         disk.refuseRename('$_root/aA', _refusalOf('$_root/aA'));
         final notices = <String>[];
         final backend = fileSystemBackendWithSeams(
-          _root,
+          _rootArg,
           os: disk,
           onNotice: notices.add,
         );
@@ -565,14 +605,17 @@ void _registerListingProof() {
       'same exact keys, and deleting the whole store leaves no object file in '
       'either folder',
       () async {
-        final disk = VolatileFileSystem(foldsCase: folds);
+        final disk = VolatileFileSystem(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
         final old = await _writeMerged(disk);
         disk.settle();
         disk.refuseRename(
           '$_root/Photos/IMG_1.JPG',
           _refusalOf('$_root/Photos/IMG_1.JPG'),
         );
-        final backend = fileSystemBackendWithSeams(_root, os: disk);
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
         addTearDown(backend.dispose);
         final keys = [for (final object in old) object.key]..sort();
         expect(
@@ -607,14 +650,17 @@ void _registerFullFrom() {
         'work, no mark; with room, a write works and the next open renames '
         'everything and marks',
         () async {
-          final probe = VolatileFileSystem(foldsCase: folds);
+          final probe = VolatileFileSystem(
+            foldsCase: folds,
+            windowsStyle: _windows,
+          );
           final old = await arrange(probe);
           final modified = {
             for (final object in old)
               object.key: (await probe.statFile(object.path))!.modified,
           };
           probe.settle();
-          await listAll(fileSystemBackendWithSeams(_root, os: probe), '');
+          await listAll(fileSystemBackendWithSeams(_rootArg, os: probe), '');
           // The open's last rename writes the mark; a mark that cannot be written
           // is covered by its own test, so the names' renames are the ones cut.
           final total = probe.renameCalls;
@@ -623,11 +669,14 @@ void _registerFullFrom() {
               : total;
           expect(namesTotal, greaterThan(0));
           for (var k = 1; k <= namesTotal; k++) {
-            final disk = VolatileFileSystem(foldsCase: folds);
+            final disk = VolatileFileSystem(
+              foldsCase: folds,
+              windowsStyle: _windows,
+            );
             await arrange(disk);
             disk.settle();
             disk.fullFrom(k);
-            final backend = fileSystemBackendWithSeams(_root, os: disk);
+            final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
             final at = 'no room from rename $k of $namesTotal';
             final deleted = <String>{};
             final written = <String>{};
@@ -662,7 +711,7 @@ void _registerFullFrom() {
             written.add('after-room');
             expect(utf8.decode(await backend.read('after-room')), 'later');
             await backend.dispose();
-            final next = fileSystemBackendWithSeams(_root, os: disk);
+            final next = fileSystemBackendWithSeams(_rootArg, os: disk);
             await _expectKeys(
               next,
               old,
@@ -698,12 +747,15 @@ void _registerGuardThroughBackend() {
       'the guard on a $volume disk: aA kept, aa read, head, listed, deleted and '
       'written, refused then allowed, and aA keeps its bytes and metadata',
       () async {
-        final disk = VolatileFileSystem(foldsCase: folds);
+        final disk = VolatileFileSystem(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
         final old = await _writeGuard(disk);
         final modified = {'aA': (await disk.statFile('$_root/aA'))!.modified};
         disk.settle();
         disk.refuseRename('$_root/aA', _refusalOf('$_root/aA'));
-        final backend = fileSystemBackendWithSeams(_root, os: disk);
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
         addTearDown(backend.dispose);
         await _expectKeys(
           backend,
@@ -797,7 +849,10 @@ void _registerTwoBackends() {
       'two backends on a $volume disk: the first holds the kept names, the '
       'second finishes the rename at its open, and the first serves every key',
       () async {
-        final disk = VolatileFileSystem(foldsCase: folds);
+        final disk = VolatileFileSystem(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
         final old = await _writeOldStore(disk);
         final modified = {
           for (final object in old)
@@ -805,11 +860,11 @@ void _registerTwoBackends() {
         };
         disk.settle();
         disk.refuseRename('$_root/aA', _refusalOf('$_root/aA'));
-        final first = fileSystemBackendWithSeams(_root, os: disk);
+        final first = fileSystemBackendWithSeams(_rootArg, os: disk);
         addTearDown(first.dispose);
         await listAll(first, '');
         disk.allowRename('$_root/aA');
-        final second = fileSystemBackendWithSeams(_root, os: disk);
+        final second = fileSystemBackendWithSeams(_rootArg, os: disk);
         addTearDown(second.dispose);
         await listAll(second, '');
         await _expectKeys(
@@ -848,7 +903,10 @@ void _registerKeptFolder() {
       'replaceMetadata, materialize, readStream, deletePrefix of a part and of '
       'the folder',
       () async {
-        final disk = VolatileFileSystem(foldsCase: folds);
+        final disk = VolatileFileSystem(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
         final base = await _writeOldStore(disk);
         await disk.createFolder('$_root/out');
         await _put(disk, '$_root/Photos/keep2', 'k2', {'m': '2'});
@@ -874,7 +932,7 @@ void _registerKeptFolder() {
         };
         disk.settle();
         disk.refuseRename('$_root/Photos', _refusalOf('$_root/Photos'));
-        final backend = fileSystemBackendWithSeams(_root, os: disk);
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
         addTearDown(backend.dispose);
         await _expectKeys(
           backend,
@@ -969,19 +1027,23 @@ void _registerKeptFolder() {
 void _registerKillsOnRefused() {
   for (final folds in [true, false]) {
     final volume = folds ? 'folding' : 'case-exact';
-    for (final (path, victim, what) in [
-      ('$_root/aA', 'aA', 'a body'),
-      ('$_root/aA.meta.json', 'aA', 'a sidecar'),
-      ('$_root/Photos', 'Photos/IMG_1.JPG', 'a folder'),
+    for (final (refused, victim, what) in [
+      ('aA', 'aA', 'a body'),
+      ('aA.meta.json', 'aA', 'a sidecar'),
+      ('Photos', 'Photos/IMG_1.JPG', 'a folder'),
     ]) {
       test(
         '$what refused on a $volume disk: a kill at each mutation of the open, '
         'of a write and of a delete of $victim, each state reads its legal '
         'values, and the next open with the refusal gone finishes',
         () async {
+          final path = '$_root/$refused';
           Future<(VolatileFileSystem, List<_Old>, Map<String, DateTime>)>
           arranged() async {
-            final disk = VolatileFileSystem(foldsCase: folds);
+            final disk = VolatileFileSystem(
+              foldsCase: folds,
+              windowsStyle: _windows,
+            );
             final old = await _writeOldStore(disk);
             final modified = {
               for (final object in old)
@@ -995,14 +1057,14 @@ void _registerKillsOnRefused() {
           final (probe, old, modified) = await arranged();
           final openPoints = await _mutationsOf(
             probe,
-            () => listAll(fileSystemBackendWithSeams(_root, os: probe), ''),
+            () => listAll(fileSystemBackendWithSeams(_rootArg, os: probe), ''),
           );
           expect(openPoints, greaterThan(0));
           for (var kill = 1; kill <= openPoints; kill++) {
             final (disk, _, _) = await arranged();
             disk.failAt(kill);
             await expectLater(
-              listAll(fileSystemBackendWithSeams(_root, os: disk), ''),
+              listAll(fileSystemBackendWithSeams(_rootArg, os: disk), ''),
               throwsA(isA<SimulatedCrash>()),
               reason: 'the open survived a kill at mutation $kill',
             );
@@ -1017,7 +1079,7 @@ void _registerKillsOnRefused() {
           }
           final writeProbe = await arranged();
           final writeBackend = fileSystemBackendWithSeams(
-            _root,
+            _rootArg,
             os: writeProbe.$1,
           );
           await listAll(writeBackend, '');
@@ -1030,7 +1092,7 @@ void _registerKillsOnRefused() {
           );
           for (var kill = 1; kill <= writePoints; kill++) {
             final (disk, _, _) = await arranged();
-            final backend = fileSystemBackendWithSeams(_root, os: disk);
+            final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
             await listAll(backend, '');
             disk.settle();
             disk.failAt(kill);
@@ -1050,7 +1112,7 @@ void _registerKillsOnRefused() {
           }
           final deleteProbe = await arranged();
           final deleteBackend = fileSystemBackendWithSeams(
-            _root,
+            _rootArg,
             os: deleteProbe.$1,
           );
           await listAll(deleteBackend, '');
@@ -1060,7 +1122,7 @@ void _registerKillsOnRefused() {
           );
           for (var kill = 1; kill <= deletePoints; kill++) {
             final (disk, _, _) = await arranged();
-            final backend = fileSystemBackendWithSeams(_root, os: disk);
+            final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
             await listAll(backend, '');
             disk.settle();
             disk.failAt(kill);
@@ -1088,7 +1150,7 @@ void _registerKillsOnRefused() {
 /// A disk whose first tombstone sweep fails: a step of the opening after the
 /// names rung.
 class _SweepFailsOnce extends VolatileFileSystem {
-  _SweepFailsOnce({required super.foldsCase});
+  _SweepFailsOnce({required super.foldsCase, super.windowsStyle});
 
   bool _failed = false;
 
@@ -1103,7 +1165,177 @@ class _SweepFailsOnce extends VolatileFileSystem {
 }
 
 /// Registers the names rung tests, on a folding disk and on an exact one.
-void registerNamesRungTests() {
+/// A body and its sidecar written under two spellings of one name, the way a
+/// disk that folds case leaves them. `Pq` with `pq.meta.json` is the shape a
+/// disk keeping the old spelling leaves; `rs` with `Rs.meta.json` is the shape
+/// a disk keeping the new spelling leaves. Both are under [under], a folder of
+/// the bucket, or at the root when it is empty.
+Future<List<_Old>> _writePairs(
+  VolatileFileSystem disk, {
+  String under = '',
+}) async {
+  final dir = under.isEmpty ? _root : '$_root/$under';
+  final prefix = under.isEmpty ? '' : '$under/';
+  await disk.createFolder(dir);
+  await disk.writeFile('$dir/Pq', _bytes('old spelling'));
+  await disk.writeFile('$dir/pq.meta.json', _sidecar({'m': '1'}));
+  await disk.writeFile('$dir/rs', _bytes('new spelling'));
+  await disk.writeFile('$dir/Rs.meta.json', _sidecar({'m': '2'}));
+  disk.settle();
+  return [
+    (
+      key: '${prefix}Pq',
+      path: '$dir/Pq',
+      body: 'old spelling',
+      metadata: {'m': '1'},
+    ),
+    (
+      key: '${prefix}rs',
+      path: '$dir/rs',
+      body: 'new spelling',
+      metadata: {'m': '2'},
+    ),
+  ];
+}
+
+/// Every object of [objects] reads its body, and its head keeps its content
+/// type and metadata.
+Future<void> _expectPairs(
+  FileSystemBackend backend,
+  List<_Old> objects, {
+  required String at,
+}) async {
+  for (final object in objects) {
+    expect(
+      await backend.read(object.key),
+      _bytes(object.body),
+      reason: '$at: ${object.key} reads its body',
+    );
+    final info = await backend.head(object.key);
+    expect(
+      info?.contentType,
+      'text/plain',
+      reason: '$at: ${object.key} keeps its content type',
+    );
+    expect(
+      info?.metadata,
+      object.metadata,
+      reason: '$at: ${object.key} keeps its metadata',
+    );
+  }
+}
+
+void _registerCasePairs() {
+  for (final keeps in [false, true]) {
+    final spelling = keeps ? 'the new' : 'the old';
+    for (final under in ['', 'My']) {
+      final where = under.isEmpty ? 'at the root' : 'in a plain folder';
+      test(
+        'on a folding disk keeping $spelling spelling, a body and its sidecar '
+        'in two spellings, $where: each object keeps its content type and '
+        'metadata under the key its body spells',
+        () async {
+          final disk = VolatileFileSystem(
+            foldsCase: true,
+            renameKeeps: keeps,
+            windowsStyle: _windows,
+          );
+          final objects = await _writePairs(disk, under: under);
+          final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+          try {
+            await _expectPairs(backend, objects, at: 'the first open');
+          } finally {
+            await backend.dispose();
+          }
+        },
+      );
+    }
+  }
+
+  test('a refused rename of a pair leaves it plain for that open, and the next '
+      'open renames it and keeps the metadata', () async {
+    final disk = VolatileFileSystem(foldsCase: true, windowsStyle: _windows);
+    final objects = await _writePairs(disk);
+    disk.beforeRename = (from) async {
+      if (from.endsWith('.meta.json')) {
+        throw FileSystemException('refused by the test', from);
+      }
+    };
+    final refused = fileSystemBackendWithSeams(_rootArg, os: disk);
+    try {
+      for (final object in objects) {
+        expect(
+          await refused.read(object.key),
+          _bytes(object.body),
+          reason: 'the refused open reads ${object.key}',
+        );
+      }
+    } finally {
+      await refused.dispose();
+    }
+    disk.beforeRename = null;
+    final healed = fileSystemBackendWithSeams(_rootArg, os: disk);
+    try {
+      await _expectPairs(healed, objects, at: 'the next open');
+    } finally {
+      await healed.dispose();
+    }
+  });
+
+  test(
+    'on a case-exact disk the two spellings are strangers: nothing is paired '
+    'or renamed',
+    () async {
+      final disk = VolatileFileSystem(windowsStyle: _windows);
+      await disk.createFolder(_root);
+      await disk.writeFile('$_root/Pq', _bytes('old spelling'));
+      await disk.writeFile('$_root/pq.meta.json', _sidecar({'m': '1'}));
+      disk.settle();
+      final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+      try {
+        expect((await backend.head('Pq'))?.metadata, isEmpty);
+      } finally {
+        await backend.dispose();
+      }
+      expect(
+        await disk.fileExists('$_root/Pq.meta.json'),
+        isFalse,
+        reason: 'no sidecar is renamed to the body\'s spelling',
+      );
+    },
+  );
+
+  for (final keeps in [false, true]) {
+    test(
+      'the pair phase on a folding disk keeping ${keeps ? 'the new' : 'the old'} '
+      'spelling: a power cut over every state of the rung, with the pairs',
+      () async {
+        await _rungCut(
+          folds: true,
+          renameKeeps: keeps,
+          arrange: (disk) => _writePairs(disk),
+          pairs: true,
+        );
+      },
+    );
+  }
+}
+
+/// Registers the names-rung battery in the style given.
+void registerNamesRungTests({bool windowsStyle = false}) {
+  final style = windowsStyle ? 'Windows style' : 'POSIX style';
+  group('names rung, $style', () {
+    setUp(() {
+      _rootArg = windowsStyle ? r'C:\Users\x\store' : '/store';
+      _root = windowsStyle ? 'C:/Users/x/store' : '/store';
+      _windows = windowsStyle;
+    });
+    _namesRungTests();
+  });
+}
+
+void _namesRungTests() {
+  _registerCasePairs();
   _registerListingProof();
   _registerNotice();
   _registerFullFrom();
@@ -1156,7 +1388,7 @@ void registerNamesRungTests() {
       late VolatileFileSystem disk;
 
       setUp(() {
-        disk = VolatileFileSystem(foldsCase: folds);
+        disk = VolatileFileSystem(foldsCase: folds, windowsStyle: _windows);
       });
 
       test('a 1.0.0 store opens: every key reads its bytes, metadata and '
@@ -1166,7 +1398,7 @@ void registerNamesRungTests() {
           for (final object in old)
             object.key: (await disk.statFile(object.path))!.modified,
         };
-        final backend = fileSystemBackendWithSeams(_root, os: disk);
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
         addTearDown(backend.dispose);
         for (final object in old) {
           expect(
@@ -1186,7 +1418,7 @@ void registerNamesRungTests() {
 
       test('the list of a 1.0.0 store is exact', () async {
         final old = await _writeOldStore(disk);
-        final backend = fileSystemBackendWithSeams(_root, os: disk);
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
         addTearDown(backend.dispose);
         final listed = [for (final info in await listAll(backend, '')) info.key]
           ..sort();
@@ -1196,7 +1428,7 @@ void registerNamesRungTests() {
       test('a stranger and a write temp are left, and an orphan sidecar is '
           'neither a key nor kept under its plain name', () async {
         await _writeOldStore(disk);
-        final backend = fileSystemBackendWithSeams(_root, os: disk);
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
         addTearDown(backend.dispose);
         expect(await backend.exists('Orphan'), isFalse);
         expect(await disk.fileExists('$_root/Orphan.meta.json'), isFalse);
@@ -1209,12 +1441,9 @@ void registerNamesRungTests() {
         'next open takes over and marks',
         () async {
           final old = await _writeOldStore(disk);
-          const mark = '$_root/.cellar/$formatMarkName';
-          disk.backupTakeOverFailure = const FileSystemException(
-            'injected',
-            _root,
-          );
-          final first = fileSystemBackendWithSeams(_root, os: disk);
+          final mark = '$_root/.cellar/$formatMarkName';
+          disk.backupTakeOverFailure = FileSystemException('injected', _root);
+          final first = fileSystemBackendWithSeams(_rootArg, os: disk);
           for (final object in old) {
             expect(await first.read(object.key), _bytes(object.body));
           }
@@ -1222,7 +1451,7 @@ void registerNamesRungTests() {
           expect(await _plainNames(disk), 0);
           expect(await disk.fileExists(mark), isFalse);
           disk.backupTakeOverFailure = null;
-          final second = fileSystemBackendWithSeams(_root, os: disk);
+          final second = fileSystemBackendWithSeams(_rootArg, os: disk);
           addTearDown(second.dispose);
           await second.write('new', _bytes('new'));
           expect(await disk.fileExists(mark), isTrue);
@@ -1234,7 +1463,7 @@ void registerNamesRungTests() {
 
       test('an older build used again after the upgrade: the next open finds '
           'what it wrote', () async {
-        final first = fileSystemBackendWithSeams(_root, os: disk);
+        final first = fileSystemBackendWithSeams(_rootArg, os: disk);
         const options = WriteOptions(metadata: {'by': 'new'});
         for (final key in ['aA', 'Photos/IMG_1.JPG', 'low']) {
           await first.write(key, _bytes('new'), options);
@@ -1245,7 +1474,7 @@ void registerNamesRungTests() {
         await _put(disk, '$_root/aA', 'old build', {'by': 'old'});
         await _put(disk, '$_root/Photos/New.txt', 'added', {});
         await _put(disk, '$_root/Photos/Sub/x', 'deep', {'d': '1'});
-        final second = fileSystemBackendWithSeams(_root, os: disk);
+        final second = fileSystemBackendWithSeams(_rootArg, os: disk);
         addTearDown(second.dispose);
         final want = {
           'aA': ('old build', {'by': 'old'}),
@@ -1266,13 +1495,16 @@ void registerNamesRungTests() {
 
       test('an opening that fails after the kept names are known asks for the '
           'renames again when it is run again', () async {
-        final failing = _SweepFailsOnce(foldsCase: folds);
+        final failing = _SweepFailsOnce(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
         final old = await _writeOldStore(failing);
         failing.refuseRename(
           '$_root/aA',
-          const FileSystemException('in use', '$_root/aA'),
+          FileSystemException('in use', '$_root/aA'),
         );
-        final backend = fileSystemBackendWithSeams(_root, os: failing);
+        final backend = fileSystemBackendWithSeams(_rootArg, os: failing);
         addTearDown(backend.dispose);
         await expectLater(backend.exists('aA'), throwsA(isA<WriteError>()));
         failing.allowRename('$_root/aA');
@@ -1292,7 +1524,11 @@ void registerNamesRungTests() {
         final notices = <String>[];
         final both = [
           for (var i = 0; i < 2; i++)
-            fileSystemBackendWithSeams(_root, os: disk, onNotice: notices.add),
+            fileSystemBackendWithSeams(
+              _rootArg,
+              os: disk,
+              onNotice: notices.add,
+            ),
         ];
         for (final backend in both) {
           addTearDown(backend.dispose);
@@ -1344,7 +1580,7 @@ void registerNamesRungTests() {
         await _writeMerged(disk);
         final notices = <String>[];
         final first = fileSystemBackendWithSeams(
-          _root,
+          _rootArg,
           os: disk,
           onNotice: notices.add,
         );
@@ -1357,7 +1593,7 @@ void registerNamesRungTests() {
         await disk.deleteFile('$_root/.cellar/$formatMarkName');
         notices.clear();
         final second = fileSystemBackendWithSeams(
-          _root,
+          _rootArg,
           os: disk,
           onNotice: notices.add,
         );
@@ -1368,11 +1604,11 @@ void registerNamesRungTests() {
 
       test('a second open renames nothing', () async {
         await _writeOldStore(disk);
-        final first = fileSystemBackendWithSeams(_root, os: disk);
+        final first = fileSystemBackendWithSeams(_rootArg, os: disk);
         expect(await first.read('v1.'), _bytes('v1'));
         await first.dispose();
         final after = await _paths(disk, _root);
-        final second = fileSystemBackendWithSeams(_root, os: disk);
+        final second = fileSystemBackendWithSeams(_rootArg, os: disk);
         addTearDown(second.dispose);
         expect(await second.read('v1.'), _bytes('v1'));
         expect(await _paths(disk, _root), after);
@@ -1389,7 +1625,7 @@ void registerNamesRungTests() {
           // A bucket's record under a folder, by its escaped name.
           await disk.writeFile('$_root/!photos/!_2ecellar-state', _bytes('{}'));
           final before = await _contents(disk, _root);
-          final backend = fileSystemBackendWithSeams(_root, os: disk);
+          final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
           addTearDown(backend.dispose);
           expect(await backend.read('aa'), _bytes('lower'));
           expect(await backend.read('aA'), _bytes('upper'));
@@ -1417,7 +1653,7 @@ Future<List<String>> _folders(VolatileFileSystem disk, String folder) async {
 }
 
 /// The mark of the bucket, where a store that is marked keeps it.
-const String _markPath = '$_root/.cellar/$formatMarkName';
+String get _markPath => '$_root/.cellar/$formatMarkName';
 
 /// The paths under the bucket that the rung would rename, each a name no key
 /// gives.
@@ -1481,10 +1717,10 @@ void _registerKeptNamesOpen() {
     'a key whose newer copy the rung could not move stays deleted: the older '
     'copy of the same name goes too',
     () async {
-      final disk = VolatileFileSystem(foldsCase: true);
+      final disk = VolatileFileSystem(foldsCase: true, windowsStyle: _windows);
       await _writeMerged(disk);
       disk.settle();
-      final backend = fileSystemBackendWithSeams(_root, os: disk);
+      final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
       disk.refuseRename(
         '$_root/Photos/IMG_1.JPG',
         FileSystemException(
@@ -1511,7 +1747,10 @@ void _registerKeptNamesOpen() {
       test('$what on a $volume disk: each plain name refused alone leaves every '
           'key readable, a write refused, a delete working, and the next open '
           'marking', () async {
-        final probe = VolatileFileSystem(foldsCase: folds);
+        final probe = VolatileFileSystem(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
         final old = await arrange(probe);
         final modified = {
           for (final object in old)
@@ -1520,7 +1759,10 @@ void _registerKeptNamesOpen() {
         final plain = await _plainPaths(probe);
         expect(plain, isNotEmpty);
         for (final path in plain) {
-          final disk = VolatileFileSystem(foldsCase: folds);
+          final disk = VolatileFileSystem(
+            foldsCase: folds,
+            windowsStyle: _windows,
+          );
           await arrange(disk);
           final refusal = FileSystemException(
             'Permission denied',
@@ -1528,7 +1770,7 @@ void _registerKeptNamesOpen() {
             const OSError('Permission denied', 13),
           );
           disk.refuseRename(path, refusal);
-          final backend = fileSystemBackendWithSeams(_root, os: disk);
+          final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
           final deleted = <String>{};
           final written = <String>{};
           final at = 'with $path refused';
@@ -1586,7 +1828,7 @@ void _registerKeptNamesOpen() {
           // open; one whose refused name was deleted has nothing to rename, and
           // changes no byte on open, as the rest of the suite holds.
           final plainLeft = await _plainNames(disk) > 0;
-          final next = fileSystemBackendWithSeams(_root, os: disk);
+          final next = fileSystemBackendWithSeams(_rootArg, os: disk);
           await check(next, 'after the next open');
           expect(await _plainNames(disk), 0, reason: 'a plain name, $at');
           if (plainLeft) {
@@ -1612,7 +1854,10 @@ void _registerReadOnlyOpen() {
       'a 1.0.0 store on a read-only $volume disk opens twice: every key reads, '
       'no mark lands, and no write does',
       () async {
-        final disk = VolatileFileSystem(foldsCase: folds);
+        final disk = VolatileFileSystem(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
         final old = await _writeOldStore(disk);
         final modified = {
           for (final object in old)
@@ -1622,7 +1867,7 @@ void _registerReadOnlyOpen() {
         final before = await _contents(disk, _root);
         disk.readOnly = true;
         for (var open = 1; open <= 2; open++) {
-          final backend = fileSystemBackendWithSeams(_root, os: disk);
+          final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
           await _expectKeys(
             backend,
             old,
