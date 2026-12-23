@@ -1208,7 +1208,8 @@ void runChunkUpgradeTests() {
           await badBackend.dispose();
         }
         final reopenedOld = FileSystemBackend(oldDir.path);
-        final reopenedBad = _CorruptingWrites(FileSystemBackend(badDir.path));
+        final reopenedBadStore = FileSystemBackend(badDir.path);
+        final reopenedBad = _CorruptingWrites(reopenedBadStore);
         final again = ChunkedBackendUpgrade(
           oldStore: reopenedOld,
           current: reopenedBad,
@@ -1221,6 +1222,7 @@ void runChunkUpgradeTests() {
           await again.dispose();
           await reopenedOld.dispose();
           await reopenedBad.dispose();
+          await reopenedBadStore.dispose();
         }
         final goodDir = Directory('${folder.path}/good');
         await goodDir.create();
@@ -1330,9 +1332,12 @@ void runChunkUpgradeTests() {
         await current.dispose();
         await paused.cancel();
 
+        await current.inner.dispose();
+        final oldAgain = FileSystemBackend(storeDir.path);
+        final currentAgain = FileSystemBackend(curDir.path);
         final again = ChunkedBackendUpgrade(
-          oldStore: FileSystemBackend(storeDir.path),
-          current: FileSystemBackend(curDir.path),
+          oldStore: oldAgain,
+          current: currentAgain,
         );
         await chunkedBackendUpgradeDrained(again)
             .boundedStep(_bound, 'the next drain');
@@ -1340,6 +1345,8 @@ void runChunkUpgradeTests() {
         final names = await _fileNames(storeDir);
         expect(names.where((n) => n.contains('/b__')), isEmpty);
         await again.dispose();
+        await oldAgain.dispose();
+        await currentAgain.dispose();
       },
       timeout: t(30),
     );

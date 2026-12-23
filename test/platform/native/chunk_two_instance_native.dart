@@ -36,6 +36,8 @@ Future<TwoStores> _folderStores() async {
     close: () async {
       await firstOld.dispose();
       await secondOld.dispose();
+      await firstCurrent.inner.dispose();
+      await secondCurrent.inner.dispose();
       await root.delete(recursive: true);
     },
   );
@@ -52,6 +54,8 @@ Future<ChunkRecordStores> _folderRecordStores() async {
     current: current,
     base: 'k',
     close: () async {
+      await old.dispose();
+      await current.inner.dispose();
       await root.delete(recursive: true);
     },
   );
@@ -122,6 +126,8 @@ void registerChunkFolderTwoInstanceTests() {
       expect(await up.read('k'), [1, 2, 3, 4]);
       await up.dispose();
     } finally {
+      await folder.dispose();
+      await gate.inner.dispose();
       await root.delete(recursive: true);
     }
   });

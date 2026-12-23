@@ -56,13 +56,13 @@ void registerFileSystemBigFolderTests() {
         final os = _CountingOs();
         final backend = fileSystemBackendWithSeams(root.path, os: os);
         addTearDown(backend.dispose);
-        // The writes are setup, not what this test measures: 32 at a time
-        // keeps their flushes from taking most of the bound.
-        for (var start = 0; start < 20000; start += 32) {
-          await Future.wait([
-            for (var i = start; i < start + 32; i++)
-              backend.write('big/${i.toString().padLeft(5, '0')}', _bytes('x')),
-          ]);
+        // The objects are setup, not what this test measures: the first is
+        // written by the store, the rest are bodies with no sidecar, placed
+        // without the flushes of a write.
+        await backend.write('big/00000', _bytes('x'));
+        for (var i = 1; i < 20000; i++) {
+          File('${root.path}/big/${i.toString().padLeft(5, '0')}')
+              .writeAsBytesSync(_bytes('x'));
         }
         // The port names a folder with its trailing separator.
         bool isBig(String path) => path.replaceAll(r'\', '/').endsWith('/big/');

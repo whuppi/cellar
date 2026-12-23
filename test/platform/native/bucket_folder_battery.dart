@@ -43,6 +43,26 @@ bool _canMake(String parent, String name) {
   }
 }
 
+/// Runs `chmod`; a system without it changes nothing, and the probe of the test
+/// that needs a refusal then finds none.
+void _chmod(List<String> arguments) {
+  try {
+    Process.runSync('chmod', arguments);
+  } on ProcessException {
+    // No such program here.
+  }
+}
+
+/// Whether [path] holds a folder. A system that has no such name (a Windows
+/// device) answers with an error, which is no.
+bool _holdsFolder(String path) {
+  try {
+    return Directory(path).existsSync();
+  } on FileSystemException {
+    return false;
+  }
+}
+
 void registerBucketFolderTests() {
   group('a bucket named like a Windows device', () {
     late Directory tempDir;
@@ -58,7 +78,7 @@ void registerBucketFolderTests() {
     tearDown(() async {
       // A test that made the parent read-only gives its write back, or the
       // delete below fails.
-      Process.runSync('chmod', ['-R', 'u+w', root]);
+      _chmod(['-R', 'u+w', root]);
       if (tempDir.existsSync()) await tempDir.delete(recursive: true);
     });
 
@@ -79,7 +99,7 @@ void registerBucketFolderTests() {
         expect(await backend.read('k'), _bytes('v'));
         expect(Directory('$root/app/$folder').existsSync(), isTrue);
         if (folder != bucket) {
-          expect(Directory('$root/app/$bucket').existsSync(), isFalse);
+          expect(_holdsFolder('$root/app/$bucket'), isFalse);
         }
       });
 
@@ -108,7 +128,7 @@ void registerBucketFolderTests() {
           ],
           ['k'],
         );
-        expect(Directory('$root/app/$bucket').existsSync(), isFalse);
+        expect(_holdsFolder('$root/app/$bucket'), isFalse);
         expect(Directory('$root/app/$folder').existsSync(), isTrue);
       });
 
@@ -147,7 +167,7 @@ void registerBucketFolderTests() {
         await _storeAt('$root/app/$bucket', 'k', 'v');
         // The probe: a read-only parent refuses a new name. A user the system
         // lets write there (root) cannot be refused, so the test is skipped.
-        Process.runSync('chmod', ['u-w', '$root/app']);
+        _chmod(['u-w', '$root/app']);
         try {
           File('$root/app/probe').createSync();
         } on FileSystemException {
@@ -155,7 +175,7 @@ void registerBucketFolderTests() {
         }
         if (File('$root/app/probe').existsSync()) {
           File('$root/app/probe').deleteSync();
-          Process.runSync('chmod', ['u+w', '$root/app']);
+          _chmod(['u+w', '$root/app']);
           markTestSkipped('the parent folder is writable here: no refusal');
           return;
         }
@@ -169,7 +189,7 @@ void registerBucketFolderTests() {
         addTearDown(backend.dispose);
 
         expect(await backend.read('k'), _bytes('v'));
-        expect(Directory('$root/app/$bucket').existsSync(), isTrue);
+        expect(_holdsFolder('$root/app/$bucket'), isTrue);
         expect(Directory('$root/app/$folder').existsSync(), isFalse);
       });
     }

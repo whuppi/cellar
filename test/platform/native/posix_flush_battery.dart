@@ -136,8 +136,20 @@ void registerPosixFlushTests() {
       }
     }, skip: Platform.isMacOS ? null : 'st_dev is read through Darwin fstat');
 
-    test('a flush of a missing path fails the call', () {
-      expect(
+    test('a flush of a missing path fails the call', () async {
+      // The probe: a flush of a folder that is there. A system without the
+      // POSIX calls answers with an ArgumentError, not with a disk error.
+      try {
+        await flushPosix(
+          files: const [],
+          folders: [Directory.systemTemp.path],
+          how: PosixSync.fsync,
+        );
+      } on ArgumentError {
+        markTestSkipped('this system has no POSIX flush');
+        return;
+      }
+      await expectLater(
         flushPosix(
           files: const ['/no/such/cellar/file'],
           folders: const [],

@@ -49,6 +49,7 @@ void registerEncryptedMetadataSpecTests() {
           );
           addTearDown(() async {
             await layer.dispose();
+            await inner.dispose();
           });
 
           await layer.write('buffered', Uint8List.fromList([1, 2, 3]));
