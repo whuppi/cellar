@@ -14,6 +14,7 @@ import '../platform/web/compat_driver_web.dart';
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
 import '../batteries/chunk_drain_race_battery.dart';
+import '../batteries/chunk_removal_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
@@ -157,6 +158,7 @@ void runWebBatteries() {
   runWholeNumberBattery();
   runChunkRungBattery();
   runChunkDrainRaceBattery();
+  runChunkRemovalBattery();
   runKeyHashBattery();
   runKeyQueueBattery();
   runPureSameKeyBatteries();

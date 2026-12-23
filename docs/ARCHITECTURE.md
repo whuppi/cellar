@@ -1516,6 +1516,19 @@ engine, the capped fake that refuses a value above N bytes, and F3/F4) and
 `test/platform/native/chunk_upgrade_battery.dart` (the 1.0.0 fixtures, the
 reader, a fault at every write, a fresh store runs no reader).
 
+Removing an old object is three steps, in the engine (`chunked_removal.dart`):
+the manifest object's metadata becomes `cellar.removed` with the value `1` and
+an empty body (the removal record; `ifMatch` on the manifest's etag where the
+store has conditions); every chunk under the key is deleted, unless a stream
+pins the key; the record is deleted, `ifMatch` on its own etag. A record is
+read as removed only with that one name and value and an empty body. A crash
+after step 1 leaves the record, which the next open finishes. A stream holds a
+pin from before its current head is read, so a move cannot take its chunks.
+A streamed write moves a visible old object first, then streams with no door
+held: the store checks its `ifAbsent` or `ifMatch` at its own commit. Where the
+move cannot land (a full store, a damaged copy), the stream replaces the old
+object at its commit, and an `ifMatch` then fails.
+
 ### The IndexedDB record shape
 
 Each bucket is its own database (`{name}__{bucket}`), at database version 2
@@ -1778,7 +1791,7 @@ law for every converter.
 | F2 | Add only: a new field is optional and has a stated meaning when absent; a field's meaning and type never change; a name is never reused. | the F3 laws, the pinned stored names, the fixture lock |
 | F3 | Code that changes a record in place keeps the fields it does not know; a write over a key or a copy starts with none, and a move carries the source's own (a format mark keeps `born` and its unknown fields). | laws on every record form: the sidecar, the IndexedDB `objects` and `volumes` rows, the part-store record; the bucket state record is a hint and is dropped on mismatch (G8) |
 | F4 | Everything needed to read a record is in the record: sizes, counts, the name of an algorithm. | the part-store record carries its part size; the sidecar carries the body's size, time and checksum; the encryption header carries its sizes and chunk size |
-| F5 | A new layout gets a new space; an old space is never written again. | after a fixture's drain, new writes leave no old-layout name (the `F5:` laws in the chunk and IndexedDB migration batteries) |
+| F5 | A new layout gets a new space; an old space is never written again, except to remove from it: the removal record (`cellar.removed`, written over a key's own old manifest), and a write of a key of an old reserved shape or of one that cannot move, which stay in the old layout. | after a fixture's drain, new writes leave no old-layout name (the `F5:` laws in the chunk and IndexedDB migration batteries) |
 | F6 | Cellar's own names live in a reserved space: the `cellar.` prefix for metadata, the `.cellar` reserved folder for files, the `reserved` IndexedDB store for rows that are not objects or parts. | the format-rules guard: reserved metadata names begin `cellar.` (or are the frozen 1.0.0 pair `encrypted`, `originalSize`) and are spelled only in `reserved_metadata.dart`; `reservedFolderName` is `.cellar`; the S3 guard keeps the names outside a reserved space closed |
 | F7 | A store carries a version number, one number in a map (the feature list is deferred). | each mark is a JSON map with `v`: the filesystem format mark (`{"v": 2, "born": 2}`), the IndexedDB reserved `format` row (`{"v": 2, "born": 2}`), the encryption state mark (`{"v": 2, "born": 2}`), the part-store mark (`{"v": 1, "born": 1}`); the IndexedDB database version; a newer mark refuses with `IncompatibleStoreError` |
 | F8 | Derived data is dropped, never migrated. | the G8 state-record law; a hint or leftover of another version is discarded |

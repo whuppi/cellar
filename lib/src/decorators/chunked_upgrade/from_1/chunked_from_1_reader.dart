@@ -124,21 +124,15 @@ final class ChunkedFrom1Reader implements OldChunkReader {
   }
 
   @override
-  Future<List<OldChunkObject>> manifestsUnder(
-    StorageBackend store,
-    String prefix,
-  ) async {
-    final objects = <OldChunkObject>[];
-    await for (final entry in store.walk(prefix, withInfo: true)) {
-      final info = entry.info;
-      if (info == null) continue;
-      final manifest = _parseManifest(entry.key, info);
-      if (manifest == null) continue;
-      if (!manifest.key.startsWith(prefix)) continue;
-      objects.add(manifest);
-    }
-    return objects;
-  }
+  String? keyOfManifest(String recordKey) =>
+      recordKey.length > chunkedManifestSuffix.length &&
+          recordKey.endsWith(chunkedManifestSuffix)
+      ? recordKey.substring(0, recordKey.length - chunkedManifestSuffix.length)
+      : null;
+
+  @override
+  OldChunkObject? manifestOfEntry(String recordKey, ObjectInfo info) =>
+      _parseManifest(recordKey, info);
 
   Future<Uint8List> _chunk(
     StorageBackend store,
@@ -220,20 +214,6 @@ final class ChunkedFrom1Reader implements OldChunkReader {
       if (hi > lo) builder.add(chunk.sublist(lo, hi));
     }
     return builder.takeBytes();
-  }
-
-  @override
-  Future<bool> removeManifest(
-    StorageBackend store,
-    OldChunkObject object,
-  ) async {
-    try {
-      await store.delete(manifestKey(object.key));
-    } on StorageError {
-      // The next drain, or the key's next change, finishes the removal.
-      return false;
-    }
-    return await reapChunks(store, object.key);
   }
 
   @override

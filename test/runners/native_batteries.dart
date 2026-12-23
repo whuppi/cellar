@@ -13,6 +13,7 @@ import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
 import '../batteries/changes_battery.dart';
 import '../batteries/chunk_drain_race_battery.dart';
+import '../batteries/chunk_removal_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/compat_driver_battery.dart';
@@ -150,6 +151,7 @@ void registerNativeBatteries() {
   runWholeNumberBattery();
   runChunkRungBattery();
   runChunkDrainRaceBattery();
+  runChunkRemovalBattery();
   runKeyHashBattery();
   runKeyQueueBattery();
   runPureSameKeyBatteries();

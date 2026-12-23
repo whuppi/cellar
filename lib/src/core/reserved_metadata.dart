@@ -13,6 +13,9 @@ import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
 /// name and an old object is never misread.
 const String metaCrc32 = 'cellar.crc32';
 
+/// The name a removal record keeps in an old chunk manifest's place.
+const String metaRemoved = 'cellar.removed';
+
 /// The encryption layer's marker for an object it stored encrypted.
 const String metaEncrypted = encryptedName;
 
