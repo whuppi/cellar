@@ -81,14 +81,14 @@ Each names the test, or says that none exists.
    `test/batteries/key_namespace_battery.dart` (the first rule and the
    conflict through the facade, over every stack, the filesystem and the
    browser), and by the "a key is never both an object and a folder of
-   objects" group of `storage_backend_conformance.dart`, which every backend runs.
+   objects" group of `key_shape_law.dart`, which every backend runs.
 3. **Prefixes are raw string prefixes, S3-style.** `list('photos')`
    matches `photos/a` AND `photos_old/b`; end with `/` to scope to a
    pseudo-directory. Same rule on every backend. Held by the "raw
-   string-prefix contract" group of `storage_backend_conformance.dart`.
+   string-prefix contract" group of `prefix_law.dart`.
    Keys that differ only in letter case (`aA`, `aa`) are two objects on
-   every backend, held by the "keys that differ only in letter case" groups;
-   the "names a file system treats specially" groups hold that a device name,
+   every backend, held by the "keys that differ only in letter case" group of `letter_case_law.dart`;
+   the "names a file system treats specially" group of `special_names_law.dart` holds that a device name,
    the marker of another object's metadata and a 300-character segment are
    ordinary keys.
 4. **Stream-first, constant memory.** `writeStream`/`readStream` are
@@ -113,8 +113,8 @@ Each names the test, or says that none exists.
    metadata. A cursor is
    opaque and means something only to the backend that made it, for the
    same prefix; any other is an `ArgumentError`, as is a limit below 1.
-   Held by the `readRange` group and the `listPage` group of
-   `storage_backend_conformance.dart`, run on every backend and stack of both
+   Held by the `readRange` group of `read_range_law.dart` and the `listPage` group of
+   `list_page_law.dart`, run on every backend and stack of both
    runners.
 5. **Typed errors end to end.** The sealed `StorageError` family
    (`lib/src/contract/errors.dart`) is the only failure vocabulary.
@@ -150,14 +150,14 @@ Each names the test, or says that none exists.
    the source scope and a destination key by the destination scope. An error
    whose key is not under the prefix passes through as it is, and a scope with
    no prefix adds nothing to the call. The errors the scope raises itself name
-   the caller's key already. Held by the "errors name the caller's key" group of
+   the caller's key already. Held by the "StorageScope errors name the caller's key" group of
    `scope_battery.dart`; `EncryptedBackend` passes keys through
    and rekeys only the plaintext copy of `materialize`, and
    `PartStoreBackend` rekeys every error of the store below to its key or
    prefix. A materialized
    copy that fails on the filesystem is a write of the key: a full disk
-   is a `StorageFullError`. Held by `core_battery.dart`, the "missing key"
-   and "copy" groups of `storage_backend_conformance.dart`,
+   is a `StorageFullError`. Held by `core_battery.dart`, the "missing key" group of `missing_key_law.dart`
+      and the "copy" group of `copy_law.dart`,
    `test/platform/native/file_system_errors_battery.dart` (every mutation of
    every write path fails once, and every read path), the "an error names
    the key the caller used" groups of `part_store_battery.dart` and
@@ -177,9 +177,7 @@ Each names the test, or says that none exists.
    delete flushes its folder, so it does not come back. A leftover
    temp is removed by `sweepTombstones` once its owner is gone: the owner's
    file under `.cellar/owners` is not locked by a live instance. Where the
-   system has no file locks, a temp is removed once it is a day old. IndexedDB
-   chunked writes are generation-tagged so a torn write never mixes
-   generations; a failed stream leaves the previous object fully intact.
+   system has no file locks, a temp is removed once it is a day old. A failed stream leaves the previous object fully intact on every backend.
     A returned IndexedDB write is stored: each record write, delete,
     copy and metadata change runs in one transaction and returns when
     that transaction has completed, not when one of its requests has
@@ -187,7 +185,7 @@ Each names the test, or says that none exists.
     `test/platform/web/indexed_db_commit_battery.dart`.
     A metadata change keeps the object's `lastModified` on every backend,
     held by the "does not move lastModified" case of
-    `storage_backend_conformance.dart`.
+       `metadata_law.dart`.
    Process kills are tested at every mutation, and power cuts over every
    disk state the fake disk allows after each mutation (limits in
    **Durability mechanics**). A flush that fails fails the write and is
@@ -203,7 +201,7 @@ Each names the test, or says that none exists.
    Every string cellar persists (directory, database and store names,
    metadata keys, sidecar filenames) is frozen, so a rename cannot orphan
    stored data. Held by the "failed writeStream" group of
-   `storage_backend_conformance.dart`,
+       `write_atomicity_law.dart`,
    `test/platform/native/file_system_kill_battery.dart`,
    `test/platform/native/file_system_power_cut_battery.dart`,
    `test/platform/native/file_system_flush_calls_battery.dart`,
@@ -215,7 +213,7 @@ Each names the test, or says that none exists.
    disposes the backends it built and leaves `withBackends`-provided
    ones to the caller. After `dispose`, every operation throws
    `StateError` (`DisposeGuard`, `lib/src/contract/dispose_guard.dart`). Held
-   by the "dispose" group of `storage_backend_conformance.dart` and
+   by the "dispose" group of `dispose_law.dart` and
    `cellar_battery.dart`.
 8. **No cryptography shipped.** Encryption is a seam: the app
    implements `ObjectEncryptor` + `EncryptionKeyResolver`, and the
@@ -320,7 +318,7 @@ Each names the test, or says that none exists.
     writing it back always works. Held by the "reserved metadata names" and
     "validateMetadata" groups of `core_battery.dart`, the "Caller metadata
     over every stack", "Reserved metadata names at the facade" and "Each
-    layer refuses only its own names" groups of `stack_battery.dart`, and a
+    layer keeps only its own names in a metadata map" groups of `stack_battery.dart`, and a
     guard in `make test-guards` that these names are strings in no other
     file of `lib/`.
 
@@ -356,7 +354,7 @@ never used for another.
 | roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied `persistent`, `purgeable` and optional `noBackup` folders of a cellar that keeps files: the app's answer to "where" ([How and where](#how-and-where)). |
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle/lifecycle.dart`): the eviction rules of one bucket. |
 | purgeable | `Lifecycle.purgeable`: the bucket's folder is under `StorageRoots.purgeable` when true and under `StorageRoots.persistent` when false, on every native platform. The platform decides what it does with its cache folder. |
-| materialize | Turning a key into a handle a platform tool can use: a `MaterializedFile` on native (`path`, never null, and `uri` as a `file:` URI), a `MaterializedUri` on web (`uri`, a Blob URL of a file of the origin private file system), both under the sealed `MaterializedObject` (`lib/src/contract/materialized_object.dart`). A capability, `ObjectMaterializer` (`lib/src/contract/capabilities/object_materializer.dart`) offered as `capabilities.materializer`, never a method of `StorageBackend`. |
+| materialize | Turning a key into a handle a platform tool can use: a `MaterializedFile` on native (`path`, never null, and `uri` as a `file:` URI), a `MaterializedUri` on web (`uri`, a Blob URL), both under the sealed `MaterializedObject` (`lib/src/contract/materialized_object.dart`). A capability, `ObjectMaterializer` (`lib/src/contract/capabilities/object_materializer.dart`) offered as `capabilities.materializer`, never a method of `StorageBackend`. |
 | battery | A test suite, a library with no `main` that exposes one function, that no file names as its own entry point: platform-blind ones in `test/batteries/`, the rest under `test/platform/` and `test/stress/`. The conformance and conditions batteries there are adapters: the checks are in `lib/src/testing/`; the same-key battery is an adapter plus the probes of cellar's own layers. |
 | runner | A `*_test.dart` entry under `test/runners/` that executes batteries in one world. |
 | conformance | The exam every backend passes: `StorageBackendConformance` (`ConditionsConformance` for conditional changes, `SameKeyConformance` for operations on one key at the same time), the checks in `lib/src/testing/`, exported by `package:cellar/testing.dart`. The adapters `runStorageBackendConformance`, `runConditionsBattery` and `runSameKeyBattery` in `test/batteries/` run them as one test per check. |
@@ -424,21 +422,15 @@ test/                         ← batteries, runners, platform suites (see Test 
 example/
   main.dart                   ← the runnable tour; its output is pinned by test-example
   README.md
-tool/                         ← scripts; the stamped ones are listed in
-                                stamped-files.txt
-  analyze_core.sh             ← suppression-comment ban + dart analyze (stamped)
-  lint_shell.sh               ← shellcheck + bash 3.2 scan (stamped)
-  platforms_gate.sh           ← pana platform attribution (stamped)
-  verify_web_gate.sh          ← the web gate for a Flutter example (stamped)
-  verify_web_gate_dart.sh     ← the web gate for a pure Dart showcase (stamped)
-  upgrade_pana.sh             ← compares the pana pin with pub.dev (stamped)
-  check_changelog_shape.sh    ← the changelog shape wall (stamped)
-  check_migration.sh          ← the migration guide wall (this repo's own)
-  commit-types.txt            ← the commit types the commit-msg hook accepts
-  versions.env                ← PANA_VERSION, the one pin local to this repo
-  stamped-files.txt           ← the list of stamped files
-  support.yaml                ← what runs where, and why; the rows are written from it
-  support/                    ← the stamped tool that reads it (`make support`)
+tool/                         ← this package's own tools and tables; the shared gates come
+                                from whuppi/ci at the pinned tag, through ci_tool.sh
+  ci_tool.sh                  ← fetches that tree once and runs one of its tools
+  check_migration.sh          ← the migration guide wall
+  versions.env                ← the pins local to this repo
+  support.yaml                ← what runs where, and why; `make support` writes the rows from it
+  needs.yaml                  ← one call per need; the README's table is made from it
+  formats.yaml                ← the stored formats, their versions and the tags that hold them
+  compat/                     ← drives the code of a release tag to write the stores the tests open
 docs/                         ← this file, UPDATING, CAPABILITY_ROADMAP, MIGRATION
 assets/                       ← the README banner images
 ```
@@ -449,28 +441,21 @@ list, except that `cellar/` and `testing/` may use the backends and decorators.
 a platform may be read, where a system's symbols are looked up, that a file has
 at most 600 lines that are not doc lines.
 
-Tree story: **backends** (the storage systems) → **cellar** (the
-assembled product) → **core** (the contract) → **decorators** (the
-wrappers).
-
 Composition rules (inconsistencies are bugs):
 
-- `core/` imports nothing internal — it's the vocabulary everything
-  else speaks.
-- `decorators/` and `cellar/` import only `core/` (plus, for the
-  facade's default wiring, the backend switch files).
-- Each backend folder is self-contained — sibling backends never
-  import each other.
-- Adding a backend = a sibling folder under `backends/` implementing
-  `StorageBackend`, optionally a `lib/cellar_<name>.dart` barrel.
-  `cellar/` and `core/` are never touched — that's what
+- Each backend folder is self-contained: sibling backends never import each
+  other.
+- Adding a backend is a sibling folder under `backends/` that implements
+  `StorageBackend`. `cellar/` and `contract/` are never touched: that is what
   backend-agnostic means structurally.
-- Decorators implement `StorageBackend` and wrap any backend; the
-  facade is decorator-blind.
+- Decorators implement `StorageBackend` and wrap any backend; the facade does
+  not know which decorators it has.
+- What reads an older layout lives in a `format/from_N/` folder beside the code
+  that owns the format, and only the ladder of that format reaches it.
 
 Decisions considered and rejected, kept so they aren't relitigated:
-hoisting `cellar/cellar.dart` to `src/cellar.dart` (name-collides with
-the entrypoint one level up); moving the crypto interfaces to `core/`
+hoisting `cellar/cellar.dart` up one level (it would collide with the
+   entrypoint `lib/cellar.dart`); moving the crypto interfaces to `contract/`
 (they're the encryption contract, not the storage contract — one
 folder is the entire seam); splitting `errors.dart` (a sealed hierarchy
 must live in one library); a fixed `Shelf` enum instead of named
@@ -529,7 +514,7 @@ instead: one such call also covers what the same device was given by `fsync`
 before it (`man 2 fcntl`), so a list costs one device flush. Windows
 flushes each file with `dart:io` (`FlushFileBuffers`) and does nothing for
 a folder, because the SDK renames with `MOVEFILE_WRITE_THROUGH`. The POSIX
-calls go through `dart:ffi` (`os/unix_sync.dart`), which blocks the
+calls go through `dart:ffi` (`lib/src/backends/file_system/os/shared/unix/unix_sync.dart`), which blocks the
 isolate that makes them for a few milliseconds, so `flush` runs its whole
 list in one `Isolate.run`: the caller's isolate never waits on the disk,
 and nothing long-lived is created. A write calls `flush` three times: for the
@@ -1206,7 +1191,7 @@ and a 95th percentile of 2,369 µs, against 894 µs and 1,380 µs for a `head` a
 a plain write before. A run made while the load doubled gave medians of 21 µs,
 2,470 µs and 1,247 µs and is no measure of either version.
 
-Held by `lib/src/testing/conditions/conditions_conformance.dart` (every stack: the cases on one that
+Held by the conditions laws in `lib/src/testing/conditions/` (every stack: the cases on one that
 checks conditions, the refusal on one that does not),
 `platform/native/file_system_conditions_battery.dart` (two instances with one held
 in its commit, a failed condition against the clock and the reports, a thousand
@@ -2111,8 +2096,8 @@ and the same key on both sides are the inner backend's move, since the
 ciphertext does not depend on the storage key; exactly one resolved key throws
 `EncryptionKeyMissingError` and moves nothing; two different keys re-encrypt
 into the destination and then delete the source; that move writes new bytes,
-so it is the one move that takes a new time. Held by the "the move
-capability" group of `lib/src/testing/storage_backend/storage_backend_conformance.dart` (every backend that
+so it is the one move that takes a new time. Held by the "the mover
+   capability" group of `move_law.dart` (every backend that
 offers one), the "move over …" groups of `batteries/scope_battery.dart` (one
 result whether the stack renames or copies), the "move key-resolution matrix"
 group of `batteries/encrypted_battery.dart`, the "The mover" group of
@@ -2679,7 +2664,7 @@ incarnation under a race, that objects never see a volume, the operations and
 the copy net), `platform/native/file_system_volume_crash_battery.dart` (a kill or
 a power cut at every step of a delete, a move and a copy over the volatile
 disk), `platform/native/file_system_volume_bulk_battery.dart` (the bulk
-operations and the refusal), the "a stack over a backend with no volumes" group
+operations and the refusal), the "A stack over a backend with no volumes" group
 of `batteries/stack_battery.dart`, and `platform/web/volumes_battery.dart` in
 Chrome.
 
@@ -3275,7 +3260,7 @@ standards, and the same runner file proves it in each browser.
   written as an expectation, so every browser row runs the same tests. A
   test that skips itself says why, by what the stack under test can do.
 - **A browser row that ran nothing is red.** `dart test` exits 0 when every
-  test was skipped. `tool/web_report_check.dart` reads the run's report and
+  test was skipped. whuppi/ci's `web_report_check.dart` reads the run's report and
   fails the target unless every suite ran in the browser the row names and
   at least one test ran and passed; it prints each skip reason with its
   count.
@@ -3360,7 +3345,7 @@ test/
 `make test-guards` enforces the shape mechanically, one guard per
 bullet (the `test-guards` target in the `Makefile` holds each one):
 
-- `tool/check_changelog_shape.sh`: the shape of every changelog entry.
+- `check_changelog_shape.sh` (stamped from whuppi/ci, run through `tool/ci_tool.sh`): the shape of every changelog entry.
 - `tool/check_migration.sh`: the newest entry with a **Breaking:** bullet
   has its section in `docs/MIGRATION.md`, from version 2.0.0 on.
 - Browser imports (`package:web/`, `dart:js_interop`) appear only in

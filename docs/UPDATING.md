@@ -69,7 +69,7 @@ moves by hand only when the code needs a newer Dart.
 | Every `uses:` ref in `.github/` | The `whuppi/ci` version and the third-party action SHAs | The `action-refs` sweep of the same workflow (`chore/action-refs`); Dependabot has no `github-actions` entry on purpose |
 | The fvm, Chrome and gate-binary pins | The tools the shared actions install | `whuppi/ci` itself; they arrive with a `whuppi/ci` release |
 
-The Flutter pin and `PANA_VERSION` move together. `tool/platforms_gate.sh`
+The Flutter pin and `PANA_VERSION` move together. the stamped platforms gate
 installs the pinned pana on the SDK `.fvmrc` selects, and pana needs a
 recent stable SDK: when the SDK cannot run the pinned pana, the install
 fails loudly and `make platforms` goes red. A `chore/pins` pull request
@@ -224,21 +224,12 @@ A capability is something only some backends can do, offered as a field of
 
 ## S3d — Add a check to the conformance, conditions or same-key suite
 
-1. Add it in `lib/src/testing/storage_backend/storage_backend_conformance.dart`,
-   `lib/src/testing/conditions/conditions_conformance.dart` or
-   `lib/src/testing/same_key/same_key_conformance.dart`, in the vocabulary the file
-   uses: `s.group`, `s.check`, `s.setUp`, and the file's own `expect`. The
-   adapters in `test/batteries/` pick it up as one test per check. A probe
-   that holds a call open inside cellar's own layers is not a check: it goes
-   in `test/batteries/same_key_battery.dart`.
-2. A check about something a backend may not offer ends with
-   `s.notApplicable(reason)` rather than returning early.
-3. A matcher the kit does not have goes in `lib/src/testing/kit/expect.dart`,
-   with its rows (matching and not matching) in the agreement table of
-   `test/batteries/testing_library_battery.dart`, which holds it to
-   `package:test`. Nothing under `lib/` imports a test framework.
-4. Changelog entry, and the roadmap row if the check pins a new promise.
-   The gate is `make check`.
+1. Write the check in the law file that holds its law: `lib/src/testing/<suite>/<law>_law.dart`. A law file holds one `void xLaw(Suite s, …)` and nothing else; guard T1 refuses another top-level declaration. A new law gets its own file, named for what it proves, and its suite's orchestrator calls it where the check runs: `storageBackendChecks` in `storage_backend_conformance.dart`, `conditionsChecks` in `conditions_conformance.dart`, `sameKeyChecks` in `same_key_conformance.dart`. Write the groups with `s.group`, `s.check` and `s.setUp`, and the law's own `expect` alias (`final expect = s.expect;`). A helper that laws share goes in a file that does not end `_law.dart`.
+2. The order and the names of the checks are public behaviour. `test/guards/kit_check_names.txt` is the golden list, and `test/guards/kit_check_names_guard_test.dart` fails until a new check is added to it in the position it runs. Add the line in the same change, and say so in the changelog.
+3. The adapters in `test/batteries/` pick the check up as one test per check. A probe that holds a call open inside cellar's own layers is not a check: it goes in `test/batteries/same_key_battery.dart`.
+4. A check about something a backend may not offer ends with `s.notApplicable(reason)` rather than returning early.
+5. A matcher the kit does not have goes in `lib/src/testing/kit/expect.dart`, with its rows (matching and not matching) in the agreement table of `test/batteries/testing_library_battery.dart`, which holds it to `package:test`. Nothing under `lib/` imports a test framework.
+6. Changelog entry, and the roadmap row if the check pins a new promise. The gate is `make check`.
 
 ## S4 — Add a facade method
 
@@ -332,7 +323,7 @@ A web run on a Mac with Chrome that asks for the keychain needs
 `cellar_flutter` is the one satellite: it depends on the published
 `cellar` release (the caret floor of `cellar` in its `pubspec.yaml`) and re-exports
 `package:cellar/cellar.dart`. It is never a submodule or a path
-dependency; local co-development uses its `pubspec_overrides.yaml`.
+dependency; local co-development uses its pub overrides file.
 
 1. A change to the `Cellar` default constructor, `StorageRoots` or any
    name `cellar_flutter` re-exports lands here first and is released
@@ -398,7 +389,7 @@ promised range.
 4. A browser name the code reads as text has no type, so `names` says what
    it is, once.
 5. A system symbol the table of the shared CI lacks
-   (`tool/support_matrix/data/native_symbols.yaml`) is added there, with the
+   (`tool/native_symbols.yaml`) is added there, with the
    vendor's page and its quoted words, and reaches this repository with the
    next version of the shared CI.
 
@@ -409,7 +400,7 @@ promised range.
 Versions, tags and publishing belong to the shared `whuppi/ci` release
 workflow, which `.github/workflows/release.yml` calls. The shared engine
 is described in `docs/ARCHITECTURE.md` of [whuppi/ci](https://github.com/whuppi/ci)
-under "The release surface"; the modes of its `tool/ci/release.sh` are
+under "The release surface"; the modes of whuppi/ci's release script are
 listed in that script's header. This section holds what is cellar's own.
 
 ### Branches and lanes
