@@ -15,8 +15,8 @@
 /// for this run, and `keptNames` reads it whole.
 ///
 /// A body whose name lost its trailing dots: some systems drop them from a file's
-/// name, so the object `v1.` lies in the file `v1`, while its sidecar, whose dots
-/// are not trailing, is `v1..meta.json`. That sidecar is the only evidence. On a
+/// name, so the object `Mr.` lies in the file `Mr`, while its sidecar, whose dots
+/// are not trailing, is `Mr..meta.json`. That sidecar is the only evidence. On a
 /// port that says its system drops them, such a body goes to the name of the key
 /// the sidecar spells, with the bodies, and its sidecar follows with the
 /// sidecars. Two sidecars that could claim one body prove nothing: both stay.
