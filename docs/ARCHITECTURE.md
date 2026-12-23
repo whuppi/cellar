@@ -726,7 +726,7 @@ cellar stores is the caller's to say" of
 | Flush | filesystem writes and deletes | A returned write is stored to the bucket's durability level, and a returned delete stays deleted. See the limits below. |
 | Transaction complete | IndexedDB writes | A returned write, delete, copy or metadata change is stored: the call returns on the transaction's `complete`, and a transaction that aborts fails the call. The transaction's `durability` option is the bucket's level. |
 | Generation tags | IndexedDB parts | A replaced object's stale parts can't mix into a new read: parts are keyed `[key, generation, index]` and the `objects` record naming one generation lands last. See **The IndexedDB record shape**. |
-| Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (a rename works while every open handle shares delete access, which cellar's own streamed reads do) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and a write refuses a key with a segment that contains the tombstone marker, so a tombstone cannot collide with an object written by this version. A streamed read that is open stops neither a delete nor an overwrite on any OS, and reads the object it opened to the end. On Windows a handle without delete sharing that a program opened on the key's own file refuses both: the change is tried again for a second and then fails with a `WriteError`. A shared `materialize` is a hard link, so a program that holds that path stops neither; it only keeps `dispose()` from removing the link, which the sweep removes later. POSIX pays nothing — plain `File.delete()`. |
+| Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<random hex>` (a rename works while every open handle shares delete access, which cellar's own streamed reads do) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and a write refuses a key with a segment that contains the tombstone marker, so a tombstone cannot collide with an object written by this version. A streamed read that is open stops neither a delete nor an overwrite on any OS, and reads the object it opened to the end. On Windows a handle without delete sharing that a program opened on the key's own file refuses both: the change is tried again for a second and then fails with a `WriteError`. A shared `materialize` is a hard link, so a program that holds that path stops neither; it only keeps `dispose()` from removing the link, which the sweep removes later. POSIX pays nothing — plain `File.delete()`. |
 | Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedObjectError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
 | Backup exclusion | iOS and macOS (raw `com.apple.metadata:com_apple_backup_excludeItem` with the value the system's property layer writes; read back through `kCFURLIsExcludedFromBackupKey`) | `BucketConfig(excludeFromBackup: true)` excludes the bucket root; the attribute inherits to everything under it. Applied through the OS seam as the bucket opens and on its first write; a folder cellar excluded carries a mark of its own, so turning `excludeFromBackup` back off takes off that exclusion and no other (an exclusion an earlier build set, with no mark, goes once, at the first open by this version), and a failed change is named to `onNotice` and retried at the next open, never failing the write. A failed exclusion leaves the folder backed up, and a failed removal leaves it excluded. The bucket's folder is cellar's: the only other party that could exclude it is the app, and it does that through `excludeFromBackup: true`. Where the seam cannot exclude a folder (Android, Linux, Windows; web for every bucket), `onNotice` says so once: Android's no-backup folder (`StorageRoots.noBackup`), when given, is the exclusion instead, and the bucket is placed there with no flag. `excludeFromBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `false`: user data lands in iCloud without the dev thinking about it. |
 
@@ -3099,8 +3099,8 @@ tests cover the `withBackends` origin by what they leave behind
 **Materialize.** `materialize(key)` returns the platform's notion of a
 usable handle, a sealed `MaterializedObject` of two types: a `MaterializedFile`
 on native (`path`; a hard link of the stored file when unencrypted and shared,
-so nothing is copied), a `MaterializedUri` on web (`uri`, a Blob URL of a file
-of the origin private file system) — with `decrypt`/`privateCopy`
+so nothing is copied), a `MaterializedUri` on web (`uri`, a Blob URL of the
+stored bytes, or for a decrypted object of a private file) — with `decrypt`/`privateCopy`
 axes, `isSnapshot` saying whether it is a copy that stays until dispose, and
 `dispose()` as the caller's end of the deal. Deleting or overwriting a key never invalidates a live handle. The full
 per-backend behavior matrix lives on `ObjectMaterializer.materialize`'s doc
@@ -3131,28 +3131,35 @@ proven on Linux and by the reading of Android's policy, and not yet run on
 a device. Held by
 `test/platform/native/file_system_handle_battery.dart`.
 
-On the web a handle is a file of the origin private file system at
-`cellar-handles/d-<db>/<instance>/<n>`: one folder per backend object, `<n>`
-counting from 0. `materialize` reads the object's chunks one at a time into the
-file, then hands out a Blob URL of it, cut to the object's content type when it
-has one. A browser reads such a file back at any size, which a Blob built in
-memory does not: in headless Chrome a Blob of 512 MB or more failed to read,
-and a file did not at 3 GB. The file is the handle's own, and only its
-`dispose()` removes it, so a write or a delete of the key leaves it as it was.
-While a backend object has a handle it holds the Web Lock
-`cellar h <db> <instance>`. `sweepTombstones`, which a `Cellar` starts for each
-web bucket, asks for the lock of every other instance folder under
-`cellar-handles/d-<db>/` with `ifAvailable`: when it is granted the instance is
-gone, and the sweep removes the folder while it holds the lock; when it is not,
-the instance is alive and stays. No clock or age decides it. The copy uses the
-origin's storage while the handle is held. A page with no
-`navigator.storage.getDirectory`, no `createWritable` on a file handle, no Web
-Locks, or one that refuses them (a `SecurityError`, `NotSupportedError` or
-`TypeError` on first use) falls back to a `Blob` built from one `Blob` per
-chunk, decided once per backend object and told once to `onNotice`; such a
+On the web a handle of an object as it is stored is the Blob URL of one Blob
+made of the object's stored parts: no byte is copied, and it reads at any
+size. The handle holds the shared lease of the object's generation until its
+`dispose()`, so a write, a delete or a sweep leaves the parts it shows in
+place. An object that the 1.0.0 layout still holds is moved first; when there
+is no room for that, the handle is a Blob of a copy of its bytes.
+
+A decrypted object has no stored bytes to show, so its handle is a file of the
+origin private file system at `cellar-handles/d-<db>/<instance>/<n>`: one
+folder per backend object, `<n>` counting from 0. `materializeStream` writes
+the bytes into the file as they arrive, then hands out a Blob URL of it. A
+browser reads such a file back at any size, which a Blob built in memory does
+not: in headless Chrome a Blob of 512 MB or more failed to read, and a file
+did not at 3 GB. The file is the handle's own, and only its `dispose()`
+removes it, so a write or a delete of the key leaves it as it was.
+While a backend object has such a handle it holds the Web Lock `cellar h <db>
+<instance>`. The sweep at opening asks for the lock of every other instance
+folder under `cellar-handles/d-<db>/` with `ifAvailable`: when it is granted
+the instance is gone, and the sweep removes the folder while it holds the
+lock; when it is not, the instance is alive and stays. No clock or age decides
+it. The files use the origin's storage while their handles are held. A page
+with no `navigator.storage.getDirectory`, no `createWritable` on a file
+handle, no Web Locks, or one that refuses them (a `SecurityError`,
+`NotSupportedError` or `TypeError` on first use) falls back to a Blob in
+memory, decided once per backend object and told once to `onNotice`; such a
 Blob may not be readable above a few hundred megabytes. `createWritable` needs
-Chrome 86, Firefox 111 or Safari 26, which is why the fallback exists. Only
-Chrome is measured. Held by `test/platform/web/indexed_db_blob_battery.dart`.
+Chrome 86, Firefox 111 or Safari 26, which is why the fallback exists. The
+sizes above are Chrome's; the suite runs both paths in every browser. Held by
+`test/platform/web/indexed_db_blob_battery.dart`.
 
 The plaintext of an encrypted object never goes into its bucket. `Cellar`
 gives each encrypted bucket on native a store of its own for it,
