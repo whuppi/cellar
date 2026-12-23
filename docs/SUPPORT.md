@@ -40,7 +40,7 @@ Every call the code makes outside the package, and the first version that has it
 | `argument IDBIndexParameters.unique IDBObjectStore.createIndex` | `api.IDBObjectStore.createIndex` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBObjectStore.createIndex |
 | `argument IDBObjectStoreParameters.autoIncrement IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBDatabase.createObjectStore |
 | `argument IDBObjectStoreParameters.keyPath IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBDatabase.createObjectStore |
-| `argument IDBTransactionOptions.durability IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBDatabase.transaction |
+| `argument IDBTransactionOptions.durability -` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
 | `argument LockOptions.ifAvailable LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 | no data of its own; takes the version of LockManager.request |
 | `argument LockOptions.mode LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 | no data of its own; takes the version of LockManager.request |
 | `argument LockOptions.signal LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 | no data of its own; takes the version of LockManager.request |
@@ -68,6 +68,7 @@ Every call the code makes outside the package, and the first version that has it
 | `member DOMStringList.item` | `api.DOMStringList.item` | 1 | 18 | 1 | 5.1 | 5 | 12 | 12.1 | 1.0 | 3 | 4 |  |
 | `member DOMStringList.length` | `api.DOMStringList.length` | 1 | 18 | 1 | 5.1 | 5 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |
 | `member Event.target` | `api.Event.target` | 1 | 18 | 1 | 1 | 1 | 12 | 7 | 1.0 | 4.4 | 4 |  |
+| `member EventTarget.addEventListener` | `api.EventTarget.addEventListener` | 1 | 18 | 1 | 1 | 1 | 12 | 7 | 1.0 | 1 | 4 |  |
 | `member File.lastModified` | `api.File.lastModified` | 13 | 18 | 15 | 10 | 10 | 18 | 15 | 1.0 | 4.4 | 15 |  |
 | `member FileSystemDirectoryHandle.getDirectoryHandle` | `api.FileSystemDirectoryHandle.getDirectoryHandle` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
 | `member FileSystemDirectoryHandle.getFileHandle` | `api.FileSystemDirectoryHandle.getFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
@@ -141,6 +142,7 @@ Every call the code makes outside the package, and the first version that has it
 | `name value` |  |  |  |  |  |  |  |  |  |  |  | a name of the language |
 | `name values` | `api.FileSystemDirectoryHandle.values` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
 | `need javascript.builtins.Array.at` | `javascript.builtins.Array.at` | 92 | 92 | 90 | 15.4 | 15.4 | 92 | 78 | 16.0 | 92 | 90 | the JavaScript that Dart compiles calls it where an async function rethrows; in a browser without it such a function never completes |
+| `setter IDBDatabase.onclose` | `api.IDBDatabase.close_event` | 30 | 30 | 50 | 10.1 | 10.3 | 79 | 17 | 2.0 | 4.4 | 50 |  |
 | `setter IDBDatabase.onversionchange` | `api.IDBDatabase.versionchange_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `setter IDBOpenDBRequest.onblocked` | `api.IDBOpenDBRequest.blocked_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `setter IDBOpenDBRequest.onupgradeneeded` | `api.IDBOpenDBRequest.upgradeneeded_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |

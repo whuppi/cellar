@@ -104,6 +104,12 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web member EventTarget.addEventListener',
+    owner: 'EventTarget.prototype',
+    property: 'addEventListener',
+    excepted: false,
+  ),
+  (
     call: 'web member File.lastModified',
     owner: 'File.prototype',
     property: 'lastModified',
@@ -515,6 +521,12 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web need javascript.builtins.Array.at',
     owner: 'Array.prototype',
     property: 'at',
+    excepted: false,
+  ),
+  (
+    call: 'web setter IDBDatabase.onclose',
+    owner: 'IDBDatabase.prototype',
+    property: 'onclose',
     excepted: false,
   ),
   (
