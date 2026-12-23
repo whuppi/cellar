@@ -9,11 +9,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show indexedDbBackendHoldsOlderObjects, indexedDbBackendSettled;
+    show
+        debugAfterDeleteLookup,
+        indexedDbBackendHoldsOlderObjects,
+        indexedDbBackendSettled;
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_ladder.dart'
     show indexedDbLadderProbes, indexedDbReaders, openOldObjects;
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
@@ -1716,6 +1720,179 @@ void runListingAcrossLayoutsBattery() {
       }
     }, timeout: t(60));
   });
+  runDeleteAcrossLayoutsBattery();
+}
+
+/// A delete whose lookup saw an old object, while a move of that object
+/// commits, still removes it: the delete decides in its own transaction.
+void runDeleteAcrossLayoutsBattery() {
+  group('a delete across the old layout and the current one', () {
+    for (final variant in ['plain', 'ifMatch', 'second instance']) {
+      test(
+        '$variant: a move that commits after the delete looked is removed',
+        () async {
+          final name = _name('delete_race_$variant');
+          await ensureStoreSchema(name);
+          await _plantChunked(name, 'k', _bytesOf('old bytes of k'));
+          final drainGo = Completer<void>();
+          debugBeforeDrain = () => drainGo.future;
+          final first = IndexedDbBackend(databaseName: name);
+          final second = IndexedDbBackend(databaseName: name);
+          final paused = Completer<void>();
+          final resume = Completer<void>();
+          debugAfterDeleteLookup = (key) async {
+            if (key != 'k' || paused.isCompleted) return;
+            paused.complete();
+            await resume.future;
+          };
+          try {
+            expect(await first.exists('__probe__'), isFalse);
+            expect(await second.exists('__probe__'), isFalse);
+            final etag = (await first.head('k'))!.etag;
+            final deleting = first.delete(
+              'k',
+              ifMatch: variant == 'ifMatch' ? etag : null,
+            );
+            await paused.future.boundedStep(_bound, 'the delete looked at k');
+            final mover = variant == 'second instance' ? second : first;
+            final made = await mover.capabilities.materializer!.materialize(
+              'k',
+            );
+            await made.dispose();
+            resume.complete();
+            await deleting;
+            expect(await first.exists('k'), isFalse);
+            expect(await second.exists('k'), isFalse);
+            expect(await _listedKeys(first, ''), isEmpty);
+          } finally {
+            if (!resume.isCompleted) resume.complete();
+            if (!drainGo.isCompleted) drainGo.complete();
+            debugAfterDeleteLookup = null;
+            debugBeforeDrain = null;
+            await first.dispose();
+            await second.dispose();
+          }
+        },
+        timeout: t(60),
+      );
+    }
+
+    for (final seed in [1, 2, 3, 4, 5, 6]) {
+      test('a seeded random run over two instances and a drain matches the '
+          'acknowledged changes (seed $seed)', () async {
+        await _randomRun(seed);
+      }, timeout: t(60));
+    }
+  });
+}
+
+/// A seeded run of changes over two instances of one store while the drain
+/// runs. Each change is acknowledged before the next; every listing and read
+/// must agree with the model of the acknowledged changes. A delete is raced
+/// with a move of its key from the other instance, at random.
+Future<void> _randomRun(int seed) async {
+  final rng = Random(seed);
+  final name = _name('delete_random_$seed');
+  await ensureStoreSchema(name);
+  const keys = ['k0', 'k1', 'k2', 'k3', 'k4'];
+  final model = <String, Uint8List>{};
+  for (final key in keys.take(3)) {
+    await _plantChunked(name, key, _bytesOf('old $key'));
+    model[key] = _bytesOf('old $key');
+  }
+  // The drain is held for the first half of the run, so the objects stay old
+  // long enough to be raced, and runs for the second half.
+  final drainGo = Completer<void>();
+  debugBeforeDrain = () => drainGo.future;
+  final first = IndexedDbBackend(databaseName: name);
+  final second = IndexedDbBackend(databaseName: name);
+  final backends = [first, second];
+  try {
+    expect(await first.exists('__probe__'), isFalse);
+    expect(await second.exists('__probe__'), isFalse);
+    for (var step = 0; step < 30; step++) {
+      if (step == 15) drainGo.complete();
+      final x = backends[rng.nextInt(2)];
+      final y = backends[rng.nextInt(2)];
+      final key = keys[rng.nextInt(keys.length)];
+      final to = keys[rng.nextInt(keys.length)];
+      final why = 'seed $seed step $step';
+      switch (rng.nextInt(6)) {
+        case 0:
+          final bytes = _bytesOf('v$step');
+          await x.write(key, bytes);
+          model[key] = bytes;
+        case 1:
+          var raced = false;
+          final present = model.containsKey(key);
+          debugAfterDeleteLookup = (k) async {
+            if (k != key || raced || !present || rng.nextBool()) return;
+            raced = true;
+            final made = await y.capabilities.materializer!.materialize(key);
+            await made.dispose();
+          };
+          try {
+            await x.delete(key);
+          } finally {
+            debugAfterDeleteLookup = null;
+          }
+          model.remove(key);
+        case 2:
+          if (model.containsKey(key)) {
+            await x.copy(key, to);
+            model[to] = model[key]!;
+          } else {
+            await expectLater(
+              x.copy(key, to),
+              throwsA(isA<ObjectNotFoundError>()),
+              reason: why,
+            );
+          }
+        case 3:
+          if (key == to) break;
+          if (model.containsKey(key)) {
+            await x.capabilities.mover!.move(key, to);
+            model[to] = model[key]!;
+            model.remove(key);
+          } else {
+            await expectLater(
+              x.capabilities.mover!.move(key, to),
+              throwsA(isA<ObjectNotFoundError>()),
+              reason: why,
+            );
+          }
+        case 4:
+          if (model.containsKey(key)) {
+            await x.replaceMetadata(key, contentType: 'text/$step');
+          } else {
+            await expectLater(
+              x.replaceMetadata(key, contentType: 'text/$step'),
+              throwsA(isA<ObjectNotFoundError>()),
+              reason: why,
+            );
+          }
+        case 5:
+          if (model.containsKey(key)) {
+            final made = await y.capabilities.materializer!.materialize(key);
+            await made.dispose();
+          }
+      }
+      final listed = [for (final e in await x.list('')) e.key]..sort();
+      expect(listed, model.keys.toList()..sort(), reason: why);
+      for (final entry in model.entries) {
+        expect(
+          await y.read(entry.key),
+          entry.value,
+          reason: '$why ${entry.key}',
+        );
+      }
+    }
+  } finally {
+    if (!drainGo.isCompleted) drainGo.complete();
+    debugBeforeDrain = null;
+    await first.dispose();
+    await second.dispose();
+  }
 }
 
 /// Waits until a Web Lock request for [name] is queued behind its holder.

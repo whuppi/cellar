@@ -10,6 +10,11 @@ part of 'indexed_db_backend_web.dart';
 // with `ifAvailable`, so a reader, a handle or a writer still holding it is
 // never touched.
 
+/// Test hook: awaited by a delete after its lookup and before its transaction.
+/// Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugAfterDeleteLookup;
+
 /// The fixed size of one stored part: 4 MiB. Measured on the web bench:
 /// 16 MiB wrote small objects three times slower in the first prototype, and
 /// 4 MiB is the default the design was proven at.
@@ -625,8 +630,9 @@ class _RawIndexedDbBackend
         final beforeSize = found.current?.size ?? found.old?.size ?? 0;
         _reports.changing(key, before: beforeSize);
         _ParsedRecord? replaced;
+        var committedBefore = beforeSize;
         try {
-          replaced = await _commitRecord(
+          final committed = await _commitRecord(
             key: key,
             token: token,
             size: size,
@@ -637,7 +643,9 @@ class _RawIndexedDbBackend
             agedFrom: options.agedFrom,
             options: options,
           );
-          _reports.changed(key, before: beforeSize, after: size);
+          replaced = committed.replaced;
+          committedBefore = committed.before;
+          _reports.changed(key, before: committedBefore, after: size);
         } catch (error, stack) {
           _reports.changed(key, before: beforeSize, after: beforeSize);
           Error.throwWithStackTrace(error, stack);
@@ -803,7 +811,9 @@ class _RawIndexedDbBackend
     next();
   }
 
-  Future<_ParsedRecord?> _commitRecord({
+  /// Commits the record of [key] and answers what it replaced, with the size
+  /// the transaction saw there (0 for no object), which the report closes with.
+  Future<({_ParsedRecord? replaced, int before})> _commitRecord({
     required String key,
     required String token,
     required int size,
@@ -815,6 +825,7 @@ class _RawIndexedDbBackend
     required WriteOptions options,
   }) async {
     _ParsedRecord? replaced;
+    var before = 0;
     final rung = _older;
     await _write(
       [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
@@ -853,6 +864,7 @@ class _RawIndexedDbBackend
               ifAbsent: options.ifAbsent,
               ifMatch: options.ifMatch,
             );
+            before = current.size;
             place();
             if (rung != null) rung.reapIn(tx, key);
             return;
@@ -871,6 +883,7 @@ class _RawIndexedDbBackend
                 );
                 return;
               }
+              before = old.size;
               place();
               rung!.removeIn(tx, key);
               return;
@@ -896,7 +909,7 @@ class _RawIndexedDbBackend
       },
       counts: !isStateKey(key),
     );
-    return replaced;
+    return (replaced: replaced, before: before);
   }
 
   /// A part Blob with its own copy of [blob]'s bytes: a stored Blob put
@@ -1495,67 +1508,22 @@ class _RawIndexedDbBackend
 
   // ── Delete and metadata ─────────────────────────────────────────────
 
+  /// Removes the object at [key] in one transaction over the current store and
+  /// the old spaces. The lookup before it only opens the report; the
+  /// transaction decides which record it removes, so an object that moved
+  /// between the two is removed where it is then, and the report closes with
+  /// the size the transaction saw.
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
     await ensureOlder();
     await _queue.run(key, () async {
-      final found = await _lookup(key);
-      final current = found.current;
       final rung = _older;
-      if (current == null) {
-        final old = found.old;
-        if (old == null) {
-          if (ifMatch != null) {
-            throw PreconditionFailedError(key, expected: ifMatch, actual: null);
-          }
-          if (rung != null) {
-            await _write([indexedDbObjectsStore, ...rung.spaces], key, (tx) {
-              rung.reapIn(tx, key);
-            }, counts: false);
-          }
-          return;
-        }
-        if (ifMatch != null && old.etag != ifMatch) {
-          throw PreconditionFailedError(
-            key,
-            expected: ifMatch,
-            actual: old.etag,
-          );
-        }
-        final before = old.size;
-        _reports.changing(key, before: before);
-        try {
-          await _write([indexedDbObjectsStore, ...rung!.spaces], key, (tx) {
-            rung.recordIn(tx, key, (info) {
-              if (ifMatch != null && (info == null || info.etag != ifMatch)) {
-                tx.fail(
-                  PreconditionFailedError(
-                    key,
-                    expected: ifMatch,
-                    actual: info?.etag,
-                  ),
-                );
-                return;
-              }
-              rung.removeIn(tx, key);
-            });
-          }, counts: !isStateKey(key));
-          _reports.changed(key, before: before, after: 0);
-        } catch (error, stack) {
-          _reports.changed(key, before: before, after: before);
-          Error.throwWithStackTrace(error, stack);
-        }
-        return;
-      }
-      if (ifMatch != null && current.etag != ifMatch) {
-        throw PreconditionFailedError(
-          key,
-          expected: ifMatch,
-          actual: current.etag,
-        );
-      }
-      final before = current.size;
-      _reports.changing(key, before: before);
+      final found = await _lookup(key);
+      final opened = found.current?.size ?? found.old?.size ?? 0;
+      _reports.changing(key, before: opened);
+      await debugAfterDeleteLookup?.call(key);
+      var seen = opened;
+      var deleted = false;
       _ParsedRecord? removed;
       try {
         await _write(
@@ -1564,24 +1532,59 @@ class _RawIndexedDbBackend
           (tx) {
             final objects = tx.store(indexedDbObjectsStore);
             tx.read(objects.get(key.toJS), (raw) {
-              final now = raw == null ? null : _parseRecord(key, raw);
-              if (ifMatch != null) {
+              if (raw != null) {
+                final now = _parseRecord(key, raw);
+                seen = now.size;
                 _checkCondition(key, now, ifAbsent: false, ifMatch: ifMatch);
+                removed = now;
+                deleted = true;
+                tx.delete(indexedDbObjectsStore, key.toJS);
+                if (rung != null) rung.reapIn(tx, key);
+                return;
               }
-              if (now == null) return;
-              removed = now;
-              tx.delete(indexedDbObjectsStore, key.toJS);
-              if (rung != null) rung.reapIn(tx, key);
+              void absent() {
+                seen = 0;
+                if (ifMatch != null) {
+                  tx.fail(PreconditionFailedError(key, expected: ifMatch));
+                  return;
+                }
+                if (rung != null) rung.reapIn(tx, key);
+              }
+
+              if (rung == null) {
+                absent();
+                return;
+              }
+              rung.recordIn(tx, key, (info) {
+                if (info == null) {
+                  absent();
+                  return;
+                }
+                seen = info.size;
+                if (ifMatch != null && info.etag != ifMatch) {
+                  tx.fail(
+                    PreconditionFailedError(
+                      key,
+                      expected: ifMatch,
+                      actual: info.etag,
+                    ),
+                  );
+                  return;
+                }
+                deleted = true;
+                rung.removeIn(tx, key);
+              });
             });
           },
           counts: !isStateKey(key),
         );
-        _reports.changed(key, before: before, after: 0);
+        _reports.changed(key, before: seen, after: deleted ? 0 : seen);
       } catch (error, stack) {
-        _reports.changed(key, before: before, after: before);
+        _reports.changed(key, before: seen, after: seen);
         Error.throwWithStackTrace(error, stack);
       }
-      if (removed != null) await _sweepGeneration(key, removed!.generation);
+      final gone = removed;
+      if (gone != null) await _sweepGeneration(key, gone.generation);
     });
   }
 
@@ -1714,6 +1717,7 @@ class _RawIndexedDbBackend
       }
       final before = current.size;
       _reports.changing(key, before: before);
+      var seen = before;
       try {
         await _write([indexedDbObjectsStore], key, (tx) {
           final objects = tx.store(indexedDbObjectsStore);
@@ -1726,6 +1730,7 @@ class _RawIndexedDbBackend
               tx.fail(ObjectNotFoundError(key));
               return;
             }
+            seen = now.size;
             tx.put(
               indexedDbObjectsStore,
               _buildRecord(
@@ -1745,9 +1750,9 @@ class _RawIndexedDbBackend
             );
           });
         }, counts: !isStateKey(key));
-        _reports.changed(key, before: before, after: before);
+        _reports.changed(key, before: seen, after: seen);
       } catch (error, stack) {
-        _reports.changed(key, before: before, after: before);
+        _reports.changed(key, before: seen, after: seen);
         Error.throwWithStackTrace(error, stack);
       }
     });
@@ -1902,7 +1907,9 @@ class _RawIndexedDbBackend
     }
   }
 
-  Future<_ParsedRecord?> _commitCopiedRecord({
+  /// Commits the copy at [destKey] and answers what it replaced, with the size
+  /// the transaction saw there (0 for no object).
+  Future<({_ParsedRecord? replaced, int before})> _commitCopiedRecord({
     required String destKey,
     required String token,
     required int size,
@@ -1913,6 +1920,7 @@ class _RawIndexedDbBackend
     required String? crc32,
   }) async {
     _ParsedRecord? replaced;
+    var before = 0;
     final rung = _older;
     await _write(
       [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
@@ -1945,12 +1953,14 @@ class _RawIndexedDbBackend
           }
 
           if (current != null) {
+            before = current.size;
             place();
             if (rung != null) rung.reapIn(tx, destKey);
             return;
           }
           void whenOld(ObjectInfo? old) {
             if (old != null) {
+              before = old.size;
               place();
               rung!.removeIn(tx, destKey);
               return;
@@ -1970,7 +1980,7 @@ class _RawIndexedDbBackend
       },
       counts: !isStateKey(destKey),
     );
-    return replaced;
+    return (replaced: replaced, before: before);
   }
 
   Future<void> copy(String sourceKey, String destKey) async {
@@ -2017,7 +2027,7 @@ class _RawIndexedDbBackend
           _reports.changing(destKey, before: before);
           _ParsedRecord? replaced;
           try {
-            replaced = await _commitCopiedRecord(
+            final committed = await _commitCopiedRecord(
               destKey: destKey,
               token: token,
               size: old.size,
@@ -2027,7 +2037,12 @@ class _RawIndexedDbBackend
               partCount: partCount,
               crc32: null,
             );
-            _reports.changed(destKey, before: before, after: old.size);
+            replaced = committed.replaced;
+            _reports.changed(
+              destKey,
+              before: committed.before,
+              after: old.size,
+            );
           } catch (error, stack) {
             _reports.changed(destKey, before: before, after: before);
             Error.throwWithStackTrace(error, stack);
@@ -2073,7 +2088,7 @@ class _RawIndexedDbBackend
         _reports.changing(destKey, before: before);
         _ParsedRecord? replaced;
         try {
-          replaced = await _commitCopiedRecord(
+          final committed = await _commitCopiedRecord(
             destKey: destKey,
             token: token,
             size: v.record.size,
@@ -2083,7 +2098,12 @@ class _RawIndexedDbBackend
             partCount: v.record.partCount,
             crc32: v.record.crc32,
           );
-          _reports.changed(destKey, before: before, after: v.record.size);
+          replaced = committed.replaced;
+          _reports.changed(
+            destKey,
+            before: committed.before,
+            after: v.record.size,
+          );
         } catch (error, stack) {
           _reports.changed(destKey, before: before, after: before);
           Error.throwWithStackTrace(error, stack);
@@ -2110,7 +2130,9 @@ class _RawIndexedDbBackend
 
   // ── Move ────────────────────────────────────────────────────────────
 
-  Future<_ParsedRecord?> _commitMovedRecord({
+  /// Commits the move of [source] to [destKey] and answers the record it
+  /// replaced there, with the size the transaction saw at [destKey].
+  Future<({_ParsedRecord? replaced, int before})> _commitMovedRecord({
     required String sourceKey,
     required String destKey,
     required String token,
@@ -2118,6 +2140,7 @@ class _RawIndexedDbBackend
     required String expectedEtag,
   }) async {
     _ParsedRecord? replaced;
+    var before = 0;
     final rung = _older;
     await _write(
       [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
@@ -2166,12 +2189,14 @@ class _RawIndexedDbBackend
             }
 
             if (dest != null) {
+              before = dest.size;
               place();
               if (rung != null) rung.reapIn(tx, destKey);
               return;
             }
             void whenOld(ObjectInfo? old) {
               if (old != null) {
+                before = old.size;
                 place();
                 rung!.removeIn(tx, destKey);
                 return;
@@ -2192,7 +2217,7 @@ class _RawIndexedDbBackend
       },
       counts: !isStateKey(destKey),
     );
-    return replaced;
+    return (replaced: replaced, before: before);
   }
 
   @override
@@ -2248,14 +2273,19 @@ class _RawIndexedDbBackend
           _reports.changing(sourceKey, before: sourceSize);
           _ParsedRecord? replaced;
           try {
-            replaced = await _commitMovedRecord(
+            final committed = await _commitMovedRecord(
               sourceKey: sourceKey,
               destKey: destKey,
               token: token,
               source: sourceNow,
               expectedEtag: v.record.etag,
             );
-            _reports.changed(destKey, before: destBefore, after: sourceSize);
+            replaced = committed.replaced;
+            _reports.changed(
+              destKey,
+              before: committed.before,
+              after: sourceSize,
+            );
             _reports.changed(sourceKey, before: sourceSize, after: 0);
           } on PreconditionFailedError {
             _reports.changed(destKey, before: destBefore, after: destBefore);
