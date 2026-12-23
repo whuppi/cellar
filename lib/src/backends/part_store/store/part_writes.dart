@@ -1,0 +1,234 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
+import 'package:cellar/src/backends/part_store/store/generation_holds.dart';
+import 'package:cellar/src/backends/part_store/store/part_records.dart';
+import 'package:cellar/src/backends/part_store/store/store_mark.dart';
+import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/rules/error_rekeying.dart';
+
+/// Writes an object: its parts, then the record that names them.
+final class PartWrites {
+  /// Made once by the backend, after the parts it works with.
+  PartWrites({
+    required this._holds,
+    required this._mark,
+    required this._records,
+    required this.checkNotDisposed,
+    required this.checksum,
+    required this.partSize,
+    required this._queue,
+    required this._store,
+    required this._reports,
+    required this._conditional,
+  });
+  final GenerationHolds _holds;
+  final StoreMark _mark;
+  final PartRecords _records;
+
+  /// Throws a [StateError] once the backend is disposed.
+  final void Function() checkNotDisposed;
+
+  /// Whether every object is stored with the CRC-32 of its body.
+  final bool checksum;
+
+  /// The bytes of one part.
+  final int partSize;
+  final KeyQueue _queue;
+  final SpecCheckedPartStore _store;
+  final StoredBytesEmitter _reports;
+  final bool _conditional;
+
+  /// What `PartStoreBackend.write` does.
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    checkNotDisposed();
+    _records.checkWriteConditions(key, options);
+    _records.checkProjectedRecord(key, options.contentType, options.metadata);
+    await _mark.check(create: true);
+    final crc = checksum ? Crc32.of(bytes) : null;
+    await writeChunkedStream(
+      key,
+      contentType: options.contentType,
+      metadata: options.metadata,
+      agedFrom: options.agedFrom,
+      ifAbsent: options.ifAbsent,
+      ifMatch: options.ifMatch,
+      fill: (token, put) async {
+        var count = 0;
+        for (var offset = 0; offset < bytes.length; offset += partSize) {
+          final end = offset + partSize > bytes.length
+              ? bytes.length
+              : offset + partSize;
+          await put(count, Uint8List.sublistView(bytes, offset, end));
+          count++;
+        }
+        return (partCount: count, size: bytes.length, crc32: crc);
+      },
+    );
+  }
+
+  /// What `PartStoreBackend.writeStream` does.
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    checkNotDisposed();
+    _records.checkWriteConditions(key, options);
+    _records.checkProjectedRecord(key, options.contentType, options.metadata);
+    await _mark.check(create: true);
+    await writeChunkedStream(
+      key,
+      contentType: options.contentType,
+      metadata: options.metadata,
+      agedFrom: options.agedFrom,
+      ifAbsent: options.ifAbsent,
+      ifMatch: options.ifMatch,
+      fill: (token, put) async {
+        var index = 0;
+        var totalSize = 0;
+        final crc = checksum ? Crc32() : null;
+        final buffer = BytesBuilder(copy: false);
+
+        Future<void> flush() async {
+          if (buffer.isEmpty) return;
+          await put(index, buffer.takeBytes());
+          index++;
+        }
+
+        await for (final chunk in byteStream) {
+          crc?.add(chunk);
+          var offset = 0;
+          while (offset < chunk.length) {
+            final remaining = partSize - buffer.length;
+            final take = (chunk.length - offset) < remaining
+                ? chunk.length - offset
+                : remaining;
+            buffer.add(chunk.sublist(offset, offset + take));
+            offset += take;
+            totalSize += take;
+            if (buffer.length == partSize) await flush();
+          }
+          options.onProgress?.call(totalSize, null);
+        }
+        await flush();
+        return (partCount: index, size: totalSize, crc32: crc?.value);
+      },
+    );
+  }
+
+  /// Writes a body part by part under a new generation, then the record.
+  Future<void> writeChunkedStream(
+    String key, {
+    required Future<({int partCount, int size, int? crc32})> Function(
+      String token,
+      Future<void> Function(int index, Uint8List bytes) put,
+    )
+    fill,
+    required String? contentType,
+    required Map<String, String> metadata,
+    DateTime? agedFrom,
+    bool ifAbsent = false,
+    String? ifMatch,
+    int? recordPartSize,
+  }) async {
+    if (ifAbsent || ifMatch != null) {
+      _records.checkCaller(
+        key,
+        await _records.read(key),
+        ifAbsent: ifAbsent,
+        ifMatch: ifMatch,
+      );
+    }
+    await _records.requireFreeKey(key);
+    final (token: token, release: release) = await _queue.run(
+      key,
+      () => _holds.holdFill(key),
+    );
+    final putIndexes = <int>[];
+    var landed = false;
+    try {
+      final written = await fill(token, (index, bytes) async {
+        putIndexes.add(index);
+        try {
+          await _store.putPart(token, index, bytes);
+        } on StorageError catch (error) {
+          throw rekeyed(error, key);
+        }
+      });
+      await _queue.run(key, () async {
+        for (var round = 0; round < 32; round++) {
+          final replaced = await _records.read(key);
+          _records.checkCaller(
+            key,
+            replaced,
+            ifAbsent: ifAbsent,
+            ifMatch: ifMatch,
+          );
+          final bytes = _records.newRecord(
+            key,
+            generation: token,
+            partCount: written.partCount,
+            recordPartSize: recordPartSize ?? partSize,
+            size: written.size,
+            contentType: contentType,
+            metadata: metadata,
+            writtenAt: systemClock.now().toUtc(),
+            agedFrom: agedFrom,
+            crc32: written.crc32,
+          );
+          final before = replaced?.size ?? 0;
+          _reports.changing(key, before: before);
+          try {
+            if (_conditional) {
+              await _store.writeRecord(
+                key,
+                bytes,
+                ifRev: replaced?.storeRev,
+                ifAbsent: replaced == null,
+              );
+            } else {
+              await _store.writeRecord(key, bytes);
+            }
+          } on PreconditionFailedError catch (error, stack) {
+            _reports.changed(key, before: before, after: before);
+            if (error.key != key) Error.throwWithStackTrace(error, stack);
+            continue;
+          } on StorageError catch (error) {
+            _reports.changed(key, before: before, after: before);
+            throw rekeyed(error, key);
+          } on Object catch (error, stack) {
+            _reports.changed(key, before: before, after: before);
+            Error.throwWithStackTrace(error, stack);
+          }
+          landed = true;
+          _reports.changed(key, before: before, after: written.size);
+          await _holds.afterSwapRemove(key, replaced);
+          return;
+        }
+        throw WriteError(key, cause: 'the object kept changing');
+      });
+    } finally {
+      if (!landed) {
+        for (final index in putIndexes) {
+          try {
+            await _store.deletePart(token, index);
+          } on Object {
+            // Garbage, removed by the sweep.
+          }
+        }
+      }
+      await release();
+    }
+  }
+}

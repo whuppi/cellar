@@ -1,3 +1,4 @@
+import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/volume.dart';

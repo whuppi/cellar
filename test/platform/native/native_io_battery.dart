@@ -6,8 +6,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/helper_isolate.dart';
-import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/host_win32_calls.dart';

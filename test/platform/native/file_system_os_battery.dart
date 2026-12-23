@@ -12,21 +12,19 @@ import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/ios/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/retry_while_shared.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
-import 'package:cellar/src/backends/file_system/os/platform/windows/retry_while_shared.dart';
-import 'package:cellar/src/backends/file_system/os/platform/windows/win32_numbers.dart';
-
-import '../../harness/dart_io_win32_calls.dart';
-
 import 'package:test/test.dart';
 
+import '../../harness/dart_io_win32_calls.dart';
+import '../../harness/host_win32_calls.dart';
 import '../../harness/real_time.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
-import '../../harness/host_win32_calls.dart';
 
 // The seam's payoff: any OS's code paths run on any machine by
 // injection. (POSIX can't simulate Windows' sharing violations, so

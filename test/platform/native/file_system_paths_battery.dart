@@ -16,8 +16,8 @@ import 'package:cellar/src/format/record_check.dart' show FormatSpecViolation;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
-import '../../harness/volatile_file_system.dart';
 import '../../harness/host_win32_calls.dart';
+import '../../harness/volatile_file_system.dart';
 
 /// A port whose listing is the given entries, whatever folder is asked.
 final class _Listing implements FileSystemOs {

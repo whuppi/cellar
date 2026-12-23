@@ -3,12 +3,9 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
-    show
-        ChunkedBackendUpgrade,
-        chunkedBackendUpgradeDrained,
-        debugAfterMoveWrite,
-        debugBeforeMoveWrite,
-        debugBeforeOldRead;
+    show ChunkedBackendUpgrade, chunkedBackendUpgradeDrained;
+import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
+    show debugAfterMoveWrite, debugBeforeMoveWrite, debugBeforeOldRead;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 

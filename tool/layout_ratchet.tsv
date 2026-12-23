@@ -5,10 +5,4 @@ I1	lib/src/backends/indexed_db/format/old_objects_engine.dart	pageIn takes a tra
 SIZE	lib/src/backends/file_system/format/file_system_names_rung.dart	non-doc lines	650
 SIZE	lib/src/backends/indexed_db/format/from_1/indexed_db_from_1_reader.dart	non-doc lines	655
 SIZE	lib/src/backends/indexed_db/format/old_objects_engine.dart	non-doc lines	695
-SIZE	lib/src/backends/part_store/part_store_backend.dart	non-doc lines	1399
-SIZE	lib/src/cellar/cellar.dart	non-doc lines	1219
-SIZE	lib/src/cellar/lifecycle/lifecycle_runner.dart	non-doc lines	1372
-SIZE	lib/src/cellar/storage_scope.dart	non-doc lines	914
-SIZE	lib/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart	non-doc lines	1261
-SIZE	lib/src/decorators/encrypted/encrypted_backend.dart	non-doc lines	1243
 SIZE	lib/src/testing/storage_backend/storage_backend_conformance.dart	non-doc lines	1491

@@ -1,5 +1,9 @@
 import 'dart:typed_data';
 
+import 'package:cellar/src/cellar/scope_errors.dart';
+import 'package:cellar/src/cellar/scope_metadata.dart';
+import 'package:cellar/src/cellar/scope_stored_bytes.dart';
+import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/volumes.dart';
 import 'package:cellar/src/contract/capabilities/age_stamper.dart';
 import 'package:cellar/src/contract/capabilities/object_materializer.dart';
@@ -7,19 +11,15 @@ import 'package:cellar/src/contract/capabilities/object_verifier.dart';
 import 'package:cellar/src/contract/capabilities/other_writers.dart';
 import 'package:cellar/src/contract/capabilities/storage_persistence.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
-import 'package:cellar/src/contract/capabilities/volume_host.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
-import 'package:cellar/src/contract/volume.dart';
 import 'package:cellar/src/contract/write_options.dart';
-import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/rules/metadata_validation.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
-import 'package:cellar/src/rules/write_conditions.dart';
 import 'package:meta/meta.dart';
 
 /// Clears the whole store of [backend] for `Cellar.clearBucket` and
@@ -88,6 +88,12 @@ class StorageScope {
   /// cellar placed that bucket under its cache root; such a bucket takes no
   /// volume (see [Volumes.create]).
   StorageScope(this._backend, {this.keyPrefix, this.cacheRootBucket});
+
+  late final ScopeMetadata _metadataChanges = ScopeMetadata(
+    forCaller: _forCaller,
+    backendKey: backendKey,
+    backend: _backend,
+  );
   final StorageBackend _backend;
 
   /// Optional tenant prefix applied to every key. Null = no prefix.
@@ -146,7 +152,7 @@ class StorageScope {
     final inner = _backend.capabilities.storedBytes;
     if (inner == null) return null;
     final p = keyPrefix;
-    return _ScopedStoredBytes(inner, p == null ? '' : '$p/');
+    return ScopedStoredBytes(inner, p == null ? '' : '$p/');
   }
 
   /// What the backend knows of other instances that change its store, or null
@@ -368,74 +374,12 @@ class StorageScope {
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
-  }) {
-    validateKey(key);
-    validateMetadata(metadata);
-    return _forCaller(
-      () => _replaceKeepingCellarNames(
-        backendKey(key),
-        contentType: contentType,
-        metadata: metadata,
-        ifMatch: ifMatch,
-      ),
-    );
-  }
-
-  /// Replaces the metadata of the backend key [full] with [metadata] and the
-  /// names cellar keeps in its stored record, which the caller never sees and
-  /// a change of the caller's must not lose. The record is read first. With
-  /// conditions the write is conditional on the etag read, and a change
-  /// between the two reads again, at most [_patchAttempts] times, and then
-  /// writes without a condition.
-  Future<void> _replaceKeepingCellarNames(
-    String full, {
-    String? contentType,
-    required Map<String, String> metadata,
-    String? ifMatch,
-  }) async {
-    if (ifMatch != null || !_backend.capabilities.conditions) {
-      final info = await _backend.head(full);
-      return _backend.replaceMetadata(
-        full,
-        contentType: contentType,
-        metadata: {...metadata, ...cellarNamesOf(info?.metadata ?? const {})},
-        ifMatch: ifMatch,
-      );
-    }
-    var kept = const <String, String>{};
-    for (var attempt = 0; attempt < _patchAttempts; attempt++) {
-      final info = await _backend.head(full);
-      if (info == null) {
-        return _backend.replaceMetadata(
-          full,
-          contentType: contentType,
-          metadata: metadata,
-        );
-      }
-      kept = cellarNamesOf(info.metadata);
-      try {
-        return await _backend.replaceMetadata(
-          full,
-          contentType: contentType,
-          metadata: {...metadata, ...kept},
-          ifMatch: info.etag,
-        );
-      } on PreconditionFailedError {
-        continue;
-      }
-    }
-    // Contention never refuses an unconditional metadata change: the last
-    // attempt's names go with the write, as a plain change keeps the last one.
-    return _backend.replaceMetadata(
-      full,
-      contentType: contentType,
-      metadata: {...metadata, ...kept},
-    );
-  }
-
-  /// How many times [patchMetadata] reads and writes again when another
-  /// change of the object lands between its read and its write.
-  static const int _patchAttempts = 16;
+  }) => _metadataChanges.replaceMetadata(
+    key,
+    contentType: contentType,
+    metadata: metadata,
+    ifMatch: ifMatch,
+  );
 
   /// Change the metadata at the scoped key: the metadata with the names in
   /// [remove] taken out and the entries of [set] put in. The content type
@@ -462,61 +406,12 @@ class StorageScope {
     Iterable<String> remove =
         const {}, // words-ok: Map.remove names the entry a patch deletes
     String? ifMatch,
-  }) async {
-    validateKey(key);
-    validateMetadata(set);
-    final conditions = _backend.capabilities.conditions;
-    if (ifMatch != null && !conditions) {
-      throw conditionsMissing(key, _backend.runtimeType.toString());
-    }
-    final full = backendKey(key);
-    // The stored record, names cellar keeps included: they are not removable
-    // by [remove] and so the change carries them.
-    Future<ObjectInfo?> stored() => _forCaller(() => _backend.head(full));
-    Future<void> change(ObjectInfo info, {required String? matching}) =>
-        _forCaller(
-          () => _backend.replaceMetadata(
-            full,
-            contentType: info.contentType,
-            metadata: {
-              for (final entry in info.metadata.entries)
-                if (isCellarName(entry.key) || !remove.contains(entry.key))
-                  entry.key: entry.value,
-              ...set,
-            },
-            ifMatch: matching,
-          ),
-        );
-    if (ifMatch != null) {
-      final info = await stored();
-      if (info == null || info.etag != ifMatch) {
-        throw PreconditionFailedError(
-          key,
-          expected: ifMatch,
-          actual: info?.etag,
-        );
-      }
-      return change(info, matching: ifMatch);
-    }
-    if (!conditions) {
-      final info = await stored();
-      if (info == null) throw ObjectNotFoundError(key);
-      return change(info, matching: null);
-    }
-    for (var attempt = 0; attempt < _patchAttempts; attempt++) {
-      final info = await stored();
-      if (info == null) throw ObjectNotFoundError(key);
-      try {
-        return await change(info, matching: info.etag);
-      } on PreconditionFailedError {
-        // Another change landed after the read: read the object again.
-      }
-    }
-    throw WriteError(
-      key,
-      cause: 'the object kept changing while its metadata was patched',
-    );
-  }
+  }) => _metadataChanges.patchMetadata(
+    key,
+    set: set,
+    remove: remove,
+    ifMatch: ifMatch,
+  );
 
   // ══════════════════════════════════════════════════════════════════════════
   // DELETE
@@ -578,7 +473,10 @@ class StorageScope {
         .map(_unscopedEntry)
         .handleError((Object error, StackTrace stack) {
           if (error is StorageError) {
-            Error.throwWithStackTrace(_callers(error, const {}, this), stack);
+            Error.throwWithStackTrace(
+              ScopeErrors.of(error, const {}, keyPrefix),
+              stack,
+            );
           }
           Error.throwWithStackTrace(error, stack);
         });
@@ -758,233 +656,6 @@ class StorageScope {
     return this;
   });
 
-  /// Throws the refusal of a volume when this scope's bucket is under the
-  /// cache root. Nothing is checked on the substrate first.
-  @internal
-  void refuseVolume() {
-    final bucket = cacheRootBucket;
-    if (bucket == null) return;
-    throw ArgumentError.value(
-      bucket,
-      'bucket',
-      'is under the cache root, where the system may delete files one at a '
-          'time; a volume needs a bucket outside it',
-    );
-  }
-
-  VolumeHost _volumeHost({String? key}) {
-    final host = _backend.capabilities.volumes;
-    if (host == null) {
-      throw CapabilityMissingError(
-        key: key,
-        capability: 'volumes',
-        backend: _backend.runtimeType.toString(),
-        needed: 'a volume needs a substrate an engine can open in place',
-      );
-    }
-    return host;
-  }
-
-  /// Creates the volume at the scoped key when there is none and answers it;
-  /// nothing is done when it exists. Its `key` is
-  /// scope-relative again, like every other result this scope hands back.
-  @internal
-  Future<Volume> volumeCreate(String key, VolumeForm? form) async {
-    validateKey(key);
-    refuseVolume();
-    final check = checkCreatable(key);
-    if (check != null) await check;
-    final host = _volumeHost(key: key);
-    final volume = await _forCaller(
-      () => host.create(backendKey(key), form: form),
-    );
-    return switch (volume) {
-      VolumeDirectory(path: final native) => VolumeDirectory(
-        key: key,
-        path: native,
-      ),
-      VolumeIndexedDb(:final databaseName) => VolumeIndexedDb(
-        key: key,
-        databaseName: databaseName,
-      ),
-      VolumeOpfsDirectory(:final path) => VolumeOpfsDirectory(
-        key: key,
-        path: path,
-      ),
-    };
-  }
-
-  /// The forms this store can host for the scope's bucket.
-  @internal
-  Future<Set<VolumeForm>> volumeForms() async {
-    final host = _volumeHost();
-    return _forCaller(() => host.forms());
-  }
-
-  /// The scoped keys that have a volume and begin with [prefix], sorted.
-  @internal
-  Future<List<String>> volumeKeys(String prefix) async {
-    validatePrefix(prefix);
-    final host = _volumeHost();
-    final found = await _forCaller(() => host.keys(backendPrefix(prefix)));
-    final scoped = keyPrefix == null ? '' : '$keyPrefix/';
-    return [
-      for (final candidate in found)
-        if (candidate.startsWith(scoped)) candidate.substring(scoped.length),
-    ];
-  }
-
-  /// The bytes the volume at the scoped key holds; 0 when it has none.
-  @internal
-  Future<int> volumeSize(String key) async {
-    validateKey(key);
-    final host = _volumeHost(key: key);
-    return _forCaller(() => host.size(backendKey(key)));
-  }
-
-  /// Deletes the volume at the scoped key; none is not an error.
-  @internal
-  Future<void> volumeDelete(String key) async {
-    validateKey(key);
-    final host = _volumeHost(key: key);
-    await _forCaller(() => host.delete(backendKey(key)));
-  }
-
-  /// Copies the volume at [fromKey] to [toKey] in [dest], a scope on a
-  /// host of the same substrate.
-  @internal
-  Future<void> copyVolumeToScope(
-    String fromKey,
-    StorageScope dest,
-    String toKey,
-  ) async {
-    validateKey(fromKey);
-    validateKey(toKey);
-    dest.refuseVolume();
-    final check = dest.checkCreatable(toKey);
-    if (check != null) await check;
-    final sourceHost = _volumeHost(key: fromKey);
-    final destHost = dest._volumeHost(key: toKey);
-    await _forCaller(
-      () => sourceHost.copyTo(
-        backendKey(fromKey),
-        destHost,
-        dest.backendKey(toKey),
-      ),
-      known: {backendKey(fromKey): fromKey, dest.backendKey(toKey): toKey},
-      owner: dest,
-    );
-  }
-
-  /// Moves the volume at [fromKey] to [toKey] in [dest], as
-  /// [copyVolumeToScope] says.
-  @internal
-  Future<void> moveVolumeToScope(
-    String fromKey,
-    StorageScope dest,
-    String toKey,
-  ) async {
-    validateKey(fromKey);
-    validateKey(toKey);
-    dest.refuseVolume();
-    final check = dest.checkCreatable(toKey);
-    if (check != null) await check;
-    final sourceHost = _volumeHost(key: fromKey);
-    final destHost = dest._volumeHost(key: toKey);
-    await _forCaller(
-      () => sourceHost.moveTo(
-        backendKey(fromKey),
-        destHost,
-        dest.backendKey(toKey),
-      ),
-      known: {backendKey(fromKey): fromKey, dest.backendKey(toKey): toKey},
-      owner: dest,
-    );
-  }
-
-  /// Deletes every volume whose scoped key begins with [prefix]. A volume
-  /// that refuses does not stop the rest: the others are removed, and then one
-  /// [VolumeInUseError] names those that stayed. A backend that hosts no
-  /// volumes has none to delete.
-  @internal
-  Future<void> deleteVolumesUnder(String prefix) async {
-    if (_backend.capabilities.volumes == null) return;
-    final refused = <String>[];
-    for (final key in await volumeKeys(prefix)) {
-      try {
-        await volumeDelete(key);
-      } on VolumeInUseError catch (error) {
-        refused.addAll(error.keys);
-      }
-    }
-    if (refused.isNotEmpty) throw VolumeInUseError(refused);
-  }
-
-  // ══════════════════════════════════════════════════════════════════════════
-  // ERRORS NAME THE CALLER'S KEY
-  // ══════════════════════════════════════════════════════════════════════════
-  //
-  // The tenant prefix is how a scope stores keys, and nothing a caller sees.
-  // Every call that reaches the backend runs in [_forCaller] or
-  // [_forCallerStream], which rethrow a [StorageError] that names a key under
-  // the prefix as the same error naming the key the caller wrote. A call that
-  // involves two scopes says which key belongs to which: [known] maps the
-  // backend keys the call used to the caller's, and [owner] is the scope that
-  // strips the prefix off any other key (a conflicting key lives where the
-  // destination does). Errors the scope itself raises name the caller's key
-  // already and never pass through here.
-
-  /// The key the caller wrote for the backend key [backendKey], or null when
-  /// it is not under the prefix of [owner].
-  static String? _callerKey(
-    String backendKey,
-    Map<String, String> known,
-    StorageScope owner,
-  ) {
-    final mapped = known[backendKey];
-    if (mapped != null) return mapped;
-    final prefix = owner.keyPrefix;
-    if (prefix == null || !backendKey.startsWith('$prefix/')) return null;
-    return backendKey.substring(prefix.length + 1);
-  }
-
-  /// [error] naming the caller's keys, or [error] itself when none of its keys
-  /// is under a prefix. The type, the cause and the stack are kept.
-  static StorageError _callers(
-    StorageError error,
-    Map<String, String> known,
-    StorageScope owner,
-  ) {
-    if (error is VolumeInUseError) {
-      return VolumeInUseError([
-        for (final key in error.keys) _callerKey(key, known, owner) ?? key,
-      ]);
-    }
-    final key = error.key;
-    final named = key == null ? null : _callerKey(key, known, owner);
-    if (error is KeyConflictError) {
-      final other = _callerKey(error.conflictsWith, known, owner);
-      if (named == null && other == null) return error;
-      return KeyConflictError(
-        named ?? key ?? '',
-        conflictsWith: other ?? error.conflictsWith,
-      );
-    }
-    return named == null ? error : rekeyed(error, named);
-  }
-
-  /// [error] naming the caller's key, or [error] itself when its key is null
-  /// or not under a prefix.
-  static CapabilityMissingError _callersCapability(
-    CapabilityMissingError error,
-    Map<String, String> known,
-    StorageScope owner,
-  ) {
-    final key = error.key;
-    final named = key == null ? null : _callerKey(key, known, owner);
-    return named == null ? error : rekeyedCapability(error, named);
-  }
-
   /// Runs [call], a call to the backend, so that an error it throws names the
   /// caller's keys. With no prefix on either scope there is nothing to map
   /// and [call] runs as it is.
@@ -995,25 +666,7 @@ class StorageScope {
   }) {
     final scope = owner ?? this;
     if (keyPrefix == null && scope.keyPrefix == null) return call();
-    return _mapErrors(call, known, scope);
-  }
-
-  static Future<T> _mapErrors<T>(
-    Future<T> Function() call,
-    Map<String, String> known,
-    StorageScope owner,
-  ) async {
-    try {
-      return await call();
-    } on StorageError catch (error, stack) {
-      final named = _callers(error, known, owner);
-      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
-      Error.throwWithStackTrace(named, stack);
-    } on CapabilityMissingError catch (error, stack) {
-      final named = _callersCapability(error, known, owner);
-      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
-      Error.throwWithStackTrace(named, stack);
-    }
+    return ScopeErrors.map(call, known, scope.keyPrefix);
   }
 
   /// [source], with the errors it throws, at any point of the stream, naming
@@ -1023,27 +676,7 @@ class StorageScope {
     Map<String, String> known,
   ) {
     if (keyPrefix == null) return source;
-    return _mapStreamErrors(source, known, this);
-  }
-
-  static Stream<List<int>> _mapStreamErrors(
-    Stream<List<int>> source,
-    Map<String, String> known,
-    StorageScope owner,
-  ) async* {
-    try {
-      await for (final chunk in source) {
-        yield chunk;
-      }
-    } on StorageError catch (error, stack) {
-      final named = _callers(error, known, owner);
-      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
-      Error.throwWithStackTrace(named, stack);
-    } on CapabilityMissingError catch (error, stack) {
-      final named = _callersCapability(error, known, owner);
-      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
-      Error.throwWithStackTrace(named, stack);
-    }
+    return ScopeErrors.mapStream(source, known, keyPrefix);
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -1107,50 +740,5 @@ class StorageScope {
         privateCopy: privateCopy,
       ),
     );
-  }
-}
-
-/// The reports of [_inner] that concern the keys under [_scoped] (the scope's
-/// key prefix and its slash, or nothing), with that prefix stripped, and none
-/// that concerns a record.
-final class _ScopedStoredBytes implements StoredBytesReporter {
-  _ScopedStoredBytes(this._inner, this._scoped);
-
-  final StoredBytesReporter _inner;
-  final String _scoped;
-
-  @override
-  void Function() listen(void Function(StoredBytesReport report) onReport) {
-    return _inner.listen((report) {
-      switch (report) {
-        case StoredBytesChanged():
-          if (report.key.startsWith(_scoped) && !isStateKey(report.key)) {
-            onReport(
-              StoredBytesChanged(
-                report.key.substring(_scoped.length),
-                before: report.before,
-                after: report.after,
-              ),
-            );
-          }
-        case StoredBytesChanging():
-          if (report.key.startsWith(_scoped) && !isStateKey(report.key)) {
-            onReport(
-              StoredBytesChanging(
-                report.key.substring(_scoped.length),
-                before: report.before,
-              ),
-            );
-          }
-        case StoredBytesUnknown():
-          if (report.prefix.startsWith(_scoped)) {
-            onReport(
-              StoredBytesUnknown(report.prefix.substring(_scoped.length)),
-            );
-          } else if (_scoped.startsWith(report.prefix)) {
-            onReport(const StoredBytesUnknown(''));
-          }
-      }
-    });
   }
 }

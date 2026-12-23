@@ -16,13 +16,13 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_2/adapter.dart';
-import '../../../tool/compat/known_defects_of.dart';
 import '../../../tool/compat/core/dump.dart';
 import '../../../tool/compat/core/fixture_plan.dart';
 import '../../../tool/compat/core/fixture_stacks.dart';
 import '../../../tool/compat/core/model.dart';
 import '../../../tool/compat/core/ops.dart';
 import '../../../tool/compat/core/run.dart';
+import '../../../tool/compat/known_defects_of.dart';
 import '../../../tool/compat/native/pack_io.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';

@@ -10,8 +10,8 @@ import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_sys
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:cellar/src/contract/durability.dart';
 
-import 'soak.dart';
 import 'host_win32_calls.dart';
+import 'soak.dart';
 
 /// The system's port with the flush left out: the clock test counts the revs
 /// of commits and what the clock file holds, not what a power cut keeps, and

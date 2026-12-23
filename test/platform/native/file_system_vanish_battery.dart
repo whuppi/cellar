@@ -17,10 +17,10 @@ import 'package:cellar/src/backends/file_system/os/shared/dart_io/dart_io_file_s
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:test/test.dart';
 
+import '../../harness/host_win32_calls.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
-import '../../harness/host_win32_calls.dart';
 
 Uint8List _bytes(int length) => Uint8List.fromList(List.filled(length, 7));
 

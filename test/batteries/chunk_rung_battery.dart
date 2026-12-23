@@ -4,7 +4,9 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
-    show chunkedBackendUpgradeDrained, chunkedUpgradeSlice;
+    show chunkedBackendUpgradeDrained;
+import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
+    show chunkedUpgradeSlice;
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;

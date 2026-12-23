@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
+    show debugAfterMoveWrite, debugAfterRemovalRecord, debugBeforeMoveWrite;
 
 /// `chunk_upgrade move <root> <point>` drains the folder and stops on key `k`
 /// at `point` (`before-copy`, `after-copy` or `after-record`) until a `go`

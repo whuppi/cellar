@@ -4,8 +4,6 @@
 /// routine, for a bucket that asked for one.
 library;
 
-import '../../harness/host_win32_calls.dart';
-
 import 'dart:collection';
 import 'dart:convert' show utf8;
 import 'dart:io' show Directory, FileSystemException, Platform;
@@ -27,6 +25,7 @@ import '../../batteries/checksum_battery.dart';
 import '../../batteries/checksum_cellar_battery.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/hold.dart';
+import '../../harness/host_win32_calls.dart';
 import '../../harness/kill_points.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';

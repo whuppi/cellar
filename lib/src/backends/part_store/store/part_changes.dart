@@ -1,0 +1,333 @@
+import 'dart:async';
+
+import 'package:cellar/src/backends/part_store/format/part_store_format.dart';
+import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
+import 'package:cellar/src/backends/part_store/store/generation_holds.dart';
+import 'package:cellar/src/backends/part_store/store/part_reads.dart';
+import 'package:cellar/src/backends/part_store/store/part_records.dart';
+import 'package:cellar/src/backends/part_store/store/part_writes.dart';
+import 'package:cellar/src/backends/part_store/store/store_mark.dart';
+import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/rules/error_rekeying.dart';
+import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/write_conditions.dart';
+
+/// Copies, moves and deletes objects, and changes what a record says.
+final class PartChanges {
+  /// Made once by the backend, after the parts it works with.
+  PartChanges({
+    required this._holds,
+    required this._mark,
+    required this._reader,
+    required this._records,
+    required this._writes,
+    required this.checkNotDisposed,
+    required this._conditional,
+    required this._queue,
+    required this._store,
+    required this._reports,
+  });
+  final GenerationHolds _holds;
+  final StoreMark _mark;
+  final PartReads _reader;
+  final PartRecords _records;
+  final PartWrites _writes;
+
+  /// Throws a [StateError] once the backend is disposed.
+  final void Function() checkNotDisposed;
+  final bool _conditional;
+  final KeyQueue _queue;
+  final SpecCheckedPartStore _store;
+  final StoredBytesEmitter _reports;
+
+  /// What `PartStoreBackend.replaceMetadata` does.
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+    String? ifMatch,
+  }) async {
+    checkNotDisposed();
+    if (!_conditional) {
+      refuseMatchCondition(key, ifMatch, runtimeType.toString());
+    }
+    await _mark.check(create: false);
+    await _queue.run(key, () async {
+      for (var round = 0; round < 32; round++) {
+        final rec = await _records.read(key);
+        _records.checkCaller(key, rec, ifAbsent: false, ifMatch: ifMatch);
+        if (rec == null) throw ObjectNotFoundError(key);
+        final bytes = _records.rewritten(rec, {
+          fRev: PartRecords.newRev(),
+          fContentType: contentType,
+          fMetadata: metadata,
+        });
+        _records.checkRecordSize(key, bytes.length);
+        try {
+          if (_conditional) {
+            await _store.writeRecord(key, bytes, ifRev: rec.storeRev);
+          } else {
+            await _store.writeRecord(key, bytes);
+          }
+          return;
+        } on PreconditionFailedError catch (error, stack) {
+          if (error.key != key) Error.throwWithStackTrace(error, stack);
+        } on StorageError catch (error) {
+          throw rekeyed(error, key);
+        }
+      }
+      throw WriteError(key, cause: 'the object kept changing');
+    });
+  }
+
+  /// What `PartStoreBackend.delete` does.
+  Future<void> delete(String key, {String? ifMatch}) async {
+    checkNotDisposed();
+    if (!_conditional) {
+      refuseMatchCondition(key, ifMatch, runtimeType.toString());
+    }
+    await _mark.check(create: false);
+    await _queue.run(key, () async {
+      for (var round = 0; round < 32; round++) {
+        final rec = await _records.read(key);
+        _records.checkCaller(key, rec, ifAbsent: false, ifMatch: ifMatch);
+        if (rec == null) return;
+        final before = rec.size;
+        _reports.changing(key, before: before);
+        try {
+          if (_conditional) {
+            await _store.deleteRecord(key, ifRev: rec.storeRev);
+          } else {
+            await _store.deleteRecord(key);
+          }
+        } on PreconditionFailedError catch (error, stack) {
+          _reports.changed(key, before: before, after: before);
+          if (error.key != key) Error.throwWithStackTrace(error, stack);
+          continue;
+        } on StorageError catch (error) {
+          _reports.changed(key, before: before, after: before);
+          throw rekeyed(error, key);
+        } on Object catch (error, stack) {
+          _reports.changed(key, before: before, after: before);
+          Error.throwWithStackTrace(error, stack);
+        }
+        _reports.changed(key, before: before, after: 0);
+        await _holds.afterSwapRemove(key, rec);
+        return;
+      }
+      throw WriteError(key, cause: 'the object kept changing');
+    });
+  }
+
+  /// What `PartStoreBackend.deletePrefix` does.
+  Future<void> deletePrefix(String prefix) async {
+    checkNotDisposed();
+    await _mark.check(create: false);
+    _reports.unknown(prefix);
+    try {
+      await _queue.runPrefix(prefix, () async {
+        final keys = await _records.listAllKeys(prefix);
+        for (final key in keys) {
+          if (isReservedRecordName(key)) continue;
+          final rec = await _records.read(key);
+          if (rec == null) continue;
+          try {
+            if (_conditional) {
+              await _store.deleteRecord(key, ifRev: rec.storeRev);
+            } else {
+              await _store.deleteRecord(key);
+            }
+          } on StorageError catch (error) {
+            throw rekeyed(error, prefix);
+          }
+          await _holds.afterSwapRemove(key, rec);
+        }
+      });
+    } finally {
+      _reports.unknown(prefix);
+    }
+  }
+
+  /// What `PartStoreBackend.clear` does.
+  Future<void> clear() async {
+    checkNotDisposed();
+    await _mark.check(create: false);
+    // The mark goes with the records; it is written back after them, with the
+    // minor and the fields a later build wrote into it.
+    final stored = await _store.readRecord(partStoreFormatMarkKey);
+    final existing = stored == null
+        ? null
+        : decodePartStoreFormatMark(stored.value);
+    _reports.unknown('');
+    try {
+      await _queue.runPrefix('', () async {
+        String? cursor;
+        do {
+          final page = await _store.listRecords('', cursor: cursor, limit: 256);
+          for (final key in page.keys) {
+            try {
+              await _store.unchecked.deleteRecord(key);
+            } on StorageError catch (error) {
+              throw rekeyed(error, '');
+            }
+          }
+          cursor = page.cursor;
+        } while (cursor != null);
+        cursor = null;
+        do {
+          final page = await _store.listGenerations(cursor: cursor, limit: 256);
+          for (final generation in page.keys) {
+            for (var index = 0; ; index++) {
+              final part = await _store.readPart(generation, index);
+              if (part == null) break;
+              await _store.deletePart(generation, index);
+            }
+          }
+          cursor = page.cursor;
+        } while (cursor != null);
+      });
+    } finally {
+      _reports.unknown('');
+    }
+    _holds.states.clear();
+    _holds.filling.clear();
+    _holds.readers.clear();
+    _mark.markKnown = false;
+    _mark.markWritten = false;
+    if (existing != null) {
+      await _store.writeRecord(
+        partStoreFormatMarkKey,
+        encodePartStoreFormatMark(existing: existing),
+        ifAbsent: _conditional,
+      );
+      _mark.markKnown = true;
+      _mark.markWritten = true;
+    }
+  }
+
+  /// What `PartStoreBackend.copy` does.
+  Future<void> copy(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    await _mark.check(create: true);
+    final held = await _holds.holdRecord(sourceKey);
+    try {
+      final rec = held.rec;
+      await _writes.writeChunkedStream(
+        destKey,
+        contentType: rec.contentType,
+        metadata: rec.metadata,
+        recordPartSize: rec.partSize,
+        fill: (token, put) async {
+          for (var i = 0; i < rec.partCount; i++) {
+            await put(i, await _reader.readPart(sourceKey, rec, i));
+          }
+          return (partCount: rec.partCount, size: rec.size, crc32: rec.crc32);
+        },
+      );
+    } finally {
+      await held.release();
+    }
+  }
+
+  /// What `PartStoreBackend.move` does.
+  Future<void> move(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    await _mark.check(create: true);
+    await _queue.runAll([sourceKey, destKey], () async {
+      for (var round = 0; round < 8; round++) {
+        final source = await _records.read(sourceKey);
+        if (source == null) throw ObjectNotFoundError(sourceKey);
+        if (sourceKey == destKey) return;
+        await _records.requireFreeKey(destKey);
+        final destOld = await _records.read(destKey);
+        final bytes = _records.rewritten(source, {fRev: PartRecords.newRev()});
+        _records.checkRecordSize(destKey, bytes.length);
+        final destBefore = destOld?.size ?? 0;
+        _reports.changing(sourceKey, before: source.size);
+        _reports.changing(destKey, before: destBefore);
+        try {
+          if (_conditional) {
+            await _store.writeRecord(
+              destKey,
+              bytes,
+              ifRev: destOld?.storeRev,
+              ifAbsent: destOld == null,
+            );
+          } else {
+            await _store.writeRecord(destKey, bytes);
+          }
+        } on PreconditionFailedError catch (error, stack) {
+          _reports.changed(sourceKey, before: source.size, after: source.size);
+          _reports.changed(destKey, before: destBefore, after: destBefore);
+          if (error.key != destKey) Error.throwWithStackTrace(error, stack);
+          continue;
+        } on StorageError catch (error) {
+          _reports.changed(sourceKey, before: source.size, after: source.size);
+          _reports.changed(destKey, before: destBefore, after: destBefore);
+          throw rekeyed(error, destKey);
+        } on Object catch (error, stack) {
+          _reports.changed(sourceKey, before: source.size, after: source.size);
+          _reports.changed(destKey, before: destBefore, after: destBefore);
+          Error.throwWithStackTrace(error, stack);
+        }
+        try {
+          if (_conditional) {
+            await _store.deleteRecord(sourceKey, ifRev: source.storeRev);
+          } else {
+            await _store.deleteRecord(sourceKey);
+          }
+        } on PreconditionFailedError {
+          _reports.changed(sourceKey, before: source.size, after: source.size);
+          _reports.changed(destKey, before: destBefore, after: source.size);
+          await _holds.afterSwapRemove(destKey, destOld);
+          continue;
+        } on StorageError catch (error) {
+          _reports.changed(sourceKey, before: source.size, after: source.size);
+          _reports.changed(destKey, before: destBefore, after: source.size);
+          throw rekeyed(error, sourceKey);
+        }
+        _reports.changed(sourceKey, before: source.size, after: 0);
+        _reports.changed(destKey, before: destBefore, after: source.size);
+        await _holds.afterSwapRemove(destKey, destOld);
+        return;
+      }
+      throw WriteError(sourceKey, cause: 'the object kept changing');
+    });
+  }
+
+  /// What `PartStoreBackend.stamp` does.
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) async {
+    checkNotDisposed();
+    await _mark.check(create: false);
+    await _queue.run(key, () async {
+      for (var round = 0; round < 32; round++) {
+        final rec = await _records.read(key);
+        if (rec == null || rec.etag != ifMatch) {
+          throw PreconditionFailedError(
+            key,
+            expected: ifMatch,
+            actual: rec?.etag,
+          );
+        }
+        final bytes = _records.rewritten(rec, {
+          fAgedFrom: agedFrom.toUtc().microsecondsSinceEpoch,
+        });
+        try {
+          await _store.writeRecord(key, bytes, ifRev: rec.storeRev);
+          return;
+        } on PreconditionFailedError catch (error, stack) {
+          if (error.key != key) Error.throwWithStackTrace(error, stack);
+        } on StorageError catch (error) {
+          throw rekeyed(error, key);
+        }
+      }
+      throw WriteError(key, cause: 'the object kept changing');
+    });
+  }
+}

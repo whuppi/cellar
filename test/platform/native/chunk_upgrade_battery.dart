@@ -12,7 +12,9 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     show pathOf;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
-    show chunkedBackendUpgradeDrained, chunkedUpgradeRungLog;
+    show chunkedBackendUpgradeDrained;
+import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
+    show chunkedUpgradeRungLog;
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';

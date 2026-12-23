@@ -13,8 +13,6 @@
 // IndexedDB is web-only; tested by interface contract conformance
 // when a web test harness is wired up. Not exercised here.
 
-import '../../harness/host_win32_calls.dart';
-
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -29,6 +27,7 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/file_of.dart';
+import '../../harness/host_win32_calls.dart';
 import '../../harness/system_path.dart';
 import '../../harness/timeouts.dart';
 

@@ -7,6 +7,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_candidates.dart'
+    show EvictionCandidates;
 import 'package:cellar/src/cellar/lifecycle/eviction_marks.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/foundation/clock.dart';

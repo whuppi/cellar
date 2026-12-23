@@ -4,7 +4,8 @@
 # tool: a scheduled pass, a bound against a hang, or a wait on something
 # outside that sends no event. No row can name a from_N/ path: old-format
 # code holds no timer.
-lib/src/cellar/lifecycle/lifecycle_runner.dart	timer	2	the scheduled pass and the scheduled save
+lib/src/cellar/lifecycle/bucket_records.dart	timer	1	the scheduled save
+lib/src/cellar/lifecycle/lifecycle_runner.dart	timer	1	the scheduled pass
 lib/src/cellar/lifecycle/lifecycle_runner.dart	timeout	1	the bound on a pass
 lib/src/cellar/lifecycle/deletion_now.dart	timer	1	the bound on the trusted source
 lib/src/backends/file_system/os/store_lock.dart	delayed	1	another process holds the lock and sends no event

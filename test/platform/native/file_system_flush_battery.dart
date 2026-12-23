@@ -18,8 +18,8 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file
 import 'package:cellar/src/contract/durability.dart';
 import 'package:test/test.dart';
 
-import '../../harness/temp_dir.dart';
 import '../../harness/host_win32_calls.dart';
+import '../../harness/temp_dir.dart';
 
 void registerFileSystemFlushTests() {
   group('FileSystemOs.flush on the real disk', () {

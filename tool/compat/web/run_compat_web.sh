@@ -59,8 +59,11 @@ pending=""
 runs="$("$sdk_dart" "$here/web_runs.dart" "$tag")"
 while IFS= read -r run; do
   [ -n "$run" ] || continue
-  if [ -n "${CELLAR_COMPAT_ONLY:-}" ] && ! printf ',%s,' "$CELLAR_COMPAT_ONLY" | grep -q ",$run,"; then
-    continue
+  if [ -n "${CELLAR_COMPAT_ONLY:-}" ]; then
+    case ",$CELLAR_COMPAT_ONLY," in
+      *",$run,"*) ;;
+      *) continue ;;
+    esac
   fi
   base="$out/${run%/*}/seed_${run#*/}"
   have_gz=0

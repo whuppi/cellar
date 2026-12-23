@@ -9,8 +9,8 @@ import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_sys
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
-import '../../harness/temp_dir.dart';
 import '../../harness/host_win32_calls.dart';
+import '../../harness/temp_dir.dart';
 
 /// Registers the listing tests: a seam makes the system answer "not found" for
 /// a folder that is there, and for one that is gone.

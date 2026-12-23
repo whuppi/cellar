@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;

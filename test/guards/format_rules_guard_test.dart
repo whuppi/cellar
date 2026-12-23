@@ -343,7 +343,7 @@ void main() {
     expect(partStoreFormat, contains("const String _versionField = 'v';"));
     expect(partStoreFormat, contains('_versionField: partStoreFormatVersion'));
     final partStore = File(
-      'lib/src/backends/part_store/part_store_backend.dart',
+      'lib/src/backends/part_store/store/part_records.dart',
     ).readAsStringSync();
     expect(partStore, contains("const String _fVersion = 'v';"));
     expect(partStore, contains('_fVersion: partStoreFormatVersion'));

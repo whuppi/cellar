@@ -4,8 +4,6 @@
 /// 20,000 writes there are quadratic and take minutes.
 library;
 
-import '../../harness/host_win32_calls.dart';
-
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
@@ -17,6 +15,7 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:test/test.dart';
 
+import '../../harness/host_win32_calls.dart';
 import '../../harness/timeouts.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);

@@ -9,8 +9,8 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
-import '../../harness/volatile_file_system.dart';
 import '../../harness/host_win32_calls.dart';
+import '../../harness/volatile_file_system.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);
 

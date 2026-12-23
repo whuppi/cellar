@@ -1,0 +1,384 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/upgrade/old_side.dart';
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:meta/meta.dart';
+
+/// The longest the drain works before it lets the event loop turn: half a
+/// frame at 60 Hz. A choice, not a measurement.
+@visibleForTesting
+Duration chunkedUpgradeSlice = const Duration(milliseconds: 8);
+
+/// Test hook: awaited by the drain after it has read an old object and checked
+/// that it is still the one it chose, before it writes the copy into the
+/// current backend. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeMoveWrite;
+
+/// Test hook: awaited by the drain after the copy is in the current backend
+/// and before the old records of the object are removed. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugAfterMoveWrite;
+
+/// Test hook: awaited by a read after it has chosen an old object's records and
+/// before it reads their chunks. Null outside tests.
+Future<void> Function(String key)? debugBeforeOldRead;
+
+/// Test hook: awaited by the drain after it has written a key's removal record
+/// and before the record's chunks are removed. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugAfterRemovalRecord;
+
+Duration _sliceStart = systemClock.monotonic();
+
+/// Lets the event loop turn when this drain has worked for a slice.
+Future<void> breathe() async {
+  if (systemClock.monotonic() - _sliceStart < chunkedUpgradeSlice) return;
+  await eventLoopTurn();
+  _sliceStart = systemClock.monotonic();
+}
+
+/// What a move of one key answered.
+enum Move {
+  /// The current store has the key's object, or there is none, and no old record
+  /// is left.
+  moved,
+
+  /// The current store has the key's object; some old records are left for later.
+  oldLeft,
+
+  /// Only the record of a removal was at the key, and it is finished.
+  gone,
+
+  /// The old object changed while it was read, or a removal could not be
+  /// finished: the key is asked again.
+  stale,
+
+  /// The current store cannot hold the key: it shares a name with another, or
+  /// has the shape of an old record.
+  cannotMove,
+
+  /// Another instance holds the key now.
+  busy,
+}
+
+/// The manifest changed between a delete's read and its step 1.
+final class ManifestMoved implements Exception {
+  /// The old object is gone from its key.
+  const ManifestMoved();
+}
+
+/// The names of the upgrade's rungs that ran in this process, in order.
+@visibleForTesting
+final List<String> chunkedUpgradeRungLog = [];
+
+/// Moves the old objects into the current store, one key at a time.
+final class UpgradeDrain {
+  /// Made once by the backend, after the parts it works with.
+  UpgradeDrain({
+    required this._alone,
+    required this._oldSide,
+    required this._current,
+    required this._pins,
+    required this._finishing,
+    required this._holds,
+    required this._doors,
+    required this._onNotice,
+  });
+  final KeyChanges _alone;
+  final OldSide _oldSide;
+  final StorageBackend _current;
+  final OldPins _pins;
+  final Set<Future<void>> _finishing;
+  final ChunkedKeyHolds _holds;
+  final KeyQueue _doors;
+  final void Function(String)? _onNotice;
+
+  /// The drain that runs, or the last one.
+  Future<void> running = Future<void>.value();
+  bool _draining = false;
+
+  /// Whether the upgrade is being disposed: no new move starts.
+  bool closing = false;
+  bool _loggedRun = false;
+  bool _unsafeNoticed = false;
+
+  /// Whether a key was left because it was busy.
+  bool drainSkipped = false;
+  int _moved = 0;
+
+  // ── The drain ───────────────────────────────────────────────────────
+
+  /// Moves one old object to the current backend, checks the copy, and removes
+  /// its old side. The caller holds the key's door, so the copy has no writer
+  /// but this instance; a mismatch is corruption.
+  ///
+  /// Only this instance writes the key while the door is held, so the bytes
+  /// read are the bytes copied; the copy is written only when no current
+  /// object exists, so it never replaces one a user wrote.
+  Future<Move> moveNow(String key) async {
+    if (_oldSide.sameStore && _oldSide.isReservedKey(key)) {
+      return Move.cannotMove;
+    }
+    final manifest = await _oldSide.oldManifest(key);
+    if (manifest == null) return Move.moved;
+    final existing = await _current.head(key);
+    if (existing != null && !await _oldSide.isHiddenRecord(key)) {
+      // A new object already replaced it (a crash between the write and the
+      // removal of the old side): the old side is garbage.
+      return _retireAfterCopy(key);
+    }
+    final Uint8List bytes;
+    try {
+      bytes = await _oldSide.oldRead(key, manifest);
+    } on ObjectNotFoundError {
+      return Move.moved;
+    }
+    final read = await _oldSide.oldManifest(key);
+    if (read == null) return Move.moved;
+    if (read.generation != manifest.generation) return Move.stale;
+    await debugBeforeMoveWrite?.call(key);
+    final crc = Crc32.of(bytes);
+    try {
+      await _writeIfAbsent(key, bytes, manifest);
+    } on PreconditionFailedError {
+      // A user wrote the current object meanwhile: the old side is stale.
+      return _retireAfterCopy(key);
+    } on StorageFullError catch (error, stack) {
+      Error.throwWithStackTrace(error, stack);
+    } on KeyConflictError {
+      // The current store cannot hold the key beside an object above or below it
+      // (a folder and an object cannot share a name). The object stays in the old
+      // layout: the drain skips it, and a replaceMetadata of it writes there.
+      return Move.cannotMove;
+    }
+    Uint8List? back;
+    try {
+      back = await _current.read(key);
+    } on CorruptedObjectError {
+      back = null;
+    }
+    if (back == null || back.length != bytes.length || Crc32.of(back) != crc) {
+      // Delete the bad copy, so the old object is the visible one. If this
+      // delete fails too, the next open finds the bad copy current and takes it
+      // for a finished move: the old side goes and the object reads the bad copy.
+      await _current.delete(key);
+      throw CorruptedObjectError(
+        key,
+        cause: 'the moved copy did not match the bytes read',
+      );
+    }
+    await debugAfterMoveWrite?.call(key);
+    return _retireAfterCopy(key);
+  }
+
+  /// The old side of [key] after its copy stands: step 1, then steps 2 and 3
+  /// unless a pin or a store error holds them. A store error at step 1 leaves
+  /// the old object beside the copy, which reads prefer.
+  Future<Move> _retireAfterCopy(String key) async {
+    try {
+      await _oldSide.markOld(key);
+      await debugAfterRemovalRecord?.call(key);
+      return await _oldSide.reapRecord(key) == Removal.done
+          ? Move.moved
+          : Move.oldLeft;
+    } on StorageError {
+      return Move.oldLeft;
+    }
+  }
+
+  /// Finishes what [key] owes: the chunks a pin held back, and its removal
+  /// record. Answers whether nothing is left. The caller holds the door.
+  Future<bool> finishNow(String key) async {
+    if (_pins.isPinned(key)) {
+      _pins.owe(key);
+      return false;
+    }
+    _pins.clearOwed(key);
+    final manifest = await _oldSide.oldManifest(key);
+    if (manifest != null) await _oldSide.reapOldChunks(key, manifest);
+    return await _oldSide.reapRecord(key) == Removal.done;
+  }
+
+  /// Runs `work` unawaited. `dispose` waits for it. A store error ends it
+  /// quietly, and the owed removal stays for the next open.
+  void track(Future<Object?> work) {
+    late final Future<void> done;
+    done = work.then<void>(
+      (_) {},
+      onError: (Object error) {
+        if (error is! StorageError) throw error;
+      },
+    );
+    _finishing.add(done);
+    unawaited(done.whenComplete(() => _finishing.remove(done)));
+  }
+
+  /// Writes the copy of an old object into the current backend, only when no
+  /// current object of the key exists. Where the backend cannot check that
+  /// atomically, the caller's door is the only guard.
+  Future<void> _writeIfAbsent(
+    String key,
+    Uint8List bytes,
+    OldChunkObject manifest,
+  ) async {
+    final options = WriteOptions(
+      contentType: manifest.contentType,
+      metadata: manifest.metadata,
+    );
+    if (_current.capabilities.conditions) {
+      await _current.write(
+        key,
+        bytes,
+        WriteOptions(
+          contentType: options.contentType,
+          metadata: options.metadata,
+          ifAbsent: true,
+        ),
+      );
+      return;
+    }
+    if (await _current.head(key) != null) {
+      throw PreconditionFailedError(key);
+    }
+    await _current.write(key, bytes, options);
+  }
+
+  /// Moves every old object, one key at a time.
+  Future<void> run() async {
+    if (_draining) return;
+    _draining = true;
+    _moved = 0;
+    _sliceStart = systemClock.monotonic();
+    var left = 0;
+    try {
+      final skipped = <String>{};
+      while (!closing) {
+        final found = await _oldSide.oldKeys('');
+        if (!_holds.offered &&
+            (found.live.isNotEmpty || found.removed.isNotEmpty)) {
+          _alone.unsafe = true;
+        }
+        final keys = {...found.live, ...found.removed}.toList()..sort();
+        final pending = [
+          for (final key in keys)
+            if (!skipped.contains(key) &&
+                !(_oldSide.sameStore &&
+                    _oldSide.isReservedKey(key) &&
+                    found.live.contains(key)))
+              key,
+        ];
+        if (pending.isEmpty) break;
+        if (!_loggedRun) {
+          _loggedRun = true;
+          chunkedUpgradeRungLog.add('chunked');
+        }
+        var progressed = false;
+        for (final key in pending) {
+          if (closing) break;
+          if (skipped.contains(key)) continue;
+          try {
+            final answer = await _doors.run(key, () => _drainKey(key));
+            if (answer == Move.busy) {
+              // Another hold of the key is in the way: this run leaves it, and
+              // the next sweep or open tries it again. No spin.
+              skipped.add(key);
+              drainSkipped = true;
+            } else if (answer == Move.oldLeft) {
+              // The copy stands and its old side waits: not tried again here,
+              // but the next sweep or open does.
+              skipped.add(key);
+              drainSkipped = true;
+              _moved++;
+            } else if (answer == Move.moved) {
+              _moved++;
+              progressed = true;
+            } else if (answer == Move.gone) {
+              progressed = true;
+            }
+          } on StorageFullError {
+            skipped.add(key);
+            drainSkipped = true;
+          } on CorruptedObjectError {
+            skipped.add(key);
+            left++;
+          } on ObjectNotFoundError {
+            // Another instance moved or removed it.
+          } on StorageError {
+            return;
+          }
+          await breathe();
+        }
+        if (!progressed) break;
+      }
+    } on StorageError {
+      // The next open drains what is left.
+    } finally {
+      _draining = false;
+      final unsafe = _alone.unsafe && !_unsafeNoticed;
+      if (unsafe) _unsafeNoticed = true;
+      if (_moved > 0 || left > 0 || unsafe) {
+        final tail = left > 0 ? '; $left could not be moved' : '';
+        final lockNote = unsafe
+            ? '. This backend has no key locks: another instance on this store '
+                  'is not kept out while old objects remain, so keep one '
+                  'instance open until the store has no old objects'
+            : '';
+        _onNotice?.call(
+          'this store held objects in an older layout; $_moved were moved$tail$lockNote',
+        );
+      }
+    }
+  }
+
+  /// Runs the drain again for what an earlier run skipped or put off. A run in
+  /// progress is the one waited for.
+  Future<void> again() async {
+    if (_draining || closing) return;
+    drainSkipped = false;
+    running = run();
+    await running;
+  }
+
+  /// The drain's work on [key]: a live manifest moves, and a key with only a
+  /// removal record is finished. Answers busy when the key's change lock is
+  /// held by another instance, and the key waits for the next run.
+  Future<Move> _drainKey(String key) async {
+    final answer = await _alone.aloneNoWait(key, () => _drainInner(key));
+    return answer ?? Move.busy;
+  }
+
+  Future<Move> _drainInner(String key) async {
+    if (await _oldSide.oldManifest(key) != null) return moveNow(key);
+    return await finishNow(key) ? Move.gone : Move.stale;
+  }
+
+  /// The old side of [key] after a write of its current object. A store error
+  /// leaves it beside the current object, which reads prefer.
+  ///
+  /// With no old object left, one store reclaims the chunks the old layout's
+  /// write reclaimed: when chunk 0 of generation 0 is there, all chunks under
+  /// the key.
+  Future<void> finishAfterCommit(String key) async {
+    try {
+      await _oldSide.markOld(key);
+      if (await _oldSide.reapRecord(key) != Removal.done) return;
+      if (_oldSide.sameStore) await _oldSide.reapOrphans(key);
+    } on StorageError {
+      // The commit stands. A record or an old side left here waits for the
+      // next sweep or open.
+      drainSkipped = true;
+    }
+  }
+}

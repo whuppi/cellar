@@ -20,12 +20,12 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/file_of.dart';
+import '../../harness/host_win32_calls.dart';
 import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 import 'cellar_at_path.dart';
-import '../../harness/host_win32_calls.dart';
 
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
