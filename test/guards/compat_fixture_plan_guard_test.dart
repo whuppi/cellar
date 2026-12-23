@@ -15,8 +15,11 @@ void main() {
     () {
       final plan = fixturePlan();
       // Three default stacks of 16 seeds, and chunked64 and chunkedEncrypted of 8.
-      expect(plan, hasLength(64));
-      final runs = {for (final job in plan) '${job.stack}/${job.seed}'};
+      final v1 = plan.where((job) => job.tag == 'v1.0.0').toList();
+      expect(v1, hasLength(64));
+      final runs = {
+        for (final job in plan) '${job.tag}/${job.stack}/${job.seed}',
+      };
       expect(runs, hasLength(plan.length), reason: 'a run is listed twice');
       for (final stack in compatTagStacks['v1.0.0']!) {
         expect(

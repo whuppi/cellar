@@ -2,7 +2,8 @@
 // runs to make (CELLAR_COMPAT_OUT, CELLAR_COMPAT_ONLY, both from the environment),
 // and writes what the browser sends: `gzip` writes the gzip of the bytes, `text`
 // writes them as they are. A file that already exists is skipped when its unpacked
-// bytes equal the new ones, and fails the run when they differ.
+// bytes equal the new ones, and fails the run when they differ. `read` sends back
+// the text of a committed file, for a VERIFY run (CELLAR_COMPAT_VERIFY=1).
 library;
 
 import 'dart:convert';
@@ -21,14 +22,28 @@ void hybridMain(dynamic channel) {
   final out = Platform.environment['CELLAR_COMPAT_OUT'];
   final only = Platform.environment['CELLAR_COMPAT_ONLY'] ?? '';
   final tag = Platform.environment['CELLAR_COMPAT_TAG'] ?? '';
+  final verify = Platform.environment['CELLAR_COMPAT_VERIFY'] == '1';
   channel.stream.listen((Object? message) {
     final request = message! as Map<Object?, Object?>;
     if (request['op'] == 'settings') {
-      channel.sink.add(<String, Object?>{'out': out, 'only': only, 'tag': tag});
+      channel.sink.add(<String, Object?>{
+        'out': out,
+        'only': only,
+        'tag': tag,
+        'verify': verify,
+      });
       return;
     }
     final path = request['path']! as String;
     final file = File(path);
+    if (request['op'] == 'read') {
+      channel.sink.add(
+        file.existsSync()
+            ? <String, Object?>{'text': file.readAsStringSync()}
+            : <String, Object?>{'error': 'missing: $path'},
+      );
+      return;
+    }
     final bytes = base64.decode(request['bytes']! as String);
     final gzipped = request['op'] == 'gzip';
     if (file.existsSync()) {

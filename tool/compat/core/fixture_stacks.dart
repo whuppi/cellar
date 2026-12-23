@@ -38,11 +38,15 @@ final Map<String, List<String>> compatTagStacks = {
 /// The seeds of an api 2 tag, for every stack: 1 to 4 and 101 to 104.
 const List<int> apiTwoSeeds = [1, 2, 3, 4, 101, 102, 103, 104];
 
+/// The seeds of the encrypted web stack, 1 to 5: the runs `webEncryptedPlan` names.
+const List<int> webEncryptedSeeds = [1, 2, 3, 4, 5];
+
 /// The seeds [stack] holds under [tag]: the v1.0.0 sets of [stackSeeds] and
-/// [webStackSeeds] for api 1, [apiTwoSeeds] for api 2.
+/// [webStackSeeds] for api 1; for api 2 [apiTwoSeeds], except the encrypted web
+/// stack, whose runs are [webEncryptedSeeds].
 List<int> seedsOf(String tag, String stack) => switch (compatTags[tag]!.api) {
   1 => (stackSeeds[stack] ?? webStackSeeds[stack])!,
-  _ => apiTwoSeeds,
+  _ => stack == 'webEncrypted' ? webEncryptedSeeds : apiTwoSeeds,
 };
 
 /// The seeds of the committed fixtures, 1 to 8, drawn by `fixtureOpMix`.
@@ -91,6 +95,6 @@ const Map<String, List<int>> webStackSeeds = {
   'webChunk64': chunk64Seeds,
   // Four scripted runs and one seeded run, each under the body limit of its plan
   // (core/web_encrypted_plan.dart).
-  'webEncrypted': [1, 2, 3, 4, 5],
+  'webEncrypted': webEncryptedSeeds,
   'webRaw': [0],
 };

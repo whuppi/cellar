@@ -285,12 +285,43 @@ the failure table.
    survive. It is too slow for `make check`, so it runs here, before a
    release.
 6. Follow the prerelease or the stable steps in **Release mechanics**.
-   The gate is `make check` green on the pull request.
+   The gate is `make check` green on the pull request. A new tag also needs
+   its committed stores: follow **After a release tag**.
 
 A format spec file that a `v*` tag holds is frozen: its bytes at HEAD equal its
 bytes at that tag, and it is never deleted. A change to a frozen spec is a new
 minor (additive) or a new major spec file, and the freeze guard in
 `test/guards/spec_freeze_guard_test.dart` fails on any other change.
+
+---
+
+## After a release tag
+
+The tag's own code writes its committed stores, so after the tag exists a
+person only adds data. Run these in order, from the repository root.
+
+1. Add the tag's row to `compatTags` in `tool/compat/core/fixture_stacks.dart`:
+   `api` (1 or 2), the native `stacks`, and the web `webStacks`. An api 2 tag
+   writes `plain`, `encrypted` and `partStore` natively, and `webPlain` and
+   `webEncrypted` in the browser.
+2. Fill `tool/formats.yaml`. For each row whose spec file the tag is the first to
+   hold, set `tags: {<minor>: <tag>}` and list its `fixtures:` folders under
+   `test/fixtures/compat/<tag>/`. `make test-guards` prints each row it wants and
+   the exact line to write.
+3. `make compat-fixtures TAG=<tag>` and `make compat-web-fixtures TAG=<tag>`.
+   Each writes only the runs whose files are missing and prints a line for each
+   run it skips. A run with only one of its two files fails.
+4. `make test-guards` must be green.
+5. `dart test test/runners/native_file_system_runner_test.dart -n <tag>` and
+   `dart test -p chrome test/runners/web_runner_test.dart -n <tag>`: the
+   committed-stores batteries for the tag.
+6. To check the committed files without writing them, run the two make targets
+   again with `VERIFY=1`. The web run compares each record's answers and dump; a
+   native run compares the same and writes nothing.
+
+A web run on a Mac with Chrome that asks for the keychain needs
+`CHROME_EXECUTABLE` set to a script that adds `--use-mock-keychain
+--password-store=basic` to Chrome. Keep that script outside the tree.
 
 ---
 

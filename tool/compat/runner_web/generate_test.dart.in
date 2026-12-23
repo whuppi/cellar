@@ -12,33 +12,18 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart';
-import 'package:cellar_compat_runner/api/adapter.dart';
-import 'package:cellar_compat_runner/api/encryptor.dart';
 import 'package:cellar_compat_runner/api/known_defects.dart';
-import 'package:cellar_compat_runner/core/compat_store.dart';
+import 'package:cellar_compat_runner/api/open.dart';
 import 'package:cellar_compat_runner/core/dump.dart';
 import 'package:cellar_compat_runner/core/fixture_plan.dart';
 import 'package:cellar_compat_runner/core/fixture_stacks.dart';
 import 'package:cellar_compat_runner/core/model.dart';
 import 'package:cellar_compat_runner/core/ops.dart';
 import 'package:cellar_compat_runner/core/run.dart';
-import 'package:cellar_compat_runner/core/test_encryptor.dart';
 import 'package:cellar_compat_runner/core/text.dart';
 import 'package:cellar_compat_runner/core/web_encrypted_plan.dart';
 import 'package:cellar_compat_runner/web/idb_io.dart';
 import 'package:test/test.dart';
-
-/// The key resolver a 1.0.0 app gives the encryption layer: one key for all keys.
-final class _FixedKey implements EncryptionKeyResolver {
-  const _FixedKey();
-
-  @override
-  Future<Object?> resolveKey(String storageKey) async => testEncryptionKey;
-
-  @override
-  void clearCache() {}
-}
 
 /// A stream of two chunks of 64 KiB that fails before its third: an upload cut off.
 Stream<List<int>> _cutOff() async* {
@@ -63,47 +48,15 @@ const _rawObjects = <(String, int, int, String?, Map<String, String>)>[
   ('small', 12, 5, 'text/plain', <String, String>{'name': 'small'}),
 ];
 
-/// The 1.0.0 store of [stack] under [name], with the database names it writes.
-Future<(CompatStore, Cellar, List<String>)> _openWeb(
-  String stack,
-  String name,
-) async {
-  switch (stack) {
-    case 'webPlain':
-      final cellar = Cellar(name: name);
-      await cellar.open();
-      return (CellarV1CompatStore(cellar), cellar, ['${name}__default']);
-    case 'webChunk64':
-      final cellar = Cellar.withBackends({
-        'default': IndexedDbBackend(dbName: name, chunkSize: 64),
-      }, defaultPartition: 'default');
-      await cellar.open();
-      return (CellarV1CompatStore(cellar), cellar, [name]);
-    case 'webEncrypted':
-      final cellar = Cellar(
-        name: name,
-        encryption: const CellarEncryption(
-          encryptor: TestFileEncryptorV1(),
-          keyResolver: _FixedKey(),
-        ),
-      );
-      await cellar.open();
-      return (
-        CellarV1CompatStore(cellar, encrypted: true),
-        cellar,
-        ['${name}__default'],
-      );
-  }
-  throw ArgumentError('web stack $stack is not defined');
-}
-
-/// The result of one run: what disagreed, the dump bytes, and the JSON record.
+/// The result of one run: what disagreed, the dump bytes, the JSON record, and the
+/// IndexedDB databases the dump holds.
 final class _Run {
-  const _Run(this.problems, this.dump, this.json);
+  const _Run(this.problems, this.dump, this.json, this.databases);
 
   final List<String> problems;
   final Uint8List dump;
   final String json;
+  final List<String> databases;
 }
 
 /// One web stack over the seed's ops, with the cut-off uploads after them.
@@ -116,7 +69,7 @@ Future<_Run> _cellarRun(String stack, int seed, String name) async {
     defects: knownDefectsOfStack(stack),
     existingKeyOverwrites: stack.startsWith('web'),
   );
-  final (store, cellar, databases) = await _openWeb(stack, name);
+  final (store, cellar, databases, close) = await openWebStore(stack, name);
   final answers = <Map<String, Object?>>[];
   final interrupted = <Map<String, Object?>>[];
   try {
@@ -176,28 +129,19 @@ Future<_Run> _cellarRun(String stack, int seed, String name) async {
       'maxBody': stack == 'webEncrypted' ? webEncryptedMaxBody : null,
       'dump': modelled,
     });
-    return _Run(problems, dump, '$json\n');
+    return _Run(problems, dump, '$json\n', databases);
   } finally {
-    await store.dispose();
+    await close();
   }
 }
 
 /// The raw records of `webRaw`: written through the backing store of an
 /// IndexedDB backend, with no chunk layer, as the release's API allows.
 Future<_Run> _rawRun(String name) async {
-  final backend = IndexedDbBackend(dbName: name);
-  try {
-    final raw = backend.backing;
-    for (final (key, size, salt, contentType, metadata) in _rawObjects) {
-      await raw.write(
-        key,
-        bodyOf(size, salt),
-        WriteOptions(contentType: contentType, metadata: metadata),
-      );
-    }
-  } finally {
-    await backend.dispose();
-  }
+  await writeRawRecords(name, [
+    for (final (key, size, salt, contentType, metadata) in _rawObjects)
+      (key, bodyOf(size, salt), contentType, metadata),
+  ]);
   final dump = await dumpDatabases([name]);
   final json = const JsonEncoder.withIndent('  ').convert({
     'objects': [
@@ -211,7 +155,17 @@ Future<_Run> _rawRun(String name) async {
         },
     ],
   });
-  return _Run(const [], dump, '$json\n');
+  return _Run(const [], dump, '$json\n', [name]);
+}
+
+/// Whether the committed record [held] holds the answers and the dump of [fresh]
+/// (the JSON a run writes). The bytes of a store are never compared: its times
+/// differ from run to run.
+bool _sameRecord(String held, String fresh) {
+  final left = jsonDecode(held) as Map<String, Object?>;
+  final right = jsonDecode(fresh) as Map<String, Object?>;
+  return jsonEncode(left['answers']) == jsonEncode(right['answers']) &&
+      jsonEncode(left['dump']) == jsonEncode(right['dump']);
 }
 
 void main() {
@@ -231,17 +185,17 @@ void main() {
         .where((run) => run.isNotEmpty)
         .toSet();
     final tag = settings['tag']! as String;
+    final verify = settings['verify']! as bool;
     final failures = <String>[];
     final saved = <String>[];
+    final verified = <String>[];
     for (final stack in compatWebTagStacks[tag] ??
         (throw StateError('CELLAR_COMPAT_TAG $tag is not in the table'))) {
       for (final seed in seedsOf(tag, stack)) {
         final label = '$stack/$seed';
         if (only.isNotEmpty && !only.contains(label)) continue;
         final name = 'cellar_gen_${stack}_$seed';
-        for (final database in [name, '${name}__default']) {
-          await deleteDatabases([database]);
-        }
+        await deleteDatabases(await databasesNamed(name));
         final run = stack == 'webRaw'
             ? await _rawRun(name)
             : await _cellarRun(stack, seed, name);
@@ -249,7 +203,30 @@ void main() {
           failures.addAll(run.problems.map((p) => '$label: $p'));
           continue;
         }
+        // A database the dump does not hold would be lost with the run: it fails.
+        final stray = [
+          for (final held in await databasesNamed(name))
+            if (!run.databases.contains(held)) held,
+        ];
+        if (stray.isNotEmpty) {
+          failures.add(
+            '$label: IndexedDB holds ${stray.join(', ')}, which the dump does not hold',
+          );
+          continue;
+        }
         final base = '$out/$stack/seed_$seed';
+        if (verify) {
+          final held = await ask({'op': 'read', 'path': '$base.json'});
+          final text = held['text'] as String?;
+          if (text == null) {
+            failures.add('$label: ${held['error']}');
+          } else if (!_sameRecord(text, run.json)) {
+            failures.add('$label: the answers or the dump differ from $base.json');
+          } else {
+            verified.add(label);
+          }
+          continue;
+        }
         final dumpReply = await ask({
           'op': 'gzip',
           'path': '$base.idb.json.gz',
@@ -267,10 +244,12 @@ void main() {
       }
     }
     await replies.cancel();
+    print('runs saved: $saved; runs verified: $verified');
     expect(
       failures,
       isEmpty,
-      reason: 'runs saved: $saved\n${failures.join('\n')}',
+      reason:
+          'runs saved: $saved\nruns verified: $verified\n${failures.join('\n')}',
     );
   }, timeout: const Timeout(Duration(minutes: 30)));
 }

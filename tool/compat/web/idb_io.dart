@@ -41,6 +41,16 @@ Future<void> deleteDatabases(List<String> names) async {
   }
 }
 
+/// The IndexedDB databases of the origin that are [name] or begin with `name__`
+/// (the databases of one run: its own, its default partition and its volumes).
+Future<List<String>> databasesNamed(String name) async {
+  final infos = await web.window.indexedDB.databases().toDart;
+  return [
+    for (final info in infos.toDart)
+      if (info.name == name || info.name.startsWith('${name}__')) info.name,
+  ];
+}
+
 /// Deletes each database named in [document] that exists, then creates it with
 /// its recorded version, stores and indexes, and puts its rows. Returns once
 /// every transaction has committed.

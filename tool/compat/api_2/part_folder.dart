@@ -17,15 +17,21 @@ CompatPartStore loadPartFolder(String dir) {
   final entries = <String, Uint8List>{};
   for (final entity in root.listSync(recursive: true)) {
     if (entity is! File) continue;
-    final relative = entity.path.substring(root.path.length + 1);
+    final relative = entity.path
+        .substring(root.path.length + 1)
+        .replaceAll(r'\', '/');
     entries[relative] = entity.readAsBytesSync();
   }
   return CompatPartStore.fromEntries(entries);
 }
 
-/// Writes [store] as the files of the bucket folder [dir], which must not hold
-/// them already.
+/// Writes [store] as the files of the bucket folder [dir], in place of the
+/// records and parts it holds.
 void savePartFolder(CompatPartStore store, String dir) {
+  for (final kind in ['records', 'parts']) {
+    final folder = Directory('$dir/$kind');
+    if (folder.existsSync()) folder.deleteSync(recursive: true);
+  }
   for (final entry in store.entries.entries) {
     final file = File('$dir/${entry.key}');
     file.parent.createSync(recursive: true);
