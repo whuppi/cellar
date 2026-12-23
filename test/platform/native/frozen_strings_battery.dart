@@ -298,13 +298,28 @@ void registerFrozenStringsTests() {
         _read('lib/src/backends/file_system/format/file_system_format.dart'),
         contains("const String formatMarkName = 'format';"),
       );
+      expect(schema, contains('  1: [indexedDbFrom1FilesStore],\n'));
       expect(
         schema,
-        contains('db.createObjectStore(indexedDbFrom1FilesStore)'),
+        contains(
+          '  2: [\n'
+          '    indexedDbFrom1FilesStore,\n'
+          '    indexedDbObjectsStore,\n'
+          '    indexedDbPartsStore,\n'
+          '    indexedDbReservedStore,\n'
+          '  ],\n',
+        ),
       );
-      expect(schema, contains('db.createObjectStore(indexedDbObjectsStore)'));
-      expect(schema, contains('db.createObjectStore(indexedDbPartsStore)'));
-      expect(schema, contains('db.createObjectStore(indexedDbReservedStore)'));
+      expect(
+        schema,
+        contains('int databaseVersionOf(int schema) => schema * 1000;'),
+      );
+      expect(
+        schema,
+        contains(
+          'int schemaOf(int version) => version < 1000 ? 1 : version ~/ 1000;',
+        ),
+      );
     });
 
     test('a web bucket is one IndexedDB database named '

@@ -13,6 +13,8 @@ import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
+    show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendSettled;
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart'
@@ -1361,7 +1363,10 @@ void runIndexedDbStorageBattery() {
     test('is refused with IncompatibleStoreError, nothing changes, and '
         'clearing the bucket is refused too', () async {
       final name = _name('newer');
-      await _plantNewerDatabase(name, 3);
+      await _plantNewerDatabase(
+        name,
+        databaseVersionOf(indexedDbSchemaVersion + 1),
+      );
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
 
