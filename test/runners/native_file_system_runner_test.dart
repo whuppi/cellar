@@ -31,6 +31,7 @@ import '../platform/native/folding_disk_battery.dart';
 import '../platform/native/file_system_vanish_battery.dart';
 import '../platform/native/kept_names_os_battery.dart';
 import '../platform/native/key_names_battery.dart';
+import '../platform/native/later_minor_file_system_battery.dart';
 import '../platform/native/names_rung_battery.dart';
 import '../platform/native/one_off_states_battery.dart';
 import '../platform/native/file_system_kill_battery.dart';
@@ -107,6 +108,7 @@ void main() {
   registerCompatCrossVersionTests();
   registerCompatEncryptorTests();
   registerCompatFixturesTests();
+  registerLaterMinorFileSystemTests();
   registerAskLawNativeTests();
   runChunkUpgradeTests();
   registerChunkFolderTwoInstanceTests();
