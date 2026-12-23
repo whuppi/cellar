@@ -9,11 +9,11 @@ import 'package:test/test.dart';
 /// The backend classes of the low-level library. The facade names none of
 /// them: it asks for what a backend can do, from its capabilities.
 const _backends = [
-  'ChunkedBackend',
   'EncryptedBackend',
   'FileSystemBackend',
   'ForwardingBackend',
   'IndexedDbBackend',
+  'PartStoreBackend',
 ];
 
 final _platformFact = RegExp(

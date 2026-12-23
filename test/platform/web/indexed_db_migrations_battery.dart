@@ -1278,6 +1278,79 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(30));
   });
 
+  group('an old record that cannot be parsed', () {
+    // Each shape has the time that makes it a plain record, and one field no
+    // object of 1.0.0 has.
+    final shapes = <String, JSObject Function()>{
+      'a body that is no bytes': () {
+        final record = JSObject();
+        record['body'] = 'not bytes'.toJS;
+        record['metadata'] = JSObject();
+        record['writtenAt'] = 1700000000000.toJS;
+        return record;
+      },
+      'metadata that is no text': () {
+        final metadata = JSObject()..['a'] = 5.toJS;
+        final record = JSObject();
+        record['body'] = Uint8List.fromList([1]).toJS;
+        record['metadata'] = metadata;
+        record['writtenAt'] = 1700000000000.toJS;
+        return record;
+      },
+    };
+    var n = 0;
+    for (final MapEntry(key: shape, value: record) in shapes.entries) {
+      Future<(IndexedDbBackend, List<String>)> open() async {
+        final name = _name('unparsed_${n++}');
+        await ensureStoreSchema(name);
+        await rawPut(name, 'files', 'bad/x'.toJS, record());
+        await plantPlainOldRecord(name, 'g1', _bytesOf('good one'));
+        await plantPlainOldRecord(name, 'g2', _bytesOf('good two'));
+        final notices = <String>[];
+        final backend = IndexedDbBackend(
+          databaseName: name,
+          onNotice: notices.add,
+        );
+        addTearDown(backend.dispose);
+        return (backend, notices);
+      }
+
+      test(
+        '$shape: the objects after it move, and a notice names it',
+        () async {
+          final (backend, notices) = await open();
+          await backend.exists('__probe__');
+          await indexedDbBackendSettled(backend);
+          expect(await backend.read('g1'), _bytesOf('good one'));
+          expect(await backend.read('g2'), _bytesOf('good two'));
+          expect(
+            notices.where((m) => m.contains('2 were moved')),
+            hasLength(1),
+          );
+          expect(notices.where((m) => m.contains('"bad/x"')), hasLength(1));
+        },
+        timeout: t(30),
+      );
+
+      test('$shape: every call on it ends, and a prefix delete removes '
+          'it', () async {
+        final (backend, _) = await open();
+        final damaged = throwsA(isA<CorruptedObjectError>());
+        await expectLater(backend.read('bad/x'), damaged);
+        await expectLater(backend.list(''), damaged);
+        await expectLater(backend.write('bad/x', _bytesOf('over')), damaged);
+        await expectLater(backend.delete('bad/x'), damaged);
+        await expectLater(
+          backend.write('bad', _bytesOf('above')),
+          throwsA(isA<KeyConflictError>()),
+        );
+        await backend.deletePrefix('bad/x');
+        await backend.write('bad', _bytesOf('above'));
+        expect(await backend.read('bad'), _bytesOf('above'));
+      }, timeout: t(30));
+    }
+  });
+
   group('a change waits for a move it meets', () {
     final changes = <(String, Future<Object?> Function(IndexedDbBackend))>[
       (

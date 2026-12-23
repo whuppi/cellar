@@ -109,12 +109,7 @@ From1Record parseOld(String key, JSAny raw) {
       cause: 'IndexedDB record missing writtenAt — clear and rewrite.',
     );
   }
-  var metadata = const <String, String>{};
-  final meta = rec.metadata;
-  if (meta != null) {
-    final dartMap = meta.dartify();
-    if (dartMap is Map) metadata = dartMap.cast<String, String>();
-  }
+  final metadata = _textOf(key, rec);
   final generation =
       int.tryParse(metadata[indexedDbFrom1GenerationField] ?? '') ?? 0;
   final chunkCount =
@@ -158,11 +153,21 @@ String manifestKey(String key) => '$key$indexedDbFrom1ManifestSuffix';
 String chunkKeyOf(String key, int generation, int index) =>
     '${key}__g${generation}__c$index';
 
-Map<String, String> _metadataOf(_V1Record rec) {
-  final meta = rec.metadata;
-  if (meta == null) return const {};
-  final dartMap = meta.dartify();
-  return dartMap is Map ? dartMap.cast<String, String>() : const {};
+Map<Object?, Object?> _metadataOf(_V1Record rec) {
+  final map = rec.metadata?.dartify();
+  return map is Map ? map : const {};
+}
+
+/// The metadata of [rec], every name and value of which is text.
+Map<String, String> _textOf(String key, _V1Record rec) {
+  final text = <String, String>{};
+  for (final MapEntry(key: name, :value) in _metadataOf(rec).entries) {
+    if (name is! String || value is! String) {
+      throw CorruptedObjectError(key, cause: 'Unexpected metadata format');
+    }
+    text[name] = value;
+  }
+  return text;
 }
 
 /// Whether [raw] is a manifest.
@@ -182,7 +187,7 @@ bool isPlainShape(JSAny raw) {
 From1Record parsePlain(String key, JSAny raw) {
   final rec = raw as _V1Record;
   final bytes = bodyOf(key, raw);
-  final rawMeta = _metadataOf(rec);
+  final rawMeta = _textOf(key, rec);
   final crcRaw = rawMeta[indexedDbFrom1CrcField];
   final crc32 = crcRaw != null && from1CrcText.hasMatch(crcRaw) ? crcRaw : null;
   final metadata = {

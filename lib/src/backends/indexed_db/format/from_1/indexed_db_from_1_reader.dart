@@ -103,48 +103,28 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   }) async {
     final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final range = keysUnder(prefix, after: after);
-    final request = tx.objectStore(indexedDbFrom1FilesStore).openCursor(range);
-    final done = Completer<({List<OldObject> objects, String? next})>();
     final objects = <OldObject>[];
-    request.onsuccess = ((web.Event _) {
-      final cursor = request.result;
-      if (cursor == null) {
-        if (!done.isCompleted) done.complete((objects: objects, next: null));
-        return;
-      }
-      final c = cursor as web.IDBCursorWithValue;
-      final recordKey = (c.key! as JSString).toDart;
-      final value = c.value!;
-      if (!_chunkKey.hasMatch(recordKey)) {
-        OldObject? found;
-        if (isManifestShape(value) &&
-            recordKey.endsWith(indexedDbFrom1ManifestSuffix)) {
-          final objectKey = recordKey.substring(
-            0,
-            recordKey.length - indexedDbFrom1ManifestSuffix.length,
-          );
-          found = parseOld(objectKey, value).object();
-        } else if (isPlainShape(value)) {
-          found = parsePlain(recordKey, value).object();
+    String? next;
+    await _eachRecord(
+      tx.objectStore(indexedDbFrom1FilesStore).openCursor(range),
+      (recordKey, value) {
+        final OldObject? found;
+        try {
+          found = _chunkKey.hasMatch(recordKey)
+              ? null
+              : _listedAt(recordKey, value);
+        } on CorruptedObjectError {
+          // One damaged record does not end the walk; unknownKeys names it.
+          return true;
         }
-        if (found != null) {
-          objects.add(found);
-          if (objects.length >= limit) {
-            if (!done.isCompleted) {
-              done.complete((objects: objects, next: recordKey));
-            }
-            return;
-          }
-        }
-      }
-      c.continue_();
-    }).toJS;
-    request.onerror = ((web.Event _) {
-      if (!done.isCompleted) {
-        done.completeError(StateError('the old listing failed'));
-      }
-    }).toJS;
-    return done.future;
+        if (found == null) return true;
+        objects.add(found);
+        if (objects.length < limit) return true;
+        next = recordKey;
+        return false;
+      },
+    );
+    return (objects: objects, next: next);
   }
 
   /// A listing's scan: the key cursor walks the record keys, a chunk-shaped
@@ -372,32 +352,22 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   Future<List<String>> unknownKeys(web.IDBDatabase db) async {
     final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
-    final request = tx.objectStore(indexedDbFrom1FilesStore).openCursor();
-    final done = Completer<List<String>>();
     final out = <String>[];
-    request.onsuccess = ((web.Event _) {
-      final cursor = request.result;
-      if (cursor == null) {
-        if (!done.isCompleted) done.complete(out);
-        return;
+    await _eachRecord(tx.objectStore(indexedDbFrom1FilesStore).openCursor(), (
+      recordKey,
+      value,
+    ) {
+      try {
+        if (!_chunkKey.hasMatch(recordKey) &&
+            _listedAt(recordKey, value) == null) {
+          out.add(recordKey);
+        }
+      } on CorruptedObjectError {
+        out.add(recordKey);
       }
-      final c = cursor as web.IDBCursorWithValue;
-      final recordKey = (c.key! as JSString).toDart;
-      final value = c.value!;
-      final known =
-          _chunkKey.hasMatch(recordKey) ||
-          (isManifestShape(value) &&
-              recordKey.endsWith(indexedDbFrom1ManifestSuffix)) ||
-          isPlainShape(value);
-      if (!known) out.add(recordKey);
-      c.continue_();
-    }).toJS;
-    request.onerror = ((web.Event _) {
-      if (!done.isCompleted) {
-        done.completeError(StateError('the old listing failed'));
-      }
-    }).toJS;
-    return done.future;
+      return true;
+    });
+    return out;
   }
 
   Future<Uint8List> _readChunk(
@@ -445,6 +415,40 @@ void _checkCrc(String key, String? kept, int actual) {
         'the stored bytes have CRC-32 ${From1Crc32.text(actual)}, but the checksum '
         'kept with the object is $kept',
   );
+}
+
+/// Calls [step] with each record of the cursor [request] opens, until it
+/// answers false. An error of [step] is the error of the walk: a throw inside
+/// a browser event reaches nobody.
+Future<void> _eachRecord(
+  web.IDBRequest request,
+  bool Function(String recordKey, JSAny value) step,
+) {
+  final done = Completer<void>();
+  request.onsuccess = ((web.Event _) {
+    if (done.isCompleted) return;
+    try {
+      final cursor = request.result;
+      if (cursor == null) {
+        done.complete();
+        return;
+      }
+      final c = cursor as web.IDBCursorWithValue;
+      if (step((c.key! as JSString).toDart, c.value!)) {
+        c.continue_();
+      } else {
+        done.complete();
+      }
+    } catch (error, stack) {
+      done.completeError(error, stack);
+    }
+  }).toJS;
+  request.onerror = ((web.Event _) {
+    if (!done.isCompleted) {
+      done.completeError(StateError('the old listing failed'));
+    }
+  }).toJS;
+  return done.future;
 }
 
 Future<JSAny?> _one(web.IDBRequest request) {

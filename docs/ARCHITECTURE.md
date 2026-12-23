@@ -248,7 +248,7 @@ Each names the test, or says that none exists.
    worker of the origin on the same store (**Two tabs on one store**): a read
    finishes on the object it started on, or with `ObjectNotFoundError` when a
    prefix delete removed it; a streamed write that a prefix delete crossed
-   fails with `WriteError`; the last commit wins whole; chunks kept for
+   fails with `WriteError`; the last commit wins whole; old generations kept for
    another tab's reader are removed by the next commit or delete of the key,
    or by the next sweep. A page with no Web Locks coordinates only inside
    one instance, and says so once. Inside one backend instance: each
@@ -260,7 +260,7 @@ Each names the test, or says that none exists.
    a stream being written takes no lock while it fills and only the commit
    is serialised (the exceptions are a streamed write through the
    encryption layer, which holds its key until its stream ends, and a
-   chunk-layer `move`, which holds both keys from the read of its source to
+   `move` on IndexedDB (`object_transfers.dart`), which holds both keys from the read of its source to
    the end of its commit); and `deletePrefix` while a write under it is
    filling leaves the key with no object or a whole one, the write failing
    with `WriteError`, never an unreadable object. A `deletePrefix` holds
@@ -284,10 +284,10 @@ Each names the test, or says that none exists.
    the instances of one machine, `test/platform/native/file_system_two_instances_battery.dart`,
    `file_system_lock_battery.dart` and `stress/file_system_soak_battery.dart`. The
    limits: a filesystem with no file locks (a network share) and a browser page
-   with no Web Locks coordinate one instance only. Two instances on one
-   chunk-layer store are coordinated by the chunk layer's own key locks, where
-   the backend offers them (see [Two instances on a chunk-layer
-   store](#two-instances-on-a-chunk-layer-store)). `patchMetadata` on native is a conditional write that retries:
+   with no Web Locks coordinate one instance only. Two instances that
+   upgrade 1.0.0 objects in one store are coordinated by the upgrade's own
+   key locks, where the backend offers them (see [Two instances while 1.0.0
+   objects are upgraded](#two-instances-while-100-objects-are-upgraded)). `patchMetadata` on native is a conditional write that retries:
    the native backend advertises `capabilities.conditions: true`
    (`lib/src/backends/file_system/file_system_backend_io.dart`), and the
    patch reads again up to 16 times when the object changed (`lib/src/cellar/storage_scope.dart`,
@@ -304,7 +304,7 @@ Each names the test, or says that none exists.
     facts in the metadata map of the layer below, so what one layer is
     given as "the caller's metadata" is the application's plus the names of
     every layer above it. Each layer therefore owns its names and no
-    others: `chunkedMetadataNames` and `encryptedMetadataNames` in
+    others: `encryptedMetadataNames` in
     `lib/src/rules/reserved_metadata.dart`, whose stored spellings are
     frozen. A layer writes its names after what it was given, so nothing
     from above can replace them; it removes them from every `ObjectInfo` it
@@ -349,7 +349,7 @@ never used for another.
 | persistence | Whether the system may delete a bucket's bytes on its own, as the enum `StoragePersistence` (`lib/src/contract/capabilities/storage_persistence.dart`): `persistent` (only the user or the application deletes them), `bestEffort` (the system may delete them to free space) or `unknown` (cellar cannot tell). Asked with `Cellar.persistence`, requested with `Cellar.requestPersistence`. |
 | PersistencePermission | The capability behind `persistence` (`lib/src/contract/capabilities/storage_persistence.dart`), offered as `capabilities.persistence`: `state()` reads what holds now and `request()` asks the system for the grant. `IndexedDbBackend` offers one over `navigator.storage`; a refusal is `bestEffort`, never an error. |
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
-| durability level | `Durability` (`lib/src/contract/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned. |
+| durability level | `Durability` (`lib/src/contract/durability.dart`), set per bucket: `relaxed` keeps every object whole through a power cut but may lose the last writes; `strict` also keeps every write that has returned, where the system's flush reaches the media. |
 | seam | A place where one concern is isolated behind an interface. `FileSystemOs` (`lib/src/backends/file_system/os/file_system_os.dart`) is the OS seam. |
 | roots | `StorageRoots` (`lib/src/cellar/storage_roots.dart`): the caller-supplied `persistent`, `purgeable` and optional `noBackup` folders of a cellar that keeps files: the app's answer to "where" ([How and where](#how-and-where)). |
 | lifecycle | `Lifecycle` (`lib/src/cellar/lifecycle/lifecycle.dart`): the eviction rules of one bucket. |
@@ -398,7 +398,7 @@ lib/
                                        Win32Calls (win32_calls.dart), the real calls through
                                        dart:ffi (win32_ffi_calls.dart), its numbers and retry
           shared/dart_io/              ← the behaviour dart:io shares: DartIoFileSystemOs, and
-                                       NoBackupExclusion for a system with no backup exclusion
+                                       no_backup_exclusion.dart for a system with no backup exclusion
           shared/unix/                 ← the POSIX calls and UnixFileSystemOs (abstract)
           shared/linux_kernel/         ← the asm-generic numbers and the proc fd of a held file
           shared/darwin/               ← XNU's numbers, the fcntl flushes, errno, and the backup
@@ -512,7 +512,7 @@ iOS call `fsync` on each, and on the last path of each device
 `fcntl(F_BARRIERFSYNC)` at `relaxed` and `fcntl(F_FULLFSYNC)` at `strict`
 instead: one such call also covers what the same device was given by `fsync`
 before it (`man 2 fcntl`), so a list costs one device flush. Windows
-flushes each file with `dart:io` (`FlushFileBuffers`) and does nothing for
+flushes each file, the last with `FlushFileBuffers` for the whole call, and does nothing for
 a folder, because the SDK renames with `MOVEFILE_WRITE_THROUGH`. The POSIX
 calls go through `dart:ffi` (`lib/src/backends/file_system/os/shared/unix/unix_sync.dart`), which blocks the
 isolate that makes them for a few milliseconds, so `flush` runs its whole
@@ -828,13 +828,12 @@ and flushes a body temp, then commits a sidecar describing both outcomes
 temp over the key (the commit point) and flushes the folders. When the
 new body has the same size and modification time as the one it replaces
 and the metadata differs, the writer first computes the checksum of each
-side that has none, so the reader can always tell them apart. When the new
-object has no metadata and a sidecar existed, that sidecar is written first
-and deleted last, without a flush; in a bucket that keeps a checksum it is not
-deleted (**Checksums**). A sidecar is never rewritten in place.
-`replaceMetadata` commits a sidecar the same way, or deletes it and flushes
-when the new metadata is empty (it keeps it where the bucket keeps a
-checksum), and throws `ObjectNotFoundError` for a key
+side that has none, so the reader can always tell them apart. Every commit
+writes its sidecar first, with the new `rev`, even when the new object has no
+metadata; a failed commit removes the sidecar it committed. A sidecar is never
+rewritten in place.
+`replaceMetadata` commits a sidecar the same way, with a new `rev`, even when
+the new metadata is empty, and throws `ObjectNotFoundError` for a key
 with no object. `delete` removes the body and flushes, then removes the
 sidecar and flushes. A sidecar without a body is ignored; a body without
 its sidecar would be an object that lost its metadata, so the body goes
@@ -972,7 +971,7 @@ a count that differs from the one an instance last saw means another instance ha
 written.
 
 Counted, one each: a write, an overwrite, a copy, a delete of an object that exists,
-a metadata change, a move and a `deletePrefix`. Not counted: a read, `head`, a
+a metadata change, a move, a `deletePrefix`, a clear of the bucket and each change of a volume. Not counted: a read, `head`, a
 listing, a delete of a missing key, and a write that fails before its commit.
 
 **One clock seam.** Every wall-clock and elapsed-time read in `lib/src` goes
@@ -1106,6 +1105,7 @@ the origin (`lib/src/backends/indexed_db/browser/web_locks_coordination.dart`):
 - `cellar c <db> <database>`, the copy lock. A volume copy holds it
   exclusively from before its tombstone is put until after its commit; a sweep
   asks for it without waiting, and a free lock means the copy died.
+- `cellar held <db>`, the blocked-open lock. A tab whose open of the database was blocked by an older tab holds it until its request ends; a request queued behind it asks for it to learn that an older tab holds the database (`heldLockName`, `indexed_db_opening.dart`).
 
 The exclusive cleanup request is only ever tried, never queued: a waiting
 exclusive request would hold back every shared request made after it, so a
@@ -1121,9 +1121,9 @@ worker ends, and the layer releases it in a `finally` on every path.
 **Generations are random**: a fresh generation is 16 lower-case hex digits from
 `Random.secure`. A write fills the parts of a fresh generation, one part per
 transaction, under that generation's exclusive lock, and its last transaction
-puts the record naming it. A copy fills parts under its own generation; a move
-writes the destination record and deletes the source record in one step and
-copies no part. The record's `generation` and `lease` name the generation. No
+puts the record naming it. A copy and a move fill the parts of the destination
+under their own generation; a move then writes the destination record and
+deletes the source record in one transaction. The record's `generation` and `lease` name the generation. No
 reader can see a mix of two generations, because the record is what names one
 and it lands last.
 
@@ -1393,7 +1393,7 @@ transaction can still fail after it, and the IndexedDB standard says to
 listen for the transaction's `complete` event instead. So every write of
 the raw IndexedDB backend (`write`, `delete`, `deletePrefix`, `copy`,
 `replaceMetadata` and the volume registry's writes) goes through one
-private helper, `_write`, and no write reaches the request-level read helper.
+helper, `write` in `idb_transactions.dart`, which commits through `commit` in `idb_requests.dart`, and no write reaches the request-level read helper, `readRequest`.
 The records a volume copy writes into the destination database use the
 same transaction code, with the destination key in their errors. A write of the
 registry opens no counted commit: it is no change of an object.
@@ -1426,14 +1426,14 @@ registry opens no counted commit: it is no change of an object.
   request or a transaction escapes into the page, and the future of the
   call that waits on it never completes. Every such handler (`onsuccess`,
   `onerror`, `oncomplete`, `onabort`, `onupgradeneeded`) is built by one
-  helper, `_guarded`, which completes the call's future with the error:
+  helper, `guarded` (`idb_requests.dart`), which completes the call's future with the error:
   a `StorageError` or `StateError` as it is, anything else as a
   `ReadError` or `WriteError` by the path the call is on; a handler of an
   upgrade also aborts its transaction, so a half-built schema never
-  commits. The two exceptions have no future to settle: the connection's
-  `onversionchange` (it only closes the connection) and the read callback
-  of a write body, whose throw aborts the transaction and so fails the
-  write. Held by the "a callback that throws settles its call" group of
+  commits. The 1.0.0 reader's cursor walks go through one helper, `_eachRecord`, whose
+  step error is the walk's error. The only handler without a future is the
+  connection's `onversionchange`, which has nothing to settle: it only closes
+  the connection. Held by the "a callback that throws settles its call" group of
   `test/platform/web/indexed_db_commit_battery.dart`.
 - **The level.** The transaction is opened with the bucket's `Durability`
   as its `durability` option (see **Durability mechanics**).
@@ -1528,7 +1528,7 @@ held: the store checks its `ifAbsent` or `ifMatch` at its own commit. Where the
 move cannot land (a full store, a damaged copy), the stream replaces the old
 object at its commit, and an `ifMatch` then fails.
 
-### Two instances on a chunk-layer store
+### Two instances while 1.0.0 objects are upgraded
 
 Two instances (isolates, processes or tabs) may share a store with old chunk
 objects while they are upgraded, when the store's backend offers `keyLocks` and
@@ -1585,8 +1585,8 @@ read, in one isolate) and `test/platform/native/chunk_two_instance_native.dart`.
 
 ### The IndexedDB record shape
 
-Each bucket is its own database (`{name}__{bucket}`), at database version 2
-(`indexedDbSchemaVersion` in
+Each bucket is its own database (`{name}__{bucket}`), at schema version 2, which
+opens database version 2000 (`indexedDbSchemaVersion` in
 `lib/src/backends/indexed_db/format/indexed_db_schema.dart`), with four
 object stores: `objects`, one record per object and the truth of the current
 layout; `parts`, its body as Blobs of 4 MiB (`_partSize`) keyed
@@ -1623,8 +1623,7 @@ Four rules govern how that schema moves and how tabs share it:
 - **Schema changes are steps, not guards.** `upgradeIndexedDbSchema` reads
   `event.oldVersion` and runs an ordered list (`indexedDbSchemaRungVersions`):
   step 1 creates `files` and step 2 creates `objects`, `parts` and `reserved`
-  (it created a `volumes` store until 2.0.0 was released; the unreleased step
-  was folded into `reserved`). A new step is appended and
+  A new step is appended and
   `indexedDbSchemaVersion` bumped; an earlier released step is never edited.
 - **The database version is `schema * 1000`, and the versions above it are
   repairs.** Schema 2 opens at version 2000 (`databaseVersionOf`), and
@@ -1834,7 +1833,7 @@ to 1.0.0 from pub.dev) asserts what 1.0.0 is, measured:
   lazily; its first use throws 1.0.0's `StateError` (the browser refuses the
   version 1 open of the version 2 database), and the store is unchanged.
 
-The README states rollback to 1.0.0 as not supported, for every platform.
+The README states that going back to 1.0.0 is not supported, and why on each platform.
 
 ### Truths, hints and leftovers
 
@@ -1973,7 +1972,7 @@ the part-store mark at the reserved record `.cellar/format`,
 
 A failure that can happen at run time is a subtype of the sealed `StorageError`, which implements `Exception`, and is meant to be caught. A programmer's mistake is an `ArgumentError`, a `StateError` or another real `Error`, thrown before anything is changed and outside `StorageError`. The names stay `…Error` for both.
 
-The family (`lib/src/contract/errors.dart`): `ObjectNotFoundError`, `EncryptionKeyMissingError`, `CorruptedObjectError`, `CorruptedMetadataError`, `ChunkVerificationError`, `InvalidHeaderError`, `InvalidKeyError`, `KeyTooLongError` (a kind of `InvalidKeyError`, for a call that would create a key over `maxKeyLength` characters, counted with a scope's prefix; checked once, in `StorageScope.checkCreatable`), `KeyConflictError`, `WriteError` and its `StorageFullError`, `ReadError`, `StoreOpenError`, `IncompatibleStoreError`, `PreconditionFailedError`, `VolumeInUseError` and `LifecycleStopTimeoutError`. Every one that names an object carries the key the caller used; `StoreOpenError` carries the browser's own name and message, and `IncompatibleStoreError` carries `found`, `opensOldest` and `opensNewest`.
+The family (`lib/src/contract/errors.dart`): `ObjectNotFoundError`, `EncryptionKeyMissingError`, `CorruptedObjectError`, `CorruptedMetadataError`, `ChunkVerificationError`, `InvalidHeaderError`, `InvalidKeyError`, `KeyTooLongError` (a kind of `InvalidKeyError`, for a call that would create a key over `maxKeyLength` characters, counted with a scope's prefix; checked once, in `StorageScope.checkCreatable`), `KeyConflictError`, `WriteError` and its `StorageFullError`, `ReadError`, `StoreOpenError`, `StoreHeldError`, `IncompatibleStoreError`, `PreconditionFailedError`, `VolumeInUseError` and `LifecycleStopTimeoutError`. Every one that names an object carries the key the caller used; `StoreOpenError` carries the browser's own name and message, and `IncompatibleStoreError` carries `found`, `opensOldest` and `opensNewest`.
 
 `CapabilityMissingError`, `ArgumentError` and `StateError` are mistakes of the calling code and are not caught: `on StorageError` does not catch them, and a caller who may meet a missing capability reads `capabilities` first. Because `CapabilityMissingError` is outside the family, a layer that turns a record's key back into the caller's key handles it beside `StorageError` (`rekeyedCapability`), so it names the key the caller used too.
 
@@ -2127,8 +2126,11 @@ Two rules:
    `BackendCapabilities.none()` is the answer of a backend that offers
    nothing, and `ForwardingBackend` takes `conditions`, `leftovers`, `ageStamps`
    and `clearer` from its inner backend. `make test-guards`
-   refuses a type test or a cast to `VolumeHost`, `ChunkStore` or
-   `StoredBytesReporter` anywhere in `lib/`.
+   refuses an `is` test naming a backend class (`ChunkedBackend`,
+   `EncryptedBackend`, `FileSystemBackend`, `ForwardingBackend`,
+   `IndexedDbBackend`) in the facade's code, outside the switch
+   (`test/guards/facade_code_guard_test.dart`, rule 4). No guard covers an
+   `is` or `as` test on a capability type such as `VolumeHost`.
 
 To add a capability, follow the recipe in [`UPDATING.md`](UPDATING.md).
 
@@ -2271,8 +2273,8 @@ clock's lock; the backend subtracts the commits it made itself, so the mark is
 the commits of the others. On IndexedDB it is one record of the objects store at
 the key `''`, the empty string (no record key is empty, and it sorts before every
 other, so a range that begins after it loses nothing), raised inside the
-transaction of every commit of an object: `applyAtomically`, `changeMetadata`,
-`delete`, `deletePrefix` and `copy`, never a put of a chunk of a fill and never
+transaction of every commit of an object: `write`, `writeStream`, `replaceMetadata`,
+`delete`, `deletePrefix`, `copy` and `move`, never a put of a chunk of a fill and never
 a change of the volume registry. The range of every listing of the empty prefix begins after
 it, so it is in no listing, count or sweep, and a clear puts it back raised. The
 other ranges of the store start at a key that is not empty: the checks of a
@@ -2770,7 +2772,7 @@ measures below.
 
 *The age stamp* is the time cellar counts an object's age from, never
 `lastModified` while a trusted source is given. It lives beside the object (in
-the filesystem's sidecar, the IndexedDB record, the chunk manifest) and
+the filesystem's sidecar, the IndexedDB record, the part-store record) and
 `AgeStamper.stamp` writes it at a pass without changing the object's etag,
 rev, `lastModified`, bytes, metadata or stored-bytes reports; a backend that
 offers no `ageStamps` keeps none and ages by `lastModified`. With a
@@ -2786,7 +2788,7 @@ and `believed` (B-2); an object with no stamp ages by `lastModified` as before
 (B-3); and a pass that meets a stamp, or an unstamped `lastModified`, later
 than both the device's clock and `believed` resets its stamp to the later of
 those two and keeps it in that pass (C-2). A pass writes at most 256 stamps
-(`LifecycleRunner._ageStampsPerPass`): an unstamped object is never aged, so
+(`_ageStampsPerPass`, `eviction_pass.dart`): an unstamped object is never aged, so
 the rest wait for later passes. Without a trusted source a `maxAge` pass also
 ages against the observation stamp: the time an earlier observation saved,
 never a reading seen for the first time, so a clock set forward ages nothing
@@ -2982,8 +2984,8 @@ bounded by need. `maxAge` ignores marks, and `shrinkTo` follows them.
 *Turns.* The marks age in turns: `previous` is dropped, `current` becomes
 `previous`, and a new empty `current` starts. A turn happens when the stored
 bytes the bucket has evicted for size since the last turn, in any pass
-(`shrinkTo` included), reach the bucket's own target, the one `_rulesOf`
-computes: `evictTo`, else nine tenths of `maxBytes` with `enforceOnWrite`,
+(`shrinkTo` included), reach the bucket's own target, the one
+`rulesOf(bucket).target` (`eviction_pass.dart`) computes: `evictTo`, else nine tenths of `maxBytes` with `enforceOnWrite`,
 else `maxBytes`. That is one turnover of the bucket, so a `shrinkTo` to a small
 size does not clear the recency. A bucket with no `maxBytes` (only `shrinkTo`
 ever evicts for size there) turns over at the stored bytes it held when the
@@ -3252,8 +3254,8 @@ standards, and the same runner file proves it in each browser.
 
 - **One target, the browser a variable.** `make test-web` runs
   `test/runners/web_runner_test.dart` in the browser `BROWSER` names, Chrome
-  by default, which is what a local `make check` runs. `full-test.yml` runs
-  it in Chrome and Firefox on Linux, macOS and Windows, and in Safari on
+  by default, which is what a local `make check` runs. The rows of `checks.yml`, generated from `tool/support.yaml`, run
+  it in each browser the rows name, Safari on
   macOS, the one system that has it. The rows are the record of what is run
   and at which version; no version is repeated in a doc.
 - **A browser test never skips by engine.** A difference between engines is
@@ -3310,7 +3312,7 @@ test/
   batteries/    the specs: conformance and conditions (adapters that run
                 the checks of lib/src/testing/ over any backend, one test
                 per check), the testing library's own agreement with
-                package:test, core vocabulary, scope, chunked, encrypted,
+                package:test, core vocabulary, scope, the 1.0.0 chunk upgrade, encrypted,
                 cellar facade, decorator stacks
   harness/      in-memory backend, faulty and atomic backends, a capability
                 wrapper, fake encryptor,
@@ -3413,7 +3415,7 @@ and the per-platform integration smokes through the real path_provider —
 lives in the [cellar_flutter repo](https://github.com/whuppi/cellar_flutter),
 which depends on the published `cellar` release, never on a checkout of
 this repo. Real-OS legs for THIS repo (Windows tombstones, real Chrome
-IndexedDB) run in its full-test CI matrix.
+IndexedDB) run in the rows of `checks.yml`.
 
 ---
 
@@ -3463,4 +3465,4 @@ built, not what a backend must do, so no hook enters the public API.
 
 ## The one-line summary
 
-> **One `StorageBackend` contract, pinned identically on the VM and in real Chrome by one conformance battery, is implemented by two backends and wrapped by two decorators under one `Cellar` facade that adds buckets, a key prefix and a lifecycle, with capabilities, volumes the first, as a value beside the contract.**
+> **One `StorageBackend` contract, pinned identically on the VM and in real Chrome by one conformance battery, is implemented by the filesystem and IndexedDB backends and wrapped by the encryption and forwarding decorators, under one `Cellar` facade that adds buckets, a key prefix and a lifecycle; what a backend can do beyond the contract is a value beside it, `BackendCapabilities`.**

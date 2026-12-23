@@ -408,7 +408,7 @@ final class IdbConnection with DisposeGuard {
       if (event.oldVersion != 0) return;
       request.transaction?.abort();
     }).toJS;
-    request.onsuccess = ((web.Event _) {
+    request.onsuccess = guarded(completer, openFailure, (web.Event _) {
       final db = request.result as web.IDBDatabase;
       connectionOpened(databaseName, db, onVersionChange: () {});
       final version = db.version;
