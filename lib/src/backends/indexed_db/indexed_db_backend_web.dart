@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
+import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/backends/indexed_db/browser_persistence.dart';
 import 'package:cellar/src/backends/indexed_db/browser_storage.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_format.dart';
@@ -384,29 +385,39 @@ class IndexedDbBackend
       if (!removed.isCompleted) removed.complete();
     }
 
-    final web.IDBOpenDBRequest request;
-    try {
-      request = _indexedDb.deleteDatabase(name);
-    } catch (_) {
-      settle();
-      finishRemoved();
-      return (settled: settled.future, removed: removed.future);
+    void send() {
+      final web.IDBOpenDBRequest request;
+      try {
+        request = _indexedDb.deleteDatabase(name);
+      } catch (_) {
+        settle();
+        finishRemoved();
+        return;
+      }
+      request.onblocked = (web.Event event) {
+        settle();
+      }.toJS;
+      request.onerror = (web.Event event) {
+        settle();
+        finishRemoved();
+      }.toJS;
+      request.onsuccess = (web.Event event) {
+        unawaited(
+          _forget(name).whenComplete(() {
+            settle();
+            finishRemoved();
+          }),
+        );
+      }.toJS;
     }
-    request.onblocked = (web.Event event) {
-      settle();
-    }.toJS;
-    request.onerror = (web.Event event) {
-      settle();
-      finishRemoved();
-    }.toJS;
-    request.onsuccess = (web.Event event) {
-      unawaited(
-        _forget(name).whenComplete(() {
-          settle();
-          finishRemoved();
-        }),
-      );
-    }.toJS;
+
+    // At once, or after the page's closed connections of this name are gone,
+    // as an open does.
+    if (hasClosedConnections(name)) {
+      unawaited(awaitClosedConnections(name).then((_) => send()));
+    } else {
+      send();
+    }
     return (settled: settled.future, removed: removed.future);
   }
 
@@ -1227,7 +1238,8 @@ Future<T> _commit<T>(
 }) {
   final web.IDBTransaction tx;
   try {
-    tx = db.transaction(
+    tx = transactionOn(
+      db,
       [for (final store in stores) store.toJS].toJS,
       'readwrite',
       web.IDBTransactionOptions(durability: durability.name),
@@ -1429,7 +1441,7 @@ Future<JSAny?> _readRequest(web.IDBRequest request, String key) {
   return completer.future;
 }
 
-Future<T> _reading<T>(String key, Future<T> Function() body) async {
+Future<T> _readTyped<T>(String key, Future<T> Function() body) async {
   try {
     return await body();
   } on StorageError catch (error, stack) {
@@ -1518,17 +1530,11 @@ ReadError mapReadFailure(String key, Object? failure) {
 web.IDBFactory get _indexedDb =>
     globalContext.getProperty<web.IDBFactory>('indexedDB'.toJS);
 
-void _closeOnVersionChange(web.IDBDatabase db, {void Function()? onClosed}) {
-  db.onversionchange = (web.Event event) {
-    db.close();
-    onClosed?.call();
-  }.toJS;
-}
-
 /// Opens the database [name] when it exists, or answers null without creating
 /// it. Cellar's volume record is the only truth about whether its volume
 /// exists; a fresh open (`oldVersion == 0`) aborts so nothing is made.
-Future<web.IDBDatabase?> _openExistingDatabase(String name, String key) {
+Future<web.IDBDatabase?> _openExistingDatabase(String name, String key) async {
+  await awaitClosedConnections(name);
   final completer = Completer<web.IDBDatabase?>();
   final web.IDBOpenDBRequest request;
   try {
@@ -1549,7 +1555,7 @@ Future<web.IDBDatabase?> _openExistingDatabase(String name, String key) {
     (f) => StoreOpenError(causeMessage: '$f'),
     (web.Event event) {
       final db = request.result as web.IDBDatabase;
-      _closeOnVersionChange(db);
+      connectionOpened(name, db, onVersionChange: () {});
       completer.complete(db);
     },
   ).toJS;
@@ -1569,7 +1575,7 @@ Future<int> _volumeDbSize(String name, String key) async {
   final db = await _openExistingDatabase(name, key);
   if (db == null) return 0;
   try {
-    return await _reading(key, () async {
+    return await _readTyped(key, () async {
       var total = 0;
       for (final store in _storeNames(db)) {
         total += await _sumStoreBytes(db, store, key);
@@ -1577,7 +1583,7 @@ Future<int> _volumeDbSize(String name, String key) async {
       return total;
     });
   } finally {
-    db.close();
+    connectionClosed(db);
   }
 }
 
@@ -1637,7 +1643,7 @@ Future<void> _copyVolumeDb(
   final _DatabaseSchema schema;
   final records = <String, List<_StoredRecord>>{};
   try {
-    schema = await _reading(sourceKey, () async {
+    schema = await _readTyped(sourceKey, () async {
       final read = _readSchema(from);
       for (final store in read.stores) {
         records[store.name] = await _readAllRecords(
@@ -1649,7 +1655,7 @@ Future<void> _copyVolumeDb(
       return read;
     });
   } finally {
-    from.close();
+    connectionClosed(from);
   }
 
   final to = await _createDatabase(dest, schema, destKey);
@@ -1664,7 +1670,7 @@ Future<void> _copyVolumeDb(
       );
     }
   } finally {
-    to.close();
+    connectionClosed(to);
   }
 }
 
@@ -1674,7 +1680,8 @@ _DatabaseSchema _readSchema(web.IDBDatabase db) {
     return _DatabaseSchema(version: db.version, stores: const []);
   }
 
-  final tx = db.transaction(
+  final tx = transactionOn(
+    db,
     names.map((name) => name.toJS).toList().toJS,
     'readonly',
   );
@@ -1709,7 +1716,8 @@ Future<web.IDBDatabase> _createDatabase(
   String name,
   _DatabaseSchema schema,
   String key,
-) {
+) async {
+  await awaitClosedConnections(name);
   final completer = Completer<web.IDBDatabase>();
   StorageError failed(Object? failure) => mapWriteFailure(key, failure);
   final web.IDBOpenDBRequest request;
@@ -1745,7 +1753,7 @@ Future<web.IDBDatabase> _createDatabase(
   }, onFailure: () => request.transaction?.abort()).toJS;
   request.onsuccess = _guarded(completer, failed, (web.Event event) {
     final db = request.result as web.IDBDatabase;
-    _closeOnVersionChange(db);
+    connectionOpened(name, db, onVersionChange: () {});
     completer.complete(db);
   }).toJS;
   request.onerror = _guarded(completer, failed, (web.Event event) {
@@ -1761,7 +1769,7 @@ Future<List<_StoredRecord>> _readAllRecords(
   String storeName,
   String key,
 ) {
-  final tx = db.transaction(storeName.toJS, 'readonly');
+  final tx = transactionOn(db, storeName.toJS, 'readonly');
   final request = tx.objectStore(storeName).openCursor();
 
   final records = <_StoredRecord>[];
@@ -1811,7 +1819,7 @@ Future<void> _writeAllRecords(
 }
 
 Future<int> _sumStoreBytes(web.IDBDatabase db, String storeName, String key) {
-  final tx = db.transaction(storeName.toJS, 'readonly');
+  final tx = transactionOn(db, storeName.toJS, 'readonly');
   final request = tx.objectStore(storeName).openCursor();
 
   var total = 0;

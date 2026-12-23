@@ -1621,7 +1621,7 @@ record names are swept under that generation's exclusive lock with
 reopen lazily, so a `blocked` open is not an error. Opening checks the
 `format` row's version: a higher one refuses with `IncompatibleStoreError`.
 
-Three rules govern how that schema moves and how tabs share it:
+Four rules govern how that schema moves and how tabs share it:
 
 - **Schema changes are steps, not guards.** `upgradeIndexedDbSchema` reads
   `event.oldVersion` and runs an ordered list (`indexedDbSchemaRungVersions`):
@@ -1632,6 +1632,15 @@ Three rules govern how that schema moves and how tabs share it:
 - **A connection closes itself when another needs to upgrade.** Every
   connection this package holds sets `onversionchange` to close, so a newer
   build in another tab upgrades instead of waiting for this tab to die.
+  Chrome 156 to 158 need one more step. A connection that is closed but still
+  runs a transaction, or a second open connection of the page, holds the
+  upgrade of an older tab, and a later `indexedDB.open` of the name then never
+  gets an answer in any tab. So the page keeps every connection it opens per
+  name (`indexed_db_connections.dart`), counts each transaction on them, and
+  closes all of a name's connections at the first `versionchange`. An open of
+  the name waits until no closed connection runs a transaction, then one turn
+  of the event loop; with nothing closed it waits for nothing. Chrome 150 and
+  159 do not need the wait.
 - **A deleted volume's database is removed by tombstone, never waited
   for.** `IDBFactory.deleteDatabase` stays pending while any connection to
   the database is open, and an engine may hold one for as long as the tab
@@ -1641,6 +1650,12 @@ Three rules govern how that schema moves and how tabs share it:
   tombstone first and removes it in the transaction that puts the
   destination's record, holding the copy lock `cellar c <db> <database>` until
   then (see [Volumes](#volumes)).
+- **A format change an open older tab must not work on raises the schema.**
+  A tab reads the `format` row only when it opens, so a format major that the
+  older tab would misread opens at a higher `indexedDbSchemaVersion`, and the
+  raise is what closes the older tab and tells its app. Each such major's row
+  in `tool/formats.yaml` names its `schema`; `indexed_db_schema_guard_test.dart`
+  checks that the schemas rise with the majors and end at the constant.
 
 ---
 

@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
+import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
 import 'package:cellar/src/core/crc32.dart';
@@ -75,6 +76,22 @@ abstract interface class OldObjectsHost {
     T Function(OldTx tx) body, {
     bool counts = false,
   });
+
+  /// The connection count now, once the store is open: a write notes it before
+  /// its first part.
+  Future<int> noteConnection(String key);
+
+  /// Runs [proceed] inside a commit's transaction, counting the parts of
+  /// [generation] first when the store was reopened since [noted]; fewer than
+  /// [partCount] fails the transaction.
+  void partsKept(
+    OldTx tx,
+    String key,
+    String generation,
+    int partCount,
+    int noted,
+    void Function() proceed,
+  );
 
   /// A fresh random generation token.
   String newToken();
@@ -158,7 +175,8 @@ final class OldObjectsEngine {
 
   Future<OldObject?> _findWith(OldObjectReader reader, String key) async {
     final db = await _host.rungDatabase(key);
-    final tx = db.transaction(
+    final tx = transactionOn(
+      db,
       [for (final space in reader.spaces) space.toJS].toJS,
       'readonly',
     );
@@ -473,6 +491,7 @@ final class OldObjectsEngine {
         token = null;
         return OldMove.changed;
       }
+      final noted = await _host.noteConnection(key);
       final crc = Crc32();
       var size = 0;
       var partCount = 0;
@@ -531,7 +550,7 @@ final class OldObjectsEngine {
         await _host.rungWrite<void>(
           [indexedDbObjectsStore, ...reader.spaces],
           key,
-          (tx) {
+          (tx) => _host.partsKept(tx, key, token!, partCount, noted, () {
             final objects = tx.store(indexedDbObjectsStore);
             tx.read(objects.get(key.toJS), (existing) {
               if (existing != null) {
@@ -562,7 +581,7 @@ final class OldObjectsEngine {
                 reader.reclaim(readerTx, first);
               });
             });
-          },
+          }),
           counts: false,
         );
         committed = true;

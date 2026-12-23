@@ -15,6 +15,7 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
+import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/layout/indexed_db_ranges.dart';
 import 'package:cellar/src/core/errors.dart'
@@ -45,7 +46,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   Future<bool> holdsAny(web.IDBDatabase db) async {
-    final tx = db.transaction(indexedDbFrom1FilesStore.toJS, 'readonly');
+    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final count = await _one(tx.objectStore(indexedDbFrom1FilesStore).count());
     final files =
         _wholeNumberOf(count?.dartify()) ?? (count! as JSNumber).toDartInt;
@@ -108,7 +109,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     String? after,
     required int limit,
   }) async {
-    final tx = db.transaction(indexedDbFrom1FilesStore.toJS, 'readonly');
+    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final range = keysUnder(prefix, after: after);
     final request = tx.objectStore(indexedDbFrom1FilesStore).openCursor(range);
     final done = Completer<({List<OldObject> objects, String? next})>();
@@ -238,7 +239,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     final whole = start == 0 && end == null;
     final stop = min(end ?? object.size, object.size);
     if (object.proof.startsWith('p|')) {
-      final tx = db.transaction(indexedDbFrom1FilesStore.toJS, 'readonly');
+      final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
       final raw = await _one(
         tx.objectStore(indexedDbFrom1FilesStore).get(object.key.toJS),
       );
@@ -378,7 +379,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   Future<List<String>> unknownKeys(web.IDBDatabase db) async {
-    final tx = db.transaction(indexedDbFrom1FilesStore.toJS, 'readonly');
+    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final request = tx.objectStore(indexedDbFrom1FilesStore).openCursor();
     final done = Completer<List<String>>();
     final out = <String>[];
@@ -413,7 +414,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     int generation,
     int index,
   ) async {
-    final tx = db.transaction(indexedDbFrom1FilesStore.toJS, 'readonly');
+    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final raw = await _one(
       tx
           .objectStore(indexedDbFrom1FilesStore)

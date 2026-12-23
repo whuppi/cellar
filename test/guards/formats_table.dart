@@ -57,10 +57,15 @@ class FormatRow {
     required this.fixtures,
     required this.allowedImports,
     required this.stillCurrent,
+    this.schema,
   });
 
   final String owner;
   final int number;
+
+  /// For an indexed_db format, the database version its major opens at; null
+  /// for every other owner.
+  final int? schema;
 
   /// The release tag whose real code writes this format, or null while no
   /// release tag holds it.
@@ -190,16 +195,22 @@ FormatRow _row(Object? value, int index) {
     'fixtures',
     'allowed_imports',
     'still_current',
+    'schema',
   }, where);
   final number = map['number'];
   if (number is! int) throw FormatException('$where.number must be an int');
   if (!map.containsKey('tag')) {
     throw FormatException('$where.tag is required: a tag name, or null');
   }
+  final schema = map['schema'];
+  if (schema != null && schema is! int) {
+    throw FormatException('$where.schema must be an int, or absent');
+  }
   return FormatRow(
     owner: _string(map['owner'], '$where.owner'),
     number: number,
     tag: _nullableString(map['tag'], '$where.tag'),
+    schema: schema as int?,
     mark: _string(map['mark'], '$where.mark'),
     reason: _text(map['reason'], '$where.reason'),
     reader: _nullableString(map['reader'], '$where.reader'),

@@ -9,7 +9,8 @@ enum StoreAccess {
   /// to let go.
   heldByOlderBuild,
 
-  /// A newer build has upgraded the database, which this build refuses.
+  /// A newer build has upgraded the database, which this build refuses. The
+  /// app reloads the page to use the store again.
   supersededByNewerBuild,
 }
 

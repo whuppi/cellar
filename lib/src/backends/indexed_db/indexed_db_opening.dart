@@ -59,8 +59,8 @@ final class IndexedDbOpening {
   int _watchers = 0;
 
   /// Whether a live backend waits for this request or sent it, or a listener
-  /// of the store's changes is subscribed. Without an owner an upgrade is
-  /// aborted, so nothing runs on a store nobody still uses.
+  /// of the store's changes is subscribed. Without an owner a database
+  /// that does not exist yet is not made.
   bool get hasOwner => _owners.isNotEmpty || _watchers > 0;
 
   /// Makes [owner], a live backend, an owner until [disown].
@@ -319,6 +319,8 @@ final class _NameAccess {
   int _listeners = 0;
   IndexedDbOpening? _entry;
   void Function()? _forward;
+  IncompatibleStoreError? _superseded;
+  Future<void>? _probing;
 
   Stream<StoreAccess> get changes => _changes.stream;
 
@@ -335,6 +337,44 @@ final class _NameAccess {
   }
 
   Future<void> close() => _changes.close();
+}
+
+/// The refusal of [databaseName] once a newer build has upgraded it in this
+/// page, or null. It is kept for good: every later call of the name is refused
+/// with it, and sends no open request.
+IncompatibleStoreError? supersededOf(String databaseName) =>
+    _names[databaseName]?._superseded;
+
+/// The access of [databaseName] as a backend reports it now.
+StoreAccess accessOfName(String databaseName) {
+  if (supersededOf(databaseName) != null) {
+    return StoreAccess.supersededByNewerBuild;
+  }
+  return pendingOpenOf(databaseName)?.access ?? StoreAccess.free;
+}
+
+/// Records that a newer build holds [databaseName], refused with [error], and
+/// tells each listener once. The first to learn it sets it; later ones are
+/// no-ops.
+void supersede(String databaseName, IncompatibleStoreError error) {
+  final name = _nameAccessOf(databaseName);
+  if (name._superseded != null) return;
+  name._superseded = error;
+  name._changes.add(StoreAccess.supersededByNewerBuild);
+}
+
+/// Whether a listener of the changes of [databaseName] is subscribed.
+bool hasListenersOf(String databaseName) =>
+    (_names[databaseName]?._listeners ?? 0) > 0;
+
+/// The probe pending for [databaseName], or null when nothing is being asked.
+Future<void>? probingOf(String databaseName) => _names[databaseName]?._probing;
+
+/// Runs [probe] for [databaseName], or joins the probe already pending for it:
+/// the probes of one name run one at a time.
+Future<void> probeName(String databaseName, Future<void> Function() probe) {
+  final name = _nameAccessOf(databaseName);
+  return name._probing ??= probe().whenComplete(() => name._probing = null);
 }
 
 /// Closes the changes of every database name and forgets the registry, for

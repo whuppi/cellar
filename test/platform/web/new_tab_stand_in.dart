@@ -135,3 +135,52 @@ final class SlowUpgrade {
     unawaited(_replies.close());
   }
 }
+
+const _newerScript = r'''
+self.onmessage = (event) => {
+  const request = indexedDB.open(event.data, 3);
+  request.onsuccess = () => {
+    self.postMessage('success');
+    request.result.close();
+  };
+  request.onerror = () => self.postMessage('error');
+};
+''';
+
+const _deleteScript = r'''
+self.onmessage = (event) => {
+  const request = indexedDB.deleteDatabase(event.data);
+  request.onsuccess = () => self.postMessage('success');
+  request.onerror = () => self.postMessage('error');
+};
+''';
+
+/// Runs [script] once on [databaseName] in its own tab, and completes when it
+/// reports success.
+Future<void> _runOnce(String script, String databaseName, String label) async {
+  final reply = Completer<String>();
+  final worker = _newWorker(script, (String message) {
+    if (!reply.isCompleted) reply.complete(message);
+  });
+  worker.postMessage(databaseName.toJS);
+  try {
+    final outcome = await reply.future.boundedStep(
+      const Duration(seconds: 20),
+      label,
+    );
+    if (outcome != 'success') throw StateError('$label: $outcome');
+  } finally {
+    worker.terminate();
+  }
+}
+
+/// A newer build's tab: it upgrades [databaseName] to version 3 and closes.
+Future<void> upgradeToNewer(String databaseName) => _runOnce(
+  _newerScript,
+  databaseName,
+  'the newer tab upgrades $databaseName',
+);
+
+/// Another tab deletes [databaseName].
+Future<void> deleteInOtherTab(String databaseName) =>
+    _runOnce(_deleteScript, databaseName, 'another tab deletes $databaseName');

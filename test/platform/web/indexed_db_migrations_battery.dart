@@ -2266,6 +2266,19 @@ final class _NullLockHost implements OldObjectsHost {
   }) async => _write();
 
   @override
+  Future<int> noteConnection(String key) async => _write();
+
+  @override
+  void partsKept(
+    OldTx tx,
+    String key,
+    String generation,
+    int partCount,
+    int noted,
+    void Function() proceed,
+  ) => _write();
+
+  @override
   String newToken() => '0123456789abcdef';
 
   @override

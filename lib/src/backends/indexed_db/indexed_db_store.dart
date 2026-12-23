@@ -24,8 +24,7 @@ final class _IndexedDbStoreAccess implements StoreAccessReporter {
   final _RawIndexedDbBackend _raw;
 
   @override
-  StoreAccess get access =>
-      pendingOpenOf(_raw.databaseName)?.access ?? StoreAccess.free;
+  StoreAccess get access => accessOfName(_raw.databaseName);
 
   @override
   Stream<StoreAccess> get changes => accessChangesOf(_raw.databaseName);
@@ -119,6 +118,9 @@ class _RawIndexedDbBackend
   /// The commits of this instance that have completed and were counted.
   int _own = 0;
 
+  /// The connections this backend has opened, counted where [_db] is set.
+  int _connections = 0;
+
   final StoredBytesEmitter _reports = StoredBytesEmitter();
   final KeyQueue _queue = KeyQueue();
   final Map<String, _Lease> _leases = {};
@@ -147,9 +149,10 @@ class _RawIndexedDbBackend
       opening.disown(this);
     }
     _ownerOf.clear();
-    await background.idle;
-    _db?.close();
+    final open = _db;
+    if (open != null) connectionClosed(open);
     _db = null;
+    await background.idle;
   }
 
   /// [future], or the disposed error once this backend is disposed. A call
@@ -189,14 +192,17 @@ class _RawIndexedDbBackend
 
   /// Completes when the store is open for this backend, sending the open when
   /// nothing is pending and none is connected, as the first call does; throws
-  /// its [StoreHeldError] or the disposed error (see [StoreAccessReporter]).
+  /// its [StoreHeldError], its [IncompatibleStoreError] or the disposed error
+  /// (see [StoreAccessReporter]).
   Future<void> readyForOpen() async {
     checkNotDisposed();
     try {
       await _getDb(_openFailure);
     } catch (error, stack) {
       // Any other failure is reported by the first operation, as before.
-      if (error is StoreHeldError || isDisposed) {
+      if (error is StoreHeldError ||
+          error is IncompatibleStoreError ||
+          isDisposed) {
         Error.throwWithStackTrace(error, stack);
       }
     }
@@ -239,6 +245,8 @@ class _RawIndexedDbBackend
     StorageError Function(Object? failure) failed,
   ) async {
     checkNotDisposed();
+    final refusal = supersededOf(_databaseName);
+    if (refusal != null) throw refusal;
     if (_db != null) return _db!;
     // A request of this database that another backend holds is waited for:
     // it ends with the store open or refused, and this call then sends its
@@ -276,6 +284,7 @@ class _RawIndexedDbBackend
   ) async {
     opening.own(this);
     _ownerOf.add(opening);
+    await awaitClosedConnections(_databaseName);
     final completer = Completer<web.IDBDatabase>();
     final web.IDBOpenDBRequest request;
     try {
@@ -288,9 +297,13 @@ class _RawIndexedDbBackend
       completer,
       failed,
       (web.IDBVersionChangeEvent event) {
-        // Without an owner nothing is left to open the store for: the upgrade
-        // is aborted, so the database keeps its version.
-        if (!opening.hasOwner) {
+        // Without an owner nothing is left to open the store for, so a
+        // database that did not exist is not made. An upgrade of an existing
+        // one commits all the same, and its success closes the connection:
+        // the steps only add to the schema, and Chrome 158 loses the page's
+        // IndexedDB when such an upgrade is aborted while another open of the
+        // database waits.
+        if (event.oldVersion == 0 && !opening.hasOwner) {
           request.transaction?.abort();
           return;
         }
@@ -314,26 +327,31 @@ class _RawIndexedDbBackend
 
     request.onsuccess = ((web.Event event) {
       final db = request.result as web.IDBDatabase;
-      _closeOnVersionChange(db, onClosed: () => _db = null);
+      connectionOpened(_databaseName, db, onVersionChange: _afterVersionChange);
       unawaited(() async {
         try {
           await _checkFormatMark(db);
           // A backend disposed while its request ran keeps no connection.
           if (isDisposed) {
-            db.close();
+            connectionClosed(db);
             if (!completer.isCompleted) {
               completer.completeError(disposedError());
             }
             return;
           }
           _db = db;
+          _connections++;
+          db.onclose = ((web.Event event) {
+            connectionClosed(db);
+            if (identical(_db, db)) _afterVersionChange();
+          }).toJS;
           if (!_operationStarted) {
             _operationStarted = true;
             onFirstOperation?.call();
           }
           if (!completer.isCompleted) completer.complete(db);
         } catch (error, stack) {
-          db.close();
+          connectionClosed(db);
           if (!completer.isCompleted) {
             completer.completeError(
               error is StorageError || error is StateError
@@ -351,6 +369,7 @@ class _RawIndexedDbBackend
       if (_jsErrorName(failure) == 'VersionError') {
         unawaited(
           _newerStoreError().then((error) {
+            supersede(_databaseName, error);
             if (!completer.isCompleted) completer.completeError(error);
           }),
         );
@@ -362,10 +381,38 @@ class _RawIndexedDbBackend
     return completer.future;
   }
 
+  /// A newer build's upgrade closed this connection. Asks what became of the
+  /// database, unless this backend is disposed and no listener is left.
+  void _afterVersionChange() {
+    _db = null;
+    if (isDisposed && !hasListenersOf(_databaseName)) return;
+    unawaited(probeName(_databaseName, _probeAfterClose));
+  }
+
+  /// Opens the database without a version, which queues behind the upgrade. A
+  /// version above this build's supersedes the name. A deleted database opens
+  /// at version 0 and that open is aborted, so the probe never makes it.
+  Future<void> _probeAfterClose() async {
+    if (supersededOf(_databaseName) != null) return;
+    final found = await _openedVersion();
+    if (found == null || found <= indexedDbSchemaVersion) return;
+    supersede(
+      _databaseName,
+      newerIndexedDbSchemaError(
+        found: found,
+        opensNewest: indexedDbSchemaVersion,
+      ),
+    );
+  }
+
   /// The refusal for a store newer than this build: `found` is the database's
   /// version, read by opening it without a version. A browser that says
   /// nothing gets the first version above this build's.
   Future<IncompatibleStoreError> _newerStoreError() async {
+    // A probe already pending or done answers for the name: one probe, not two.
+    await probingOf(_databaseName)?.catchError((Object _) {});
+    final known = supersededOf(_databaseName);
+    if (known != null) return known;
     final found = await _openedVersion();
     return newerIndexedDbSchemaError(
       found: found ?? indexedDbSchemaVersion + 1,
@@ -374,6 +421,7 @@ class _RawIndexedDbBackend
   }
 
   Future<int?> _openedVersion() async {
+    await awaitClosedConnections(_databaseName);
     final completer = Completer<int?>();
     final web.IDBOpenDBRequest request;
     try {
@@ -387,8 +435,9 @@ class _RawIndexedDbBackend
     }).toJS;
     request.onsuccess = ((web.Event _) {
       final db = request.result as web.IDBDatabase;
+      connectionOpened(_databaseName, db, onVersionChange: () {});
       final version = db.version;
-      db.close();
+      connectionClosed(db);
       if (!completer.isCompleted) completer.complete(version);
     }).toJS;
     request.onerror = ((web.Event _) {
@@ -437,6 +486,39 @@ class _RawIndexedDbBackend
     return mapped;
   }
 
+  /// Runs [run], a read or a change of this database. A newer build's upgrade
+  /// closes the connection at any moment, and what fails then fails with the
+  /// browser's words for a closed connection. So a failure that is no refusal
+  /// of the operation's own waits for what became of the database, for the
+  /// wait of a held store at most, and is the newer build's refusal when that
+  /// is the answer.
+  Future<T> _unlessSuperseded<T>(Future<T> Function() run) async {
+    try {
+      return await run();
+    } catch (error, stack) {
+      final unclear =
+          error is! StorageError ||
+          error is ReadError ||
+          (error is WriteError && error is! StorageFullError);
+      if (unclear) {
+        final probing = probingOf(_databaseName);
+        final wait = heldStoreWait;
+        if (probing != null) {
+          await _untilDisposed(
+            wait == null ? probing : probing.timeout(wait, onTimeout: () {}),
+          );
+        }
+        final refusal = supersededOf(_databaseName);
+        if (refusal != null) Error.throwWithStackTrace(refusal, stack);
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// [_readTyped] of this database (see [_unlessSuperseded]).
+  Future<T> _reading<T>(String key, Future<T> Function() body) =>
+      _unlessSuperseded(() => _readTyped(key, body));
+
   /// Runs [body] in one read-write transaction over [stores] of this
   /// bucket's database and completes when the transaction has committed.
   /// [key] names the object the write is for, in the errors.
@@ -451,6 +533,24 @@ class _RawIndexedDbBackend
     bool counts = true,
     bool marks = true,
     void Function()? onCommitted,
+  }) => _unlessSuperseded(
+    () => _writeOnce(
+      stores,
+      key,
+      body,
+      counts: counts,
+      marks: marks,
+      onCommitted: onCommitted,
+    ),
+  );
+
+  Future<T> _writeOnce<T>(
+    List<String> stores,
+    String key,
+    T Function(_WriteTx tx) body, {
+    required bool counts,
+    required bool marks,
+    required void Function()? onCommitted,
   }) async {
     final db = await _getDb((failure) => _writeFailed(key, failure));
     final writeMark = marks && !_formatMarked;
@@ -499,6 +599,48 @@ class _RawIndexedDbBackend
     return result;
   }
 
+  /// The connection count now, once the connection is open: a write notes it
+  /// before its first part.
+  @override
+  Future<int> noteConnection(String key) async {
+    await _getDb((failure) => _writeFailed(key, failure));
+    return _connections;
+  }
+
+  /// Runs [proceed] inside a commit's transaction. A commit on a connection
+  /// other than the one [noted] names first counts the parts of [generation]:
+  /// the store may have been deleted under the write, so fewer than [partCount]
+  /// fails the transaction and no record names parts that are gone.
+  @override
+  void partsKept(
+    OldTx tx,
+    String key,
+    String generation,
+    int partCount,
+    int noted,
+    void Function() proceed,
+  ) {
+    if (noted == _connections) {
+      proceed();
+      return;
+    }
+    tx.read(
+      tx.store(indexedDbPartsStore).count(_generationRange(key, generation)),
+      (found) {
+        if ((found! as JSNumber).toDartInt < partCount) {
+          tx.fail(
+            WriteError(
+              key,
+              cause: 'the store was deleted while the object was written',
+            ),
+          );
+          return;
+        }
+        proceed();
+      },
+    );
+  }
+
   /// Whether this instance has read or written the current format mark.
   bool _formatMarked = false;
 
@@ -528,7 +670,7 @@ class _RawIndexedDbBackend
   Future<void> _checkFormatMark(web.IDBDatabase db) async {
     final JSAny? raw;
     try {
-      final tx = db.transaction(indexedDbReservedStore.toJS, 'readonly');
+      final tx = transactionOn(db, indexedDbReservedStore.toJS, 'readonly');
       raw = await _readRequest(
         tx.objectStore(indexedDbReservedStore).get(indexedDbFormatKey.toJS),
         '',
@@ -636,9 +778,11 @@ class _RawIndexedDbBackend
 
   Future<_ParsedRecord?> _readRecord(String key) => _reading(key, () async {
     final db = await _getDbToRead(key);
-    final store = db
-        .transaction(indexedDbObjectsStore.toJS, 'readonly')
-        .objectStore(indexedDbObjectsStore);
+    final store = transactionOn(
+      db,
+      indexedDbObjectsStore.toJS,
+      'readonly',
+    ).objectStore(indexedDbObjectsStore);
     final raw = await _readRequest(store.get(key.toJS), key);
     return raw == null ? null : _parseRecord(key, raw);
   });
@@ -731,6 +875,7 @@ class _RawIndexedDbBackend
     }
 
     try {
+      final noted = await noteConnection(key);
       await for (final chunk in byteStream) {
         if (chunk.isEmpty) continue;
         var offset = 0;
@@ -767,6 +912,7 @@ class _RawIndexedDbBackend
             metadata: options.metadata,
             agedFrom: options.agedFrom,
             options: options,
+            noted: noted,
           );
           replaced = committed.replaced;
           committedBefore = committed.before;
@@ -853,7 +999,7 @@ class _RawIndexedDbBackend
     final db = await _getDbToRead(key);
     final ancestors = keyAncestors(key);
     final prefix = '$key/';
-    final tx = db.transaction(indexedDbObjectsStore.toJS, 'readonly');
+    final tx = transactionOn(db, indexedDbObjectsStore.toJS, 'readonly');
     final objects = tx.objectStore(indexedDbObjectsStore);
     final counts = [for (final a in ancestors) objects.count(a.toJS)];
     final cursorReq = objects.openKeyCursor(keysUnder(prefix));
@@ -948,6 +1094,7 @@ class _RawIndexedDbBackend
     required Map<String, String> metadata,
     required DateTime? agedFrom,
     required WriteOptions options,
+    required int noted,
   }) async {
     _ParsedRecord? replaced;
     var before = 0;
@@ -955,7 +1102,7 @@ class _RawIndexedDbBackend
     await _write(
       [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
       key,
-      (tx) {
+      (tx) => partsKept(tx, key, token, partCount, noted, () {
         final objects = tx.store(indexedDbObjectsStore);
         tx.read(objects.get(key.toJS), (currentRaw) {
           final current = currentRaw == null
@@ -1031,7 +1178,7 @@ class _RawIndexedDbBackend
             rung.recordIn(tx, key, whenOld);
           }
         });
-      },
+      }),
       counts: !isStateKey(key),
     );
     return (replaced: replaced, before: before);
@@ -1191,7 +1338,8 @@ class _RawIndexedDbBackend
     if (locks == null) return;
     final orphans = await _reading('', () async {
       final db = await _getDbToRead('');
-      final tx = db.transaction(
+      final tx = transactionOn(
+        db,
         [indexedDbObjectsStore.toJS, indexedDbPartsStore.toJS].toJS,
         'readonly',
       );
@@ -1284,7 +1432,8 @@ class _RawIndexedDbBackend
   Future<({_ParsedRecord? record, List<web.Blob> parts, bool complete})>
   _readUnderLease(String key, _ParsedRecord first) => _reading(key, () async {
     final db = await _getDbToRead(key);
-    final tx = db.transaction(
+    final tx = transactionOn(
+      db,
       [indexedDbObjectsStore.toJS, indexedDbPartsStore.toJS].toJS,
       'readonly',
     );
@@ -1496,9 +1645,11 @@ class _RawIndexedDbBackend
     await ensureOlder();
     return _reading(key, () async {
       final db = await _getDbToRead(key);
-      final store = db
-          .transaction(indexedDbObjectsStore.toJS, 'readonly')
-          .objectStore(indexedDbObjectsStore);
+      final store = transactionOn(
+        db,
+        indexedDbObjectsStore.toJS,
+        'readonly',
+      ).objectStore(indexedDbObjectsStore);
       final result = await _readRequest(store.count(key.toJS), key);
       final found =
           wholeNumberOf(result?.dartify()) ?? (result! as JSNumber).toDartInt;
@@ -1746,31 +1897,33 @@ class _RawIndexedDbBackend
       final oldSpaces = [
         for (final reader in indexedDbReaders) ...reader.spaces,
       ];
-      await _commit<void>(
-        db,
-        [
-          ...[
-            indexedDbObjectsStore,
-            indexedDbPartsStore,
-            indexedDbReservedStore,
+      await _unlessSuperseded(
+        () => _commit<void>(
+          db,
+          [
+            ...[
+              indexedDbObjectsStore,
+              indexedDbPartsStore,
+              indexedDbReservedStore,
+            ],
+            ...oldSpaces,
           ],
-          ...oldSpaces,
-        ],
-        '',
-        (tx) {
-          tx.clear(indexedDbObjectsStore);
-          tx.clear(indexedDbReservedStore);
-          tx.put(
-            indexedDbReservedStore,
-            _formatMark(),
-            indexedDbFormatKey.toJS,
-          );
-          for (final space in oldSpaces) {
-            tx.clear(space);
-          }
-        },
-        durability: _durability,
-        failed: _writeFailed,
+          '',
+          (tx) {
+            tx.clear(indexedDbObjectsStore);
+            tx.clear(indexedDbReservedStore);
+            tx.put(
+              indexedDbReservedStore,
+              _formatMark(),
+              indexedDbFormatKey.toJS,
+            );
+            for (final space in oldSpaces) {
+              tx.clear(space);
+            }
+          },
+          durability: _durability,
+          failed: _writeFailed,
+        ),
       );
     } finally {
       _reports.unknown('');
@@ -1944,7 +2097,8 @@ class _RawIndexedDbBackend
       final rung = _older;
       final db = await _getDbToRead(prefix);
       final stores = [indexedDbObjectsStore, ...?rung?.spaces];
-      final tx = db.transaction(
+      final tx = transactionOn(
+        db,
         [for (final store in stores) store.toJS].toJS,
         'readonly',
       );
@@ -2043,6 +2197,7 @@ class _RawIndexedDbBackend
     required DateTime writtenAt,
     required int partCount,
     required String? crc32,
+    required int noted,
   }) async {
     _ParsedRecord? replaced;
     var before = 0;
@@ -2050,7 +2205,7 @@ class _RawIndexedDbBackend
     await _write(
       [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
       destKey,
-      (tx) {
+      (tx) => partsKept(tx, destKey, token, partCount, noted, () {
         final objects = tx.store(indexedDbObjectsStore);
         tx.read(objects.get(destKey.toJS), (currentRaw) {
           final current = currentRaw == null
@@ -2102,7 +2257,7 @@ class _RawIndexedDbBackend
             rung.recordIn(tx, destKey, whenOld);
           }
         });
-      },
+      }),
       counts: !isStateKey(destKey),
     );
     return (replaced: replaced, before: before);
@@ -2138,6 +2293,7 @@ class _RawIndexedDbBackend
       final put = <int>[];
       try {
         await _precheckDest(destKey);
+        final noted = await noteConnection(destKey);
         var partCount = 0;
         for (var offset = 0; offset < bytes.length; offset += _partSize) {
           final end = min(offset + _partSize, bytes.length);
@@ -2161,6 +2317,7 @@ class _RawIndexedDbBackend
               writtenAt: old.lastModified,
               partCount: partCount,
               crc32: null,
+              noted: noted,
             );
             replaced = committed.replaced;
             _reports.changed(
@@ -2203,6 +2360,7 @@ class _RawIndexedDbBackend
     final put = <int>[];
     try {
       await _precheckDest(destKey);
+      final noted = await noteConnection(destKey);
       for (var i = 0; i < v.parts.length; i++) {
         put.add(i);
         await _putPartBlob(destKey, token, i, await _ownedPart(v.parts[i]));
@@ -2222,6 +2380,7 @@ class _RawIndexedDbBackend
             writtenAt: v.record.writtenAt,
             partCount: v.record.partCount,
             crc32: v.record.crc32,
+            noted: noted,
           );
           replaced = committed.replaced;
           _reports.changed(
@@ -2462,7 +2621,7 @@ class _RawIndexedDbBackend
 
   Future<web.IDBObjectStore> _readStoreNamed(String name, String key) async {
     final db = await _getDbToRead(key);
-    return db.transaction(name.toJS, 'readonly').objectStore(name);
+    return transactionOn(db, name.toJS, 'readonly').objectStore(name);
   }
 
   @override
@@ -2557,7 +2716,7 @@ class _RawIndexedDbBackend
   @override
   Future<Uint8List> readParts(String key, String token, int partCount) async {
     final db = await _getDbToRead(key);
-    final tx = db.transaction(indexedDbPartsStore.toJS, 'readonly');
+    final tx = transactionOn(db, indexedDbPartsStore.toJS, 'readonly');
     final store = tx.objectStore(indexedDbPartsStore);
     final requests = [
       for (var i = 0; i < partCount; i++)
