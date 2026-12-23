@@ -128,7 +128,7 @@ Two organizational concepts. Everything else is a feature attached to them.
 
 ### Keys
 
-Keys are a grammar, not file paths: `/`-separated segments of `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No traversal, no leading/trailing or doubled `/`, nothing Windows-unsafe. The same key works on every backend, and `validateKey` / `validatePrefix` are exported so you can pre-check user input.
+Keys are a grammar, not file paths: `/`-separated segments of `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No traversal, no leading/trailing or doubled `/`, nothing Windows-unsafe. The same key works on every backend, and `validateKey` / `validatePrefix` are exported so you can pre-check user input. Letter case counts on every platform: `photos/a` and `Photos/a` are two objects. The file that holds an object has a name that cellar makes from the key, so never build a file path from a key: `materialize` gives you a path that other code can open.
 
 Two more rules apply to every key, and they are the same on every platform. A segment may not end in `.meta.json` or contain `.cellar_write.` or `.cellar_tombstone.`, because on the filesystem cellar keeps its own files under those names, so every operation that takes a key refuses such a key with `InvalidKeyError`, reads and deletes included. A key with one of these segments is not a key. And a key cannot be both an object and a folder of other objects: while `albums/summer` is an object, `albums/summer/1` is refused, and the other way round (`KeyConflictError`, naming both keys). An object lives at its key's path, and a path is a file or a folder, never both. Overwriting is fine, a key is free again after you delete the object in the way, and a web store that an earlier version filled with both keys keeps working for both.
 
@@ -963,7 +963,7 @@ Plain `throw`s are reserved for programmer error — `StateError` for using a di
 
 ## Going back to an older build
 
-**Going back to an older build.** A build with an older cellar 2 either opens a store that a newer cellar 2 has used, or refuses it with one error. Either way nothing is lost, and from one release to the one before it, it always opens. Going back to cellar 1.0.0 is not supported: in a browser it cannot use the store, and elsewhere it lists cellar's own files among yours and counts their size, so a size limit there may delete more of your objects than it would. Nothing of cellar's and no volume is changed, and moving forward again finds everything else.
+**Going back to an older build.** A build with an older cellar 2 either opens a store that a newer cellar 2 has used, or refuses it with one error. Either way nothing is lost, and from one release to the one before it, it always opens. Going back to cellar 1.0.0 is not supported: in a browser it cannot use the store, and elsewhere it lists cellar's own files among yours and counts their size, so a size limit there may delete more of your objects than it would. It does not find an object whose key holds a capital letter, and it never deletes one. Nothing of cellar's and no volume is changed, and moving forward again finds everything else.
 
 ---
 

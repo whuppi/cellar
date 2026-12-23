@@ -73,7 +73,7 @@ Each section covers one release that broke something, newest first; a release th
 
 ## From 1.0.0 to 2.0.0
 
-2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `ObjectEncryptor` implements, and changes what a failed read or write throws. Stored data is not touched: every directory name, IndexedDB database and store name, metadata key and sidecar filename reads byte-for-byte as before, so no data migration runs. 1.0.0-dev.0 writes the same format as 1.0.0, so its stores open the same way. Ten ideas changed shape:
+2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `ObjectEncryptor` implements, and changes what a failed read or write throws. Your stored data stays readable, and no object is rewritten by the upgrade itself. On the filesystem the first open renames the files whose keys hold a capital letter ([Files on disk](#files-on-disk)); on web the first open upgrades the database in place. 1.0.0-dev.0 writes the same format as 1.0.0, so its stores open the same way. Twelve ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
 2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`.
@@ -86,6 +86,7 @@ Each section covers one release that broke something, newest first; a release th
 9. [Materialized files](#materialized-files): `MaterializedFile.localPath` is `path` of a `MaterializedFile` on native and `uri` on every platform.
 10. [Other renames](#other-renames): the stored thing is an object (`FileNotFoundError`, `CorruptedFileError`, `FileEncryptor`), and `updateMetadata`, `totalSize`, `StorageScope.key` and `prefix`, `IndexedDbBackend(dbName:)`, `Cellar.close` and `MaterializedFile.release` have new names.
 11. [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors): the chunk layer is gone in favour of the part-store kit, and `StoreOpenError`, `IncompatibleStoreError`, `ChunkedBackendUpgrade` and the format marks arrive.
+12. [Files on disk](#files-on-disk): `aA` and `aa` are two objects on every system, and a file's name on the disk is no longer the key.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed in 2.0.0](#renamed-in-200).
 
@@ -308,7 +309,7 @@ await cellar.write('docs/report', bytes, metadata: {'revision': '3'});
 
 ### Keys of more than 320 characters
 
-A key may have at most 320 characters, counted with a scope's prefix. A call that would create a longer key now throws `KeyTooLongError` before anything is written. Keys that 1.0.0 stored longer keep working: they can be read, listed, deleted and overwritten, and the source of a copy or move may be one of them. Copy such a key to a short one to rename it. Nothing in your store is changed by the upgrade, and no key is refused on open.
+A key may have at most 320 characters, counted with a scope's prefix. A call that would create a longer key now throws `KeyTooLongError` before anything is written. Keys that 1.0.0 stored longer keep working: they can be read, listed, deleted and overwritten, and the source of a copy or move may be one of them. Move such a key to a short one to rename it. No key is refused when the store opens.
 
 ### Keys
 
@@ -705,6 +706,32 @@ A handle of `materialize` on web is now a Blob URL of a file in the browser's or
   or leave `checksum` off for a bucket that other programs write.
 - **The metadata file of an object with no metadata.** Every object on the filesystem now has a metadata file, even one with no metadata, and a clear of metadata writes it again rather than removing it. A 1.0.0 object gains its file at its next write. Its reads and its metadata are the same.
 - **The etag.** On the filesystem an etag is an opaque token of `r` and 32 lowercase hex digits, written with every commit. An object written by 1.0.0 has a time-form etag until its next write, so an `ifMatch` taken from 1.0.0 fails once. Compare etags for equality only.
+
+### Files on disk
+
+This section is about native platforms. On web nothing here applies: IndexedDB always kept `aA` and `aa` apart.
+
+In 1.0.0 the path of an object's file was its key. macOS, Windows and Android's shared storage treat `aA` and `aa` as one file, so on those systems a write of one key replaced the object of the other, with no error. Now every key has a file name of its own on every system: a capital is stored as `!` and the small letter, so `Photos/IMG_1.JPG` is the file `!photos/!i!m!g_1.!j!p!g`. The keys in your code stay as they are. Four things change without a compile error:
+
+**The first open takes longer, once.** The first operation on a bucket that 1.0.0 wrote renames every file whose key holds a capital letter, and every other operation waits for it. A Mac renames 20,000 objects in about 5 seconds; a slow phone needs longer. `onNotice` gets a message with the count before it starts, one every 5,000 names, and one at the end. When the app is closed in the middle, the next open continues. A name that the system refuses to rename (the disk is full, another program has the file open) keeps its old name: you can read, list and delete that object, a write of it tries the rename again, and so does each later open. A bucket with only small letters in its keys renames nothing.
+
+**Do not build a file path from a key.** Code that opened `<folder>/<key>` by itself does not find the file any more. Use `materialize`, which gives you a path whose last part is still the key's own name (`IMG_1.JPG`). On a filesystem without hard links the path is the stored file's own, with its stored name.
+
+Before:
+```dart
+nativeLib.open('${roots.persistent}/my_app/default/Photos/IMG_1.JPG');
+```
+After:
+```dart
+final photo = await cellar.materialize('Photos/IMG_1.JPG') as MaterializedFile;
+nativeLib.open(photo.path);
+// When the library has closed the file:
+await photo.dispose();
+```
+
+**A key must be spelled the same everywhere.** On macOS and Windows, 1.0.0 found the object `aA` when you asked for `AA`. Now `AA` is another key, and the read throws `ObjectNotFoundError`, as it always did on Linux, iOS and web. Search for keys that your code writes in one spelling and reads in another. Two keys that a 1.0.0 store had already merged into one file stay one object: the file does not say that there were two.
+
+**1.0.0 does not find these objects afterwards.** Going back to 1.0.0 is not supported. If a 1.0.0 build opens the store anyway, it does not find an object whose key holds a capital letter, and it does not delete it. What it writes is found by the next open of 2.0.0; where both wrote one key, the object that 1.0.0 wrote replaces the older one. Never run both versions on one store at the same time.
 
 ### Backends, leftovers and your own folder
 
