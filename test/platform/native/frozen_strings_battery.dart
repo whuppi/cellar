@@ -341,7 +341,8 @@ String _read(String relativePath) {
       '(the Makefile does).',
     );
   }
-  return file.readAsStringSync();
+  // A checkout on Windows may end the lines in another way.
+  return file.readAsStringSync().replaceAll('\r\n', '\n');
 }
 
 class _FixedKey implements EncryptionKeyResolver {
