@@ -42,6 +42,24 @@ final class _SameTimeReplacements extends ForwardingBackend {
   }
 }
 
+/// A store whose [readStream] fills one buffer again for each chunk it yields.
+final class _RefillsItsBuffer extends ForwardingBackend {
+  _RefillsItsBuffer(super.inner);
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    final body = await inner.read(key);
+    final buffer = Uint8List(100);
+    for (var at = 0; at < body.length; at += buffer.length) {
+      final end = at + buffer.length < body.length
+          ? at + buffer.length
+          : body.length;
+      buffer.setRange(0, end - at, body, at);
+      yield Uint8List.sublistView(buffer, 0, end - at);
+    }
+  }
+}
+
 /// A store whose first [readRange] runs [_replace] before it reads: the
 /// object is replaced between a listing's first look at it and its header read.
 final class _ReplacesOnFirstRange extends ForwardingBackend {
@@ -108,6 +126,22 @@ void runEncryptedBattery() {
         enc.readRange('a', start: 0, length: 4),
         throwsA(isA<ReadError>()),
       );
+    });
+
+    test('a streamed read over a store that fills one buffer again returns the '
+        'bytes', () async {
+      final backend = EncryptedBackend(
+        inner: _RefillsItsBuffer(InMemoryBackend()),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      final data = Uint8List.fromList([
+        for (var i = 0; i < 1000; i++) (i * 7 + i ~/ 256) & 0xFF,
+      ]);
+      await backend.write('k', data);
+      final got = BytesBuilder();
+      await backend.readStream('k').forEach(got.add);
+      expect(got.takeBytes(), data);
     });
 
     test('a range read of an unchanged object returns its bytes', () async {

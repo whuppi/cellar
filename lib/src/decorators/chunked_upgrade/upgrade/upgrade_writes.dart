@@ -199,7 +199,7 @@ final class UpgradeWrites {
     Stream<List<int>> byteStream,
     WriteOptions options,
   ) async {
-    final builder = BytesBuilder(copy: false);
+    final builder = BytesBuilder();
     await for (final chunk in byteStream) {
       builder.add(chunk);
       options.onProgress?.call(builder.length, null);

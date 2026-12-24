@@ -214,6 +214,7 @@ final Map<Fault, Set<String>> _table = {
   Fault.flipsBytes: {
     'round-trip write then read returns the same bytes',
     'round-trip writeStream then readStream returns the same bytes',
+    'round-trip a stream that fills one buffer again for each chunk stores the bytes each chunk had',
     'round-trip multi-chunk object round-trips (200 KiB)',
     'round-trip overwrite replaces the prior content',
   },
@@ -338,6 +339,9 @@ final Map<Fault, Set<String>> _table = {
     '$_k copy refuses the key of a folder of objects, naming both',
     '$_k copy names an object far below the key',
     '$_k copy names the nearest ancestor that is an object',
+  },
+  Fault.streamKeepsBuffer: {
+    'round-trip a stream that fills one buffer again for each chunk stores the bytes each chunk had',
   },
   Fault.failedStreamKeepsPartial: {
     'failed writeStream leaves the previous object fully intact',

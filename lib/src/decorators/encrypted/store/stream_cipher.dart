@@ -198,12 +198,10 @@ final class StreamCipher {
   }
 
   Uint8List _joined(Uint8List head, List<int> next) {
-    final bytes = next is Uint8List ? next : Uint8List.fromList(next);
-    if (head.isEmpty) return bytes;
-    return (BytesBuilder(copy: false)
-          ..add(head)
-          ..add(bytes))
-        .takeBytes();
+    // A copy: the store may fill its buffer again for the next chunk.
+    return Uint8List(head.length + next.length)
+      ..setAll(0, head)
+      ..setAll(head.length, next);
   }
 
   /// The encryption key of [key]: the one of the write's options, else the

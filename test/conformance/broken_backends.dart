@@ -87,6 +87,9 @@ enum Fault {
   /// object stores it anyway.
   keyRuleOff,
 
+  /// `writeStream` keeps the caller's chunk without copying it.
+  streamKeepsBuffer,
+
   /// A stream write that fails part-way stores the bytes it had read.
   failedStreamKeepsPartial,
 
@@ -704,7 +707,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
-    final got = BytesBuilder(copy: false);
+    final got = BytesBuilder(copy: fault != Fault.streamKeepsBuffer);
     final seq = ++_streamSeq;
     _latestStarted = seq;
     _fillsOpen++;

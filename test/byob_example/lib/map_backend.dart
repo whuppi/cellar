@@ -41,7 +41,7 @@ final class MapBackend with DisposeGuard implements StorageBackend {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
-    final builder = BytesBuilder(copy: false);
+    final builder = BytesBuilder();
     await for (final chunk in byteStream) {
       builder.add(chunk);
     }
