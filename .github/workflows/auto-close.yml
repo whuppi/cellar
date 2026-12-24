@@ -23,8 +23,9 @@ concurrency:
 jobs:
   auto-close:
     permissions:
+      contents: read  # check out the shared tooling
       issues: write  # label, comment on, and close resolved issues
-    uses: whuppi/ci/.github/workflows/auto-close.yml@v13.0.2
+    uses: whuppi/ci/.github/workflows/auto-close.yml@v14.0.0
     with:
       # Team slug, not a hardcoded person — membership is managed in the org
       # (the same team CODEOWNERS uses), so a maintainer change never edits this.
