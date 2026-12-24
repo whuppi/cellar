@@ -210,7 +210,7 @@ class WriteTx implements OldTx {
     if (_failure != null) return;
     _failure = error;
     try {
-      _tx.abort();
+      abortTransaction(_tx);
     } on Object {
       // The transaction is already finishing; its own complete or abort
       // event settles the write.

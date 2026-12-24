@@ -1648,6 +1648,14 @@ Four rules govern how that schema moves and how tabs share it:
   the name waits until no closed connection runs a transaction, then one turn
   of the event loop; with nothing closed it waits for nothing. Chrome 150 and
   159 do not need the wait.
+  Safari needs the other half: it never sends the `abort` event of a
+  transaction the page aborted when the connection is closed before the event
+  is due, so the write that waits for it, and every later open of the name,
+  would wait for ever. So a transaction is aborted through `abortTransaction`
+  of the same file, and a connection is closed once its aborts were reported.
+  Held by the "a callback that throws settles its call" group of
+  `indexed_db_commit_battery.dart`, and
+  `test/guards/indexed_db_transactions_guard_test.dart` for the two doors.
 - **A deleted volume's database is removed by tombstone, never waited
   for.** `IDBFactory.deleteDatabase` stays pending while any connection to
   the database is open, and an engine may hold one for as long as the tab

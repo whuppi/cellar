@@ -19,8 +19,10 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendOpening;
+import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart'
+    show awaitClosedConnections, connectionClosed, connectionOpened;
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart'
-    show mapReadFailure, mapWriteFailure;
+    show commit, mapReadFailure, mapWriteFailure;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/src/testing/kit/real_time.dart';
 import 'package:test/test.dart';
@@ -363,6 +365,14 @@ JSObject _recordWithBody(JSAny body) => JSObject()
 /// complete: a call that waits for ever is the failure under test.
 Future<T> _orHang<T>(Future<T> call, String what) =>
     call.boundedStep(const Duration(seconds: 5), what);
+
+/// Deletes the database [name], which ends only when no connection is left.
+Future<void> _deleted(String name) {
+  final gone = Completer<void>();
+  final request = web.window.indexedDB.deleteDatabase(name);
+  request.onsuccess = ((web.Event _) => gone.complete()).toJS;
+  return gone.future;
+}
 
 /// Creates the database [name] with one object store, `records`, holding one
 /// record, the way an engine's database would exist before a copy.
@@ -844,6 +854,41 @@ void runIndexedDbCommitBattery() {
           ),
         );
       }, timeout: patience);
+
+      // Safari never sends the abort event of a transaction whose connection is
+      // closed before the event is due, as a dispose or another tab's upgrade
+      // closes it.
+      for (final placed in [false, true]) {
+        test('a write that fails ${placed ? 'after' : 'before'} its first '
+            'request ends when its connection closes at once', () async {
+          final name = '${databaseName}_closing';
+          final opened = Completer<web.IDBDatabase>();
+          final request = web.window.indexedDB.open(name);
+          request.onupgradeneeded = ((web.Event _) {
+            (request.result as web.IDBDatabase).createObjectStore('parts');
+          }).toJS;
+          request.onsuccess = ((web.Event _) {
+            opened.complete(request.result as web.IDBDatabase);
+          }).toJS;
+          final db = await opened.future;
+          connectionOpened(name, db, onVersionChange: () {});
+          final write = commit<void>(
+            db,
+            ['parts'],
+            'k',
+            (tx) {
+              if (placed) tx.store('parts').put('x'.toJS, 'p'.toJS);
+              tx.fail(StateError('the body failed'));
+            },
+            durability: Durability.relaxed,
+            failed: (key, failure) => WriteError(key, cause: failure),
+          );
+          connectionClosed(db);
+          await expectLater(_orHang(write, 'the write'), throwsStateError);
+          await _orHang(awaitClosedConnections(name), 'the connection goes');
+          await _orHang(_deleted(name), 'the database is deleted');
+        }, timeout: patience);
+      }
 
       test('read of that record is a CorruptedObjectError', () async {
         await _putRecord(

@@ -13,6 +13,12 @@ import 'package:web/web.dart' as web;
 // answered, in any tab. So every open and delete of a name first waits until
 // the connections the page closed are gone, and every transaction goes through
 // [transactionOn], which counts it.
+//
+// Safari never sends the `abort` event of a transaction the page aborted when
+// its connection is closed before the event is due: the write that waits for
+// it, and every open that waits for the connection, would wait for ever. So
+// the page aborts through [abortTransaction], and a connection is closed once
+// the aborts it was asked for have been reported.
 
 /// One connection the page holds on a database name.
 final class _Connection {
@@ -22,6 +28,12 @@ final class _Connection {
   final web.IDBDatabase db;
   final void Function() onVersionChange;
   int running = 0;
+
+  /// The transactions the page aborted whose `abort` event is still due.
+  final List<web.IDBTransaction> aborting = [];
+
+  /// Whether the page has let the connection go; [db] itself is closed when
+  /// [aborting] is empty.
   bool closed = false;
 }
 
@@ -88,11 +100,23 @@ web.IDBTransaction transactionOn(
     if (ended) return;
     ended = true;
     conn.running--;
+    if (conn.aborting.remove(tx)) _closeWhenReported(conn);
     if (conn.closed && conn.running == 0) _letGo(conn);
   }).toJS;
   tx.addEventListener('complete', done);
   tx.addEventListener('abort', done);
   return tx;
+}
+
+/// Aborts [tx], and keeps its connection open until the abort is reported.
+/// Throws as `IDBTransaction.abort` does when [tx] is finishing already.
+void abortTransaction(web.IDBTransaction tx) {
+  tx.abort();
+  _connectionOf(tx.db)?.aborting.add(tx);
+}
+
+void _closeWhenReported(_Connection conn) {
+  if (conn.closed && conn.aborting.isEmpty) conn.db.close();
 }
 
 /// Whether a connection of [name] that the page closed is not gone yet.
@@ -126,7 +150,7 @@ void _versionChanged(String name) {
 void _close(_Connection conn) {
   if (conn.closed) return;
   conn.closed = true;
-  conn.db.close();
+  _closeWhenReported(conn);
   if (conn.running == 0) _letGo(conn);
 }
 

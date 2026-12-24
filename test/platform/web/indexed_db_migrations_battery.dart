@@ -599,27 +599,50 @@ void runIndexedDbMigrationsBattery() {
 
         for (var nth = 1; nth <= total; nth++) {
           final name = _name('fault');
-          await loadStoreFixture(name, store);
+          await loadStoreFixture(
+            name,
+            store,
+          ).boundedStep(_bound, 'the store of fault $nth is laid down');
           final fault = _WriteFault(nth)..install();
           final first = IndexedDbBackend(databaseName: name);
           try {
-            await first.exists('__probe__');
+            await first
+                .exists('__probe__')
+                .boundedStep(_bound, 'fault $nth: the first open answers');
             await fault.triggered.future.boundedStep(
               _bound,
               'fault $nth fires',
             );
           } finally {
-            await first.dispose();
+            await first.dispose().boundedStep(
+              _bound,
+              'fault $nth: the first backend is disposed',
+            );
             _restorePatches();
           }
 
           final reopened = IndexedDbBackend(databaseName: name);
           try {
-            expect(await reopened.exists('__probe__'), isFalse);
-            await waitForOldStoreDrained(name, reopened);
-            await reopened.capabilities.leftovers!.sweep();
-            await _expectAllObjects(reopened, store);
-            await expectIndexedDbNoResidue(name);
+            expect(
+              await reopened
+                  .exists('__probe__')
+                  .boundedStep(_bound, 'fault $nth: the second open answers'),
+              isFalse,
+            );
+            await waitForOldStoreDrained(
+              name,
+              reopened,
+            ).boundedStep(_bound, 'fault $nth: the drain ends');
+            await reopened.capabilities.leftovers!.sweep().boundedStep(
+              _bound,
+              'fault $nth: the sweep ends',
+            );
+            await _expectAllObjects(
+              reopened,
+              store,
+            ).boundedStep(_bound, 'fault $nth: every object is read');
+            await expectIndexedDbNoResidue(name)
+                .boundedStep(_bound, 'fault $nth: the residue is looked for');
           } finally {
             await reopened.dispose();
           }
