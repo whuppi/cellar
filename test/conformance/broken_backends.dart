@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
 import '../harness/in_memory_backend.dart';
 
@@ -58,6 +59,16 @@ enum Fault {
   /// under it.
   deletePrefixExact,
 
+  /// A store that folds the letter case of every key: `aA` and `aa` are one
+  /// object, and a listing answers the lower-case key.
+  foldsCase,
+
+  /// A store that takes each key as a Windows path: it drops one dot at the
+  /// end of a segment (`end.` is `end`), keeps no object under a device name
+  /// (`con`, `aux.txt`, `NUL`) or under the metadata name of another object
+  /// (`x.META.JSON`), and refuses a segment over 255 bytes.
+  takesNamesAsFiles,
+
   /// A delete of a slash-terminated prefix also removes what shares its name
   /// without the slash.
   deletePrefixSiblings,
@@ -75,6 +86,9 @@ enum Fault {
   /// A write, a stream write or a copy onto a key that conflicts with an
   /// object stores it anyway.
   keyRuleOff,
+
+  /// `writeStream` keeps the caller's chunk without copying it.
+  streamKeepsBuffer,
 
   /// A stream write that fails part-way stores the bytes it had read.
   failedStreamKeepsPartial,
@@ -263,6 +277,32 @@ enum Fault {
   /// waits, and is applied after the later stream commits, so the earlier
   /// start overwrites the later one.
   earlierStreamOverwritesLater,
+
+  /// A second exclusive take in the same instance is granted, as if the
+  /// instance's own hold did not count.
+  keyLockReentrant,
+
+  /// A shared take is held exclusive.
+  keyLockSharedAsExclusive,
+
+  /// The change and pins spaces of a key are one lock.
+  keyLockOneSpace,
+
+  /// A second release of one hold throws.
+  keyLockReleaseThrowsSecond,
+
+  /// A dispose releases the holds its instance took.
+  keyLockDisposeReleases,
+
+  /// A take that waits answers null at once when the lock is held, and is
+  /// never granted after the holder releases.
+  keyLockWaitIgnoresRelease,
+
+  /// A hold excludes no other instance.
+  keyLockNoExclusion,
+
+  /// A write of a key its instance holds in the change space fails.
+  keyLockBlocksWrite,
 }
 
 /// An [InMemoryBackend] with one [Fault] wired in. Every promise it does not
@@ -274,7 +314,10 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<void> move(String sourceKey, String destKey) {
     checkNotDisposed();
-    return _FaultMover(this, _memory).move(sourceKey, destKey);
+    return _FaultMover(
+      this,
+      _memory,
+    ).move(_stored(sourceKey), _stored(destKey));
   }
 
   final InMemoryBackend _memory;
@@ -306,6 +349,49 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   int _ticks = 0;
 
   // ── helpers ──────────────────────────────────────────────────────────
+
+  /// The key this store keeps for [key] under the two name faults: the
+  /// lower-case key when it folds case, and each segment with one dot taken
+  /// off its end when it takes names as Windows paths. Any other fault keeps
+  /// the key.
+  String _stored(String key) => switch (fault) {
+    Fault.foldsCase => key.toLowerCase(),
+    Fault.takesNamesAsFiles => [
+      for (final segment in key.split('/')) _windowsSegment(segment),
+    ].join('/'),
+    _ => key,
+  };
+
+  static String _windowsSegment(String segment) {
+    if (utf8.encode(segment).length > 255) {
+      throw StateError('a segment of more than 255 bytes is refused');
+    }
+    return segment.endsWith('.')
+        ? segment.substring(0, segment.length - 1)
+        : segment;
+  }
+
+  static const Set<String> _deviceNames = {
+    'con',
+    'prn',
+    'aux',
+    'nul',
+    'com1',
+    'lpt1',
+  };
+
+  /// Whether the store under `takesNamesAsFiles` keeps nothing for [key]: a
+  /// device name, or the metadata name of another object.
+  bool _dropped(String key) {
+    if (fault != Fault.takesNamesAsFiles) return false;
+    if (key.toLowerCase().endsWith('.meta.json')) return true;
+    return key
+        .split('/')
+        .any(
+          (segment) =>
+              _deviceNames.contains(segment.split('.').first.toLowerCase()),
+        );
+  }
 
   Future<bool> _conflicting(String key) async {
     try {
@@ -385,8 +471,21 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
       leftovers: null,
       ageStamps: null,
       clearer: null,
+      keyLocks: _offersKeyLocks ? _keyLocks : null,
+      storeAccess: null,
     );
   }
+
+  /// Whether this backend offers key locks: the control and the key-lock
+  /// faults do, every other fault offers none.
+  bool get _offersKeyLocks =>
+      fault == Fault.none || fault.name.startsWith('keyLock');
+
+  late final _FaultKeyLocks _keyLocks = _FaultKeyLocks(
+    this,
+    _tableOf(_memory),
+    fault,
+  );
 
   @override
   Future<void> write(
@@ -395,6 +494,12 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    if (_dropped(key)) return;
+    if (fault == Fault.keyLockBlocksWrite &&
+        _tableOf(_memory).holds.any((hold) => hold.name == 'change $key')) {
+      throw WriteError(key, cause: 'the key is held');
+    }
+    key = _stored(key);
     _mutations.begin();
     try {
       try {
@@ -602,7 +707,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
-    final got = BytesBuilder(copy: false);
+    final got = BytesBuilder(copy: fault != Fault.streamKeepsBuffer);
     final seq = ++_streamSeq;
     _latestStarted = seq;
     _fillsOpen++;
@@ -643,6 +748,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Stream<List<int>> readStream(String key) async* {
     checkNotDisposed();
+    key = _stored(key);
     switch (fault) {
       case Fault.flipsBytes:
         yield await read(key);
@@ -759,6 +865,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<Uint8List> read(String key) async {
     if (fault != Fault.disposeReadsLive) checkNotDisposed();
+    key = _stored(key);
     switch (fault) {
       case Fault.flipsBytes:
         final bytes = Uint8List.fromList(await _memory.read(key));
@@ -782,6 +889,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     required int length,
   }) async {
     checkNotDisposed();
+    key = _stored(key);
     switch (fault) {
       case Fault.missingReadsEmpty:
         if (!await _memory.exists(key)) return Uint8List(0);
@@ -830,6 +938,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
+    key = _stored(key);
     var info = await _memory.head(key);
     final mapped = _etagOf[key];
     if (info != null && mapped != null) info = _rebuild(info, etag: mapped);
@@ -867,6 +976,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<bool> exists(String key) async {
     checkNotDisposed();
+    key = _stored(key);
     if (fault == Fault.existsAlwaysTrue) return true;
     final held = await _memory.exists(key);
     if (fault == Fault.existsDeletes && held) await _memory.delete(key);
@@ -876,6 +986,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
+    key = _stored(key);
     if (_fillsOpen > 0) _deletedDuringFill = true;
     if (fault == Fault.hangsForever) return Completer<void>().future;
     _mutations.begin();
@@ -936,6 +1047,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
+    prefix = _stored(prefix);
     if (_fillsOpen > 0) _deletedDuringFill = true;
     _mutations.begin();
     try {
@@ -968,6 +1080,8 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   @override
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
+    sourceKey = _stored(sourceKey);
+    destKey = _stored(destKey);
     switch (fault) {
       case Fault.conflictNamesKey:
         try {
@@ -1030,6 +1144,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     String? ifMatch,
   }) async {
     checkNotDisposed();
+    key = _stored(key);
     try {
       if (fault == Fault.replaceMetadataRefusesMatch &&
           ifMatch != null &&
@@ -1136,6 +1251,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     bool withInfo = false,
   }) async {
     checkNotDisposed();
+    prefix = _stored(prefix);
     switch (fault) {
       case Fault.listLimitZero:
         if (limit < 1) return const ListPage(entries: [], cursor: null);
@@ -1267,7 +1383,119 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
       throw StateError('dispose called twice');
     }
     _closed = true;
+    if (_offersKeyLocks) _keyLocks.disposed();
     markDisposed();
+  }
+}
+
+/// The key-lock table of one in-memory store, shared by every instance over it.
+final class _KeyLockTable {
+  final List<_KeyHold> holds = [];
+  final List<Completer<void>> waiting = [];
+
+  bool blocks(
+    String name,
+    bool exclusive,
+    Object owner, {
+    required bool reentrant,
+  }) => holds.any(
+    (hold) =>
+        hold.name == name &&
+        (exclusive || hold.exclusive) &&
+        !(reentrant && identical(hold.owner, owner)),
+  );
+
+  void release(_KeyHold hold) {
+    holds.remove(hold);
+    for (final waiter in waiting) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+    waiting.clear();
+  }
+}
+
+final Expando<_KeyLockTable> _keyLockTables = Expando<_KeyLockTable>(
+  'key lock table',
+);
+
+_KeyLockTable _tableOf(InMemoryBackend memory) =>
+    _keyLockTables[memory] ??= _KeyLockTable();
+
+final class _KeyHold {
+  _KeyHold(this.name, this.exclusive, this.owner);
+
+  final String name;
+  final bool exclusive;
+  final Object owner;
+}
+
+/// The key locks of one [BrokenBackend] with its [Fault] wired in.
+final class _FaultKeyLocks implements KeyLocks {
+  _FaultKeyLocks(this._owner, this._table, this._fault);
+
+  final Object _owner;
+  final _KeyLockTable _table;
+  final Fault _fault;
+  final List<_KeyHold> _mine = [];
+
+  @override
+  Future<KeyLock?> take(
+    String key,
+    KeyLockSpace space, {
+    required bool exclusive,
+    required bool wait,
+  }) async {
+    final name = _fault == Fault.keyLockOneSpace ? key : '${space.name} $key';
+    final mode = exclusive || _fault == Fault.keyLockSharedAsExclusive;
+    final reentrant = _fault == Fault.keyLockReentrant;
+    while (_fault != Fault.keyLockNoExclusion &&
+        _table.blocks(name, mode, _owner, reentrant: reentrant)) {
+      if (!wait || _fault == Fault.keyLockWaitIgnoresRelease) return null;
+      final woken = Completer<void>();
+      _table.waiting.add(woken);
+      await woken.future;
+    }
+    final hold = _KeyHold(name, mode, _owner);
+    _table.holds.add(hold);
+    _mine.add(hold);
+    return _FaultKeyHold(this, hold);
+  }
+
+  void releaseHold(_KeyHold hold) {
+    _mine.remove(hold);
+    _table.release(hold);
+  }
+
+  bool get throwsOnSecondRelease => _fault == Fault.keyLockReleaseThrowsSecond;
+
+  /// The holds of the owner end with it, for the one fault that breaks the
+  /// promise that a dispose releases no hold.
+  void disposed() {
+    if (_fault != Fault.keyLockDisposeReleases) return;
+    for (final hold in List.of(_mine)) {
+      releaseHold(hold);
+    }
+  }
+}
+
+final class _FaultKeyHold implements KeyLock {
+  _FaultKeyHold(this._locks, this._hold);
+
+  final _FaultKeyLocks _locks;
+  final _KeyHold _hold;
+  bool _released = false;
+
+  @override
+  bool get holds => true;
+
+  @override
+  Future<void> release() async {
+    if (_released) {
+      if (_locks.throwsOnSecondRelease) throw StateError('released twice');
+      return;
+    }
+    _released = true;
+    _locks.releaseHold(_hold);
   }
 }
 

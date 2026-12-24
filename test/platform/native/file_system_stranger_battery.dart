@@ -26,8 +26,8 @@ String _hex(Random rng, int bytes) => [
 ].join();
 
 void registerFileSystemStrangerTests() {
-  test('strangers in the reserved folder survive every object operation and a '
-      'clearBucket deletes them', () async {
+  test('strangers in the reserved folder survive every object operation and '
+      'clearBucket, which removes the objects and cellar\'s own reserved files', () async {
     final temp = await makeTempDir('cellar_stranger_');
     addTearDown(() => temp.delete(recursive: true));
     final bucket = Directory('${temp.path}/main')..createSync(recursive: true);
@@ -123,20 +123,35 @@ void registerFileSystemStrangerTests() {
     await backend.capabilities.leftovers!.sweep();
     await expectStrangersIntact();
 
-    // The explicit clear of the whole bucket deletes them.
+    // The explicit clear of the whole bucket removes the objects and the whole
+    // reserved space, strangers included, except the lock files and the owners
+    // folder that live instances hold. The commit counter is kept: a clear
+    // raises it, so no instance reads an older count again.
     await cellar.clearBucket('main');
     await expectLater(cellar.listKeys(''), completion(isEmpty));
-    for (final path in [...strangers.keys, ...folders]) {
+    for (final entry in strangers.entries) {
       expect(
-        File('${reserved.path}/$path').existsSync(),
+        File('${reserved.path}/${entry.key}').existsSync(),
         isFalse,
-        reason: '$path survived clearBucket',
-      );
-      expect(
-        Directory('${reserved.path}/$path').existsSync(),
-        isFalse,
-        reason: '$path survived clearBucket',
+        reason: '${entry.key} survived clearBucket',
       );
     }
+    for (final folderPath in folders) {
+      expect(
+        Directory('${reserved.path}/$folderPath').existsSync(),
+        isFalse,
+        reason: '$folderPath survived clearBucket',
+      );
+    }
+    expect(
+      File('${reserved.path}/clock').existsSync(),
+      isTrue,
+      reason: 'the commit counter was removed by clearBucket',
+    );
+    expect(
+      Directory('${reserved.path}/locks').existsSync(),
+      isTrue,
+      reason: 'the lock files were removed by clearBucket',
+    );
   }, timeout: t(60));
 }

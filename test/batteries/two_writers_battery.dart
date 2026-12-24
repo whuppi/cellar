@@ -7,9 +7,9 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart' show Lifecycle;
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/cellar/lifecycle_runner.dart';
+import 'package:cellar/cellar.dart' show Lifecycle;
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';

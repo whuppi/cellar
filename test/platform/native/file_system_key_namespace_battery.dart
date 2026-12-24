@@ -15,7 +15,7 @@ import 'package:cellar/backend.dart'
         StorageScope,
         WriteError,
         WriteOptions;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/key_namespace_battery.dart';
@@ -65,13 +65,11 @@ void registerFileSystemKeyNamespaceTests() {
         await backend.write('d1/d2/d3/k', one);
 
         // The reads: the bucket's clock (readFile 1), and the file lookups of
-        // the write (statFile 2, fileExists 1). The folder look is new: the
-        // sidecar's folder is checked before it is flushed (folderExists 1).
-        // No listing: the commit needs no walk.
-        // The owner (plan A8, group 2) is taken at the write's first temp: the
-        // folder check of the reserved folder and of the owners folder, both
-        // missing on this fresh disk (+2 folderExists), and the write's own
-        // store format mark checks the bucket folder once more (+1).
+        // the write (statFile 2, fileExists 1). No listing: the commit needs no
+        // walk. The folder looks (folderExists 4): the reserved folder and the
+        // bucket, before the pass that flushes their names, and the reserved
+        // and the owners folder, before the owner file is made. The chain of
+        // the key is flushed with no look at it.
         expect(disk.calls, {
           'statFile': 2,
           'fileExists': 1,
@@ -79,17 +77,23 @@ void registerFileSystemKeyNamespaceTests() {
           'folderExists': 4,
         });
         // Derived from the commit's mutations, one per call the fake counts (a
-        // write is two). Before: the ten of the write and the five of its lock,
-        // with the time set on the body's temp among them. The time set is gone
-        // (-1). New: the sidecar's temp written (+2), flushed (+1), renamed over
-        // the sidecar (+1), and its folder flushed (+1). 15 - 1 + 5 = 19.
-        // Traced on the group 1 commit (19) and on this code (22): the owner
-        // adds three mutations, its reserved folder `.cellar` (createFolder,
-        // since the owners folder needs it), its `owners` folder (createFolder),
-        // and its lock file (lockFile creates it). The lock path costs the same
-        // 2 mutations as before, since the fake makes `.cellar/locks` inside it.
-        // The store's format mark is the first write's one more file: 22 + 2.
-        expect(disk.mutations, 24);
+        // write is two; a flush is one per path). In the order of the calls:
+        //   2  the bucket and the reserved folder are created
+        //   3  the reserved folder, the bucket and the root are flushed
+        //   2  the owners folder is created, and the owner file with its lock
+        //   4  the owner file, the owners folder, the reserved folder and the
+        //      bucket are flushed
+        //   5  the format mark's temp is written (2), flushed, renamed over the
+        //      mark, and the reserved folder is flushed
+        //   1  the key's folder is created
+        //   2  the body's temp is written
+        //   2  the locks folder and the stripe's lock file are created
+        //   2  the clock is created and written
+        //   6  the sidecar's temp is written (2), the two temps are flushed (2),
+        //      the sidecar's is renamed over it, and its folder is flushed
+        //   1  the body is renamed over the key
+        //   4  the chain is flushed: d3, d2, d1 and the bucket
+        expect(disk.mutations, 34);
         expect(disk.listings, isEmpty);
       });
 

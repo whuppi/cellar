@@ -1,0 +1,106 @@
+import 'dart:async';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/testing/conditions/cellar_conditions_law.dart';
+import 'package:cellar/src/testing/conditions/etag_law.dart';
+import 'package:cellar/src/testing/conditions/failed_condition_law.dart';
+import 'package:cellar/src/testing/conditions/if_absent_law.dart';
+import 'package:cellar/src/testing/conditions/if_match_law.dart';
+import 'package:cellar/src/testing/conditions/refused_conditions_law.dart';
+import 'package:cellar/src/testing/kit/contract_check.dart';
+import 'package:cellar/src/testing/kit/report.dart';
+import 'package:cellar/src/testing/kit/suite.dart';
+
+/// A stack built for [ConditionsConformance], with what the suite cannot
+/// reach through the contract.
+typedef ConditionsStack = ({
+  StorageBackend stack,
+
+  /// Every file the stack keeps in its store, or null when it has no files to
+  /// look at. A failed condition must leave the same files as before it.
+  Future<List<String>> Function()? files,
+
+  /// Disposes what the stack constructed, or null when disposing the stack is
+  /// enough.
+  Future<void> Function()? dispose,
+});
+
+/// Conditional changes (`ifAbsent`, `ifMatch`) and the etags they rest on,
+/// over a stack built by [create].
+///
+/// The checks of a stack that checks conditions and the checks of a stack
+/// that refuses every conditional call before it changes anything are both in
+/// [checks]; each answers [CheckOutcome.notApplicable] on the other kind of
+/// stack. Which kind a stack is, `capabilities.conditions`, is the caller's
+/// to assert.
+final class ConditionsConformance {
+  /// A suite over the stacks [create] makes.
+  const ConditionsConformance({
+    required this.create,
+    this.checkBound = defaultCheckBound,
+    this.timeFactor = 1,
+  });
+
+  /// How long one check may run before it fails naming itself, at a desk.
+  final Duration checkBound;
+
+  /// Multiplies [checkBound], for a machine slower than a desk.
+  final double timeFactor;
+
+  /// A fresh, empty stack for each check.
+  final FutureOr<ConditionsStack> Function() create;
+
+  /// Every check, in order.
+  ///
+  /// Each run of a check has its own variables, cleanups and expectations, so
+  /// two checks may run at the same time when `create` gives each its own
+  /// stack. A check that a timeout gave up may still be using the stack
+  /// `create` gave it.
+  List<ContractCheck> get checks => collectChecks(
+    (suite) => conditionsChecks(suite, create),
+    bound: checkBound * timeFactor,
+  );
+
+  /// Runs every check and reports; asserts nothing.
+  Future<ConformanceReport> run() => reportOf('conditions', checks);
+}
+
+/// The tag of the checks of a stack that checks conditions.
+const String supportedTag = 'supported';
+
+/// The tag of the checks of a stack that refuses conditions.
+const String refusedTag = 'refused';
+
+/// Declares every check of the conditions on [s].
+void conditionsChecks(Suite s, FutureOr<ConditionsStack> Function() create) {
+  late ConditionsStack built;
+  late StorageBackend stack;
+
+  s.setUp(() async {
+    built = await create();
+    stack = built.stack;
+  });
+
+  s.tearDown(() => (built.dispose ?? stack.dispose)());
+
+  s.tagged(supportedTag, () {
+    s.setUp(() {
+      if (!stack.capabilities.conditions) {
+        s.notApplicable('this stack checks no conditions');
+      }
+    });
+    ifAbsentLaw(s, () => built);
+    ifMatchLaw(s, () => built);
+    etagLaw(s, () => built);
+    failedConditionLaw(s, () => built);
+    cellarConditionsLaw(s, () => built);
+  });
+  s.tagged(refusedTag, () {
+    s.setUp(() {
+      if (stack.capabilities.conditions) {
+        s.notApplicable('this stack checks conditions');
+      }
+    });
+    refusedConditionsLaw(s, () => built);
+  });
+}

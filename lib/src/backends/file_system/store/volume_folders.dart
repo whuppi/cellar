@@ -1,0 +1,661 @@
+import 'dart:async';
+import 'dart:io' show FileSystemException;
+
+import 'package:cellar/src/backends/file_system/file_system_paths.dart'
+    show nameOf, parentOf;
+import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
+    as fsnames;
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/store/backup_setting.dart';
+import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
+import 'package:cellar/src/backends/file_system/store/owners.dart';
+import 'package:cellar/src/backends/file_system/store/store_context.dart';
+import 'package:cellar/src/backends/file_system/store/store_flush.dart';
+import 'package:cellar/src/backends/file_system/store/store_opening.dart';
+import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/contract/capabilities/volume_host.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/volume.dart';
+import 'package:cellar/src/rules/key_validation.dart' as keys;
+
+/// What a copy reads of a tree: its files with their
+/// facts, and its folders, each by its path below the tree.
+typedef _TreeFacts = ({Map<String, FileFacts> files, Set<String> folders});
+
+/// The volumes a [VolumeFolders] hosts. A host of its own, not the backend
+/// itself, since the backend's `delete` is an object's.
+final class FileSystemVolumes implements VolumeHost {
+  /// The host over [VolumeFolders].
+  FileSystemVolumes(this._backend);
+
+  final VolumeFolders _backend;
+
+  @override
+  Future<Volume> create(String key, {VolumeForm? form}) async {
+    if (form != null && form != VolumeForm.directory) {
+      throw CapabilityMissingError(
+        key: key,
+        capability: 'volumes',
+        backend: 'FileSystemBackend',
+        needed:
+            'a volume on the filesystem is a folder, not an IndexedDB database',
+      );
+    }
+    return _backend._volumeCreate(key);
+  }
+
+  @override
+  Future<Set<VolumeForm>> forms() async => const {VolumeForm.directory};
+
+  @override
+  Future<List<String>> keys(String prefix) => _backend.keysUnder(prefix);
+
+  @override
+  Future<int> size(String key) => _backend._volumeSize(key);
+
+  @override
+  Future<void> delete(String key) => _backend.delete(key);
+
+  @override
+  Future<void> copyTo(String key, VolumeHost dest, String destKey) async {
+    await _backend._volumeCopyTo(key, _destination(dest), destKey);
+  }
+
+  @override
+  Future<void> moveTo(String key, VolumeHost dest, String destKey) async {
+    await _backend._volumeMoveTo(key, _destination(dest), destKey);
+  }
+
+  static VolumeFolders _destination(VolumeHost dest) {
+    if (dest is FileSystemVolumes) return dest._backend;
+    throw ArgumentError.value(
+      dest,
+      'dest',
+      'a filesystem volume can only be copied or moved to a filesystem host',
+    );
+  }
+}
+
+/// The volumes of a bucket: folders an engine writes to by itself.
+///
+/// A volume is a folder under the reserved folder, where no key can lie and
+/// no object operation looks: `volumes/<key>/.v<16 hex>/`. The `.v…` folder
+/// is the volume's incarnation; its name is made once, when the volume comes
+/// into being, and a delete removes the folder, so an engine still open on
+/// it can never touch the volume a later `create` makes. Every change of the
+/// volume space of a bucket holds one lock file, `locks/10`, for its whole
+/// length: volume changes are rare, and one lock makes the key's folders,
+/// which other keys share, safe to remove.
+final class VolumeFolders {
+  /// Made once by the backend, after the parts it works with.
+  VolumeFolders({
+    required this._backup,
+    required this._clock,
+    required this._context,
+    required this._flusher,
+    required this._gate,
+    required this._opening,
+    required this._owners,
+    required this._paths,
+  });
+  final BackupSetting _backup;
+  final CommitClock _clock;
+  final StoreContext _context;
+  final StoreFlush _flusher;
+  final CommitGate _gate;
+  final StoreOpening _opening;
+  final Owners _owners;
+  final StorePaths _paths;
+
+  /// The name of an incarnation folder: `.v` and 16 lower-case hex digits. A
+  /// key's name never starts with a dot, so no key's folder is one.
+  static final RegExp _incarnationName = RegExp(r'^\.v[0-9a-f]{16}$');
+
+  /// The folder of the key's incarnations: every volume change of the key
+  /// happens in it.
+  String folderOf(String key) => _volumeFolderOf(fsnames.pathOf(key));
+
+  /// The folder of the volume whose key has the names [names], named as an
+  /// object's folders are, so that two keys never share a folder on a disk
+  /// that folds case.
+  String _volumeFolderOf(List<String> names) =>
+      '${_paths.volumesFolder}/${names.join('/')}';
+
+  /// Runs [body] holding the volume lock of this bucket.
+  Future<T> _underVolumeLock<T>(
+    Future<T> Function(HeldStripes held) body, {
+    FutureOr<T> Function()? ifAbsent,
+  }) => _gate.underStripes([CommitGate.volumeStripe], body, ifAbsent: ifAbsent);
+
+  /// Runs [body] holding the volume lock of this bucket and of [other]. Two
+  /// buckets are locked in the order of their folders' names, so two changes
+  /// that name the same two buckets in opposite order never wait on each
+  /// other; two instances of one folder hold its lock once. [body] is given the
+  /// proof for this bucket, then the one for [other].
+  Future<T> _underVolumeLocks<T>(
+    VolumeFolders other,
+    Future<T> Function(HeldStripes held, HeldStripes otherHeld) body,
+  ) async {
+    if (identical(other, this) || await _isSameFolder(other)) {
+      return _underVolumeLock((held) => body(held, held));
+    }
+    if (_context.baseDir.compareTo(other._context.baseDir) < 0) {
+      return _underVolumeLock(
+        (held) => other._underVolumeLock((otherHeld) => body(held, otherHeld)),
+      );
+    }
+    return other._underVolumeLock(
+      (otherHeld) => _underVolumeLock((held) => body(held, otherHeld)),
+    );
+  }
+
+  /// Whether [other] is this store's folder under another spelling: the same
+  /// text, or two folders that both exist and that the system says are one.
+  Future<bool> _isSameFolder(VolumeFolders other) async {
+    if (other._context.baseDir == _context.baseDir) return true;
+    try {
+      return await _context.os.folderExists(_context.baseDir) &&
+          await _context.os.folderExists(other._context.baseDir) &&
+          await _context.os.sameFile(_context.baseDir, other._context.baseDir);
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// The path of the first incarnation of [key], by name, or null when the
+  /// key has none. More than one exists only where file locks do not: the
+  /// first by name is the volume, and the others are left as they are.
+  Future<String?> _incarnationOf(String key) async {
+    final names = await _incarnationsOf(key);
+    return names.isEmpty ? null : names.first;
+  }
+
+  /// The paths of every incarnation of [key], sorted by name.
+  Future<List<String>> _incarnationsOf(String key) async {
+    final folder = folderOf(key);
+    final names = <String>[];
+    try {
+      await for (final entry in _context.os.listFolder(
+        folder,
+        recursive: false,
+      )) {
+        final name = nameOf(entry.path);
+        if (!entry.isFile && _incarnationName.hasMatch(name)) names.add(name);
+      }
+    } on FileSystemException catch (error, stack) {
+      if (!await _context.os.folderExists(folder)) return const [];
+      Error.throwWithStackTrace(error, stack);
+    }
+    names.sort();
+    return [for (final name in names) '$folder/$name'];
+  }
+
+  Future<Volume> _volumeCreate(String key) async {
+    _context.checkNotDisposed();
+    keys.validateKey(key);
+    final path = await _opening.writing(key, () async {
+      await _backup.ensure();
+      return _underVolumeLock((held) async {
+        final existing = await _incarnationOf(key);
+        if (existing != null) return existing;
+        final fresh = '${folderOf(key)}/.v${Owners.randomName()}';
+        await _context.os.createFolder(fresh);
+        await _flusher.chain(fresh);
+        await _clock.count(held);
+        return fresh;
+      });
+    });
+    return VolumeDirectory(key: key, path: _context.os.systemPath(path));
+  }
+
+  /// The keys of the volumes under [prefix], sorted.
+  Future<List<String>> keysUnder(String prefix) async {
+    _context.checkNotDisposed();
+    keys.validatePrefix(prefix);
+    return _opening.reading(prefix, () async {
+      final cut = prefix.lastIndexOf('/') + 1;
+      final full = prefix.substring(0, cut);
+      final startNames = full.isEmpty
+          ? const <String>[]
+          : fsnames.pathOf(full.substring(0, full.length - 1));
+      final found = <String>{};
+      // An incarnation is never entered: what an engine keeps in it is not a
+      // key. Any other folder may hold more keys below it. The names of a
+      // folder's path are the names its key is decoded from, split pieces
+      // included.
+      Future<void> walk(String folder, List<String> names) async {
+        final folders = <FolderEntry>[];
+        try {
+          await for (final entry in _context.os.listFolder(
+            folder,
+            recursive: false,
+          )) {
+            if (!entry.isFile) folders.add(entry);
+          }
+        } on FileSystemException catch (error, stack) {
+          if (!await _context.os.folderExists(folder)) return;
+          Error.throwWithStackTrace(error, stack);
+        }
+        for (final entry in folders) {
+          final name = nameOf(entry.path);
+          if (_incarnationName.hasMatch(name)) {
+            final key = names.isEmpty ? null : fsnames.keyOf(names);
+            if (key != null) found.add(key);
+          } else {
+            await walk(entry.path, [...names, name]);
+          }
+        }
+      }
+
+      final start = _volumeFolderOf(startNames);
+      if (await _context.os.folderExists(start)) await walk(start, startNames);
+      return [
+        for (final key in found.toList()..sort())
+          if (key.startsWith(prefix)) key,
+      ];
+    });
+  }
+
+  Future<int> _volumeSize(String key) async {
+    _context.checkNotDisposed();
+    keys.validateKey(key);
+    return _opening.reading(key, () async {
+      final incarnation = await _incarnationOf(key);
+      if (incarnation == null) return 0;
+      return _sizeOfTree(incarnation);
+    });
+  }
+
+  /// The bytes of the files under [folder]; 0 when it is gone by the time it
+  /// is listed.
+  Future<int> _sizeOfTree(String folder) async {
+    var total = 0;
+    try {
+      await for (final entry in _context.os.listFolder(
+        folder,
+        recursive: true,
+      )) {
+        if (entry.isFile) {
+          total += (await _context.os.statFile(entry.path))?.size ?? 0;
+        }
+      }
+    } on FileSystemException catch (error, stack) {
+      if (!await _context.os.folderExists(folder)) return 0;
+      Error.throwWithStackTrace(error, stack);
+    }
+    return total;
+  }
+
+  /// Deletes the volume at [key]: one rename to the trash under the volume
+  /// lock, and the removal of the tree with no lock held.
+  Future<void> delete(String key) async {
+    _context.checkNotDisposed();
+    keys.validateKey(key);
+    final trashed = <String>[];
+    try {
+      await _opening.writing(
+        key,
+        () => _underVolumeLock(ifAbsent: () {}, (held) async {
+          for (final incarnation in await _incarnationsOf(key)) {
+            trashed.add(await _trashIncarnation(key, incarnation));
+          }
+          if (trashed.isNotEmpty) await _clock.count(held);
+        }),
+      );
+    } finally {
+      // The removal of a tree is long work, and no lock is held for it.
+      for (final trash in trashed) {
+        await _discardTrash(trash);
+      }
+    }
+  }
+
+  /// Takes the incarnation folder [incarnation] of [key] out of the volume
+  /// space: one rename to the trash, flushed, and the key's empty folders
+  /// removed. Answers the folder's place in the trash, which [_discardTrash]
+  /// removes once the caller has let go of the lock. A rename the system
+  /// refuses because a file is open in the folder (Windows) throws
+  /// [VolumeInUseError] with nothing changed. The caller holds the volume
+  /// lock.
+  Future<String> _trashIncarnation(String key, String incarnation) async {
+    final trash = '${_paths.trashFolder}/${nameOf(incarnation).substring(2)}';
+    await _flusher.namesOf(await _context.os.createFolder(_paths.trashFolder));
+    try {
+      await _context.os.renameFolder(incarnation, trash);
+    } on FileSystemException catch (error, stack) {
+      if (_context.os.isFolderInUse(error)) throw VolumeInUseError([key]);
+      Error.throwWithStackTrace(error, stack);
+    }
+    await _flusher.folders({parentOf(incarnation), _paths.trashFolder});
+    await _removeEmptyKeyFolders(key);
+    return trash;
+  }
+
+  /// Removes what [_trashIncarnation] put in the trash, with no lock held. A
+  /// removal that fails leaves the folder there for the sweep at open, and the
+  /// volume is gone all the same.
+  Future<void> _discardTrash(String trash) async {
+    try {
+      await _context.os.deleteFolder(trash, recursive: true);
+      await _flusher.folders({_paths.trashFolder});
+    } on FileSystemException {
+      // The sweep at open removes it.
+    }
+  }
+
+  /// Removes the folders of [key] that no incarnation and no other key's
+  /// folder keeps, from the key's own up to the volumes folder, and flushes
+  /// the one that lost the last of them. The caller holds the volume lock, so
+  /// no other change makes a folder here while it empties.
+  Future<void> _removeEmptyKeyFolders(String key) async {
+    var folder = folderOf(key);
+    while (folder.length > _paths.volumesFolder.length) {
+      var removed = true;
+      try {
+        await _context.os.deleteFolder(folder, recursive: false);
+      } on FileSystemException {
+        // A folder gone already counts as removed; one that is still there
+        // stops the climb.
+        removed = await isGoneNow(_context.os, folder);
+      }
+      if (!removed) break;
+      folder = parentOf(folder);
+    }
+    await _flusher.folders({folder});
+  }
+
+  Future<void> _volumeCopyTo(
+    String key,
+    VolumeFolders dest,
+    String destKey,
+  ) async {
+    _context.checkNotDisposed();
+    dest._context.checkNotDisposed();
+    keys.validateKey(key);
+    keys.validateKey(destKey);
+    await _opening.writing(key, () async {
+      final source = await _incarnationOf(key);
+      if (source == null) throw ObjectNotFoundError(key);
+      if (await dest._incarnationOf(destKey) != null) {
+        throw KeyConflictError(destKey, conflictsWith: destKey);
+      }
+      await dest._backup.ensure();
+      final staging = await _stage(key, source, dest);
+      try {
+        await dest._underVolumeLock((held) async {
+          await dest._adopt(staging, destKey);
+          await dest._clock.count(held);
+        });
+      } catch (error, stack) {
+        await dest._discardStaging(staging);
+        Error.throwWithStackTrace(error, stack);
+      }
+    });
+  }
+
+  /// Copies the files of [source], the incarnation of [key], into a new folder
+  /// in the staging folder of [dest], flushes it, and answers its path. Every
+  /// file's size and modification time are taken before and after, and a
+  /// change in any of them (an engine wrote meanwhile) removes the copy and
+  /// throws [VolumeInUseError]: it is a net, not a promise, since a live engine
+  /// can change a file after the second look. The folder is left in place
+  /// on every other failure for [_discardStaging] by the caller.
+  Future<String> _stage(String key, String source, VolumeFolders dest) async {
+    final before = await _treeFacts(source);
+    await dest._owners.take();
+    final staging = '${dest._paths.stagingFolder}/${dest._owners.tempName()}';
+    try {
+      final created = await dest._context.os.createFolder(staging);
+      final folders = <String>{staging, ...created};
+      final copied = <String>[];
+      final entries = [
+        await for (final entry in _context.os.listFolder(
+          source,
+          recursive: true,
+        ))
+          entry,
+      ]..sort((a, b) => a.path.compareTo(b.path));
+      for (final entry in entries) {
+        final path = '$staging${entry.path.substring(source.length)}';
+        if (entry.isFile) {
+          try {
+            await dest._context.os.copyFile(entry.path, path);
+          } on FileSystemException catch (error, stack) {
+            // A file gone since it was listed: the check after the copy sees
+            // the change and refuses the copy.
+            if (!await isGoneNow(_context.os, entry.path)) {
+              Error.throwWithStackTrace(error, stack);
+            }
+            continue;
+          }
+          copied.add(path);
+        } else {
+          await dest._context.os.createFolder(path);
+          folders.add(path);
+        }
+      }
+      final after = await _treeFacts(source);
+      if (!_sameFacts(before, after)) {
+        // A folder that is gone was deleted meanwhile, which is no engine's
+        // write.
+        if (!await _context.os.folderExists(source)) {
+          throw ObjectNotFoundError(key);
+        }
+        throw VolumeInUseError([key]);
+      }
+      await dest._context.os.flush(
+        files: copied,
+        folders: [for (final folder in folders) folder],
+        level: dest._context.durability,
+      );
+      await dest._flusher.folders({
+        dest._paths.stagingFolder,
+        for (final folder in created) parentOf(folder),
+      });
+      return staging;
+    } catch (error, stack) {
+      await dest._discardStaging(staging);
+      // Another instance deleted the volume while it was copied: the key has
+      // none now, and the listing or the copy that failed says nothing more.
+      if (error is FileSystemException &&
+          !await _context.os.folderExists(source)) {
+        throw ObjectNotFoundError(key);
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// The size and modification time of every file under [folder], and every
+  /// folder below it, by path below it. A folder that is gone by the time it is
+  /// listed has none. Folders count: an empty one is a volume's incarnation or
+  /// a key's folder, which a copy must not lose.
+  Future<_TreeFacts> _treeFacts(String folder) async {
+    final root = folder;
+    final files = <String, FileFacts>{};
+    final folders = <String>{};
+    try {
+      await for (final entry in _context.os.listFolder(
+        folder,
+        recursive: true,
+      )) {
+        final below = entry.path.substring(root.length);
+        if (!entry.isFile) {
+          folders.add(below);
+          continue;
+        }
+        final stat = await _context.os.statFile(entry.path);
+        if (stat != null) files[below] = stat;
+      }
+    } on FileSystemException catch (error, stack) {
+      if (!await _context.os.folderExists(folder)) {
+        return (files: <String, FileFacts>{}, folders: <String>{});
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+    return (files: files, folders: folders);
+  }
+
+  bool _sameFacts(_TreeFacts a, _TreeFacts b) {
+    if (a.folders.length != b.folders.length ||
+        !a.folders.containsAll(b.folders)) {
+      return false;
+    }
+    if (a.files.length != b.files.length) return false;
+    for (final MapEntry(:key, :value) in a.files.entries) {
+      final other = b.files[key];
+      if (other == null ||
+          other.size != value.size ||
+          other.modified != value.modified) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Renames the staged folder [staging] into place as the new incarnation of
+  /// [destKey] and flushes both folders. The caller holds the volume lock. A
+  /// volume at the key already is a conflict, found under the lock. A staged
+  /// folder that is gone (another instance's sweep, with no file locks) is a
+  /// [WriteError] for [destKey]: nothing is put in place.
+  Future<void> _adopt(String staging, String destKey) async {
+    if (await _incarnationOf(destKey) != null) {
+      throw KeyConflictError(destKey, conflictsWith: destKey);
+    }
+    final removed = WriteError(
+      destKey,
+      cause: 'the staged copy was removed before it was put in place',
+    );
+    if (!await _context.os.folderExists(staging)) throw removed;
+    final folder = folderOf(destKey);
+    await _context.os.createFolder(folder);
+    // The destination's chain is on the disk before the staged folder takes
+    // its name: a crash must not lose the folder the volume is moved into.
+    await _flusher.chain(folder);
+    try {
+      await _context.os.renameFolder(
+        staging,
+        '$folder/.v${Owners.randomName()}',
+      );
+    } on FileSystemException catch (error, stack) {
+      if (!await _context.os.folderExists(staging)) throw removed;
+      Error.throwWithStackTrace(error, stack);
+    }
+    await _flusher.folders({folder, _paths.stagingFolder});
+  }
+
+  /// Removes the staged folder [staging]; a failure is ignored, and the sweep
+  /// at open removes what stays.
+  Future<void> _discardStaging(String staging) async {
+    try {
+      if (await _context.os.folderExists(staging)) {
+        await _context.os.deleteFolder(staging, recursive: true);
+      }
+    } on FileSystemException {
+      // Left for the sweep at open.
+    }
+  }
+
+  Future<void> _volumeMoveTo(
+    String key,
+    VolumeFolders dest,
+    String destKey,
+  ) async {
+    _context.checkNotDisposed();
+    dest._context.checkNotDisposed();
+    keys.validateKey(key);
+    keys.validateKey(destKey);
+    // Folders that a lock was let go of before their removal.
+    final trashed = <(VolumeFolders, String)>[];
+    String? staged;
+    try {
+      await _opening.writing(key, () async {
+        if (await _incarnationOf(key) == null) throw ObjectNotFoundError(key);
+        await dest._backup.ensure();
+        final crossing = await _underVolumeLocks(
+          dest,
+          (held, destHeld) => _moveLocked(held, destHeld, key, dest, destKey),
+        );
+        if (crossing == null) return;
+        // The two folders are on different filesystems: a copy that commits,
+        // then a delete of the source. The copy is made with no lock held;
+        // under the locks only what must be checked and renamed is done.
+        final copy = staged = await _stage(key, crossing, dest);
+        await _underVolumeLocks(dest, (held, destHeld) async {
+          final now = await _incarnationOf(key);
+          if (now == null) throw ObjectNotFoundError(key);
+          if (now != crossing) throw VolumeInUseError([key]);
+          await dest._adopt(copy, destKey);
+          await dest._clock.count(destHeld);
+          try {
+            trashed.add((this, await _trashIncarnation(key, crossing)));
+            await _clock.count(held);
+          } on VolumeInUseError catch (error, stack) {
+            // The source cannot go from under an engine: take the committed
+            // copy back, so the move has changed nothing.
+            final made = await dest._incarnationOf(destKey);
+            if (made != null) {
+              trashed.add((dest, await dest._trashIncarnation(destKey, made)));
+            }
+            Error.throwWithStackTrace(error, stack);
+          }
+        });
+      });
+    } finally {
+      final left = staged;
+      if (left != null) await dest._discardStaging(left);
+      for (final (owner, trash) in trashed) {
+        await owner._discardTrash(trash);
+      }
+    }
+  }
+
+  /// Counts a move: one change of this bucket, and one of [dest] when it is
+  /// another bucket. A move within one bucket counts once.
+  Future<void> _countMove(
+    HeldStripes held,
+    HeldStripes destHeld,
+    VolumeFolders dest,
+  ) async {
+    await _clock.count(held);
+    if (identical(dest, this) || await _isSameFolder(dest)) return;
+    await dest._clock.count(destHeld);
+  }
+
+  /// The move of `_volumeMoveTo`, run holding the volume lock of both buckets:
+  /// one rename of the incarnation folder to a new incarnation under [destKey].
+  /// Answers null when it is done, and the path of the source's incarnation
+  /// when the system says the two folders are on different filesystems and
+  /// the volume must be copied.
+  Future<String?> _moveLocked(
+    HeldStripes held,
+    HeldStripes destHeld,
+    String key,
+    VolumeFolders dest,
+    String destKey,
+  ) async {
+    final source = await _incarnationOf(key);
+    if (source == null) throw ObjectNotFoundError(key);
+    if (await dest._incarnationOf(destKey) != null) {
+      throw KeyConflictError(destKey, conflictsWith: destKey);
+    }
+    final folder = dest.folderOf(destKey);
+    final target = '$folder/.v${Owners.randomName()}';
+    await dest._context.os.createFolder(folder);
+    await dest._flusher.chain(folder);
+    try {
+      await _context.os.renameFolderInto(dest._context.os, source, target);
+    } on FileSystemException catch (error, stack) {
+      if (_context.os.isFolderInUse(error)) throw VolumeInUseError([key]);
+      if (!_context.os.isCrossDevice(error)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+      return source;
+    }
+    await _flusher.folders({parentOf(source)});
+    await dest._flusher.folders({folder});
+    await _removeEmptyKeyFolders(key);
+    await _countMove(held, destHeld, dest);
+    return null;
+  }
+}

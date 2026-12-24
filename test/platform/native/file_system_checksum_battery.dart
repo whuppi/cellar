@@ -4,8 +4,6 @@
 /// routine, for a bucket that asked for one.
 library;
 
-import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
-
 import 'dart:collection';
 import 'dart:convert' show utf8;
 import 'dart:io' show Directory, FileSystemException, Platform;
@@ -13,18 +11,21 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
     show CorruptedObjectError, EncryptedBackend, VerifyOutcome;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/format/sidecar.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/sidecar.dart';
-import 'package:cellar/src/core/durability.dart';
-import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/write_options.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/checksum_battery.dart';
 import '../../batteries/checksum_cellar_battery.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/hold.dart';
+import '../../harness/host_win32_calls.dart';
 import '../../harness/kill_points.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
@@ -154,10 +155,11 @@ mixin _HoldsBodyReads on FileSystemOs {
   }
 }
 
-final class _HoldingPosixOs extends PosixFileSystemOs with _HoldsBodyReads {}
+final class _HoldingPosixOs extends LinuxFileSystemOs with _HoldsBodyReads {}
 
-final class _HoldingWindowsOs extends WindowsFileSystemOs
-    with _HoldsBodyReads {}
+final class _HoldingWindowsOs extends WindowsFileSystemOs with _HoldsBodyReads {
+  _HoldingWindowsOs() : super(calls: hostWin32Calls());
+}
 
 final class _HoldingDisk extends VolatileFileSystem with _HoldsBodyReads {}
 
@@ -252,7 +254,7 @@ void registerFileSystemChecksumTests() {
     ) async {
       final dir = await makeTempDir('checksum_cellar_');
       addTearDown(() => dir.delete(recursive: true));
-      final os = FileSystemOs.current();
+      final os = currentFileSystemOs();
       return (
         cellar: cellarAtPath(dir.path, name: 'app', buckets: buckets),
         corrupt: (String bucket, String key) =>
@@ -341,7 +343,10 @@ void registerFileSystemChecksumTests() {
     test('checksum on and off write the same files; only the CRC differs', () async {
       final off = fileSystemBackendWithSeams('/store', os: disk);
       final on = fileSystemBackendWithSeams('/store', os: disk, checksum: true);
+      // The first temp of an instance also flushes its owner file: each
+      // instance writes once before it is counted, so the counts are commits.
       await off.write('warm', Uint8List(1));
+      await on.write('warm', Uint8List(1));
       final plain = await counted(off, 'plain');
       final withMetadata = await counted(
         off,

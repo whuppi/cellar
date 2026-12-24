@@ -12,8 +12,8 @@
 /// later version).
 library;
 
-import 'package:cellar/src/core/errors.dart' show StorageError;
-import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/contract/errors.dart' show StorageError;
+import 'package:cellar/src/contract/storage_backend.dart';
 
 /// Reserved marker of the decrypted temps version 1.0.0 wrote into the bucket.
 const String decryptTempMarker = '.__decrypted.';

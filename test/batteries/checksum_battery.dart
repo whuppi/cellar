@@ -5,8 +5,8 @@ import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
 import '../harness/hold.dart';
-import '../harness/timeouts.dart';
 import '../harness/step_log.dart';
+import '../harness/timeouts.dart';
 
 /// A stack under test, and what the battery needs to look behind it.
 typedef ChecksumStack = ({

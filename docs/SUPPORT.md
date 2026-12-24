@@ -28,7 +28,7 @@ None.
 
 ## Browser calls
 
-Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`, `lib/src/event_loop`.
+Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`, `lib/src/foundation/event_loop`.
 
 | Call | Data | chrome | chrome_android | firefox | safari | safari_ios | edge | opera | samsunginternet_android | webview_android | firefox_android | Note |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -40,10 +40,12 @@ Every call the code makes outside the package, and the first version that has it
 | `argument IDBIndexParameters.unique IDBObjectStore.createIndex` | `api.IDBObjectStore.createIndex` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBObjectStore.createIndex |
 | `argument IDBObjectStoreParameters.autoIncrement IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBDatabase.createObjectStore |
 | `argument IDBObjectStoreParameters.keyPath IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBDatabase.createObjectStore |
-| `argument IDBTransactionOptions.durability IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 | no data of its own; takes the version of IDBDatabase.transaction |
+| `argument IDBTransactionOptions.durability -` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
 | `argument LockOptions.ifAvailable LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 | no data of its own; takes the version of LockManager.request |
 | `argument LockOptions.mode LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 | no data of its own; takes the version of LockManager.request |
+| `argument LockOptions.signal LockManager.request` | `api.LockManager.request` | 69 | 69 | 96 | 15.4 | 15.4 | 79 | 56 | 10.0 | 69 | 96 | no data of its own; takes the version of LockManager.request |
 | `argument StreamPipeOptions.preventAbort ReadableStream.pipeTo` | `api.ReadableStream.pipeTo` | 59 | 59 | 100 | 10.1 | 10.3 | 79 | 46 | 7.0 | 59 | 100 | no data of its own; takes the version of ReadableStream.pipeTo |
+| `construct AbortController` | `api.AbortController.AbortController` | 66 | 66 | 57 | 12.1 | 12.2 | 16 | 53 | 9.0 | 66 | 57 |  |
 | `construct Blob` | `api.Blob.Blob` | 20 | 25 | 13 | 6 | 6 | 12 | 12 | 1.5 | 4.4 | 14 |  |
 | `construct BlobPropertyBag` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
 | `construct FileSystemGetDirectoryOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
@@ -55,13 +57,18 @@ Every call the code makes outside the package, and the first version that has it
 | `construct LockOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
 | `construct MessageChannel` | `api.MessageChannel.MessageChannel` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
 | `construct StreamPipeOptions` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
+| `member AbortController.abort` | `api.AbortController.abort` | 66 | 66 | 57 | 12.1 | 12.2 | 16 | 53 | 9.0 | 66 | 57 |  |
+| `member AbortController.signal` | `api.AbortController.signal` | 66 | 66 | 57 | 12.1 | 12.2 | 16 | 53 | 9.0 | 66 | 57 |  |
+| `member AbortSignal.aborted` | `api.AbortSignal.aborted` | 66 | 66 | 57 | 11.1 | 11.3 | 16 | 53 | 9.0 | 66 | 57 |  |
 | `member Blob.arrayBuffer` | `api.Blob.arrayBuffer` | 76 | 76 | 69 | 14 | 14.5 | 79 | 63 | 12.0 | 76 | 79 |  |
 | `member Blob.size` | `api.Blob.size` | 5 | 18 | 4 | 6 | 6 | 12 | 11 | 1.0 | 4.4 | 4 |  |
 | `member Blob.slice` | `api.Blob.slice` | 21 | 25 | 13 | 7 | 7 | 12 | 12 | 1.5 | 4.4 | 14 |  |
 | `member Blob.stream` | `api.Blob.stream` | 76 | 76 | 69 | 14.1 | 14.5 | 79 | 63 | 12.0 | 76 | 79 |  |
+| `member DOMStringList.contains` | `api.DOMStringList.contains` | 1 | 18 | 1.5 | 5.1 | 5 | 12 | 12.1 | 1.0 | 3 | 4 |  |
 | `member DOMStringList.item` | `api.DOMStringList.item` | 1 | 18 | 1 | 5.1 | 5 | 12 | 12.1 | 1.0 | 3 | 4 |  |
 | `member DOMStringList.length` | `api.DOMStringList.length` | 1 | 18 | 1 | 5.1 | 5 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |
 | `member Event.target` | `api.Event.target` | 1 | 18 | 1 | 1 | 1 | 12 | 7 | 1.0 | 4.4 | 4 |  |
+| `member EventTarget.addEventListener` | `api.EventTarget.addEventListener` | 1 | 18 | 1 | 1 | 1 | 12 | 7 | 1.0 | 1 | 4 |  |
 | `member File.lastModified` | `api.File.lastModified` | 13 | 18 | 15 | 10 | 10 | 18 | 15 | 1.0 | 4.4 | 15 |  |
 | `member FileSystemDirectoryHandle.getDirectoryHandle` | `api.FileSystemDirectoryHandle.getDirectoryHandle` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
 | `member FileSystemDirectoryHandle.getFileHandle` | `api.FileSystemDirectoryHandle.getFileHandle` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
@@ -72,9 +79,11 @@ Every call the code makes outside the package, and the first version that has it
 | `member IDBCursor.continue_` | `api.IDBCursor.continue` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBCursor.delete` | `api.IDBCursor.delete` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBCursor.key` | `api.IDBCursor.key` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBCursor.primaryKey` | `api.IDBCursor.primaryKey` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBCursorWithValue.value` | `api.IDBCursorWithValue.value` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.close` | `api.IDBDatabase.close` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.createObjectStore` | `api.IDBDatabase.createObjectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBDatabase.name` | `api.IDBDatabase.name` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.objectStoreNames` | `api.IDBDatabase.objectStoreNames` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.transaction` | `api.IDBDatabase.transaction` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBDatabase.version` | `api.IDBDatabase.version` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
@@ -101,6 +110,7 @@ Every call the code makes outside the package, and the first version that has it
 | `member IDBRequest.result` | `api.IDBRequest.result` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBRequest.transaction` | `api.IDBRequest.transaction` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBTransaction.abort` | `api.IDBTransaction.abort` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `member IDBTransaction.db` | `api.IDBTransaction.db` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBTransaction.error` | `api.IDBTransaction.error` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBTransaction.objectStore` | `api.IDBTransaction.objectStore` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `member IDBVersionChangeEvent.oldVersion` | `api.IDBVersionChangeEvent.oldVersion` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
@@ -132,6 +142,7 @@ Every call the code makes outside the package, and the first version that has it
 | `name value` |  |  |  |  |  |  |  |  |  |  |  | a name of the language |
 | `name values` | `api.FileSystemDirectoryHandle.values` | 86 | 109 | 111 | 15.2 | 15.2 | 86 | 72 | 21.0 | 109 | 111 |  |
 | `need javascript.builtins.Array.at` | `javascript.builtins.Array.at` | 92 | 92 | 90 | 15.4 | 15.4 | 92 | 78 | 16.0 | 92 | 90 | the JavaScript that Dart compiles calls it where an async function rethrows; in a browser without it such a function never completes |
+| `setter IDBDatabase.onclose` | `api.IDBDatabase.close_event` | 30 | 30 | 50 | 10.1 | 10.3 | 79 | 17 | 2.0 | 4.4 | 50 |  |
 | `setter IDBDatabase.onversionchange` | `api.IDBDatabase.versionchange_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `setter IDBOpenDBRequest.onblocked` | `api.IDBOpenDBRequest.blocked_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `setter IDBOpenDBRequest.onupgradeneeded` | `api.IDBOpenDBRequest.upgradeneeded_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
@@ -142,8 +153,11 @@ Every call the code makes outside the package, and the first version that has it
 | `setter IDBTransaction.onerror` | `api.IDBTransaction.error_event` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `setter MessagePort.onmessage` | `api.MessagePort.message_event` | 2 | 18 | 41 | 5 | 4.2 | 12 | 10.6 | 1.0 | 4.4 | 41 |  |
 | `static IDBKeyRange.bound` | `api.IDBKeyRange.bound_static` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
+| `static IDBKeyRange.lowerBound` | `api.IDBKeyRange.lowerBound_static` | 23 | 25 | 10 | 8 | 8 | 12 | 15 | 1.5 | 4.4 | 22 |  |
 | `static URL.createObjectURL` | `api.URL.createObjectURL_static` | 19 | 25 | 19 | 6 | 6 | 12 | 15 | 1.5 | 4.4 | 19 |  |
 | `static URL.revokeObjectURL` | `api.URL.revokeObjectURL_static` | 19 | 25 | 19 | 6 | 6 | 12 | 15 | 1.5 | 4.4 | 19 |  |
+| `type AbortController` | `api.AbortController` | 66 | 66 | 57 | 12.1 | 12.2 | 16 | 53 | 9.0 | 66 | 57 |  |
+| `type AbortSignal` | `api.AbortSignal` | 66 | 66 | 57 | 11.1 | 11.3 | 16 | 53 | 9.0 | 66 | 57 |  |
 | `type Blob` | `api.Blob` | 5 | 18 | 4 | 6 | 6 | 12 | 11 | 1.0 | 4.4 | 4 |  |
 | `type BlobPropertyBag` |  |  |  |  |  |  |  |  |  |  |  | an options object, no data of its own |
 | `type DOMException` | `api.DOMException` | 1 | 18 | 1 | 1 | 1 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |
@@ -196,12 +210,14 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol ReadFile` |  |  |  |  | 5.1 |  |  |
 | `symbol SetFileInformationByHandle` |  |  |  |  | 6.0 |  |  |
 | `symbol SetFilePointerEx` |  |  |  |  | 5.1 |  |  |
-| `symbol __errno` |  | 9 |  |  |  |  | ignored: looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor |
-| `symbol __errno_location` |  |  |  |  |  | 2.17 | ignored: looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor |
-| `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor |
+| `symbol __errno` |  | 9 |  |  |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
+| `symbol __errno_location` |  |  |  |  |  | 2.17 | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
+| `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol close` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol fcntl` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol flock` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol fstat` |  | 9 | 15.0 | 12.0 |  | 2.33 | ignored: read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
+| `symbol fstat$INODE64` |  |  | 15.0 | 12.0 |  |  | ignored: read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
 | `symbol fsync` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol getxattr` |  | 9 | 15.0 | 10.4 |  | 2.17 |  |
 | `symbol kCFBooleanTrue` |  |  | 15.0 | 12.0 |  |  |  |

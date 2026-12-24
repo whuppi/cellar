@@ -12,11 +12,11 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/write_options.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';
@@ -282,9 +282,13 @@ final class _ReplacingBodyDisk extends VolatileFileSystem {
   }
 
   @override
-  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait}) {
+  Future<StoreLock> lockFile(
+    String path, {
+    Duration wait = storeLockWait,
+    bool shared = false,
+  }) {
     if (_armed) lockCalls.add(path);
-    return super.lockFile(path, wait: wait);
+    return super.lockFile(path, wait: wait, shared: shared);
   }
 }
 
@@ -327,9 +331,13 @@ final class _ReplacingSidecarDisk extends VolatileFileSystem {
   }
 
   @override
-  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait}) {
+  Future<StoreLock> lockFile(
+    String path, {
+    Duration wait = storeLockWait,
+    bool shared = false,
+  }) {
     if (_armed) lockCalls.add(path);
-    return super.lockFile(path, wait: wait);
+    return super.lockFile(path, wait: wait, shared: shared);
   }
 }
 
@@ -363,9 +371,13 @@ final class _ReplacingOpenDisk extends VolatileFileSystem {
   }
 
   @override
-  Future<StoreLock> lockFile(String path, {Duration wait = storeLockWait}) {
+  Future<StoreLock> lockFile(
+    String path, {
+    Duration wait = storeLockWait,
+    bool shared = false,
+  }) {
     if (_armed) lockCalls.add(path);
-    return super.lockFile(path, wait: wait);
+    return super.lockFile(path, wait: wait, shared: shared);
   }
 }
 
@@ -713,6 +725,58 @@ void registerFileSystemSidecarTests() {
     );
   });
 
+  group(
+    'a crash before the rename keeps an unknown field of the old entry',
+    () {
+      test(
+        'in every state the crash leaves, the old entry keeps the field',
+        () async {
+          final oldBytes = Uint8List.fromList([1, 2, 3]);
+          final newBytes = Uint8List.fromList([4, 5, 6, 7]);
+          for (var kill = 1; kill <= 12; kill++) {
+            final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
+            final backend = fileSystemBackendWithSeams('/store', os: disk);
+            await backend.write(
+              'k',
+              oldBytes,
+              const WriteOptions(contentType: 'old/t', metadata: {'m': '1'}),
+            );
+            final json = (jsonDecode(
+              utf8.decode(await disk.readFile('/store/k.meta.json')),
+            ) as Map).cast<String, Object?>()..['futureField'] = 'kept';
+            await disk.writeFile(
+              '/store/k.meta.json',
+              Uint8List.fromList(utf8.encode(jsonEncode(json))),
+            );
+            disk.settle();
+
+            disk.failAt(kill);
+            try {
+              await backend.write(
+                'k',
+                newBytes,
+                const WriteOptions(contentType: 'new/t', metadata: {'m': '2'}),
+              );
+            } on Object {
+              // The crash, or a write that finished before the kill point.
+            }
+            for (final state in disk.crashStates()) {
+              if (!await state.fileExists('/store/k.meta.json')) continue;
+              final sidecar = utf8.decode(
+                await state.readFile('/store/k.meta.json'),
+              );
+              expect(
+                sidecar,
+                contains('"futureField":"kept"'),
+                reason: 'the field was lost at kill $kill',
+              );
+            }
+          }
+        },
+      );
+    },
+  );
+
   group('F3: a sidecar field this build does not know', () {
     final when = DateTime.utc(2026, 1, 1, 12);
     late VolatileFileSystem disk;
@@ -737,8 +801,7 @@ void registerFileSystemSidecarTests() {
       );
     }
 
-    test('stays at the top level through replaceMetadata, stamp and '
-        'write', () async {
+    test('stays at the top level through replaceMetadata and stamp', () async {
       await backend.write(
         'k',
         oldBody,
@@ -759,17 +822,27 @@ void registerFileSystemSidecarTests() {
         ifMatch: (await backend.head('k'))!.etag!,
       );
       expect((await sidecarJson('k'))['futureField'], 'kept');
+    });
+
+    test('a write over the key drops the field: a new object is born with '
+        'none', () async {
+      await backend.write(
+        'k',
+        oldBody,
+        const WriteOptions(contentType: oldType, metadata: oldMeta),
+      );
+      await plantFuture('k');
 
       await backend.write(
         'k',
         newBody,
         const WriteOptions(contentType: newType, metadata: newMeta),
       );
-      expect((await sidecarJson('k'))['futureField'], 'kept');
+      expect((await sidecarJson('k')).containsKey('futureField'), isFalse);
       expect((await backend.head('k'))!.metadata, newMeta);
     });
 
-    test('follows the object through copy and move', () async {
+    test('a copy starts with none, and the source keeps its own', () async {
       await backend.write(
         'src',
         oldBody,
@@ -778,11 +851,36 @@ void registerFileSystemSidecarTests() {
       await plantFuture('src');
 
       await backend.copy('src', 'copied');
-      expect((await sidecarJson('copied'))['futureField'], 'kept');
+      expect((await sidecarJson('copied')).containsKey('futureField'), isFalse);
+      expect((await sidecarJson('src'))['futureField'], 'kept');
+    });
 
-      await backend.move('copied', 'moved');
-      expect((await sidecarJson('moved'))['futureField'], 'kept');
-      expect(await disk.fileExists('/store/copied.meta.json'), isFalse);
+    test('a move carries the source\'s field and none of the destination\'s, '
+        'onto a key that already holds an object', () async {
+      await backend.write(
+        'src',
+        oldBody,
+        const WriteOptions(contentType: oldType, metadata: oldMeta),
+      );
+      await plantFuture('src');
+      await backend.write(
+        'dst',
+        newBody,
+        const WriteOptions(contentType: newType, metadata: newMeta),
+      );
+      final dst = await sidecarJson('dst');
+      dst['other'] = 2;
+      await disk.writeFile(
+        '/store/dst.meta.json',
+        Uint8List.fromList(utf8.encode(jsonEncode(dst))),
+      );
+
+      await backend.move('src', 'dst');
+
+      final moved = await sidecarJson('dst');
+      expect(moved['futureField'], 'kept');
+      expect(moved.containsKey('other'), isFalse);
+      expect(await disk.fileExists('/store/src.meta.json'), isFalse);
     });
 
     test(
@@ -801,5 +899,32 @@ void registerFileSystemSidecarTests() {
         expect(await disk.fileExists('/store/gone.meta.json'), isFalse);
       },
     );
+
+    test('a copy onto a key that holds an object with another field has '
+        'neither', () async {
+      await backend.write(
+        'src',
+        oldBody,
+        const WriteOptions(contentType: oldType, metadata: oldMeta),
+      );
+      await plantFuture('src');
+      await backend.write(
+        'dst',
+        newBody,
+        const WriteOptions(contentType: newType, metadata: newMeta),
+      );
+      final dst = await sidecarJson('dst');
+      dst['other'] = 2;
+      await disk.writeFile(
+        '/store/dst.meta.json',
+        Uint8List.fromList(utf8.encode(jsonEncode(dst))),
+      );
+
+      await backend.copy('src', 'dst');
+
+      final copied = await sidecarJson('dst');
+      expect(copied.containsKey('futureField'), isFalse);
+      expect(copied.containsKey('other'), isFalse);
+    });
   });
 }

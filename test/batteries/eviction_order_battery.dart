@@ -5,12 +5,14 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/cellar/eviction_marks.dart';
-import 'package:cellar/src/cellar/lifecycle_runner.dart';
-import 'package:cellar/src/core/clock.dart';
-import 'package:cellar/src/core/key_hash.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_candidates.dart'
+    show EvictionCandidates;
+import 'package:cellar/src/cellar/lifecycle/eviction_marks.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/foundation/key_hash.dart';
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';

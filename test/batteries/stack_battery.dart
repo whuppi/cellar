@@ -1,12 +1,12 @@
 import 'dart:typed_data';
 
-import 'package:cellar/src/testing/list_all.dart';
-import 'package:test/test.dart';
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/core/key_validation.dart' show stateKey;
-import 'package:cellar/src/core/reserved_metadata.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/rules/key_validation.dart' show stateKey;
+import 'package:cellar/src/rules/reserved_metadata.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
+import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_encryptor.dart';
@@ -20,6 +20,9 @@ import 'legacy_pair_battery.dart';
 /// metadata, reserved names, volumes and capabilities.
 void runStackBattery() {
   _callerMetadata();
+  _plantedCellarNames();
+  _contendedMetadata();
+  _patchValidatesSet();
   _reservedNames();
   _volumeClaims();
   _forwardingDisposal();
@@ -334,6 +337,219 @@ void _volumeClaims() {
         same(memory),
       );
     });
+  });
+}
+
+/// A name cellar adds in a later version is hidden from the caller, and no
+/// change of the caller's loses it. The name is written below the facade, the
+/// way a later build would store it; the raw store is the stack's inner
+/// backend, read without any layer above it.
+void _plantedCellarNames() {
+  const planted = 'cellar.later';
+  final bytes = Uint8List.fromList(List.generate(64, (i) => i));
+  StorageBackend encrypted(StorageBackend inner) => EncryptedBackend(
+    inner: inner,
+    encryptor: FakeEncryptor(),
+    keyResolver: const FixedKeyResolver('test-key'),
+  );
+  final stacks =
+      <String, ({StorageBackend stack, StorageBackend raw}) Function()>{
+        'InMemory': () {
+          final store = InMemoryBackend();
+          return (stack: store, raw: store);
+        },
+        'PartStoreBackend over MemoryPartStore': () {
+          final store = partStoreBackend();
+          return (stack: store, raw: store);
+        },
+        'Encrypted over InMemory': () {
+          final inner = InMemoryBackend();
+          return (stack: encrypted(inner), raw: inner);
+        },
+        'Encrypted over PartStoreBackend': () {
+          final inner = partStoreBackend();
+          return (stack: encrypted(inner), raw: inner);
+        },
+      };
+
+  group('A name cellar adds later is hidden from the caller and kept', () {
+    for (final entry in stacks.entries) {
+      group(entry.key, () {
+        late StorageBackend stack;
+        late StorageBackend raw;
+        late Cellar cellar;
+        setUp(() async {
+          final built = entry.value();
+          stack = built.stack;
+          raw = built.raw;
+          await stack.write(
+            'a',
+            bytes,
+            WriteOptions(
+              contentType: 'x/y',
+              metadata: {'tag': '1', planted: 'later'},
+            ),
+          );
+          cellar = Cellar.withBackends({'main': stack}, defaultBucket: 'main');
+          await cellar.open();
+        });
+
+        test('head and list do not show it', () async {
+          expect((await cellar.head('a'))!.metadata, {'tag': '1'});
+          expect((await cellar.list('')).single.metadata, {'tag': '1'});
+        });
+
+        test('patchMetadata changes the caller names and keeps it', () async {
+          await cellar.patchMetadata('a', set: {'new': '2'}, remove: ['tag']);
+          expect((await cellar.head('a'))!.metadata, {'new': '2'});
+          expect((await raw.head('a'))!.metadata[planted], 'later');
+          expect(await cellar.read('a'), bytes);
+        });
+
+        test('replaceMetadata keeps it', () async {
+          await cellar.replaceMetadata('a', metadata: {'new': '2'});
+          expect((await cellar.head('a'))!.metadata, {'new': '2'});
+          expect((await raw.head('a'))!.metadata[planted], 'later');
+        });
+
+        test('a stamp keeps it', () async {
+          final stamper = stack.capabilities.ageStamps!;
+          await stamper.stamp(
+            'a',
+            agedFrom: DateTime.utc(2025),
+            ifMatch: (await raw.head('a'))!.etag!,
+          );
+          expect((await raw.head('a'))!.metadata[planted], 'later');
+        });
+
+        test('a move keeps it', () async {
+          await cellar.move('a', 'b');
+          expect((await cellar.head('b'))!.metadata, {'tag': '1'});
+          expect((await raw.head('b'))!.metadata[planted], 'later');
+        });
+
+        test(
+          'a copy keeps it, unless the copy encrypts the bytes again',
+          () async {
+            final encrypted = (await cellar.head('a'))!.encrypted;
+            await cellar.copy('a', 'c');
+            expect(
+              (await raw.head('c'))!.metadata[planted],
+              encrypted ? isNull : 'later',
+            );
+            expect((await cellar.head('c'))!.metadata, {'tag': '1'});
+          },
+        );
+
+        test('a new write over the key starts with none of it', () async {
+          await cellar.write('a', bytes, metadata: {'new': '1'});
+          expect((await raw.head('a'))!.metadata[planted], isNull);
+          expect((await cellar.head('a'))!.metadata, {'new': '1'});
+        });
+      });
+    }
+  });
+}
+
+/// A backend whose etag changes on every head, so a conditional change on what
+/// a head showed always fails. The inner store is a plain [InMemoryBackend].
+final class _ChurningBackend extends ForwardingBackend {
+  _ChurningBackend(super.inner);
+
+  int _heads = 0;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    if (info == null) return null;
+    return info.copyWith(etag: 'churn-${++_heads}');
+  }
+
+  @override
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+    String? ifMatch,
+  }) {
+    if (ifMatch != null) {
+      throw PreconditionFailedError(
+        key,
+        expected: ifMatch,
+        actual: 'churn-${_heads + 1}',
+      );
+    }
+    return inner.replaceMetadata(
+      key,
+      contentType: contentType,
+      metadata: metadata,
+    );
+  }
+}
+
+/// A metadata change without a condition is never refused for contention: a
+/// backend whose etag moves on every read still takes the change, with the
+/// names of the record it read last.
+void _contendedMetadata() {
+  const planted = 'cellar.later';
+  group('A metadata change under contention is never refused', () {
+    test(
+      'replaceMetadata writes after its attempts, keeping the names',
+      () async {
+        final inner = InMemoryBackend();
+        await inner.write(
+          'a',
+          Uint8List.fromList([1, 2, 3]),
+          const WriteOptions(metadata: {'tag': '1', planted: 'later'}),
+        );
+        final churning = _ChurningBackend(inner);
+        final cellar = Cellar.withBackends({
+          'main': churning,
+        }, defaultBucket: 'main');
+        await cellar.open();
+
+        await cellar.replaceMetadata('a', metadata: {'new': '2'});
+
+        expect((await inner.head('a'))!.metadata, {
+          'new': '2',
+          planted: 'later',
+        });
+      },
+    );
+  });
+}
+
+/// The names a caller cannot set and a patch must refuse before it writes: a
+/// name cellar keeps in `set` throws, and nothing changes.
+void _patchValidatesSet() {
+  const planted = 'cellar.later';
+  group('patchMetadata validates set before it writes', () {
+    for (final name in [planted, 'encrypted']) {
+      test('a $name in set throws ArgumentError and writes nothing', () async {
+        final store = InMemoryBackend();
+        await store.write(
+          'a',
+          Uint8List.fromList([1, 2, 3]),
+          WriteOptions(metadata: {'tag': '1', planted: 'later'}),
+        );
+        final cellar = Cellar.withBackends({
+          'main': store,
+        }, defaultBucket: 'main');
+        await cellar.open();
+
+        await expectLater(
+          cellar.patchMetadata('a', set: {name: 'x', 'other': '2'}),
+          throwsA(isA<ArgumentError>()),
+        );
+        expect((await store.head('a'))!.metadata, {
+          'tag': '1',
+          planted: 'later',
+        });
+      });
+    }
   });
 }
 

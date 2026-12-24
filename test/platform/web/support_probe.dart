@@ -24,11 +24,35 @@ typedef Probe = ({String call, String owner, String property, bool excepted});
 
 /// Every call of the lock that has a name to look for.
 const List<Probe> supportProbes = <Probe>[
+  (
+    call: 'web construct AbortController',
+    owner: '',
+    property: 'AbortController',
+    excepted: false,
+  ),
   (call: 'web construct Blob', owner: '', property: 'Blob', excepted: false),
   (
     call: 'web construct MessageChannel',
     owner: '',
     property: 'MessageChannel',
+    excepted: false,
+  ),
+  (
+    call: 'web member AbortController.abort',
+    owner: 'AbortController.prototype',
+    property: 'abort',
+    excepted: false,
+  ),
+  (
+    call: 'web member AbortController.signal',
+    owner: 'AbortController.prototype',
+    property: 'signal',
+    excepted: false,
+  ),
+  (
+    call: 'web member AbortSignal.aborted',
+    owner: 'AbortSignal.prototype',
+    property: 'aborted',
     excepted: false,
   ),
   (
@@ -56,6 +80,12 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web member DOMStringList.contains',
+    owner: 'DOMStringList.prototype',
+    property: 'contains',
+    excepted: false,
+  ),
+  (
     call: 'web member DOMStringList.item',
     owner: 'DOMStringList.prototype',
     property: 'item',
@@ -71,6 +101,12 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web member Event.target',
     owner: 'Event.prototype',
     property: 'target',
+    excepted: false,
+  ),
+  (
+    call: 'web member EventTarget.addEventListener',
+    owner: 'EventTarget.prototype',
+    property: 'addEventListener',
     excepted: false,
   ),
   (
@@ -134,6 +170,12 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web member IDBCursor.primaryKey',
+    owner: 'IDBCursor.prototype',
+    property: 'primaryKey',
+    excepted: false,
+  ),
+  (
     call: 'web member IDBCursorWithValue.value',
     owner: 'IDBCursorWithValue.prototype',
     property: 'value',
@@ -149,6 +191,12 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web member IDBDatabase.createObjectStore',
     owner: 'IDBDatabase.prototype',
     property: 'createObjectStore',
+    excepted: false,
+  ),
+  (
+    call: 'web member IDBDatabase.name',
+    owner: 'IDBDatabase.prototype',
+    property: 'name',
     excepted: false,
   ),
   (
@@ -305,6 +353,12 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web member IDBTransaction.abort',
     owner: 'IDBTransaction.prototype',
     property: 'abort',
+    excepted: false,
+  ),
+  (
+    call: 'web member IDBTransaction.db',
+    owner: 'IDBTransaction.prototype',
+    property: 'db',
     excepted: false,
   ),
   (
@@ -470,6 +524,12 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web setter IDBDatabase.onclose',
+    owner: 'IDBDatabase.prototype',
+    property: 'onclose',
+    excepted: false,
+  ),
+  (
     call: 'web setter IDBDatabase.onversionchange',
     owner: 'IDBDatabase.prototype',
     property: 'onversionchange',
@@ -530,6 +590,12 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web static IDBKeyRange.lowerBound',
+    owner: 'IDBKeyRange',
+    property: 'lowerBound',
+    excepted: false,
+  ),
+  (
     call: 'web static URL.createObjectURL',
     owner: 'URL',
     property: 'createObjectURL',
@@ -539,6 +605,18 @@ const List<Probe> supportProbes = <Probe>[
     call: 'web static URL.revokeObjectURL',
     owner: 'URL',
     property: 'revokeObjectURL',
+    excepted: false,
+  ),
+  (
+    call: 'web type AbortController',
+    owner: '',
+    property: 'AbortController',
+    excepted: false,
+  ),
+  (
+    call: 'web type AbortSignal',
+    owner: '',
+    property: 'AbortSignal',
     excepted: false,
   ),
   (call: 'web type Blob', owner: '', property: 'Blob', excepted: false),

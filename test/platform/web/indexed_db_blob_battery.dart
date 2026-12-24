@@ -9,10 +9,10 @@ import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     as web_backend
     show IndexedDbBackend, indexedDbBackendCanCreateWritable;
-import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show decryptTempMarker;
 import 'package:test/test.dart';

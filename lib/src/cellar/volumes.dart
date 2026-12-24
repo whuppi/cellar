@@ -1,6 +1,7 @@
+import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/volume.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/volume.dart';
 
 /// The volumes of a `Cellar` or of one scope: spaces inside a bucket that an
 /// engine keeps open and rewrites in place.
@@ -17,8 +18,8 @@ import 'package:cellar/src/core/volume.dart';
 /// **A delete or a move of a volume an engine holds open either succeeds and
 /// cuts that engine off, or throws [VolumeInUseError] having changed nothing.
 /// It never damages a volume and it never waits on the engine.** On every
-/// platform, a delete is exact on safety, and makes no promise about loudness: an
-/// engine whose files are all open already may go on writing into a deleted
+/// platform, a delete is exact on safety, and makes no promise about loudness:
+/// an engine whose files are all open already may go on writing into a deleted
 /// volume until it closes them. Close the engine before a delete.
 ///
 /// What a bucket's settings mean for a volume: its location, its backup flag

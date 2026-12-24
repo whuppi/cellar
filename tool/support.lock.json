@@ -350,6 +350,34 @@
       ]
     },
     {
+      "call": "native symbol fstat",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.33"
+      },
+      "on": [
+        "android",
+        "ios",
+        "linux",
+        "macos"
+      ]
+    },
+    {
+      "call": "native symbol fstat$INODE64",
+      "since": {
+        "ios": "15.0",
+        "macos": "12.0"
+      },
+      "on": [
+        "android",
+        "ios",
+        "linux",
+        "macos"
+      ]
+    },
+    {
       "call": "native symbol fsync",
       "since": {
         "android": "9",
@@ -594,21 +622,8 @@
       }
     },
     {
-      "call": "web argument IDBTransactionOptions.durability IDBDatabase.transaction",
-      "key": "api.IDBDatabase.transaction",
-      "note": "no data of its own; takes the version of IDBDatabase.transaction",
-      "since": {
-        "chrome": "23",
-        "chrome_android": "25",
-        "firefox": "10",
-        "safari": "8",
-        "safari_ios": "8",
-        "edge": "12",
-        "opera": "15",
-        "samsunginternet_android": "1.5",
-        "webview_android": "4.4",
-        "firefox_android": "22"
-      }
+      "call": "web argument IDBTransactionOptions.durability -",
+      "note": "an options object, no data of its own"
     },
     {
       "call": "web argument LockOptions.ifAvailable LockManager.request",
@@ -645,6 +660,23 @@
       }
     },
     {
+      "call": "web argument LockOptions.signal LockManager.request",
+      "key": "api.LockManager.request",
+      "note": "no data of its own; takes the version of LockManager.request",
+      "since": {
+        "chrome": "69",
+        "chrome_android": "69",
+        "firefox": "96",
+        "safari": "15.4",
+        "safari_ios": "15.4",
+        "edge": "79",
+        "opera": "56",
+        "samsunginternet_android": "10.0",
+        "webview_android": "69",
+        "firefox_android": "96"
+      }
+    },
+    {
       "call": "web argument StreamPipeOptions.preventAbort ReadableStream.pipeTo",
       "key": "api.ReadableStream.pipeTo",
       "note": "no data of its own; takes the version of ReadableStream.pipeTo",
@@ -659,6 +691,22 @@
         "samsunginternet_android": "7.0",
         "webview_android": "59",
         "firefox_android": "100"
+      }
+    },
+    {
+      "call": "web construct AbortController",
+      "key": "api.AbortController.AbortController",
+      "since": {
+        "chrome": "66",
+        "chrome_android": "66",
+        "firefox": "57",
+        "safari": "12.1",
+        "safari_ios": "12.2",
+        "edge": "16",
+        "opera": "53",
+        "samsunginternet_android": "9.0",
+        "webview_android": "66",
+        "firefox_android": "57"
       }
     },
     {
@@ -730,6 +778,54 @@
       "note": "an options object, no data of its own"
     },
     {
+      "call": "web member AbortController.abort",
+      "key": "api.AbortController.abort",
+      "since": {
+        "chrome": "66",
+        "chrome_android": "66",
+        "firefox": "57",
+        "safari": "12.1",
+        "safari_ios": "12.2",
+        "edge": "16",
+        "opera": "53",
+        "samsunginternet_android": "9.0",
+        "webview_android": "66",
+        "firefox_android": "57"
+      }
+    },
+    {
+      "call": "web member AbortController.signal",
+      "key": "api.AbortController.signal",
+      "since": {
+        "chrome": "66",
+        "chrome_android": "66",
+        "firefox": "57",
+        "safari": "12.1",
+        "safari_ios": "12.2",
+        "edge": "16",
+        "opera": "53",
+        "samsunginternet_android": "9.0",
+        "webview_android": "66",
+        "firefox_android": "57"
+      }
+    },
+    {
+      "call": "web member AbortSignal.aborted",
+      "key": "api.AbortSignal.aborted",
+      "since": {
+        "chrome": "66",
+        "chrome_android": "66",
+        "firefox": "57",
+        "safari": "11.1",
+        "safari_ios": "11.3",
+        "edge": "16",
+        "opera": "53",
+        "samsunginternet_android": "9.0",
+        "webview_android": "66",
+        "firefox_android": "57"
+      }
+    },
+    {
       "call": "web member Blob.arrayBuffer",
       "key": "api.Blob.arrayBuffer",
       "since": {
@@ -794,6 +890,22 @@
       }
     },
     {
+      "call": "web member DOMStringList.contains",
+      "key": "api.DOMStringList.contains",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1.5",
+        "safari": "5.1",
+        "safari_ios": "5",
+        "edge": "12",
+        "opera": "12.1",
+        "samsunginternet_android": "1.0",
+        "webview_android": "3",
+        "firefox_android": "4"
+      }
+    },
+    {
       "call": "web member DOMStringList.item",
       "key": "api.DOMStringList.item",
       "since": {
@@ -838,6 +950,22 @@
         "opera": "7",
         "samsunginternet_android": "1.0",
         "webview_android": "4.4",
+        "firefox_android": "4"
+      }
+    },
+    {
+      "call": "web member EventTarget.addEventListener",
+      "key": "api.EventTarget.addEventListener",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "1",
+        "safari_ios": "1",
+        "edge": "12",
+        "opera": "7",
+        "samsunginternet_android": "1.0",
+        "webview_android": "1",
         "firefox_android": "4"
       }
     },
@@ -1002,6 +1130,22 @@
       }
     },
     {
+      "call": "web member IDBCursor.primaryKey",
+      "key": "api.IDBCursor.primaryKey",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8",
+        "edge": "12",
+        "opera": "15",
+        "samsunginternet_android": "1.5",
+        "webview_android": "4.4",
+        "firefox_android": "22"
+      }
+    },
+    {
       "call": "web member IDBCursorWithValue.value",
       "key": "api.IDBCursorWithValue.value",
       "since": {
@@ -1036,6 +1180,22 @@
     {
       "call": "web member IDBDatabase.createObjectStore",
       "key": "api.IDBDatabase.createObjectStore",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8",
+        "edge": "12",
+        "opera": "15",
+        "samsunginternet_android": "1.5",
+        "webview_android": "4.4",
+        "firefox_android": "22"
+      }
+    },
+    {
+      "call": "web member IDBDatabase.name",
+      "key": "api.IDBDatabase.name",
       "since": {
         "chrome": "23",
         "chrome_android": "25",
@@ -1452,6 +1612,22 @@
     {
       "call": "web member IDBTransaction.abort",
       "key": "api.IDBTransaction.abort",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8",
+        "edge": "12",
+        "opera": "15",
+        "samsunginternet_android": "1.5",
+        "webview_android": "4.4",
+        "firefox_android": "22"
+      }
+    },
+    {
+      "call": "web member IDBTransaction.db",
+      "key": "api.IDBTransaction.db",
       "since": {
         "chrome": "23",
         "chrome_android": "25",
@@ -1915,6 +2091,22 @@
       }
     },
     {
+      "call": "web setter IDBDatabase.onclose",
+      "key": "api.IDBDatabase.close_event",
+      "since": {
+        "chrome": "30",
+        "chrome_android": "30",
+        "firefox": "50",
+        "safari": "10.1",
+        "safari_ios": "10.3",
+        "edge": "79",
+        "opera": "17",
+        "samsunginternet_android": "2.0",
+        "webview_android": "4.4",
+        "firefox_android": "50"
+      }
+    },
+    {
       "call": "web setter IDBDatabase.onversionchange",
       "key": "api.IDBDatabase.versionchange_event",
       "since": {
@@ -2075,6 +2267,22 @@
       }
     },
     {
+      "call": "web static IDBKeyRange.lowerBound",
+      "key": "api.IDBKeyRange.lowerBound_static",
+      "since": {
+        "chrome": "23",
+        "chrome_android": "25",
+        "firefox": "10",
+        "safari": "8",
+        "safari_ios": "8",
+        "edge": "12",
+        "opera": "15",
+        "samsunginternet_android": "1.5",
+        "webview_android": "4.4",
+        "firefox_android": "22"
+      }
+    },
+    {
       "call": "web static URL.createObjectURL",
       "key": "api.URL.createObjectURL_static",
       "since": {
@@ -2104,6 +2312,38 @@
         "samsunginternet_android": "1.5",
         "webview_android": "4.4",
         "firefox_android": "19"
+      }
+    },
+    {
+      "call": "web type AbortController",
+      "key": "api.AbortController",
+      "since": {
+        "chrome": "66",
+        "chrome_android": "66",
+        "firefox": "57",
+        "safari": "12.1",
+        "safari_ios": "12.2",
+        "edge": "16",
+        "opera": "53",
+        "samsunginternet_android": "9.0",
+        "webview_android": "66",
+        "firefox_android": "57"
+      }
+    },
+    {
+      "call": "web type AbortSignal",
+      "key": "api.AbortSignal",
+      "since": {
+        "chrome": "66",
+        "chrome_android": "66",
+        "firefox": "57",
+        "safari": "11.1",
+        "safari_ios": "11.3",
+        "edge": "16",
+        "opera": "53",
+        "samsunginternet_android": "9.0",
+        "webview_android": "66",
+        "firefox_android": "57"
       }
     },
     {

@@ -1,0 +1,83 @@
+/// The test encryptor as Cellar 1.0.0's `FileEncryptor`: a thin form over
+/// `core/test_encryptor.dart`, which writes the bytes. The bytes are the same for
+/// the same plaintext and key as the 2.0 form in `api_2/encryptor.dart`, which the
+/// encryptor check proves.
+library;
+
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+
+import '../core/test_encryptor.dart';
+
+/// A 1.0.0 `FileEncryptor` over the test encryptor. The `chunkSize` argument is
+/// ignored: every run uses [testChunkSize].
+final class TestFileEncryptorV1 implements FileEncryptor {
+  const TestFileEncryptorV1();
+
+  @override
+  int get headerSize => testHeaderSize;
+
+  @override
+  int get chunkMacSize => testMacSize;
+
+  @override
+  Stream<List<int>> encryptStream(
+    Stream<List<int>> plaintext,
+    Object key, {
+    int chunkSize = FileEncryptor.defaultChunkSize,
+  }) async* {
+    final builder = BytesBuilder(copy: false);
+    await for (final piece in plaintext) {
+      builder.add(piece);
+    }
+    yield testEncryptBytes(builder.takeBytes(), key);
+  }
+
+  @override
+  Future<Uint8List> encryptBytes(
+    Uint8List plaintext,
+    Object key, {
+    int chunkSize = FileEncryptor.defaultChunkSize,
+  }) async => testEncryptBytes(plaintext, key);
+
+  @override
+  Stream<List<int>> decryptStream(
+    Stream<List<int>> ciphertext,
+    Object key,
+  ) async* {
+    final builder = BytesBuilder(copy: false);
+    await for (final piece in ciphertext) {
+      builder.add(piece);
+    }
+    yield testDecryptBytes(builder.takeBytes(), key);
+  }
+
+  @override
+  Future<Uint8List> decryptChunk(
+    Uint8List chunkWithMac,
+    Object key,
+    Uint8List nonce,
+    int chunkIndex,
+  ) async => testDecryptChunk(chunkWithMac, key, nonce, chunkIndex);
+
+  @override
+  Future<Uint8List> decryptBytes(Uint8List ciphertext, Object key) async =>
+      testDecryptBytes(ciphertext, key);
+
+  @override
+  ({
+    int chunkSize,
+    int originalSize,
+    Uint8List nonce,
+    int headerSize,
+    int chunkCount,
+  })
+  parseHeader(Uint8List headerBytes) => testParseHeader(headerBytes);
+
+  @override
+  bool isEncrypted(Uint8List bytes) => testIsEncrypted(bytes);
+}
+
+/// The encryptor the encrypt check runs through (run.dart.in).
+dynamic checkEncryptor() => const TestFileEncryptorV1();

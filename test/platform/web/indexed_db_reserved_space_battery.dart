@@ -12,9 +12,8 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
-    show indexedDbSchemaVersion;
+    show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/whole_number.dart';
-import 'package:cellar/src/core/cellar_version.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
@@ -115,7 +114,10 @@ void runIndexedDbReservedSpaceBattery() {
         'parts',
         'reserved',
       ]);
-      expect(await _databaseVersion(name), indexedDbSchemaVersion);
+      expect(
+        await _databaseVersion(name),
+        databaseVersionOf(indexedDbSchemaVersion),
+      );
 
       final keys = await rawStringKeys(name, 'reserved');
       expect(keys, contains('commits'));
@@ -134,7 +136,7 @@ void runIndexedDbReservedSpaceBattery() {
       expect(format, {
         'v': indexedDbSchemaVersion,
         'born': indexedDbSchemaVersion,
-        'writer': cellarVersion,
+        'minor': 0,
       });
 
       final volume = await _reservedMap(name, 'volumes/db/a');
@@ -172,7 +174,10 @@ void runIndexedDbReservedSpaceBattery() {
           await backend.dispose();
         }
 
-        expect(await _databaseVersion(name), indexedDbSchemaVersion);
+        expect(
+          await _databaseVersion(name),
+          databaseVersionOf(indexedDbSchemaVersion),
+        );
         expect(await _reservedValue(name, 'futureKind/abc'), stranger);
       },
       timeout: t(30),
@@ -203,13 +208,17 @@ void runIndexedDbReservedSpaceBattery() {
         } finally {
           await clearer.dispose();
         }
-        expect(await rawStringKeys(name, 'reserved'), ['format']);
+        // The commit counter stays and counts the clear; every other row goes.
+        expect(await rawStringKeys(name, 'reserved'), ['commits', 'format']);
         expect(await _reservedMap(name, 'format'), {
           'v': indexedDbSchemaVersion,
           'born': indexedDbSchemaVersion,
-          'writer': cellarVersion,
+          'minor': 0,
         });
-        expect(await _databaseVersion(name), indexedDbSchemaVersion);
+        expect(
+          await _databaseVersion(name),
+          databaseVersionOf(indexedDbSchemaVersion),
+        );
         expect(await rawStringKeys(name, 'files'), isEmpty);
 
         final reopened = IndexedDbBackend(databaseName: name);
@@ -238,97 +247,222 @@ void runIndexedDbReservedSpaceBattery() {
       },
       timeout: t(30),
     );
+
+    test(
+      'a volume created, copied, moved or deleted by another instance counts '
+      'one each, and a stamp counts none',
+      () async {
+        final name = _name('volume_counts');
+        final live = IndexedDbBackend(databaseName: name);
+        final other = IndexedDbBackend(databaseName: name);
+        addTearDown(live.dispose);
+        addTearDown(other.dispose);
+        final marks = live.capabilities.otherWriters!;
+        final volumes = other.capabilities.volumes!;
+        await other.write('r', _bytes(8));
+
+        Future<void> expectDelta(
+          String what,
+          int expected,
+          Future<void> Function() act,
+        ) async {
+          final before = await marks.mark();
+          await act();
+          expect(await marks.mark() - before, expected, reason: what);
+        }
+
+        await expectDelta('a volume created', 1, () async {
+          await volumes.create('db/a');
+        });
+        await expectDelta('a volume copied', 1, () async {
+          await volumes.copyTo('db/a', volumes, 'db/b');
+        });
+        await expectDelta('a volume moved', 1, () async {
+          await volumes.moveTo('db/b', volumes, 'db/c');
+        });
+        await expectDelta('a volume deleted', 1, () async {
+          await volumes.delete('db/c');
+        });
+        await expectDelta('a stamp', 0, () async {
+          await other.capabilities.ageStamps!.stamp(
+            'r',
+            agedFrom: DateTime.utc(2025),
+            ifMatch: (await other.head('r'))!.etag!,
+          );
+        });
+      },
+      timeout: t(30),
+    );
+
+    test(
+      'a clear by another instance raises the commit counter and keeps it: '
+      'the mark of a live instance never goes back to an older value',
+      () async {
+        final name = _name('clear_counts');
+        final live = IndexedDbBackend(databaseName: name);
+        final other = IndexedDbBackend(databaseName: name);
+        addTearDown(live.dispose);
+        addTearDown(other.dispose);
+        final marks = live.capabilities.otherWriters!;
+
+        await live.write('a', _bytes(8));
+        await live.write('b', _bytes(8, 1));
+        await live.write('c', _bytes(8, 2));
+        final before = await marks.mark();
+
+        await other.capabilities.clearer!.clear();
+        expect(
+          await marks.mark(),
+          greaterThanOrEqualTo(before),
+          reason: 'the clear took the count back',
+        );
+
+        for (var i = 0; i < 3; i++) {
+          await other.write('n$i', _bytes(4));
+        }
+        expect(
+          await marks.mark(),
+          greaterThan(before),
+          reason: 'the commits after the clear did not pass the older count',
+        );
+      },
+      timeout: t(30),
+    );
+
+    test(
+      'a volume row of a form this build cannot read is skipped by the sweep '
+      'and by a clear, and a call that names it still says so',
+      () async {
+        final name = _name('unknown_form');
+        final backend = IndexedDbBackend(databaseName: name);
+        addTearDown(backend.dispose);
+        await backend.write('k', _bytes(8));
+        await _putReserved(name, 'volumes/odd', {
+          'databaseName': '${name}__volume__0000000000000000',
+          'form': 'zzz',
+        });
+        await _putReserved(name, 'volumes/.tombstone/odd', {
+          'databaseName': '${name}__volume__0000000000000001',
+          'kind': 'delete',
+          'putAt': 1,
+          'form': 'zzz',
+        });
+
+        await backend.capabilities.leftovers!.sweep();
+        expect(await backend.exists('k'), isTrue);
+        await expectLater(
+          backend.capabilities.volumes!.keys(''),
+          completion(contains('odd')),
+        );
+        await expectLater(
+          backend.capabilities.volumes!.delete('odd'),
+          throwsA(isA<CorruptedMetadataError>()),
+        );
+
+        await backend.capabilities.clearer!.clear();
+        expect(await rawStringKeys(name, 'reserved'), ['commits', 'format']);
+      },
+      timeout: t(30),
+    );
   });
 
-  group('the writer record', () {
-    test('a newer writer is a hint: the store opens, onNotice tells once per '
-        'open, and no write takes the newer record back', () async {
-      final name = _name('writer_newer');
+  group('a volume moved to another database', () {
+    test('is one change of each database: a live instance of the source sees '
+        'its mark move', () async {
+      final sourceName = _name('move_src');
+      final source = IndexedDbBackend(databaseName: sourceName);
+      final target = IndexedDbBackend(databaseName: _name('move_dst'));
+      final live = IndexedDbBackend(databaseName: sourceName);
+      addTearDown(source.dispose);
+      addTearDown(target.dispose);
+      addTearDown(live.dispose);
+      await source.capabilities.volumes!.create('db/a');
+      final before = await live.capabilities.otherWriters!.mark();
+
+      await source.capabilities.volumes!.moveTo(
+        'db/a',
+        target.capabilities.volumes!,
+        'db/a',
+      );
+
+      expect(
+        await live.capabilities.otherWriters!.mark() - before,
+        1,
+        reason: 'the source lost a volume and its count did not move',
+      );
+    }, timeout: t(30));
+  });
+
+  group('a commit counter that is not a whole number', () {
+    test('counts as zero: a write, the mark and a clear all go on', () async {
+      final name = _name('damaged_commits');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      await backend.write('k', _bytes(8));
+      await _putReserved(name, 'commits', 'x');
+
+      await backend.write('k2', _bytes(8, 1));
+      expect(await backend.capabilities.otherWriters!.mark(), isA<int>());
+      await backend.capabilities.clearer!.clear();
+      expect(await backend.exists('k2'), isFalse);
+    }, timeout: t(30));
+  });
+
+  group('a first write that read no mark', () {
+    test('keeps the minor and the fields of a newer mark that another instance '
+        'wrote after it opened', () async {
+      final name = _name('blind_mark');
+      final first = IndexedDbBackend(databaseName: name);
+      addTearDown(first.dispose);
+      expect(await first.exists('k'), isFalse);
+
+      await _putReserved(name, 'format', {
+        'v': indexedDbSchemaVersion,
+        'born': indexedDbSchemaVersion,
+        'minor': 1,
+        'future': 'keep',
+      });
+      await first.write('k', _bytes(8));
+
+      expect(await _reservedMap(name, 'format'), {
+        'v': indexedDbSchemaVersion,
+        'born': indexedDbSchemaVersion,
+        'minor': 1,
+        'future': 'keep',
+      });
+    }, timeout: t(30));
+  });
+
+  group('the format mark', () {
+    test('a current mark is never rewritten, by a read or a write', () async {
+      final name = _name('format_current');
       final seed = IndexedDbBackend(databaseName: name);
       try {
         await seed.write('k', _bytes(4));
       } finally {
         await seed.dispose();
       }
-      await _putReserved(name, 'format', {
-        'v': indexedDbSchemaVersion,
-        'writer': '9.0.0',
-      });
+      await _putReserved(name, 'format', {'v': indexedDbSchemaVersion});
 
-      final notices = <String>[];
-      final backend = IndexedDbBackend(
-        databaseName: name,
-        onNotice: notices.add,
-      );
+      final reader = IndexedDbBackend(databaseName: name);
       try {
-        await backend.exists('missing');
-        await backend.exists('missing');
-        expect(notices, [newerWriterNotice('9.0.0')]);
-        await backend.write('k2', _bytes(3));
-        expect(await backend.read('k2'), _bytes(3));
+        await reader.exists('missing');
       } finally {
-        await backend.dispose();
+        await reader.dispose();
       }
-      expect(await _reservedMap(name, 'format'), {
-        'v': indexedDbSchemaVersion,
-        'writer': '9.0.0',
-      });
+      expect(await _reservedMap(name, 'format'), {'v': indexedDbSchemaVersion});
 
-      final secondNotices = <String>[];
-      final second = IndexedDbBackend(
-        databaseName: name,
-        onNotice: secondNotices.add,
-      );
+      final writer = IndexedDbBackend(databaseName: name);
       try {
-        expect(await second.read('k'), _bytes(4));
-        expect(secondNotices, [newerWriterNotice('9.0.0')]);
+        await writer.write('k2', _bytes(3));
       } finally {
-        await second.dispose();
+        await writer.dispose();
       }
+      expect(await _reservedMap(name, 'format'), {'v': indexedDbSchemaVersion});
     }, timeout: t(30));
 
-    test(
-      'an older or absent writer is updated by a write, not by a read',
-      () async {
-        for (final row in [
-          {'v': indexedDbSchemaVersion, 'writer': '1.0.0'},
-          {'v': indexedDbSchemaVersion},
-        ]) {
-          final name = _name('writer_older');
-          final seed = IndexedDbBackend(databaseName: name);
-          try {
-            await seed.write('k', _bytes(4));
-          } finally {
-            await seed.dispose();
-          }
-          await _putReserved(name, 'format', row);
-
-          final reader = IndexedDbBackend(databaseName: name);
-          try {
-            await reader.exists('missing');
-          } finally {
-            await reader.dispose();
-          }
-          expect(await _reservedMap(name, 'format'), row);
-
-          final writer = IndexedDbBackend(databaseName: name);
-          try {
-            await writer.write('k2', _bytes(3));
-          } finally {
-            await writer.dispose();
-          }
-          expect(await _reservedMap(name, 'format'), {
-            'v': indexedDbSchemaVersion,
-            'born': 1,
-            'writer': cellarVersion,
-          });
-        }
-      },
-      timeout: t(30),
-    );
-
     test('a rewrite keeps born and unknown fields', () async {
-      final name = _name('writer_extra');
+      final name = _name('format_extra');
       final seed = IndexedDbBackend(databaseName: name);
       try {
         await seed.write('k', _bytes(4));
@@ -338,7 +472,6 @@ void runIndexedDbReservedSpaceBattery() {
       await _putReserved(name, 'format', {
         'v': indexedDbSchemaVersion,
         'born': 1,
-        'writer': '1.0.0',
         'future': 'keep',
       });
       final writer = IndexedDbBackend(databaseName: name);
@@ -350,9 +483,35 @@ void runIndexedDbReservedSpaceBattery() {
       expect(await _reservedMap(name, 'format'), {
         'v': indexedDbSchemaVersion,
         'born': 1,
-        'writer': cellarVersion,
         'future': 'keep',
       });
+    }, timeout: t(30));
+
+    test('a format row that is a map with no v, or is not a map, throws '
+        'CorruptedMetadataError when the store opens', () async {
+      for (final row in <Object>[
+        {'born': 2},
+        'not a map',
+      ]) {
+        final name = _name('format_corrupt');
+        final seed = IndexedDbBackend(databaseName: name);
+        try {
+          await seed.write('k', _bytes(4));
+        } finally {
+          await seed.dispose();
+        }
+        await _putReserved(name, 'format', row);
+
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          await expectLater(
+            backend.exists('k'),
+            throwsA(isA<CorruptedMetadataError>()),
+          );
+        } finally {
+          await backend.dispose();
+        }
+      }
     }, timeout: t(30));
   });
 

@@ -9,11 +9,11 @@ import 'package:test/test.dart';
 /// The backend classes of the low-level library. The facade names none of
 /// them: it asks for what a backend can do, from its capabilities.
 const _backends = [
-  'ChunkedBackend',
   'EncryptedBackend',
   'FileSystemBackend',
   'ForwardingBackend',
   'IndexedDbBackend',
+  'PartStoreBackend',
 ];
 
 final _platformFact = RegExp(
@@ -61,9 +61,19 @@ const _notFunction = [
   'base ',
 ];
 
+/// The event loop's switch: a seam of its own, with one file per platform.
+const _eventLoop = 'lib/src/foundation/event_loop/';
+
+/// The layers every backend and the facade share.
+const _sharedLayers = [
+  'lib/src/foundation/',
+  'lib/src/contract/',
+  'lib/src/rules/',
+];
+
 const _backendFolder = 'lib/src/cellar/default_backend/';
 
-/// Every code line under lib/src/cellar and lib/src/core, as
+/// Every code line under lib/src/cellar and the shared layers below it, as
 /// `path:line: text`, that breaks one of the four facade rules. A comment
 /// line is not code and is not read. The rules are the ones of
 /// docs/ARCHITECTURE.md ("The walls", no platform in the facade).
@@ -74,9 +84,10 @@ List<String> facadeHits(Directory root) {
     if (entity is! File || !entity.path.endsWith('.dart')) continue;
     final path = entity.path.replaceAll(r'\', '/');
     if (!path.startsWith('lib/src/cellar/') &&
-        !path.startsWith('lib/src/core/')) {
+        !_sharedLayers.any(path.startsWith)) {
       continue;
     }
+    if (path.startsWith(_eventLoop)) continue;
     final inSwitch = path.startsWith(_backendFolder);
     final lines = entity.readAsLinesSync();
     for (var i = 0; i < lines.length; i++) {

@@ -7,13 +7,64 @@ import 'dart:js_interop';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_tx_views.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart' show probePrefixesOf;
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/foundation/crc32.dart';
+import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
-import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
-import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
-import 'package:cellar/src/core/crc32.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/object_info.dart';
+/// Test hook: awaited by a read of an old object after it has chosen the
+/// object's record and before it takes the object's lease. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeOldLease;
+
+/// Test hook: awaited by a read of an old object after it holds the object's
+/// shared lease. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugOldLeaseHeld;
+
+/// Test hook: awaited by a take of a lease on a page with no lock manager,
+/// once the take waits. Null outside tests.
+Future<void> Function(String lease)? debugInPageWait;
+
+/// Test hook: awaited when the drain starts, before it moves anything. Null
+/// outside tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeDrain;
+
+/// Test hook: awaited by a move after it has read the object's parts into the
+/// current layout and before it commits them, while it holds the old
+/// object's lease. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeOldMoveCommit;
+
+/// Test hook: awaited by a move after it has committed the object into the
+/// current layout and before it releases the old object's lease. Null outside
+/// tests.
+@visibleForTesting
+Future<void> Function(String key)? debugAfterOldMoveCommit;
+
+/// The old objects of one page of a listing: those the readers scanned, and
+/// those found under the prefixes of the last one.
+typedef OldObjectsPage = ({List<OldObject> scanned, List<OldObject> probed});
+
+/// How a move of an old object ended. See [OldObjectsEngine.moveNow].
+enum OldMove {
+  /// The object is current: moved now, moved by another, or gone.
+  moved,
+
+  /// The record changed under the move, or a token collided: look it up again.
+  changed,
+
+  /// Another holder kept the object's lease for the whole wait, or the move
+  /// was not asked to wait.
+  held,
+}
 
 /// The main path's side of the engine: the current layout's store, parts,
 /// locks and record builder. No reader sees this interface.
@@ -30,6 +81,22 @@ abstract interface class OldObjectsHost {
     bool counts = false,
   });
 
+  /// The connection count now, once the store is open: a write notes it before
+  /// its first part.
+  Future<int> noteConnection(String key);
+
+  /// Runs [proceed] inside a commit's transaction, counting the parts of
+  /// [generation] first when the store was reopened since [noted]; fewer than
+  /// [partCount] fails the transaction.
+  void partsKept(
+    OldTx tx,
+    String key,
+    String generation,
+    int partCount,
+    int noted,
+    void Function() proceed,
+  );
+
   /// A fresh random generation token.
   String newToken();
 
@@ -43,16 +110,26 @@ abstract interface class OldObjectsHost {
   /// answers the release, or null when a token collision holds it.
   Future<Future<void> Function()?> lockGeneration(String token);
 
-  /// Takes the exclusive lock of [lease] only when it is free; answers null
-  /// when it is held.
-  Future<Future<void> Function()?> tryExclusive(String lease);
+  /// Takes the exclusive lock of [lease] answering its release, or null when
+  /// it is held: at once when not [wait], else after waiting for the holders
+  /// to let go, and null when that wait runs out.
+  Future<Future<void> Function()?> takeExclusive(
+    String lease, {
+    required bool wait,
+  });
 
   /// Takes the shared lock of [lease] and answers the release.
   Future<Future<void> Function()> holdShared(String lease);
 
-  /// Stores [blob] as part [index] of generation [token] of [key], one part
-  /// per transaction.
-  Future<void> putPart(String key, String token, int index, web.Blob blob);
+  /// Stores [pieces], [size] bytes in all, as part [index] of generation
+  /// [token] of [key], one part per transaction.
+  Future<void> putPart(
+    String key,
+    String token,
+    int index,
+    List<Uint8List> pieces,
+    int size,
+  );
 
   /// The bytes of the parts of generation [token] of [key], in order.
   Future<Uint8List> readParts(String key, String token, int partCount);
@@ -90,6 +167,9 @@ final class OldObjectsEngine {
   final List<OldObjectReader> _readers;
   bool _draining = false;
   int _moved = 0;
+
+  /// Objects the drain could not read and so left old, counted in the notice.
+  int _damaged = 0;
   final Set<String> _noticedUnknown = {};
 
   /// The old spaces of every present reader, in order.
@@ -105,12 +185,13 @@ final class OldObjectsEngine {
 
   Future<OldObject?> _findWith(OldObjectReader reader, String key) async {
     final db = await _host.rungDatabase(key);
-    final tx = db.transaction(
+    final tx = transactionOn(
+      db,
       [for (final space in reader.spaces) space.toJS].toJS,
       'readonly',
     );
     final completer = Completer<OldObject?>();
-    final oldTx = _ReadOldTx(tx, reader.spaces.toSet(), (error, stack) {
+    final oldTx = ReadOldTx(tx, reader.spaces.toSet(), (error, stack) {
       if (!completer.isCompleted) completer.completeError(error, stack);
     });
     try {
@@ -145,7 +226,7 @@ final class OldObjectsEngine {
         return;
       }
       final reader = _readers[index++];
-      reader.findIn(_ScopedOldTx(tx, reader.spaces), key, (object) {
+      reader.findIn(ScopedOldTx(tx, reader.spaces), key, (object) {
         if (object != null) {
           then((reader: reader, object: object));
           return;
@@ -192,7 +273,7 @@ final class OldObjectsEngine {
         return;
       }
       final reader = _readers[index++];
-      reader.firstUnderIn(_ScopedOldTx(tx, reader.spaces), prefix, (key) {
+      reader.firstUnderIn(ScopedOldTx(tx, reader.spaces), prefix, (key) {
         if (key != null) {
           then(key);
           return;
@@ -202,6 +283,72 @@ final class OldObjectsEngine {
     }
 
     next();
+  }
+
+  /// What a listing answers for [object].
+  ObjectInfo infoOf(OldObject object) => _infoOf(object);
+
+  /// The old objects of one page of a listing, placed in [tx], the listing's
+  /// transaction over the current store and the old spaces. Each reader's first
+  /// [limit] objects with a key after [after], in record order, and the objects
+  /// held under the proper prefixes of its last one: the candidates the page's
+  /// merge needs (see `mergePageKeys`). Every request is placed from the answer
+  /// of the one before it, inside the transaction, and [into] gets the page or
+  /// the first error.
+  void pageIn(
+    web.IDBTransaction tx,
+    String prefix, {
+    String? after,
+    required int limit,
+    required Completer<OldObjectsPage> into,
+  }) {
+    final oldTx = ReadOldTx(tx, spaces.toSet(), (error, stack) {
+      if (!into.isCompleted) into.completeError(error, stack);
+    });
+    final scanned = <OldObject>[];
+    final probed = <OldObject>[];
+    var readerAt = 0;
+    void nextReader() {
+      if (readerAt >= _readers.length) {
+        into.complete((scanned: scanned, probed: probed));
+        return;
+      }
+      final reader = _readers[readerAt++];
+      final scope = ScopedOldTx(oldTx, reader.spaces);
+      reader.scanIn(
+        scope,
+        prefix,
+        after: after,
+        limit: limit,
+        then: (objects) {
+          scanned.addAll(objects);
+          if (objects.length < limit) {
+            nextReader();
+            return;
+          }
+          final probes = probePrefixesOf(
+            objects.last.key,
+            prefix: prefix,
+            after: after,
+          );
+          var probeAt = 0;
+          void nextProbe() {
+            if (probeAt >= probes.length) {
+              nextReader();
+              return;
+            }
+            reader.probeIn(scope, probes[probeAt++], (object) {
+              if (object != null) probed.add(object);
+              nextProbe();
+            });
+          }
+
+          nextProbe();
+        },
+      );
+    }
+
+    nextReader();
   }
 
   /// Up to [limit] records held under [prefix] after [after] in the readers'
@@ -235,7 +382,7 @@ final class OldObjectsEngine {
   /// the main path's transaction.
   void reapIn(OldTx tx, String key) {
     for (final reader in _readers) {
-      reader.reapIn(_ScopedOldTx(tx, reader.spaces), key);
+      reader.reapIn(ScopedOldTx(tx, reader.spaces), key);
     }
   }
 
@@ -245,7 +392,7 @@ final class OldObjectsEngine {
       if (found == null) return;
       final reader = found.reader;
       final object = found.object;
-      final readerTx = _ScopedOldTx(tx, reader.spaces);
+      final readerTx = ScopedOldTx(tx, reader.spaces);
       reader.removeIn(readerTx, object, (removed) {
         if (removed) reader.reclaim(readerTx, object);
       });
@@ -256,7 +403,7 @@ final class OldObjectsEngine {
   /// path's transaction.
   void removeUnderIn(OldTx tx, String prefix) {
     for (final reader in _readers) {
-      reader.removeUnderIn(_ScopedOldTx(tx, reader.spaces), prefix);
+      reader.removeUnderIn(ScopedOldTx(tx, reader.spaces), prefix);
     }
   }
 
@@ -275,49 +422,88 @@ final class OldObjectsEngine {
     final end = min(start + length, first.size);
     final reader = found.reader;
     final db = await _host.rungDatabase(key);
+    await debugBeforeOldLease?.call(key);
     final release = await _host.holdShared(first.lease);
+    await debugOldLeaseHeld?.call(key);
     try {
-      final builder = BytesBuilder(copy: false);
-      await for (final piece in reader.body(
-        db,
-        first,
-        start: start,
-        end: end,
-      )) {
-        builder.add(piece);
+      // The drain may have moved the object while this read waited for the
+      // lease: the lease is held now, so the record found here is the one to
+      // read.
+      final now = await _findWith(reader, key);
+      if (now == null || now.proof != first.proof) {
+        throw ObjectNotFoundError(key);
       }
-      return builder.takeBytes();
+      return await _checkedAgainst(reader, key, first, () async {
+        final builder = BytesBuilder(copy: false);
+        await for (final piece in reader.body(
+          db,
+          first,
+          start: start,
+          end: end,
+        )) {
+          builder.add(piece);
+        }
+        return builder.takeBytes();
+      });
     } finally {
       await release();
     }
   }
 
+  /// Runs a read of the object [first] at [key]. When the read fails with a
+  /// corrupted object and the key no longer holds the same record (it was
+  /// moved, overwritten or deleted meanwhile), the failure is
+  /// [ObjectNotFoundError]: the caller looks the key up again. The same record
+  /// keeps its failure.
+  Future<T> _checkedAgainst<T>(
+    OldObjectReader reader,
+    String key,
+    OldObject first,
+    Future<T> Function() read,
+  ) async {
+    try {
+      return await read();
+    } on CorruptedObjectError catch (error, stack) {
+      final now = await _findWith(reader, key);
+      if (now == null || now.proof != first.proof) {
+        throw ObjectNotFoundError(key);
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
   /// Rewrites the object at [key] in the current format, keeping its etag,
-  /// dates and metadata. Answers false when the record changed under the
-  /// move or there is no room, and true when it is current (moved now or by
-  /// another).
-  Future<bool> moveNow(String key) async {
+  /// dates and metadata, and answers how it ended: [OldMove.moved] when the
+  /// object is current (moved now, by another, or gone), [OldMove.changed]
+  /// when the record changed under the move, and [OldMove.held] when another
+  /// holder kept the lease, past the wait when [waitForLease] is on. No room
+  /// is a [StorageFullError]. A caller of a user's change passes
+  /// [waitForLease]; the drain never waits. The waiter holds no lock the
+  /// mover needs: a reader holds a lease only inside a read, and the mover
+  /// takes no lock a waiter holds.
+  Future<OldMove> moveNow(String key, {bool waitForLease = false}) async {
     final initial = await _find(key);
-    if (initial == null) return true;
+    if (initial == null) return OldMove.moved;
     final reader = initial.reader;
     final first = initial.object;
-    final letGoOld = await _host.tryExclusive(first.lease);
-    if (letGoOld == null) return false;
+    final letGoOld = await _host.takeExclusive(first.lease, wait: waitForLease);
+    if (letGoOld == null) return OldMove.held;
     String? token;
     Future<void> Function()? letGoNew;
     var committed = false;
     try {
       final again = await _findWith(reader, key);
-      if (again == null) return true;
-      if (again.proof != first.proof) return false;
+      if (again == null) return OldMove.moved;
+      if (again.proof != first.proof) return OldMove.changed;
 
       token = _host.newToken();
       letGoNew = await _host.lockGeneration(token);
       // A token is new and random; null is a collision, so leave it unmoved.
       if (letGoNew == null) {
         token = null;
-        return false;
+        return OldMove.changed;
       }
+      final noted = await _host.noteConnection(key);
       final crc = Crc32();
       var size = 0;
       var partCount = 0;
@@ -325,10 +511,7 @@ final class OldObjectsEngine {
       var fill = 0;
       final partSize = _host.partSize;
       Future<void> flush() async {
-        final blob = web.Blob(
-          <web.BlobPart>[for (final p in pieces) p.toJS].toJS,
-        );
-        await _host.putPart(key, token!, partCount++, blob);
+        await _host.putPart(key, token!, partCount++, pieces, fill);
         pieces = <Uint8List>[];
         fill = 0;
       }
@@ -347,8 +530,15 @@ final class OldObjectsEngine {
       }
 
       final db = await _host.rungDatabase(key);
-      await for (final piece in reader.body(db, first)) {
-        await addBytes(piece);
+      try {
+        await _checkedAgainst(reader, key, first, () async {
+          await for (final piece in reader.body(db, first)) {
+            await addBytes(piece);
+          }
+        });
+      } on ObjectNotFoundError {
+        // Overwritten or deleted under the move: the record is not this move's.
+        return OldMove.changed;
       }
       if (fill > 0) await flush();
       if (size != first.size) {
@@ -364,18 +554,20 @@ final class OldObjectsEngine {
           cause: 'the moved copy did not match the bytes read',
         );
       }
+      await debugBeforeOldMoveCommit?.call(key);
       try {
         await _host.rungWrite<void>(
           [indexedDbObjectsStore, ...reader.spaces],
           key,
-          (tx) {
+          (tx) => _host.partsKept(tx, key, token!, partCount, noted, () {
             final objects = tx.store(indexedDbObjectsStore);
             tx.read(objects.get(key.toJS), (existing) {
               if (existing != null) {
                 tx.fail(PreconditionFailedError(key, expected: first.etag));
                 return;
               }
-              objects.put(
+              tx.put(
+                indexedDbObjectsStore,
                 _host.currentRecord(
                   size: first.size,
                   contentType: first.contentType,
@@ -389,7 +581,7 @@ final class OldObjectsEngine {
                 ),
                 key.toJS,
               );
-              final readerTx = _ScopedOldTx(tx, reader.spaces);
+              final readerTx = ScopedOldTx(tx, reader.spaces);
               reader.removeIn(readerTx, first, (removed) {
                 if (!removed) {
                   tx.fail(PreconditionFailedError(key, expected: first.etag));
@@ -398,19 +590,20 @@ final class OldObjectsEngine {
                 reader.reclaim(readerTx, first);
               });
             });
-          },
+          }),
           counts: false,
         );
         committed = true;
+        await debugAfterOldMoveCommit?.call(key);
       } on PreconditionFailedError {
         committed = false;
       }
-      if (!committed) return false;
+      if (!committed) return OldMove.changed;
       _moved++;
       final releaseNew = letGoNew;
       letGoNew = null;
       await releaseNew();
-      return true;
+      return OldMove.moved;
     } on StorageFullError catch (error, stack) {
       Error.throwWithStackTrace(error, stack);
     } finally {
@@ -430,14 +623,16 @@ final class OldObjectsEngine {
     }
   }
 
-  Future<bool> _moveOrSkip(String key, void Function() noRoom) async {
+  Future<void> _moveOrSkip(String key, void Function() noRoom) async {
     try {
-      return await moveNow(key);
+      await moveNow(key);
     } on StorageFullError {
       noRoom();
-      return false;
     } on PreconditionFailedError {
-      return false;
+      // Changed under the move: the object stays as it is for the next open.
+    } on CorruptedObjectError {
+      // One damaged object does not stop the drain: the others still move.
+      _damaged++;
     }
   }
 
@@ -445,6 +640,8 @@ final class OldObjectsEngine {
   Future<void> drain() async {
     if (_draining) return;
     _draining = true;
+    _damaged = 0;
+    await debugBeforeDrain?.call();
     var noRoom = false;
     try {
       for (final reader in _readers) {
@@ -470,71 +667,12 @@ final class OldObjectsEngine {
       }
     } finally {
       _draining = false;
-      if (_moved > 0) {
+      if (_moved > 0 || _damaged > 0) {
+        final tail = _damaged > 0 ? '; $_damaged could not be moved' : '';
         _host.notice(
-          'this store held objects in an older layout; $_moved were moved',
+          'this store held objects in an older layout; $_moved were moved$tail',
         );
       }
     }
-  }
-}
-
-/// An [OldTx] view that returns stores only from its reader's spaces; every
-/// reader call sees one of these, so a reader that asks for another layout's
-/// store gets an error before the browser sees the request (wall 12).
-final class _ScopedOldTx implements OldTx {
-  _ScopedOldTx(this._inner, List<String> spaces) : _spaces = spaces.toSet();
-
-  final OldTx _inner;
-  final Set<String> _spaces;
-
-  @override
-  web.IDBObjectStore store(String name) {
-    if (!_spaces.contains(name)) {
-      throw StateError('the reader asked for a store outside its spaces');
-    }
-    return _inner.store(name);
-  }
-
-  @override
-  void read(web.IDBRequest request, void Function(JSAny? value) then) =>
-      _inner.read(request, then);
-
-  @override
-  void fail(Object error) => _inner.fail(error);
-}
-
-final class _ReadOldTx implements OldTx {
-  _ReadOldTx(this._tx, this._spaces, this._onError);
-
-  final web.IDBTransaction _tx;
-  final Set<String> _spaces;
-  final void Function(Object error, StackTrace stack) _onError;
-
-  @override
-  web.IDBObjectStore store(String name) {
-    if (!_spaces.contains(name)) {
-      throw StateError('the reader asked for a store outside its spaces');
-    }
-    return _tx.objectStore(name);
-  }
-
-  @override
-  void read(web.IDBRequest request, void Function(JSAny? value) then) {
-    request.onsuccess = ((web.Event _) {
-      try {
-        then(request.result);
-      } catch (error, stack) {
-        _onError(error, stack);
-      }
-    }).toJS;
-    request.onerror = ((web.Event _) {
-      _onError(StateError('request failed'), StackTrace.current);
-    }).toJS;
-  }
-
-  @override
-  void fail(Object error) {
-    _onError(error, StackTrace.current);
   }
 }

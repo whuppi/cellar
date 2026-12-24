@@ -1,0 +1,76 @@
+// The IndexedDB store a 1.0.0 build opens for the web generator, the way a 1.0.0
+// app opens it, and the raw records of `webRaw` written through its backing store.
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+import 'package:cellar/cellar_lowlevel.dart';
+
+import '../core/compat_store.dart';
+import '../core/test_encryptor.dart';
+import 'adapter.dart';
+import 'encryptor.dart';
+
+/// The key resolver a 1.0.0 app gives the encryption layer: one key for all keys.
+final class _FixedKey implements EncryptionKeyResolver {
+  const _FixedKey();
+
+  @override
+  Future<Object?> resolveKey(String storageKey) async => testEncryptionKey;
+
+  @override
+  void clearCache() {}
+}
+
+/// Opens the 1.0.0 store of [stack] under [name]: the store, its cellar, the
+/// IndexedDB databases it writes, and the call that closes it.
+Future<(CompatStore, Cellar, List<String>, Future<void> Function())>
+openWebStore(String stack, String name) async {
+  switch (stack) {
+    case 'webPlain':
+      final cellar = Cellar(name: name);
+      await cellar.open();
+      final store = CellarV1CompatStore(cellar);
+      return (store, cellar, ['${name}__default'], store.dispose);
+    case 'webChunk64':
+      final cellar = Cellar.withBackends({
+        'default': IndexedDbBackend(dbName: name, chunkSize: 64),
+      }, defaultPartition: 'default');
+      await cellar.open();
+      final store = CellarV1CompatStore(cellar);
+      return (store, cellar, [name], store.dispose);
+    case 'webEncrypted':
+      final cellar = Cellar(
+        name: name,
+        encryption: const CellarEncryption(
+          encryptor: TestFileEncryptorV1(),
+          keyResolver: _FixedKey(),
+        ),
+      );
+      await cellar.open();
+      final store = CellarV1CompatStore(cellar, encrypted: true);
+      return (store, cellar, ['${name}__default'], store.dispose);
+  }
+  throw ArgumentError('web stack $stack is not defined');
+}
+
+/// Writes the raw records of `webRaw` under [name]: each body with its content
+/// type and metadata, through the backing store of an IndexedDB backend, with no
+/// chunk layer.
+Future<void> writeRawRecords(
+  String name,
+  List<(String, Uint8List, String?, Map<String, String>)> records,
+) async {
+  final backend = IndexedDbBackend(dbName: name);
+  try {
+    final raw = backend.backing;
+    for (final (key, body, contentType, metadata) in records) {
+      await raw.write(
+        key,
+        body,
+        WriteOptions(contentType: contentType, metadata: metadata),
+      );
+    }
+  } finally {
+    await backend.dispose();
+  }
+}

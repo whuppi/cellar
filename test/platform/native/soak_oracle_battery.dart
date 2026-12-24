@@ -1,7 +1,7 @@
 // vm-only: a forced write between the soak sampler's head and read.
 import 'dart:typed_data';
 
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
 import '../../harness/soak.dart';

@@ -26,8 +26,8 @@ VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
-        test test-unit test-web test-device test-tools test-downgrade test-example test-byob verify-example \
-        verify-fixture-birth ask-mutation clean
+        test test-unit test-web test-compat-long test-cross-version compat-fixtures test-device test-tools test-downgrade test-example test-byob verify-example \
+        ask-mutation clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -168,9 +168,11 @@ lint-shell:
 #                    - dart:io only in test/platform/native/,
 #                      test/stress/, the runners, test/guards/, or a
 #                      file marked 'vm-only: <reason>'
-#                    - the five metadata names a layer keeps in a record
-#                      written as a string only in
-#                      lib/src/core/reserved_metadata.dart
+#                    - the metadata names a layer keeps in a record written
+#                      as a string only in lib/src/rules/reserved_metadata.dart
+#                      or a format spec under lib/src/format/specs/, the one
+#                      home of a stored name (the core file takes its values
+#                      from the spec)
 #                    - no type test, cast or pattern (`case`, a switch
 #                      arm, an object pattern) naming VolumeHost,
 #                      ChunkStore or StoredBytesReporter in lib/
@@ -181,7 +183,7 @@ lint-shell:
 #                      and URL through the global scope, so it loads in
 #                      a worker
 #                    - no `throw UnsupportedError` or `throw UnimplementedError`
-#                      in lib/ outside a *_stub.dart — what a backend may
+#                      in lib/ outside a *_unsupported.dart — what a backend may
 #                      lack is a BackendCapabilities field, never a throw
 #                    - no *_test.dart outside test/runners/ and
 #                      test/guards/ — suites are batteries, runners are
@@ -248,7 +250,7 @@ test-guards: words-guard
 	  echo "come from the global scope, so the backend loads in a worker:"; \
 	  echo "$$bad"; exit 1; fi
 	@bad=$$(grep -rnE "throw[[:space:]]+(const[[:space:]]+)?(UnimplementedError|UnsupportedError)" lib/ --include="*.dart" \
-	  | grep -v "_stub\.dart:" || true); \
+	  | grep -vE "(_unsupported|/unsupported_system)\.dart:" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "a method of StorageBackend works on every backend; what a backend may"; \
 	  echo "lack is a BackendCapabilities field, never a throw inside an operation:"; \
@@ -311,10 +313,11 @@ test-guards: words-guard
 	  echo "stress battery/runner violation:"; \
 	  printf "$$bad"; exit 1; fi
 	@bad=$$(grep -rlE "['\"](encrypted|originalSize)['\"]" lib/ --include="*.dart" \
-	  | grep -v "^lib/src/core/reserved_metadata.dart$$" || true); \
+	  | grep -v "^lib/src/rules/reserved_metadata.dart$$" \
+	  | grep -v "^lib/src/format/specs/" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "a reserved metadata name written as a string outside"; \
-	  echo "lib/src/core/reserved_metadata.dart — import the constant:"; \
+	  echo "lib/src/rules/reserved_metadata.dart — import the constant:"; \
 	  echo "$$bad"; exit 1; fi
 	@name='(VolumeHost|ChunkStore|StoredBytesReporter)'; \
 	pre='(^|[^A-Za-z0-9_])'; post='([^A-Za-z0-9_]|$$)'; \
@@ -344,9 +347,49 @@ test-guards: words-guard
 #                  only suites (IndexedDB, Blob URLs) — `dart test`, NOT
 #                  `flutter test --platform chrome` (CanvasKit hang; see
 #                  dart_test.yaml).
+# make test-cross-version  A release tag's real code (v1.0.0, on the SDK its
+#                  .fvmrc pins; fvm installs the SDK when it is missing) writes
+#                  ops 0 to 149 of each seed, and today's code continues them.
+#                  Not part of make check. CELLAR_COMPAT_SEEDS picks the seeds.
+# make test-compat-long  The compat driver alone, on the VM runners, with seeds
+#                  1 to 200 (CELLAR_COMPAT_SEEDS=1..200). Without a seed spec
+#                  the driver runs seeds 1 to 4, plus CELLAR_COMPAT_ROTATING
+#                  when that is set; CELLAR_COMPAT_SEEDS takes N, a..b or a,b.
+#                  The browser suite reads the same settings through a hybrid
+#                  file (test/platform/web/compat_seeds_hybrid.dart).
 # ═══════════════════════════════════════════════════════════════════
 
 test: test-unit test-web
+
+test-cross-version:
+	@mkdir -p $(TEST_RESULTS_DIR)/cross-version/old_page
+	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/cross-version bash tool/compat/web/build_old_page.sh v1.0.0 $(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js
+	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/cross-version $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -t cross-version
+	CELLAR_OLD_PAGE_JS=$(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js $(DART) test $(TIMEOUT) -p chrome test/runners/cross_version_web_runner_test.dart -t cross-version
+	CELLAR_OLD_PAGE_JS=$(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js $(DART) test $(TIMEOUT) -p chrome -c dart2wasm test/runners/cross_version_web_runner_test.dart -t cross-version
+
+# Writes the committed compat fixtures from the release tags' real code, by hand.
+# TAG=<tag> names one tag of tool/compat/core/fixture_stacks.dart; without it every
+# tag of the table is written. A run whose files are there is skipped.
+# Never in check: it writes test/fixtures/compat/ only where a file is missing.
+COMPAT_TAGS := $(shell sed -n "s/^  '\([^']*\)': CompatTag.*/\1/p" tool/compat/core/fixture_stacks.dart)
+
+compat-fixtures:
+	@mkdir -p $(TEST_RESULTS_DIR)/compat-fixtures
+	CELLAR_COMPAT_TAG=$(TAG) CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/compat-fixtures $(DART) run tool/compat/make_fixtures.dart
+
+# Writes the committed web fixtures from the release tag's real web code, in Chrome.
+# Never in check: a file that exists is never overwritten, so a run only adds files.
+compat-web-fixtures:
+	@mkdir -p $(TEST_RESULTS_DIR)/compat-web-fixtures
+	@for tag in $(or $(TAG),$(COMPAT_TAGS)); do \
+	  CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/compat-web-fixtures bash tool/compat/web/run_compat_web.sh $$tag test/fixtures/compat/$$tag || exit 1; \
+	done
+
+test-compat-long:
+	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat
+	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -n compat
+	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart -n compat
 
 # Every offline test of the tool scripts: each *_test.sh under tool/ that git
 # lists (tracked or new), in path order, one at a time; the first failure stops.
@@ -369,7 +412,7 @@ UNIT_TEST_DIRS := $(filter-out test/guards/ test/readme_drift/ test/byob_example
 test-unit:
 	@echo "=== Unit: VM (batteries + conformance + native suites) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	$(DART) test $(TIMEOUT) $(UNIT_TEST_DIRS) -p vm --exclude-tags=stress --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
+	$(DART) test $(TIMEOUT) $(UNIT_TEST_DIRS) -p vm --exclude-tags=stress,cross-version --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
 	@echo "=== Unit: stress (one real folder, two writers) ==="
 	$(DART) test $(TIMEOUT) test/runners/native_stress_runner_test.dart -p vm --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/stress.json
 
@@ -408,13 +451,6 @@ verify-example:
 	@case "$$(uname -s)" in MINGW*|MSYS*|CYGWIN*) out=build/example_cli.exe ;; *) out=build/example_cli ;; esac; \
 	$(DART) compile exe example/main.dart -o "$$out" && "./$$out" && \
 	echo "✓ compiled release executable runs against cellar ($$out)"
-
-# Wall 8: run this AFTER publishing the release. It pulls the published
-# package from pub.dev and rebuilds each fixture born at that release, then
-# compares hashes (tool/fixture_birth.sh). If it fails, retract the published
-# version within seven days of publication (docs/UPDATING.md).
-verify-fixture-birth:
-	@DART="$(DART)" bash tool/fixture_birth.sh
 
 # The browser is a variable: `make test-web BROWSER=firefox` (or safari, on a
 # Mac; or iphone-safari, with an iOS simulator booted: dart_test.yaml names

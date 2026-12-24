@@ -13,7 +13,8 @@ final _clockRead = RegExp(r'DateTime\.now\b|\bStopwatch\b');
 /// The files that may read the clock: the seam, and the test support in
 /// `lib/src/testing`, which a test fixes with a clock of its own.
 bool _mayRead(String path) =>
-    path == 'lib/src/core/clock.dart' || path.startsWith('lib/src/testing/');
+    path == 'lib/src/foundation/clock.dart' ||
+    path.startsWith('lib/src/testing/');
 
 /// Every line under lib/src, as `path:line: text`, that reads the clock
 /// outside the seam. A comment line is not a read.
@@ -34,13 +35,26 @@ List<String> clockReads(Directory root) {
   return found;
 }
 
-/// The files that delete by age. Each read of the clock in them is a read a
-/// deletion may act on, so it is refused unless its line says why.
-const _deletingFiles = [
-  'lib/src/cellar/lifecycle_runner.dart',
-  'lib/src/backends/file_system/file_system_backend_native.dart',
+/// The files that delete by age, and every file of a folder that does. Each read
+/// of the clock in them is a read a deletion may act on, so it is refused unless
+/// its line says why.
+const _deletingPaths = [
+  'lib/src/cellar/lifecycle/',
+  'lib/src/backends/file_system/file_system_backend_io.dart',
+  'lib/src/backends/file_system/store/',
   'lib/src/backends/indexed_db/indexed_db_backend_web.dart',
+  'lib/src/backends/indexed_db/store/',
 ];
+
+final List<String> _deletingFiles = [
+  for (final path in _deletingPaths)
+    if (path.endsWith('.dart'))
+      path
+    else if (Directory(path).existsSync())
+      for (final entity in Directory(path).listSync(recursive: true))
+        if (entity is File && entity.path.endsWith('.dart'))
+          entity.path.replaceAll(r'\', '/'),
+]..sort();
 
 final _clockCall = RegExp(r'\b_?now\(\)');
 
@@ -96,16 +110,13 @@ void main() {
     );
   });
 
-  test(
-    'no file under lib/src reads the clock outside lib/src/core/clock.dart',
-    () {
-      final found = clockReads(Directory('lib/src'));
-      expect(
-        found,
-        isEmpty,
-        reason:
-            'read time through lib/src/core/clock.dart:\n${found.join('\n')}',
-      );
-    },
-  );
+  test('no file under lib/src reads the clock outside lib/src/foundation/clock.dart', () {
+    final found = clockReads(Directory('lib/src'));
+    expect(
+      found,
+      isEmpty,
+      reason:
+          'read time through lib/src/foundation/clock.dart:\n${found.join('\n')}',
+    );
+  });
 }

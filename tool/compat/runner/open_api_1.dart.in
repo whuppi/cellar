@@ -1,0 +1,86 @@
+// The store a 1.0.0 build opens for the runner, the way a 1.0.0 app opens it: one
+// partition at the folder, under one of three stacks.
+import 'package:cellar/cellar.dart';
+import 'package:cellar/cellar_lowlevel.dart';
+
+import '../core/compat_store.dart';
+import '../core/test_encryptor.dart';
+import 'adapter.dart';
+import 'encryptor.dart';
+
+/// The key resolver a 1.0.0 app gives the encryption layer: one key for every
+/// storage key.
+final class _FixedKeyV1 implements EncryptionKeyResolver {
+  const _FixedKeyV1();
+
+  @override
+  Future<Object?> resolveKey(String storageKey) async => testEncryptionKey;
+
+  @override
+  void clearCache() {}
+}
+
+/// Opens the store at [folder] with the release's own API. [stack] is one of:
+/// `plain` (`Cellar.atPath`, the default partition in `<folder>/default`),
+/// `chunked` (`ChunkedBackend` over a `FileSystemBackend` at `<folder>/default`,
+/// through `Cellar.withBackends`), `chunked64` (the same with a 64-byte chunk),
+/// `chunkedEncrypted` (an `EncryptedBackend` over a 64-byte `ChunkedBackend`),
+/// and `encrypted` (`Cellar.atPath` with
+/// `CellarEncryption`, the encryption layer over the same folder).
+Future<CompatStore> openCompatStore(String folder, String stack) async {
+  switch (stack) {
+    case 'plain':
+      final cellar = Cellar.atPath(folder, name: 'compat');
+      await cellar.open();
+      return CellarV1CompatStore(cellar);
+    case 'chunked':
+    case 'chunked64':
+      // `chunked64` is the same stack with a chunk of 64 bytes, which a caller of
+      // 1.0.0 may choose; the store records nothing of it but its chunk records.
+      final cellar = Cellar.withBackends(
+        {
+          'default': ChunkedBackend(
+            backing: FileSystemBackend('$folder/default'),
+            chunkSize: stack == 'chunked64'
+                ? 64
+                : ChunkedBackend.defaultChunkSize,
+          ),
+        },
+        defaultPartition: 'default',
+      );
+      await cellar.open();
+      return CellarV1CompatStore(cellar);
+    case 'chunkedEncrypted':
+      // The chunk layer under encryption, layered as the old `encrypted-fs` stores
+      // were: EncryptedBackend over a ChunkedBackend of 64-byte chunks. The test
+      // encryptor writes its own 64-byte chunks, so the layers agree.
+      final cellar = Cellar.withBackends(
+        {
+          'default': EncryptedBackend(
+            inner: ChunkedBackend(
+              backing: FileSystemBackend('$folder/default'),
+              chunkSize: 64,
+            ),
+            encryptor: const TestFileEncryptorV1(),
+            keyResolver: const _FixedKeyV1(),
+          ),
+        },
+        defaultPartition: 'default',
+      );
+      await cellar.open();
+      return CellarV1CompatStore(cellar, encrypted: true);
+    case 'encrypted':
+      final cellar = Cellar.atPath(
+        folder,
+        name: 'compat',
+        encryption: const CellarEncryption(
+          encryptor: TestFileEncryptorV1(),
+          keyResolver: _FixedKeyV1(),
+        ),
+      );
+      await cellar.open();
+      return CellarV1CompatStore(cellar, encrypted: true);
+    default:
+      throw ArgumentError('stack $stack is not defined');
+  }
+}

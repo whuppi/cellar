@@ -19,7 +19,7 @@ const _roots = ['lib', 'test', 'example', 'test_app'];
 
 /// The two files that declare the named real waits.
 const _declarations = {
-  'lib/src/testing/real_time.dart',
+  'lib/src/testing/kit/real_time.dart',
   'test/harness/real_time.dart',
 };
 

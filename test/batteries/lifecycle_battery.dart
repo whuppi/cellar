@@ -6,13 +6,15 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/cellar/lifecycle_runner.dart';
-import 'package:cellar/src/core/key_validation.dart'
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_candidates.dart'
+    show EvictionCandidates;
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/rules/key_validation.dart'
     show stateKey, encryptedStateKey;
-import 'package:cellar/src/event_loop/event_loop.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
@@ -43,6 +45,7 @@ void runLifecycleBattery() {
   _enforcingCellar();
   _oversized();
   _candidateSet();
+  _recordLoad();
 }
 
 /// An in-memory bucket that records every call the runner makes, can hold a
@@ -69,6 +72,24 @@ class _Probe extends ForwardingBackend {
 
   /// Set by a test when `Cellar.close` has returned.
   bool closed = false;
+
+  /// The reads of the saved record that fail next, one each.
+  int stateReadsToFail = 0;
+
+  /// Whether every read of the saved record finds it damaged.
+  bool stateDamaged = false;
+
+  @override
+  Future<Uint8List> read(String key) async {
+    if (key == stateKey && stateDamaged) {
+      throw CorruptedObjectError(key, cause: 'the record is damaged');
+    }
+    if (key == stateKey && stateReadsToFail > 0) {
+      stateReadsToFail--;
+      throw ReadError(key, cause: 'the record read failed');
+    }
+    return super.read(key);
+  }
 
   /// Listings that began with no cursor: the walks started.
   int walksStarted = 0;
@@ -194,6 +215,83 @@ class _Probe extends ForwardingBackend {
     await super.delete(key, ifMatch: ifMatch);
     deleted.add(key);
   }
+}
+
+/// A saved record that could not be read is never written over, and it is
+/// read again at the next pass: the store, not the runner, is the failure.
+void _recordLoad() {
+  group('Lifecycle record: a record that did not load is never saved over', () {
+    Lifecycle lifecycle() =>
+        Lifecycle.cache(maxBytes: 1 << 20, order: EvictionOrder.unreadFirst);
+
+    Future<Cellar> openOver(_Probe probe, List<Object> errors) async {
+      final cellar = Cellar.withBackends(
+        {'cache': probe},
+        defaultBucket: 'cache',
+        lifecycles: {'cache': lifecycle()},
+        onEvictionError: (bucket, key, error) => errors.add(error),
+      );
+      await cellar.open();
+      return cellar;
+    }
+
+    test('a save after a failed read of the record leaves the stored record '
+        'as it was', () async {
+      final probe = _Probe();
+      final first = await _open(probe, lifecycle());
+      await first.write('k', _bytes(100));
+      await first.read('k');
+      await first.dispose();
+      final saved = await probe.memory.read(stateKey);
+
+      probe.stateReadsToFail = 1 << 20;
+      final errors = <Object>[];
+      final cellar = await openOver(probe, errors);
+      await cellar.write('k2', _bytes(100));
+      await cellar.read('k2');
+      await cellar.dispose();
+
+      expect(await probe.memory.read(stateKey), saved);
+      expect(errors, isNotEmpty);
+    });
+
+    for (final damaged in [true, false]) {
+      test('a ${damaged ? 'damaged record' : 'record that does not parse'} is '
+          'replaced by the next save', () async {
+        final probe = _Probe();
+        await probe.memory.write(stateKey, _bytes(3));
+        probe.stateDamaged = damaged;
+        final errors = <Object>[];
+        final cellar = await openOver(probe, errors);
+        await cellar.write('k', _bytes(100));
+        await cellar.read('k');
+        await cellar.dispose();
+        expect(await probe.memory.read(stateKey), isNot(_bytes(3)));
+        expect(errors, hasLength(damaged ? 1 : 0));
+      });
+    }
+
+    test('the next pass reads the record again, and a save after it that '
+        'worked writes the record', () async {
+      final probe = _Probe();
+      final first = await _open(probe, lifecycle());
+      await first.write('k', _bytes(100));
+      await first.read('k');
+      await first.dispose();
+      final saved = await probe.memory.read(stateKey);
+
+      probe.stateReadsToFail = 1;
+      final errors = <Object>[];
+      final cellar = await openOver(probe, errors);
+      await cellar.write('k2', _bytes(100));
+      await cellar.read('k2');
+      await cellar.runLifecycle();
+      await cellar.dispose();
+
+      expect(errors, hasLength(1));
+      expect(await probe.memory.read(stateKey), isNot(saved));
+    });
+  });
 }
 
 Uint8List _bytes(int n, [int fill = 7]) =>
@@ -596,52 +694,48 @@ void _stopping() {
       });
     }, timeout: t(30));
 
-    test(
-      'a pass stuck in a backend call makes dispose throw a StateError naming '
-      'the bucket and the step, not hang',
-      () async {
-        final probe = _Probe();
-        for (var i = 0; i < 3; i++) {
-          await probe.write('k$i', _bytes(10));
-        }
-        await runFakeTime((time) async {
-          probe.stuckDelete = Completer<void>();
-          final runner = LifecycleRunner(clock: time.clock(DateTime.utc(2026)));
-          runner.register(
-            'cache',
-            StorageScope(probe),
-            Lifecycle(maxBytes: 10, runInterval: const Duration(days: 30)),
-          );
-          unawaited(
-            runner.evaluate('cache').then<void>((_) {}, onError: (Object _) {}),
-          );
-          await probe.deleteStarted.future;
-          expect(probe.deleteStarted.isCompleted, isTrue);
-          Object? failure;
-          unawaited(
-            runner.dispose().then<void>(
-              (_) {},
-              onError: (Object error) => failure = error,
-            ),
-          );
-          await time.elapse(const Duration(milliseconds: 4999));
-          expect(failure, isNull);
-          await time.elapse(const Duration(milliseconds: 1));
-          expect(
-            failure,
-            isA<LifecycleStopTimeoutError>()
-                .having((error) => error.bucket, 'bucket', 'cache')
-                .having((error) => error.step, 'step', contains('evicting'))
-                .having(
-                  (error) => error.bound,
-                  'bound',
-                  const Duration(seconds: 5),
-                ),
-          );
-        });
-      },
-      timeout: t(30),
-    );
+    test('a pass stuck in a backend call makes dispose throw an error naming '
+        'the bucket and the step, not hang', () async {
+      final probe = _Probe();
+      for (var i = 0; i < 3; i++) {
+        await probe.write('k$i', _bytes(10));
+      }
+      await runFakeTime((time) async {
+        probe.stuckDelete = Completer<void>();
+        final runner = LifecycleRunner(clock: time.clock(DateTime.utc(2026)));
+        runner.register(
+          'cache',
+          StorageScope(probe),
+          Lifecycle(maxBytes: 10, runInterval: const Duration(days: 30)),
+        );
+        unawaited(
+          runner.evaluate('cache').then<void>((_) {}, onError: (Object _) {}),
+        );
+        await probe.deleteStarted.future;
+        expect(probe.deleteStarted.isCompleted, isTrue);
+        Object? failure;
+        unawaited(
+          runner.dispose().then<void>(
+            (_) {},
+            onError: (Object error) => failure = error,
+          ),
+        );
+        await time.elapse(const Duration(milliseconds: 4999));
+        expect(failure, isNull);
+        await time.elapse(const Duration(milliseconds: 1));
+        expect(
+          failure,
+          isA<LifecycleStopTimeoutError>()
+              .having((error) => error.bucket, 'bucket', 'cache')
+              .having((error) => error.step, 'step', contains('evicting'))
+              .having(
+                (error) => error.bound,
+                'bound',
+                const Duration(seconds: 5),
+              ),
+        );
+      });
+    }, timeout: t(30));
 
     test(
       'the stop bound is the runner\'s argument: a runner given a short bound '
@@ -1264,6 +1358,8 @@ final class _PageHook extends CapabilityWrapper {
     leftovers: inner.capabilities.leftovers,
     ageStamps: inner.capabilities.ageStamps,
     clearer: null,
+    keyLocks: null,
+    storeAccess: null,
   );
 
   @override
@@ -1674,7 +1770,72 @@ void _knownTotal() {
 }
 
 void _timer() {
+  group('Lifecycle runner: a bucket with no rules', () {
+    test('has no timer, and a use of it after an hour sweeps once', () async {
+      await runFakeTime((time) async {
+        final backend = _SweepCount(InMemoryBackend());
+        final scope = StorageScope(backend);
+        final runner = LifecycleRunner(clock: time.clock(DateTime.utc(2026)))
+          ..register('plain', scope, null);
+        expect(time.pendingTimers, isEmpty);
+
+        await scope.write('a', _bytes(1));
+        await time.elapse(const Duration(minutes: 59));
+        await scope.write('a', _bytes(2));
+        runner.noteRead('plain', 'a');
+        await time.elapse(Duration.zero);
+        expect(backend.sweeps, 0, reason: 'the hour has not passed');
+
+        await time.elapse(const Duration(minutes: 1));
+        expect(backend.sweeps, 0, reason: 'nothing used the bucket');
+        runner.noteRead('plain', 'a');
+        await scope.write('a', _bytes(3));
+        await time.elapse(Duration.zero);
+        expect(backend.sweeps, 1);
+
+        await time.elapse(const Duration(hours: 1));
+        await scope.write('a', _bytes(4));
+        await time.elapse(Duration.zero);
+        expect(backend.sweeps, 2, reason: 'a write asks too');
+        expect(time.pendingTimers, isEmpty);
+        await runner.dispose();
+      });
+    });
+  });
+
   group('Lifecycle runner: the timer', () {
+    test('a sweep that outlasts the interval is not started again beside '
+        'itself, and holds no pass', () async {
+      await runFakeTime((time) async {
+        final backend = _SweepCount(InMemoryBackend())
+          ..held = Completer<void>();
+        final scope = StorageScope(backend);
+        final runner = LifecycleRunner(clock: time.clock(DateTime.utc(2026)))
+          ..register(
+            'cache',
+            scope,
+            const Lifecycle(
+              maxBytes: 10,
+              runInterval: Duration(milliseconds: 20),
+            ),
+          );
+        await time.elapse(const Duration(milliseconds: 100));
+        expect(backend.sweeps, 1, reason: 'the first one still runs');
+
+        await scope.write('old', _bytes(10));
+        await time.elapse(const Duration(milliseconds: 20));
+        await scope.write('new', _bytes(10));
+        await time.elapse(const Duration(milliseconds: 20));
+        expect(await scope.listKeys(''), ['new']);
+
+        backend.held!.complete();
+        backend.held = null;
+        await time.elapse(const Duration(milliseconds: 20));
+        expect(backend.sweeps, 2, reason: 'the next tick sweeps again');
+        await runner.dispose();
+      });
+    });
+
     test('a tick whose listing fails reports the bucket with no key, and a '
         'later tick completes a pass', () async {
       await runFakeTime((time) async {
@@ -1764,6 +1925,39 @@ void _timer() {
       });
     });
   });
+}
+
+/// A backend that counts the sweeps of its leftovers.
+final class _SweepCount extends ForwardingBackend implements LeftoverSweeper {
+  _SweepCount(super.inner);
+
+  int sweeps = 0;
+
+  /// Holds every sweep that starts until it completes; null holds none.
+  Completer<void>? held;
+
+  @override
+  Future<void> sweep({DateTime? deletionNow}) async {
+    sweeps++;
+    await held?.future;
+  }
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: inner.capabilities.storedBytes,
+    conditions: inner.capabilities.conditions,
+    otherWriters: null,
+    verifier: null,
+    materializer: inner.capabilities.materializer,
+    persistence: null,
+    leftovers: this,
+    ageStamps: null,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
 }
 
 /// A backend whose first listing fails.

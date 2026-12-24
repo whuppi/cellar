@@ -14,17 +14,16 @@ import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
+    as web_backend
+    show IndexedDbBackend, indexedDbBackendCanCreateWritable;
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/rules/key_validation.dart' as keys;
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../../harness/fake_encryptor.dart';
-
-import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    as web_backend
-    show IndexedDbBackend, indexedDbBackendCanCreateWritable;
-import 'package:cellar/src/core/clock.dart';
-import 'package:cellar/src/core/key_validation.dart' as keys;
-import 'package:cellar/src/testing/list_all.dart';
 
 /// The bytes a handle's Blob URL serves.
 Future<Uint8List> _bytesAt(MaterializedObject handle) async {

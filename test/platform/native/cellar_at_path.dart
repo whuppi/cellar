@@ -4,8 +4,8 @@
 /// `plaintextMaterializer` is `path/.cellar-plaintext/<bucket>`.
 library;
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
 
 /// A [Cellar] over the folders under `path`. Its [Cellar.dispose] also disposes
 /// the backends it built, as `Cellar.atPath` did.

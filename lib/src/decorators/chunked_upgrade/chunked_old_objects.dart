@@ -5,7 +5,8 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:cellar/src/core/storage_backend.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
 
 /// One object as the old chunk layout holds it: a manifest naming its
 /// generation, chunk count, size and checksum, and chunk records for its
@@ -72,11 +73,13 @@ abstract interface class OldChunkReader {
   /// The manifest held for [key] in [store], or null.
   Future<OldChunkObject?> manifestOf(StorageBackend store, String key);
 
-  /// Every manifest held below [prefix] in [store].
-  Future<List<OldChunkObject>> manifestsUnder(
-    StorageBackend store,
-    String prefix,
-  );
+  /// The key whose manifest the listed object [recordKey] is, or null when it
+  /// is not a manifest name.
+  String? keyOfManifest(String recordKey);
+
+  /// The manifest [info] describes, listed under [recordKey], or null when it
+  /// is not one.
+  OldChunkObject? manifestOfEntry(String recordKey, ObjectInfo info);
 
   /// The whole body of [object], checked against its size and checksum.
   Future<Uint8List> read(StorageBackend store, OldChunkObject object);
@@ -91,9 +94,6 @@ abstract interface class OldChunkReader {
     int start,
     int length,
   );
-
-  /// Deletes [object]'s manifest and every chunk record under its key.
-  Future<bool> removeManifest(StorageBackend store, OldChunkObject object);
 
   /// Deletes the chunk records under [key] that [named] does not name; with
   /// [named] null, every chunk record under [key].

@@ -8,12 +8,12 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart' show Cellar;
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart' show Cellar;
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendOpening, indexedDbBackendSettled;
-import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 

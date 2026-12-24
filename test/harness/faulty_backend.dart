@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/core/key_validation.dart' show isStateKey;
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 
 import 'hold.dart';
 
@@ -25,6 +25,8 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     leftovers: null,
     ageStamps: inner.capabilities.ageStamps,
     clearer: null,
+    keyLocks: null,
+    storeAccess: null,
   );
 
   int _writes = 0;
@@ -326,6 +328,7 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
     }
     return MaterializedFile(
       path: key,
+      uri: Uri.file(key),
       key: key,
       isSnapshot: false,
       dispose: () async {},

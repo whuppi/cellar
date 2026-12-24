@@ -9,8 +9,8 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:cellar/src/core/write_options.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';
@@ -37,6 +37,17 @@ void registerFileSystemDeletePrefixTests() {
             await b.write(key, _bytes('body of $key'), _options);
           }
           await b.write('other/z', _bytes('kept'), _options);
+        },
+        // The call takes every stripe (`_underStripes` over all of them), and a
+        // used store has every stripe lock file on disk, so the call creates
+        // none: the lock files are durable before the crash states are taken.
+        arrangeOnDisk: (disk) async {
+          for (var stripe = 0; stripe <= 16; stripe++) {
+            final lock = await disk.lockFile(
+              '/store/.cellar/locks/${stripe.toRadixString(16)}',
+            );
+            await lock.release();
+          }
         },
         act: (b) => b.deletePrefix(prefix),
         check: (fresh, returned) async {

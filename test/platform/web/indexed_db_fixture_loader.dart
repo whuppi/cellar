@@ -24,12 +24,12 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
-    show indexedDbSchemaVersion;
-import 'package:cellar/src/backends/indexed_db/layout/indexed_db_names.dart';
+    show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:web/web.dart' as web;
 
-import '../../fixtures/stores/indexed_db/format_1/at_1.0.0/fixture.dart';
+import 'old_stores.dart';
 
 Future<void> _commit(web.IDBTransaction tx) {
   final done = Completer<void>();
@@ -130,7 +130,7 @@ Future<void> plantCurrentObject(
   final opened = Completer<web.IDBDatabase>();
   final request = web.window.indexedDB.open(
     databaseName,
-    indexedDbSchemaVersion,
+    databaseVersionOf(indexedDbSchemaVersion),
   );
   request.onupgradeneeded = ((web.IDBVersionChangeEvent event) {
     final db = request.result as web.IDBDatabase;

@@ -7,10 +7,14 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/part_store/format/part_store_format.dart'
-    show decodePartStoreFormatMark, encodePartStoreFormatMark;
+    show
+        decodePartStoreFormatMark,
+        encodePartStoreFormatMark,
+        partStoreFormatMarkKey;
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey, partStoreSettled;
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
@@ -23,6 +27,92 @@ const _limit = 64 * 1024;
 
 Uint8List seq(int n, [int salt = 0]) =>
     Uint8List.fromList(List.generate(n, (i) => (i + salt) % 251));
+
+/// A [PartStore] that counts the calls that change the store, and forwards
+/// every call to [_inner].
+final class _CountingPartStore implements PartStore {
+  _CountingPartStore(this._inner);
+
+  final PartStore _inner;
+
+  /// The calls that would change a record or a part so far.
+  int changes = 0;
+
+  @override
+  int get maxValueBytes => _inner.maxValueBytes;
+
+  @override
+  bool get conditions => _inner.conditions;
+
+  @override
+  PartHolds? get holds => _inner.holds;
+
+  @override
+  Future<PartRecord?> readRecord(String key) => _inner.readRecord(key);
+
+  @override
+  Future<String?> writeRecord(
+    String key,
+    Uint8List value, {
+    String? ifRev,
+    bool ifAbsent = false,
+  }) {
+    changes++;
+    return _inner.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+  }
+
+  @override
+  Future<void> deleteRecord(String key, {String? ifRev}) {
+    changes++;
+    return _inner.deleteRecord(key, ifRev: ifRev);
+  }
+
+  @override
+  Future<PartKeyPage> listRecords(
+    String prefix, {
+    String? cursor,
+    required int limit,
+  }) => _inner.listRecords(prefix, cursor: cursor, limit: limit);
+
+  @override
+  Future<void> putPart(String generation, int index, Uint8List bytes) {
+    changes++;
+    return _inner.putPart(generation, index, bytes);
+  }
+
+  @override
+  Future<Uint8List?> readPart(String generation, int index) =>
+      _inner.readPart(generation, index);
+
+  @override
+  Future<void> deletePart(String generation, int index) {
+    changes++;
+    return _inner.deletePart(generation, index);
+  }
+
+  @override
+  Future<PartKeyPage> listGenerations({String? cursor, required int limit}) =>
+      _inner.listGenerations(cursor: cursor, limit: limit);
+}
+
+/// Every record and every part of [store], as bytes.
+Future<Map<String, Object?>> _partStoreImage(MemoryPartStore store) async {
+  final image = <String, Object?>{};
+  for (final key in store.recordKeys) {
+    final record = (await store.readRecord(key))!;
+    image['record $key'] = (
+      etag: record.etag,
+      value: base64Encode(record.value),
+    );
+  }
+  for (final generation in store.partGenerations) {
+    for (final index in store.partIndices(generation)) {
+      final bytes = (await store.readPart(generation, index))!;
+      image['part $generation/$index'] = base64Encode(bytes);
+    }
+  }
+  return image;
+}
 
 /// A [MemoryPartStore] that can fail a chosen mutation, to prove the engine
 /// leaves every object whole and the sweep cleans up after a crash at any
@@ -457,57 +547,128 @@ void runPartStoreBattery() {
       expect(await backend.exists('from'), isFalse);
     });
 
+    Future<Map<String, Object?>> rawOf(String key) async =>
+        (jsonDecode(utf8.decode((await store.readRecord(key))!.value)) as Map)
+            .cast<String, Object?>();
+
     test(
-      'F3: rewriting a record keeps fields the engine does not know',
+      'a clear keeps the minor a later build wrote into the format mark',
+      () async {
+        await backend.write('a', seq(100));
+        final mark = await store.readRecord(partStoreFormatMarkKey);
+        await store.writeRecord(
+          partStoreFormatMarkKey,
+          Uint8List.fromList(
+            utf8.encode(jsonEncode({'v': 1, 'born': 1, 'minor': 1})),
+          ),
+          ifRev: mark?.etag,
+        );
+
+        await backend.clear();
+
+        expect(
+          (await store.readRecord(partStoreFormatMarkKey))!.value,
+          isNotNull,
+        );
+        expect(
+          (jsonDecode(
+            utf8.decode(
+              (await store.readRecord(partStoreFormatMarkKey))!.value,
+            ),
+          ) as Map)['minor'],
+          1,
+          reason: 'the clear lowered the minor',
+        );
+      },
+    );
+
+    Future<void> plant(String key, Map<String, Object?> fields) async {
+      final record = await store.readRecord(key);
+      final raw = (jsonDecode(
+        utf8.decode(record!.value),
+      ) as Map).cast<String, Object?>()..addAll(fields);
+      await store.writeRecord(
+        key,
+        Uint8List.fromList(utf8.encode(jsonEncode(raw))),
+        ifRev: record.etag,
+      );
+    }
+
+    test(
+      'F3: an in-place change keeps the fields the engine does not know',
       () async {
         await backend.write(
           'a',
           seq(100),
           const WriteOptions(metadata: {'m': '1'}),
         );
-        final record = await store.readRecord('a');
-        final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
-            .cast<String, Object?>();
-        raw['futureField'] = 'kept';
-        await store.writeRecord(
-          'a',
-          Uint8List.fromList(utf8.encode(jsonEncode(raw))),
-          ifRev: record.etag,
-        );
+        await plant('a', {'futureField': 'kept'});
+
         await backend.replaceMetadata('a', metadata: {'m': '2'});
         await backend.stamp(
           'a',
           agedFrom: DateTime.utc(2024),
           ifMatch: (await backend.head('a'))!.etag!,
         );
-        final after = await store.readRecord('a');
-        final decoded = (jsonDecode(utf8.decode(after!.value)) as Map)
-            .cast<String, Object?>();
-        expect(decoded['futureField'], 'kept');
+
+        expect((await rawOf('a'))['futureField'], 'kept');
         expect((await backend.head('a'))!.metadata, {'m': '2'});
+      },
+    );
 
-        // A write over the record, a copy and a move keep the field too.
-        await backend.write(
-          'a',
-          seq(80),
-          const WriteOptions(metadata: {'m': '3'}),
-        );
-        final rewritten = (jsonDecode(
-          utf8.decode((await store.readRecord('a'))!.value),
-        ) as Map).cast<String, Object?>();
-        expect(rewritten['futureField'], 'kept', reason: 'a write over it');
+    test('F3: a write over the key drops the field: a new object is born with '
+        'none', () async {
+      await backend.write('a', seq(100));
+      await plant('a', {'futureField': 'kept'});
 
-        await backend.copy('a', 'c');
-        final copied = (jsonDecode(
-          utf8.decode((await store.readRecord('c'))!.value),
-        ) as Map).cast<String, Object?>();
-        expect(copied['futureField'], 'kept', reason: 'a copy');
+      await backend.write(
+        'a',
+        seq(80),
+        const WriteOptions(metadata: {'m': '3'}),
+      );
 
-        await backend.move('c', 'm');
-        final moved = (jsonDecode(
-          utf8.decode((await store.readRecord('m'))!.value),
-        ) as Map).cast<String, Object?>();
-        expect(moved['futureField'], 'kept', reason: 'a move');
+      expect((await rawOf('a')).containsKey('futureField'), isFalse);
+    });
+
+    test('F3: a copy starts with none, and the source keeps its own', () async {
+      await backend.write('a', seq(100));
+      await plant('a', {'futureField': 'kept'});
+
+      await backend.copy('a', 'c');
+
+      expect((await rawOf('c')).containsKey('futureField'), isFalse);
+      expect((await rawOf('a'))['futureField'], 'kept');
+    });
+
+    test('F3: a copy onto a key that holds an object with another field has '
+        'neither', () async {
+      await backend.write('a', seq(100));
+      await plant('a', {'futureField': 'kept'});
+      await backend.write('c', seq(50));
+      await plant('c', {'other': 2});
+
+      await backend.copy('a', 'c');
+
+      final copied = await rawOf('c');
+      expect(copied.containsKey('futureField'), isFalse);
+      expect(copied.containsKey('other'), isFalse);
+    });
+
+    test(
+      'F3: a move carries the source\'s field and none of the destination\'s, '
+      'onto a key that already holds an object',
+      () async {
+        await backend.write('a', seq(100));
+        await plant('a', {'futureField': 'kept'});
+        await backend.write('m', seq(50));
+        await plant('m', {'other': 2});
+
+        await backend.move('a', 'm');
+
+        final moved = await rawOf('m');
+        expect(moved['futureField'], 'kept');
+        expect(moved.containsKey('other'), isFalse);
+        expect(await backend.exists('a'), isFalse);
       },
     );
 
@@ -592,7 +753,7 @@ void runPartStoreBattery() {
         final raw = jsonDecode(
           utf8.decode((await store.readRecord(partStoreFormatMarkKey))!.value),
         );
-        expect(raw, {'v': 1, 'born': 1});
+        expect(raw, {'v': 1, 'born': 1, 'minor': 0});
         final listed = await backend.walkKeys();
         expect(listed, ['a']);
         expect(
@@ -614,10 +775,11 @@ void runPartStoreBattery() {
         final rewritten = jsonDecode(
           utf8.decode(encodePartStoreFormatMark(existing: decoded)),
         );
-        expect(rewritten, {'v': 1, 'born': 1, 'future': 'keep'});
+        expect(rewritten, {'v': 1, 'born': 1, 'minor': 0, 'future': 'keep'});
         expect(jsonDecode(utf8.decode(encodePartStoreFormatMark(born: 1))), {
           'v': 1,
           'born': 1,
+          'minor': 0,
         });
       });
 
@@ -631,33 +793,56 @@ void runPartStoreBattery() {
             Uint8List.fromList(utf8.encode(jsonEncode({'v': 2}))),
             ifRev: mark!.etag,
           );
-          final beforeKeys = store.recordKeys;
-          final beforeParts = store.partCount;
-          final newer = PartStoreBackend(store: store, partSize: _partSize);
-          addTearDown(newer.dispose);
-          await expectLater(
-            newer.write('b', seq(5)),
-            throwsA(isA<IncompatibleStoreError>()),
-          );
-          await expectLater(
-            newer.exists('a'),
-            throwsA(isA<IncompatibleStoreError>()),
-          );
-          expect(store.recordKeys, beforeKeys);
-          expect(store.partCount, beforeParts);
-
-          // clearBucket (the clearer capability) still works on the newer
-          // store and leaves it at this build's format.
-          await newer.capabilities.clearer!.clear();
-          expect(store.recordCount, 0);
-          expect(store.partCount, 0);
-          await newer.write('b', seq(5));
-          expect(await newer.read('b'), seq(5));
+          final before = await _partStoreImage(store);
+          final operations =
+              <String, Future<Object?> Function(PartStoreBackend)>{
+                'write': (b) => b.write('b', seq(5)),
+                'writeStream': (b) => b.writeStream('b', Stream.value(seq(5))),
+                'read': (b) => b.read('a'),
+                'readRange': (b) => b.readRange('a', start: 0, length: 4),
+                'exists': (b) => b.exists('a'),
+                'head': (b) => b.head('a'),
+                'listPage': (b) => b.listPage('', limit: 10),
+                'walkKeys': (b) => b.walkKeys(),
+                'verify': (b) => b.verify('a'),
+                'delete': (b) => b.delete('a'),
+                'copy': (b) => b.copy('a', 'c'),
+                'move': (b) => b.capabilities.mover!.move('a', 'c'),
+                'replaceMetadata': (b) =>
+                    b.replaceMetadata('a', metadata: {'k': 'v'}),
+                'stamp': (b) => b.stamp(
+                  'a',
+                  agedFrom: DateTime.utc(2024, 5, 6),
+                  ifMatch: 'x',
+                ),
+                'deletePrefix': (b) => b.deletePrefix(''),
+                'clear': (b) => b.capabilities.clearer!.clear(),
+              };
+          for (final entry in operations.entries) {
+            final counted = _CountingPartStore(SpecCheckedPartStore(store));
+            final newer = PartStoreBackend(store: counted, partSize: _partSize);
+            await expectLater(
+              entry.value(newer),
+              throwsA(isA<IncompatibleStoreError>()),
+              reason: '${entry.key} was not refused',
+            );
+            expect(
+              counted.changes,
+              0,
+              reason: '${entry.key} made a changing call before the refusal',
+            );
+            expect(
+              await _partStoreImage(store),
+              before,
+              reason: '${entry.key} changed a record or a part',
+            );
+            await newer.dispose();
+          }
         },
       );
 
       test('deletePrefix deletes objects and leaves the format mark alone; '
-          'clear removes it too', () async {
+          'clear removes the records and keeps the mark', () async {
         await backend.write('a', seq(10));
         expect(await store.readRecord(partStoreFormatMarkKey), isNotNull);
 
@@ -666,9 +851,10 @@ void runPartStoreBattery() {
         expect(await store.readRecord(partStoreFormatMarkKey), isNotNull);
 
         await backend.capabilities.clearer!.clear();
-        expect(store.recordCount, 0);
+        // The mark is the one record a clear leaves: it keeps the store's minor.
+        expect(store.recordCount, 1);
         expect(store.partCount, 0);
-        expect(await store.readRecord(partStoreFormatMarkKey), isNull);
+        expect(await store.readRecord(partStoreFormatMarkKey), isNotNull);
         await backend.write('b', seq(4));
         expect(await backend.read('b'), seq(4));
       });

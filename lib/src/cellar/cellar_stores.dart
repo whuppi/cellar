@@ -1,0 +1,458 @@
+import 'dart:async';
+
+import 'package:cellar/src/cellar/bucket_config.dart';
+import 'package:cellar/src/cellar/cellar_assembly.dart';
+import 'package:cellar/src/cellar/cellar_change.dart';
+import 'package:cellar/src/cellar/cellar_encryption.dart';
+import 'package:cellar/src/cellar/cellar_origin.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/cellar/persistence_notice.dart';
+import 'package:cellar/src/cellar/storage_roots.dart';
+import 'package:cellar/src/cellar/storage_scope.dart';
+import 'package:cellar/src/cellar/store_access_watch.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
+
+/// The opened buckets of a cellar: how they are opened, asked for by name, and
+/// disposed.
+final class CellarStores {
+  /// Made once by the backend, after the parts it works with.
+  CellarStores({
+    required this._buckets,
+    required this.trustedNow,
+    required this.onEvictionError,
+    required this._origin,
+    required this._roots,
+    required this._assembly,
+    required this._accessWatch,
+    required this._encryption,
+    required this.keyPrefix,
+    required this._disposeSignal,
+    required this.onNotice,
+    required this._defaultBucket,
+  });
+  final Map<String, BucketConfig> _buckets;
+
+  /// The time deletions may believe, or null for the device's.
+  final Future<DateTime?> Function()? trustedNow;
+
+  /// Hears what a pass or a save could not do.
+  final EvictionErrorCallback? onEvictionError;
+  final CellarOrigin _origin;
+  final StorageRoots? _roots;
+  final CellarAssembly _assembly;
+  final StoreAccessWatch _accessWatch;
+  final CellarEncryption? _encryption;
+
+  /// The prefix every key of the cellar is stored under, or null.
+  final String? keyPrefix;
+  final Completer<void> _disposeSignal;
+
+  /// Hears what the app should know and no operation fails for.
+  final void Function(String message)? onNotice;
+  final String _defaultBucket;
+
+  /// Bucket scopes built by [open]. Null before open, non-null after.
+  Map<String, StorageScope>? _scopes;
+
+  /// Raw backends (pre-encryption), built by [open]. Needed for
+  /// `clearBucket` which bypasses `keyPrefix`.
+  Map<String, StorageBackend>? _rawBackends;
+
+  /// The stores encrypted buckets decrypt into for `materialize`, built by
+  /// [open] and disposed with the raw backends.
+  List<StorageBackend> _plaintextBackends = const [];
+
+  /// Lifecycle runner. Null if no bucket has rules, or before open.
+  LifecycleRunner? runner;
+
+  /// Broadcast sink for [changes]. Closed by [dispose].
+  final StreamController<CellarChange> _changes =
+      StreamController<CellarChange>.broadcast();
+
+  bool _opened = false;
+  bool _disposed = false;
+
+  /// The dispose in flight or done, shared by every [dispose] call.
+  Future<void>? _disposing;
+
+  /// In-flight [open] call, shared by concurrent callers so backends and
+  /// the lifecycle timer are only ever built once. Reset on failure so a
+  /// failed open can be retried.
+  Future<void>? _opening;
+
+  /// The error every call that [dispose] ends throws, the same object for all.
+  final StateError _disposedError = StateError('Cellar is disposed.');
+
+  /// What `Cellar.isOpen` does.
+  bool get isOpen => _opened && !_disposed;
+
+  /// What `Cellar.open` does.
+  Future<void> open() async {
+    if (_disposed) {
+      throw StateError('Cellar has been disposed and cannot be opened again.');
+    }
+    if (_opened) return;
+
+    // Concurrent open() calls share one build — otherwise both would pass
+    // the _opened check and double-build backends (leaking the first
+    // runner's timer).
+    final inFlight = _opening;
+    if (inFlight != null) return inFlight;
+    final attempt = _openOnce();
+    _opening = attempt;
+    try {
+      await attempt;
+    } finally {
+      _opening = null;
+    }
+  }
+
+  Future<void> _openOnce() async {
+    for (final entry in _buckets.entries) {
+      CellarAssembly.checkLifecycle(entry.key, entry.value.lifecycle);
+    }
+    final rawBackends = <String, StorageBackend>{};
+    final plaintextBackends = <StorageBackend>[];
+    final scopes = <String, StorageScope>{};
+    final runner = LifecycleRunner(
+      trustedNow: trustedNow,
+      onEvictionError: onEvictionError,
+      onEvicted: (bucket, entry, reason) =>
+          announce(KeyChanged(bucket, entry.key)),
+    );
+
+    try {
+      final built =
+          <
+            ({
+              String bucket,
+              BucketConfig config,
+              StorageBackend backend,
+              StorageScope scope,
+            })
+          >[];
+      for (final entry in _buckets.entries) {
+        final bucketName = entry.key;
+        final cfg = entry.value;
+        final purgeable = cfg.lifecycle?.purgeable ?? false;
+        final placedInCacheRoot =
+            _origin == CellarOrigin.platform && _roots != null && purgeable;
+
+        final raw = await _untilDisposed(
+          _assembly.buildRawBackend(
+            bucket: bucketName,
+            purgeable: purgeable,
+            excludeFromBackup: cfg.excludeFromBackup,
+            durability: cfg.durability,
+            checksum: cfg.checksum,
+            verifyReads: cfg.verifyReads,
+          ),
+          onLate: _onLateBackend,
+        );
+        rawBackends[bucketName] = raw;
+        _accessWatch.watch(bucketName, raw);
+
+        var backend = raw;
+        final enc = _encryption;
+        StorageBackend? plaintext;
+        if (enc != null) {
+          plaintext = await _untilDisposed(
+            _assembly.buildPlaintextBackend(bucketName),
+            onLate: _onLateBackend,
+          );
+          if (plaintext != null) plaintextBackends.add(plaintext);
+          backend = EncryptedBackend(
+            inner: backend,
+            encryptor: enc.encryptor,
+            keyResolver: enc.keyResolver,
+            encryptByDefault: enc.encryptByDefault,
+            plaintextMaterializer: plaintext,
+          );
+        }
+        final scope = scopes[bucketName] = StorageScope(
+          backend,
+          keyPrefix: keyPrefix,
+          cacheRootBucket: placedInCacheRoot ? bucketName : null,
+        );
+        built.add((
+          bucket: bucketName,
+          config: cfg,
+          backend: backend,
+          scope: scope,
+        ));
+      }
+
+      // Every store is asked for its open before any bucket is handed out, so
+      // a hold on one store ends the open at its bound, whatever the order.
+      await _untilDisposed(
+        Future.wait<void>([
+          for (final raw in rawBackends.values)
+            raw.capabilities.storeAccess?.ready() ?? Future<void>.value(),
+        ]),
+      );
+
+      for (final item in built) {
+        // The encryption layer's opening step runs its rung and writes its
+        // own mark before the bucket is handed out.
+        if (item.backend case final EncryptedBackend encrypted) {
+          await _untilDisposed(encrypted.openingDone);
+        }
+
+        if ((item.config.lifecycle?.enforceOnWrite ?? false) &&
+            item.scope.storedBytes == null) {
+          throw CapabilityMissingError(
+            capability: 'storedBytes',
+            backend: item.backend.runtimeType.toString(),
+            needed:
+                'Lifecycle.enforceOnWrite of bucket "${item.bucket}" needs the '
+                'stored bytes of its objects, so there is something to '
+                'enforce the limit on as writes happen',
+          );
+        }
+        runner.register(item.bucket, item.scope, item.config.lifecycle);
+      }
+
+      // Scratch buckets clear before we hand out the cellar.
+      await _untilDisposed(runner.runClearOnOpen());
+      await _untilDisposed(runner.loadStates());
+      if (_disposeSignal.isCompleted) throw _disposedError;
+    } catch (error, stack) {
+      await _abandonOpen(runner, [...rawBackends.values, ...plaintextBackends]);
+      Error.throwWithStackTrace(error, stack);
+    }
+
+    _rawBackends = rawBackends;
+    _plaintextBackends = plaintextBackends;
+    _scopes = scopes;
+    this.runner = runner;
+    _opened = true;
+    await _noticeBestEffort();
+  }
+
+  /// Tells [onNotice], once, that the system may delete the storage on its
+  /// own, when a bucket meant to last (no lifecycle, or one outside the cache
+  /// root) lives where it may. A permission that throws and a notice that
+  /// throws are dropped: neither fails an open.
+  Future<void> _noticeBestEffort() async {
+    final notice = onNotice;
+    if (notice == null) return;
+    final buckets = [
+      for (final entry in _scopes!.entries)
+        (
+          purgeable: _buckets[entry.key]!.lifecycle?.purgeable ?? false,
+          permission: entry.value.persistence,
+        ),
+    ];
+    if (!await lastingStorageIsBestEffort(buckets)) return;
+    try {
+      notice(
+        'The system may delete the storage of this cellar without asking, '
+        'to free space: nothing marks it persistent yet. Call '
+        'Cellar.requestPersistence from a user action, at the moment the '
+        'user saves something they would not want to lose.',
+      );
+    } catch (_) {
+      // A notice is told, never a reason to fail an open.
+    }
+  }
+
+  /// Undoes a failed [open]: stops the runner and disposes the backends this
+  /// cellar built (never ones given to `Cellar.withBackends`), so the cellar
+  /// is as it was and [open] can run again. A failure here is dropped: the
+  /// error that failed the open is the one the caller gets.
+  Future<void> _abandonOpen(
+    LifecycleRunner runner,
+    Iterable<StorageBackend> built,
+  ) async {
+    try {
+      await runner.dispose();
+    } catch (_) {
+      // Dropped, as the doc says: the open's own error is reported.
+    }
+    if (_origin == CellarOrigin.withBackends) return;
+    for (final backend in built.toList()) {
+      try {
+        await backend.dispose();
+      } catch (_) {
+        // Dropped, as above.
+      }
+    }
+  }
+
+  /// [future] as [open] awaits it: its result, or the disposed cellar's error
+  /// once [dispose] has run. A result that arrives after that goes to
+  /// [onLate]; an error that arrives after it is dropped, never thrown to the
+  /// zone.
+  Future<T> _untilDisposed<T>(
+    Future<T> future, {
+    void Function(T value)? onLate,
+  }) {
+    if (_disposeSignal.isCompleted) {
+      unawaited(
+        future.then<void>(
+          (value) => onLate?.call(value),
+          onError: (Object error, StackTrace stack) {},
+        ),
+      );
+      return Future<T>.error(_disposedError);
+    }
+    final result = Completer<T>();
+    unawaited(
+      future.then(
+        (value) {
+          if (result.isCompleted) {
+            onLate?.call(value);
+          } else {
+            result.complete(value);
+          }
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!result.isCompleted) result.completeError(error, stack);
+        },
+      ),
+    );
+    unawaited(
+      _disposeSignal.future.then((_) {
+        if (!result.isCompleted) result.completeError(_disposedError);
+      }),
+    );
+    return result.future;
+  }
+
+  /// The hook for a backend an [open] built after the cellar was disposed:
+  /// it is closed on arrival. A caller's backend (of `Cellar.withBackends`)
+  /// is never closed here.
+  void Function(StorageBackend?)? get _onLateBackend =>
+      _origin == CellarOrigin.withBackends ? null : _disposeLate;
+
+  static void _disposeLate(StorageBackend? backend) {
+    backend?.dispose().ignore();
+  }
+
+  /// What `Cellar.dispose` does.
+  Future<void> dispose() => _disposing ??= _disposeOnce();
+
+  Future<void> _disposeOnce() async {
+    _disposeSignal.complete();
+    for (final watch in _accessWatch.watches.values) {
+      unawaited(watch.cancel());
+    }
+    _accessWatch.watches.clear();
+    // An open that runs ends at the signal and disposes what it built; this
+    // waits until those backends are disposed, never for the call the open was
+    // held in.
+    final opening = _opening;
+    if (opening != null) {
+      await opening.then<void>(
+        (_) {},
+        onError: (Object error, StackTrace stack) {},
+      );
+    }
+    // A runner that cannot stop its pass throws after the backends below are
+    // disposed: the cellar's own resources are released either way.
+    Object? runnerError;
+    StackTrace? runnerStack;
+    try {
+      await runner?.dispose();
+    } catch (error, stack) {
+      runnerError = error;
+      runnerStack = stack;
+    }
+    if (_origin != CellarOrigin.withBackends) {
+      for (final backend in _rawBackends?.values ?? const <StorageBackend>[]) {
+        await backend.dispose();
+      }
+      for (final backend in _plaintextBackends) {
+        await backend.dispose();
+      }
+    }
+    _scopes = null;
+    _rawBackends = null;
+    _plaintextBackends = const [];
+    _disposed = true;
+    unawaited(_changes.close());
+    unawaited(_accessWatch.controller.close());
+    _accessWatch.reporters.clear();
+    _accessWatch.byBucket.clear();
+    if (runnerError != null) {
+      Error.throwWithStackTrace(runnerError, runnerStack!);
+    }
+  }
+
+  /// What `Cellar.changes` does.
+  Stream<CellarChange> get changes => _changes.stream;
+
+  /// The lifecycle of [bucket]; null when it has none. Throws
+  /// [ArgumentError] for a name that is not a bucket.
+  Lifecycle? lifecycleOf(String bucket) {
+    final config = _buckets[bucket];
+    if (config == null) {
+      throw ArgumentError.value(
+        bucket,
+        'bucket',
+        'unknown bucket; configured: ${_buckets.keys.join(", ")}',
+      );
+    }
+    return config.lifecycle;
+  }
+
+  /// Put a change on [changes] unless the cellar is already disposed.
+  void announce(CellarChange change) {
+    if (_changes.isClosed) return;
+    _changes.add(change);
+  }
+
+  /// The scope of [bucket], or of the default one.
+  StorageScope scopeFor(String? bucket) {
+    assertOpen();
+    final name = bucket ?? _defaultBucket;
+    final scope = _scopes![name];
+    if (scope == null) {
+      throw ArgumentError.value(
+        bucket,
+        'bucket',
+        'unknown bucket; configured: ${_scopes!.keys.join(", ")}',
+      );
+    }
+    return scope;
+  }
+
+  /// The scope of [bucket] for a read of [key]: the runner marks the key
+  /// first, so that a bucket with `EvictionOrder.unreadFirst` keeps what is
+  /// read. A read that then fails has marked all the same.
+  StorageScope scopeForRead(String? bucket, String key) {
+    final scope = scopeFor(bucket);
+    runner!.noteRead(bucket ?? _defaultBucket, key);
+    return scope;
+  }
+
+  /// The raw backend of [bucket], before encryption.
+  StorageBackend requireBucket(String bucket) {
+    assertOpen();
+    final raw = _rawBackends![bucket];
+    if (raw == null) {
+      throw ArgumentError.value(
+        bucket,
+        'bucket',
+        'unknown bucket; configured: ${_rawBackends!.keys.join(", ")}',
+      );
+    }
+    return raw;
+  }
+
+  /// Throws a [StateError] unless the cellar is open.
+  void assertOpen() {
+    if (!_opened) {
+      throw StateError(
+        'Cellar not opened. Call `await cellar.open()` before using it.',
+      );
+    }
+    if (_disposed) {
+      throw StateError('Cellar is disposed.');
+    }
+  }
+}

@@ -32,10 +32,22 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
+    show pathOf;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
 
-import '../test/fixtures/stores/chunked/format_1/at_1.0.0/fixture.dart';
+import 'compat/api_2/adapter.dart';
+import 'compat/core/dump.dart';
+import 'compat/native/pack_io.dart';
+
+/// The path of [key]'s body in a store folder. 1.0.0 takes that path for the
+/// key, so it finds a key only when the two are the same: one with a capital
+/// is stored under an escaped name that 1.0.0 lists, cannot read by its key and
+/// refuses to delete.
+String _nameOnDisk(String key) => pathOf(key).join('/');
+
+bool _foundBy100(String key) => _nameOnDisk(key) == key;
 
 Uint8List _bytes(int n, int salt) =>
     Uint8List.fromList([for (var i = 0; i < n; i++) (i * 7 + salt) % 251]);
@@ -99,9 +111,6 @@ Future<void> main(List<String> args) async {
     dart: dart,
     oldDir: oldDir,
     work: work,
-    deleteKey: 'b',
-    replaceKey: 'a.txt',
-    prefixes: const ['a/'],
     failures: failures,
   );
 
@@ -189,25 +198,37 @@ Future<void> _plainShape({
   );
 }
 
+/// The first line of [got] that differs from [want], or null when they are equal.
+String? _firstDifference(String want, String got) {
+  final wanted = want.split('\n');
+  final actual = got.split('\n');
+  for (var i = 0; i < wanted.length || i < actual.length; i++) {
+    final a = i < wanted.length ? wanted[i] : '<no line>';
+    final b = i < actual.length ? actual[i] : '<no line>';
+    if (a != b) return 'line ${i + 1}: recorded "$a", now "$b"';
+  }
+  return null;
+}
+
+/// A key that 1.0.0 and 2.0.0 both name plainly: one lower-case segment.
+final RegExp _plainRootKey = RegExp(r'^[a-z][a-z0-9]*$');
+
 /// The 1.0.0 chunk fixture over the file system, drained by the current
-/// build's [ChunkedBackendUpgrade] into plain files before 1.0.0 opens it.
+/// build's [ChunkedBackendUpgrade] into plain files before 1.0.0 opens it. The
+/// store is the committed seed 1 of tag v1.0.0; its dump is the recorded one.
 Future<void> _chunkedFixtureShape({
   required List<String> dart,
   required String oldDir,
   required Directory work,
-  required String deleteKey,
-  required String replaceKey,
-  required List<String> prefixes,
   required List<String> failures,
 }) async {
   final root = Directory('${work.path}/chunked')..createSync(recursive: true);
   final appRoot = Directory('${root.path}/app')..createSync(recursive: true);
-  final storeDir = Directory('${appRoot.path}/default')
-    ..createSync(recursive: true);
-  _copyTree(
-    Directory('test/fixtures/stores/chunked/format_1/at_1.0.0/fs'),
-    storeDir,
-  );
+  final storeDir = Directory('${appRoot.path}/default');
+  final seed = 'test/fixtures/compat/v1.0.0/chunked/seed_1';
+  await unpackInto(File('$seed.cellarpack.gz').readAsBytesSync(), appRoot.path);
+  final recorded =
+      jsonDecode(File('$seed.json').readAsStringSync())['dump'] as String;
 
   final oldStore = FileSystemBackend(storeDir.path);
   final currentStore = FileSystemBackend(storeDir.path);
@@ -237,25 +258,19 @@ Future<void> _chunkedFixtureShape({
   );
   await cellar.open();
   try {
-    for (final expected in chunkedFileSystemObjects) {
-      final bytes = await backend.read(expected.key);
-      final info = (await backend.head(expected.key))!;
-      if (bytes.length != expected.size ||
-          info.contentType != expected.contentType ||
-          !_sameMeta(
-            info.metadata.map((k, v) => MapEntry(k, v as Object?)),
-            expected.metadata,
-          )) {
-        failures.add(
-          'chunked fixture: the drain changed ${expected.key} before 1.0.0 saw '
-          'it',
-        );
-      }
-      objects[expected.key] = _Expected(
-        bytes,
-        expected.contentType,
-        expected.metadata,
+    final store = CellarCompatStore(cellar);
+    final drained = await StoreDump.of(store);
+    final difference = _firstDifference(recorded, drained);
+    if (difference != null) {
+      failures.add(
+        'chunked fixture: the drained store differs from the recorded dump, '
+        '$difference',
       );
+    }
+    for (final key in await store.listKeys('')) {
+      final bytes = (await store.read(key))!;
+      final facts = (await store.head(key))!;
+      objects[key] = _Expected(bytes, facts.contentType, facts.metadata);
     }
     await _writeVolume(cellar);
     await cellar.runLifecycle();
@@ -264,6 +279,20 @@ Future<void> _chunkedFixtureShape({
     await cellar.dispose();
     await backend.dispose();
   }
+
+  // The keys the 1.0.0 app acts on are picked from the store's own keys: the
+  // first two plain root keys, and up to two prefixes of objects.
+  final keys = objects.keys.toList();
+  final rootKeys = [
+    for (final key in keys)
+      if (_plainRootKey.hasMatch(key)) key,
+  ];
+  final deleteKey = rootKeys.first;
+  final replaceKey = rootKeys[1];
+  final prefixes = <String>{
+    for (final key in keys)
+      if (key.contains('/')) key.substring(0, key.indexOf('/') + 1),
+  }.take(2).toList();
 
   await _runShape(
     label: 'drained chunked 1.0.0 fixture',
@@ -287,9 +316,7 @@ Map<String, String> _fileBytes(Directory root, {String prefix = ''}) => {
         .substring(root.path.length + 1)
         .replaceAll(r'\', '/')
         .startsWith(prefix))
-      file.path
-              .substring(root.path.length + 1)
-              .replaceAll(r'\', '/'):
+      file.path.substring(root.path.length + 1).replaceAll(r'\', '/'):
           base64Encode(file.readAsBytesSync()),
 };
 
@@ -335,16 +362,8 @@ Future<void> _runShape({
   required List<String> failures,
 }) async {
   const writeKey = '100/written';
-  final written = _Expected(
-    _bytes(48, 9),
-    'text/plain',
-    const {'by': '1.0.0'},
-  );
-  final replaced = _Expected(
-    _bytes(33, 11),
-    'c/from-100',
-    const {'m': '100'},
-  );
+  final written = _Expected(_bytes(48, 9), 'text/plain', const {'by': '1.0.0'});
+  final replaced = _Expected(_bytes(33, 11), 'c/from-100', const {'m': '100'});
   final present = original.keys.toList()..sort();
   final plan = {
     'read': present,
@@ -373,18 +392,14 @@ Future<void> _runShape({
   final cellarBefore = _fileBytes(storeDir, prefix: '.cellar/');
   final cellarDigestBefore = _treeDigest(cellarBefore);
 
-  final result = await Process.run(
-    dart.first,
-    [
-      ...dart.skip(1),
-      'run',
-      'bin/old_app.dart',
-      appRoot.path,
-      planFile.path,
-      reportFile.path,
-    ],
-    workingDirectory: oldDir,
-  );
+  final result = await Process.run(dart.first, [
+    ...dart.skip(1),
+    'run',
+    'bin/old_app.dart',
+    appRoot.path,
+    planFile.path,
+    reportFile.path,
+  ], workingDirectory: oldDir);
   if (result.exitCode != 0) {
     failures.add(
       '$label: the 1.0.0 app failed (exit ${result.exitCode}): ${result.stderr}',
@@ -405,7 +420,7 @@ Future<void> _runShape({
   // holds from 2.0 on, never in 1.0.0.
   final listed = (report['listed']! as List).cast<String>();
   for (final key in original.keys) {
-    if (!listed.contains(key)) {
+    if (!listed.contains(_nameOnDisk(key))) {
       failures.add('$label: 1.0.0 listKeys did not contain $key');
     }
   }
@@ -479,7 +494,8 @@ Future<void> _runShape({
           '${row['contentType']}, expected ${expected.contentType}',
         );
       }
-      final meta = (row['metadata'] as Map?)?.cast<String, Object?>() ?? const {};
+      final meta =
+          (row['metadata'] as Map?)?.cast<String, Object?>() ?? const {};
       if (!_sameMeta(meta, expected.metadata)) {
         failures.add(
           '$label: 1.0.0 list("$prefix") metadata of $key was $meta, '
@@ -511,6 +527,12 @@ Future<void> _runShape({
   for (final entry in original.entries) {
     final expected = entry.value;
     final got = (read[entry.key] as Map?)?.cast<String, Object?>();
+    if (!_foundBy100(entry.key)) {
+      if (got?['error'] == null) {
+        failures.add('$label: 1.0.0 read ${entry.key}, stored escaped');
+      }
+      continue;
+    }
     if (got == null || got['error'] != null) {
       failures.add(
         '$label: 1.0.0 could not read ${entry.key}: ${got?['error']}',
@@ -556,7 +578,7 @@ Future<void> _runShape({
   }
   final listedAfter = (report['listedAfter'] as List).cast<String>();
   for (final key in [...original.keys.where((k) => k != deleteKey), writeKey]) {
-    if (!listedAfter.contains(key)) {
+    if (!listedAfter.contains(_nameOnDisk(key))) {
       failures.add('$label: 1.0.0 listKeys after writes lacks $key');
     }
   }
@@ -576,10 +598,18 @@ Future<void> _runShape({
   }
   final tightErrors = (report['tightErrors'] as List?) ?? const [];
   final errorKeys = <String>{};
+  // Objects stored under an escaped name: 1.0.0 refuses to delete one, so each
+  // is still there, whole, for the current build.
+  final hiddenKeys = [
+    for (final key in original.keys)
+      if (!_foundBy100(key)) key,
+  ];
+  final hidden = {for (final key in hiddenKeys) _nameOnDisk(key)};
   for (final raw in tightErrors) {
     final map = (raw as Map).cast<String, Object?>();
     final key = map['key'] as String?;
     final error = '${map['error']}';
+    if (hidden.contains(key) && error.startsWith('InvalidKeyError')) continue;
     if (key == null || !key.startsWith('.cellar/')) {
       failures.add('$label: tight lifecycle tried a non-.cellar key $key');
       continue;
@@ -623,16 +653,19 @@ Future<void> _runShape({
       final file = File('${incarnations.single.path}/${entry.key}');
       if (!file.existsSync() ||
           !_sameBytes(file.readAsBytesSync(), entry.value)) {
-        failures.add(
-          '$label: volume file ${entry.key} changed under 1.0.0',
-        );
+        failures.add('$label: volume file ${entry.key} changed under 1.0.0');
       }
     }
   }
   // Only objects (and their sidecars) were evicted: no file outside
   // `.cellar/` remains after the tight pass.
   final outsideAfter = _fileBytes(storeDir)
-    ..removeWhere((key, _) => key.startsWith('.cellar/'));
+    ..removeWhere(
+      (key, _) =>
+          key.startsWith('.cellar/') ||
+          hidden.contains(key) ||
+          hidden.any((name) => key == '$name.meta.json'),
+    );
   if (outsideAfter.isNotEmpty) {
     failures.add(
       '$label: files outside .cellar survived the tight pass: '
@@ -651,11 +684,20 @@ Future<void> _runShape({
   try {
     await cellar.open();
     final after = (await cellar.listKeys('')).toSet();
-    if (after.isNotEmpty) {
+    if (after.length != hiddenKeys.length || !after.containsAll(hiddenKeys)) {
       failures.add(
-        '$label: after 1.0.0 the tight pass evicted every object, but the '
-        'current build lists $after',
+        '$label: after 1.0.0 the tight pass evicted every object it can name, '
+        'but the current build lists $after, expected $hiddenKeys',
       );
+    }
+    for (final key in hiddenKeys) {
+      final expected = original[key]!;
+      final info = await cellar.head(key);
+      if (!_sameBytes(await cellar.read(key), expected.bytes) ||
+          info?.contentType != expected.contentType ||
+          !_sameMeta({...?info?.metadata}, expected.metadata)) {
+        failures.add('$label: $key changed under 1.0.0');
+      }
     }
     final volume = await cellar.volumes.create(_volumeKey) as VolumeDirectory;
     for (final entry in _volumeFiles.entries) {
@@ -679,23 +721,12 @@ Future<void> _runShape({
       failures.add('$label: the current build cannot write after 1.0.0');
     }
   } on Object catch (error) {
-    failures.add('$label: the current build failed to reopen the store: $error');
+    failures.add(
+      '$label: the current build failed to reopen the store: $error',
+    );
   } finally {
     await cellar.dispose();
   }
 }
 
 String _slug(String label) => label.replaceAll(RegExp(r'[^a-z0-9]+'), '-');
-
-void _copyTree(Directory from, Directory to) {
-  for (final entity in from.listSync(recursive: true)) {
-    final name = entity.path.substring(from.path.length + 1);
-    final target = '${to.path}/$name';
-    if (entity is Directory) {
-      Directory(target).createSync(recursive: true);
-    } else if (entity is File) {
-      File(target).parent.createSync(recursive: true);
-      entity.copySync(target);
-    }
-  }
-}

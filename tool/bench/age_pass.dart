@@ -9,12 +9,12 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     as native;
-import 'package:cellar/src/cellar/lifecycle_runner.dart';
-import 'package:cellar/src/core/clock.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/foundation/clock.dart';
 
 final class _FixedClock implements Clock {
   _FixedClock(this.wall);

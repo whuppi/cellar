@@ -5,11 +5,12 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cellar/src/backends/file_system/sidecar.dart';
-import 'package:cellar/src/backends/indexed_db/layout/indexed_db_record.dart';
+import 'package:cellar/src/backends/file_system/format/sidecar.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_record.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_geometry.dart';
 import 'package:test/test.dart';
 
+import 'encryption_geometry_record.dart';
 import 'release_tag.dart';
 
 const _root = 'test/fixtures/records';
@@ -34,11 +35,11 @@ Map<String, Object?> _entryJson(SidecarEntry entry) => {
           'size': entry.body!.size,
           'modified': entry.body!.modified,
           'crc32': _crcText(entry.body!.crc32),
-          'extra': entry.body!.extra,
+          'extra': entry.body!.carried.fields,
         },
   'rev': entry.rev,
   'agedFrom': entry.agedFrom?.microsecondsSinceEpoch,
-  'extra': entry.extra,
+  'extra': entry.carried.fields,
 };
 
 Map<String, Object?> _sidecarJson(Sidecar sidecar) => {
@@ -58,7 +59,7 @@ Map<String, Object?> _recordJson(IndexedDbObjectRecord record) => {
   'lease': record.lease,
   'partCount': record.partCount,
   'crc32': record.crc32,
-  'extra': record.extra,
+  'extra': record.carried.fields,
 };
 
 /// Parses the record at [path] through its form's codec.

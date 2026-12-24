@@ -3,9 +3,10 @@
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
+import 'kill_store_check.dart';
 import 'volatile_file_system.dart';
 
 /// Runs [act] once per mutation it performs, killing the process at that
@@ -31,13 +32,11 @@ Future<void> forEveryKillPoint({
   await act(probed);
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'act performed no mutation');
-  await check(
-    fileSystemBackendWithSeams(
-      _root,
-      os: probe.afterKill(),
-      checksum: checksum,
-    ),
-    0,
+  await _checkAfterKill(
+    left: probe.afterKill(),
+    checksum: checksum,
+    at: 'the completed act',
+    check: (fresh) => check(fresh, 0),
   );
 
   for (var kill = 1; kill <= points; kill++) {
@@ -54,15 +53,36 @@ Future<void> forEveryKillPoint({
       throwsA(isA<SimulatedCrash>()),
       reason: 'act survived a kill at mutation $kill of $points',
     );
-    await check(
-      fileSystemBackendWithSeams(
-        _root,
-        os: disk.afterKill(),
-        checksum: checksum,
-      ),
-      kill,
+    await _checkAfterKill(
+      left: disk.afterKill(),
+      checksum: checksum,
+      at: 'a kill at mutation $kill of $points',
+      check: (fresh) => check(fresh, kill),
     );
   }
+}
+
+/// Holds the bucket in [left], the disk a crash or a failure at [at] left, to
+/// the spec before the store reopens, hands [check] a fresh backend over it,
+/// then holds the bucket to the spec after that backend's open sweep.
+Future<void> _checkAfterKill({
+  required VolatileFileSystem left,
+  required bool checksum,
+  required String at,
+  required Future<void> Function(FileSystemBackend fresh) check,
+}) async {
+  expect(
+    await bucketProblemsBeforeReopen(left, _root),
+    isEmpty,
+    reason: 'after $at the bucket holds a name the spec does not allow',
+  );
+  final fresh = fileSystemBackendWithSeams(_root, os: left, checksum: checksum);
+  await check(fresh);
+  expect(
+    await bucketProblemsAfterSweep(left, _root, fresh),
+    isEmpty,
+    reason: 'the open sweep after $at left a name whose owner is gone',
+  );
 }
 
 /// Runs [act] once per mutation it performs, making that mutation throw
@@ -123,10 +143,11 @@ Future<void> forEveryThrowPoint({
       expect(failure, thrown, reason: 'failure at mutation $point of $points');
     }
     final left = disk.afterKill();
-    await check(
-      fileSystemBackendWithSeams(_root, os: left, checksum: checksum),
-      left,
-      point,
+    await _checkAfterKill(
+      left: left,
+      checksum: checksum,
+      at: 'a failure at mutation $point of $points',
+      check: (fresh) => check(fresh, left, point),
     );
   }
 }
@@ -166,9 +187,11 @@ Future<void> forEveryCrashState({
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'act performed no mutation');
   for (final state in probe.crashStates()) {
-    await check(
-      fileSystemBackendWithSeams(_root, os: state, checksum: checksum),
-      true,
+    await _checkAfterKill(
+      left: state,
+      checksum: checksum,
+      at: 'a power cut after the completed act',
+      check: (fresh) => check(fresh, true),
     );
   }
 
@@ -189,9 +212,11 @@ Future<void> forEveryCrashState({
       reason: 'act survived a kill at mutation $kill of $points',
     );
     for (final state in disk.crashStates()) {
-      await check(
-        fileSystemBackendWithSeams(_root, os: state, checksum: checksum),
-        false,
+      await _checkAfterKill(
+        left: state,
+        checksum: checksum,
+        at: 'a power cut at mutation $kill of $points',
+        check: (fresh) => check(fresh, false),
       );
     }
   }

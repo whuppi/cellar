@@ -1,0 +1,81 @@
+// The IndexedDB store an api 2 build opens for the web generator, the way a 2.x app
+// opens it: one bucket at the database, under one of the api 2 web stacks.
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
+
+import '../core/compat_store.dart';
+import '../core/test_encryptor.dart';
+import 'adapter.dart';
+import 'encryptor.dart';
+
+/// The key resolver an app gives the encryption layer: one key for every storage
+/// key.
+final class _FixedKeyV2 implements EncryptionKeyResolver {
+  const _FixedKeyV2();
+
+  @override
+  Future<Object?> resolveKey(String storageKey) async => testEncryptionKey;
+
+  @override
+  void clearCache() {}
+}
+
+/// The lifecycle that makes a bucket save its state record, as the native
+/// `plain` stack does. The limit is far above any fixture, so nothing evicts.
+const _stateLifecycle = Lifecycle(maxBytes: 1 << 30, enforceOnWrite: true);
+
+/// Opens the api 2 store of [stack] under [name]: the store, its cellar, the
+/// IndexedDB databases it writes, and the call that closes it. Closing disposes
+/// the backend too, which `Cellar.withBackends` does not.
+Future<(CompatStore, Cellar, List<String>, Future<void> Function())>
+openWebStore(String stack, String name) async {
+  switch (stack) {
+    case 'webPlain':
+      final backend = IndexedDbBackend(databaseName: name);
+      final cellar = Cellar.withBackends(
+        {'default': backend},
+        defaultBucket: 'default',
+        lifecycles: {'default': _stateLifecycle},
+      );
+      await cellar.open();
+      return _opened(cellar, backend, name);
+    case 'webEncrypted':
+      final backend = IndexedDbBackend(databaseName: name);
+      final cellar = Cellar.withBackends(
+        {'default': backend},
+        defaultBucket: 'default',
+        encryption: const CellarEncryption(
+          encryptor: TestObjectEncryptorV2(),
+          keyResolver: _FixedKeyV2(),
+        ),
+      );
+      await cellar.open();
+      return _opened(cellar, backend, name);
+  }
+  throw ArgumentError('web stack $stack is not written by api 2');
+}
+
+(CompatStore, Cellar, List<String>, Future<void> Function()) _opened(
+  Cellar cellar,
+  StorageBackend backend,
+  String name,
+) {
+  final store = CellarCompatStore(cellar);
+  return (
+    store,
+    cellar,
+    [name],
+    () async {
+      await store.dispose();
+      await backend.dispose();
+    },
+  );
+}
+
+/// Api 2 writes no `webRaw` records: the raw store is 1.0.0's.
+Future<void> writeRawRecords(
+  String name,
+  List<(String, Uint8List, String?, Map<String, String>)> records,
+) => throw ArgumentError('webRaw is a 1.0.0 stack, not an api 2 one: $name');

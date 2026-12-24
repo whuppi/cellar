@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/core/conditions.dart';
-import 'package:cellar/src/core/key_validation.dart';
-import 'package:cellar/src/core/list_page.dart';
+import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/write_conditions.dart';
 
 /// In-memory [StorageBackend] for tests. No disk, no IndexedDB.
 ///
@@ -19,11 +19,16 @@ import 'package:cellar/src/core/list_page.dart';
 class InMemoryBackend
     with DisposeGuard
     implements StorageBackend, ObjectMover, AgeStamper {
-  /// A store that answers [conditions] in its capabilities.
-  InMemoryBackend({this.conditions = true});
+  /// A store that answers [conditions] in its capabilities, and offers
+  /// [keyLocks] when given. Two instances of one store share the table of
+  /// [keyLocks] by sharing this object.
+  InMemoryBackend({this.conditions = true, this.keyLocks});
 
   /// Whether this store gives records etags and checks conditions.
   final bool conditions;
+
+  /// The key locks this store offers, or null.
+  final KeyLocks? keyLocks;
 
   final Map<String, Uint8List> _data = {};
   final Map<String, Map<String, String>> _metadata = {};
@@ -49,6 +54,8 @@ class InMemoryBackend
     leftovers: null,
     ageStamps: this,
     clearer: null,
+    keyLocks: keyLocks,
+    storeAccess: null,
   );
 
   /// An etag no record has had before.

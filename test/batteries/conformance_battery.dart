@@ -1,8 +1,8 @@
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/testing/contract_check.dart';
-import 'package:cellar/src/testing/identity_conformance.dart';
-import 'package:cellar/src/testing/storage_backend_conformance.dart';
-import 'package:cellar/src/testing/suite.dart';
+import 'package:cellar/src/testing/identity/identity_conformance.dart';
+import 'package:cellar/src/testing/kit/contract_check.dart';
+import 'package:cellar/src/testing/kit/suite.dart';
+import 'package:cellar/src/testing/storage_backend/storage_backend_conformance.dart';
 import 'package:test/test.dart';
 
 import '../harness/kit_time.dart';

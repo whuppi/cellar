@@ -1,0 +1,607 @@
+{
+  "answers": [
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=1 type=image/png meta={color=ab,note=red,owner=blue}"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=c10bf213 mur=d6db0de0"
+    },
+    {
+      "defect": null,
+      "text": "info size=1 type=image/png meta={color=ab,note=red,owner=blue}"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=c10bf213 mur=d6db0de0"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=f8b740ad mur=8d7f2a9d"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "keys k1/x.y"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": "D1",
+      "text": "error FileSystemException"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=f8b740ad mur=8d7f2a9d"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=f8b740ad mur=8d7f2a9d"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=0 fnv=811c9dc5 mur=ebb6c228"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=d2390e6f mur=89492cbe"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "absent"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": "D1",
+      "text": "error FileSystemException"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys b/k2"
+    },
+    {
+      "defect": null,
+      "text": "absent"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=c7f3b5ac mur=379e93e0"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=100000 fnv=278e9716 mur=bfba3f61"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys a/b_d,b/k2,c/d.e,dir.sub/sub2,k1/x.y,k10/k11,k2,k4"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "keys b/k2"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=c7f3b5ac mur=379e93e0"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": "D5",
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=100000 fnv=278e9716 mur=bfba3f61"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=64 type=- meta={color=ab,owner=7}"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=300 fnv=1d64d479 mur=cf1d32cf"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=300 type=- meta={color=red,note=blue}"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=65536 fnv=b719b43c mur=bcba09a9"
+    },
+    {
+      "defect": null,
+      "text": "absent"
+    },
+    {
+      "defect": null,
+      "text": "keys k-1,k10/k11,k2,k4"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys "
+    },
+    {
+      "defect": null,
+      "text": "bytes size=64 fnv=b85a8705 mur=6d64f95f"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error KeyConflictError"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "keys a.b,a/b/c,c/d.e,d1-2,dir.sub/sub2,k-1,k10/k11,k2,x1/y2,x_y"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=64 fnv=6ad1054a mur=92d53de0"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "info size=64 type=- meta={color=ab,owner=7}"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys k-1,k10/k11,k2"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=7 fnv=980bf67c mur=b59045e6"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "absent"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=64 fnv=7cc35017 mur=970ae639"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=65535 fnv=958a7ac4 mur=d8c4b68b"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys a/b/c"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=65535 fnv=958a7ac4 mur=d8c4b68b"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=64 fnv=d1d5d4e2 mur=36e1e5e6"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "keys a.b,a/b/c,a/c"
+    },
+    {
+      "defect": null,
+      "text": "info size=1 type=image/png meta={}"
+    },
+    {
+      "defect": null,
+      "text": "keys a/b/c,a/c"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=64 fnv=b85a8705 mur=6d64f95f"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=65535 fnv=958a7ac4 mur=d8c4b68b"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=65535 fnv=958a7ac4 mur=d8c4b68b"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=1 fnv=150c764f mur=f7be3f60"
+    },
+    {
+      "defect": null,
+      "text": "ok"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=65535 fnv=958a7ac4 mur=d8c4b68b"
+    },
+    {
+      "defect": null,
+      "text": "error ObjectNotFoundError"
+    },
+    {
+      "defect": null,
+      "text": "bytes size=65535 fnv=958a7ac4 mur=d8c4b68b"
+    }
+  ],
+  "dump": "a.b size=64 type=application/octet-stream meta={note=7} fnv=b85a8705 mur=6d64f95f\na/c size=7 type=application/octet-stream meta={owner=blue} fnv=28e3a448 mur=a89f29c7\nb/k1 size=64 type=text/plain meta={color=ab,note=blue} fnv=7cc35017 mur=970ae639\nc/d.e size=7 type=application/octet-stream meta={note=7} fnv=08d4b531 mur=96d535f3\ndir.sub/sub2 size=0 type=text/plain meta={color=blue,owner=ab} fnv=811c9dc5 mur=ebb6c228\nk-1 size=1 type=image/png meta={} fnv=250c8f7f mur=24b69a55\nk1/x.y size=64 type=application/octet-stream meta={color=blue,note=blue} fnv=94ac1ec9 mur=aa20483e\nk10/k11 size=64 type=application/octet-stream meta={note=7} fnv=b85a8705 mur=6d64f95f\nk2 size=65536 type=text/plain meta={note=red} fnv=af3a38cc mur=caa5a821\nx1/y2 size=1 type=image/png meta={} fnv=150c764f mur=f7be3f60\nz9 size=65535 type=text/plain meta={color=blue,owner=ab} fnv=958a7ac4 mur=d8c4b68b",
+  "first": 0,
+  "seed": 2
+}

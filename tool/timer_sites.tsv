@@ -4,18 +4,28 @@
 # tool: a scheduled pass, a bound against a hang, or a wait on something
 # outside that sends no event. No row can name a from_N/ path: old-format
 # code holds no timer.
-lib/src/cellar/lifecycle_runner.dart	timer	2	the scheduled pass and the scheduled save
-lib/src/cellar/lifecycle_runner.dart	timeout	1	the bound on a pass
-lib/src/core/deletion_now.dart	timer	1	the bound on the trusted source
+lib/src/cellar/lifecycle/bucket_records.dart	timer	1	the scheduled save
+lib/src/cellar/lifecycle/lifecycle_runner.dart	timer	1	the scheduled pass
+lib/src/cellar/lifecycle/lifecycle_runner.dart	timeout	1	the bound on a pass
+lib/src/cellar/lifecycle/deletion_now.dart	timer	1	the bound on the trusted source
 lib/src/backends/file_system/os/store_lock.dart	delayed	1	another process holds the lock and sends no event
-lib/src/backends/file_system/os/windows_file_system_os.dart	delayed	1	a sharing violation sends no event
-lib/src/testing/contract_check.dart	timeout	1	the bound of a check
-lib/src/testing/real_time.dart	delayed	1	a clock the test does not own must move on
-lib/src/testing/same_key_conformance.dart	timeout	15	the bound of a step
+lib/src/backends/file_system/os/platform/windows/retry_while_shared.dart	delayed	1	a sharing violation sends no event
+lib/src/testing/kit/contract_check.dart	timeout	1	the bound of a check
+lib/src/testing/kit/real_time.dart	delayed	1	a clock the test does not own must move on
+lib/src/backends/indexed_db/indexed_db_key_locks.dart	timer	1	the bound of a key lock's wait: the browser sends no event while another tab holds the lock, so the timer aborts the request
+lib/src/backends/indexed_db/store/generation_leases.dart	timer	1	the bound of a change's wait for an old object's lease with the page's own count, when the page has no lock manager: no event comes while another holder keeps it
+lib/src/backends/indexed_db/store/old_objects_host.dart	timer	1	the bound of a change's wait for an old object's lease with the browser's lock: no event comes while another holder keeps it
+lib/src/backends/indexed_db/store/idb_transactions.dart	timeout	1	the wait for what became of a database whose connection a newer build closed: the browser sends no event while that upgrade is itself blocked
+lib/src/backends/indexed_db/indexed_db_opening.dart	timer	2	the poll of a pending open that asks the held lock once a second (a request queued behind a blocked one sends no event), the one-second mark of a proven hold, and the bound of a call that waits for it: the browser sends no event for time
+lib/src/testing/same_key/deletes_law.dart	timeout	1	the bound of a step
+lib/src/testing/same_key/reads_law.dart	timeout	8	the bound of a step
+lib/src/testing/same_key/streamed_write.dart	timeout	3	the bound of a step
+lib/src/testing/same_key/writes_law.dart	timeout	3	the bound of a step
 test/harness/step_log.dart	timeout	1	the one bound behind boundedStep
-test/harness/no_timers.dart	timer	6	the recording zone names each timer it sees and forwards it
+test/harness/no_timers.dart	timer	10	the recording zone names each timer it sees and forwards it
 test/harness/real_time.dart	delayed	2	the named real waits of the testing library
 test/harness/real_time.dart	timer	1	the sampler beside real work
+test/platform/web/indexed_db_key_locks_battery.dart	timer	2	the release of a holder in the same turn as a waiting take's abort, in either order
 test/harness/fake_time.dart	timer	4	the fake-time driver records due times and delegates each timer to the fake zone
 test/batteries/fake_time_battery.dart	timer	2	a fake timer proves the driver runs root work before it at the same fake moment
 test/batteries/fake_time_battery.dart	stopwatch	1	a law times the 30-day driver elapse to prove it stays well under a second
@@ -23,3 +33,7 @@ tool/ask_mutation.dart	timeout	1	the bound on a child test process, which is kil
 tool/bench/age_pass.dart	stopwatch	2	a benchmark measures real time
 tool/bench/eviction_candidates.dart	stopwatch	1	a benchmark measures real time
 tool/bench/layers.dart	stopwatch	1	a benchmark measures real time
+tool/compat/native/cross_version.dart	timeout	1	the bound of a run of a release tag: the process sends no event when it hangs
+tool/compat/native/cross_version.dart	delayed	1	the poll of a release run's process tree until none is alive: the processes send no event when they end
+test/platform/native/compat_cross_version_battery.dart	delayed	1	the poll for a spawned release run to start: the process sends no event when it starts
+test/harness/memory_key_locks.dart	timer	1	the bound of a waiting take in the test double: a hold that another instance never ends would hang the test

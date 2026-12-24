@@ -8,25 +8,25 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart' show IndexedDbBackend, VolumeHost;
-import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show
-        indexedDbBackendCanCreateWritable,
-        indexedDbBackendSettled,
-        volumeCopyBeforeCommit;
-import 'package:cellar/src/backends/indexed_db/web_locks_coordination.dart'
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart'
     show copyLockName, globalLockManager, holdLock;
-import 'package:cellar/src/core/clock.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
+    show databaseVersionOf, indexedDbSchemaVersion;
+import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
+    show indexedDbBackendCanCreateWritable, indexedDbBackendSettled;
+import 'package:cellar/src/backends/indexed_db/store/volume_host.dart'
+    show volumeCopyBeforeCommit;
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../../harness/step_log.dart';
-import 'indexed_db_helpers.dart' show rawGet, rawPut;
-
 import '../../harness/timeouts.dart';
+import 'indexed_db_helpers.dart' show rawGet, rawPut;
 
 const _bound = Duration(seconds: 10);
 
@@ -1523,7 +1523,7 @@ void runVolumesBattery() {
         await fresh.capabilities.volumes!.create('db/a');
 
         final (version, stores) = await _shapeOf(databaseName);
-        expect(version, 2);
+        expect(version, databaseVersionOf(indexedDbSchemaVersion));
         expect(stores, ['files', 'objects', 'parts', 'reserved']);
       });
     });
@@ -1595,8 +1595,8 @@ void runVolumesBattery() {
         },
       );
 
-      test('no object listing sees a volume or a tombstone, and a change of '
-          'the registry is no commit', () async {
+      test('no object listing sees a volume or a tombstone, and each change of '
+          'the registry is one commit', () async {
         await backend.write('o', Uint8List(3));
         final marks = backend.capabilities.otherWriters!;
         final other = open(databaseName);
@@ -1611,7 +1611,8 @@ void runVolumesBattery() {
         expect([for (final info in await backend.list('')) info.key], ['o']);
         final page = await backend.listPage('', limit: 10);
         expect([for (final e in page.entries) e.key], ['o']);
-        expect(await other.capabilities.otherWriters!.mark(), before);
+        // Create, create, move, delete, delete: five changes of the registry.
+        expect(await other.capabilities.otherWriters!.mark(), before + 5);
         expect(marks, isNotNull);
       });
     });

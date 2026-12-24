@@ -13,8 +13,24 @@ import 'package:web/web.dart' as web;
 
 /// A transaction of the engine's, limited to one reader's spaces.
 abstract interface class OldTx {
-  /// The object store [name] of this transaction.
+  /// The object store [name] of this transaction, for reads.
   web.IDBObjectStore store(String name);
+
+  /// Writes [value] at [key] of [store]; the name must be one the IndexedDB
+  /// spec lists.
+  void put(String store, JSAny? value, JSAny key);
+
+  /// Deletes the row at [key] of [store].
+  void delete(String store, JSAny key);
+
+  /// Deletes the rows of [store] under [prefix], which are the keys in [range].
+  void deletePrefix(String store, String prefix, web.IDBKeyRange range);
+
+  /// Deletes every row of [store].
+  void clear(String store);
+
+  /// Deletes the row [cursor] stands on in [store].
+  void deleteAt(String store, web.IDBCursorWithValue cursor);
 
   /// Places [request] and calls [then] with its result; a throw fails the
   /// transaction.
@@ -90,6 +106,23 @@ abstract interface class OldObjectReader {
     String? after,
     required int limit,
   });
+
+  /// Places in [tx] a scan of the objects below [prefix] with a key after
+  /// [after], in record order: up to [limit] of them, then [then]. A record
+  /// whose key is chunk-shaped is no object of the scan, so its value is not
+  /// read; a chunk row's body is never read by a scan.
+  void scanIn(
+    OldTx tx,
+    String prefix, {
+    String? after,
+    required int limit,
+    required void Function(List<OldObject> objects) then,
+  });
+
+  /// Places in [tx] a search for the object at [key] that a [scanIn] would
+  /// list, and [then] gets it, or null. A read of [key] by [findIn] may answer
+  /// a record a scan skips; this answer never does.
+  void probeIn(OldTx tx, String key, void Function(OldObject? object) then);
 
   /// The bytes `[start, end)` of [object], or the whole object when [end] is
   /// null.

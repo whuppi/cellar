@@ -7,10 +7,10 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart' show Lifecycle;
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/cellar/lifecycle_runner.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/cellar.dart' show Lifecycle;
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/step_log.dart';
@@ -224,7 +224,8 @@ void runIndexedDbOtherWritersBattery() {
 
       // A part row under the state key that no record names is garbage like
       // any other, and the sweep, which walks the part rows, finds it.
-      const orphan = 'orphanstate0000';
+      // A token the spec lists: 16 lower-case hex digits, as a generation is.
+      const orphan = '0123456789abcdef';
       await rawPutPart(name, stateKey, orphan, 0, _bytes(8));
       Future<bool> hasOrphan() async => (await rawPartRows(name))
           .any((row) => row[0] == stateKey && row[1] == orphan && row[2] == 0);

@@ -6,16 +6,21 @@ library;
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
-import 'package:cellar/src/core/clock.dart';
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
+    show StoreLock;
+import 'package:cellar/src/foundation/clock.dart';
 
-/// How long [retryLock] waits for a lock another instance holds, by default.
-const Duration storeLockWait = Duration(seconds: 30);
-
-/// An exclusive lock on a file, held until [release]. Every instance on the
-/// machine that locks the same file sees it.
-abstract interface class StoreLock {
-  /// Gives the lock up. Calling it again does nothing.
-  Future<void> release();
+/// The store is busy: another hold excluded the lock for the whole wait. Only
+/// [retryLock] throws it, so a caller that waits for nothing can tell a held
+/// lock from any other failure.
+final class LockBusy extends FileSystemException {
+  /// The lock of [path] was held for [wait].
+  LockBusy(String path, Duration wait)
+    : super(
+        'The store is busy: another instance holds the lock for '
+        '${wait.inMilliseconds} ms',
+        path,
+      );
 }
 
 /// What a lock request answers where the system has no file locks: it holds
@@ -45,11 +50,7 @@ Future<StoreLock> retryLock(
     final lock = await attempt();
     if (lock != null) return lock;
     if (systemClock.monotonic() - started >= wait) {
-      throw FileSystemException(
-        'The store is busy: another instance holds the lock for '
-        '${wait.inMilliseconds} ms',
-        path,
-      );
+      throw LockBusy(path, wait);
     }
     await Future<void>.delayed(pause);
     pause = pause * 2 > longest ? longest : pause * 2;

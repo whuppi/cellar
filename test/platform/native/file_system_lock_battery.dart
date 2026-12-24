@@ -2,21 +2,21 @@
 /// on, and on the fake disk.
 library;
 
-import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/real_time.dart';
+import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
-import '../../harness/step_log.dart';
 
 const _bound = Duration(seconds: 10);
 
@@ -25,7 +25,7 @@ const _bound = Duration(seconds: 10);
 Future<bool> _refusedElsewhere(String path, Duration wait) =>
     Isolate.run(() async {
       try {
-        final lock = await FileSystemOs.current().lockFile(path, wait: wait);
+        final lock = await currentFileSystemOs().lockFile(path, wait: wait);
         await lock.release();
         return false;
       } on FileSystemException {
@@ -36,7 +36,7 @@ Future<bool> _refusedElsewhere(String path, Duration wait) =>
 List<int> _sixteen(int value) => List.filled(16, value);
 
 /// The operating system's port, counting the files its lock creates.
-final class _CountingOs extends PosixFileSystemOs {
+final class _CountingOs extends LinuxFileSystemOs {
   final List<String> created = [];
 
   @override
@@ -54,7 +54,7 @@ void registerFileSystemLockTests() {
 
     setUp(() async {
       folder = await makeTempDir('cellar_lock_');
-      os = FileSystemOs.current();
+      os = currentFileSystemOs();
       lock = '${folder.path}/a/b/lock';
     });
 
@@ -81,7 +81,7 @@ void registerFileSystemLockTests() {
 
     test('is refused to a second instance of this isolate until it is '
         'released', () async {
-      final other = FileSystemOs.current();
+      final other = currentFileSystemOs();
       final held = await os.lockFile(lock);
       await expectLater(
         other.lockFile(lock, wait: const Duration(milliseconds: 200)),
@@ -150,7 +150,7 @@ void registerFileSystemLockTests() {
         () => ticks++,
       );
       await expectLater(
-        FileSystemOs.current().lockFile(
+        currentFileSystemOs().lockFile(
           lock,
           wait: const Duration(milliseconds: 300),
         ),

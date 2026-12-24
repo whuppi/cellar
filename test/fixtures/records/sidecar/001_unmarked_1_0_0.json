@@ -1,7 +1,7 @@
 {
   "form": "sidecar",
   "shape": "unmarked 1.0.0 (contentType and metadata only)",
-  "source": "test/fixtures/stores/chunked/format_1/at_1.0.0/encrypted-fs/plain__manifest.meta.json",
+  "source": "the 1.0.0 chunk encryption fixture's plain__manifest.meta.json (its store folder was removed from the tree; the shape is the unmarked 1.0.0 sidecar the release wrote)",
   "record": {
     "contentType": "text/plain",
     "metadata": {

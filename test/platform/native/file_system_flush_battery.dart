@@ -9,14 +9,16 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
-import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/backends/file_system/os/platform/ios/ios_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:test/test.dart';
 
+import '../../harness/host_win32_calls.dart';
 import '../../harness/temp_dir.dart';
 
 void registerFileSystemFlushTests() {
@@ -28,13 +30,13 @@ void registerFileSystemFlushTests() {
     final apple = Platform.isMacOS;
     final classes =
         <String, ({FileSystemOs os, bool runs, bool flushesFolders})>{
-          'FileSystemOs.current()': (
-            os: FileSystemOs.current(),
+          'currentFileSystemOs()': (
+            os: currentFileSystemOs(),
             runs: true,
             flushesFolders: !Platform.isWindows,
           ),
-          'PosixFileSystemOs': (
-            os: PosixFileSystemOs(),
+          'LinuxFileSystemOs': (
+            os: LinuxFileSystemOs(),
             runs: !Platform.isWindows,
             flushesFolders: true,
           ),
@@ -49,7 +51,7 @@ void registerFileSystemFlushTests() {
             flushesFolders: true,
           ),
           'WindowsFileSystemOs': (
-            os: WindowsFileSystemOs(),
+            os: WindowsFileSystemOs(calls: hostWin32Calls()),
             runs: true,
             flushesFolders: false,
           ),
@@ -113,7 +115,7 @@ void registerFileSystemFlushTests() {
     test('a POSIX failure names the call and the path', () async {
       final missing = '${dir.path}/missing';
       await expectLater(
-        PosixFileSystemOs().flush(
+        LinuxFileSystemOs().flush(
           files: [missing],
           folders: [],
           level: Durability.relaxed,
@@ -129,7 +131,7 @@ void registerFileSystemFlushTests() {
     test(
       'createFolder reports the folders it created, outermost first',
       () async {
-        final os = PosixFileSystemOs();
+        final os = LinuxFileSystemOs();
         final deep = '${dir.path}/a/b/c';
         expect(await os.createFolder(deep), [
           '${dir.path}/a',

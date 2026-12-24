@@ -1,46 +1,70 @@
-// Compares the fixture lock with the last release that shipped it.
-//
-// Wall 7 reads test/fixtures/stores/lock.sha256 at the newest v* tag, or, before
-// the first 2.0 tag exists, at the merge base with origin/dev (computed, never
-// a pinned commit). The CI row fetches full history, tags and branches
-// (fetch-depth: 0 in .github/row-steps.yml).
+// Reads the v* release tags and the files at them, for the guards that compare a
+// committed file with the release that shipped it. The CI row fetches full
+// history and tags (fetch-depth: 0 in .github/row-steps.yml).
 library;
 
 import 'dart:io';
 
 final List<String> _tags = () {
-  final result = Process.runSync('git', [
-    'tag',
-    '--list',
-    'v*',
-    '--sort=-v:refname',
-  ]);
+  final result = Process.runSync('git', ['tag', '--list', 'v*']);
   if (result.exitCode != 0) {
     throw StateError('git tag failed: ${result.stderr}');
   }
-  return [
+  final names = [
     for (final line in (result.stdout as String).split('\n'))
       if (line.trim().isNotEmpty) line.trim(),
   ];
+  return names..sort(compareReleases);
 }();
 
 /// Every v* tag, newest first by semantic-version order.
-List<String> releaseTags() => List.unmodifiable(_tags);
+List<String> releaseTags() => List.unmodifiable(_tags.reversed);
 
-/// The ref the fixture lock is compared with: the newest v* tag once a 2.0
-/// tag exists, otherwise the merge base with origin/dev.
-String? fixtureLockBaseline() {
-  if (_tags.any((tag) => tag.startsWith('v2.') || tag == 'v2')) {
-    return _tags.first;
+/// Orders two release tags `v<major>.<minor>.<patch>[-<prerelease>]` by semantic
+/// version: a prerelease sorts below its release, and a prerelease's dot-separated
+/// identifiers compare as numbers when both are numbers, else as text.
+int compareReleases(String a, String b) {
+  final left = _parseRelease(a);
+  final right = _parseRelease(b);
+  for (var i = 0; i < 3; i++) {
+    final order = left.core[i].compareTo(right.core[i]);
+    if (order != 0) return order;
   }
-  for (final branch in const ['origin/dev', 'dev']) {
-    final result = Process.runSync('git', ['merge-base', 'HEAD', branch]);
-    if (result.exitCode == 0) {
-      final base = (result.stdout as String).trim();
-      if (base.isNotEmpty) return base;
-    }
+  final (leftPre, rightPre) = (left.pre, right.pre);
+  if (leftPre == null || rightPre == null) {
+    if (leftPre == rightPre) return 0;
+    return leftPre == null ? 1 : -1;
   }
-  return null;
+  final leftIds = leftPre.split('.');
+  final rightIds = rightPre.split('.');
+  for (var i = 0; i < leftIds.length && i < rightIds.length; i++) {
+    final order = _compareIdentifier(leftIds[i], rightIds[i]);
+    if (order != 0) return order;
+  }
+  return leftIds.length.compareTo(rightIds.length);
+}
+
+({List<int> core, String? pre}) _parseRelease(String tag) {
+  final body = tag.substring(1);
+  final dash = body.indexOf('-');
+  final coreText = dash < 0 ? body : body.substring(0, dash);
+  final parts = coreText.split('.');
+  if (parts.length != 3 || parts.any((p) => int.tryParse(p) == null)) {
+    throw FormatException('$tag is not a release tag v<major>.<minor>.<patch>');
+  }
+  return (
+    core: [for (final p in parts) int.parse(p)],
+    pre: dash < 0 ? null : body.substring(dash + 1),
+  );
+}
+
+int _compareIdentifier(String a, String b) {
+  final x = int.tryParse(a);
+  final y = int.tryParse(b);
+  if (x != null && y != null) return x.compareTo(y);
+  if (x != null) return -1;
+  if (y != null) return 1;
+  return a.compareTo(b);
 }
 
 /// The bytes of [path] at [ref], or null when the ref has no such file.

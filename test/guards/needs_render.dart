@@ -66,6 +66,8 @@ String notForLine(Map<String, dynamic> notFor, NeedsMap data) {
   if (use == null) return 'Not for: $need.';
   final target = data.byRow[use];
   if (target == null) return 'Not for: $need; use $use.';
+  // A row the design promises and no code holds yet: no call to name.
+  if (target['ruled'] == true) return 'Not for: $need.';
   return 'Not for: $need; use ${callNameOf(target)}.';
 }
 

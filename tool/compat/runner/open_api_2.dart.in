@@ -1,0 +1,149 @@
+// The store an api 2 build opens for the runner, the way a 2.x app opens it: one
+// bucket at the folder, under one of the api 2 stacks.
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
+
+import '../core/compat_store.dart';
+import '../core/test_encryptor.dart';
+import 'adapter.dart';
+import 'encryptor.dart';
+import 'part_folder.dart';
+
+/// The key resolver an app gives the encryption layer: one key for every storage
+/// key.
+final class _FixedKeyV2 implements EncryptionKeyResolver {
+  const _FixedKeyV2();
+
+  @override
+  Future<Object?> resolveKey(String storageKey) async => testEncryptionKey;
+
+  @override
+  void clearCache() {}
+}
+
+/// The lifecycle that makes a bucket save its state record (`.cellar-state`, the
+/// `cellar_state` format). The limit is far above any fixture, so nothing evicts.
+const _stateLifecycle = Lifecycle(maxBytes: 1 << 30, enforceOnWrite: true);
+
+/// The api 2 store over its backend. `Cellar.withBackends` does not dispose the
+/// backends it is given, so disposing the store disposes the backend too.
+final class _BackedStore implements CompatStore {
+  _BackedStore(this._store, this._backend, {this.onDispose});
+
+  final CompatStore _store;
+  final StorageBackend _backend;
+
+  /// Runs after the store and its backend are disposed: the part-store fixture
+  /// writes its records and parts here.
+  final void Function()? onDispose;
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+  }) => _store.write(
+    key,
+    bytes,
+    contentType: contentType,
+    metadata: metadata,
+  );
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Iterable<Uint8List> chunks, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+  }) => _store.writeStream(
+    key,
+    chunks,
+    contentType: contentType,
+    metadata: metadata,
+  );
+
+  @override
+  Future<Uint8List?> read(String key) => _store.read(key);
+
+  @override
+  Future<ObjectFacts?> head(String key) => _store.head(key);
+
+  @override
+  Future<void> delete(String key) => _store.delete(key);
+
+  @override
+  Future<void> copy(String from, String to) => _store.copy(from, to);
+
+  @override
+  Future<void> move(String from, String to) => _store.move(from, to);
+
+  @override
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    required Map<String, String> metadata,
+  }) => _store.replaceMetadata(
+    key,
+    contentType: contentType,
+    metadata: metadata,
+  );
+
+  @override
+  Future<List<String>> listKeys(String prefix) => _store.listKeys(prefix);
+
+  @override
+  Future<void> dispose() async {
+    await _store.dispose();
+    await _backend.dispose();
+    onDispose?.call();
+  }
+}
+
+/// Opens the store at [folder] with the api 2 API. [stack] is one of: `plain`
+/// (`FileSystemBackend` in `<folder>/default`, with the state record saved) or
+/// `encrypted` (the same folder under `CellarEncryption`).
+Future<CompatStore> openCompatStore(String folder, String stack) async {
+  switch (stack) {
+    case 'plain':
+      final backend = FileSystemBackend('$folder/default');
+      final cellar = Cellar.withBackends(
+        {'default': backend},
+        defaultBucket: 'default',
+        lifecycles: {'default': _stateLifecycle},
+      );
+      await cellar.open();
+      return _BackedStore(CellarCompatStore(cellar), backend);
+    case 'encrypted':
+      final backend = FileSystemBackend('$folder/default');
+      final cellar = Cellar.withBackends(
+        {'default': backend},
+        defaultBucket: 'default',
+        encryption: const CellarEncryption(
+          encryptor: TestObjectEncryptorV2(),
+          keyResolver: _FixedKeyV2(),
+        ),
+      );
+      await cellar.open();
+      return _BackedStore(CellarCompatStore(cellar), backend);
+    case 'partStore':
+      final bucket = '$folder/default';
+      final store = loadPartFolder(bucket);
+      final backend = PartStoreBackend(store: store);
+      final cellar = Cellar.withBackends(
+        {'default': backend},
+        defaultBucket: 'default',
+        lifecycles: {'default': _stateLifecycle},
+      );
+      await cellar.open();
+      return _BackedStore(
+        CellarCompatStore(cellar),
+        backend,
+        onDispose: () => savePartFolder(store, bucket),
+      );
+    default:
+      throw ArgumentError('stack $stack is not written by api 2');
+  }
+}

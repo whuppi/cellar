@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' show WriteOptions;
-import 'package:cellar/src/event_loop/event_loop.dart';
-import 'package:cellar/src/testing/contract_check.dart';
-import 'package:cellar/src/testing/expect.dart' as kit;
-import 'package:cellar/src/testing/suite.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/testing/kit/contract_check.dart';
+import 'package:cellar/src/testing/kit/expect.dart' as kit;
+import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:cellar/testing.dart';
 import 'package:test/test.dart';
 

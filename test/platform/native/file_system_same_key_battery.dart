@@ -8,11 +8,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' show EncryptedBackend, WriteOptions;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
-import 'package:cellar/src/testing/list_all.dart';
-import 'package:cellar/src/testing/same_key_conformance.dart'
+import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:cellar/src/testing/same_key/streamed_write.dart'
     show StreamedWrite;
 import 'package:test/test.dart';
 
@@ -21,10 +21,10 @@ import '../../harness/fake_encryptor.dart';
 import '../../harness/faulty_backend.dart';
 import '../../harness/holding_disk.dart';
 import '../../harness/same_key_stacks.dart';
-import '../../harness/temp_dir.dart';
-import '../../harness/volatile_file_system.dart';
-import '../../harness/timeouts.dart';
 import '../../harness/step_log.dart';
+import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
+import '../../harness/volatile_file_system.dart';
 
 const _bound = Duration(seconds: 10);
 

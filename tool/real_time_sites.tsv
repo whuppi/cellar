@@ -1,12 +1,16 @@
-# Callers of the named real waits in lib/src/testing/real_time.dart and
+# Callers of the named real waits in lib/src/testing/kit/real_time.dart and
 # test/harness/real_time.dart, read by test/guards/real_time_guard_test.dart.
 # Columns: path, function, count, reason, separated by tabs. A new real wait
 # is one added row with the claim it makes in words.
-lib/src/testing/storage_backend_conformance.dart	clockMovesOn	2	the folder's own clock must move on before a later write
+lib/src/testing/storage_backend/metadata_law.dart	clockMovesOn	1	the folder's own clock must move on before a later write
+lib/src/testing/storage_backend/move_law.dart	clockMovesOn	1	the folder's own clock must move on before a later write
 test/platform/native/file_system_lock_battery.dart	givenTime	1	the OS lock must stay held while another process holds it
 test/platform/native/file_system_lock_battery.dart	sampleEvery	1	ticks prove the isolate's event loop runs during a lock wait
 test/platform/native/file_system_os_battery.dart	givenTime	2	the OS watch must see no tombstone rename and the Windows rename stays held while the handle is open
 test/platform/native/file_system_move_battery.dart	clockMovesOn	1	the disk's own clock must move on before a move sees a later time
 test/platform/native/file_system_two_instances_battery.dart	givenTime	1	the patient lock must stay waiting while the commit is held
 test/platform/web/indexed_db_commit_battery.dart	clockMovesOn	1	the browser's own clock must move on before a later write
+test/platform/web/indexed_db_old_page_battery.dart	givenTime	2	the open of today's build must still be pending while the 1.0.0 page holds the store: the browser sends no event for time, and only the page's close ends the hold
+test/platform/web/indexed_db_old_tab_battery.dart	givenTime	18	the open of a held store, or of a slow upgrade, must still be pending at each mark: the browser sends no event for time; a newer build's probe must have ended before its result is read
+test/platform/web/indexed_db_repair_battery.dart	givenTime	1	a repair is proven held after one second behind a connection that ignores versionchange: the browser sends no event for that second
 test/stress/file_system_soak_battery.dart	sampleEvery	1	samples the folder beside the two writers all along

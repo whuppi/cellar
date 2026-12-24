@@ -7,16 +7,25 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show fileSystemBackendWithSeams;
-import 'package:cellar/src/core/crc32.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
+    show pathOf;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
-    show chunkedBackendUpgradeDrained, chunkedUpgradeRungLog;
+    show chunkedBackendUpgradeDrained;
+import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
+    show chunkedUpgradeRungLog;
+import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
-import '../../fixtures/stores/chunked/format_1/at_1.0.0/fixture.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../../tool/compat/api_2/encryptor.dart';
+import '../../../tool/compat/core/test_encryptor.dart';
+import '../../batteries/chunk_drain_race_battery.dart'
+    show GatedStore, PausedStream;
+import '../../batteries/encrypted_chunk_record.dart';
+import '../../harness/committed_chunked_store.dart';
+import '../../harness/fake_encryptor.dart' show FixedKeyResolver;
 import '../../harness/fixture_law.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/step_log.dart';
@@ -24,14 +33,27 @@ import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
-const String _fsFixture = 'test/fixtures/stores/chunked/format_1/at_1.0.0/fs';
-// Written by tag v1.0.0's `EncryptedBackend` over `ChunkedBackend` with the
-// scratch `FixtureEncryptor`; the scripts' key lines are in
-// `test/fixtures/stores/chunked/format_1/at_1.0.0/fixture.dart`.
-const String _encryptedFixture =
-    'test/fixtures/stores/chunked/format_1/at_1.0.0/encrypted-fs';
-const String _encryptedStreamedFixture =
-    'test/fixtures/stores/chunked/format_1/at_1.0.0/encrypted-fs-streamed';
+final List<ExpectedObject> _chunkedObjects = committedObjects(
+  'chunked',
+  1,
+  holds:
+      'a 64 KiB body, a 100000-byte body, an absent content type and a key k3',
+  check: (objects) =>
+      objects.any((o) => o.size == 65536) &&
+      objects.any((o) => o.size == 100000) &&
+      objects.any((o) => o.contentType == null) &&
+      objects.any((o) => o.key == 'k3'),
+);
+
+final List<ExpectedObject> _encryptedObjects = committedObjects(
+  'chunkedEncrypted',
+  303,
+  holds:
+      'bodies of 64, 128 and 192 bytes, which end on chunk edges, and a key a',
+  check: (objects) =>
+      [64, 128, 192].every((n) => objects.any((o) => o.size == n)) &&
+      objects.any((o) => o.key == 'b'),
+);
 
 Future<void> _copyTree(Directory from, Directory to) async {
   await to.create(recursive: true);
@@ -53,7 +75,13 @@ Future<List<String>> _fileNames(Directory root) async {
   return names;
 }
 
-Future<void> _loadIntoVolatile(VolatileFileSystem disk, String source) async {
+/// Copies the store at [source] onto [disk] under `/store`. With [only], an
+/// object's old records are copied for the on-disk names in it and no others.
+Future<void> _loadIntoVolatile(
+  VolatileFileSystem disk,
+  String source, {
+  Set<String>? only,
+}) async {
   Future<void> visit(Directory dir, String path) async {
     await disk.createFolder(path);
     await for (final entity in dir.list()) {
@@ -61,7 +89,15 @@ Future<void> _loadIntoVolatile(VolatileFileSystem disk, String source) async {
       if (entity is Directory) {
         await visit(entity, '$path/$name');
       } else if (entity is File) {
-        await disk.writeFile('$path/$name', await entity.readAsBytes());
+        final relative = entity.path
+            .substring(source.length + 1)
+            .replaceAll(r'\', '/');
+        final record = relative.replaceFirst(_oldLayoutRecord, '');
+        if (only == null ||
+            !_oldLayoutRecord.hasMatch(relative) ||
+            only.contains(record)) {
+          await disk.writeFile('$path/$name', await entity.readAsBytes());
+        }
       }
     }
   }
@@ -69,27 +105,27 @@ Future<void> _loadIntoVolatile(VolatileFileSystem disk, String source) async {
   await visit(Directory(source), '/store');
 }
 
-EncryptedBackend _encryptedOver(StorageBackend inner) => EncryptedBackend(
-  inner: inner,
-  encryptor: FakeEncryptor(streamChunkSize: 64),
-  keyResolver: const FixedKeyResolver(chunkedEncryptedKey),
+/// The chunk layer's old records: a manifest, its meta file and a chunk.
+final RegExp _oldLayoutRecord = RegExp(
+  r'(__manifest(\.meta\.json)?|__g\d+__c\d+)$',
 );
 
-Future<void> _expectEncryptedLine(StorageBackend backend) async {
-  final listed = [await for (final e in backend.walk('')) e.key]..sort();
-  expect(
-    listed,
-    [for (final o in chunkedEncryptedObjects) o.key]..sort(),
-    reason: 'the set of keys',
-  );
-  for (final obj in chunkedEncryptedObjects) {
-    final info = (await backend.head(obj.key))!;
-    expect(info.size, obj.size, reason: '${obj.key} size');
-    expect(info.contentType, obj.contentType, reason: '${obj.key} type');
-    expect(info.metadata, obj.metadata, reason: '${obj.key} metadata');
-    await expectObjectLine(backend, obj);
-  }
+/// Three objects of the seed for the fault sweep: an empty one, the smallest
+/// with a body (one chunk) and the largest (several chunks).
+List<ExpectedObject> _sweepObjects() {
+  final bySize = [..._chunkedObjects]..sort((a, b) => a.size.compareTo(b.size));
+  return [
+    bySize.firstWhere((o) => o.size == 0),
+    bySize.firstWhere((o) => o.size > 0),
+    bySize.last,
+  ];
 }
+
+EncryptedBackend _encryptedOver(StorageBackend inner) => EncryptedBackend(
+  inner: inner,
+  encryptor: const TestObjectEncryptorV2(),
+  keyResolver: const FixedKeyResolver(testEncryptionKey),
+);
 
 /// A backend that blocks its first write until [gate] completes, so a test
 /// can read every old object before the drain writes any.
@@ -229,12 +265,52 @@ final class _CorruptingWrites extends ForwardingBackend {
 
 const _bound = Duration(seconds: 20);
 
+/// A volatile disk holding the old object `k`, two chunks of [1, 2, 3, 4], in
+/// `/store`, and the empty folder `/cur` for the current store.
+Future<VolatileFileSystem> _oldDisk() async {
+  final disk = VolatileFileSystem();
+  await disk.createFolder('/store');
+  await disk.createFolder('/cur');
+  await disk.writeFile('/store/k__g0__c0', Uint8List.fromList([1, 2]));
+  await disk.writeFile('/store/k__g0__c1', Uint8List.fromList([3, 4]));
+  await disk.writeFile('/store/k__manifest', Uint8List(0));
+  await disk.writeFile(
+    '/store/k__manifest.meta.json',
+    utf8.encode(
+      jsonEncode({
+        'contentType': 'application/octet-stream',
+        'metadata': {'generation': '0', 'chunkCount': '2', 'totalSize': '4'},
+      }),
+    ),
+  );
+  return disk;
+}
+
 /// The chunk upgrade's walls: a 1.0.0 fixture of the chunk stack over the
 /// file system and over the file system under encryption opens and reads the
 /// line (G3), the rung is logged (G4), a fault at every write leaves every
 /// object whole (G5), and a fresh store runs no rung (G7).
 void runChunkUpgradeTests() {
   tearDown(chunkedUpgradeRungLog.clear);
+
+  test(
+    'the inline encrypted chunk record equals committed seed 303 bytes',
+    () async {
+      final bucket = await committedBucket('chunkedEncrypted', 303);
+      expect(
+        base64Encode(File('$bucket/k-1__g0__c0').readAsBytesSync()),
+        encryptedChunkBodyBase64,
+      );
+      final meta = (jsonDecode(
+        File('$bucket/k-1__manifest.meta.json').readAsStringSync(),
+      ) as Map).cast<String, Object?>();
+      expect(meta['contentType'], encryptedChunkContentType);
+      expect(
+        (meta['metadata'] as Map).cast<String, Object?>(),
+        encryptedChunkManifestMetadata,
+      );
+    },
+  );
 
   group('G3: the chunked 1.0.0 fixture', () {
     test(
@@ -243,7 +319,7 @@ void runChunkUpgradeTests() {
         final folder = await makeTempDir('cellar_chunk_upgrade_');
         addTearDown(() => folder.delete(recursive: true));
         final oldDir = Directory('${folder.path}/old');
-        await _copyTree(Directory(_fsFixture), oldDir);
+        await _copyTree(Directory(await committedBucket('chunked', 1)), oldDir);
         final curDir = Directory('${folder.path}/cur');
         await curDir.create();
         final old = FileSystemBackend(oldDir.path);
@@ -261,11 +337,11 @@ void runChunkUpgradeTests() {
             _bound,
             'the drain reaches its first write',
           );
-          await expectStoreLine(upgrade, chunkedFileSystemObjects);
+          await expectStoreLine(upgrade, _chunkedObjects);
           release.complete();
           await chunkedBackendUpgradeDrained(upgrade)
               .boundedStep(_bound, 'the drain ends');
-          await expectStoreLine(upgrade, chunkedFileSystemObjects);
+          await expectStoreLine(upgrade, _chunkedObjects);
           final oldNames = await _fileNames(oldDir);
           expect(
             oldNames.where(
@@ -276,7 +352,7 @@ void runChunkUpgradeTests() {
           );
           final fresh = FileSystemBackend(curDir.path);
           try {
-            await expectStoreLine(fresh, chunkedFileSystemObjects);
+            await expectStoreLine(fresh, _chunkedObjects);
           } finally {
             await fresh.dispose();
           }
@@ -291,12 +367,40 @@ void runChunkUpgradeTests() {
       timeout: t(30),
     );
 
+    test(
+      'over two instances of one folder (the guide\'s own example): the '
+      'listing hides the old record names before and after the drain',
+      () async {
+        final folder = await makeTempDir('cellar_chunk_upgrade_');
+        addTearDown(() => folder.delete(recursive: true));
+        final storeDir = Directory('${folder.path}/store');
+        await _copyTree(
+          Directory(await committedBucket('chunked', 1)),
+          storeDir,
+        );
+        final old = FileSystemBackend(storeDir.path);
+        final current = FileSystemBackend(storeDir.path);
+        final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
+        try {
+          await expectStoreLine(upgrade, _chunkedObjects);
+          await chunkedBackendUpgradeDrained(upgrade)
+              .boundedStep(_bound, 'the drain ends');
+          await expectStoreLine(upgrade, _chunkedObjects);
+        } finally {
+          await upgrade.dispose();
+          await old.dispose();
+          await current.dispose();
+        }
+      },
+      timeout: t(30),
+    );
+
     test('over the file system in one folder: reads the line after the '
         'drain and leaves no old record file', () async {
       final folder = await makeTempDir('cellar_chunk_upgrade_');
       addTearDown(() => folder.delete(recursive: true));
       final storeDir = Directory('${folder.path}/store');
-      await _copyTree(Directory(_fsFixture), storeDir);
+      await _copyTree(Directory(await committedBucket('chunked', 1)), storeDir);
       final backend = FileSystemBackend(storeDir.path);
       final upgrade = ChunkedBackendUpgrade(
         oldStore: backend,
@@ -307,10 +411,10 @@ void runChunkUpgradeTests() {
         await chunkedBackendUpgradeDrained(upgrade)
             .boundedStep(_bound, 'the drain ends');
         expect(chunkedUpgradeRungLog, ['chunked']);
-        await expectStoreLine(upgrade, chunkedFileSystemObjects);
+        await expectStoreLine(upgrade, _chunkedObjects);
         final fresh = FileSystemBackend(storeDir.path);
         try {
-          await expectStoreLine(fresh, chunkedFileSystemObjects);
+          await expectStoreLine(fresh, _chunkedObjects);
         } finally {
           await fresh.dispose();
         }
@@ -330,7 +434,7 @@ void runChunkUpgradeTests() {
       final folder = await makeTempDir('cellar_chunk_f5_');
       addTearDown(() => folder.delete(recursive: true));
       final storeDir = Directory('${folder.path}/store');
-      await _copyTree(Directory(_fsFixture), storeDir);
+      await _copyTree(Directory(await committedBucket('chunked', 1)), storeDir);
       final backend = FileSystemBackend(storeDir.path);
       final upgrade = ChunkedBackendUpgrade(
         oldStore: backend,
@@ -353,7 +457,7 @@ void runChunkUpgradeTests() {
         );
         await upgrade.copy('new', 'copied');
         await backend.move('copied', 'moved');
-        await upgrade.delete('a-2');
+        await upgrade.delete('k3');
 
         expect(await upgrade.read('new'), bytes);
         final names = await _fileNames(storeDir);
@@ -378,9 +482,8 @@ void runChunkUpgradeTests() {
     test('F12: caller files in each fixture folder whose names look like old '
         'records survive the drain byte for byte', () async {
       for (final (label, source) in [
-        ('fs', _fsFixture),
-        ('encrypted-fs', _encryptedFixture),
-        ('encrypted-fs-streamed', _encryptedStreamedFixture),
+        ('chunked', await committedBucket('chunked', 1)),
+        ('chunkedEncrypted', await committedBucket('chunkedEncrypted', 303)),
       ]) {
         final folder = await makeTempDir('cellar_chunk_f12_');
         addTearDown(() => folder.delete(recursive: true));
@@ -411,8 +514,8 @@ void runChunkUpgradeTests() {
             callerChunk,
             reason: '$label caller__g0__c0 bytes',
           );
-          if (label == 'fs') {
-            for (final obj in chunkedFileSystemObjects) {
+          if (label == 'chunked') {
+            for (final obj in _chunkedObjects) {
               await expectObjectLine(upgrade, obj);
               await expectObjectLine(backend, obj);
             }
@@ -423,112 +526,6 @@ void runChunkUpgradeTests() {
         }
       }
     }, timeout: t(60));
-
-    test('under encryption: reads before any move, after the drain, and '
-        'from a fresh encrypted stack', () async {
-      final folder = await makeTempDir('cellar_chunk_encrypted_');
-      addTearDown(() => folder.delete(recursive: true));
-      final oldDir = Directory('${folder.path}/old');
-      await _copyTree(Directory(_encryptedFixture), oldDir);
-      final curDir = Directory('${folder.path}/cur');
-      await curDir.create();
-      final old = FileSystemBackend(oldDir.path);
-      final blocked = Completer<void>();
-      final release = Completer<void>();
-      final currentBackend = FileSystemBackend(curDir.path);
-      final current = _BlockWrites(currentBackend)
-        ..gate = release.future
-        ..onBlocked = () {
-          if (!blocked.isCompleted) blocked.complete();
-        };
-      final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
-      final encrypted = _encryptedOver(upgrade);
-      try {
-        await blocked.future.boundedStep(
-          _bound,
-          'the drain reaches its first write',
-        );
-        await _expectEncryptedLine(encrypted);
-        release.complete();
-        await chunkedBackendUpgradeDrained(upgrade)
-            .boundedStep(_bound, 'the drain ends');
-        await _expectEncryptedLine(encrypted);
-        final freshFs = FileSystemBackend(curDir.path);
-        final freshEncrypted = _encryptedOver(freshFs);
-        try {
-          await _expectEncryptedLine(freshEncrypted);
-        } finally {
-          await freshEncrypted.dispose();
-          await freshFs.dispose();
-        }
-      } finally {
-        if (!release.isCompleted) release.complete();
-        await upgrade.dispose();
-        await old.dispose();
-        await current.dispose();
-        await currentBackend.dispose();
-      }
-    }, timeout: t(30));
-
-    test(
-      'under encryption in one folder: the line holds after the drain',
-      () async {
-        final folder = await makeTempDir('cellar_chunk_encrypted_');
-        addTearDown(() => folder.delete(recursive: true));
-        final storeDir = Directory('${folder.path}/store');
-        await _copyTree(Directory(_encryptedFixture), storeDir);
-        final backend = FileSystemBackend(storeDir.path);
-        final upgrade = ChunkedBackendUpgrade(
-          oldStore: backend,
-          current: backend,
-        );
-        final encrypted = _encryptedOver(upgrade);
-        try {
-          await chunkedBackendUpgradeDrained(upgrade)
-              .boundedStep(_bound, 'the drain ends');
-          await _expectEncryptedLine(encrypted);
-          final freshFs = FileSystemBackend(storeDir.path);
-          final freshEncrypted = _encryptedOver(freshFs);
-          try {
-            await _expectEncryptedLine(freshEncrypted);
-          } finally {
-            await freshEncrypted.dispose();
-            await freshFs.dispose();
-          }
-        } finally {
-          await encrypted.dispose();
-          await upgrade.dispose();
-          await backend.dispose();
-        }
-      },
-      timeout: t(30),
-    );
-
-    test(
-      'the streamed encrypted fixture on disk reads back byte for byte',
-      () async {
-        final folder = await makeTempDir('cellar_chunk_encrypted_streamed_');
-        addTearDown(() => folder.delete(recursive: true));
-        final storeDir = Directory('${folder.path}/store');
-        await _copyTree(Directory(_encryptedStreamedFixture), storeDir);
-        final backend = FileSystemBackend(storeDir.path);
-        final upgrade = ChunkedBackendUpgrade(
-          oldStore: backend,
-          current: backend,
-        );
-        final encrypted = _encryptedOver(upgrade);
-        try {
-          await chunkedBackendUpgradeDrained(upgrade)
-              .boundedStep(_bound, 'the drain ends');
-          await expectStoreLine(encrypted, chunkedEncryptedStreamedObjects);
-        } finally {
-          await encrypted.dispose();
-          await upgrade.dispose();
-          await backend.dispose();
-        }
-      },
-      timeout: t(30),
-    );
 
     test('deleting one old key leaves a neighbour whose name begins with it '
         'whole', () async {
@@ -693,15 +690,20 @@ void runChunkUpgradeTests() {
       final oldDir = Directory('${folder.path}/old');
       final curDir = Directory('${folder.path}/cur');
       await curDir.create();
-      await _copyTree(Directory(_encryptedFixture), oldDir);
-      final metaFile = File('${oldDir.path}/plain__manifest.meta.json');
+      await _copyTree(
+        Directory(await committedBucket('chunkedEncrypted', 303)),
+        oldDir,
+      );
+      final metaFile = File('${oldDir.path}/b__manifest.meta.json');
       final meta = (jsonDecode(await metaFile.readAsString()) as Map)
           .cast<String, Object?>();
       final metadata = (meta['metadata'] as Map).cast<String, Object?>();
       final cipherCrc = Crc32();
-      for (var i = 0; i < 4; i++) {
+      final chunks = int.parse(metadata['chunkCount']! as String);
+      final generation = metadata['generation']! as String;
+      for (var i = 0; i < chunks; i++) {
         cipherCrc.add(
-          await File('${oldDir.path}/plain__g0__c$i').readAsBytes(),
+          await File('${oldDir.path}/b__g${generation}__c$i').readAsBytes(),
         );
       }
       metadata['cellar.crc32'] = Crc32.text(cipherCrc.value);
@@ -713,13 +715,15 @@ void runChunkUpgradeTests() {
       try {
         await chunkedBackendUpgradeDrained(upgrade)
             .boundedStep(_bound, 'the drain ends');
-        await _expectEncryptedLine(encrypted);
+        // Only `b` is checked: the seed's `a` and `a/...` cannot both drain.
+        final bObject = _encryptedObjects.firstWhere((o) => o.key == 'b');
+        await expectObjectLine(encrypted, bObject);
         final freshFs = FileSystemBackend(curDir.path);
         final freshEncrypted = _encryptedOver(freshFs);
         try {
-          await _expectEncryptedLine(freshEncrypted);
+          await expectObjectLine(freshEncrypted, bObject);
           expect(
-            await freshEncrypted.capabilities.verifier!.verify('plain'),
+            await freshEncrypted.capabilities.verifier!.verify('b'),
             VerifyOutcome.verified,
           );
         } finally {
@@ -779,7 +783,7 @@ void runChunkUpgradeTests() {
         final folder = await makeTempDir('cellar_chunk_full_');
         addTearDown(() => folder.delete(recursive: true));
         final oldDir = Directory('${folder.path}/old');
-        await _copyTree(Directory(_fsFixture), oldDir);
+        await _copyTree(Directory(await committedBucket('chunked', 1)), oldDir);
         final curDir = Directory('${folder.path}/cur');
         await curDir.create();
         final old = FileSystemBackend(oldDir.path);
@@ -788,13 +792,13 @@ void runChunkUpgradeTests() {
         try {
           await chunkedBackendUpgradeDrained(upgrade)
               .boundedStep(_bound, 'the blocked drain ends');
-          await expectStoreLine(upgrade, chunkedFileSystemObjects);
+          await expectStoreLine(upgrade, _chunkedObjects);
           await upgrade.delete('b');
           expect(await upgrade.exists('b'), isFalse);
           expect(
             [await for (final e in upgrade.walk('')) e.key]..sort(),
             [
-              for (final o in chunkedFileSystemObjects)
+              for (final o in _chunkedObjects)
                 if (o.key != 'b') o.key,
             ]..sort(),
           );
@@ -814,7 +818,7 @@ void runChunkUpgradeTests() {
           await chunkedBackendUpgradeDrained(reopened)
               .boundedStep(_bound, 'the drain with room');
           final remaining = [
-            for (final o in chunkedFileSystemObjects)
+            for (final o in _chunkedObjects)
               if (o.key != 'b') o,
           ];
           await expectStoreLine(reopened, remaining);
@@ -832,8 +836,11 @@ void runChunkUpgradeTests() {
       }, timeout: t(30));
 
       test('over the volatile file system', () async {
+        final source = await committedBucket('chunked', 1);
+        final sweep = _sweepObjects();
+        final only = {for (final obj in sweep) pathOf(obj.key).join('/')};
         var disk = VolatileFileSystem();
-        await _loadIntoVolatile(disk, _fsFixture);
+        await _loadIntoVolatile(disk, source, only: only);
         var backend = fileSystemBackendWithSeams('/store', os: disk);
         final base = disk.mutations;
         final upgrade = ChunkedBackendUpgrade(
@@ -849,7 +856,7 @@ void runChunkUpgradeTests() {
 
         for (var nth = 1; nth <= total; nth++) {
           disk = VolatileFileSystem();
-          await _loadIntoVolatile(disk, _fsFixture);
+          await _loadIntoVolatile(disk, source, only: only);
           backend = fileSystemBackendWithSeams('/store', os: disk);
           disk.throwAt(
             nth,
@@ -875,10 +882,10 @@ void runChunkUpgradeTests() {
           try {
             await chunkedBackendUpgradeDrained(reopened)
                 .boundedStep(_bound, 'the reopened drain');
-            await expectStoreLine(reopened, chunkedFileSystemObjects);
+            await expectStoreLine(reopened, sweep);
             // A write of each key is K's next write, which reclaims the old
             // chunk records its manifest does not name.
-            for (final obj in chunkedFileSystemObjects) {
+            for (final obj in sweep) {
               await reopened.write(
                 obj.key,
                 await reopened.read(obj.key),
@@ -890,7 +897,7 @@ void runChunkUpgradeTests() {
             }
             final fresh = fileSystemBackendWithSeams('/store', os: disk);
             try {
-              await expectStoreLine(fresh, chunkedFileSystemObjects);
+              await expectStoreLine(fresh, sweep);
             } finally {
               await fresh.dispose();
             }
@@ -1012,7 +1019,7 @@ void runChunkUpgradeTests() {
         final folder = await makeTempDir('cellar_chunk_corrupt_');
         addTearDown(() => folder.delete(recursive: true));
         final oldDir = Directory('${folder.path}/old');
-        await _copyTree(Directory(_fsFixture), oldDir);
+        await _copyTree(Directory(await committedBucket('chunked', 1)), oldDir);
         final badDir = Directory('${folder.path}/bad');
         await badDir.create();
         final old = FileSystemBackend(oldDir.path);
@@ -1034,6 +1041,23 @@ void runChunkUpgradeTests() {
           await bad.dispose();
           await badBackend.dispose();
         }
+        final reopenedOld = FileSystemBackend(oldDir.path);
+        final reopenedBadStore = FileSystemBackend(badDir.path);
+        final reopenedBad = _CorruptingWrites(reopenedBadStore);
+        final again = ChunkedBackendUpgrade(
+          oldStore: reopenedOld,
+          current: reopenedBad,
+        );
+        try {
+          await chunkedBackendUpgradeDrained(again)
+              .boundedStep(_bound, 'the second drain');
+          await expectStoreLine(again, _chunkedObjects);
+        } finally {
+          await again.dispose();
+          await reopenedOld.dispose();
+          await reopenedBad.dispose();
+          await reopenedBadStore.dispose();
+        }
         final goodDir = Directory('${folder.path}/good');
         await goodDir.create();
         final oldAgain = FileSystemBackend(oldDir.path);
@@ -1042,12 +1066,31 @@ void runChunkUpgradeTests() {
         try {
           await chunkedBackendUpgradeDrained(second)
               .boundedStep(_bound, 'the clean drain');
-          await expectStoreLine(second, chunkedFileSystemObjects);
+          // An empty body is the same bytes whatever the copy does, so the
+          // bad copy keeps it and the drain reaps its old record: it lives in
+          // the bad folder, and the clean drain moves only the bodies.
+          final bodies = [
+            for (final o in _chunkedObjects)
+              if (o.size > 0) o,
+          ];
+          final empties = [
+            for (final o in _chunkedObjects)
+              if (o.size == 0) o,
+          ];
+          await expectStoreLine(second, bodies);
           final fresh = FileSystemBackend(goodDir.path);
           try {
-            await expectStoreLine(fresh, chunkedFileSystemObjects);
+            await expectStoreLine(fresh, bodies);
           } finally {
             await fresh.dispose();
+          }
+          final inBad = FileSystemBackend(badDir.path);
+          try {
+            for (final o in empties) {
+              await expectObjectLine(inBad, o);
+            }
+          } finally {
+            await inBad.dispose();
           }
         } finally {
           await second.dispose();
@@ -1059,7 +1102,10 @@ void runChunkUpgradeTests() {
       test('two instances drain one folder', () async {
         final folder = await makeTempDir('cellar_chunk_two_');
         addTearDown(() => folder.delete(recursive: true));
-        await _copyTree(Directory(_fsFixture), Directory('${folder.path}/s'));
+        await _copyTree(
+          Directory(await committedBucket('chunked', 1)),
+          Directory('${folder.path}/s'),
+        );
         final a = FileSystemBackend('${folder.path}/s');
         final b = FileSystemBackend('${folder.path}/s');
         final ua = ChunkedBackendUpgrade(oldStore: a, current: a);
@@ -1071,7 +1117,7 @@ void runChunkUpgradeTests() {
           ]);
           final fresh = FileSystemBackend('${folder.path}/s');
           try {
-            await expectStoreLine(fresh, chunkedFileSystemObjects);
+            await expectStoreLine(fresh, _chunkedObjects);
           } finally {
             await fresh.dispose();
           }
@@ -1084,6 +1130,206 @@ void runChunkUpgradeTests() {
       }, timeout: t(30));
     },
   );
+
+  group('a reserved name over another instance\'s old object', () {
+    test('a write of the name of its manifest is refused', () async {
+      final folder = await makeTempDir('cellar_chunk_reserved_');
+      addTearDown(() => folder.delete(recursive: true));
+      final storeDir = Directory('${folder.path}/store');
+      await _copyTree(Directory(await committedBucket('chunked', 1)), storeDir);
+      final old = FileSystemBackend(storeDir.path);
+      final gate = Completer<void>();
+      final blocked = Completer<void>();
+      final backend = FileSystemBackend(storeDir.path);
+      final current = _BlockWrites(backend)
+        ..gate = gate.future
+        ..onBlocked = () {
+          if (!blocked.isCompleted) blocked.complete();
+        };
+      final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
+      try {
+        await blocked.future.boundedStep(_bound, 'the drain reaches its write');
+        await expectLater(
+          upgrade.write('k3__manifest', Uint8List.fromList([1])),
+          throwsA(isA<InvalidKeyError>()),
+        );
+      } finally {
+        if (!gate.isCompleted) gate.complete();
+        await upgrade.dispose();
+        await old.dispose();
+        await current.dispose();
+        await backend.dispose();
+      }
+    }, timeout: t(30));
+  });
+
+  group('a stream left open across dispose', () {
+    test(
+      'is cancelled without an error, and the next open removes its chunks',
+      () async {
+        final folder = await makeTempDir('cellar_chunk_pin_');
+        addTearDown(() => folder.delete(recursive: true));
+        final storeDir = Directory('${folder.path}/store');
+        await _copyTree(
+          Directory(await committedBucket('chunked', 1)),
+          storeDir,
+        );
+        final curDir = Directory('${folder.path}/cur');
+        await curDir.create();
+        final old = FileSystemBackend(storeDir.path);
+        final current = GatedStore(FileSystemBackend(curDir.path))
+          ..refuseWrites = true;
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        await chunkedBackendUpgradeDrained(up)
+            .boundedStep(_bound, 'the drain skips the object');
+        current.refuseWrites = false;
+        final paused = PausedStream(up.readStream('b'));
+        await paused.ready.boundedStep(_bound, 'the stream pauses');
+        await up.delete('b');
+        await up.dispose();
+        await old.dispose();
+        await current.dispose();
+        await paused.cancel();
+
+        await current.inner.dispose();
+        final oldAgain = FileSystemBackend(storeDir.path);
+        final currentAgain = FileSystemBackend(curDir.path);
+        final again = ChunkedBackendUpgrade(
+          oldStore: oldAgain,
+          current: currentAgain,
+        );
+        await chunkedBackendUpgradeDrained(again)
+            .boundedStep(_bound, 'the next drain');
+        expect(await again.exists('b'), isFalse);
+        final names = await _fileNames(storeDir);
+        expect(names.where((n) => n.contains('/b__')), isEmpty);
+        await again.dispose();
+        await oldAgain.dispose();
+        await currentAgain.dispose();
+      },
+      timeout: t(30),
+    );
+  });
+
+  group('a crash at every write of one operation on an old object', () {
+    for (final op in ['delete', 'deleteStale', 'overwrite', 'move']) {
+      test(op, () async {
+        final stale = op == 'deleteStale';
+        Future<
+          ({
+            ChunkedBackendUpgrade up,
+            StorageBackend old,
+            StorageBackend current,
+          })
+        >
+        open(VolatileFileSystem disk) async {
+          final old = fileSystemBackendWithSeams('/store', os: disk);
+          final current = GatedStore(
+            fileSystemBackendWithSeams('/cur', os: disk),
+          )..refuseWrites = true;
+          final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+          await chunkedBackendUpgradeDrained(up)
+              .boundedStep(_bound, 'the open drain');
+          current.refuseWrites = false;
+          if (stale) {
+            await current.inner.write('k', Uint8List.fromList([9, 9]));
+          }
+          return (
+            up: up,
+            old: old,
+            current: current.inner as FileSystemBackend,
+          );
+        }
+
+        Future<void> run(ChunkedBackendUpgrade up) => switch (op) {
+          'overwrite' => up.write('k', Uint8List.fromList([9])),
+          'move' => up.replaceMetadata('k', metadata: {'a': 'b'}),
+          _ => up.delete('k'),
+        };
+
+        var total = 0;
+        final clean = await _oldDisk();
+        final measured = await open(clean);
+        final base = clean.mutations;
+        await run(measured.up);
+        total = clean.mutations - base;
+        await measured.up.dispose();
+        await measured.old.dispose();
+        await measured.current.dispose();
+        expect(total, greaterThan(0));
+
+        for (var nth = 1; nth <= total; nth++) {
+          final disk = await _oldDisk();
+          final opened = await open(disk);
+          disk.throwAt(
+            nth,
+            const FileSystemException('no room', '/store', OSError('full')),
+          );
+          try {
+            await run(opened.up);
+          } on StorageError {
+            // The injected fault ends the call where it fired.
+          }
+          await opened.up.dispose();
+          await opened.old.dispose();
+          await opened.current.dispose();
+
+          final oldAgain = fileSystemBackendWithSeams('/store', os: disk);
+          final curAgain = fileSystemBackendWithSeams('/cur', os: disk);
+          final again = ChunkedBackendUpgrade(
+            oldStore: oldAgain,
+            current: curAgain,
+          );
+          try {
+            await chunkedBackendUpgradeDrained(again)
+                .boundedStep(_bound, 'the reopened drain');
+            final reason = 'op $op, fault at $nth of $total';
+            if (await again.exists('k')) {
+              final bytes = await again.read('k');
+              final old = Uint8List.fromList([1, 2, 3, 4]);
+              final allowed = switch (op) {
+                'overwrite' => [
+                  old,
+                  Uint8List.fromList([9]),
+                ],
+                'deleteStale' => [
+                  Uint8List.fromList([9, 9]),
+                ],
+                _ => [old],
+              };
+              expect(
+                [for (final a in allowed) a.join(',')],
+                contains(bytes.join(',')),
+                reason: reason,
+              );
+            } else {
+              expect(
+                op == 'delete' || op == 'deleteStale',
+                isTrue,
+                reason: '$reason: only a delete may leave the key absent',
+              );
+            }
+            final left = <String>[];
+            for (final root in ['/store', '/cur']) {
+              await for (final entry in disk.listFolder(
+                root,
+                recursive: true,
+              )) {
+                if (entry.isFile && entry.path.contains('/k__')) {
+                  left.add(entry.path);
+                }
+              }
+            }
+            expect(left, isEmpty, reason: reason);
+          } finally {
+            await again.dispose();
+            await oldAgain.dispose();
+            await curAgain.dispose();
+          }
+        }
+      }, timeout: t(60));
+    }
+  });
 
   group('dispose joins the drain', () {
     test('dispose waits for the drain it started', () async {

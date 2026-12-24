@@ -62,13 +62,17 @@ final _fromLayoutFolder = RegExp(r'/from_\d+/');
 
 /// The record codecs hold every shape a record ever had, old words included.
 const _codecs = {
-  'lib/src/backends/file_system/sidecar.dart',
-  'lib/src/backends/indexed_db/layout/indexed_db_record.dart',
+  'lib/src/backends/file_system/format/sidecar.dart',
+  'lib/src/backends/indexed_db/format/indexed_db_record.dart',
   'lib/src/decorators/encrypted/encrypted_geometry.dart',
 };
 
+/// The spec layer declares every format's names and old words on purpose, so
+/// it is exempt with the frozen reader folders and the codecs.
 bool _isOldLayout(String path) =>
-    _fromLayoutFolder.hasMatch(path) || _codecs.contains(path);
+    _fromLayoutFolder.hasMatch(path) ||
+    _codecs.contains(path) ||
+    path.startsWith('lib/src/format/');
 
 /// Every hit of the G1 scan in one source file. A contiguous block of pure
 /// comment lines is joined with spaces before its patterns are matched, so a

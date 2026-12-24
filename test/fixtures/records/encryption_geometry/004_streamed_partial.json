@@ -1,7 +1,7 @@
 {
   "form": "encryption_geometry",
   "shape": "streamed partial write (short final unit)",
-  "source": "test/fixtures/stores/chunked/format_1/at_1.0.0/encrypted-fs-streamed/partial__manifest.meta.json and fixture.dart's FixtureEncryptor header layout; plain object size 150",
+  "source": "the 1.0.0 streamed chunk encryption fixture's partial__manifest.meta.json (its store folder was removed from the tree; the header layout is the one test/fixtures/compat/v1.0.0/chunkedEncrypted writes); plain object size 150",
   "record": {
     "header": {"originalSize": 0, "chunkSize": 64, "chunkCount": 0},
     "headerSize": 32,

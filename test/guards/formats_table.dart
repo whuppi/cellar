@@ -50,22 +50,33 @@ class FormatRow {
   const FormatRow({
     required this.owner,
     required this.number,
+    required this.tags,
     required this.mark,
     required this.reason,
-    required this.readsSince,
-    required this.writesSince,
     required this.reader,
     required this.fixtures,
     required this.allowedImports,
     required this.stillCurrent,
+    this.schema,
+    this.stores = const [],
   });
 
   final String owner;
   final int number;
+
+  /// For an indexed_db format, the schema its major opens at; null for every
+  /// other owner.
+  final int? schema;
+
+  /// For an indexed_db format, the stores its schema holds, by name; empty for
+  /// every other owner.
+  final List<String> stores;
+
+  /// The release tag whose real code writes each minor of this format, by
+  /// minor number: empty while no release tag holds a minor.
+  final Map<int, String> tags;
   final String mark;
   final String reason;
-  final String readsSince;
-  final String writesSince;
   final String? reader;
   final List<String> fixtures;
   final List<String> allowedImports;
@@ -127,6 +138,24 @@ String _string(Object? value, String where) {
   throw FormatException('$where must be a non-empty string');
 }
 
+/// A map of minor number (a key of text, as the YAML gives it) to a tag name.
+Map<int, String> _tags(Object? value, String where) {
+  final map = _map(value, where);
+  return {
+    for (final entry in map.entries)
+      () {
+        final minor = int.tryParse(entry.key);
+        if (minor == null || minor < 0) {
+          throw FormatException('$where: ${entry.key} is not a minor number');
+        }
+        return minor;
+      }(): _string(
+        entry.value,
+        '$where.${entry.key}',
+      ),
+  };
+}
+
 String? _nullableString(Object? value, String where) {
   if (value == null) return null;
   if (value is String && value.isNotEmpty) return value;
@@ -182,24 +211,35 @@ FormatRow _row(Object? value, int index) {
   _onlyKeys(map, const {
     'owner',
     'number',
+    'tags',
     'mark',
     'reason',
-    'reads_since',
-    'writes_since',
     'reader',
     'fixtures',
     'allowed_imports',
     'still_current',
+    'schema',
+    'stores',
   }, where);
   final number = map['number'];
   if (number is! int) throw FormatException('$where.number must be an int');
+  if (!map.containsKey('tags')) {
+    throw FormatException('$where.tags is required: a map of minor to tag');
+  }
+  final schema = map['schema'];
+  if (schema != null && schema is! int) {
+    throw FormatException('$where.schema must be an int, or absent');
+  }
   return FormatRow(
     owner: _string(map['owner'], '$where.owner'),
     number: number,
+    tags: _tags(map['tags'], '$where.tags'),
+    schema: schema as int?,
+    stores: map.containsKey('stores')
+        ? _strings(map['stores'], '$where.stores')
+        : const [],
     mark: _string(map['mark'], '$where.mark'),
     reason: _text(map['reason'], '$where.reason'),
-    readsSince: _string(map['reads_since'], '$where.reads_since'),
-    writesSince: _string(map['writes_since'], '$where.writes_since'),
     reader: _nullableString(map['reader'], '$where.reader'),
     fixtures: _strings(map['fixtures'], '$where.fixtures'),
     allowedImports: _strings(map['allowed_imports'], '$where.allowed_imports'),

@@ -5,8 +5,10 @@ import 'package:test/test.dart';
 
 import '../harness/timeouts.dart';
 
-/// The eight abilities a scope asks of a backend, by the name of their
-/// `BackendCapabilities` field.
+/// The abilities a scope asks of a backend, by the name of their
+/// `BackendCapabilities` field. `keyLocks` is not one of them: a scope never
+/// asks for a key lock, a backend's null for it is always a correct answer, and
+/// its law is the key-locks suite in `lib/src/testing/`.
 const List<String> _abilities = [
   'volumes',
   'mover',
@@ -55,6 +57,7 @@ void runCapabilityLaw(
   StorageBackend Function() create, {
   required Set<String> offers,
   Future<void> Function()? closeInner,
+  bool windowsPaths = false,
 }) {
   group('capability law over $label', () {
     for (final name in offers) {
@@ -289,7 +292,7 @@ void runCapabilityLaw(
       switch (handle) {
         case MaterializedFile(:final path):
           expect(handle.uri.scheme, 'file');
-          expect(handle.uri, Uri.file(path));
+          expect(handle.uri, Uri.file(path, windows: windowsPaths));
         case MaterializedUri():
           expect(handle.uri.scheme, isNot('file'));
       }

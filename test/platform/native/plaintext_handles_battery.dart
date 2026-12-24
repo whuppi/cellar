@@ -9,11 +9,11 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' hide FileSystemBackend;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
-import 'package:cellar/src/core/key_validation.dart' as keys;
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show decryptTempMarker, isDecryptedTempKey;
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/rules/key_validation.dart' as keys;
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
@@ -108,6 +108,8 @@ final class _FailOnceStore extends ForwardingBackend
     leftovers: inner.capabilities.leftovers,
     ageStamps: inner.capabilities.ageStamps,
     clearer: null,
+    keyLocks: null,
+    storeAccess: null,
   );
 
   @override
@@ -565,7 +567,7 @@ void registerPlaintextHandlesTests() {
         expect(await a.inner.exists(keys.encryptedStateKey), isTrue);
         expect(
           utf8.decode(await a.inner.read(keys.encryptedStateKey)),
-          '{"v":2,"born":2}',
+          '{"v":2,"born":2,"minor":0}',
         );
         expect((await listAll(a.layer, '')).map((o) => o.key), ['k']);
         expect(
@@ -588,7 +590,7 @@ void registerPlaintextHandlesTests() {
         expect(await b.inner.exists(later), isTrue);
         expect(
           utf8.decode(await b.inner.read(keys.encryptedStateKey)),
-          '{"v":2,"born":2}',
+          '{"v":2,"born":2,"minor":0}',
         );
         await a.die();
         await b.die();
@@ -658,13 +660,13 @@ void registerPlaintextHandlesTests() {
         final mark = jsonDecode(
           utf8.decode(await inner.read(keys.encryptedStateKey)),
         ) as Map<String, Object?>;
-        expect(mark, {'v': 2, 'born': 1, 'future': 'keep'});
+        expect(mark, {'v': 2, 'born': 1, 'minor': 0, 'future': 'keep'});
         await layer.dispose();
         await inner.dispose();
       });
 
       test('a mark of a newer version refuses the store, changes nothing, and '
-          'clearing the bucket still works', () async {
+          'clearing the bucket is refused too', () async {
         final disk = VolatileFileSystem();
         final inner = fileSystemBackendWithSeams('/data', os: disk);
         final plain = fileSystemBackendWithSeams('/plain', os: disk);
@@ -696,29 +698,52 @@ void registerPlaintextHandlesTests() {
         );
         expect(await inner.exists('k'), isFalse);
 
-        // clearBucket clears the inner store and the newer mark with it.
-        await inner.deletePrefix('');
-        expect(await inner.exists(keys.encryptedStateKey), isFalse);
+        // clearBucket is refused too: the inner store keeps its files and the
+        // newer state mark.
+        await expectLater(layer.capabilities.clearer!.clear(), refused);
         expect(await inner.exists('k'), isFalse);
-
-        // The cleared store opens under this build's layer.
-        final again = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-          plaintextMaterializer: plain,
-        );
-        await again.write('k', _text('data'));
-        expect(await again.read('k'), _text('data'));
         expect(
           utf8.decode(await inner.read(keys.encryptedStateKey)),
-          '{"v":2,"born":2}',
+          '{"v":3}',
         );
-        await again.dispose();
         await layer.dispose();
         await inner.dispose();
         await plain.dispose();
       });
+
+      test(
+        'a present state mark that cannot be read throws '
+        'CorruptedMetadataError and leaves the inner store unchanged',
+        () async {
+          final disk = VolatileFileSystem();
+          final inner = fileSystemBackendWithSeams('/data', os: disk);
+          await inner.write(
+            keys.encryptedStateKey,
+            _text('{"v":2,'),
+            const WriteOptions(encrypt: false),
+          );
+          final keysBefore = [for (final o in await listAll(inner, '')) o.key];
+          final markBefore = await inner.read(keys.encryptedStateKey);
+          final layer = EncryptedBackend(
+            inner: inner,
+            encryptor: FakeEncryptor(),
+            keyResolver: const FixedKeyResolver('key'),
+          );
+          await expectLater(
+            layer.exists('k'),
+            throwsA(isA<CorruptedMetadataError>()),
+          );
+          await expectLater(
+            layer.write('k', _text('data')),
+            throwsA(isA<CorruptedMetadataError>()),
+          );
+          expect([for (final o in await listAll(inner, '')) o.key], keysBefore);
+          expect(await inner.read(keys.encryptedStateKey), markBefore);
+          expect(await inner.exists('k'), isFalse);
+          await layer.dispose();
+          await inner.dispose();
+        },
+      );
     },
   );
 }

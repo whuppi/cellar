@@ -1,0 +1,7 @@
+name: cellar_compat_runner
+publish_to: none
+environment:
+  sdk: @SDK_CONSTRAINT@
+dependencies:
+  cellar:
+    path: @CELLAR_PATH@

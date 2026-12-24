@@ -97,6 +97,12 @@ Set<String> _allChecks() {
   ).checks) {
     names.add(check.name);
   }
+  for (final check in KeyLocksConformance(
+    create: () =>
+        (backend: InMemoryBackend(), openSecond: () async => InMemoryBackend()),
+  ).checks) {
+    names.add(check.name);
+  }
   return names;
 }
 
@@ -147,6 +153,17 @@ Future<Set<String>> _failuresOf(Fault fault) async {
       reportsProgress: false,
     ).run(),
   );
+  await collect(
+    KeyLocksConformance(
+      create: () {
+        final memory = InMemoryBackend();
+        return (
+          backend: BrokenBackend(memory, fault),
+          openSecond: () async => BrokenBackend(memory, fault),
+        );
+      },
+    ).run(),
+  );
   return failures;
 }
 
@@ -157,10 +174,47 @@ const _k = 'a key is never both an object and a folder of objects';
 /// A fault that fails a check its name does not cover is listed too: the
 /// deleteKeepsGhost folder checks write a key below an object they have just
 /// deleted, the promise of its last lines, so that fault breaks them.
+// The groups and names the kit gives its letter-case and name checks.
+const _caseA = 'keys that differ only in letter case: aA, aa, AA';
+const _caseB =
+    'keys that differ only in letter case: Photos/x, photos/y, photos/X';
+const _markerName = "a name that is the marker of another object's metadata";
+const _markerGroup = 'names a file system treats specially: $_markerName';
+const _deviceGroup =
+    'names a file system treats specially: device and reserved names';
+const _longName = 'a segment of 300 characters';
+const _longGroup = 'names a file system treats specially: $_longName';
+
 final Map<Fault, Set<String>> _table = {
+  Fault.foldsCase: {
+    '$_caseA each of aA, aa, AA keeps its own bytes, content type, metadata and size',
+    '$_caseA a prefix lists only the keys of its own letter case, aA, aa, AA',
+    '$_caseA deleting aa leaves its twins whole, aA, aa, AA',
+    '$_caseA a copy beside Aa leaves aA, aa, AA whole',
+    '$_caseA a move beside Aa leaves the destination whole and no source, aA, aa, AA',
+    '$_caseA deletePrefix of aa removes aa and nothing else, aA, aa, AA',
+    '$_caseB each of Photos/x, photos/y, photos/X keeps its own bytes, content type, metadata and size',
+    '$_caseB a prefix lists only the keys of its own letter case, Photos/x, photos/y, photos/X',
+    '$_caseB deleting photos/y leaves its twins whole, Photos/x, photos/y, photos/X',
+    '$_caseB a copy beside Photos/y leaves Photos/x, photos/y, photos/X whole',
+    '$_caseB a move beside Photos/Y leaves the destination whole and no source, Photos/x, photos/y, photos/X',
+    '$_caseB deletePrefix of photos/ removes photos/y, photos/X and nothing else, Photos/x, photos/y, photos/X',
+    '$_markerGroup a prefix lists its keys once, and no other, $_markerName',
+  },
+  Fault.takesNamesAsFiles: {
+    '$_markerGroup each key keeps its own bytes, content type, metadata and size, $_markerName',
+    '$_markerGroup a delete of one key leaves the rest whole, $_markerName',
+    '$_deviceGroup each key keeps its own bytes, content type, metadata and size, device and reserved names',
+    '$_deviceGroup a prefix lists its keys once, and no other, device and reserved names',
+    '$_deviceGroup a delete of one key leaves the rest whole, device and reserved names',
+    '$_longGroup each key keeps its own bytes, content type, metadata and size, $_longName',
+    '$_longGroup a prefix lists its keys once, and no other, $_longName',
+    '$_longGroup a delete of one key leaves the rest whole, $_longName',
+  },
   Fault.flipsBytes: {
     'round-trip write then read returns the same bytes',
     'round-trip writeStream then readStream returns the same bytes',
+    'round-trip a stream that fills one buffer again for each chunk stores the bytes each chunk had',
     'round-trip multi-chunk object round-trips (200 KiB)',
     'round-trip overwrite replaces the prior content',
   },
@@ -285,6 +339,9 @@ final Map<Fault, Set<String>> _table = {
     '$_k copy refuses the key of a folder of objects, naming both',
     '$_k copy names an object far below the key',
     '$_k copy names the nearest ancestor that is an object',
+  },
+  Fault.streamKeepsBuffer: {
+    'round-trip a stream that fills one buffer again for each chunk stores the bytes each chunk had',
   },
   Fault.failedStreamKeepsPartial: {
     'failed writeStream leaves the previous object fully intact',
@@ -433,6 +490,28 @@ final Map<Fault, Set<String>> _table = {
   },
   Fault.earlierStreamOverwritesLater: {
     'writes the streamed write that commits last wins when the later start commits later',
+  },
+  Fault.keyLockReentrant: {
+    'two exclusive takes in one instance: the second is refused',
+  },
+  Fault.keyLockSharedAsExclusive: {'shared holds of one key run together'},
+  Fault.keyLockOneSpace: {
+    'the change space and the pins space of one key never meet',
+  },
+  Fault.keyLockReleaseThrowsSecond: {
+    'a release twice does nothing, and a dispose releases no hold',
+  },
+  Fault.keyLockDisposeReleases: {
+    'a release twice does nothing, and a dispose releases no hold',
+  },
+  Fault.keyLockWaitIgnoresRelease: {
+    'a take that waits is granted once the other instance releases',
+  },
+  Fault.keyLockNoExclusion: {
+    'a shared and an exclusive hold of one key exclude each other across instances',
+  },
+  Fault.keyLockBlocksWrite: {
+    'a holder may call the backend on the key it holds',
   },
 };
 

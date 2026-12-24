@@ -13,23 +13,17 @@ import 'dart:js_interop';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
-import 'package:web/web.dart' as web;
-
+import 'package:cellar/src/backends/indexed_db/format/from_1/indexed_db_from_1_records.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_ranges.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
-import 'package:cellar/src/core/errors.dart'
+import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
+import 'package:cellar/src/contract/errors.dart'
     show CorruptedObjectError, ObjectNotFoundError;
+import 'package:web/web.dart' as web;
 
 import 'indexed_db_from_1_names.dart';
 
 final RegExp _chunkKey = RegExp(indexedDbFrom1ChunkKeyPattern);
-final RegExp _crcText = RegExp(indexedDbFrom1CrcPattern);
-
-const Set<String> _layerNames = {
-  indexedDbFrom1GenerationField,
-  indexedDbFrom1ChunkCountField,
-  indexedDbFrom1TotalSizeField,
-  indexedDbFrom1CrcField,
-};
 
 /// The frozen reader of the 1.0.0 `files` layout.
 final class IndexedDbFrom1Reader implements OldObjectReader {
@@ -44,24 +38,24 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   Future<bool> holdsAny(web.IDBDatabase db) async {
-    final tx = db.transaction(indexedDbFrom1FilesStore.toJS, 'readonly');
+    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final count = await _one(tx.objectStore(indexedDbFrom1FilesStore).count());
     final files =
-        _wholeNumberOf(count?.dartify()) ?? (count! as JSNumber).toDartInt;
+        wholeNumberOf(count?.dartify()) ?? (count! as JSNumber).toDartInt;
     return files > 0;
   }
 
   @override
   void findIn(OldTx tx, String key, void Function(OldObject? object) then) {
     final store = tx.store(indexedDbFrom1FilesStore);
-    tx.read(store.get(_manifestKey(key).toJS), (raw) {
-      if (raw != null && _isManifestShape(raw)) {
-        then(_parseOld(key, raw).object());
+    tx.read(store.get(manifestKey(key).toJS), (raw) {
+      if (raw != null && isManifestShape(raw)) {
+        then(parseOld(key, raw).object());
         return;
       }
       tx.read(store.get(key.toJS), (row) {
-        if (row != null && _isPlainShape(row)) {
-          then(_parsePlain(key, row).object());
+        if (row != null && isPlainShape(row)) {
+          then(parsePlain(key, row).object());
           return;
         }
         then(null);
@@ -71,7 +65,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void firstUnderIn(OldTx tx, String prefix, void Function(String? key) then) {
-    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+    final range = keysUnder(prefix);
     tx.read(tx.store(indexedDbFrom1FilesStore).openCursor(range), (cursor) {
       if (cursor == null) {
         then(null);
@@ -81,7 +75,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       final recordKey = (c.key! as JSString).toDart;
       final value = c.value!;
       if (!_chunkKey.hasMatch(recordKey)) {
-        if (_isManifestShape(value) &&
+        if (isManifestShape(value) &&
             recordKey.endsWith(indexedDbFrom1ManifestSuffix)) {
           then(
             recordKey.substring(
@@ -91,7 +85,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
           );
           return;
         }
-        if (_isPlainShape(value)) {
+        if (isPlainShape(value)) {
           then(recordKey);
           return;
         }
@@ -107,52 +101,104 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     String? after,
     required int limit,
   }) async {
-    final tx = db.transaction(indexedDbFrom1FilesStore.toJS, 'readonly');
-    final range = after == null
-        ? web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS)
-        : web.IDBKeyRange.bound(after.toJS, '$prefix\uffff'.toJS, true);
-    final request = tx.objectStore(indexedDbFrom1FilesStore).openCursor(range);
-    final done = Completer<({List<OldObject> objects, String? next})>();
+    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
+    final range = keysUnder(prefix, after: after);
     final objects = <OldObject>[];
-    request.onsuccess = ((web.Event _) {
-      final cursor = request.result;
+    String? next;
+    await _eachRecord(
+      tx.objectStore(indexedDbFrom1FilesStore).openCursor(range),
+      (recordKey, value) {
+        final OldObject? found;
+        try {
+          found = _chunkKey.hasMatch(recordKey)
+              ? null
+              : _listedAt(recordKey, value);
+        } on CorruptedObjectError {
+          // One damaged record does not end the walk; unknownKeys names it.
+          return true;
+        }
+        if (found == null) return true;
+        objects.add(found);
+        if (objects.length < limit) return true;
+        next = recordKey;
+        return false;
+      },
+    );
+    return (objects: objects, next: next);
+  }
+
+  /// A listing's scan: the key cursor walks the record keys, a chunk-shaped
+  /// key is skipped without its value, and every other record is read once.
+  /// The objects are kept in record order, and only those whose key sorts
+  /// after [after] count toward [limit].
+  @override
+  void scanIn(
+    OldTx tx,
+    String prefix, {
+    String? after,
+    required int limit,
+    required void Function(List<OldObject> objects) then,
+  }) {
+    final store = tx.store(indexedDbFrom1FilesStore);
+    final objects = <OldObject>[];
+    tx.read(store.openKeyCursor(keysUnder(prefix, after: after)), (cursor) {
       if (cursor == null) {
-        if (!done.isCompleted) done.complete((objects: objects, next: null));
+        then(objects);
         return;
       }
-      final c = cursor as web.IDBCursorWithValue;
+      final c = cursor as web.IDBCursor;
       final recordKey = (c.key! as JSString).toDart;
-      final value = c.value!;
-      if (!_chunkKey.hasMatch(recordKey)) {
-        OldObject? found;
-        if (_isManifestShape(value) &&
-            recordKey.endsWith(indexedDbFrom1ManifestSuffix)) {
-          final objectKey = recordKey.substring(
-            0,
-            recordKey.length - indexedDbFrom1ManifestSuffix.length,
-          );
-          found = _parseOld(objectKey, value).object();
-        } else if (_isPlainShape(value)) {
-          found = _parsePlain(recordKey, value).object();
-        }
-        if (found != null) {
+      if (_chunkKey.hasMatch(recordKey)) {
+        c.continue_();
+        return;
+      }
+      tx.read(store.get(recordKey.toJS), (value) {
+        final found = _listedAt(recordKey, value);
+        if (found != null &&
+            (after == null || found.key.compareTo(after) > 0)) {
           objects.add(found);
-          if (objects.length >= limit) {
-            if (!done.isCompleted) {
-              done.complete((objects: objects, next: recordKey));
-            }
+          if (objects.length == limit) {
+            then(objects);
             return;
           }
         }
+        c.continue_();
+      });
+    });
+  }
+
+  /// The object a listing answers for the record [key] of [value], or null
+  /// when the record is no object of this layout.
+  OldObject? _listedAt(String key, JSAny? value) {
+    if (value == null) return null;
+    if (isManifestShape(value) && key.endsWith(indexedDbFrom1ManifestSuffix)) {
+      return parseOld(
+        key.substring(0, key.length - indexedDbFrom1ManifestSuffix.length),
+        value,
+      ).object();
+    }
+    if (isPlainShape(value)) return parsePlain(key, value).object();
+    return null;
+  }
+
+  /// The object a listing's probe finds at [key]: a manifest, or a plain
+  /// record whose key is not chunk-shaped. The chunk-shaped rule is the scan's
+  /// own, so a probe never answers for a record the scan skips (see
+  /// [scanIn]). A read of such a key still answers from [findIn].
+  @override
+  void probeIn(OldTx tx, String key, void Function(OldObject? object) then) {
+    final store = tx.store(indexedDbFrom1FilesStore);
+    tx.read(store.get(manifestKey(key).toJS), (raw) {
+      if (raw != null && isManifestShape(raw)) {
+        then(parseOld(key, raw).object());
+        return;
       }
-      c.continue_();
-    }).toJS;
-    request.onerror = ((web.Event _) {
-      if (!done.isCompleted) {
-        done.completeError(StateError('the old listing failed'));
+      if (_chunkKey.hasMatch(key)) {
+        then(null);
+        return;
       }
-    }).toJS;
-    return done.future;
+      tx.read(store.get(key.toJS), (row) => then(_listedAt(key, row)));
+    });
   }
 
   @override
@@ -165,20 +211,20 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     final whole = start == 0 && end == null;
     final stop = min(end ?? object.size, object.size);
     if (object.proof.startsWith('p|')) {
-      final tx = db.transaction(indexedDbFrom1FilesStore.toJS, 'readonly');
+      final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
       final raw = await _one(
         tx.objectStore(indexedDbFrom1FilesStore).get(object.key.toJS),
       );
-      if (raw == null || !_isPlainShape(raw)) {
+      if (raw == null || !isPlainShape(raw)) {
         throw ObjectNotFoundError(object.key);
       }
-      final rec = _parsePlain(object.key, raw);
+      final rec = parsePlain(object.key, raw);
       if (rec.signature != object.proof) {
         throw ObjectNotFoundError(object.key);
       }
       final bytes = rec.body!;
       if (whole) {
-        _checkCrc(object.key, rec.crc32, _Crc32.of(bytes));
+        _checkCrc(object.key, rec.crc32, From1Crc32.of(bytes));
         yield bytes;
         return;
       }
@@ -195,7 +241,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     final chunkZero = await _readChunk(db, object.key, manifest.generation, 0);
     final chunkSize = chunkZero.length;
     if (whole) {
-      final crc = _Crc32();
+      final crc = From1Crc32();
       var i = 0;
       while (i < manifest.chunkCount) {
         final bytes = i == 0
@@ -230,25 +276,25 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   void removeIn(OldTx tx, OldObject object, void Function(bool removed) then) {
     final store = tx.store(indexedDbFrom1FilesStore);
-    tx.read(store.get(_manifestKey(object.key).toJS), (raw) {
-      if (raw != null && _isManifestShape(raw)) {
-        final rec = _parseOld(object.key, raw);
+    tx.read(store.get(manifestKey(object.key).toJS), (raw) {
+      if (raw != null && isManifestShape(raw)) {
+        final rec = parseOld(object.key, raw);
         if (rec.signature != object.proof) {
           then(false);
           return;
         }
-        store.delete(_manifestKey(object.key).toJS);
+        tx.delete(indexedDbFrom1FilesStore, manifestKey(object.key).toJS);
         then(true);
         return;
       }
       tx.read(store.get(object.key.toJS), (row) {
-        if (row != null && _isPlainShape(row)) {
-          final rec = _parsePlain(object.key, row);
+        if (row != null && isPlainShape(row)) {
+          final rec = parsePlain(object.key, row);
           if (rec.signature != object.proof) {
             then(false);
             return;
           }
-          store.delete(object.key.toJS);
+          tx.delete(indexedDbFrom1FilesStore, object.key.toJS);
           then(true);
           return;
         }
@@ -269,14 +315,11 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   void _reapChunksIn(OldTx tx, String key, {required bool keepNamed}) {
     final store = tx.store(indexedDbFrom1FilesStore);
-    tx.read(store.get(_manifestKey(key).toJS), (manifestRaw) {
-      final manifest = manifestRaw != null && _isManifestShape(manifestRaw)
-          ? _parseOld(key, manifestRaw)
+    tx.read(store.get(manifestKey(key).toJS), (manifestRaw) {
+      final manifest = manifestRaw != null && isManifestShape(manifestRaw)
+          ? parseOld(key, manifestRaw)
           : null;
-      final range = web.IDBKeyRange.bound(
-        '${key}__g'.toJS,
-        '${key}__g\uffff'.toJS,
-      );
+      final range = keysUnder('${key}__g');
       tx.read(store.getAllKeys(range), (rawKeys) {
         if (rawKeys == null) return;
         for (final entry in (rawKeys as JSArray<JSAny?>).toDart) {
@@ -289,7 +332,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
               int.parse(match.group(3)!) < manifest.chunkCount) {
             continue;
           }
-          store.delete(recordKey.toJS);
+          tx.delete(indexedDbFrom1FilesStore, recordKey.toJS);
         }
       });
     });
@@ -297,44 +340,34 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void removeUnderIn(OldTx tx, String prefix) {
-    final range = web.IDBKeyRange.bound(prefix.toJS, '$prefix\uffff'.toJS);
+    final range = keysUnder(prefix);
     tx.read(tx.store(indexedDbFrom1FilesStore).openCursor(range), (cursor) {
       if (cursor == null) return;
       final c = cursor as web.IDBCursorWithValue;
-      c.delete();
+      tx.deleteAt(indexedDbFrom1FilesStore, c);
       c.continue_();
     });
   }
 
   @override
   Future<List<String>> unknownKeys(web.IDBDatabase db) async {
-    final tx = db.transaction(indexedDbFrom1FilesStore.toJS, 'readonly');
-    final request = tx.objectStore(indexedDbFrom1FilesStore).openCursor();
-    final done = Completer<List<String>>();
+    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final out = <String>[];
-    request.onsuccess = ((web.Event _) {
-      final cursor = request.result;
-      if (cursor == null) {
-        if (!done.isCompleted) done.complete(out);
-        return;
+    await _eachRecord(tx.objectStore(indexedDbFrom1FilesStore).openCursor(), (
+      recordKey,
+      value,
+    ) {
+      try {
+        if (!_chunkKey.hasMatch(recordKey) &&
+            _listedAt(recordKey, value) == null) {
+          out.add(recordKey);
+        }
+      } on CorruptedObjectError {
+        out.add(recordKey);
       }
-      final c = cursor as web.IDBCursorWithValue;
-      final recordKey = (c.key! as JSString).toDart;
-      final value = c.value!;
-      final known =
-          _chunkKey.hasMatch(recordKey) ||
-          (_isManifestShape(value) &&
-              recordKey.endsWith(indexedDbFrom1ManifestSuffix)) ||
-          _isPlainShape(value);
-      if (!known) out.add(recordKey);
-      c.continue_();
-    }).toJS;
-    request.onerror = ((web.Event _) {
-      if (!done.isCompleted) {
-        done.completeError(StateError('the old listing failed'));
-      }
-    }).toJS;
-    return done.future;
+      return true;
+    });
+    return out;
   }
 
   Future<Uint8List> _readChunk(
@@ -343,11 +376,11 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     int generation,
     int index,
   ) async {
-    final tx = db.transaction(indexedDbFrom1FilesStore.toJS, 'readonly');
+    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final raw = await _one(
       tx
           .objectStore(indexedDbFrom1FilesStore)
-          .get(_chunkKeyOf(key, generation, index).toJS),
+          .get(chunkKeyOf(key, generation, index).toJS),
     );
     if (raw == null) {
       throw CorruptedObjectError(
@@ -355,7 +388,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
         cause: 'Missing chunk $index referenced by manifest',
       );
     }
-    return _bodyOf(key, raw);
+    return bodyOf(key, raw);
   }
 }
 
@@ -370,18 +403,52 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   return (
     generation: int.parse(parts[1]),
     chunkCount: int.parse(parts[2]),
-    crc32: crc.isNotEmpty && _crcText.hasMatch(crc) ? crc : null,
+    crc32: crc.isNotEmpty && from1CrcText.hasMatch(crc) ? crc : null,
   );
 }
 
 void _checkCrc(String key, String? kept, int actual) {
-  if (kept == null || _Crc32.text(actual) == kept) return;
+  if (kept == null || From1Crc32.text(actual) == kept) return;
   throw CorruptedObjectError(
     key,
     cause:
-        'the stored bytes have CRC-32 ${_Crc32.text(actual)}, but the checksum '
+        'the stored bytes have CRC-32 ${From1Crc32.text(actual)}, but the checksum '
         'kept with the object is $kept',
   );
+}
+
+/// Calls [step] with each record of the cursor [request] opens, until it
+/// answers false. An error of [step] is the error of the walk: a throw inside
+/// a browser event reaches nobody.
+Future<void> _eachRecord(
+  web.IDBRequest request,
+  bool Function(String recordKey, JSAny value) step,
+) {
+  final done = Completer<void>();
+  request.onsuccess = ((web.Event _) {
+    if (done.isCompleted) return;
+    try {
+      final cursor = request.result;
+      if (cursor == null) {
+        done.complete();
+        return;
+      }
+      final c = cursor as web.IDBCursorWithValue;
+      if (step((c.key! as JSString).toDart, c.value!)) {
+        c.continue_();
+      } else {
+        done.complete();
+      }
+    } catch (error, stack) {
+      done.completeError(error, stack);
+    }
+  }).toJS;
+  request.onerror = ((web.Event _) {
+    if (!done.isCompleted) {
+      done.completeError(StateError('the old listing failed'));
+    }
+  }).toJS;
+  return done.future;
 }
 
 Future<JSAny?> _one(web.IDBRequest request) {
@@ -393,211 +460,4 @@ Future<JSAny?> _one(web.IDBRequest request) {
     if (!done.isCompleted) done.completeError(StateError('request failed'));
   }).toJS;
   return done.future;
-}
-
-final class _From1Record {
-  _From1Record({
-    required this.key,
-    required this.generation,
-    required this.chunkCount,
-    required this.size,
-    required this.contentType,
-    required this.metadata,
-    required this.writtenAt,
-    required this.signature,
-    this.crc32,
-    this.body,
-  });
-
-  final String key;
-  final int generation;
-  final int chunkCount;
-  final int size;
-  final String? contentType;
-  final Map<String, String> metadata;
-  final DateTime writtenAt;
-  final String signature;
-  final String? crc32;
-  final Uint8List? body;
-
-  String get etag => 't${writtenAt.millisecondsSinceEpoch}';
-
-  OldObject object() => OldObject(
-    key: key,
-    size: size,
-    contentType: contentType,
-    metadata: metadata,
-    writtenAt: writtenAt,
-    etag: etag,
-    proof: signature,
-    lease: '$indexedDbFrom1LeasePrefix$generation:$key',
-  );
-}
-
-@JS()
-extension type _V1Record._(JSObject _) implements JSObject {
-  external JSAny? get body;
-  external JSAny? get contentType;
-  external JSObject? get metadata;
-  external JSAny? get writtenAt;
-}
-
-Uint8List _bodyOf(String key, JSAny record) {
-  final body = (record as _V1Record).body;
-  if (body.isA<JSUint8Array>()) return (body! as JSUint8Array).toDart;
-  if (body.isA<JSArrayBuffer>()) {
-    return (body! as JSArrayBuffer).toDart.asUint8List();
-  }
-  throw CorruptedObjectError(key, cause: 'Unexpected record body format');
-}
-
-_From1Record _parseOld(String key, JSAny raw) {
-  final rec = raw as _V1Record;
-  final written = rec.writtenAt;
-  if (!written.isA<JSNumber>()) {
-    throw CorruptedObjectError(
-      key,
-      cause: 'IndexedDB record missing writtenAt — clear and rewrite.',
-    );
-  }
-  var metadata = const <String, String>{};
-  final meta = rec.metadata;
-  if (meta != null) {
-    final dartMap = meta.dartify();
-    if (dartMap is Map) metadata = dartMap.cast<String, String>();
-  }
-  final generation =
-      int.tryParse(metadata[indexedDbFrom1GenerationField] ?? '') ?? 0;
-  final chunkCount =
-      int.tryParse(metadata[indexedDbFrom1ChunkCountField] ?? '') ?? 0;
-  final size = int.tryParse(metadata[indexedDbFrom1TotalSizeField] ?? '') ?? 0;
-  final crcRaw = metadata[indexedDbFrom1CrcField];
-  final crc32 = crcRaw != null && _crcText.hasMatch(crcRaw) ? crcRaw : null;
-  final userMetadata = {
-    for (final entry in metadata.entries)
-      if (!_layerNames.contains(entry.key)) entry.key: entry.value,
-  };
-  String? contentType;
-  final ct = rec.contentType;
-  if (ct.isA<JSString>()) contentType = (ct! as JSString).toDart;
-  final writtenMs =
-      _wholeNumberOf(written.dartify()) ?? (written! as JSNumber).toDartInt;
-  final metaKey = [
-    for (final entry in userMetadata.entries)
-      '${entry.key}\u0001${entry.value}',
-  ]..sort();
-  final signature =
-      '$writtenMs|$generation|$chunkCount|$size|${crc32 ?? ''}|'
-      '${contentType ?? '\u0000'}|${metaKey.join('\u0002')}';
-  return _From1Record(
-    key: key,
-    generation: generation,
-    chunkCount: chunkCount,
-    size: size,
-    contentType: contentType,
-    metadata: userMetadata,
-    writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
-    signature: signature,
-    crc32: crc32,
-  );
-}
-
-String _manifestKey(String key) => '$key$indexedDbFrom1ManifestSuffix';
-String _chunkKeyOf(String key, int generation, int index) =>
-    '${key}__g${generation}__c$index';
-
-Map<String, String> _metadataOf(_V1Record rec) {
-  final meta = rec.metadata;
-  if (meta == null) return const {};
-  final dartMap = meta.dartify();
-  return dartMap is Map ? dartMap.cast<String, String>() : const {};
-}
-
-bool _isManifestShape(JSAny raw) =>
-    raw.isA<JSObject>() &&
-    _metadataOf(raw as _V1Record).containsKey(indexedDbFrom1ChunkCountField);
-
-bool _isPlainShape(JSAny raw) {
-  if (!raw.isA<JSObject>()) return false;
-  final rec = raw as _V1Record;
-  if (!rec.writtenAt.isA<JSNumber>()) return false;
-  return !_metadataOf(rec).containsKey(indexedDbFrom1ChunkCountField);
-}
-
-_From1Record _parsePlain(String key, JSAny raw) {
-  final rec = raw as _V1Record;
-  final bytes = _bodyOf(key, raw);
-  final rawMeta = _metadataOf(rec);
-  final crcRaw = rawMeta[indexedDbFrom1CrcField];
-  final crc32 = crcRaw != null && _crcText.hasMatch(crcRaw) ? crcRaw : null;
-  final metadata = {
-    for (final entry in rawMeta.entries)
-      if (!_layerNames.contains(entry.key)) entry.key: entry.value,
-  };
-  String? contentType;
-  final ct = rec.contentType;
-  if (ct.isA<JSString>()) contentType = (ct! as JSString).toDart;
-  final writtenMs =
-      _wholeNumberOf(rec.writtenAt.dartify()) ??
-      (rec.writtenAt! as JSNumber).toDartInt;
-  final metaKey = [
-    for (final entry in metadata.entries) '${entry.key}\u0001${entry.value}',
-  ]..sort();
-  return _From1Record(
-    key: key,
-    generation: 0,
-    chunkCount: 0,
-    size: bytes.length,
-    contentType: contentType,
-    metadata: metadata,
-    writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
-    signature:
-        'p|$writtenMs|${bytes.length}|${crc32 ?? ''}|'
-        '${contentType ?? '\u0000'}|${metaKey.join('\u0002')}',
-    crc32: crc32,
-    body: bytes,
-  );
-}
-
-int? _wholeNumberOf(Object? value) {
-  if (value is double) {
-    if (!value.isFinite) return null;
-    if (value != value.truncateToDouble()) return null;
-    if (value.abs() > 9007199254740992.0) return null;
-    return value.toInt();
-  }
-  if (value is int) return value;
-  return null;
-}
-
-final class _Crc32 {
-  static final Uint32List _table = _buildTable();
-
-  static Uint32List _buildTable() {
-    final table = Uint32List(256);
-    for (var n = 0; n < 256; n++) {
-      var c = n;
-      for (var k = 0; k < 8; k++) {
-        c = c & 1 == 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
-      }
-      table[n] = c;
-    }
-    return table;
-  }
-
-  static String text(int value) => value.toRadixString(16).padLeft(8, '0');
-
-  static int of(List<int> bytes) => (_Crc32()..add(bytes)).value;
-
-  int _state = 0xFFFFFFFF;
-
-  void add(List<int> bytes) {
-    var c = _state;
-    for (final byte in bytes) {
-      c = _table[(c ^ byte) & 0xFF] ^ (c >> 8);
-    }
-    _state = c;
-  }
-
-  int get value => (_state ^ 0xFFFFFFFF) & 0xFFFFFFFF;
 }

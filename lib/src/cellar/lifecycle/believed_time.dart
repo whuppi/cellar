@@ -1,0 +1,93 @@
+import 'dart:async';
+
+import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
+import 'package:cellar/src/cellar/lifecycle/deletion_now.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/foundation/clock.dart';
+
+/// What time a deletion may believe: a trusted source's answer, else the
+/// device's clock held against what earlier runs saw.
+final class BelievedTime {
+  /// Made once by the backend, after the parts it works with.
+  BelievedTime({
+    required this._trustedSource,
+    required this._clock,
+    required this._now,
+    required this._stopped,
+    required this.onEvictionError,
+  });
+  final Future<DateTime?> Function()? _trustedSource;
+  final Clock _clock;
+  final DateTime Function() _now;
+  final Completer<void> _stopped;
+
+  /// Hears what a pass or a save could not do.
+  final EvictionErrorCallback? onEvictionError;
+
+  /// The latest answer [_trustedSource] gave in this run, with the monotonic
+  /// reading when it came; null until the first answer.
+  TrustedAnswer? heard;
+
+  /// The age stamp a write of [bucket] gets, or null for none.
+  ///
+  /// With a trusted source: the time of the source's latest answer this run
+  /// plus the monotonic time since it came (A-1), or null when the source has
+  /// not answered in this run. Without one: the later of the device's clock
+  /// and [bucket]'s believed time (B-2).
+  DateTime? stampForWrite(BucketLedger bucket) {
+    final source = _trustedSource;
+    if (source != null) {
+      final heard = this.heard;
+      if (heard == null) return null;
+      return heard.time.toUtc().add(_clock.monotonic() - heard.at);
+    }
+    final now = _now().toUtc(); // clock-ok: stamps a date
+    final believed = bucket.believed;
+    return believed != null && believed.isAfter(now) ? believed : now;
+  }
+
+  /// The time a deletion of [bucket] may believe for this pass or sweep, or
+  /// null when nothing may be deleted by age. With no trusted source it is
+  /// the device clock; with one it is [deletionNow]'s answer and never the
+  /// device's clock. A source failure goes to [onEvictionError] with no key.
+  Future<DateTime?> of(BucketLedger bucket) async {
+    final source = _trustedSource;
+    if (source == null) {
+      final now = deletionNow(
+        deviceNow: _now,
+        clock: _clock,
+        trustedNow: null,
+        heard: null,
+        saved: null,
+        stop: _stopped.future,
+        onAnswer: (_) {},
+      );
+      return (now as DateTime).toUtc();
+    }
+    final believed = await deletionNow(
+      deviceNow: _now,
+      clock: _clock,
+      trustedNow: source,
+      heard: heard,
+      saved: bucket.witnessed ? bucket.lastPassAt : null,
+      stop: _stopped.future,
+      onAnswer: (answer) => heard = answer,
+      onError: (error) => onEvictionError?.call(bucket.name, null, error),
+    );
+    return believed?.toUtc();
+  }
+
+  /// Whether a pass observes the clock for [bucket]: the first pass of this
+  /// run, whatever started it, or a timer pass once a full `runInterval` has
+  /// been measured in this process since the run's last observation. Every
+  /// other pass reads the stamp and leaves it, so ten calls in a row are one
+  /// observation.
+  bool observes(BucketLedger bucket, {required bool fromTimer}) {
+    if (!bucket.observedThisRun) return true;
+    if (!fromTimer) return false;
+    final interval = bucket.lifecycle?.runInterval;
+    if (interval == null) return false;
+    final since = bucket.stampedAt ?? Duration.zero;
+    return _clock.monotonic() - since >= interval;
+  }
+}

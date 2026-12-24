@@ -1,11 +1,11 @@
 import 'dart:typed_data';
 
-import 'package:cellar/src/core/backend_capabilities.dart';
-import 'package:cellar/src/core/dispose_guard.dart';
-import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/object_info.dart';
-import 'package:cellar/src/core/storage_backend.dart';
-import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/dispose_guard.dart';
+import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/write_options.dart';
 
 /// A [StorageBackend] that forwards every call to [inner]: the base for a
 /// decorator of your own.
@@ -33,6 +33,10 @@ import 'package:cellar/src/core/write_options.dart';
 /// you decide. A decorator that changes what a condition would see (it hides
 /// or renames keys, or rewrites the stored bytes) overrides [capabilities]
 /// with `conditions: false` or handles the conditions itself.
+///
+/// `keyLocks` is null here even though this layer forwards the keys: a
+/// subclass may rename keys, and a lock of a renamed key would exclude the
+/// wrong object. A subclass that keeps the keys passes `keyLocks` through.
 ///
 /// Handles are one of those capabilities: `materialize` is no method of
 /// [StorageBackend], so a decorator whose objects keep the keys and bytes of
@@ -67,6 +71,8 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
     leftovers: inner.capabilities.leftovers,
     ageStamps: inner.capabilities.ageStamps,
     clearer: inner.capabilities.clearer,
+    keyLocks: null,
+    storeAccess: inner.capabilities.storeAccess,
   );
 
   @override

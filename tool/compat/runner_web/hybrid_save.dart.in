@@ -1,0 +1,63 @@
+// vm-only: the VM side of the web generator. It names the output folder and the
+// runs to make (CELLAR_COMPAT_OUT, CELLAR_COMPAT_ONLY, both from the environment),
+// and writes what the browser sends: `gzip` writes the gzip of the bytes, `text`
+// writes them as they are. A file that already exists is skipped when its unpacked
+// bytes equal the new ones, and fails the run when they differ. `read` sends back
+// the text of a committed file, for a VERIFY run (CELLAR_COMPAT_VERIFY=1).
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+bool _same(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// Serves the browser's requests over the hybrid channel.
+void hybridMain(dynamic channel) {
+  final out = Platform.environment['CELLAR_COMPAT_OUT'];
+  final only = Platform.environment['CELLAR_COMPAT_ONLY'] ?? '';
+  final tag = Platform.environment['CELLAR_COMPAT_TAG'] ?? '';
+  final verify = Platform.environment['CELLAR_COMPAT_VERIFY'] == '1';
+  channel.stream.listen((Object? message) {
+    final request = message! as Map<Object?, Object?>;
+    if (request['op'] == 'settings') {
+      channel.sink.add(<String, Object?>{
+        'out': out,
+        'only': only,
+        'tag': tag,
+        'verify': verify,
+      });
+      return;
+    }
+    final path = request['path']! as String;
+    final file = File(path);
+    if (request['op'] == 'read') {
+      channel.sink.add(
+        file.existsSync()
+            ? <String, Object?>{'text': file.readAsStringSync()}
+            : <String, Object?>{'error': 'missing: $path'},
+      );
+      return;
+    }
+    final bytes = base64.decode(request['bytes']! as String);
+    final gzipped = request['op'] == 'gzip';
+    if (file.existsSync()) {
+      final held = file.readAsBytesSync();
+      final same = _same(gzipped ? gzip.decode(held) : held, bytes);
+      channel.sink.add(
+        same
+            ? <String, Object?>{'same': true}
+            : <String, Object?>{'error': 'differs: $path'},
+      );
+      return;
+    }
+    file.createSync(recursive: true);
+    file.writeAsBytesSync(gzipped ? gzip.encode(bytes) : bytes);
+    channel.sink.add(<String, Object?>{'ok': true});
+  });
+}

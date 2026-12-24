@@ -1,4 +1,5 @@
-/// The whole number in a value read from JavaScript, or null when it is not one.
+/// The whole number in a value read from JavaScript, or null when it is not
+/// one.
 ///
 /// `JSObject.dartify()` turns a JavaScript number into a [double] on
 /// dart2wasm and into its integral [int] on dart2js, so a number read from a

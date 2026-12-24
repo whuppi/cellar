@@ -111,8 +111,7 @@ Future<void> _createStore(String name) async {
     rtx
         .objectStore('reserved')
         .put(
-          <String, Object?>{'v': 2, 'writer': '2.0.0-dev.0'}.jsify()
-              as JSObject,
+          <String, Object?>{'v': 2, 'born': 2}.jsify() as JSObject,
           'format'.toJS,
         );
     await _commit(rtx);

@@ -1,0 +1,48 @@
+{
+  "objects": [
+    {
+      "key": "dir/nested",
+      "size": 7,
+      "salt": 1,
+      "contentType": null,
+      "metadata": {}
+    },
+    {
+      "key": "empty",
+      "size": 0,
+      "salt": 2,
+      "contentType": null,
+      "metadata": {
+        "empty": "yes"
+      }
+    },
+    {
+      "key": "meta",
+      "size": 50,
+      "salt": 3,
+      "contentType": null,
+      "metadata": {
+        "a": "1",
+        "b": "two words"
+      }
+    },
+    {
+      "key": "multi",
+      "size": 65636,
+      "salt": 4,
+      "contentType": "application/octet-stream",
+      "metadata": {
+        "chunks": "two"
+      }
+    },
+    {
+      "key": "small",
+      "size": 12,
+      "salt": 5,
+      "contentType": "text/plain",
+      "metadata": {
+        "name": "small"
+      }
+    }
+  ]
+}

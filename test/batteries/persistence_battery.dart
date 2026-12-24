@@ -1,9 +1,8 @@
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/backends/indexed_db/browser_persistence.dart';
-import 'package:test/test.dart';
-
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/indexed_db/browser/browser_persistence.dart';
 import 'package:cellar/src/cellar/persistence_notice.dart';
+import 'package:test/test.dart';
 
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
@@ -72,6 +71,8 @@ class _PlacedBackend extends ForwardingBackend {
     leftovers: null,
     ageStamps: inner.capabilities.ageStamps,
     clearer: null,
+    keyLocks: null,
+    storeAccess: null,
   );
 }
 

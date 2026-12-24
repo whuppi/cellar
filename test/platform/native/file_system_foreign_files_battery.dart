@@ -9,8 +9,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' show WriteError, WriteOptions;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
-import 'package:cellar/src/backends/file_system/sidecar.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/format/sidecar.dart';
+import 'package:cellar/src/contract/errors.dart' show InvalidKeyError;
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
@@ -31,6 +32,10 @@ abstract class Disk {
 
   /// Every file under the root, relative, sorted.
   Future<List<String>> files();
+
+  /// The bytes of the file at [path], read from the disk: a key with a reserved
+  /// shape is refused by the backend, so the test checks the file itself.
+  Future<Uint8List> bytesOf(String path);
 
   /// Releases the backend's owner lock before its folder is removed.
   Future<void> dispose();
@@ -67,6 +72,9 @@ class FakeDisk implements Disk {
   ]..sort();
 
   @override
+  Future<Uint8List> bytesOf(String path) => disk.readFile('/s/$path');
+
+  @override
   Future<void> dispose() => backend.dispose();
 }
 
@@ -92,6 +100,10 @@ class RealDisk implements Disk {
         // In key form: Windows lists with backslashes.
         entity.path.substring(root.path.length + 1).replaceAll(r'\', '/'),
   ].where((path) => !path.startsWith('.cellar/')).toList()..sort();
+
+  @override
+  Future<Uint8List> bytesOf(String path) =>
+      File('${root.path}/$path').readAsBytes();
 
   @override
   Future<void> dispose() => backend.dispose();
@@ -187,14 +199,35 @@ void registerFileSystemForeignFilesTests() {
         for (final MapEntry(key: label, value: (name, content))
             in foreign.entries) {
           group(label, () {
-            test('survives the sweep and reads back', () async {
+            test(
+              'is refused by read, head and exists, and its bytes stay',
+              () async {
+                await disk.plant(name, content, old);
+
+                await expectLater(
+                  () async => disk.backend.read(name),
+                  throwsA(isA<InvalidKeyError>()),
+                );
+                await expectLater(
+                  () async => disk.backend.head(name),
+                  throwsA(isA<InvalidKeyError>()),
+                );
+                await expectLater(
+                  () async => disk.backend.exists(name),
+                  throwsA(isA<InvalidKeyError>()),
+                );
+                expect(await disk.bytesOf(name), content);
+              },
+            );
+
+            test('survives the sweep', () async {
               await disk.plant(name, content, old);
 
-              expect(await disk.backend.read(name), content);
+              expect(await disk.bytesOf(name), content);
               await disk.backend.capabilities.leftovers!.sweep();
 
               expect(await disk.files(), [name]);
-              expect(await disk.backend.read(name), content);
+              expect(await disk.bytesOf(name), content);
             });
 
             test('survives the clearing of its folder by a write of the '
@@ -207,7 +240,7 @@ void registerFileSystemForeignFilesTests() {
               );
 
               expect(await disk.files(), ['a/$name']);
-              expect(await disk.backend.read('a/$name'), content);
+              expect(await disk.bytesOf('a/$name'), content);
             });
           });
         }

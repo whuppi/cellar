@@ -1,0 +1,235 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_removal.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
+import 'package:cellar/src/foundation/crc32.dart';
+
+/// What a removal of one key's record answered.
+enum Removal {
+  /// Every old record is gone.
+  done,
+
+  /// Some stay: a read holds them, or the removal could not run alone.
+  left,
+}
+
+/// The objects of the old layout: found, read, and their records removed.
+final class OldSide {
+  /// Made once by the backend, after the parts it works with.
+  OldSide({
+    required this._alone,
+    required this._old,
+    required this._current,
+    required this._reader,
+    required this._pins,
+    required this._holds,
+  });
+  final KeyChanges _alone;
+  final StorageBackend _old;
+  final StorageBackend _current;
+  final OldChunkReader _reader;
+  final OldPins _pins;
+  final ChunkedKeyHolds _holds;
+
+  /// Whether both layouts lie in one store.
+  bool get sameStore => identical(_old, _current);
+
+  /// Whether [key] has the shape of a record of the old layout.
+  bool isReservedKey(String key) => _reader.isReservedKey(key);
+
+  /// The old object at [key], or null.
+  Future<OldChunkObject?> oldManifest(String key) =>
+      _reader.manifestOf(_old, key);
+
+  /// What a caller sees of an old object.
+  ObjectInfo oldInfo(String key, OldChunkObject manifest) => ObjectInfo(
+    key: key,
+    size: manifest.size,
+    storedBytes: manifest.size,
+    contentType: manifest.contentType,
+    metadata: manifest.metadata,
+    lastModified: manifest.lastModified,
+    encrypted: false,
+    etag:
+        't${manifest.lastModified.millisecondsSinceEpoch}g${manifest.generation}',
+    agedFrom: null,
+  );
+
+  /// Whether [recordKey], a key of the current store, is one of the old layer's
+  /// records. A reserved old shape is hidden when the old store holds a record
+  /// by that name; in one store every such name is. The old and current
+  /// backends may be two instances of one folder, which `identical` cannot see.
+  Future<bool> isHiddenRecord(String recordKey) async {
+    if (!isReservedKey(recordKey)) return false;
+    if (sameStore) return true;
+    return await _old.head(recordKey) != null;
+  }
+
+  /// The body of an old object.
+  Future<Uint8List> oldRead(String key, OldChunkObject manifest) =>
+      _reader.read(_old, manifest);
+
+  /// A range of the body of an old object.
+  Future<Uint8List> oldReadRange(
+    String key,
+    OldChunkObject manifest,
+    int start,
+    int length,
+  ) => _reader.readRange(_old, manifest, start, length);
+
+  /// Deletes the chunks under [key] that [manifest] does not name, or every
+  /// chunk under [key] when [manifest] is null. A pin holds them back, and the
+  /// key then owes the removal.
+  Future<void> reapOldChunks(String key, OldChunkObject? manifest) async {
+    try {
+      await _unpinnedReap(
+        key,
+        () => _reader.reapChunks(_old, key, named: manifest),
+      );
+    } on StorageError {
+      // A leftover is a cost; the next write or open reaps it.
+    }
+  }
+
+  /// Runs [reap], the deletion of chunks under [key], with no pin of [key] held
+  /// by this instance or by another. A pin holds it back: the key then owes the
+  /// removal, and the answer is false. Without key locks only this instance's
+  /// pins are seen, and the notice says so.
+  Future<bool> _unpinnedReap(String key, Future<bool> Function() reap) async {
+    if (_pins.isPinned(key)) {
+      _pins.owe(key);
+      return false;
+    }
+    if (!_holds.offered) {
+      _alone.unsafe = true;
+      return reap();
+    }
+    final hold = await _holds.pinExclusiveNoWait(key);
+    if (hold == null) {
+      _pins.owe(key);
+      return false;
+    }
+    try {
+      if (!hold.holds) _alone.unsafe = true;
+      return await reap();
+    } finally {
+      await hold.release();
+    }
+  }
+
+  /// Writes an object in the old layout: for a key the current store cannot
+  /// take.
+  Future<void> writeOldObject(
+    String key,
+    Uint8List bytes,
+    WriteOptions options,
+    OldChunkObject? previous,
+  ) async {
+    // Above the live manifest: no pinned chunk lies above it.
+    final generation = (previous?.generation ?? -1) + 1;
+    final crc32 = previous?.crc32 == null ? null : Crc32.text(Crc32.of(bytes));
+    const chunkSize = 4 * 1024 * 1024;
+    final chunkCount = bytes.isEmpty
+        ? 0
+        : (bytes.length + chunkSize - 1) ~/ chunkSize;
+    for (var i = 0; i < chunkCount; i++) {
+      final start = i * chunkSize;
+      final end = start + chunkSize < bytes.length
+          ? start + chunkSize
+          : bytes.length;
+      await _old.write(
+        _reader.chunkKey(key, generation, i),
+        Uint8List.sublistView(bytes, start, end),
+        WriteOptions(contentType: options.contentType),
+      );
+      await breathe();
+    }
+    await _old.write(
+      _reader.manifestKey(key),
+      Uint8List(0),
+      WriteOptions(
+        contentType: options.contentType,
+        metadata: _reader.manifestMetadata(
+          metadata: options.metadata,
+          generation: generation,
+          chunkCount: chunkCount,
+          totalSize: bytes.length,
+          crc32: crc32,
+        ),
+      ),
+    );
+    await reapOldChunks(
+      key,
+      OldChunkObject(
+        key: key,
+        generation: generation,
+        chunkCount: chunkCount,
+        size: bytes.length,
+        contentType: options.contentType,
+        metadata: options.metadata,
+        lastModified: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        crc32: crc32,
+      ),
+    );
+  }
+
+  /// The old objects under [prefix]: those with a live manifest, and those
+  /// with a removal record. One walk of the old store.
+  Future<({List<String> live, List<String> removed})> oldKeys(
+    String prefix,
+  ) async {
+    final live = <String>[];
+    final removed = <String>[];
+    await for (final entry in _old.walk(prefix, withInfo: true)) {
+      final info = entry.info;
+      final owner = _reader.keyOfManifest(entry.key);
+      if (info == null || owner == null || !owner.startsWith(prefix)) continue;
+      if (isRemovalRecord(info)) {
+        removed.add(owner);
+      } else if (_reader.manifestOfEntry(entry.key, info) != null) {
+        live.add(owner);
+      }
+    }
+    return (live: live, removed: removed);
+  }
+
+  /// Step 1 of a removal: the live manifest of [key], if there is one, becomes
+  /// a removal record. The caller sees a store error.
+  Future<void> markOld(String key) async {
+    final manifestKey = _reader.manifestKey(key);
+    final info = await _old.head(manifestKey);
+    if (info == null || isRemovalRecord(info)) return;
+    if (_reader.manifestOfEntry(manifestKey, info) == null) return;
+    await markRemoved(_old, manifestKey, info);
+  }
+
+  /// Steps 2 and 3 for the removal record of [key], when there is one. A pin
+  /// owes them; a store error leaves the record for the next try.
+  Future<Removal> reapRecord(String key) async {
+    final record = await _old.head(_reader.manifestKey(key));
+    if (record == null) return Removal.done;
+    if (!isRemovalRecord(record)) return Removal.left;
+    final done = await _unpinnedReap(
+      key,
+      () => removeRecorded(_old, _reader, key, record),
+    );
+    return done ? Removal.done : Removal.left;
+  }
+
+  /// The chunks under [key] that no manifest and no record names: removed only
+  /// in one store, and never under a pin.
+  Future<void> reapOrphans(String key) async {
+    if (_pins.isPinned(key)) return;
+    if (!await _old.exists(_reader.chunkKey(key, 0, 0))) return;
+    await _unpinnedReap(key, () => _reader.reapChunks(_old, key));
+  }
+}

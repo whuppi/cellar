@@ -4,21 +4,23 @@
 /// folder from the sweep of another instance.
 library;
 
-import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
-
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart' hide FileSystemBackend;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/file_of.dart';
+import '../../harness/host_win32_calls.dart';
 import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
@@ -44,13 +46,20 @@ mixin _RefusesLinks on FileSystemOs {
   );
 }
 
-final class _NoLinksPosixOs extends PosixFileSystemOs with _RefusesLinks {}
+final class _NoLinksMacosOs extends MacosFileSystemOs with _RefusesLinks {}
 
-final class _NoLinksWindowsOs extends WindowsFileSystemOs with _RefusesLinks {}
+final class _NoLinksLinuxOs extends LinuxFileSystemOs with _RefusesLinks {}
+
+final class _NoLinksWindowsOs extends WindowsFileSystemOs with _RefusesLinks {
+  _NoLinksWindowsOs() : super(calls: hostWin32Calls());
+}
 
 /// The port of this system, refusing links.
-FileSystemOs _noLinksOs() =>
-    Platform.isWindows ? _NoLinksWindowsOs() : _NoLinksPosixOs();
+FileSystemOs _noLinksOs() => Platform.isWindows
+    ? _NoLinksWindowsOs()
+    : Platform.isMacOS
+    ? _NoLinksMacosOs()
+    : _NoLinksLinuxOs();
 
 /// The real disk with its clock a year ahead: what a sweep reads as old.
 mixin _YearAhead on FileSystemOs {
@@ -58,13 +67,20 @@ mixin _YearAhead on FileSystemOs {
   DateTime now() => super.now().add(const Duration(days: 365));
 }
 
-final class _YearAheadPosixOs extends PosixFileSystemOs with _YearAhead {}
+final class _YearAheadMacosOs extends MacosFileSystemOs with _YearAhead {}
 
-final class _YearAheadWindowsOs extends WindowsFileSystemOs with _YearAhead {}
+final class _YearAheadLinuxOs extends LinuxFileSystemOs with _YearAhead {}
+
+final class _YearAheadWindowsOs extends WindowsFileSystemOs with _YearAhead {
+  _YearAheadWindowsOs() : super(calls: hostWin32Calls());
+}
 
 /// The port of this system, its clock a year ahead.
-FileSystemOs _yearAheadOs() =>
-    Platform.isWindows ? _YearAheadWindowsOs() : _YearAheadPosixOs();
+FileSystemOs _yearAheadOs() => Platform.isWindows
+    ? _YearAheadWindowsOs()
+    : Platform.isMacOS
+    ? _YearAheadMacosOs()
+    : _YearAheadLinuxOs();
 
 void registerFileSystemHandleTests() {
   group('a filesystem handle', () {
@@ -288,20 +304,22 @@ void registerFileSystemHandleTests() {
     group('the sweep', () {
       /// Makes the instance folder [name] with one handle in it. Its owner is
       /// alive when [live]: the owner's lock is held here, as a running instance
-      /// holds it; otherwise the owner is gone and its file does not exist.
+      /// holds it; otherwise the owner is gone: its owner file is there, unlocked.
       Future<File> plant(String name, {required bool live}) async {
         final instance = Directory('${dir.path}/.cellar/handles/$name')
           ..createSync(recursive: true);
         final link = File('${instance.path}/0/f')
           ..createSync(recursive: true)
           ..writeAsBytesSync(bytes('planted'));
+        final owners = Directory('${dir.path}/.cellar/owners')
+          ..createSync(recursive: true);
         if (live) {
-          final owners = Directory('${dir.path}/.cellar/owners')
-            ..createSync(recursive: true);
-          final lock = await FileSystemOs.current().lockFile(
+          final lock = await currentFileSystemOs().lockFile(
             '${owners.path}/$name',
           );
           addTearDown(lock.release);
+        } else {
+          File('${owners.path}/$name').writeAsBytesSync(const []);
         }
         return link;
       }

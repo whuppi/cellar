@@ -2,17 +2,17 @@
 /// eviction — pure, runs on every platform.
 library;
 
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
+import 'package:test/test.dart';
+
 import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
-
-import 'dart:async';
-import 'dart:typed_data';
-
-import 'package:cellar/cellar.dart';
-import 'package:cellar/backend.dart';
-import 'package:test/test.dart';
 
 void runCellarBattery() {
   _facade();

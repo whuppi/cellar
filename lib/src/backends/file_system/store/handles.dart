@@ -1,0 +1,278 @@
+import 'dart:async';
+import 'dart:io' show FileSystemException;
+
+import 'package:cellar/src/backends/file_system/file_system_paths.dart'
+    show nameOf;
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/owners.dart';
+import 'package:cellar/src/backends/file_system/store/store_context.dart';
+import 'package:cellar/src/backends/file_system/store/store_opening.dart';
+import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/foundation/key_queue.dart';
+
+/// Hands out objects as files of their own.
+///
+/// `handles/<owner>/<n>/<name>`, under the reserved folder: one folder per
+/// backend object, one per handle, so a handle never names another's file.
+/// The folder of an instance is named by its owner and is removed by a sweep
+/// of another instance only when that owner is gone.
+final class Handles {
+  /// Made once by the backend, after the parts it works with.
+  Handles({
+    required this._context,
+    required this._opening,
+    required this._owners,
+    required this._pairs,
+    required this._paths,
+  });
+  final StoreContext _context;
+  final StoreOpening _opening;
+  final Owners _owners;
+  final ObjectPairs _pairs;
+  final StorePaths _paths;
+
+  /// What `FileSystemBackend.materialize` does.
+  Future<MaterializedFile> materialize(
+    String key, {
+    bool decrypt = true,
+    bool privateCopy = false,
+  }) async {
+    _context.checkNotDisposed();
+    final file = _paths.file(key);
+    final present = await _opening.reading(
+      key,
+      () => _context.os.fileExists(file),
+    );
+    if (!present) throw ObjectNotFoundError(key);
+
+    // The handle is counted before anything is awaited, so the lease cannot
+    // be removed between its creation and the handle's folder.
+    live++;
+    try {
+      await (privateCopy
+          ? _opening.writing(key, _holdHandles)
+          : _opening.reading(key, _holdHandles));
+      final folder = '$_handleFolder/${_handleCounter++}';
+      final path = '$folder/${nameOf(file)}';
+      final MaterializedFile? handle;
+      try {
+        handle = privateCopy
+            ? await _copyHandle(key, file, folder, path)
+            : await _linkHandle(key, file, folder, path);
+      } catch (error, stack) {
+        await _removeHandle(folder, path);
+        Error.throwWithStackTrace(error, stack);
+      }
+      if (handle != null) return handle;
+      await _removeHandle(folder, path);
+      // Still counted here: a failure of the open reaches the catch below,
+      // which uncounts the handle once.
+      final held = await _holdDescriptor(key, file);
+      await _uncountHandle();
+      if (held != null) {
+        return MaterializedFile(
+          path: _context.os.systemPath(held.path),
+          uri: _context.os.fileUri(held.path),
+          key: key,
+          isSnapshot: true,
+          dispose: held.close,
+        );
+      }
+      _noticeMissingLinks();
+      return MaterializedFile(
+        path: _context.os.systemPath(file),
+        uri: _context.os.fileUri(file),
+        key: key,
+        isSnapshot: false,
+        dispose: () async {},
+      );
+    } catch (error, stack) {
+      await _uncountHandle();
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// What `FileSystemBackend.materializeStream` does.
+  Future<MaterializedFile> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) async {
+    _context.checkNotDisposed();
+    await _opening.ready();
+    live++;
+    final folder = '$_handleFolder/${_handleCounter++}';
+    final path = '$folder/${nameOf(key)}';
+    try {
+      await _holdHandles();
+      await _context.os.createFolder(folder);
+      try {
+        final sink = await _context.os.openWrite(path);
+        try {
+          await for (final chunk in stream) {
+            await sink.add(chunk);
+          }
+          await sink.close();
+        } catch (error, stack) {
+          try {
+            await sink.close();
+          } on FileSystemException {
+            // The sink may already be broken; removing the file is what
+            // matters.
+          }
+          Error.throwWithStackTrace(error, stack);
+        }
+      } catch (error, stack) {
+        await _removeHandle(folder, path);
+        Error.throwWithStackTrace(error, stack);
+      }
+      return _handle(key, folder, path);
+    } catch (error, stack) {
+      await _uncountHandle();
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// Takes one handle off the count and lets the lease follow. A failure of
+  /// the lease here is not this handle's: with other handles still counted it
+  /// is the making of their lease, which their own call asks for again.
+  Future<void> _uncountHandle() async {
+    live--;
+    try {
+      await _holdHandles();
+    } on FileSystemException {
+      // The handle that needs the lease asks for it itself.
+    }
+    // The backend was disposed while this handle was live: its last handle
+    // lets the owner go.
+    if (_context.isDisposed && live == 0) await _owners.giveUp();
+  }
+
+  /// Hands out a copy of the object's file in the handle folder [folder]: a
+  /// write, so a full disk stops it as it stops any other.
+  Future<MaterializedFile> _copyHandle(
+    String key,
+    String file,
+    String folder,
+    String path,
+  ) async {
+    await _opening.writing(key, () async {
+      await _context.os.createFolder(folder);
+      await _pairs.copyBody(file, key, path);
+    });
+    return _handle(key, folder, path);
+  }
+
+  /// Hands out a hard link of the object's file in the handle folder
+  /// [folder]; null when the filesystem or the system makes no links and the
+  /// object's file exists, so the caller falls back to the object's own path.
+  Future<MaterializedFile?> _linkHandle(
+    String key,
+    String file,
+    String folder,
+    String path,
+  ) => _opening.reading(key, () async {
+    await _context.os.createFolder(folder);
+    try {
+      await _context.os.hardLink(file, path);
+    } on FileSystemException {
+      if (!await _context.os.fileExists(file)) throw ObjectNotFoundError(key);
+      return null;
+    }
+    return _handle(key, folder, path);
+  });
+
+  /// Opens the object's file and keeps it open, for the handle that a refused
+  /// link falls back to; null when the system gives an open file no path.
+  Future<HeldFile?> _holdDescriptor(String key, String file) =>
+      _opening.reading(key, () async {
+        try {
+          return await _context.os.holdOpen(file);
+        } on FileSystemException catch (error, stack) {
+          if (!await _context.os.fileExists(file)) {
+            throw ObjectNotFoundError(key);
+          }
+          Error.throwWithStackTrace(error, stack);
+        }
+      });
+
+  MaterializedFile _handle(String key, String folder, String path) {
+    return MaterializedFile(
+      path: _context.os.systemPath(path),
+      uri: _context.os.fileUri(path),
+      key: key,
+      isSnapshot: true,
+      dispose: () async {
+        await _removeHandle(folder, path);
+        await _uncountHandle();
+      },
+    );
+  }
+
+  /// Removes the handle's file and its folder, not recursively. A failure is
+  /// swallowed: on Windows a file that a program holds open without delete
+  /// sharing cannot be removed, and the sweep removes it later.
+  Future<void> _removeHandle(String folder, String path) async {
+    try {
+      await _context.os.deleteFile(path);
+      await _context.os.deleteFolder(folder, recursive: false);
+    } on FileSystemException {
+      // Left for the sweep.
+    }
+  }
+
+  /// Tells `onNotice`, once, that the handle is the object's own path: the
+  /// filesystem makes no hard links and the system gives an open file no path.
+  void _noticeMissingLinks() {
+    if (_linksNoticed) return;
+    _linksNoticed = true;
+    try {
+      _context.onNotice?.call(
+        'The filesystem of ${_context.os.systemPath(_context.baseDir)} makes no hard links and this system '
+        'gives an open file no path: the path that materialize hands out is '
+        'the stored file itself, so a write of the key changes it and a '
+        'delete of the key removes it.',
+      );
+    } catch (_) {
+      // A notice is told, never a reason to fail a read.
+    }
+  }
+
+  String get _handleFolder => '${_paths.handlesFolder}/${_owners.id}';
+
+  int _handleCounter = 0;
+
+  /// The handles handed out and not yet let go of.
+  int live = 0;
+  bool _linksNoticed = false;
+  bool _handlesHeld = false;
+
+  /// Serialises the creation and the removal of this instance's handle folder,
+  /// so a dispose that takes the count to zero never removes the folder a new
+  /// handle just made.
+  final KeyQueue _handlesQueue = KeyQueue();
+
+  /// Makes this instance's handle folder exist while a handle is counted, and
+  /// removes it once none is.
+  Future<void>
+  _holdHandles() => _handlesQueue.run(_paths.handlesFolder, () async {
+    if (live > 0 && !_handlesHeld) {
+      await _owners.take();
+      if (!await _context.os.folderExists(_paths.handlesFolder)) {
+        await _context.os.createFolder(_paths.handlesFolder);
+      }
+      await _context.os.createFolder(_handleFolder);
+      _handlesHeld = true;
+    } else if (live == 0 && _handlesHeld) {
+      _handlesHeld = false;
+      try {
+        await _context.os.deleteFolder(_handleFolder, recursive: false);
+      } on FileSystemException {
+        // Left for the sweep: a folder that holds a handle still is not empty,
+        // and the next sweep of a gone owner removes what is left.
+      }
+    }
+  });
+}

@@ -6,15 +6,27 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart'
+    show indexedDbFormatKey, indexedDbReservedStore;
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
+    show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendSettled;
-import 'package:cellar/src/core/key_validation.dart' show isStateKey;
+import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart'
+    show bodyPartSize;
+import 'package:cellar/src/backends/indexed_db/store/part_body.dart'
+    show inlinePartLimit;
+import 'package:cellar/src/format/specs.dart' show formatSpecs;
+import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
+    show indexedDbFormat2_0;
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
@@ -166,13 +178,11 @@ Future<List<List<Object?>>> _partRows(String name) => _withDb(name, (db) async {
   ];
 });
 
-Future<List<web.Blob>> _partBlobs(String name) => _withDb(name, (db) async {
+Future<List<JSAny>> _partValues(String name) => _withDb(name, (db) async {
   final values = await _result(
     db.transaction('parts'.toJS, 'readonly').objectStore('parts').getAll(),
   );
-  return [
-    for (final value in (values! as JSArray<JSAny?>).toDart) value! as web.Blob,
-  ];
+  return [for (final value in (values! as JSArray<JSAny?>).toDart) value!];
 });
 
 Future<void> _putPartRow(
@@ -198,9 +208,6 @@ Future<void> _putPartRow(
       );
   await done.future;
 });
-
-Future<Uint8List> _blobBytes(web.Blob blob) async =>
-    (await blob.arrayBuffer().toDart).toDart.asUint8List();
 
 Future<Uint8List> _fetchUrl(String url) async {
   final response = await web.window.fetch(url.toJS).toDart;
@@ -506,17 +513,17 @@ void runIndexedDbStorageBattery() {
       expect(info.agedFrom, aged);
     }, timeout: t(30));
 
-    test('a small object is one part and a larger one is parts of 4 MiB, '
-        'every part a Blob', () async {
+    test('a small object is one part and a larger one is parts of 4 MiB: a '
+        'small part is stored as bytes, a large one as a Blob', () async {
       final name = _name('parts');
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
       final small = _bytes(10);
       await backend.write('small', small);
       expect(await _partRows(name), hasLength(1));
-      final smallBlobs = await _partBlobs(name);
-      expect(smallBlobs.single.size, 10);
-      expect(await _blobBytes(smallBlobs.single), small);
+      final smallPart = (await _partValues(name)).single;
+      expect(smallPart.isA<JSUint8Array>(), isTrue);
+      expect((smallPart as JSUint8Array).toDart, small);
 
       final large = _bytes(_partSize + 100);
       await backend.write('large', large);
@@ -524,12 +531,116 @@ void runIndexedDbStorageBattery() {
           .where((k) => k[0] == 'large')
           .toList();
       expect(rows, hasLength(2));
-      final blobs = await _partBlobs(name);
-      final largeBlobs = blobs
-          .where((b) => b.size == _partSize || b.size == 100)
-          .toList();
-      expect(largeBlobs.map((b) => b.size).toSet(), {_partSize, 100});
+      final parts = await _partValues(name);
+      expect((parts[0] as web.Blob).size, _partSize);
+      expect((parts[1] as JSUint8Array).toDart, large.sublist(_partSize));
       expect(await backend.read('large'), large);
+    }, timeout: t(30));
+
+    test('a part of the most bytes that are kept in the row, and one of a byte '
+        'more, read back whole, in ranges, as a stream and by a handle; the row '
+        'keeps no byte of the buffer the caller gave a view of', () async {
+      final name = _name('inline_limit');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      for (final size in [inlinePartLimit, inlinePartLimit + 1]) {
+        final whole = _bytes(size + 5000);
+        final body = Uint8List.sublistView(whole, 2000, 2000 + size);
+        await backend.write(
+          'k$size',
+          body,
+          const WriteOptions(contentType: 'a/b'),
+        );
+        await backend.copy('k$size', 'copy$size');
+        await backend.capabilities.mover!.move('copy$size', 'moved$size');
+        for (final key in ['k$size', 'moved$size']) {
+          expect(await backend.read(key), body);
+          expect(
+            await backend.readRange(key, start: 7, length: 90),
+            body.sublist(7, 97),
+          );
+          expect(
+            await backend.readRange(key, start: size - 3, length: 90),
+            body.sublist(size - 3),
+          );
+          final streamed = BytesBuilder();
+          await backend.readStream(key).forEach(streamed.add);
+          expect(streamed.takeBytes(), body);
+          final handle = await backend.materialize(key);
+          expect(await _fetchUrl('${handle.uri}'), body);
+          await handle.dispose();
+        }
+      }
+      final parts = await _partValues(name);
+      expect(parts, hasLength(4));
+      for (final part in parts) {
+        if (part.isA<web.Blob>()) {
+          expect((part as web.Blob).size, inlinePartLimit + 1);
+        } else {
+          final bytes = (part as JSUint8Array).toDart;
+          expect(bytes, hasLength(inlinePartLimit));
+          expect(bytes.buffer.lengthInBytes, inlinePartLimit);
+        }
+      }
+    }, timeout: t(30));
+
+    test('the limits the code writes by are the ones the format states', () {
+      final constants = indexedDbFormat2_0.constants;
+      expect(bodyPartSize, constants['partSize']);
+      expect(
+        inlinePartLimit,
+        lessThanOrEqualTo(constants['inlinePartCeiling']!),
+      );
+      expect(constants['inlinePartCeiling'], lessThan(bodyPartSize));
+    });
+
+    test('a part of another size than the record says is corruption', () async {
+      final name = _name('part_sizes');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      await backend.write('short', _bytes(10));
+      await backend.write('long', _bytes(_partSize + 10));
+      for (final (key, index, size) in [
+        ('short', 0, 9),
+        ('long', 0, _partSize - 1),
+      ]) {
+        final generation =
+            (await _recordOf(name, key))!['generation']! as String;
+        await _putPartRow(name, key, generation, index, _bytes(size));
+        final corrupted = throwsA(isA<CorruptedObjectError>());
+        await expectLater(backend.read(key), corrupted);
+        await expectLater(
+          backend.readRange(key, start: 0, length: 2),
+          corrupted,
+        );
+        await expectLater(backend.materialize(key), corrupted);
+      }
+    }, timeout: t(30));
+
+    test('a part is read whichever of the two it is, at any size', () async {
+      final name = _name('other_choice');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      final small = _bytes(10);
+      final large = _bytes(inlinePartLimit * 2);
+      await backend.write('small', small);
+      await backend.write('large', large);
+      for (final (key, asBlob) in [('small', true), ('large', false)]) {
+        final generation =
+            (await _recordOf(name, key))!['generation']! as String;
+        final bytes = key == 'small' ? small : large;
+        await rawPut(
+          name,
+          'parts',
+          <JSAny>[key.toJS, generation.toJS, 0.toJS].toJS,
+          asBlob ? web.Blob(<web.BlobPart>[bytes.toJS].toJS) : bytes.toJS,
+        );
+        expect(await backend.read(key), bytes);
+        expect(
+          await backend.readRange(key, start: 2, length: 5),
+          bytes.sublist(2, 7),
+        );
+      }
     }, timeout: t(30));
 
     test('a listing reads objects only and no part', () async {
@@ -886,7 +997,8 @@ void runIndexedDbStorageBattery() {
       final other = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
       addTearDown(other.dispose);
-      final old = _bytes(_partSize + 100, 13);
+      // Both parts are Blobs, whose reads the patch below holds.
+      final old = _bytes(_partSize + 2 * inlinePartLimit, 13);
       final tail = old.sublist(old.length - 100);
       await backend.write('k', old);
       final oldGen = (await _recordOf(name, 'k'))!['generation'];
@@ -1214,9 +1326,50 @@ void runIndexedDbStorageBattery() {
   });
 
   group('F3: a record field this build does not know', () {
-    test('stays in the objects row through replaceMetadata, stamp, copy, '
-        'move and a write', () async {
-      final name = _name('f3');
+    test(
+      'stays in the objects row through replaceMetadata and stamp',
+      () async {
+        final name = _name('f3');
+        final backend = IndexedDbBackend(databaseName: name);
+        addTearDown(backend.dispose);
+        await backend.write(
+          'k',
+          _bytes(10),
+          const WriteOptions(contentType: 'text/plain', metadata: {'m': '1'}),
+        );
+        final planted = (await rawObjectRecord(name, 'k'))!
+          ..['futureField'] = 'kept';
+        await rawPut(name, 'objects', 'k'.toJS, planted.jsify() as JSObject);
+
+        await backend.replaceMetadata(
+          'k',
+          contentType: 'text/plain',
+          metadata: const {'m': '2'},
+        );
+        expect(
+          (await rawObjectRecord(name, 'k'))!['futureField'],
+          'kept',
+          reason: 'replaceMetadata dropped the field',
+        );
+
+        final etag = (await backend.head('k'))!.etag!;
+        await backend.capabilities.ageStamps!.stamp(
+          'k',
+          agedFrom: DateTime.utc(2025),
+          ifMatch: etag,
+        );
+        expect(
+          (await rawObjectRecord(name, 'k'))!['futureField'],
+          'kept',
+          reason: 'stamp dropped the field',
+        );
+      },
+      timeout: t(30),
+    );
+
+    test('a write over the key drops the field: a new object is born with '
+        'none', () async {
+      final name = _name('f3_write');
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
       await backend.write(
@@ -1228,57 +1381,98 @@ void runIndexedDbStorageBattery() {
         ..['futureField'] = 'kept';
       await rawPut(name, 'objects', 'k'.toJS, planted.jsify() as JSObject);
 
-      await backend.replaceMetadata(
-        'k',
-        contentType: 'text/plain',
-        metadata: const {'m': '2'},
-      );
+      await backend.write('k', _bytes(12));
       expect(
-        (await rawObjectRecord(name, 'k'))!['futureField'],
-        'kept',
-        reason: 'replaceMetadata dropped the field',
+        (await rawObjectRecord(name, 'k'))!.containsKey('futureField'),
+        isFalse,
+        reason: 'a write over the record kept the field',
       );
+    }, timeout: t(30));
 
-      final etag = (await backend.head('k'))!.etag!;
-      await backend.capabilities.ageStamps!.stamp(
+    test('a copy starts with none, and the source keeps its own', () async {
+      final name = _name('f3_copy');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      await backend.write(
         'k',
-        agedFrom: DateTime.utc(2025),
-        ifMatch: etag,
+        _bytes(10),
+        const WriteOptions(contentType: 'text/plain', metadata: {'m': '1'}),
       );
-      expect(
-        (await rawObjectRecord(name, 'k'))!['futureField'],
-        'kept',
-        reason: 'stamp dropped the field',
-      );
+      final planted = (await rawObjectRecord(name, 'k'))!
+        ..['futureField'] = 'kept';
+      await rawPut(name, 'objects', 'k'.toJS, planted.jsify() as JSObject);
 
       await backend.copy('k', 'copied');
       expect(
-        (await rawObjectRecord(name, 'copied'))!['futureField'],
-        'kept',
-        reason: 'copy dropped the field',
+        (await rawObjectRecord(name, 'copied'))!.containsKey('futureField'),
+        isFalse,
+        reason: 'copy gave the copy the source\'s field',
       );
-
-      await backend.capabilities.mover!.move('copied', 'moved');
-      expect(
-        (await rawObjectRecord(name, 'moved'))!['futureField'],
-        'kept',
-        reason: 'move dropped the field',
-      );
-
-      await backend.write('k', _bytes(12));
       expect(
         (await rawObjectRecord(name, 'k'))!['futureField'],
         'kept',
-        reason: 'a write over the record dropped the field',
+        reason: 'copy took the source\'s field away',
       );
+    }, timeout: t(30));
+
+    test('a move carries the source\'s field and none of the destination\'s, '
+        'onto a key that already holds an object', () async {
+      final name = _name('f3_move');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      await backend.write(
+        'src',
+        _bytes(10),
+        const WriteOptions(contentType: 'text/plain', metadata: {'m': '1'}),
+      );
+      final source = (await rawObjectRecord(name, 'src'))!
+        ..['futureField'] = 'kept';
+      await rawPut(name, 'objects', 'src'.toJS, source.jsify() as JSObject);
+      await backend.write('dst', _bytes(3));
+      final dest = (await rawObjectRecord(name, 'dst'))!..['other'] = 2;
+      await rawPut(name, 'objects', 'dst'.toJS, dest.jsify() as JSObject);
+
+      await backend.capabilities.mover!.move('src', 'dst');
+
+      final moved = (await rawObjectRecord(name, 'dst'))!;
+      expect(moved['futureField'], 'kept');
+      expect(moved.containsKey('other'), isFalse);
+      expect(await rawObjectRecord(name, 'src'), isNull);
+    }, timeout: t(30));
+
+    test('a copy onto a key that holds an object with another field has '
+        'neither', () async {
+      final name = _name('f3_copy_onto');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      await backend.write(
+        'src',
+        _bytes(10),
+        const WriteOptions(contentType: 'text/plain', metadata: {'m': '1'}),
+      );
+      final source = (await rawObjectRecord(name, 'src'))!
+        ..['futureField'] = 'kept';
+      await rawPut(name, 'objects', 'src'.toJS, source.jsify() as JSObject);
+      await backend.write('dst', _bytes(3));
+      final dest = (await rawObjectRecord(name, 'dst'))!..['other'] = 2;
+      await rawPut(name, 'objects', 'dst'.toJS, dest.jsify() as JSObject);
+
+      await backend.copy('src', 'dst');
+
+      final copied = (await rawObjectRecord(name, 'dst'))!;
+      expect(copied.containsKey('futureField'), isFalse);
+      expect(copied.containsKey('other'), isFalse);
     }, timeout: t(30));
   });
 
   group('a store newer than this build', () {
     test('is refused with IncompatibleStoreError, nothing changes, and '
-        'clearing the bucket still works', () async {
+        'clearing the bucket is refused too', () async {
       final name = _name('newer');
-      await _plantNewerDatabase(name, 3);
+      await _plantNewerDatabase(
+        name,
+        databaseVersionOf(indexedDbSchemaVersion + 1),
+      );
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
 
@@ -1297,15 +1491,88 @@ void runIndexedDbStorageBattery() {
       expect(await rawGet(name, 'future', 'row'.toJS), isNotNull);
       expect((await _databaseNames()).contains(name), isTrue);
 
-      // clearBucket goes through the clearer capability and still works.
-      await backend.capabilities.clearer!.clear();
-      expect((await _databaseNames()).contains(name), isFalse);
-
-      // The cleared store takes this build's format.
-      final again = IndexedDbBackend(databaseName: name);
-      addTearDown(again.dispose);
-      await again.write('k', _bytes(4));
-      expect(await again.read('k'), _bytes(4));
+      // clearBucket goes through the clearer capability and is refused too.
+      await expectLater(backend.capabilities.clearer!.clear(), refused);
+      expect(await rawGet(name, 'future', 'row'.toJS), isNotNull);
+      expect((await _databaseNames()).contains(name), isTrue);
     }, timeout: t(30));
+
+    test('a reserved format mark of a newer version refuses every operation '
+        'and changes no row', () async {
+      final name = _name('newer_mark');
+      final writer = IndexedDbBackend(databaseName: name);
+      addTearDown(writer.dispose);
+      await writer.write('a', _bytes(10));
+      await writer.write('b', _bytes(3));
+      final mark =
+          (await rawGet(name, indexedDbReservedStore, indexedDbFormatKey.toJS))!
+              as JSObject;
+      final rewritten = (mark.dartify()! as Map).cast<String, Object?>()
+        ..['v'] = _newerIndexedDbVersion();
+      await rawPut(
+        name,
+        indexedDbReservedStore,
+        indexedDbFormatKey.toJS,
+        rewritten.jsify()! as JSObject,
+      );
+      final before = await _rowImage(name);
+
+      final operations = <String, Future<Object?> Function(IndexedDbBackend)>{
+        'write': (b) => b.write('c', _bytes(5)),
+        'writeStream': (b) => b.writeStream('c', Stream.value(_bytes(5))),
+        'read': (b) => b.read('a'),
+        'exists': (b) => b.exists('a'),
+        'head': (b) => b.head('a'),
+        'listPage': (b) => b.listPage('', limit: 10),
+        'delete': (b) => b.delete('a'),
+        'copy': (b) => b.copy('a', 'c'),
+        'move': (b) => b.capabilities.mover!.move('a', 'c'),
+        'replaceMetadata': (b) => b.replaceMetadata('a', metadata: {'k': 'v'}),
+        'deletePrefix': (b) => b.deletePrefix(''),
+        'clear': (b) => b.capabilities.clearer!.clear(),
+      };
+      for (final entry in operations.entries) {
+        final backend = IndexedDbBackend(databaseName: name);
+        await expectLater(
+          entry.value(backend),
+          throwsA(isA<IncompatibleStoreError>()),
+          reason: '${entry.key} was not refused',
+        );
+        await backend.dispose();
+      }
+      expect(await _rowImage(name), before);
+    }, timeout: t(60));
   });
+}
+
+int _newerIndexedDbVersion() =>
+    formatSpecs['indexed_db']!.map((spec) => spec.major).reduce(max) + 1;
+
+/// Every row of every store of the database [name], as values a test can
+/// compare: a blob by its bytes, a map by its fields.
+Future<Map<String, Object?>> _rowImage(String name) async {
+  final image = <String, Object?>{};
+  for (final store in await _storeNames(name)) {
+    final keys = await rawAllKeys(name, store);
+    final values = await rawAllValues(name, store);
+    for (var i = 0; i < keys.length; i++) {
+      image['$store/${await _comparable(keys[i])}'] = await _comparable(
+        values[i],
+      );
+    }
+  }
+  return image;
+}
+
+Future<Object?> _comparable(JSAny? value) async {
+  if (value == null) return null;
+  if (value.isA<JSString>()) return (value as JSString).toDart;
+  if (value.isA<JSNumber>()) return (value as JSNumber).toDartDouble;
+  if (value.isA<web.Blob>()) {
+    final blob = value as web.Blob;
+    final buffer = await blob.arrayBuffer().toDart;
+    return base64Encode(buffer.toDart.asUint8List());
+  }
+  if (value.isA<JSObject>()) return (value as JSObject).dartify();
+  return value.toString();
 }

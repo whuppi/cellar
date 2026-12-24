@@ -38,12 +38,12 @@ trust memory or docs):
 
 | Pinned behavior | Where it's relied on | Re-verify when |
 |---|---|---|
-| Native roots are caller-supplied — `initBackendForBucket` throws without them; the core reads no environment | `default_backend_native.dart` | if anyone proposes re-adding convention guessing: autos live in cellar_flutter, never here |
+| Native roots are caller-supplied — `initBackendForBucket` throws without them; the core reads no environment | `default_backend_io.dart` | if anyone proposes re-adding convention guessing: autos live in cellar_flutter, never here |
 | `package:web` IndexedDB surface (`indexedDB.open/deleteDatabase`, request event model) | `indexed_db_backend_web.dart` | any package:web major |
-| `indexedDB.open(name)` without a version opens an existing database at its current version, and fires `upgradeneeded` with `oldVersion == 0` when absent, which is aborted so nothing is created — how volume existence, copy and a newer store's version are read; `indexedDB.databases()` is never called, since Firefox 126 does not answer it while a delete is blocked | `indexed_db_backend_web.dart`, `indexed_db_store.dart` | any package:web major or browser change to open, abort or `upgradeneeded` |
+| `indexedDB.open(name)` without a version opens an existing database at its current version, and fires `upgradeneeded` with `oldVersion == 0` when absent, which is aborted so nothing is created — how volume existence, copy and a newer store's version are read; `indexedDB.databases()` is never called, since Firefox 126 does not answer it while a delete is blocked | `store/idb_connection.dart`, `store/volume_databases.dart` | any package:web major or browser change to open, abort or `upgradeneeded` |
 | `kCFURLIsExcludedFromBackupKey` as the backup-exclusion promise, stored in the raw `com.apple.metadata:com_apple_backup_excludeItem` attribute with the value the system's own property layer writes (61-byte plist on macOS, 22 ASCII bytes `com.apple.MobileBackup` on iOS) and read back through the property layer; the deprecated raw attribute whose *name* is `com.apple.MobileBackup` is never used | `os/apple_backup_exclusion` | OS majors; both halves are observed end-to-end (roadmap) |
-| Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/windows_file_system_os.dart` tombstones | never expected to change; the CI Windows leg would catch it |
-| Windows refuses a rename of a folder that holds an open file (`ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`), and POSIX renames it and keeps the open files working | `os/windows_file_system_os.dart` `isFolderInUse`, the volume fence test | never expected to change; the CI Windows leg runs the fence test and accepts either outcome |
+| Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/platform/windows/windows_file_system_os.dart` tombstones | never expected to change; the CI Windows leg would catch it |
+| Windows refuses a rename of a folder that holds an open file (`ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`), and POSIX renames it and keeps the open files working | `os/platform/windows/windows_file_system_os.dart` `isFolderInUse`, the volume fence test | never expected to change; the CI Windows leg runs the fence test and accepts either outcome |
 | dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in lib, example, and test | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
 | `dart test -p chrome`, never `flutter test --platform chrome` | `make test-web` | flutter_test bumps — CanvasKit hangs headless Chrome (see dart_test.yaml) |
 | Every string cellar persists — filesystem suffixes, directory names, IndexedDB database and store names, metadata keys, sidecar filenames | `test/platform/native/frozen_strings_battery.dart` | any rename sweep — a renamed identifier is free, a renamed stored string orphans every object already written |
@@ -69,7 +69,7 @@ moves by hand only when the code needs a newer Dart.
 | Every `uses:` ref in `.github/` | The `whuppi/ci` version and the third-party action SHAs | The `action-refs` sweep of the same workflow (`chore/action-refs`); Dependabot has no `github-actions` entry on purpose |
 | The fvm, Chrome and gate-binary pins | The tools the shared actions install | `whuppi/ci` itself; they arrive with a `whuppi/ci` release |
 
-The Flutter pin and `PANA_VERSION` move together. `tool/platforms_gate.sh`
+The Flutter pin and `PANA_VERSION` move together. the stamped platforms gate
 installs the pinned pana on the SDK `.fvmrc` selects, and pana needs a
 recent stable SDK: when the SDK cannot run the pinned pana, the install
 fails loudly and `make platforms` goes red. A `chore/pins` pull request
@@ -115,11 +115,12 @@ file and a README, with no platform folders to compare.
    `StorageBackend`, `listPage` included: a page of at most `limit`
    entries and a cursor in a form of your own, which you refuse with an
    `ArgumentError` when it is not one you made for that prefix (`cursorKey`
-   in `lib/src/core/list_page.dart` does it for a tag and a key).
+   in `lib/src/contract/list_page.dart` does it for a tag and a key).
    Platform-variant code follows the seam rules
    (**The platform seam** in `ARCHITECTURE.md`): plain-named switch,
-   `_native`/`_web` impls, stub default that mirrors the full surface.
-2. `cellar/` and `core/` are not touched. If the backend needs a
+   `_io`/`_web` files, and an `_unsupported` default that mirrors the full surface.
+2. `cellar/` and the shared layers (`foundation/`, `contract/`, `rules/`) are
+   not touched. If the backend needs a
    BYO seam (a transport or client interface), the interface lives in the backend's
    own folder.
 3. Entrypoint: export from `backend.dart`, or give it its own
@@ -182,7 +183,7 @@ object store cannot, and stays a plain backend.
    store. What a crash leaves behind (a trash folder, a half copy) is
    removed by a sweep at open that never slows the open. What a delete left
    goes at once; what a copy is filling goes only when no instance holds its
-   lock (a day old where there are no locks), since another instance may be
+   lock (with no locks: at an opening on a filesystem, after a day on web), since another instance may be
    running it, and a copy swept late fails instead of committing. No lock is held across a copy or a removal.
 6. The stub mirrors the surface, so the analyzer resolves real
    signatures on every platform.
@@ -199,7 +200,7 @@ object store cannot, and stays a plain backend.
 A capability is something only some backends can do, offered as a field of
 `BackendCapabilities` (see **Capabilities** in `ARCHITECTURE.md`).
 
-1. Define the interface the caller will use, in `lib/src/core/`, and export
+1. Define the interface the caller will use, in `lib/src/contract/capabilities/`, and export
    it from `backend.dart`.
 2. Add a required field of that type, nullable, to `BackendCapabilities`
    and to its `none()` constructor. Do not add a default to the full
@@ -223,21 +224,12 @@ A capability is something only some backends can do, offered as a field of
 
 ## S3d — Add a check to the conformance, conditions or same-key suite
 
-1. Add it in `lib/src/testing/storage_backend_conformance.dart`,
-   `lib/src/testing/conditions_conformance.dart` or
-   `lib/src/testing/same_key_conformance.dart`, in the vocabulary the file
-   uses: `s.group`, `s.check`, `s.setUp`, and the file's own `expect`. The
-   adapters in `test/batteries/` pick it up as one test per check. A probe
-   that holds a call open inside cellar's own layers is not a check: it goes
-   in `test/batteries/same_key_battery.dart`.
-2. A check about something a backend may not offer ends with
-   `s.notApplicable(reason)` rather than returning early.
-3. A matcher the kit does not have goes in `lib/src/testing/expect.dart`,
-   with its rows (matching and not matching) in the agreement table of
-   `test/batteries/testing_library_battery.dart`, which holds it to
-   `package:test`. Nothing under `lib/` imports a test framework.
-4. Changelog entry, and the roadmap row if the check pins a new promise.
-   The gate is `make check`.
+1. Write the check in the law file that holds its law: `lib/src/testing/<suite>/<law>_law.dart`. A law file holds one `void xLaw(Suite s, …)` and nothing else; guard T1 refuses another top-level declaration. A new law gets its own file, named for what it proves, and its suite's orchestrator calls it where the check runs: `storageBackendChecks` in `storage_backend_conformance.dart`, `conditionsChecks` in `conditions_conformance.dart`, `sameKeyChecks` in `same_key_conformance.dart`. Write the groups with `s.group`, `s.check` and `s.setUp`, and the law's own `expect` alias (`final expect = s.expect;`). A helper that laws share goes in a file that does not end `_law.dart`.
+2. The order and the names of the checks are public behaviour. `test/guards/kit_check_names.txt` is the golden list, and `test/guards/kit_check_names_guard_test.dart` fails until a new check is added to it in the position it runs. Add the line in the same change, and say so in the changelog.
+3. The adapters in `test/batteries/` pick the check up as one test per check. A probe that holds a call open inside cellar's own layers is not a check: it goes in `test/batteries/same_key_battery.dart`.
+4. A check about something a backend may not offer ends with `s.notApplicable(reason)` rather than returning early.
+5. A matcher the kit does not have goes in `lib/src/testing/kit/expect.dart`, with its rows (matching and not matching) in the agreement table of `test/batteries/testing_library_battery.dart`, which holds it to `package:test`. Nothing under `lib/` imports a test framework.
+6. Changelog entry, and the roadmap row if the check pins a new promise. The gate is `make check`.
 
 ## S4 — Add a facade method
 
@@ -257,9 +249,11 @@ A capability is something only some backends can do, offered as a field of
 ## S5 — Add an OS quirk
 
 One new override of a `FileSystemOs` port member on the subclass for that
-OS (or a new subclass wired into `current()` — the package's only
-`Platform.isX` site). A member the port lacks is added to the port, to
-`DefaultFileSystemOs` and to `VolatileFileSystem` together. Never an inline branch in `file_system_backend_native.dart`.
+OS (or a new subclass wired into `currentFileSystemOs()` in
+`os/current_file_system_os.dart`, the one file that reads `Platform`). A member
+the port lacks is added to the port, to `DartIoFileSystemOs` and to
+`VolatileFileSystem` together. Never an inline branch in the backend or under
+`store/`.
 White-box tests import the native file directly and inject `os:`;
 cross-OS behavior is testable from any host that way, with the real-OS
 CI leg as the final proof. The gate is `make check`.
@@ -284,7 +278,43 @@ the failure table.
    survive. It is too slow for `make check`, so it runs here, before a
    release.
 6. Follow the prerelease or the stable steps in **Release mechanics**.
-   The gate is `make check` green on the pull request.
+   The gate is `make check` green on the pull request. A new tag also needs
+   its committed stores: follow **After a release tag**.
+
+A format spec file that a `v*` tag holds is frozen: its bytes at HEAD equal its
+bytes at that tag, and it is never deleted. A change to a frozen spec is a new
+minor (additive) or a new major spec file, and the freeze guard in
+`test/guards/spec_freeze_guard_test.dart` fails on any other change.
+
+---
+
+## After a release tag
+
+The tag's own code writes its committed stores, so after the tag exists a
+person only adds data. Run these in order, from the repository root.
+
+1. Add the tag's row to `compatTags` in `tool/compat/core/fixture_stacks.dart`:
+   `api` (1 or 2), the native `stacks`, and the web `webStacks`. An api 2 tag
+   writes `plain`, `encrypted` and `partStore` natively, and `webPlain` and
+   `webEncrypted` in the browser.
+2. Fill `tool/formats.yaml`. For each row whose spec file the tag is the first to
+   hold, set `tags: {<minor>: <tag>}` and list its `fixtures:` folders under
+   `test/fixtures/compat/<tag>/`. `make test-guards` prints each row it wants and
+   the exact line to write.
+3. `make compat-fixtures TAG=<tag>` and `make compat-web-fixtures TAG=<tag>`.
+   Each writes only the runs whose files are missing and prints a line for each
+   run it skips. A run with only one of its two files fails.
+4. `make test-guards` must be green.
+5. `dart test test/runners/native_file_system_runner_test.dart -n <tag>` and
+   `dart test -p chrome test/runners/web_runner_test.dart -n <tag>`: the
+   committed-stores batteries for the tag.
+6. To check the committed files without writing them, run the two make targets
+   again with `VERIFY=1`. The web run compares each record's answers and dump; a
+   native run compares the same and writes nothing.
+
+A web run on a Mac with Chrome that asks for the keychain needs
+`CHROME_EXECUTABLE` set to a script that adds `--use-mock-keychain
+--password-store=basic` to Chrome. Keep that script outside the tree.
 
 ---
 
@@ -293,7 +323,7 @@ the failure table.
 `cellar_flutter` is the one satellite: it depends on the published
 `cellar` release (the caret floor of `cellar` in its `pubspec.yaml`) and re-exports
 `package:cellar/cellar.dart`. It is never a submodule or a path
-dependency; local co-development uses its `pubspec_overrides.yaml`.
+dependency; local co-development uses its pub overrides file.
 
 1. A change to the `Cellar` default constructor, `StorageRoots` or any
    name `cellar_flutter` re-exports lands here first and is released
@@ -359,7 +389,7 @@ promised range.
 4. A browser name the code reads as text has no type, so `names` says what
    it is, once.
 5. A system symbol the table of the shared CI lacks
-   (`tool/support_matrix/data/native_symbols.yaml`) is added there, with the
+   (`tool/native_symbols.yaml`) is added there, with the
    vendor's page and its quoted words, and reaches this repository with the
    next version of the shared CI.
 
@@ -370,7 +400,7 @@ promised range.
 Versions, tags and publishing belong to the shared `whuppi/ci` release
 workflow, which `.github/workflows/release.yml` calls. The shared engine
 is described in `docs/ARCHITECTURE.md` of [whuppi/ci](https://github.com/whuppi/ci)
-under "The release surface"; the modes of its `tool/ci/release.sh` are
+under "The release surface"; the modes of whuppi/ci's release script are
 listed in that script's header. This section holds what is cellar's own.
 
 ### Branches and lanes
@@ -410,9 +440,6 @@ the heading's version into the tagged commit only.
    GitHub release, then `git-install-note` adds the git install snippet.
 4. Manual: approve the `dev` environment. The publish job runs
    `dart pub publish` and adds the pub.dev install snippet.
-5. After publish: run `make verify-fixture-birth`. If it fails, retract the
-   published version on pub.dev within seven days of publication.
-
 ### Stable
 
 1. Pull request: add `## X.Y.Z` at the top of `CHANGELOG.md`,
@@ -425,20 +452,6 @@ the heading's version into the tagged commit only.
 3. Automatic: the push to `prod` touches `CHANGELOG.md`, so `Release`
    starts and runs the same gate, `discover` and `git-install-note`.
 4. Manual: approve the `prod` environment; publish runs.
-5. After publish: run `make verify-fixture-birth`. If it fails, retract the
-   published version on pub.dev within seven days of publication.
-
-Wall 8 (`make verify-fixture-birth`) runs after publishing because it pulls
-the published package from pub.dev and rebuilds each fixture born at that
-release. Dart's publishing page states the retraction window:
-
-> To prevent new package consumers from adopting a published version of your
-> package within a seven-day window, you can retract that package version
-> within seven days of publication. The retracted version can be restored
-> again within seven days of retraction.
-
-Source: [Publishing packages, "Retract a package version"](https://dart.dev/tools/pub/publishing#retract-a-package-version),
-read on 2026-12-20.
 
 After a promotion the merge commit exists on `prod` only, so `prod` is one
 commit ahead of `dev`.

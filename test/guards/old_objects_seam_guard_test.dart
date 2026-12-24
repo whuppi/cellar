@@ -12,7 +12,7 @@ import 'api_surface.dart';
 /// The IndexedDB old-object seam: the contract frozen readers implement.
 const _seamPath = 'lib/src/backends/indexed_db/format/old_objects.dart';
 const _snapshotPath = 'tool/old_objects_seam.txt';
-const _namesPath = 'lib/src/backends/indexed_db/layout/indexed_db_names.dart';
+const _namesPath = 'lib/src/backends/indexed_db/format/indexed_db_names.dart';
 
 /// Current-layout words that belong only to the engine and the main path.
 const _engineOnlyWords = ['partSize', 'putPart', 'newToken', 'currentRecord'];

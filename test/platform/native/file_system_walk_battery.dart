@@ -7,12 +7,13 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     as native;
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
+import 'disk_name_order.dart';
 
 Future<List<String>> _keysOf(StorageBackend backend) async => [
   for (final entry in await backend.walk('').toList()) entry.key,
@@ -54,7 +55,7 @@ void registerFileSystemWalkTests() {
     });
 
     test(
-      'the native walk is UTF-16 code unit key order over random keys',
+      'the native walk is the order of the names on disk over random keys',
       () async {
         final disk = VolatileFileSystem();
         final backend = native.fileSystemBackendWithSeams('/store', os: disk);
@@ -94,7 +95,7 @@ void registerFileSystemWalkTests() {
           await backend.write(key, Uint8List(4));
         }
         final walked = await _keysOf(backend);
-        expect(walked, [...keys]..sort((a, b) => a.compareTo(b)));
+        expect(walked, [...keys]..sort(diskNameOrder));
       },
     );
   });

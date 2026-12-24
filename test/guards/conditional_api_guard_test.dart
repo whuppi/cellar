@@ -392,16 +392,14 @@ void main() {
     expect(
       files,
       containsAll([
-        'lib/src/backends/indexed_db/indexed_db_backend_stub.dart',
+        'lib/src/backends/indexed_db/indexed_db_backend_unsupported.dart',
         'lib/src/backends/indexed_db/indexed_db_backend_web.dart',
-        'lib/src/backends/file_system/file_system_backend_stub.dart',
-        'lib/src/backends/file_system/file_system_backend_native.dart',
-        'lib/src/cellar/default_backend/default_backend_stub.dart',
-        'lib/src/cellar/default_backend/default_backend_native.dart',
+        'lib/src/backends/file_system/file_system_backend_unsupported.dart',
+        'lib/src/backends/file_system/file_system_backend_io.dart',
+        'lib/src/cellar/default_backend/default_backend_io.dart',
         'lib/src/cellar/default_backend/default_backend_web.dart',
-        'lib/src/event_loop/event_loop_stub.dart',
-        'lib/src/event_loop/event_loop_native.dart',
-        'lib/src/event_loop/event_loop_web.dart',
+        'lib/src/foundation/event_loop/event_loop_io.dart',
+        'lib/src/foundation/event_loop/event_loop_web.dart',
       ]),
     );
   });
@@ -421,7 +419,7 @@ void main() {
           'IndexedDbBackend.dispose',
           'IndexedDbBackend.materialize',
           'IndexedDbBackend.prop:disposeLabel',
-          'IndexedDbBackend.handlesInBlobs',
+          'IndexedDbBackend.prop:handlesInBlobs',
         ]),
       );
     },

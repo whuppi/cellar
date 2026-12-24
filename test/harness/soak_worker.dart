@@ -2,13 +2,15 @@
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
-import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/contract/durability.dart';
 
+import 'host_win32_calls.dart';
 import 'soak.dart';
 
 /// The system's port with the flush left out: the clock test counts the revs
@@ -25,9 +27,11 @@ mixin _SkipsFlush on FileSystemOs {
 
 final class _NoFlushMacOs extends MacosFileSystemOs with _SkipsFlush {}
 
-final class _NoFlushPosixOs extends PosixFileSystemOs with _SkipsFlush {}
+final class _NoFlushPosixOs extends LinuxFileSystemOs with _SkipsFlush {}
 
-final class _NoFlushWindowsOs extends WindowsFileSystemOs with _SkipsFlush {}
+final class _NoFlushWindowsOs extends WindowsFileSystemOs with _SkipsFlush {
+  _NoFlushWindowsOs() : super(calls: hostWin32Calls());
+}
 
 FileSystemBackend _noFlushBackend(String root) => fileSystemBackendWithSeams(
   root,
@@ -71,7 +75,7 @@ Future<void> main(List<String> args) async {
         ),
       );
     case 'lock':
-      await FileSystemOs.current().lockFile(args[1]);
+      await currentFileSystemOs().lockFile(args[1]);
       stdout.writeln('held');
       await stdout.flush();
       // Holds the lock until the process is killed: an open port keeps the

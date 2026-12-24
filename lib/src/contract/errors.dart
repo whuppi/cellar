@@ -1,0 +1,425 @@
+/// Typed error hierarchy for storage operations.
+///
+/// Every storage error is a sealed subtype of [StorageError] and carries
+/// the storage [key] that caused it (when applicable). Pattern-match on
+/// the concrete type for granular handling; catch [StorageError] as a
+/// final fallback.
+///
+/// ```dart
+/// try {
+///   await cellar.read('missing/key');
+/// } on ObjectNotFoundError catch (e) {
+///   print('Not found: ${e.key}');
+/// } on CorruptedObjectError catch (e) {
+///   print('Corrupted: ${e.key}, cause: ${e.cause}');
+/// } on StorageError catch (e) {
+///   print('Storage error: ${e.message}');
+/// }
+/// ```
+sealed class StorageError implements Exception {
+  const StorageError(this.message, {this.key});
+
+  /// Human-readable error description.
+  final String message;
+
+  /// The storage key involved in the error (null for non-key-specific errors).
+  final String? key;
+
+  @override
+  String toString() =>
+      key != null ? 'StorageError($key): $message' : 'StorageError: $message';
+}
+
+/// No object at the given key.
+class ObjectNotFoundError extends StorageError {
+  /// [key] is the missing object's key.
+  const ObjectNotFoundError(String key) : super('Object not found', key: key);
+
+  @override
+  String toString() => 'ObjectNotFoundError($key)';
+}
+
+/// Encryption was requested but no key could be resolved.
+class EncryptionKeyMissingError extends StorageError {
+  /// [key] is the object whose encryption key failed to resolve.
+  const EncryptionKeyMissingError(String key)
+    : super('Encryption requested but no key available', key: key);
+
+  @override
+  String toString() => 'EncryptionKeyMissingError($key)';
+}
+
+/// Object is corrupted — cannot be read or decrypted.
+class CorruptedObjectError extends StorageError {
+  /// [key] is the unreadable object; [cause] the underlying evidence.
+  const CorruptedObjectError(String key, {this.cause})
+    : super('Object corrupted or unreadable', key: key);
+
+  /// The underlying error that revealed the corruption.
+  final Object? cause;
+
+  @override
+  String toString() =>
+      'CorruptedObjectError($key${cause != null ? ', cause: $cause' : ''})';
+}
+
+/// Sidecar metadata is corrupted or unreadable.
+///
+/// The object's bytes may still be intact. Metadata can be reconstructed
+/// by re-reading the object's header (for encrypted objects) or re-writing
+/// the metadata.
+class CorruptedMetadataError extends StorageError {
+  /// [key] is the object whose sidecar, or the store whose format mark, failed
+  /// to parse.
+  const CorruptedMetadataError(String key, {this.cause})
+    : super('Metadata corrupted', key: key);
+
+  /// The parse failure that revealed the corruption.
+  final Object? cause;
+
+  @override
+  String toString() => 'CorruptedMetadataError($key)';
+}
+
+/// Per-chunk MAC verification failed — chunk has been tampered with
+/// or the wrong key was used.
+class ChunkVerificationError extends StorageError {
+  /// [key] is the object; [chunkIndex] the chunk that failed its MAC.
+  const ChunkVerificationError(String key, this.chunkIndex)
+    : super('Chunk MAC verification failed', key: key);
+
+  /// The 0-based index of the chunk that failed verification.
+  final int chunkIndex;
+
+  @override
+  String toString() => 'ChunkVerificationError($key, chunk $chunkIndex)';
+}
+
+/// The encrypted object's header is invalid or from an unsupported version.
+class InvalidHeaderError extends StorageError {
+  /// [key] is the object with the bad header (or a placeholder when the
+  /// key isn't known at parse time).
+  const InvalidHeaderError(String key, {this.cause})
+    : super('Invalid or unsupported encryption header', key: key);
+
+  /// What made the header unreadable.
+  final Object? cause;
+
+  @override
+  String toString() =>
+      'InvalidHeaderError($key${cause != null ? ', cause: $cause' : ''})';
+}
+
+/// The storage key contains invalid characters or structure.
+///
+/// Valid keys: segments separated by `/`. Each segment matches
+/// `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No path traversal (`.` or `..`),
+/// no leading/trailing `/`, no consecutive `//`, no null bytes.
+class InvalidKeyError extends StorageError {
+  /// [key] is the rejected key; `reason` names the violated rule.
+  const InvalidKeyError(String key, super.reason) : super(key: key);
+
+  @override
+  String toString() => 'InvalidKeyError($key): $message';
+}
+
+/// A key cannot be created because it is longer than the store keeps. The
+/// limit counts the characters of the key a backend is given, a scope's prefix
+/// included, and is the same on every platform. A call that would create the
+/// key is refused before the backend is called, and an object already stored
+/// under a longer key is only read, listed, deleted or, when overwritten, kept.
+///
+/// A backend whose system refuses the path as too long throws this error too,
+/// with [limit] null: the limit is then the system's own.
+final class KeyTooLongError extends InvalidKeyError {
+  /// [key] is the refused key, [length] its length in characters.
+  KeyTooLongError(
+    String key, {
+    required this.length,
+    this.limit,
+    this.prefixed = false,
+  }) : super(
+         key,
+         limit == null
+             ? 'the system refused a key of $length characters as too long'
+             : 'the key is $length characters long${prefixed ? ' with the '
+                             'prefix of its scope' : ''}; a key may have $limit at '
+                   'most',
+       );
+
+  /// The length of the key the refused call would create, in characters.
+  final int length;
+
+  /// The most characters a key may have, or null when the system refused the
+  /// path and set the limit.
+  final int? limit;
+
+  /// Whether the key is counted with the prefix of a scope, which the caller
+  /// did not type.
+  final bool prefixed;
+
+  @override
+  String toString() => 'KeyTooLongError($key): $message';
+}
+
+/// A key cannot be created because it would be both an object and a folder
+/// of objects.
+///
+/// An object is stored where its key says, so `a` and `a/x` cannot both hold
+/// an object: a store that keeps an object as a file at its key's path has
+/// one file named `a` or one folder named `a`, not both. Every store applies
+/// the same limit, so an app that works in one works in the other.
+/// The write did not happen and both objects are as they were. Delete one of
+/// them, or choose another key.
+class KeyConflictError extends StorageError {
+  /// [key] is the key that was refused; [conflictsWith] is the key of an
+  /// object that stands in its way: the nearest ancestor of [key] that is an
+  /// object, or, when [key] is the folder of other objects, one of them.
+  const KeyConflictError(String key, {required this.conflictsWith})
+    : super('Key conflicts with an existing object', key: key);
+
+  /// The key of the object that stands in the way of [key].
+  final String conflictsWith;
+
+  @override
+  String toString() => 'KeyConflictError($key): conflicts with $conflictsWith';
+}
+
+/// A write operation failed (disk full, permission denied, etc.).
+class WriteError extends StorageError {
+  /// [key] is the object whose write failed; [cause] the transport or
+  /// filesystem error underneath.
+  const WriteError(String key, {this.cause}) : super('Write failed', key: key);
+
+  /// The underlying failure.
+  final Object? cause;
+
+  @override
+  String toString() =>
+      'WriteError($key${cause != null ? ', cause: $cause' : ''})';
+}
+
+/// A write failed because the store has no room left for it.
+///
+/// The write did not happen: the object holds what it held before, or does
+/// not exist. Free space, or tell the user, then write again. A store may
+/// also refuse the write because its quota is used up.
+class StorageFullError extends WriteError {
+  /// [key] is the object whose write was refused; [cause] the underlying
+  /// failure.
+  const StorageFullError(super.key, {super.cause});
+
+  @override
+  String toString() =>
+      'StorageFullError($key${cause != null ? ', cause: $cause' : ''})';
+}
+
+/// A read operation failed: the store could not be read.
+///
+/// Thrown when the store itself refuses or fails the read: permission denied, a
+/// device error, a connection to the store that was closed. A key that is not
+/// there is never this: that is [ObjectNotFoundError], decided by whether the
+/// key exists, not by the kind of failure the store reported.
+class ReadError extends StorageError {
+  /// [key] is the object (or prefix) whose read failed; [cause] the
+  /// transport or filesystem error underneath.
+  const ReadError(String key, {this.cause}) : super('Read failed', key: key);
+
+  /// The underlying failure.
+  final Object? cause;
+
+  @override
+  String toString() =>
+      'ReadError($key${cause != null ? ', cause: $cause' : ''})';
+}
+
+/// The store could not be opened.
+///
+/// The store itself refused to open: the system or the page gave an error
+/// with its own name and message before any object could be read. Nothing was
+/// read or written. [causeName] and [causeMessage] hold the system's own
+/// words, when it gave them.
+class StoreOpenError extends StorageError {
+  /// [key] names the store when one is named; [causeName] and [causeMessage]
+  /// are the system's own words for the failure, when it gave them.
+  const StoreOpenError({super.key, this.causeName, this.causeMessage})
+    : super('Store could not be opened');
+
+  /// The name the system gave the failure, or null when it gave none.
+  final String? causeName;
+
+  /// The message the system gave the failure, or null when it gave none.
+  final String? causeMessage;
+
+  @override
+  String toString() =>
+      'StoreOpenError${key != null ? '($key)' : ''}'
+      '${causeName != null || causeMessage != null ? ', cause: $causeName: $causeMessage' : ''}';
+}
+
+/// The store is held by an older build's tab, and the wait for it ran out.
+///
+/// The open of this build's store stays pending while an older tab holds the
+/// database; a call that waited [waited] gave up and changed nothing. The open
+/// goes on until the older tab lets go, so a later call works then.
+class StoreHeldError extends StorageError {
+  /// [waited] is the time since the hold was proven, when the call gave up.
+  const StoreHeldError({super.key, required this.waited})
+    : super('Store is held by an older build of this application');
+
+  /// The time the open request had been pending when the call gave up.
+  final Duration waited;
+
+  @override
+  String toString() =>
+      'StoreHeldError${key != null ? '($key)' : ''}, waited ${waited.inMilliseconds} ms';
+}
+
+/// The store is newer than this build of cellar.
+///
+/// Thrown when a build opens a store that carries a format version above the
+/// versions this build knows: an old tab beside a newer one, or a downgrade.
+/// Nothing in the store was read or changed.
+class IncompatibleStoreError extends StorageError {
+  /// [found] is the store's format version; this build opens versions
+  /// [opensOldest] to [opensNewest]. [key] names the mark or key when one is
+  /// known.
+  const IncompatibleStoreError({
+    super.key,
+    required this.found,
+    required this.opensOldest,
+    required this.opensNewest,
+  }) : super('Store is newer than this build');
+
+  /// The store's format version.
+  final int found;
+
+  /// The oldest format version this build opens.
+  final int opensOldest;
+
+  /// The newest format version this build opens.
+  final int opensNewest;
+
+  @override
+  String toString() =>
+      'IncompatibleStoreError${key != null ? '($key)' : ''}: the store is at '
+      'version $found, newer than $opensOldest..$opensNewest which this code '
+      'opens';
+}
+
+/// A change was made conditional on the state of an object, and the object
+/// is not in that state.
+///
+/// Thrown by a write with `ifAbsent` or `ifMatch`, and by a delete or a
+/// metadata change with `ifMatch`. Nothing was changed: the object, its
+/// etag and its time are as they were. Read the object again and decide
+/// again; `Cellar.patchMetadata` does it for you.
+class PreconditionFailedError extends StorageError {
+  /// [key] is the object the condition named. [expected] is the etag the
+  /// caller asked for, null when the condition was `ifAbsent`. [actual] is
+  /// the etag the object has now, null when the key holds no object.
+  const PreconditionFailedError(String key, {this.expected, this.actual})
+    : super('Precondition failed', key: key);
+
+  /// The etag the change was conditional on; null for `ifAbsent`.
+  final String? expected;
+
+  /// The etag of the object now; null when the key holds no object.
+  final String? actual;
+
+  @override
+  String toString() =>
+      'PreconditionFailedError($key, expected: $expected, actual: $actual)';
+}
+
+/// The stack was asked for something its backend does not offer.
+///
+/// Every optional ability of a backend is a field of `BackendCapabilities`,
+/// present or absent, and absence is declared, never thrown from inside an
+/// operation. The layer the application talks to turns a call that needs an
+/// absent ability into this error, before it changes anything. A backend
+/// itself throws it for one thing only: a write, a delete or a metadata change
+/// that carries `ifAbsent` or `ifMatch` when its `capabilities.conditions` is
+/// false. It never performs such a call without the condition: a caller that
+/// asked for "only if unchanged" is never given "whatever the state".
+///
+/// It is a mistake of the calling code, so it is an [Error] and not a
+/// [StorageError]: `on StorageError` does not catch it. Ask the backend's
+/// `capabilities` before the call, or know the stack you built.
+final class CapabilityMissingError extends Error {
+  /// [capability] is the name of the `BackendCapabilities` field that is
+  /// absent (`conditions`, `volumes`, `storedBytes`, `verifier` or
+  /// `materializer`); [backend] names the stack that lacks it, for the
+  /// message a developer reads; [needed] says in a sentence what asked for it.
+  /// [key] is the object or volume the call named, or null for a call that
+  /// names none.
+  CapabilityMissingError({
+    this.key,
+    required this.capability,
+    required this.backend,
+    this.needed,
+  });
+
+  /// The object or volume the call named, or null for a call that names none.
+  final String? key;
+
+  /// The name of the `BackendCapabilities` field the backend lacks.
+  final String capability;
+
+  /// A label for the backend that lacks it (its class name).
+  final String backend;
+
+  /// What needed the capability, or null when the call itself is the answer.
+  final String? needed;
+
+  @override
+  String toString() =>
+      'CapabilityMissingError($key): $backend has no $capability'
+      '${needed == null ? '' : ' ($needed)'}';
+}
+
+/// A volume cannot be deleted from under the engine that holds it open.
+///
+/// Thrown by a delete or a move of a volume when the system refuses to rename
+/// the volume's folder because files in it are open. Nothing was changed:
+/// the volume is whole and usable at its place. Close the engine,
+/// then ask again. A bulk operation deletes every volume that does not refuse
+/// and then throws one of these naming those that did.
+class VolumeInUseError extends StorageError {
+  /// [keys] are the volumes that refused, at least one. [key] is the first.
+  VolumeInUseError(List<String> keys)
+    : keys = List.unmodifiable(keys),
+      super('A volume is open in an engine', key: keys.first);
+
+  /// Every volume that refused, in the order they were tried.
+  final List<String> keys;
+
+  @override
+  String toString() => 'VolumeInUseError(${keys.join(', ')})';
+}
+
+/// Thrown by `Cellar.dispose` when a bucket's lifecycle pass does not stop
+/// within the bound its runner was given. The store is slow or stuck; the
+/// program is not wrong, so this is a storage error, catchable as one. [step]
+/// is what the pass was doing when the bound ran out.
+class LifecycleStopTimeoutError extends StorageError {
+  /// [bucket] is the bucket whose pass did not stop, [step] what it was doing,
+  /// and [bound] the time it was given.
+  LifecycleStopTimeoutError({
+    required this.bucket,
+    required this.step,
+    required this.bound,
+  }) : super(
+         'the lifecycle of bucket "$bucket" did not stop its pass within '
+         '$bound; the pass was $step',
+       );
+
+  /// The bucket whose pass did not stop.
+  final String bucket;
+
+  /// What the pass was doing when the bound ran out.
+  final String step;
+
+  /// The time the runner gave the pass to stop.
+  final Duration bound;
+}

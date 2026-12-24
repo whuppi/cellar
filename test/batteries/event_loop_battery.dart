@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../harness/no_timers.dart';

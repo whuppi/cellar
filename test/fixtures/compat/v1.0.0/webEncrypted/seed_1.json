@@ -1,0 +1,58 @@
+{
+  "seed": 1,
+  "first": 0,
+  "answers": [
+    {
+      "text": "ok",
+      "defect": "D4"
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "error CorruptedFileError",
+      "defect": "D4"
+    },
+    {
+      "text": "error CorruptedFileError",
+      "defect": "D4"
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "info size=100 type=text/x meta={k=v}",
+      "defect": null
+    },
+    {
+      "text": "keys c/d,e/copy,e/empty,e/one,e/small",
+      "defect": null
+    }
+  ],
+  "interrupted": [
+    {
+      "key": "interrupted/new",
+      "error": "StateError"
+    },
+    {
+      "key": "c/d",
+      "error": "StateError"
+    }
+  ],
+  "maxBody": 200000,
+  "dump": "c/d size=10 type=- meta={} fnv=fbf79b40 mur=93107961\ne/copy size=65536 type=- meta={} fnv=dca48302 mur=4e2d455c\ne/empty error CorruptedFileError\ne/one size=65536 type=- meta={} fnv=dca48302 mur=4e2d455c\ne/small size=100 type=text/x meta={k=v} fnv=ff5f06f9 mur=93bf5f6d"
+}

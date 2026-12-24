@@ -1,0 +1,156 @@
+StorageBackendConformance	round-trip write then read returns the same bytes
+StorageBackendConformance	round-trip empty object round-trips
+StorageBackendConformance	round-trip multi-chunk object round-trips (200 KiB)
+StorageBackendConformance	round-trip writeStream then readStream returns the same bytes
+StorageBackendConformance	round-trip a stream that fills one buffer again for each chunk stores the bytes each chunk had
+StorageBackendConformance	round-trip overwrite replaces the prior content
+StorageBackendConformance	concurrent and cancelled operations parallel writes to distinct keys all land intact
+StorageBackendConformance	concurrent and cancelled operations cancelling a readStream mid-flight corrupts nothing
+StorageBackendConformance	failed writeStream leaves the previous object fully intact
+StorageBackendConformance	failed writeStream leaves no readable object on a failed first write
+StorageBackendConformance	missing key read throws ObjectNotFoundError
+StorageBackendConformance	missing key readStream throws ObjectNotFoundError
+StorageBackendConformance	missing key readRange throws ObjectNotFoundError
+StorageBackendConformance	missing key head returns null
+StorageBackendConformance	missing key exists returns false
+StorageBackendConformance	missing key delete of a missing key is a no-op
+StorageBackendConformance	metadata head reports every non-null contract field
+StorageBackendConformance	metadata contentType + metadata round-trip through list
+StorageBackendConformance	metadata exists is true after write, false after delete
+StorageBackendConformance	replaceMetadata replaces contentType + metadata and leaves bytes intact
+StorageBackendConformance	replaceMetadata does not move lastModified: age is the age of the bytes
+StorageBackendConformance	replaceMetadata a missing key throws ObjectNotFoundError and creates nothing
+StorageBackendConformance	list and deletePrefix list returns exactly the objects under a prefix
+StorageBackendConformance	list and deletePrefix deletePrefix removes the whole subtree, nothing else
+StorageBackendConformance	raw string-prefix contract bare prefix matches every raw-prefixed key
+StorageBackendConformance	raw string-prefix contract slash-terminated prefix scopes to the pseudo-directory
+StorageBackendConformance	raw string-prefix contract empty prefix lists everything
+StorageBackendConformance	raw string-prefix contract bare deletePrefix removes every raw match, nothing else
+StorageBackendConformance	raw string-prefix contract slash-terminated deletePrefix removes only the subtree
+StorageBackendConformance	listPage the fixture holds 25 keys in three folder depths
+StorageBackendConformance	listPage a walk with limit 1 returns every key exactly once
+StorageBackendConformance	listPage a walk with limit 4 returns every key exactly once
+StorageBackendConformance	listPage a walk with limit 7 returns every key exactly once
+StorageBackendConformance	listPage a walk with limit 100 returns every key exactly once
+StorageBackendConformance	listPage an entry agrees with head for the same object
+StorageBackendConformance	listPage a page carries no information unless asked for it
+StorageBackendConformance	listPage with information, each entry is what head answers
+StorageBackendConformance	listPage the walk is the same with information and without it
+StorageBackendConformance	listPage a prefix narrows a walk to the keys list returns
+StorageBackendConformance	listPage a limit below one is an ArgumentError
+StorageBackendConformance	listPage a cursor the backend cannot read is an ArgumentError
+StorageBackendConformance	listPage an empty bucket gives no entries and no cursor
+StorageBackendConformance	listPage a key deleted between two pages breaks no walk
+StorageBackendConformance	listPage a volume is in no listing and no page where the stack hosts one
+StorageBackendConformance	copy copies bytes + metadata; the source survives
+StorageBackendConformance	copy a missing source throws ObjectNotFoundError with the source key
+StorageBackendConformance	copy a missing source leaves the destination as it was
+StorageBackendConformance	copy a missing source creates no destination
+StorageBackendConformance	copy onto its own key leaves the object whole
+StorageBackendConformance	move through a scope to another key leaves the destination and no source
+StorageBackendConformance	move through a scope onto its own key leaves the object whole
+StorageBackendConformance	move through a scope a missing source throws ObjectNotFoundError
+StorageBackendConformance	move through a scope a missing key onto itself throws ObjectNotFoundError
+StorageBackendConformance	the mover capability moves the bytes, the content type and the metadata
+StorageBackendConformance	the mover capability keeps the time the object was written
+StorageBackendConformance	the mover capability leaves no object at the source
+StorageBackendConformance	the mover capability replaces a destination, and its content type and metadata with it
+StorageBackendConformance	the mover capability gives a destination with metadata the none of a source with none
+StorageBackendConformance	the mover capability a missing source throws ObjectNotFoundError naming it, and the destination stays as it was
+StorageBackendConformance	the mover capability a destination below an object is a KeyConflictError, and the source stays whole
+StorageBackendConformance	the mover capability a destination that is the folder of an object is a KeyConflictError, and the source stays whole
+StorageBackendConformance	the mover capability a destination below the source is a KeyConflictError, and the source stays whole
+StorageBackendConformance	the mover capability a destination that is the folder of the source is a KeyConflictError, and the source stays whole
+StorageBackendConformance	readRange reads from the start
+StorageBackendConformance	readRange reads a mid-object slice crossing a chunk boundary
+StorageBackendConformance	readRange reads the tail
+StorageBackendConformance	readRange an over-length read clamps to the available bytes
+StorageBackendConformance	materialize a missing key throws ObjectNotFoundError
+StorageBackendConformance	materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key
+StorageBackendConformance	a key is never both an object and a folder of objects write refuses a key below an object, naming both
+StorageBackendConformance	a key is never both an object and a folder of objects write refuses the key of a folder of objects, naming both
+StorageBackendConformance	a key is never both an object and a folder of objects write names an object far below the key
+StorageBackendConformance	a key is never both an object and a folder of objects write names the nearest ancestor that is an object
+StorageBackendConformance	a key is never both an object and a folder of objects write accepts siblings
+StorageBackendConformance	a key is never both an object and a folder of objects write accepts the key below an object once it is deleted
+StorageBackendConformance	a key is never both an object and a folder of objects write accepts the key of a folder, and the key below an object, once the object is deleted
+StorageBackendConformance	a key is never both an object and a folder of objects write an overwrite is never a conflict
+StorageBackendConformance	a key is never both an object and a folder of objects writeStream refuses a key below an object, naming both
+StorageBackendConformance	a key is never both an object and a folder of objects writeStream refuses the key of a folder of objects, naming both
+StorageBackendConformance	a key is never both an object and a folder of objects writeStream names an object far below the key
+StorageBackendConformance	a key is never both an object and a folder of objects writeStream names the nearest ancestor that is an object
+StorageBackendConformance	a key is never both an object and a folder of objects writeStream accepts siblings
+StorageBackendConformance	a key is never both an object and a folder of objects writeStream accepts the key below an object once it is deleted
+StorageBackendConformance	a key is never both an object and a folder of objects writeStream accepts the key of a folder, and the key below an object, once the object is deleted
+StorageBackendConformance	a key is never both an object and a folder of objects writeStream an overwrite is never a conflict
+StorageBackendConformance	a key is never both an object and a folder of objects copy refuses a key below an object, naming both
+StorageBackendConformance	a key is never both an object and a folder of objects copy refuses the key of a folder of objects, naming both
+StorageBackendConformance	a key is never both an object and a folder of objects copy names an object far below the key
+StorageBackendConformance	a key is never both an object and a folder of objects copy names the nearest ancestor that is an object
+StorageBackendConformance	a key is never both an object and a folder of objects copy accepts siblings
+StorageBackendConformance	a key is never both an object and a folder of objects copy accepts the key below an object once it is deleted
+StorageBackendConformance	a key is never both an object and a folder of objects copy accepts the key of a folder, and the key below an object, once the object is deleted
+StorageBackendConformance	a key is never both an object and a folder of objects copy an overwrite is never a conflict
+StorageBackendConformance	a key is never both an object and a folder of objects a refused write leaves the objects as they were
+StorageBackendConformance	dispose is idempotent
+StorageBackendConformance	dispose every operation throws StateError afterwards
+StorageBackendConformance	keys that differ only in letter case: aA, aa, AA each of aA, aa, AA keeps its own bytes, content type, metadata and size
+StorageBackendConformance	keys that differ only in letter case: aA, aa, AA a prefix lists only the keys of its own letter case, aA, aa, AA
+StorageBackendConformance	keys that differ only in letter case: aA, aa, AA deleting aa leaves its twins whole, aA, aa, AA
+StorageBackendConformance	keys that differ only in letter case: aA, aa, AA a copy beside Aa leaves aA, aa, AA whole
+StorageBackendConformance	keys that differ only in letter case: aA, aa, AA a move beside Aa leaves the destination whole and no source, aA, aa, AA
+StorageBackendConformance	keys that differ only in letter case: aA, aa, AA deletePrefix of aa removes aa and nothing else, aA, aa, AA
+StorageBackendConformance	keys that differ only in letter case: Photos/x, photos/y, photos/X each of Photos/x, photos/y, photos/X keeps its own bytes, content type, metadata and size
+StorageBackendConformance	keys that differ only in letter case: Photos/x, photos/y, photos/X a prefix lists only the keys of its own letter case, Photos/x, photos/y, photos/X
+StorageBackendConformance	keys that differ only in letter case: Photos/x, photos/y, photos/X deleting photos/y leaves its twins whole, Photos/x, photos/y, photos/X
+StorageBackendConformance	keys that differ only in letter case: Photos/x, photos/y, photos/X a copy beside Photos/y leaves Photos/x, photos/y, photos/X whole
+StorageBackendConformance	keys that differ only in letter case: Photos/x, photos/y, photos/X a move beside Photos/Y leaves the destination whole and no source, Photos/x, photos/y, photos/X
+StorageBackendConformance	keys that differ only in letter case: Photos/x, photos/y, photos/X deletePrefix of photos/ removes photos/y, photos/X and nothing else, Photos/x, photos/y, photos/X
+StorageBackendConformance	names a file system treats specially: a name that is the marker of another object's metadata each key keeps its own bytes, content type, metadata and size, a name that is the marker of another object's metadata
+StorageBackendConformance	names a file system treats specially: a name that is the marker of another object's metadata a prefix lists its keys once, and no other, a name that is the marker of another object's metadata
+StorageBackendConformance	names a file system treats specially: a name that is the marker of another object's metadata a delete of one key leaves the rest whole, a name that is the marker of another object's metadata
+StorageBackendConformance	names a file system treats specially: device and reserved names each key keeps its own bytes, content type, metadata and size, device and reserved names
+StorageBackendConformance	names a file system treats specially: device and reserved names a prefix lists its keys once, and no other, device and reserved names
+StorageBackendConformance	names a file system treats specially: device and reserved names a delete of one key leaves the rest whole, device and reserved names
+StorageBackendConformance	names a file system treats specially: a segment of 300 characters each key keeps its own bytes, content type, metadata and size, a segment of 300 characters
+StorageBackendConformance	names a file system treats specially: a segment of 300 characters a prefix lists its keys once, and no other, a segment of 300 characters
+StorageBackendConformance	names a file system treats specially: a segment of 300 characters a delete of one key leaves the rest whole, a segment of 300 characters
+ConditionsConformance	ifAbsent writes to an empty key
+ConditionsConformance	ifAbsent fails on a held key and changes nothing
+ConditionsConformance	ifMatch on write writes over the etag it names
+ConditionsConformance	ifMatch on write fails on an older etag and on a made-up one
+ConditionsConformance	ifMatch on write fails on an empty key with no actual etag
+ConditionsConformance	ifMatch on delete deletes the etag it names
+ConditionsConformance	ifMatch on delete fails on an older etag and on a made-up one
+ConditionsConformance	ifMatch on delete fails on an empty key, where a plain delete is a no-op
+ConditionsConformance	ifMatch on replaceMetadata changes the etag it names
+ConditionsConformance	ifMatch on replaceMetadata fails on an older etag and on a made-up one
+ConditionsConformance	ifMatch on replaceMetadata fails on an empty key, never as a missing object
+ConditionsConformance	the etag is there, and equal for two reads with nothing between
+ConditionsConformance	the etag is equal between head and the entry list returns
+ConditionsConformance	the etag changes with other bytes
+ConditionsConformance	the etag changes with the same bytes written again
+ConditionsConformance	the etag changes with a metadata change
+ConditionsConformance	the etag changes with a content type change
+ConditionsConformance	the etag differs across a delete and a write of the same bytes
+ConditionsConformance	a failed condition leaves the files of the store as they were
+ConditionsConformance	a failed condition names the key the caller used through a scope with a prefix
+ConditionsConformance	Cellar announces nothing for a failed condition, one event for a passed one
+ConditionsConformance	has no etag
+ConditionsConformance	refuses every conditional call and changes nothing
+ConditionsConformance	refuses a conditional call of a scope, naming the caller's key
+ConditionsConformance	refuses a conditional Cellar write without announcing it
+SameKeyConformance	writes a streamed write that commits last wins whole over a buffered one
+SameKeyConformance	writes a streamed write that commits last wins whole over a streamed one
+SameKeyConformance	writes the streamed write that commits last wins when the later start commits later
+SameKeyConformance	writes three writers in turn leave the one that commits last
+SameKeyConformance	writes eight buffered writes started together leave one writer whole
+SameKeyConformance	reads a read that has started finishes on the object it started on when the key is overwritten
+SameKeyConformance	reads a read that has started finishes on the object it started on when the key is deleted
+SameKeyConformance	reads a read that has started never meets a missing chunk when a prefix that covers the key is deleted
+SameKeyConformance	reads a read and a range read issued before an overwrite completes give one whole object
+SameKeyConformance	deletes while a write is filling a delete that completes while a write fills leaves the write whole
+SameKeyConformance	deletes while a write is filling a prefix delete that completes while a write fills leaves no object or a whole one
+IdentityConformance	no etag repeats for two states of a key over a generated run of writes, metadata changes, moves and deletes
+IdentityConformance	a move gives the destination an etag no state of its key had
+IdentityConformance	an etag is compared for equality: its own copy meets its condition, and the text with one character changed does not

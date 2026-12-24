@@ -6,13 +6,13 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/cellar/bucket_state.dart';
+import 'package:cellar/cellar.dart';
 import 'package:cellar/src/cellar/cellar.dart' show cellarOpenPassesIdle;
-import 'package:cellar/src/cellar/lifecycle_runner.dart';
-import 'package:cellar/src/core/clock.dart';
-import 'package:cellar/src/core/key_validation.dart' as keys;
+import 'package:cellar/src/cellar/lifecycle/bucket_state.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';

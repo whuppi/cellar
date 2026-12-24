@@ -1,26 +1,26 @@
 import 'dart:typed_data';
 
-import 'package:meta/meta.dart';
-
+import 'package:cellar/src/cellar/scope_errors.dart';
+import 'package:cellar/src/cellar/scope_metadata.dart';
+import 'package:cellar/src/cellar/scope_stored_bytes.dart';
+import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/volumes.dart';
-import 'package:cellar/src/core/age_stamper.dart';
-import 'package:cellar/src/core/conditions.dart';
-import 'package:cellar/src/core/error_keys.dart';
-import 'package:cellar/src/core/errors.dart';
-import 'package:cellar/src/core/storage_backend.dart';
-import 'package:cellar/src/core/key_validation.dart';
-import 'package:cellar/src/core/list_page.dart';
-import 'package:cellar/src/core/materialized_object.dart';
-import 'package:cellar/src/core/metadata_validation.dart';
-import 'package:cellar/src/core/object_info.dart';
-import 'package:cellar/src/core/object_materializer.dart';
-import 'package:cellar/src/core/object_verifier.dart';
-import 'package:cellar/src/core/other_writers.dart';
-import 'package:cellar/src/core/storage_persistence.dart';
-import 'package:cellar/src/core/stored_bytes.dart';
-import 'package:cellar/src/core/volume.dart';
-import 'package:cellar/src/core/volume_host.dart';
-import 'package:cellar/src/core/write_options.dart';
+import 'package:cellar/src/contract/capabilities/age_stamper.dart';
+import 'package:cellar/src/contract/capabilities/object_materializer.dart';
+import 'package:cellar/src/contract/capabilities/object_verifier.dart';
+import 'package:cellar/src/contract/capabilities/other_writers.dart';
+import 'package:cellar/src/contract/capabilities/storage_persistence.dart';
+import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/metadata_validation.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart';
+import 'package:meta/meta.dart';
 
 /// Clears the whole store of [backend] for `Cellar.clearBucket` and
 /// `Lifecycle.clearOnOpen`: every object and the whole reserved space,
@@ -88,6 +88,12 @@ class StorageScope {
   /// cellar placed that bucket under its cache root; such a bucket takes no
   /// volume (see [Volumes.create]).
   StorageScope(this._backend, {this.keyPrefix, this.cacheRootBucket});
+
+  late final ScopeMetadata _metadataChanges = ScopeMetadata(
+    forCaller: _forCaller,
+    backendKey: backendKey,
+    backend: _backend,
+  );
   final StorageBackend _backend;
 
   /// Optional tenant prefix applied to every key. Null = no prefix.
@@ -146,7 +152,7 @@ class StorageScope {
     final inner = _backend.capabilities.storedBytes;
     if (inner == null) return null;
     final p = keyPrefix;
-    return _ScopedStoredBytes(inner, p == null ? '' : '$p/');
+    return ScopedStoredBytes(inner, p == null ? '' : '$p/');
   }
 
   /// What the backend knows of other instances that change its store, or null
@@ -173,10 +179,10 @@ class StorageScope {
 
   /// Reads the stored bytes of the scoped key once and compares them with the
   /// checksum kept with the object. Throws [CapabilityMissingError] for
-  /// `verifier` when the backend keeps no checksums. On the filesystem a file another program
-  /// rewrote has another modification time than the checksum was kept for,
-  /// and answers [VerifyOutcome.noChecksum]: only damage that leaves the size
-  /// and time as they were is found.
+  /// `verifier` when the backend keeps no checksums. On the filesystem a file
+  /// another program rewrote has another modification time than the checksum
+  /// was kept for, and answers [VerifyOutcome.noChecksum]: only damage that
+  /// leaves the size and time as they were is found.
   Future<VerifyOutcome> verify(String key) {
     validateKey(key);
     final verifier = this.verifier;
@@ -222,20 +228,52 @@ class StorageScope {
 
   /// Strip the tenant prefix off a backend-returned [ObjectInfo], so
   /// results speak the same scope-relative keys callers write with —
-  /// a listed key must round-trip into [read] unchanged. No-op when
-  /// [keyPrefix] is null.
+  /// a listed key must round-trip into [read] unchanged. The names cellar
+  /// keeps are left out of its metadata: the caller never sees them.
   ObjectInfo _unscoped(ObjectInfo info) {
+    final visible = info.copyWith(metadata: withoutCellarNames(info.metadata));
     final p = keyPrefix;
-    if (p == null) return info;
+    if (p == null) return visible;
     final scoped = '$p/';
-    return info.key.startsWith(scoped)
-        ? info.copyWith(key: info.key.substring(scoped.length))
-        : info;
+    return visible.key.startsWith(scoped)
+        ? visible.copyWith(key: visible.key.substring(scoped.length))
+        : visible;
   }
 
   // ══════════════════════════════════════════════════════════════════════════
   // WRITE
   // ══════════════════════════════════════════════════════════════════════════
+
+  /// The one check every call that would CREATE [key] makes before the backend
+  /// is called, the prefix operations and volumes included. Null when there is
+  /// nothing to wait for: the key is within `maxKeyLength`, so the call goes to
+  /// the backend at once, in the order it was made. A longer key is refused
+  /// with `KeyTooLongError`, unless an object already stands under it, found by
+  /// one lookup, so an older build's keys can be overwritten.
+  @internal
+  Future<void>? checkCreatable(String key) {
+    final full = backendKey(key);
+    if (full.length <= maxKeyLength) return null;
+    return _refuseIfNew(full);
+  }
+
+  Future<void> _refuseIfNew(String full) async {
+    if (await _forCaller(() => _backend.exists(full))) return;
+    throw KeyTooLongError(
+      full,
+      length: full.length,
+      limit: maxKeyLength,
+      prefixed: keyPrefix != null,
+    );
+  }
+
+  /// [call] once the check of [key] has passed. Within the limit it is called
+  /// at once, so a backend sees the calls of this scope in the order they were
+  /// made.
+  Future<T> _whenCreatable<T>(String key, Future<T> Function() call) {
+    final check = checkCreatable(key);
+    return check == null ? call() : check.then((_) => call());
+  }
 
   /// Validate [key] and the metadata in [options], apply the prefix, write
   /// [bytes] at the scoped key.
@@ -247,10 +285,13 @@ class StorageScope {
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
   ]) {
-    validateKeyForWrite(key);
+    validateKey(key);
     validateMetadata(options.metadata);
-    return _forCaller(
-      () => _backend.write(backendKey(key), bytes, _stamped(options)),
+    return _whenCreatable(
+      key,
+      () => _forCaller(
+        () => _backend.write(backendKey(key), bytes, _stamped(options)),
+      ),
     );
   }
 
@@ -260,11 +301,17 @@ class StorageScope {
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
   ]) {
-    validateKeyForWrite(key);
+    validateKey(key);
     validateMetadata(options.metadata);
-    return _forCaller(
-      () =>
-          _backend.writeStream(backendKey(key), byteStream, _stamped(options)),
+    return _whenCreatable(
+      key,
+      () => _forCaller(
+        () => _backend.writeStream(
+          backendKey(key),
+          byteStream,
+          _stamped(options),
+        ),
+      ),
     );
   }
 
@@ -327,22 +374,12 @@ class StorageScope {
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
-  }) {
-    validateKeyForWrite(key);
-    validateMetadata(metadata);
-    return _forCaller(
-      () => _backend.replaceMetadata(
-        backendKey(key),
-        contentType: contentType,
-        metadata: metadata,
-        ifMatch: ifMatch,
-      ),
-    );
-  }
-
-  /// How many times [patchMetadata] reads and writes again when another
-  /// change of the object lands between its read and its write.
-  static const int _patchAttempts = 16;
+  }) => _metadataChanges.replaceMetadata(
+    key,
+    contentType: contentType,
+    metadata: metadata,
+    ifMatch: ifMatch,
+  );
 
   /// Change the metadata at the scoped key: the metadata with the names in
   /// [remove] taken out and the entries of [set] put in. The content type
@@ -369,54 +406,12 @@ class StorageScope {
     Iterable<String> remove =
         const {}, // words-ok: Map.remove names the entry a patch deletes
     String? ifMatch,
-  }) async {
-    validateKeyForWrite(key);
-    validateMetadata(set);
-    final conditions = _backend.capabilities.conditions;
-    if (ifMatch != null && !conditions) {
-      throw conditionsMissing(key, _backend.runtimeType.toString());
-    }
-    Future<void> change(ObjectInfo info, {required String? matching}) =>
-        replaceMetadata(
-          key,
-          contentType: info.contentType,
-          metadata: {
-            for (final entry in info.metadata.entries)
-              if (!remove.contains(entry.key)) entry.key: entry.value,
-            ...set,
-          },
-          ifMatch: matching,
-        );
-    if (ifMatch != null) {
-      final info = await head(key);
-      if (info == null || info.etag != ifMatch) {
-        throw PreconditionFailedError(
-          key,
-          expected: ifMatch,
-          actual: info?.etag,
-        );
-      }
-      return change(info, matching: ifMatch);
-    }
-    if (!conditions) {
-      final info = await head(key);
-      if (info == null) throw ObjectNotFoundError(key);
-      return change(info, matching: null);
-    }
-    for (var attempt = 0; attempt < _patchAttempts; attempt++) {
-      final info = await head(key);
-      if (info == null) throw ObjectNotFoundError(key);
-      try {
-        return await change(info, matching: info.etag);
-      } on PreconditionFailedError {
-        // Another change landed after the read: read the object again.
-      }
-    }
-    throw WriteError(
-      key,
-      cause: 'the object kept changing while its metadata was patched',
-    );
-  }
+  }) => _metadataChanges.patchMetadata(
+    key,
+    set: set,
+    remove: remove,
+    ifMatch: ifMatch,
+  );
 
   // ══════════════════════════════════════════════════════════════════════════
   // DELETE
@@ -444,10 +439,10 @@ class StorageScope {
   // LIST
   // ══════════════════════════════════════════════════════════════════════════
 
-  /// Every scoped key under [prefix] (raw string prefix), with its metadata: the
-  /// walk of [listPage] with information. A corrupt encrypted object is listed
-  /// with the size it is stored at, and `encrypted` true: [head] names the
-  /// corruption.
+  /// Every scoped key under [prefix] (raw string prefix), with its metadata:
+  /// the walk of [listPage] with information. A corrupt encrypted object is
+  /// listed with the size it is stored at, and `encrypted` true: [head] names
+  /// the corruption.
   Future<List<ObjectInfo>> list(String prefix) async {
     validatePrefix(prefix);
     final infos = <ObjectInfo>[];
@@ -478,7 +473,10 @@ class StorageScope {
         .map(_unscopedEntry)
         .handleError((Object error, StackTrace stack) {
           if (error is StorageError) {
-            Error.throwWithStackTrace(_callers(error, const {}, this), stack);
+            Error.throwWithStackTrace(
+              ScopeErrors.of(error, const {}, keyPrefix),
+              stack,
+            );
           }
           Error.throwWithStackTrace(error, stack);
         });
@@ -547,7 +545,9 @@ class StorageScope {
   /// takes a new age stamp, as a write does.
   Future<void> copy(String fromKey, String toKey) async {
     validateKey(fromKey);
-    validateKeyForWrite(toKey);
+    validateKey(toKey);
+    final check = checkCreatable(toKey);
+    if (check != null) await check;
     await _forCaller(
       () => _backend.copy(backendKey(fromKey), backendKey(toKey)),
     );
@@ -595,7 +595,9 @@ class StorageScope {
       }
       return;
     }
-    validateKeyForWrite(toKey);
+    validateKey(toKey);
+    final check = checkCreatable(toKey);
+    if (check != null) await check;
     final dest = backendKey(toKey);
     final mover = _backend.capabilities.mover;
     if (mover != null) {
@@ -629,7 +631,9 @@ class StorageScope {
     String toKey,
   ) async {
     validateKey(fromKey);
-    validateKeyForWrite(toKey);
+    validateKey(toKey);
+    final check = dest.checkCreatable(toKey);
+    if (check != null) await check;
     await _forCaller(
       () => _backend.copy(backendKey(fromKey), dest.backendKey(toKey)),
       known: {backendKey(fromKey): fromKey, dest.backendKey(toKey): toKey},
@@ -652,227 +656,6 @@ class StorageScope {
     return this;
   });
 
-  /// Throws the refusal of a volume when this scope's bucket is under the
-  /// cache root. Nothing is checked on the substrate first.
-  @internal
-  void refuseVolume() {
-    final bucket = cacheRootBucket;
-    if (bucket == null) return;
-    throw ArgumentError.value(
-      bucket,
-      'bucket',
-      'is under the cache root, where the system may delete files one at a '
-          'time; a volume needs a bucket outside it',
-    );
-  }
-
-  VolumeHost _volumeHost({String? key}) {
-    final host = _backend.capabilities.volumes;
-    if (host == null) {
-      throw CapabilityMissingError(
-        key: key,
-        capability: 'volumes',
-        backend: _backend.runtimeType.toString(),
-        needed: 'a volume needs a substrate an engine can open in place',
-      );
-    }
-    return host;
-  }
-
-  /// Creates the volume at the scoped key when there is none and answers it;
-  /// nothing is done when it exists. Its `key` is
-  /// scope-relative again, like every other result this scope hands back.
-  @internal
-  Future<Volume> volumeCreate(String key, VolumeForm? form) async {
-    validateKeyForWrite(key);
-    refuseVolume();
-    final host = _volumeHost(key: key);
-    final volume = await _forCaller(
-      () => host.create(backendKey(key), form: form),
-    );
-    return switch (volume) {
-      VolumeDirectory(path: final native) => VolumeDirectory(
-        key: key,
-        path: native,
-      ),
-      VolumeIndexedDb(:final databaseName) => VolumeIndexedDb(
-        key: key,
-        databaseName: databaseName,
-      ),
-      VolumeOpfsDirectory(:final path) => VolumeOpfsDirectory(
-        key: key,
-        path: path,
-      ),
-    };
-  }
-
-  /// The forms this store can host for the scope's bucket.
-  @internal
-  Future<Set<VolumeForm>> volumeForms() async {
-    final host = _volumeHost();
-    return _forCaller(() => host.forms());
-  }
-
-  /// The scoped keys that have a volume and begin with [prefix], sorted.
-  @internal
-  Future<List<String>> volumeKeys(String prefix) async {
-    validatePrefix(prefix);
-    final host = _volumeHost();
-    final found = await _forCaller(() => host.keys(backendPrefix(prefix)));
-    final scoped = keyPrefix == null ? '' : '$keyPrefix/';
-    return [
-      for (final candidate in found)
-        if (candidate.startsWith(scoped)) candidate.substring(scoped.length),
-    ];
-  }
-
-  /// The bytes the volume at the scoped key holds; 0 when it has none.
-  @internal
-  Future<int> volumeSize(String key) async {
-    validateKey(key);
-    final host = _volumeHost(key: key);
-    return _forCaller(() => host.size(backendKey(key)));
-  }
-
-  /// Deletes the volume at the scoped key; none is not an error.
-  @internal
-  Future<void> volumeDelete(String key) async {
-    validateKey(key);
-    final host = _volumeHost(key: key);
-    await _forCaller(() => host.delete(backendKey(key)));
-  }
-
-  /// Copies the volume at [fromKey] to [toKey] in [dest], a scope on a
-  /// host of the same substrate.
-  @internal
-  Future<void> copyVolumeToScope(
-    String fromKey,
-    StorageScope dest,
-    String toKey,
-  ) async {
-    validateKey(fromKey);
-    validateKeyForWrite(toKey);
-    dest.refuseVolume();
-    final sourceHost = _volumeHost(key: fromKey);
-    final destHost = dest._volumeHost(key: toKey);
-    await _forCaller(
-      () => sourceHost.copyTo(
-        backendKey(fromKey),
-        destHost,
-        dest.backendKey(toKey),
-      ),
-      known: {backendKey(fromKey): fromKey, dest.backendKey(toKey): toKey},
-      owner: dest,
-    );
-  }
-
-  /// Moves the volume at [fromKey] to [toKey] in [dest], as
-  /// [copyVolumeToScope] says.
-  @internal
-  Future<void> moveVolumeToScope(
-    String fromKey,
-    StorageScope dest,
-    String toKey,
-  ) async {
-    validateKey(fromKey);
-    validateKeyForWrite(toKey);
-    dest.refuseVolume();
-    final sourceHost = _volumeHost(key: fromKey);
-    final destHost = dest._volumeHost(key: toKey);
-    await _forCaller(
-      () => sourceHost.moveTo(
-        backendKey(fromKey),
-        destHost,
-        dest.backendKey(toKey),
-      ),
-      known: {backendKey(fromKey): fromKey, dest.backendKey(toKey): toKey},
-      owner: dest,
-    );
-  }
-
-  /// Deletes every volume whose scoped key begins with [prefix]. A volume
-  /// that refuses does not stop the rest: the others are removed, and then one
-  /// [VolumeInUseError] names those that stayed. A backend that hosts no
-  /// volumes has none to delete.
-  @internal
-  Future<void> deleteVolumesUnder(String prefix) async {
-    if (_backend.capabilities.volumes == null) return;
-    final refused = <String>[];
-    for (final key in await volumeKeys(prefix)) {
-      try {
-        await volumeDelete(key);
-      } on VolumeInUseError catch (error) {
-        refused.addAll(error.keys);
-      }
-    }
-    if (refused.isNotEmpty) throw VolumeInUseError(refused);
-  }
-
-  // ══════════════════════════════════════════════════════════════════════════
-  // ERRORS NAME THE CALLER'S KEY
-  // ══════════════════════════════════════════════════════════════════════════
-  //
-  // The tenant prefix is how a scope stores keys, and nothing a caller sees.
-  // Every call that reaches the backend runs in [_forCaller] or
-  // [_forCallerStream], which rethrow a [StorageError] that names a key under
-  // the prefix as the same error naming the key the caller wrote. A call that
-  // involves two scopes says which key belongs to which: [known] maps the
-  // backend keys the call used to the caller's, and [owner] is the scope that
-  // strips the prefix off any other key (a conflicting key lives where the
-  // destination does). Errors the scope itself raises name the caller's key
-  // already and never pass through here.
-
-  /// The key the caller wrote for the backend key [backendKey], or null when
-  /// it is not under the prefix of [owner].
-  static String? _callerKey(
-    String backendKey,
-    Map<String, String> known,
-    StorageScope owner,
-  ) {
-    final mapped = known[backendKey];
-    if (mapped != null) return mapped;
-    final prefix = owner.keyPrefix;
-    if (prefix == null || !backendKey.startsWith('$prefix/')) return null;
-    return backendKey.substring(prefix.length + 1);
-  }
-
-  /// [error] naming the caller's keys, or [error] itself when none of its keys
-  /// is under a prefix. The type, the cause and the stack are kept.
-  static StorageError _callers(
-    StorageError error,
-    Map<String, String> known,
-    StorageScope owner,
-  ) {
-    if (error is VolumeInUseError) {
-      return VolumeInUseError([
-        for (final key in error.keys) _callerKey(key, known, owner) ?? key,
-      ]);
-    }
-    final key = error.key;
-    final named = key == null ? null : _callerKey(key, known, owner);
-    if (error is KeyConflictError) {
-      final other = _callerKey(error.conflictsWith, known, owner);
-      if (named == null && other == null) return error;
-      return KeyConflictError(
-        named ?? key ?? '',
-        conflictsWith: other ?? error.conflictsWith,
-      );
-    }
-    return named == null ? error : rekeyed(error, named);
-  }
-
-  /// [error] naming the caller's key, or [error] itself when its key is null
-  /// or not under a prefix.
-  static CapabilityMissingError _callersCapability(
-    CapabilityMissingError error,
-    Map<String, String> known,
-    StorageScope owner,
-  ) {
-    final key = error.key;
-    final named = key == null ? null : _callerKey(key, known, owner);
-    return named == null ? error : rekeyedCapability(error, named);
-  }
-
   /// Runs [call], a call to the backend, so that an error it throws names the
   /// caller's keys. With no prefix on either scope there is nothing to map
   /// and [call] runs as it is.
@@ -883,25 +666,7 @@ class StorageScope {
   }) {
     final scope = owner ?? this;
     if (keyPrefix == null && scope.keyPrefix == null) return call();
-    return _mapErrors(call, known, scope);
-  }
-
-  static Future<T> _mapErrors<T>(
-    Future<T> Function() call,
-    Map<String, String> known,
-    StorageScope owner,
-  ) async {
-    try {
-      return await call();
-    } on StorageError catch (error, stack) {
-      final named = _callers(error, known, owner);
-      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
-      Error.throwWithStackTrace(named, stack);
-    } on CapabilityMissingError catch (error, stack) {
-      final named = _callersCapability(error, known, owner);
-      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
-      Error.throwWithStackTrace(named, stack);
-    }
+    return ScopeErrors.map(call, known, scope.keyPrefix);
   }
 
   /// [source], with the errors it throws, at any point of the stream, naming
@@ -911,27 +676,7 @@ class StorageScope {
     Map<String, String> known,
   ) {
     if (keyPrefix == null) return source;
-    return _mapStreamErrors(source, known, this);
-  }
-
-  static Stream<List<int>> _mapStreamErrors(
-    Stream<List<int>> source,
-    Map<String, String> known,
-    StorageScope owner,
-  ) async* {
-    try {
-      await for (final chunk in source) {
-        yield chunk;
-      }
-    } on StorageError catch (error, stack) {
-      final named = _callers(error, known, owner);
-      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
-      Error.throwWithStackTrace(named, stack);
-    } on CapabilityMissingError catch (error, stack) {
-      final named = _callersCapability(error, known, owner);
-      if (identical(named, error)) Error.throwWithStackTrace(error, stack);
-      Error.throwWithStackTrace(named, stack);
-    }
+    return ScopeErrors.mapStream(source, known, keyPrefix);
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -995,50 +740,5 @@ class StorageScope {
         privateCopy: privateCopy,
       ),
     );
-  }
-}
-
-/// The reports of [_inner] that concern the keys under [_scoped] (the scope's
-/// key prefix and its slash, or nothing), with that prefix stripped, and none
-/// that concerns a record.
-final class _ScopedStoredBytes implements StoredBytesReporter {
-  _ScopedStoredBytes(this._inner, this._scoped);
-
-  final StoredBytesReporter _inner;
-  final String _scoped;
-
-  @override
-  void Function() listen(void Function(StoredBytesReport report) onReport) {
-    return _inner.listen((report) {
-      switch (report) {
-        case StoredBytesChanged():
-          if (report.key.startsWith(_scoped) && !isStateKey(report.key)) {
-            onReport(
-              StoredBytesChanged(
-                report.key.substring(_scoped.length),
-                before: report.before,
-                after: report.after,
-              ),
-            );
-          }
-        case StoredBytesChanging():
-          if (report.key.startsWith(_scoped) && !isStateKey(report.key)) {
-            onReport(
-              StoredBytesChanging(
-                report.key.substring(_scoped.length),
-                before: report.before,
-              ),
-            );
-          }
-        case StoredBytesUnknown():
-          if (report.prefix.startsWith(_scoped)) {
-            onReport(
-              StoredBytesUnknown(report.prefix.substring(_scoped.length)),
-            );
-          } else if (_scoped.startsWith(report.prefix)) {
-            onReport(const StoredBytesUnknown(''));
-          }
-      }
-    });
   }
 }

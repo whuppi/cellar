@@ -4,8 +4,8 @@ library;
 
 import 'dart:js_interop';
 
-import 'package:cellar/cellar.dart' show Cellar, StoragePersistence;
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart' show Cellar, StoragePersistence;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 

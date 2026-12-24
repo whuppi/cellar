@@ -5,10 +5,10 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/cellar/lifecycle_runner.dart';
-import 'package:cellar/src/core/clock.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/foundation/clock.dart';
 import 'package:test/test.dart';
 
 import '../harness/in_memory_backend.dart';
@@ -124,6 +124,8 @@ final class _RacingBackend extends ForwardingBackend {
       leftovers: c.leftovers,
       ageStamps: stamps,
       clearer: null,
+      keyLocks: null,
+      storeAccess: null,
     );
   }
 }

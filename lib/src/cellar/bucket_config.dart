@@ -1,12 +1,12 @@
-import 'package:cellar/src/cellar/lifecycle.dart';
-import 'package:cellar/src/core/durability.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/contract/durability.dart';
 
 /// Configuration for a bucket in `Cellar`.
 ///
-/// A bucket is a named, logically-separated section of storage. Each
-/// bucket may have an optional [Lifecycle] policy controlling eviction,
-/// an `excludeFromBackup` flag saying whether the system's backup leaves it out, and a
-/// [Durability] level controlling what a power cut may take back.
+/// A bucket is a named, logically-separated section of storage. Each bucket may
+/// have an optional [Lifecycle] policy controlling eviction, an
+/// `excludeFromBackup` flag saying whether the system's backup leaves it out,
+/// and a [Durability] level controlling what a power cut may take back.
 ///
 /// ```dart
 /// BucketConfig()                                              // permanent, backed up
@@ -32,9 +32,10 @@ class BucketConfig {
 
   /// Whether the system's backup must leave this bucket's contents out.
   ///
-  /// Default `false`: the bucket is kept in the system's backup, as user data is
-  /// expected to be. Set `true` for buckets that hold regenerable data (a cache,
-  /// scratch, downloaded models) so they do not use up the user's backup quota.
+  /// Default `false`: the bucket is kept in the system's backup, as user data
+  /// is expected to be. Set `true` for buckets that hold regenerable data (a
+  /// cache, scratch, downloaded models) so they do not use up the user's backup
+  /// quota.
   ///
   /// Where the system cannot leave a bucket out, `onNotice` says so once, since
   /// the system may back the bucket up anyway. A bucket placed under
@@ -76,25 +77,17 @@ class BucketConfig {
   /// stored bytes, so that damage to them can be noticed: by `Cellar.verify`,
   /// and by every whole read when [verifyReads] is set.
   ///
-  /// A CRC-32 detects damage: a bad sector, a write the disk tore. On the
-  /// filesystem the checksum belongs to the body that the object's metadata
-  /// file names by size and modification time, so only damage that leaves
-  /// both as they were is found; a file another program rewrote has another
-  /// time, is that program's object, and verifies as `noChecksum`. Over
-  /// IndexedDB and any chunked store any changed chunk record is found. It
-  /// does not say who wrote the bytes or whether two
-  /// objects are equal, and it is no defence against a person who changes
+  /// A CRC-32 detects damage: a bad sector, a write the disk tore, a file that
+  /// another program rewrote. It does not say who wrote the bytes or whether
+  /// two objects are equal, and it is no defence against a person who changes
   /// them: cellar offers no content digest, since the digest of an
   /// encrypted object's plaintext kept beside it would say what the object
   /// is. In an encrypted bucket the checksum is of the stored ciphertext,
   /// which the encryption layer's own MACs check as well on every read.
   ///
-  /// **Cost.** Every byte written is walked once for the checksum. On the
-  /// filesystem the checksum lives in the object's metadata file, so an
-  /// object with no content type and no metadata also gets that file: one
-  /// more small file, with its own temp, flush and rename, for each such
-  /// object. On IndexedDB and any chunked store it is one more entry of the
-  /// manifest record, at no further cost.
+  /// **Cost.** Every byte written is walked once for the checksum. It is
+  /// one more entry of the small record every object has, at no further
+  /// cost.
   ///
   /// A bucket that turns this on later has older objects without a checksum
   /// (`VerifyOutcome.noChecksum` until they are written again); one that
@@ -112,7 +105,7 @@ class BucketConfig {
   /// `readRange` and `materialize` are not checked: a handle is a link, a
   /// descriptor or a file the caller reads by itself, and nothing passes
   /// through cellar. Allowed without [checksum]: it then checks whatever has
-  /// a checksum (on the filesystem, objects that have metadata).
+  /// a checksum.
   final bool verifyReads;
 }
 

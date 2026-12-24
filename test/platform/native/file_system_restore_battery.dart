@@ -5,7 +5,7 @@
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' hide FileSystemBackend;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
@@ -13,7 +13,26 @@ import '../../harness/whole_second_disk.dart';
 
 Uint8List _text(String s) => Uint8List.fromList(s.codeUnits);
 
-void registerFileSystemRestoreTests() {
+/// The base as the backend is given it, the cellar form of it for the paths
+/// the battery expects, and the style of the run; set by each group's setUp.
+String _storeArg = '/s';
+String _store = '/s';
+bool _windows = false;
+
+/// Registers the restore battery in the style given.
+void registerFileSystemRestoreTests({bool windowsStyle = false}) {
+  final style = windowsStyle ? 'Windows style' : 'POSIX style';
+  group('restore, $style', () {
+    setUp(() {
+      _storeArg = windowsStyle ? r'C:\Users\x\s' : '/s';
+      _store = windowsStyle ? 'C:/Users/x/s' : '/s';
+      _windows = windowsStyle;
+    });
+    _restoreTests();
+  });
+}
+
+void _restoreTests() {
   group('R2: the clock never goes below what a key holds', () {});
 
   group(
@@ -24,9 +43,10 @@ void registerFileSystemRestoreTests() {
         'another writer',
         () async {
           final disk = VolatileFileSystem(
+            windowsStyle: _windows,
             now: () => DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456),
           );
-          final store = fileSystemBackendWithSeams('/s', os: disk);
+          final store = fileSystemBackendWithSeams(_storeArg, os: disk);
           await store.write('k', _text('aaaaaaaa'));
           final v1 = (await store.head('k'))!.etag;
           disk.remount();
@@ -43,9 +63,10 @@ void registerFileSystemRestoreTests() {
         'same key read before it',
         () async {
           final disk = VolatileFileSystem(
+            windowsStyle: _windows,
             now: () => DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456),
           );
-          final store = fileSystemBackendWithSeams('/s', os: disk);
+          final store = fileSystemBackendWithSeams(_storeArg, os: disk);
           final seen = <String, String>{};
           Future<void> read(String content) async {
             final info = (await store.head('k'))!;
@@ -82,9 +103,10 @@ void registerFileSystemRestoreTests() {
         'after a remount metadata is kept, and a clear keeps the sidecar',
         () async {
           final disk = VolatileFileSystem(
+            windowsStyle: _windows,
             now: () => DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456),
           );
-          final store = fileSystemBackendWithSeams('/s', os: disk);
+          final store = fileSystemBackendWithSeams(_storeArg, os: disk);
           await store.write(
             'k',
             _text('aaaaaaaa'),
@@ -93,7 +115,7 @@ void registerFileSystemRestoreTests() {
           disk.remount();
           expect((await store.head('k'))!.metadata, {'a': 'b'});
           await store.replaceMetadata('k', metadata: const {});
-          expect(await disk.fileExists('/s/k.meta.json'), isTrue);
+          expect(await disk.fileExists('$_store/k.meta.json'), isTrue);
         },
       );
     },
@@ -106,9 +128,10 @@ void registerFileSystemRestoreTests() {
         void Function(VolatileFileSystem disk) restore,
       ) async {
         final disk = VolatileFileSystem(
+          windowsStyle: _windows,
           now: () => DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456),
         );
-        final store = fileSystemBackendWithSeams('/s', os: disk);
+        final store = fileSystemBackendWithSeams(_storeArg, os: disk);
         await store.write(
           'with',
           _text('aaaaaaaa'),
@@ -119,7 +142,7 @@ void registerFileSystemRestoreTests() {
         final beforeWithout = (await store.head('without'))!.etag!;
 
         restore(disk);
-        final restored = fileSystemBackendWithSeams('/s', os: disk);
+        final restored = fileSystemBackendWithSeams(_storeArg, os: disk);
         expect((await restored.head('with'))!.metadata, {'a': 'b'});
         expect((await restored.head('without'))!.metadata, isEmpty);
         await expectLater(
@@ -140,7 +163,7 @@ void registerFileSystemRestoreTests() {
         );
 
         await restored.replaceMetadata('with', metadata: const {});
-        expect(await disk.fileExists('/s/with.meta.json'), isTrue);
+        expect(await disk.fileExists('$_store/with.meta.json'), isTrue);
 
         final seen = <String, String>{};
         for (var i = 0; i < 3; i++) {
@@ -171,19 +194,24 @@ void registerFileSystemRestoreTests() {
   group('checksum: a flipped byte is caught', () {
     Future<void> flipAndRead({required bool restored}) async {
       final disk = VolatileFileSystem(
+        windowsStyle: _windows,
         now: () => DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456),
       );
-      final store = fileSystemBackendWithSeams('/s', os: disk, checksum: true);
+      final store = fileSystemBackendWithSeams(
+        _storeArg,
+        os: disk,
+        checksum: true,
+      );
       await store.write('k', _text('aaaaaaaa'));
       if (restored) disk.remount();
-      final before = await disk.statFile('/s/k');
-      final bytes = Uint8List.fromList(await disk.readFile('/s/k'));
+      final before = await disk.statFile('$_store/k');
+      final bytes = Uint8List.fromList(await disk.readFile('$_store/k'));
       bytes[0] = bytes[0] ^ 0x01;
-      await disk.writeFile('/s/k', bytes);
-      await disk.setModified('/s/k', before!.modified);
+      await disk.writeFile('$_store/k', bytes);
+      await disk.setModified('$_store/k', before!.modified);
       await expectLater(
         fileSystemBackendWithSeams(
-          '/s',
+          _storeArg,
           os: disk,
           checksum: true,
           verifyReads: true,

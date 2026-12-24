@@ -1,17 +1,17 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/src/testing/list_all.dart';
-import 'package:test/test.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/core/reserved_metadata.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show runEncryptedOpening;
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:test/test.dart';
 
+import '../harness/fake_encryptor.dart';
 import '../harness/faulty_backend.dart';
 import '../harness/hold.dart';
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/step_log.dart';
 
@@ -42,6 +42,24 @@ final class _SameTimeReplacements extends ForwardingBackend {
   }
 }
 
+/// A store whose [readStream] fills one buffer again for each chunk it yields.
+final class _RefillsItsBuffer extends ForwardingBackend {
+  _RefillsItsBuffer(super.inner);
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    final body = await inner.read(key);
+    final buffer = Uint8List(100);
+    for (var at = 0; at < body.length; at += buffer.length) {
+      final end = at + buffer.length < body.length
+          ? at + buffer.length
+          : body.length;
+      buffer.setRange(0, end - at, body, at);
+      yield Uint8List.sublistView(buffer, 0, end - at);
+    }
+  }
+}
+
 /// A store whose first [readRange] runs [_replace] before it reads: the
 /// object is replaced between a listing's first look at it and its header read.
 final class _ReplacesOnFirstRange extends ForwardingBackend {
@@ -65,6 +83,33 @@ final class _ReplacesOnFirstRange extends ForwardingBackend {
 }
 
 void runEncryptedBattery() {
+  group('the names of cellar that a layer above keeps', () {
+    for (final name in [metaCrc32, metaRemoved]) {
+      test(
+        '$name is seen in a head and a listing, and can be changed',
+        () async {
+          final backend = EncryptedBackend(
+            inner: InMemoryBackend(),
+            encryptor: FakeEncryptor(),
+            keyResolver: const FixedKeyResolver('names-key'),
+          );
+          await backend.write(
+            'k',
+            Uint8List(3),
+            WriteOptions(metadata: {name: 'a'}),
+          );
+          expect((await backend.head('k'))!.metadata, {name: 'a'});
+          expect((await backend.list('')).single.metadata, {name: 'a'});
+          await backend.replaceMetadata('k', metadata: {name: 'b'});
+          expect((await backend.head('k'))!.metadata, {name: 'b'});
+          await backend.replaceMetadata('k', metadata: const {});
+          expect((await backend.head('k'))!.metadata, isEmpty);
+          await backend.dispose();
+        },
+      );
+    }
+  });
+
   group('EncryptedBackend', () {
     test('a range read straddling a same-size replacement that keeps its time '
         'is not called unchanged', () async {
@@ -81,6 +126,22 @@ void runEncryptedBattery() {
         enc.readRange('a', start: 0, length: 4),
         throwsA(isA<ReadError>()),
       );
+    });
+
+    test('a streamed read over a store that fills one buffer again returns the '
+        'bytes', () async {
+      final backend = EncryptedBackend(
+        inner: _RefillsItsBuffer(InMemoryBackend()),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      final data = Uint8List.fromList([
+        for (var i = 0; i < 1000; i++) (i * 7 + i ~/ 256) & 0xFF,
+      ]);
+      await backend.write('k', data);
+      final got = BytesBuilder();
+      await backend.readStream('k').forEach(got.add);
+      expect(got.takeBytes(), data);
     });
 
     test('a range read of an unchanged object returns its bytes', () async {

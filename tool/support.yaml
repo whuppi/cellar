@@ -59,14 +59,15 @@ claims:
   - { target: "Android WebView", range: webview-android }
 
 seams:
-  web:    [lib/src/backends/indexed_db, lib/src/event_loop]
+  web:    [lib/src/backends/indexed_db, lib/src/foundation/event_loop]
   native: [lib/src/backends/file_system/os]
   runs_on:
-    - { files: [lib/src/backends/file_system/os/windows_file_system_os.dart], systems: [windows] }
-    - { files: [lib/src/backends/file_system/os/apple_backup_exclusion.dart], systems: [ios, macos] }
-    - { files: [lib/src/backends/file_system/os/macos_file_system_os.dart], systems: [macos] }
-    - { files: [lib/src/backends/file_system/os/ios_file_system_os.dart], systems: [ios] }
-    - { files: ["lib/src/backends/file_system/os/posix_*.dart"], systems: [android, ios, linux, macos] }
+    - { files: [lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart, lib/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart], systems: [windows] }
+    - { files: [lib/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart], systems: [ios, macos] }
+    - { files: [lib/src/backends/file_system/os/platform/macos/macos_file_system_os.dart], systems: [macos] }
+    - { files: [lib/src/backends/file_system/os/platform/ios/ios_file_system_os.dart], systems: [ios] }
+    - { files: ["lib/src/backends/file_system/os/shared/unix/unix_*.dart", "lib/src/backends/file_system/os/shared/linux_kernel/*.dart"], systems: [android, ios, linux, macos] }
+    - { files: ["lib/src/backends/file_system/os/shared/darwin/xnu_fcntl_sync.dart", "lib/src/backends/file_system/os/shared/darwin/darwin_errno.dart"], systems: [ios, macos] }
 
 names:
   navigator: Navigator
@@ -96,7 +97,10 @@ extra_calls:
 exceptions:
   - call: [native.__error, native.__errno, native.__errno_location]
     how: ignored
-    why: "looked up only after providesSymbol says the name is there (posix_flush.dart); where it is not, the call takes another path and sets no floor"
+    why: "looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor"
+  - call: [native.fstat$INODE64, native.fstat]
+    how: ignored
+    why: "read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there"
   - call: [FileSystemFileHandle.createWritable, "FileSystemWritableFileStream.*"]
     how: detected
     variant: no-writable-files
@@ -364,8 +368,8 @@ rows:
   - { cell: native/verify-example/linux/x64/floor,  runner: ubuntu-24.04 }
   - { cell: phones/test-device/linux/android/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: phones/test-device/macos/iphone/arm64/pinned,  runner: macos-15 }
-  - { cell: native/test-unit/macos/x64/pinned,     runner: macos-15-intel }
-  - { cell: native/test-unit/macos/x64/floor,      runner: macos-15-intel }
+  - { cell: native/test-unit/macos/x64/pinned,     runner: macos-15-intel, timeout_minutes: 65 }
+  - { cell: native/test-unit/macos/x64/floor,      runner: macos-15-intel, timeout_minutes: 65 }
   - { cell: native/test-unit/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 35 }
   - { cell: native/test-unit/windows/arm64/floor,  runner: windows-11-arm, timeout_minutes: 35 }
   - { cell: native/test-example/macos/x64/pinned,   runner: macos-15-intel }

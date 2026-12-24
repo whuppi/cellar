@@ -7,15 +7,15 @@ library;
 import 'dart:io' show FileSystemException, OSError;
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart' show VolumeHost;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/hold.dart';
-import '../../harness/volatile_file_system.dart';
 import '../../harness/step_log.dart';
+import '../../harness/volatile_file_system.dart';
 
 const _bound = Duration(seconds: 10);
 
@@ -54,13 +54,14 @@ final class _Disk extends VolatileFileSystem {
   Future<StoreLock> lockFile(
     String path, {
     Duration wait = storeLockWait,
+    bool shared = false,
   }) async {
     final action = beforeLockAfterCopy;
     if (action != null && locksHeldAtCopy.isNotEmpty) {
       beforeLockAfterCopy = null;
       await action();
     }
-    return super.lockFile(path, wait: wait);
+    return super.lockFile(path, wait: wait, shared: shared);
   }
 }
 
@@ -183,6 +184,9 @@ void registerFileSystemVolumeConcurrencyTests() {
       await disk.writeFile('/store/.cellar/staging/$dead/f', _bytes(3));
       await disk.createFolder('/store/.cellar/staging/$live');
       await disk.writeFile('/store/.cellar/staging/$live/f', _bytes(3));
+      // The dead owner's file is there and unlocked: the owner is gone.
+      await disk.createFolder('/store/.cellar/owners');
+      await disk.writeFile('/store/.cellar/owners/$deadOwner', _bytes(0));
       final lock = await disk.lockFile('/store/.cellar/owners/$liveOwner');
       addTearDown(lock.release);
       await disk.createFolder('/store/.cellar/trash/0000000000000002');

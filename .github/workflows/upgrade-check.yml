@@ -31,7 +31,7 @@ jobs:
   # CI_ACTIONS_TOKEN.
   shared:
     permissions:
-      issues: read          # reads the open upgrade issues
+      issues: read          # reads the labels the upgrade-pr action checks, never creates one
       contents: write       # pushes the chore/flutter-sdk + chore/lockfiles branches
       pull-requests: write  # opens / edits the upgrade PRs
     uses: whuppi/ci/.github/workflows/upgrade-check.yml@v14.0.0

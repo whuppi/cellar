@@ -7,7 +7,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/core/key_validation.dart' as keys;
+import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:test/test.dart';
 
 import '../harness/fake_encryptor.dart';

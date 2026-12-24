@@ -34,12 +34,10 @@ const _batteryFiles = [
 ];
 
 const _runners = {
-  'test/batteries/ask_law_battery.dart':
-      'test/runners/native_runner_test.dart',
+  'test/batteries/ask_law_battery.dart': 'test/runners/native_runner_test.dart',
   'test/platform/native/ask_law_battery.dart':
       'test/runners/native_file_system_runner_test.dart',
-  'test/platform/web/ask_law_battery.dart':
-      'test/runners/web_runner_test.dart',
+  'test/platform/web/ask_law_battery.dart': 'test/runners/web_runner_test.dart',
 };
 
 const _builtByCaller = {'Cellar'};
@@ -256,10 +254,11 @@ Map<String, List<String>> _testValues(Set<String> asks) {
 String _literalText(Expression expression) {
   final value = switch (expression) {
     SimpleStringLiteral() => expression.value,
-    AdjacentStrings() => expression.strings
-        .whereType<SimpleStringLiteral>()
-        .map((s) => s.value)
-        .join(),
+    AdjacentStrings() =>
+      expression.strings
+          .whereType<SimpleStringLiteral>()
+          .map((s) => s.value)
+          .join(),
     _ => expression.toSource(),
   };
   return value.replaceFirst(RegExp(r'^ask:\s*'), '').trim();
@@ -303,9 +302,7 @@ class _ValuesVisitor extends RecursiveAstVisitor<void> {
         values = args[1].argumentExpression;
       }
       if (ask != null && values is ListLiteral) {
-        out[ask] = [
-          for (final element in values.elements) element.toSource(),
-        ];
+        out[ask] = [for (final element in values.elements) element.toSource()];
       }
     }
     super.visitMethodInvocation(node);
@@ -351,11 +348,7 @@ String _typeValue(String display) {
   return '(null as dynamic)';
 }
 
-String _mutationFor(
-  _Ask ask,
-  List<String>? testValues,
-  String? targetType,
-) {
+String _mutationFor(_Ask ask, List<String>? testValues, String? targetType) {
   String safe(String value) {
     final text = value.trim();
     if (text == 'null') return 'null as dynamic';
@@ -396,10 +389,7 @@ final class _Library {
 Set<Element> targetKeys(Element target) {
   if (target is FieldElement) {
     final getter = target.getter;
-    return {
-      target.baseElement,
-      if (getter != null) getter.baseElement,
-    };
+    return {target.baseElement, if (getter != null) getter.baseElement};
   }
   return {target.baseElement};
 }
@@ -416,13 +406,14 @@ Element? _targetElement(FormalParameter p) {
 /// Every identifier read in lib/, by the element it resolves to.
 Future<_Library> _scanLibrary(String root) async {
   final lib = '$root/lib';
-  final paths = Directory(lib)
-      .listSync(recursive: true)
-      .whereType<File>()
-      .map((f) => f.path)
-      .where((p) => p.endsWith('.dart'))
-      .toList()
-    ..sort();
+  final paths =
+      Directory(lib)
+          .listSync(recursive: true)
+          .whereType<File>()
+          .map((f) => f.path)
+          .where((p) => p.endsWith('.dart'))
+          .toList()
+        ..sort();
   final collection = AnalysisContextCollection(includedPaths: [lib]);
   final units = <String, ResolvedUnitResult>{};
   final reads = <Element, List<_ReadSite>>{};
@@ -501,9 +492,7 @@ class _ReadCollector extends RecursiveAstVisitor<void> {
 }
 
 String _runnerFor(String ask) {
-  final pattern = RegExp(
-    "'ask: ${RegExp.escape(ask)}(?:'| \\()",
-  );
+  final pattern = RegExp("'ask: ${RegExp.escape(ask)}(?:'| \\()");
   for (final path in _batteryFiles) {
     if (!File(path).existsSync()) continue;
     if (pattern.hasMatch(File(path).readAsStringSync())) {
@@ -629,20 +618,16 @@ Future<void> main(List<String> args) async {
 
       final runner = _runnerFor(ask.name);
       final pattern = RegExp.escape('ask: ${ask.name}');
-      final process = await Process.start(
-        dart,
-        [
-          'test',
-          runner,
-          '--timeout=1x',
-          '-p',
-          'vm',
-          '--concurrency=1',
-          '--name',
-          pattern,
-        ],
-        workingDirectory: temp.path,
-      );
+      final process = await Process.start(dart, [
+        'test',
+        runner,
+        '--timeout=1x',
+        '-p',
+        'vm',
+        '--concurrency=1',
+        '--name',
+        pattern,
+      ], workingDirectory: temp.path);
       final out = StringBuffer();
       final err = StringBuffer();
       final outDone = process.stdout
@@ -671,15 +656,7 @@ Future<void> main(List<String> args) async {
           : code == 0
           ? 'survived'
           : 'killed';
-      results.add(
-        _Result(
-          ask.name,
-          replacement,
-          total,
-          patched.length,
-          state,
-        ),
-      );
+      results.add(_Result(ask.name, replacement, total, patched.length, state));
       stdout.writeln(
         '${ask.name}\t${state.split('\n').first}\t$replacement\t'
         '$total reads in ${patched.length} files',

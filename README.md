@@ -114,7 +114,7 @@ Same code on every platform: native lands in real files under the app's private 
 1. **Construct** — `Cellar(...)`. Synchronous. Validates the configuration, stores it. No IO.
 2. **Open** — `await cellar.open()`. Creates bucket directories, applies OS attributes (backup exclusion), sweeps Windows tombstones, runs `clearOnOpen` rules, starts the lifecycle timer. Idempotent.
 3. **Use** — every data method, all async.
-4. **Dispose** — `await cellar.dispose()`. Stops the timer, disposes the backends it built. A disposed cellar can't be opened again — construct a new one.
+4. **Dispose** — `await cellar.dispose()`. Stops the lifecycle, finishes what runs, disposes the backends it built. A disposed cellar can't be opened again — construct a new one.
 
 Operations before `open()` or after `dispose()` throw `StateError` — the lifecycle can't be half-entered.
 
@@ -128,9 +128,11 @@ Two organizational concepts. Everything else is a feature attached to them.
 
 ### Keys
 
-Keys are a grammar, not file paths: `/`-separated segments of `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No traversal, no leading/trailing or doubled `/`, nothing Windows-unsafe. The same key works on every backend, and `validateKey` / `validatePrefix` are exported so you can pre-check user input.
+Keys are a grammar, not file paths: `/`-separated segments of `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No traversal, no leading/trailing or doubled `/`, nothing Windows-unsafe. The same key works on every backend, and `validateKey` / `validatePrefix` are exported so you can pre-check user input. Letter case counts on every platform: `photos/a` and `Photos/a` are two objects. The file that holds an object has a name that cellar makes from the key, so never build a file path from a key: `materialize` gives you a path that other code can open.
 
-Two more rules apply to a write, and they are the same on every platform. A segment may not end in `.meta.json` or contain `.cellar_write.` or `.cellar_tombstone.`, because on the filesystem cellar keeps its own files under those names (`InvalidKeyError`). And a key cannot be both an object and a folder of other objects: while `albums/summer` is an object, `albums/summer/1` is refused, and the other way round (`KeyConflictError`, naming both keys). An object lives at its key's path, and a path is a file or a folder, never both. Overwriting is fine, a key is free again after you delete the object in the way, and a web store that an earlier version filled with both keys keeps working for both.
+Two more rules apply to every key, and they are the same on every platform. A segment may not end in `.meta.json` or contain `.cellar_write.` or `.cellar_tombstone.`, because on the filesystem cellar keeps its own files under those names, so every operation that takes a key refuses such a key with `InvalidKeyError`, reads and deletes included. A key with one of these segments is not a key. And a key cannot be both an object and a folder of other objects: while `albums/summer` is an object, `albums/summer/1` is refused, and the other way round (`KeyConflictError`, naming both keys). An object lives at its key's path, and a path is a file or a folder, never both. Overwriting is fine, a key is free again after you delete the object in the way, and a web store that an earlier version filled with both keys keeps working for both.
+
+A key may have at most 320 characters, counted as the key the backend is given, a scope's prefix included, and the same on every platform. A call that would create a longer key is refused before anything is written, with `KeyTooLongError` (a kind of `InvalidKeyError` that names the key, its length and the limit): a write, a streamed write, a copy or move onto it, a volume, and a prefix copy or move whose one destination (an object or a volume) is too long, which moves nothing. A metadata change of a key that does not exist stays `ObjectNotFoundError`. Reads, listings, deletes and the source of a copy or move are never refused, and an object an older build stored under a longer key can still be overwritten. 320 characters fit every system when the bucket's folder is at most 250 characters long. A longer folder can make macOS refuse a key, with the same error; Windows takes about 32,000 characters for a whole path, so it does not.
 
 Listing and bulk deletion use **raw string prefixes**, S3-style: `list('photos')` matches `photos/a` *and* `photos_old/b` — end with `/` to scope to a pseudo-directory.
 
@@ -166,7 +168,7 @@ await cellar.clearBucket('image_cache');                        // one atomic cl
 One string stamps a namespace onto every key in the cellar — per-user data, test isolation, migration prefixes:
 
 ```dart
-final cellar = Cellar(name: 'my_app', roots: myRoots, keyPrefix: 'user/\$uid');
+final cellar = Cellar(name: 'my_app', roots: myRoots, keyPrefix: 'user/$uid');
 
 await cellar.write('photos/cat', bytes);   // stored at user/<uid>/photos/cat
 final all = await cellar.list('');         // keys come back scope-relative: photos/cat
@@ -184,13 +186,51 @@ They're different axes. **Buckets** divide data by *kind* — what rules it live
 One cellar has one `keyPrefix`; all its buckets share it. Need multiple namespaces alive at once — per-user data AND device-wide data? Open multiple cellars; each is its own closed universe, and there's no API that can accidentally cross tenants:
 
 ```dart
-final accountCellar = Cellar(name: 'my_app', roots: myRoots, keyPrefix: 'user/\$uid');
+final accountCellar = Cellar(name: 'my_app', roots: myRoots, keyPrefix: 'user/$uid');
 final deviceCellar = Cellar(name: 'my_app_device', roots: myRoots);
 ```
 
 The one crossover: `clearBucket` ignores the prefix — clearing is a bucket-level operation, across all tenants. Per-tenant deletion is `deletePrefix('')`, which honors it. Cross-namespace transfers aren't built in — stream-read from one cellar, stream-write to the other.
 
 </details>
+
+---
+
+## When your app is open in two tabs
+
+On the web, a new build of your app may need to upgrade the store while an older build still has it open in another tab. The browser then makes the new tab wait until that tab closes or reloads, and cellar cannot end that wait. What holds the store is usually an older build; a tab that hangs looks the same.
+
+1. Listen to `storeAccessChanges` before you call `open()`, and show your first screen before you await `open()`. In Flutter, a `StreamBuilder` on `storeAccessChanges` can show a notice while `storeAccess` is `heldByOlderBuild`, and delete it when it is `free`.
+2. By default `open()` waits ten seconds, then throws `StoreHeldError`. Nothing was changed, and the same call succeeds once the hold ends. Pass `heldStoreWait: null` to wait without a limit instead.
+3. When `storeAccess` is `supersededByNewerBuild`, this tab runs an older build, and every call throws `IncompatibleStoreError`. Reload the page.
+4. A reload must fetch the new build. Serve `index.html` and `flutter_bootstrap.js` with a `Cache-Control` header that makes the browser check them on every load, as [Flutter's web FAQ](https://docs.flutter.dev/platform-integration/web/faq) shows.
+
+<!-- readme-drift: lib/old_tab.dart -->
+```dart
+import 'dart:async';
+
+import 'package:cellar/cellar.dart';
+
+final cellar = Cellar(name: 'app');
+
+void main() {
+  // Show the first screen first; the store opens behind it.
+  unawaited(openStore());
+}
+
+Future<void> openStore() async {
+  while (true) {
+    try {
+      await cellar.open();
+      return;
+    } on StoreHeldError {
+      await cellar.storeAccessChanges.firstWhere(
+        (access) => access != StoreAccess.heldByOlderBuild,
+      );
+    }
+  }
+}
+```
 
 ---
 
@@ -223,15 +263,16 @@ Every call, by the need it serves. A cost names what is spent; a claim that stat
 | clear a bucket | `clearBucket(bucket)` |  | C3 |
 | copy | `copy(from, to, {bucket, toBucket, ifAbsent}); copyPrefix(fromPrefix, toPrefix, {bucket, toBucket})` |  | C4 |
 | move or rename | `move(from, to, {bucket, toBucket, ifAbsent}); movePrefix(fromPrefix, toPrefix, {bucket, toBucket}); moveBucket(fromBucket:, toBucket:, filter:)` |  | C5 |
-| change only if nobody else did | `ifAbsent and ifMatch on write, writeStream, metadata changes, delete, copy, move and WriteSession.complete` | checked inside the commit, with no separate round trip | C6 |
+| change only if nobody else did | `ifAbsent and ifMatch on write, writeStream, metadata changes, delete, copy and move` | checked inside the commit, with no separate round trip | C6 |
 | a place an engine opens and rewrites | `volumes.create(key, {bucket, form}), forms, list, size, delete, copy, move -> Volume` |  | V1 |
-| keep a bucket within limits | `BucketConfig(lifecycle: Lifecycle(...)): maxBytes, maxAge, writeSessionMaxAge, canEvict, onEvicted, ...` |  | K1 |
+| keep a bucket within limits | `BucketConfig(lifecycle: Lifecycle(...)): maxBytes, maxAge, canEvict, onEvicted, ...` |  | K1 |
 | apply the rules now | `runLifecycle({bucket})` |  | K2 |
 | get down to a size now | `shrinkTo(bytes, {bucket})` |  | K3 |
 | encrypt at rest with my own cipher | `CellarEncryption(encryptor:, keyResolver:); encrypt: on a write` |  | E1 |
 | how hard a commit is flushed | `Durability.relaxed, Durability.strict` |  | D1 |
 | make, open and close a store | `Cellar(name:, roots:, buckets:); Cellar.withBackends(backends); open(); dispose(); isOpen` |  | A1 |
 | check a key or metadata before use | `validateKey, validatePrefix, validateMetadata` |  | A2 |
+| tell that a store is held by an older tab, and stop waiting for it | `Cellar.storeAccess, Cellar.storeAccessChanges` |  | H1 |
 | tell failures apart | `StorageError and its subtypes; CapabilityMissingError` |  | A3 |
 <!-- needs:end -->
 
@@ -256,10 +297,11 @@ await cellar.write(
 final info = await cellar.head('docs/report');   // size, type, metadata, lastModified
 final all = await cellar.list('docs/');          // ObjectInfo per key, body-free
 await cellar.copy('docs/report', 'docs/report_backup');
-await cellar.deletePrefix('docs/');              // bulk delete by prefix
 
 // Change metadata only: bytes and content type stay.
 await cellar.patchMetadata('docs/report', set: {'v': '3'}, remove: ['source']);
+
+await cellar.deletePrefix('docs/');              // bulk delete by prefix
 ```
 
 `head` returns `null` for an absent key; `ObjectInfo.lastModified` is non-null on every backend, and `ObjectInfo.encrypted` says whether the object is stored encrypted.
@@ -368,7 +410,7 @@ while (true) {
 
 `ifAbsent: true` writes only to a key that holds no object, which makes a write "create once". `delete` and `replaceMetadata` take `ifMatch` too, and `patchMetadata` retries by itself, so two patches of one object at once both land. A condition that does not hold throws `PreconditionFailedError` with the `expected` and `actual` etags and leaves the object as it was.
 
-The check is part of the commit, so it is exact against every isolate and process that uses the folder, and against every tab of the browser that uses the database. It is there on the native filesystem, on IndexedDB, on the chunk layer over a backend that has it, and on an encryption layer over any of them. On a backend of your own that offers none, `etag` is null and a conditional call throws `CapabilityMissingError` before it changes anything; read `backend.capabilities.conditions` to know.
+The check is part of the commit, so it is exact against every isolate and process that uses the folder, and against every tab of the browser that uses the database. It is there on the native filesystem, on IndexedDB, on a part store, and on an encryption layer over any of them. On a backend of your own that offers none, `etag` is null and a conditional call throws `CapabilityMissingError` before it changes anything; read `backend.capabilities.conditions` to know.
 
 **Changing several objects as one step.** Write the new objects under new keys, then switch one small object that names them, with an `ifMatch` write. Readers read the small object first and follow it, so they see the old set or the new one, never a mix:
 
@@ -405,9 +447,9 @@ final outcome = await cellar.verify('docs/a.pdf');
 // none. A mismatch throws CorruptedObjectError.
 ```
 
-`checksum` stores the CRC-32 of every object's stored bytes. On the filesystem every object already has a metadata file, which holds the CRC, so the checksum adds no file; on IndexedDB it is one more entry in the object's manifest. Every byte written is also walked once. `verifyReads` checks every whole `read` and `readStream` against the checksum: a read throws `CorruptedObjectError`, and a stream ends with it after it has delivered its bytes. `readRange` and `materialize` are not checked, because nothing passes through cellar when a caller reads a handle. A bucket that turns `checksum` on later has older objects with no checksum until they are written again, and one that turns it off keeps what is stored.
+`checksum` stores the CRC-32 of every object's stored bytes. On the filesystem every object already has a metadata file, which holds the CRC, so the checksum adds no file; on IndexedDB it is one more entry in the object's record. Every byte written is also walked once. `verifyReads` checks every whole `read` and `readStream` against the checksum: a read throws `CorruptedObjectError`, and a stream ends with it after it has delivered its bytes. `readRange` and `materialize` are not checked, because nothing passes through cellar when a caller reads a handle. A bucket that turns `checksum` on later has older objects with no checksum until they are written again, and one that turns it off keeps what is stored.
 
-A bucket with `checksum` takes no outside writers. The promise, for every object whose stored entry holds a CRC-32: a whole read with `verifyReads`, and `verify`, return the bytes the store committed for that object, or throw `CorruptedObjectError`, whatever any time says. A file that another program rewrote fails that check, on the filesystem as on every other store, and `verify` reports it as corrupted, never as `noChecksum`. To change such an object, write it through the store. Over IndexedDB and any chunked store, any changed chunk record is caught.
+A bucket with `checksum` takes no outside writers. The promise, for every object whose stored entry holds a CRC-32: a whole read with `verifyReads`, and `verify`, return the bytes the store committed for that object, or throw `CorruptedObjectError`, whatever any time says. A file that another program rewrote fails that check, on the filesystem as on every other store, and `verify` reports it as corrupted, never as `noChecksum`. To change such an object, write it through the store.
 
 A CRC-32 finds damage. It does not say who wrote the bytes, and it does not say whether two objects are equal, so it is no defence against a person who changes them. Cellar offers no content digest on purpose: a digest of the plaintext kept beside an encrypted object would say what the object is. In an encrypted bucket the checksum is of the ciphertext, which the encryption layer's own MACs check on every read as well.
 
@@ -574,16 +616,16 @@ switch (handle) {
 await handle.dispose();                 // frees temps / revokes the URL
 ```
 
-Decryption is transparent (pass `decrypt: false` for raw ciphertext); `privateCopy: true` gets you a private copy you may modify or delete. On a filesystem the handle is a hard link of the stored file, so nothing is copied. A write, a delete or an eviction of the key does not change what the handle reads, and `dispose()` deletes the link. Do not use the path after `dispose()`. On the web the handle is a Blob URL of a file in the browser's origin private file system, so it reads back at any size; it uses the origin's storage until you call `dispose()`, which revokes the URL and deletes the file. A page that cannot make such a file gets a Blob in memory, which may fail to read above a few hundred megabytes. On Linux and Android, where links are refused, the handle is the path of a file descriptor that cellar keeps open (`/proc/<pid>/fd/<n>`), and it is a snapshot too; `dispose()` closes it. Where the filesystem makes no links on any other system, the handle is the stored file itself and `isSnapshot` is false.
+Decryption is transparent (pass `decrypt: false` for raw ciphertext); `privateCopy: true` gets you a private copy you may modify or delete. On a filesystem the handle is a hard link of the stored file, so nothing is copied. A write, a delete or an eviction of the key does not change what the handle reads, and `dispose()` deletes the link. Do not use the path after `dispose()`. On the web the handle is a Blob URL of the stored bytes, so a large object is not copied there either and it reads back at any size; `dispose()` revokes the URL. On Linux and Android, where links are refused, the handle is the path of a file descriptor that cellar keeps open (`/proc/<pid>/fd/<n>`), and it is a snapshot too; `dispose()` closes it. Where the filesystem makes no links on any other system, the handle is the stored file itself and `isSnapshot` is false.
 
-An encrypted object is different, since native code needs its plaintext: `materialize` writes the decrypted file to disk and keeps it for as long as its handle lives. It goes into `.cellar-plaintext/<bucket>/` under the cache folder of your `roots` (under the `plaintextMaterializer` folder you gave the `EncryptedBackend` of a `Cellar.withBackends` stack), outside the bucket's own folder and out of the system's backup where the system allows it. `dispose()` deletes it, and an `open()` deletes what a crashed process left once that process is gone. Two cellars on one folder each decrypt their own copy. The next `materialize` of the object decrypts it again.
+An encrypted object is different, since native code needs its plaintext: `materialize` writes the decrypted file to disk and keeps it for as long as its handle lives. It goes into `.cellar-plaintext/<bucket>/` under the cache folder of your `roots` (under the `plaintextMaterializer` folder you gave the `EncryptedBackend` of a `Cellar.withBackends` stack), outside the bucket's own folder and out of the system's backup where the system allows it. `dispose()` deletes it, and an `open()` deletes what a crashed process left once that process is gone. Two cellars on one folder each decrypt their own copy. The next `materialize` of the object decrypts it again. On the web the decrypted copy is a file in the browser's origin private file system, with the same rules; a page that cannot make such a file gets a Blob in memory, which may fail to read above a few hundred megabytes.
 
 <details>
 <summary><b>🧩 live handles vs deletion</b></summary>
 
 <br>
 
-Deleting or overwriting a key never invalidates a read that is open. POSIX systems give this for free (the file persists until the last descriptor closes). Windows allows it only when every open handle shares delete access, so cellar opens its own streamed reads that way, replaces a file with a rename that keeps open handles valid, and deletes by renaming the file to a tombstone, which is swept on the next `open()`. Tombstones are invisible to `list`/`head` and can't collide with real keys. A handle of `materialize` is a private hard link, so a program that holds it open, with or without delete sharing, stops neither a write nor a delete of the key, and keeps reading the bytes it opened. Such a program only keeps `dispose()` from deleting the link; the sweep deletes it later. A handle that is never disposed keeps its bytes on disk until the sweep finds its lease a day old.
+Deleting or overwriting a key never invalidates a read that is open. POSIX systems give this for free (the file persists until the last descriptor closes). Windows allows it only when every open handle shares delete access, so cellar opens its own streamed reads that way, replaces a file with a rename that keeps open handles valid, and deletes by renaming the file to a tombstone, which is swept on the next `open()`. Tombstones are invisible to `list`/`head` and can't collide with real keys. A handle of `materialize` is a private hard link, so a program that holds it open, with or without delete sharing, stops neither a write nor a delete of the key, and keeps reading the bytes it opened. Such a program only keeps `dispose()` from deleting the link; the sweep deletes it later. A handle that is never disposed keeps its bytes on disk until its process has ended and the store is opened again.
 
 </details>
 
@@ -618,9 +660,9 @@ Future<Object> openProfile(Cellar cellar) async {
 
 **Choosing a form.** `cellar.volumes.forms()` answers the forms this store can host: the database form where the store is a database, and the folder form where the origin private file system answers or the store keeps files. It says what cellar can host, never what an engine can open, and it answers the same question for the bucket you name. Ask for the folder when your engine runs in a worker and opens files there, as SQLite's own build and the `sqlite3` package do. Ask for the database when the engine keeps its pages in IndexedDB or must run in a page. With drift, use the database form unless you write your own worker. `list`, `size`, `delete`, `copy` and `move` complete the set, and a volume key follows the rules of a write. A volume and an object may have the same key: they are two spaces. No object operation reaches a volume, so no listing, count, lifecycle pass or `storedBytes` total ever sees one.
 
-That one switch is the only place your app names a platform. A profile is an ordinary prefix, and `moveBucket`, `copyPrefix` and `movePrefix` carry the volumes under it after the objects, identical on every platform. `deletePrefix`, the empty prefix included, deletes objects only and leaves volumes and cellar's reserved space alone; `clearBucket` and `clearOnOpen` clear the whole store through the backend's `capabilities.clearer`, volumes and reserved space included. A volume that refuses does not stop the rest: everything else is done, and one `VolumeInUseError` names those that stayed.
+That one switch is the only place your app names a platform. A profile is an ordinary prefix, and `moveBucket`, `copyPrefix` and `movePrefix` carry the volumes under it after the objects, identical on every platform. `deletePrefix`, the empty prefix included, deletes objects only and leaves volumes and cellar's reserved space alone; `clearBucket` and `clearOnOpen` clear the whole store through the backend's `capabilities.clearer`, volumes and reserved space included. A file a person keeps in the `.cellar` folder of a bucket is deleted by that clear too, since cellar cannot tell it from a file a later version wrote there: keep your own files outside `.cellar`. A volume that refuses does not stop the rest: everything else is done, and one `VolumeInUseError` names those that stayed.
 
-**What a delete promises.** A delete or move of a volume that an engine holds open either succeeds and cuts that engine off, or throws `VolumeInUseError` having changed nothing. It never damages a volume and never waits on the engine. Each time a volume is made it gets a new incarnation (a new folder name, a new database name), so an engine still open on a deleted volume can never touch the volume that a later `at` makes. The promise is exact on safety, and it makes no promise about loudness: an engine with every file already open may go on writing into a deleted volume until it closes them. Close the engine before a delete.
+**What a delete promises.** A delete or move of a volume that an engine holds open either succeeds and cuts that engine off, or throws `VolumeInUseError` having changed nothing. It never damages a volume and never waits on the engine. Each time a volume is made it gets a new incarnation (a new folder name, a new database name), so an engine still open on a deleted volume can never touch the volume that a later `create` makes. The promise is exact on safety, and it makes no promise about loudness: an engine with every file already open may go on writing into a deleted volume until it closes them. Close the engine before a delete.
 
 **What a bucket's settings mean for a volume.** Its backup flag and the `keyPrefix` apply. Its location must be outside the cache root: `create` throws an `ArgumentError` naming a bucket under it (`Lifecycle.cache`, `Lifecycle.scratch`), because the system may delete the files of that folder one at a time, and a database cut that way is corrupt. Its size limit, eviction, durability, encryption, checksums and etags do not: the engine encrypts its own file.
 
@@ -786,7 +828,7 @@ Future<void> _serve(String path, web.MessagePort port) async {
 
 On a filesystem a volume is a folder under the bucket's `.cellar` folder, where no key can lie: `.cellar/volumes/<key>/.v<16 hex digits>/`. The engine names its own files in it. The `.v…` folder is the incarnation. A delete renames it to `.cellar/trash` in one step and then deletes it, so a crash leaves the old volume or none. On POSIX the open files of an engine keep working after the rename, and the engine is cut off from the volume. On Windows the rename fails while a file is open, and the call throws `VolumeInUseError` with the volume untouched and still usable. `size` is the bytes of the files in the folder.
 
-On web a volume is one of two things. The database form is a whole IndexedDB database that an engine with an IndexedDB-backed virtual filesystem opens, named `<bucket database>__volume__<16 hex digits>`. The folder form is a folder of the origin private file system, `cellar-volumes/d-<bucket database>/v<16 hex digits>`, that a worker of the app's opens with package:sqlite3. A registry store beside the object records each key, its name and its form. A copy keeps the form of its source. A copy of a folder volume writes its files with `FileSystemWritableFileStream` (`createWritable`), which is Baseline 2025 (available in current browsers since September 2025); a page without it gets `CapabilityMissingError` from the copy, and its `create`, `size`, `delete` and move within one bucket still work. The folder form is proven on Chrome only: Firefox and Safari are not yet run. `delete` deletes the record and puts a tombstone for the database in one transaction, then asks the browser to delete the database. It returns after that transaction and never waits: the browser deletes the database when the last connection to it closes, and a tombstone that is left (a tab closed first) is retried by a sweep that `Cellar` starts without waiting each time it opens a bucket. The sweep leaves a copy alone while the copy holds its Web Lock, so opening a second tab never breaks a copy in flight. A page without Web Locks has nothing to ask, so there the sweep leaves a copy alone only until its tombstone is a day old; a copy that runs past that can be swept, and then fails with a `WriteError` instead of committing. `size` reads every record of the database, and is paid only there. The database does not exist until the engine first opens it, so its size is zero before.
+On web a volume is one of two things. The database form is a whole IndexedDB database that an engine with an IndexedDB-backed virtual filesystem opens, named `<bucket database>__volume__<16 hex digits>`. The folder form is a folder of the origin private file system, `cellar-volumes/d-<bucket database>/v<16 hex digits>`, that a worker of the app's opens with package:sqlite3. A registry store beside the object records each key, its name and its form. A copy keeps the form of its source. A copy of a folder volume writes its files with `FileSystemWritableFileStream` (`createWritable`), which is Baseline 2025 (available in current browsers since September 2025); a page without it gets `CapabilityMissingError` from the copy, and its `create`, `size`, `delete` and move within one bucket still work. `delete` deletes the record and puts a tombstone for the database in one transaction, then asks the browser to delete the database. It returns after that transaction and never waits: the browser deletes the database when the last connection to it closes, and a tombstone that is left (a tab closed first) is retried by a sweep that `Cellar` starts without waiting each time it opens a bucket. The sweep leaves a copy alone while the copy holds its Web Lock, so opening a second tab never breaks a copy in flight. A page without Web Locks has nothing to ask, so there the sweep leaves a copy alone only until its tombstone is a day old; a copy that runs past that can be swept, and then fails with a `WriteError` instead of committing. `size` reads every record of the database, and is paid only there. The database does not exist until the engine first opens it, so its size is zero before.
 
 </details>
 
@@ -895,6 +937,9 @@ class AuditedBackend extends ForwardingBackend {
     persistence: inner.capabilities.persistence,
     leftovers: inner.capabilities.leftovers,
     ageStamps: inner.capabilities.ageStamps,
+    clearer: null,
+    keyLocks: inner.capabilities.keyLocks,
+    storeAccess: inner.capabilities.storeAccess,
   );
 }
 ```
@@ -936,11 +981,17 @@ try {
 | `CorruptedMetadataError` | Metadata present but broken, with no truth to rebuild from |
 | `ChunkVerificationError` | A chunk's MAC failed — carries the chunk index |
 | `InvalidHeaderError` | Encrypted-format header unparseable |
-| `InvalidKeyError` | Key violates the grammar, or a write's key has a segment that names one of cellar's own filesystem files (`.meta.json`, `.cellar_write.`, `.cellar_tombstone.`) |
+| `InvalidKeyError` | Key violates the grammar, or a key has a segment that names one of cellar's own filesystem files (`.meta.json`, `.cellar_write.`, `.cellar_tombstone.`) |
+| `KeyTooLongError` | A call would create a key of more than 320 characters, or the system refused the path as too long; a kind of `InvalidKeyError`, carrying the key, its `length` and its `limit`, and nothing was written |
 | `KeyConflictError` | A write would make a key both an object and a folder of objects (`a` and `a/x`); carries `key` and `conflictsWith`, and nothing was written |
 | `PreconditionFailedError` | A write with `ifAbsent` or `ifMatch`, or a delete or metadata change with `ifMatch`, found the object in another state; carries `key`, `expected` and `actual` (the etag now, null for no object), and nothing was changed |
 | `WriteError` | The write itself failed (permission denied, a failed flush, a device error, the browser aborted the transaction); on the filesystem, any `FileSystemException` of a write, delete, copy or metadata change |
 | `StorageFullError` | A `WriteError` for a full store: on the filesystem, the disk has no room or the user is over their quota; on web, the origin's storage quota is used up. The write did not happen; free space or tell the user |
+| `StoreOpenError` | The system or the page refused to open the store; nothing was read or written |
+| `StoreHeldError` | An older build in another tab still holds the store, and the wait for it ran out; the same call works once that tab is gone |
+| `IncompatibleStoreError` | A newer version of cellar wrote this store; nothing in it was read or changed |
+| `VolumeInUseError` | An engine holds a volume open, so it was not moved or deleted; `keys` names each one |
+| `LifecycleStopTimeoutError` | `dispose` gave a running lifecycle pass its time and the pass did not stop; `step` says what it was doing |
 | `ReadError` | The store could not be read (permission denied, a device error, a closed browser connection). A key that is not there is never this: it is `ObjectNotFoundError` |
 
 </details>
@@ -960,7 +1011,7 @@ Plain `throw`s are reserved for programmer error — `StateError` for using a di
 
 ## Going back to an older build
 
-**Going back to an older build.** A build with an older cellar 2 either opens a store that a newer cellar 2 has used, or refuses it with one error. Either way nothing is lost, and from one release to the one before it, it always opens. Going back to cellar 1.0.0 is not supported: in a browser it cannot use the store, and elsewhere it lists cellar's own files among yours and counts their size, so a size limit there may delete more of your objects than it would. Nothing of cellar's and no volume is changed, and moving forward again finds everything else.
+**Going back to an older build.** A build with an older cellar 2 either opens a store that a newer cellar 2 has used, or refuses it with one error. Either way nothing is lost, and from one release to the one before it, it always opens. Going back to cellar 1.0.0 is not supported: in a browser it cannot use the store, and elsewhere it lists cellar's own files among yours and counts their size, so a size limit there may delete more of your objects than it would. It does not find an object whose key holds a capital letter, and it never deletes one. Nothing of cellar's and no volume is changed, and moving forward again finds everything else.
 
 ---
 
@@ -1027,7 +1078,7 @@ Scope edges, each with a reasoned WONT_DO row in the [capability roadmap](docs/C
 - **Atomic changes of several keys** — a conditional write changes one object; change a set by writing the new objects under new keys and switching one pointer object with `ifMatch` ([Change only if unchanged](#change-only-if-unchanged)).
 - **Sync and remote backends** — implement `StorageBackend` over your remote of choice and run the same checks the built-ins pass, `StorageBackendConformance`, `ConditionsConformance` and `SameKeyConformance` (`package:cellar/testing.dart`).
 - **Compression** — `gzip.encode` before write (and before encrypting — ciphertext doesn't compress).
-- **Locking across a network filesystem or two browser tabs** — cellar locks commits on a local native folder, across isolates and processes; a filesystem with no file locks and two tabs on one store stay yours to serialize.
+- **Locking on a network filesystem** — cellar locks commits across isolates, processes and browser tabs; a filesystem with no file locks, and a page served over plain http, stay yours to serialize.
 
 ---
 

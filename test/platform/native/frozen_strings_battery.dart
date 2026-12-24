@@ -2,17 +2,17 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/sidecar.dart'
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/file_system/format/sidecar.dart'
     show sidecarMarkField, sidecarMarkVersion;
-import 'package:cellar/src/core/key_validation.dart';
-import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
-    show decryptTempMarker;
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey;
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
+    show decryptTempMarker;
+import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
@@ -186,7 +186,7 @@ void registerFrozenStringsTests() {
       final mark = jsonDecode(
         utf8.decode((await store.readRecord(partStoreFormatMarkKey))!.value),
       );
-      expect(mark, {'v': 1, 'born': 1});
+      expect(mark, {'v': 1, 'born': 1, 'minor': 0});
       final record = jsonDecode(
         utf8.decode((await store.readRecord('doc'))!.value),
       ) as Map;
@@ -253,7 +253,13 @@ void registerFrozenStringsTests() {
       final backend = _read(
         'lib/src/backends/indexed_db/indexed_db_backend_web.dart',
       );
-      final store = _read('lib/src/backends/indexed_db/indexed_db_store.dart');
+      final store = [
+        for (final entity in Directory(
+          'lib/src/backends/indexed_db/store',
+        ).listSync())
+          if (entity is File) entity.readAsStringSync(),
+      ].join('\n');
+      expect(store, contains('final class IdbConnection'));
       final schema = _read(
         'lib/src/backends/indexed_db/format/indexed_db_schema.dart',
       );
@@ -261,7 +267,7 @@ void registerFrozenStringsTests() {
         'lib/src/backends/indexed_db/format/indexed_db_format.dart',
       );
       final names = _read(
-        'lib/src/backends/indexed_db/layout/indexed_db_names.dart',
+        'lib/src/backends/indexed_db/format/indexed_db_names.dart',
       );
       expect(
         names,
@@ -286,7 +292,7 @@ void registerFrozenStringsTests() {
       expect(format, contains('const int indexedDbFormatVersion = 2;'));
       expect(backend, isNot(contains("'engines'")));
       expect(store, isNot(contains("'engines'")));
-      expect('__volume__'.allMatches(backend).length, 1);
+      expect('__volume__'.allMatches('$backend$store').length, 1);
       expect(
         _read(
           'lib/src/decorators/encrypted/format/from_1/'
@@ -298,13 +304,28 @@ void registerFrozenStringsTests() {
         _read('lib/src/backends/file_system/format/file_system_format.dart'),
         contains("const String formatMarkName = 'format';"),
       );
+      expect(schema, contains('  1: [indexedDbFrom1FilesStore],\n'));
       expect(
         schema,
-        contains('db.createObjectStore(indexedDbFrom1FilesStore)'),
+        contains(
+          '  2: [\n'
+          '    indexedDbFrom1FilesStore,\n'
+          '    indexedDbObjectsStore,\n'
+          '    indexedDbPartsStore,\n'
+          '    indexedDbReservedStore,\n'
+          '  ],\n',
+        ),
       );
-      expect(schema, contains('db.createObjectStore(indexedDbObjectsStore)'));
-      expect(schema, contains('db.createObjectStore(indexedDbPartsStore)'));
-      expect(schema, contains('db.createObjectStore(indexedDbReservedStore)'));
+      expect(
+        schema,
+        contains('int databaseVersionOf(int schema) => schema * 1000;'),
+      );
+      expect(
+        schema,
+        contains(
+          'int schemaOf(int version) => version < 1000 ? 1 : version ~/ 1000;',
+        ),
+      );
     });
 
     test('a web bucket is one IndexedDB database named '
@@ -326,7 +347,8 @@ String _read(String relativePath) {
       '(the Makefile does).',
     );
   }
-  return file.readAsStringSync();
+  // A checkout on Windows may end the lines in another way.
+  return file.readAsStringSync().replaceAll('\r\n', '\n');
 }
 
 class _FixedKey implements EncryptionKeyResolver {

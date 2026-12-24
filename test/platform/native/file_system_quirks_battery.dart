@@ -1,18 +1,18 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/src/testing/list_all.dart';
-import 'package:test/test.dart';
 // Import the native impl directly (not via the barrel) so the test can
 // reach FileSystemBackend's static constants. The barrel hides them on purpose.
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show fileSystemBackendWithSeams;
-import 'package:cellar/src/backends/file_system/os/apple_backup_exclusion.dart';
-import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
-import 'package:cellar/src/cellar/default_backend/default_backend_native.dart';
+import 'package:cellar/src/backends/file_system/os/platform/ios/ios_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
+import 'package:cellar/src/cellar/default_backend/default_backend_io.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
+import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
 
@@ -97,16 +97,10 @@ void registerFileSystemQuirksTests() {
         await fake.writeAsBytes([0]);
         expect(await fake.exists(), isTrue);
 
-        // Sweep on POSIX is a no-op; on Windows it deletes the tombstone.
+        // Tombstones are swept on every system: a store moved between systems
+        // carries them.
         await backend.capabilities.leftovers!.sweep();
-
-        if (Platform.isWindows) {
-          expect(await fake.exists(), isFalse);
-        } else {
-          // POSIX skips — tombstones are a Windows-only concept and the sweep
-          // does nothing intentionally. The leftover survives.
-          expect(await fake.exists(), isTrue);
-        }
+        expect(await fake.exists(), isFalse);
       });
     });
 
@@ -214,9 +208,9 @@ void registerFileSystemQuirksTests() {
       final apple = Platform.isMacOS || Platform.isIOS;
       final skipUnlessApple = apple ? null : 'needs an Apple host';
 
-      AppleBackupExclusion appleOs() =>
+      DarwinBackupExclusion appleOs() =>
           (Platform.isIOS ? IosFileSystemOs() : MacosFileSystemOs())
-              as AppleBackupExclusion;
+              as DarwinBackupExclusion;
 
       StorageRoots rootsIn(String dir) =>
           StorageRoots(persistent: '$dir/support', purgeable: '$dir/cache');
@@ -303,9 +297,7 @@ void registerFileSystemQuirksTests() {
           await os.writeRawAttribute(
             folder,
             'com.apple.metadata:com_apple_backup_excludeItem',
-            Platform.isIOS
-                ? AppleBackupExclusion.iosExclusionValue
-                : AppleBackupExclusion.macosExclusionValue,
+            Platform.isIOS ? iosExclusionValue : macosExclusionValue,
           ),
           isTrue,
         );
@@ -429,7 +421,7 @@ void registerFileSystemQuirksTests() {
         expect(notices, isEmpty);
         expect(await os.isExcludedFromBackup(folder), isFalse);
         expect(
-          await os.readRawAttribute(folder, AppleBackupExclusion.ownMark),
+          await os.readRawAttribute(folder, DarwinBackupExclusion.ownMark),
           isNull,
         );
       }, skip: skipUnlessApple);

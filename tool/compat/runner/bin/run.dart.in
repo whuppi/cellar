@@ -1,0 +1,152 @@
+// Runs ops [first, first + count) of a seed's sequence on the store at a folder,
+// through this build's API, and prints the answers and the final dump as one JSON
+// line. The sequence is the driver's, copied into the package, so two builds that
+// continue one store agree on every op index.
+import 'dart:convert';
+import 'dart:io';
+
+import '../lib/api/encryptor.dart';
+import '../lib/api/known_defects.dart';
+import '../lib/api/open.dart';
+import '../lib/core/dump.dart';
+import '../lib/core/fixture_plan.dart';
+import '../lib/core/model.dart';
+import '../lib/core/ops.dart';
+import '../lib/core/run.dart';
+import '../lib/core/test_encryptor.dart';
+
+/// Prints, for each check plaintext, the hex of `encryptBytes` and of
+/// `encryptStream` through this build's encryptor, and whether the ciphertext
+/// decrypts back. The battery compares this line with the same check of today's
+/// encryptor, so both builds must write the same bytes.
+Future<void> encryptCheck() async {
+  final encryptor = checkEncryptor();
+  final entries = <Map<String, Object?>>[];
+  for (final plain in testEncryptorCheckInputs()) {
+    final whole = await encryptor.encryptBytes(plain, testEncryptionKey);
+    // The encryptor's class has another name in each API, so it is dynamic here.
+    final Stream<List<int>> pieces = encryptor.encryptStream(
+      Stream.value(plain),
+      testEncryptionKey,
+    );
+    final streamed = await pieces.expand((piece) => piece).toList();
+    final back = await encryptor.decryptBytes(whole, testEncryptionKey);
+    entries.add({
+      'bytes': testHex(whole),
+      'stream': testHex(streamed),
+      'roundtrip': testHex(back) == testHex(plain),
+    });
+  }
+  stdout.writeln(jsonEncode({'check': entries}));
+}
+
+Future<void> main(List<String> args) async {
+  final folder = args[0];
+  final seed = int.parse(args[1]);
+  final count = int.parse(args[2]);
+  final first = int.parse(args[3]);
+  final stack = args.length > 4 ? args[4] : 'plain';
+  if (stack == 'encrypt-check') {
+    await encryptCheck();
+    return;
+  }
+  // The sequence is a prefix: generating first + count ops gives the same first
+  // ops as generating any longer count.
+  // CELLAR_COMPAT_SELECT=<i,j,...> runs only those ops of the seed's sequence, in
+  // the order given, on a fresh store: a minimal sequence of one defect.
+  // A token is an index of the sequence, or `copy:<from>:<to>`, `move:<from>:<to>`
+  // or `read:<key>`.
+  final select = Platform.environment['CELLAR_COMPAT_SELECT'];
+  final List<Op> ops;
+  // CELLAR_COMPAT_MIX names a mix of core/fixture_plan.dart (fixture, edge or
+  // chunk64); none draws the live mix. An unknown name is an error.
+  final mixName = Platform.environment['CELLAR_COMPAT_MIX'];
+  final mix = mixName == null
+      ? const OpMix()
+      : compatMixes[mixName] ??
+            (throw ArgumentError('CELLAR_COMPAT_MIX $mixName is not a mix'));
+  if (select != null) {
+    final all = generateOps(seed, 200, mix: mix);
+    ops = [
+      for (final token in select.split(','))
+        if (token.startsWith('copy:'))
+          CopyOp(token.split(':')[1], token.split(':')[2])
+        else if (token.startsWith('move:'))
+          MoveOp(token.split(':')[1], token.split(':')[2])
+        else if (token.startsWith('read:'))
+          ReadOp(token.substring('read:'.length))
+        else
+          all[int.parse(token)],
+    ];
+  } else {
+    ops = generateOps(seed, first + count, mix: mix).sublist(first);
+  }
+  if (first != 0) {
+    throw ArgumentError('the known-defect marks need the run from op 0');
+  }
+  // The model follows the table's defects, so each op that meets one is marked
+  // in the RunLog with the defect's id; the run goes on.
+  final model = ModelStore(defects: knownDefectsOfStack(stack));
+  final store = await openCompatStore(folder, stack);
+  try {
+    // CELLAR_COMPAT_HEAD=<key> prints the head of one key and stops, with no ops
+    // and no dump, for reading a key that a dump cannot reach.
+    // CELLAR_COMPAT_READ=<key> reads one key in a fresh process and prints the
+    // length, or the type of the error, and stops.
+    final readKey = Platform.environment['CELLAR_COMPAT_READ'];
+    if (readKey != null) {
+      try {
+        final bytes = await store.read(readKey);
+        stdout.writeln(
+          jsonEncode({'read': bytes == null ? 'absent' : 'ok', 'length': bytes?.length}),
+        );
+      } catch (error) {
+        stdout.writeln(
+          jsonEncode({
+            'read': 'error',
+            'type': error.runtimeType.toString(),
+            'message': '$error',
+          }),
+        );
+      }
+      return;
+    }
+    final headKey = Platform.environment['CELLAR_COMPAT_HEAD'];
+    if (headKey != null) {
+      final info = await store.head(headKey);
+      stdout.writeln(
+        jsonEncode({
+          'head': info == null
+              ? null
+              : {
+                  'size': info.size,
+                  'contentType': info.contentType,
+                  'metadata': info.metadata,
+                },
+        }),
+      );
+      return;
+    }
+    final answers = <Map<String, Object?>>[];
+    for (final op in ops) {
+      final answer = await runOne(store, op);
+      answers.add({
+        'defect': model.apply(op).defectId,
+        'text': answer.text,
+        'bytes': answer.bytes == null ? null : base64.encode(answer.bytes!),
+      });
+    }
+    // A selected run prints its answers only: the dump reads every key, and a
+    // key a defect left unreadable would end the run before the answers print.
+    if (select != null) {
+      stdout.writeln(jsonEncode({'select': select, 'answers': answers}));
+      return;
+    }
+    final dump = await StoreDump.of(store);
+    stdout.writeln(
+      jsonEncode({'seed': seed, 'first': first, 'answers': answers, 'dump': dump}),
+    );
+  } finally {
+    await store.dispose();
+  }
+}

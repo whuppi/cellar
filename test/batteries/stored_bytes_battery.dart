@@ -8,8 +8,8 @@ import 'package:test/test.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
-import '../harness/timeouts.dart';
 import '../harness/step_log.dart';
+import '../harness/timeouts.dart';
 
 /// A stack under test: the backend, and a scope over it when the reports are
 /// to be read through the scope.

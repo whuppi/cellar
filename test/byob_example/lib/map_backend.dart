@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
 
 /// A storage backend that keeps every object in a map: the smallest backend
 /// that keeps the whole contract, written against cellar's public libraries
@@ -30,6 +30,8 @@ final class MapBackend with DisposeGuard implements StorageBackend {
     leftovers: null,
     ageStamps: null,
     clearer: null,
+    keyLocks: null,
+    storeAccess: null,
   );
 
   @override
@@ -39,7 +41,7 @@ final class MapBackend with DisposeGuard implements StorageBackend {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
-    final builder = BytesBuilder(copy: false);
+    final builder = BytesBuilder();
     await for (final chunk in byteStream) {
       builder.add(chunk);
     }

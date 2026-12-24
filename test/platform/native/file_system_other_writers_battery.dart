@@ -8,16 +8,16 @@ import 'dart:io' show FileSystemException;
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart' show Lifecycle;
 import 'package:cellar/backend.dart' show StorageScope;
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
-import 'package:cellar/src/cellar/lifecycle_runner.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/cellar.dart' show Lifecycle;
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../harness/holding_disk.dart';
-import '../../harness/volatile_file_system.dart';
 import '../../harness/step_log.dart';
+import '../../harness/volatile_file_system.dart';
 
 const _bound = Duration(seconds: 10);
 

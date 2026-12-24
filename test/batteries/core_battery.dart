@@ -2,9 +2,9 @@
 /// pure, runs on every platform.
 library;
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar/backend.dart' show fillInfo;
-import 'package:cellar/src/core/reserved_metadata.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:test/test.dart';
 
 void runCoreBattery() {

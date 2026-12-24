@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import 'formats_table.dart';
+import 'import_scan.dart';
 
 /// G2 and wall 5: imports point one way.
 ///
@@ -15,30 +16,6 @@ import 'formats_table.dart';
 /// table names each owner's one doorway: a file outside every `from_N/`
 /// folder may import a reader only when it is that owner's listed ladder.
 final _fromLayoutFolder = RegExp(r'/from_\d+/');
-
-final _import = RegExp(r'''^\s*import\s+['"]([^'"]+)['"]''');
-
-String _normalize(String path) {
-  final out = <String>[];
-  for (final part in path.split('/')) {
-    if (part.isEmpty || part == '.') continue;
-    if (part == '..') {
-      if (out.isNotEmpty) out.removeLast();
-    } else {
-      out.add(part);
-    }
-  }
-  return out.join('/');
-}
-
-String? _target(String from, String uri) {
-  if (uri.startsWith('package:cellar/')) {
-    return 'lib/${uri.substring('package:cellar/'.length)}';
-  }
-  if (uri.contains(':')) return null;
-  final dir = from.substring(0, from.lastIndexOf('/'));
-  return _normalize('$dir/$uri');
-}
 
 /// The format table's owner whose reader folder holds [target].
 FormatOwner? _ownerOfReaderPath(FormatsTable table, String target) {
@@ -72,19 +49,18 @@ String? importViolation(FormatsTable table, String path, String target) {
 /// the table's doorway; returns the violations as `path:line: import`.
 List<String> mainPathImportViolations(FormatsTable table) {
   final violations = <String>[];
-  for (final entity in Directory('lib').listSync(recursive: true)) {
-    final path = entity.path.replaceAll(r'\', '/');
-    if (entity is! File || !path.endsWith('.dart')) continue;
+  for (final path in libDartFiles()) {
     if (_fromLayoutFolder.hasMatch(path)) continue;
-    final lines = entity.readAsLinesSync();
-    for (var i = 0; i < lines.length; i++) {
-      final match = _import.firstMatch(lines[i]);
-      if (match == null) continue;
-      final target = _target(path, match.group(1)!);
-      if (target == null) continue;
-      final violation = importViolation(table, path, target);
-      if (violation != null) {
-        violations.add('$path:${i + 1}: ${lines[i].trim()} — $violation');
+    final source = File(path).readAsStringSync();
+    for (final directive in directivesOf(source)) {
+      if (directive.kind != 'import') continue;
+      for (final uri in directive.uris) {
+        final target = resolveTarget(path, uri);
+        if (target == null) continue;
+        final violation = importViolation(table, path, target);
+        if (violation != null) {
+          violations.add('$path:${directive.line}: import "$uri" — $violation');
+        }
       }
     }
   }
@@ -135,7 +111,7 @@ void main() {
     expect(
       importViolation(
         table,
-        'lib/src/backends/indexed_db/indexed_db_store.dart',
+        'lib/src/backends/indexed_db/store/indexed_db_store.dart',
         reader,
       ),
       isNotNull,

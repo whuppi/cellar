@@ -1,12 +1,20 @@
 // vm-only: implements FileSystemOs, whose port file imports dart:io.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show FileSystemException, OSError, PathNotFoundException;
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/file_system_paths.dart'
+    show baseForm;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/core/clock.dart';
-import 'package:cellar/src/core/durability.dart';
-import 'package:cellar/src/event_loop/event_loop.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart'
+    show listedForm, listingPath;
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_separators.dart';
+import 'package:cellar/src/backends/file_system/os/shared/linux_kernel/linux_kernel_numbers.dart';
+import 'package:cellar/src/backends/file_system/os/store_lock.dart';
+import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
 /// Thrown by every call of a [VolatileFileSystem] once its crash point is
 /// reached: the process is gone.
@@ -55,17 +63,77 @@ class VolatileFileSystem implements FileSystemOs {
   /// counter that advances one millisecond per call. [roundTo] is the step,
   /// in microseconds, that a disk keeps a file's modification time to: 1 for
   /// microseconds, 1000000 for whole seconds. Every copy of the disk keeps it.
-  VolatileFileSystem({DateTime Function()? now, int roundTo = 1})
-    : this._(
-        _Folder(),
-        now ?? _counterClock(),
-        now ?? _counterClock(),
-        roundTo,
-      );
+  ///
+  /// With [foldsCase] a name matches an entry that is equal to it after
+  /// lowering, as on APFS and NTFS: a lookup finds that entry, a create over it
+  /// opens it and keeps its spelling, and a rename over it replaces it. The
+  /// default keeps every name exact.
+  VolatileFileSystem({
+    DateTime Function()? now,
+    int roundTo = 1,
+    bool foldsCase = false,
+    bool renameKeeps = false,
+    bool windowsStyle = false,
+  }) : this._(
+         _Folder(),
+         now ?? _counterClock(),
+         now ?? _counterClock(),
+         roundTo,
+         foldsCase,
+         renameKeeps,
+         windowsStyle,
+       );
 
-  VolatileFileSystem._(this._root, this._now, this._folderNow, this._roundTo);
+  VolatileFileSystem._(
+    this._root,
+    this._now,
+    this._folderNow,
+    this._roundTo,
+    this._foldsCase,
+    this._renameKeeps,
+    this._windowsStyle,
+  );
 
   int _roundTo;
+
+  final bool _foldsCase;
+
+  final bool _renameKeeps;
+
+  /// Whether this disk answers as Windows does: a drive root `C:`, a `\` that
+  /// separates names as a `/` does, and listings and errors in the system's
+  /// own form.
+  final bool _windowsStyle;
+
+  /// Whether this disk answers as Windows does.
+  bool get windowsStyle => _windowsStyle;
+
+  /// The path [path] as the disk reads it: in the Windows style a backslash
+  /// separates names, as a `/` does.
+  String _in(String path) => _windowsStyle ? path.replaceAll(r'\', '/') : path;
+
+  @override
+  String baseOf(String given) => baseForm(
+    given,
+    windows: _windowsStyle,
+    cwd: _windowsStyle ? 'C:/cwd' : '/',
+  );
+
+  @override
+  String systemPath(String path) =>
+      _windowsStyle ? windowsSeparators(path) : path;
+
+  @override
+  Uri fileUri(String path) =>
+      Uri.file(systemPath(path), windows: _windowsStyle);
+
+  /// Whether this disk folds case: a name matches an entry equal to it after
+  /// lowering.
+  bool get foldsCase => _foldsCase;
+
+  /// Whether a rename over an entry of another case keeps the new name's
+  /// spelling (as NTFS does) rather than the entry's (as APFS does).
+  bool get renameKeeps => _renameKeeps;
 
   /// Simulates a remount onto a coarser disk: every stored file time is rounded
   /// to the whole second, and so is every time written from now on, as FAT
@@ -149,6 +217,25 @@ class VolatileFileSystem implements FileSystemOs {
   /// Every [listFolder] call, in order.
   final List<({String path, bool recursive})> listings = [];
 
+  /// Runs before a [listFolder] call looks its folder up: a test makes the
+  /// folder vanish at that point.
+  Future<void> Function(String path)? beforeList;
+
+  /// Runs in a recursive listing before a folder below the listed one is looked
+  /// up again: a test makes that folder vanish between two levels.
+  Future<void> Function(String childPath)? beforeDescend;
+
+  /// Runs after a [listFolder] call has taken its folder's entries, before any
+  /// is yielded. Only the folder the call names, never a folder below it.
+  Future<void> Function(String path)? afterList;
+
+  /// Runs before a rename takes its source: a test removes the source there.
+  Future<void> Function(String fromPath)? beforeRename;
+
+  /// Runs before a folder's pending entries are made durable: a test removes
+  /// the folder at that point, as another instance would.
+  Future<void> Function(String path)? beforeFlush;
+
   /// The most [readFile] calls that were running at once. A read finishes at
   /// once unless [readTakesTurn] is set, so a test that counts overlap sets
   /// it.
@@ -207,6 +294,50 @@ class VolatileFileSystem implements FileSystemOs {
     } else {
       _existenceErrors.remove(path);
     }
+  }
+
+  final Map<String, FileSystemException> _refusedRenames = {};
+
+  /// Makes every rename whose source is [path] throw [error], as a file another
+  /// program holds or a volume that refuses the name does, until [allowRename]
+  /// takes the refusal away. Nothing else changes: the process lives on.
+  void refuseRename(String path, FileSystemException error) {
+    _refusedRenames[path] = error;
+  }
+
+  /// Takes away the refusal [refuseRename] set on [path].
+  void allowRename(String path) {
+    _refusedRenames.remove(path);
+  }
+
+  /// How many renames have been asked for, refused or not.
+  int renameCalls = 0;
+
+  int? _fullFromRename;
+
+  /// From the [k]-th rename on, every rename throws the no-room error of Linux
+  /// (`ENOSPC`, 28), until [room] takes it away.
+  void fullFrom(int k) {
+    _fullFromRename = k;
+  }
+
+  /// Takes away the no-room error [fullFrom] set.
+  void room() {
+    _fullFromRename = null;
+  }
+
+  void _refuseRename(String fromPath) {
+    renameCalls++;
+    final from = _fullFromRename;
+    if (from != null && renameCalls >= from) {
+      throw FileSystemException(
+        'No space left on device',
+        fromPath,
+        const OSError('No space left on device', 28),
+      );
+    }
+    final error = _refusedRenames[fromPath];
+    if (error != null) throw error;
   }
 
   final Map<String, int> _shortPrefixes = {};
@@ -304,12 +435,91 @@ class VolatileFileSystem implements FileSystemOs {
     return states;
   }
 
+  /// The disk states a power cut leaves, for a disk with many pending units,
+  /// where [crashStates] would be too many: a unit is one pending entry
+  /// operation or one file with unflushed bytes, and a disk with n units gives
+  /// at most 2n + 2 states: all durable, all lost, each unit alone lost with the
+  /// rest durable, and each unit alone durable with the rest lost. A state that
+  /// the rename rules of [crashStates] forbid is skipped.
+  ///
+  /// It does not cover a defect that needs two units lost together and a third
+  /// kept, nor one that needs a unit lost in a particular partial length. A
+  /// test that relies on either must use [crashStates] on a smaller disk.
+  List<VolatileFileSystem> oneOffStates() {
+    final folders = <_Folder>[];
+    final inodes = <_Inode>[];
+    _collect(_root, <_Node>{}, folders, inodes);
+    final entryOps = <_EntryOp>[for (final f in folders) ...f.pending];
+    final dataInodes = <_Inode>[
+      for (final i in inodes)
+        if (i.pending != null) i,
+    ];
+    final units = <Object>[...entryOps, ...dataInodes];
+    final states = <VolatileFileSystem>[];
+
+    void add(Set<Object> durable) {
+      final keptOps = <_EntryOp>{
+        for (final op in entryOps)
+          if (durable.contains(op)) op,
+      };
+      final possible = [
+        for (final op in keptOps)
+          if (op is _Unlink && op.link != null)
+            keptOps.contains(op.link) ||
+                !op.linkFolder!.pending.contains(op.link),
+        for (final op in keptOps)
+          if (op is _Link && op.unlink != null)
+            keptOps.contains(op.unlink) ||
+                !op.unlinkFolder!.pending.contains(op.unlink),
+      ].every((ok) => ok);
+      if (!possible) return;
+      states.add(
+        _copy(
+          keep: (folder, opIndex) => keptOps.contains(folder.pending[opIndex]),
+          dataOf: (i) {
+            final pending = i.pending;
+            if (pending == null) return i.durable ?? Uint8List(0);
+            return durable.contains(i) ? pending : (i.durable ?? Uint8List(0));
+          },
+        ),
+      );
+    }
+
+    final everything = units.toSet();
+    add(everything);
+    add(<Object>{});
+    for (final unit in units) {
+      add({...everything}..remove(unit));
+      add({unit});
+    }
+    return states;
+  }
+
   /// The state after a process kill: everything pending applied, nothing
   /// lost.
   VolatileFileSystem afterKill() => _copy(
     keep: (folder, opIndex) => true,
     dataOf: (i) => i.pending ?? i.durable ?? Uint8List(0),
   );
+
+  /// The disk a killed process leaves: a copy in which every pending name and
+  /// every pending byte is still pending, so a power cut after it may keep any
+  /// subset of them, and no lock is held. Unlike [afterKill] nothing is applied.
+  VolatileFileSystem killed() {
+    final copier = _KilledCopy();
+    final root = copier.node(_root) as _Folder;
+    return VolatileFileSystem._(
+        root,
+        _now,
+        _folderNow,
+        _roundTo,
+        _foldsCase,
+        _renameKeeps,
+        _windowsStyle,
+      )
+      ..dropsTrailingDots = dropsTrailingDots
+      ..lockSupported = lockSupported;
+  }
 
   /// Makes everything pending durable, as an orderly shutdown would, so a
   /// test can set up a disk whose content a crash cannot touch. Counts no
@@ -323,6 +533,40 @@ class VolatileFileSystem implements FileSystemOs {
         op.apply(folder.durable);
       }
       folder.pending.clear();
+    }
+    for (final inode in inodes) {
+      final pending = inode.pending;
+      if (pending != null) {
+        inode.durable = pending;
+        inode.pending = null;
+      }
+    }
+  }
+
+  /// Makes everything pending durable except the name of [path] in its parent,
+  /// which stays pending: the one name a crash may still lose. The other
+  /// pending entry operations of that parent are applied, and no lock is held
+  /// by the copy of the disk: this changes the disk, so only tests call it.
+  /// Counts no mutation.
+  void settleExcept(String path) {
+    final parent = _parentOf(path);
+    if (parent == null) throw _missing(path);
+    final name = _nameOf(path);
+    final folders = <_Folder>[];
+    final inodes = <_Inode>[];
+    _collect(_root, <_Node>{}, folders, inodes);
+    for (final folder in folders) {
+      final kept = <_EntryOp>[];
+      for (final op in folder.pending) {
+        if (identical(folder, parent) && op is _Link && op.name == name) {
+          kept.add(op);
+        } else {
+          op.apply(folder.durable);
+        }
+      }
+      folder.pending
+        ..clear()
+        ..addAll(kept);
     }
     for (final inode in inodes) {
       final pending = inode.pending;
@@ -373,7 +617,16 @@ class VolatileFileSystem implements FileSystemOs {
           ..modified = node.modified,
     };
     final root = _copyFolder(_root, keep, copyNode);
-    return VolatileFileSystem._(root, _now, _folderNow, _roundTo)
+    return VolatileFileSystem._(
+        root,
+        _now,
+        _folderNow,
+        _roundTo,
+        _foldsCase,
+        _renameKeeps,
+        _windowsStyle,
+      )
+      ..dropsTrailingDots = dropsTrailingDots
       ..lockSupported = lockSupported;
   }
 
@@ -412,6 +665,7 @@ class VolatileFileSystem implements FileSystemOs {
   /// order.
   Future<void> flushFolder(String path) async {
     await eventLoopTurn();
+    await beforeFlush?.call(path);
     _mutate();
     final node = _lookup(path);
     if (node is! _Folder) throw _missing(path);
@@ -451,7 +705,11 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> renameOver(String fromPath, String toPath) async {
     await eventLoopTurn();
+    await beforeRename?.call(fromPath);
+    _nameFits(toPath);
+    _refuseLong(toPath);
     _mutate();
+    _refuseRename(fromPath);
     final node = _lookup(fromPath);
     if (node is! _Inode) throw _missing(fromPath);
     final fromParent = _parentOf(fromPath)!;
@@ -459,15 +717,29 @@ class VolatileFileSystem implements FileSystemOs {
     if (toParent == null) throw _missing(toPath);
     final existing = toParent.view()[_nameOf(toPath)];
     if (existing is _Folder) throw _notAFile(toPath);
-    // Two names of one file: the rename does nothing and reports success.
-    if (identical(existing, node)) return;
+    final fromName = _nameOf(fromPath);
+    final toName = _rawNameOf(toPath);
+    // Two names of one file: a rename to the file's own other case spells the
+    // new name, and any other rename between them does nothing.
+    if (identical(existing, node)) {
+      if (identical(fromParent, toParent) && toName != fromName) {
+        fromParent.pending.add(_Rename(fromName, toName));
+      }
+      return;
+    }
+    // Over an entry of another case the spelling is the disk's choice: the new
+    // one as NTFS keeps it, else the entry's own as APFS keeps it.
+    final target = _renameKeeps ? toName : _nameOf(toPath);
+    if (target != _nameOf(toPath)) {
+      toParent.pending.add(_Unlink(_nameOf(toPath)));
+    }
     if (identical(fromParent, toParent)) {
-      fromParent.pending.add(_Rename(_nameOf(fromPath), _nameOf(toPath)));
+      fromParent.pending.add(_Rename(fromName, target));
     } else {
-      final link = _Link(_nameOf(toPath), node);
+      final link = _Link(target, node);
       toParent.pending.add(link);
       fromParent.pending.add(
-        _Unlink(_nameOf(fromPath), link: link, linkFolder: toParent),
+        _Unlink(fromName, link: link, linkFolder: toParent),
       );
     }
   }
@@ -475,7 +747,10 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> renameFolder(String fromPath, String toPath) async {
     await eventLoopTurn();
+    _nameFits(toPath);
+    _refuseLong(toPath);
     _mutate();
+    _refuseRename(fromPath);
     final node = _lookup(fromPath);
     final fromParent = _parentOf(fromPath);
     if (node is! _Folder || fromParent == null) throw _missing(fromPath);
@@ -510,9 +785,15 @@ class VolatileFileSystem implements FileSystemOs {
   bool isCrossDevice(FileSystemException error) =>
       error.osError?.errorCode == 18;
 
+  /// The fake's disk is a Mac's: a path too long answers `ENAMETOOLONG`, 63.
+  @override
+  bool isPathTooLong(FileSystemException error) =>
+      error.osError?.errorCode == 63;
+
   @override
   Future<List<String>> createFolder(String path) async {
     await eventLoopTurn();
+    _nameFits(path);
     _mutate();
     final made = <String>[];
     final names = _segments(path);
@@ -524,6 +805,7 @@ class VolatileFileSystem implements FileSystemOs {
       if (child is _Folder) {
         folder = child;
       } else {
+        _refuseLong('$lead${names.sublist(0, i + 1).join('/')}');
         final created = _Folder()..modified = _folderNow();
         folder.modified = created.modified;
         folder.pending.add(_Link(names[i], created));
@@ -555,6 +837,8 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> writeFile(String path, Uint8List bytes) async {
     await eventLoopTurn();
+    _nameFits(path);
+    _refuseLong(path);
     // Two mutations, as the real call has two: it truncates or creates the
     // file, then writes the data, which stays pending until a flush.
     _mutate();
@@ -579,6 +863,8 @@ class VolatileFileSystem implements FileSystemOs {
   Future<FileWriter> openWrite(String path) async {
     await eventLoopTurn();
     onOpenWrite?.call(path);
+    _nameFits(path);
+    _refuseLong(path);
     _mutate();
     final parent = _parentOf(path);
     if (parent == null) throw _missing(path);
@@ -596,6 +882,8 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   Future<void> copyFile(String fromPath, String toPath) async {
     await eventLoopTurn();
+    _nameFits(toPath);
+    _refuseLong(toPath);
     // Two mutations, as the real call has two: it opens the destination,
     // truncating it or creating it, then copies the data in.
     _mutate();
@@ -624,15 +912,27 @@ class VolatileFileSystem implements FileSystemOs {
   /// When true, [hardLink] throws as a filesystem that has no links does.
   bool refuseHardLinks = false;
 
+  /// Whether [holdOpen] answers a descriptor's own path, as the POSIX systems
+  /// do, rather than null, which the fake answers by default.
+  bool holdsDescriptors = false;
+
+  int _descriptors = 0;
+
   @override
   Future<HeldFile?> holdOpen(String path) async {
     await eventLoopTurn();
-    return null;
+    if (!holdsDescriptors) return null;
+    _alive();
+    final node = _lookup(path);
+    if (node is! _Inode) throw _missing(path);
+    return (path: '/dev/fd/${++_descriptors}', close: () async {});
   }
 
   @override
   Future<void> hardLink(String existingPath, String linkPath) async {
     await eventLoopTurn();
+    _nameFits(linkPath);
+    _refuseLong(linkPath);
     _mutate();
     if (refuseHardLinks) {
       throw FileSystemException(
@@ -722,8 +1022,8 @@ class VolatileFileSystem implements FileSystemOs {
     _alive();
     final a = _lookup(pathA);
     final b = _lookup(pathB);
-    if (a is! _Inode) throw _missing(pathA);
-    if (b is! _Inode) throw _missing(pathB);
+    if (a == null) throw _missing(pathA);
+    if (b == null) throw _missing(pathB);
     return identical(a, b);
   }
 
@@ -757,6 +1057,13 @@ class VolatileFileSystem implements FileSystemOs {
     await eventLoopTurn();
     _count('readFile');
     _alive();
+    if (path.length > pathLimit) {
+      throw FileSystemException(
+        'Cannot open file',
+        path,
+        const OSError('File name too long', 63),
+      );
+    }
     _readable(path);
     _readsInFlight++;
     if (_readsInFlight > maxReadsInFlight) maxReadsInFlight = _readsInFlight;
@@ -835,24 +1142,46 @@ class VolatileFileSystem implements FileSystemOs {
     _count('listFolder');
     listings.add((path: path, recursive: recursive));
     _alive();
-    _readable(path);
+    _readableFolder(path);
+    await beforeList?.call(path);
     final node = _lookup(path);
-    if (node is! _Folder) throw _missing(path);
-    yield* _list(node, path.endsWith('/') ? path : '$path/', recursive);
+    // A folder that is gone lists as empty, as on the real disk.
+    if (node == null) return;
+    if (node is! _Folder) throw _notAFolder(path);
+    final entries = node.view();
+    await afterList?.call(path);
+    final folder = _in(path);
+    final prefix = folder.endsWith('/') ? folder : '$folder/';
+    final listed = _list(entries, prefix, recursive);
+    if (!_windowsStyle) {
+      yield* listed;
+      return;
+    }
+    // The system lists below the long form of the folder, with a backslash
+    // between names; the shipped functions cut each entry back to cellar's form.
+    await for (final entry in listed) {
+      final below = entry.path.substring(prefix.length).replaceAll('/', r'\');
+      final native = '${listingPath(folder)}\\$below';
+      yield FolderEntry(path: listedForm(native, folder), isFile: entry.isFile);
+    }
   }
 
   Stream<FolderEntry> _list(
-    _Folder folder,
+    Map<String, _Node> entries,
     String prefix,
     bool recursive,
   ) async* {
-    final entries = folder.view();
     for (final name in entries.keys.toList()..sort()) {
       final child = entries[name]!;
       final childPath = '$prefix$name';
       yield FolderEntry(path: childPath, isFile: child is _Inode);
       if (recursive && child is _Folder) {
-        yield* _list(child, '$childPath/', recursive);
+        await beforeDescend?.call(childPath);
+        // Looked up again: a folder another instance removed is not listed.
+        final now = _lookup(childPath);
+        if (now == null) continue;
+        if (now is! _Folder) throw _notAFolder(childPath);
+        yield* _list(now.view(), '$childPath/', recursive);
       }
     }
   }
@@ -870,10 +1199,60 @@ class VolatileFileSystem implements FileSystemOs {
     return code == 28 || code == 122;
   }
 
+  /// Whether every mutating call throws `EROFS`, as a read-only volume does.
+  /// Reads are answered as before.
+  bool readOnly = false;
+
+  /// The longest path the fake's disk takes: 1,023 characters, the limit of a
+  /// Mac's whole path. A longer path is refused by a change with the system's
+  /// own error, and a lookup of it finds nothing, as the real disk answers.
+  int pathLimit = 1023;
+
+  void _refuseLong(String path) {
+    if (path.length > pathLimit) {
+      throw FileSystemException(
+        'File name too long',
+        path,
+        const OSError('File name too long', 63),
+      );
+    }
+  }
+
+  /// The fake numbers `EROFS` as Linux does: 30.
+  @override
+  bool isReadOnlyVolume(FileSystemException error) =>
+      error.osError?.errorCode == 30;
+
+  /// The fake answers as Linux does: see [linuxFlushRefusals].
+  @override
+  bool isFlushRefusal(FileSystemException error) =>
+      linuxFlushRefusals.contains(error.osError?.errorCode);
+
+  /// Whether a file or folder is at [path] now, with pending work applied.
+  /// Counts no mutation, so a hook may ask it.
+  bool exists(String path) => _lookup(path) != null;
+
+  /// Whether the folder at [path] has an entry now, pending work applied.
+  /// Counts no mutation.
+  bool hasEntries(String path) {
+    final node = _lookup(path);
+    return node is _Folder && node.view().isNotEmpty;
+  }
+
+  /// Whether a lock file that does not exist yet can be made. A full disk
+  /// refuses a new file while it still answers reads and changes of existing
+  /// files; a test sets this to model that.
+  bool refusesNewFiles = false;
+
   /// Whether this disk has file locks. A test sets it to false to model a
   /// network volume; [lockFile] then creates the file and holds nothing.
   @override
   bool lockSupported = true;
+
+  /// Whether this disk drops the trailing dots of a name, as Windows does for a
+  /// path without the long form. Off by default; a test turns it on.
+  @override
+  bool dropsTrailingDots = false;
 
   /// Whether this disk's system cleans its cache folder file by file.
   @override
@@ -883,63 +1262,65 @@ class VolatileFileSystem implements FileSystemOs {
   /// is not cellar takes none of its locks.
   bool ignoreLocks = false;
 
-  /// The paths whose lock is held now, by any backend built on this disk. A
+  /// The paths whose lock is held now, by any backend built on this disk, and
+  /// how each is held: [_exclusiveHold], or the number of shared holds. A
   /// state that [afterKill] or [crashStates] builds holds none, since every
   /// lock dies with its process.
-  final Set<String> _lockedPaths = {};
+  final Map<String, int> _lockedPaths = {};
 
   /// How many locks are held now.
   int get locksHeld => _lockedPaths.length;
 
   /// The paths of the locks held now.
-  Set<String> get heldLockPaths => Set.of(_lockedPaths);
+  Set<String> get heldLockPaths => _lockedPaths.keys.toSet();
 
   /// Creates the file when it is missing, as two mutations at most: the
-  /// folders above it, then the file; both are durable at once. The lock waits
-  /// as the real one does, in a retry loop that never blocks.
+  /// folders above it, then the file. A new file is created like any other: its
+  /// name waits in its folder's pending operations until the folder is
+  /// flushed, so a crash state may hold neither the name nor the file. The lock
+  /// waits as the real one does, in a retry loop that never blocks.
   @override
   Future<StoreLock> lockFile(
     String path, {
     Duration wait = storeLockWait,
+    bool shared = false,
   }) async {
     await eventLoopTurn();
     _alive();
     final existing = _lookup(path);
     if (existing is _Folder) throw _notAFile(path);
     if (existing is! _Inode) {
-      final folder = path.substring(0, path.lastIndexOf('/'));
+      if (refusesNewFiles) {
+        throw FileSystemException(
+          'No space left on device',
+          path,
+          const OSError('No space left on device', 28),
+        );
+      }
+      final folder = _in(path).substring(0, _in(path).lastIndexOf('/'));
       if (_lookup(folder) is! _Folder) {
-        _mutate();
-        _durableFolder(folder);
+        await createFolder(folder);
       }
       _mutate();
-      _durableFolder(folder).durable[_nameOf(path)] = _Inode()
-        ..durable = Uint8List(0);
+      _parentOf(path)!.pending
+          .add(_Link(_nameOf(path), _Inode()..durable = Uint8List(0)));
     }
     if (!lockSupported || ignoreLocks) return const NoStoreLock();
+    // A lock belongs to the file, not to the spelling of its path: two spellings
+    // of one file hold one lock, as an OS lock does.
+    final key = '/${_segments(path).join('/')}';
     return retryLock(path, wait, () async {
       _alive();
-      return _lockedPaths.add(path) ? _HeldLock(_lockedPaths, path) : null;
-    });
-  }
-
-  /// The folder at [path], made durable at once with the folders above it:
-  /// the lock files a crash may lose are recreated by the next lock, so they
-  /// are no part of what a crash state varies.
-  _Folder _durableFolder(String path) {
-    var folder = _root;
-    for (final name in _segments(path)) {
-      final child = folder.view()[name];
-      if (child is _Inode) throw _notAFolder(path);
-      if (child is _Folder) {
-        folder = child;
+      final held = _lockedPaths[key];
+      if (held == null) {
+        _lockedPaths[key] = shared ? 1 : _exclusiveHold;
+      } else if (shared && held > 0) {
+        _lockedPaths[key] = held + 1;
       } else {
-        final created = _Folder();
-        folder.durable[name] = created;
-        folder = created;
+        return null;
       }
-    }
-    return folder;
+      return _HeldLock(_lockedPaths, key, shared: shared);
+    });
   }
 
   /// One mutation: the bytes replace the first bytes of the file, pending
@@ -969,9 +1350,6 @@ class VolatileFileSystem implements FileSystemOs {
     if (node is! _Inode) throw _missing(path);
     node.modified = _rounded(time);
   }
-
-  @override
-  String systemPath(String path) => path;
 
   /// What [now] answers when set: a law that must show the backend never reads
   /// the clock sets this to a function that throws. File times still come from
@@ -1031,6 +1409,13 @@ class VolatileFileSystem implements FileSystemOs {
 
   void _mutate() {
     _alive();
+    if (readOnly) {
+      throw FileSystemException(
+        'Read-only file system',
+        '',
+        const OSError('Read-only file system', 30),
+      );
+    }
     _mutations++;
     final crashAt = _crashAt;
     if (crashAt != null && _mutations >= crashAt) {
@@ -1050,19 +1435,61 @@ class VolatileFileSystem implements FileSystemOs {
     if (error != null) throw error;
   }
 
+  /// The error of a listing of [path]. Windows names the folder of a failed
+  /// listing with a `\*` at its end, in the long form.
+  void _readableFolder(String path) {
+    final error = _readErrors[path];
+    if (error == null) return;
+    if (!_windowsStyle) throw error;
+    throw FileSystemException(
+      error.message,
+      '${listingPath(_in(path))}\\*',
+      error.osError,
+    );
+  }
+
   void _answerable(String path) {
     final error = _existenceErrors[path];
     if (error != null) throw error;
   }
 
-  static List<String> _segments(String path) => [
-    for (final s in path.split('/'))
-      if (s.isNotEmpty && s != '.') s,
-  ];
+  /// The names of [path], each spelled as the entry it finds under its parent
+  /// when the disk folds case. A name with no entry is kept as it is.
+  List<String> _segments(String path) {
+    final names = [
+      for (final s in _in(path).split('/'))
+        if (s.isNotEmpty && s != '.') s,
+    ];
+    if (!_foldsCase) return names;
+    final spelled = <String>[];
+    _Node? node = _root;
+    for (final name in names) {
+      if (node is _Folder) {
+        final entries = node.view();
+        final found = entries.containsKey(name)
+            ? name
+            : entries.keys.firstWhere(
+                (key) => key.toLowerCase() == name.toLowerCase(),
+                orElse: () => name,
+              );
+        spelled.add(found);
+        node = entries[found];
+      } else {
+        spelled.add(name);
+        node = null;
+      }
+    }
+    return spelled;
+  }
 
-  static String _nameOf(String path) => _segments(path).last;
+  String _nameOf(String path) => _segments(path).last;
+
+  /// The last name of [path] as it is spelled there, not as the disk finds it.
+  String _rawNameOf(String path) =>
+      _in(path).split('/').lastWhere((s) => s.isNotEmpty && s != '.');
 
   _Node? _lookup(String path) {
+    if (path.length > pathLimit) return null;
     _Node node = _root;
     for (final name in _segments(path)) {
       if (node is! _Folder) return null;
@@ -1079,6 +1506,20 @@ class VolatileFileSystem implements FileSystemOs {
     if (segments.isEmpty) return null;
     final parent = _lookup(segments.sublist(0, segments.length - 1).join('/'));
     return parent is _Folder ? parent : null;
+  }
+
+  /// Refuses a path with a name over 255 UTF-8 bytes, as every disk does. The
+  /// number is macOS's `ENAMETOOLONG`, measured on the Mac; Linux's is 36.
+  void _nameFits(String path) {
+    for (final name in _in(path).split('/')) {
+      if (utf8.encode(name).length > 255) {
+        throw FileSystemException(
+          'File name too long',
+          path,
+          const OSError('File name too long', 63),
+        );
+      }
+    }
   }
 
   FileSystemException _missing(String path) =>
@@ -1143,8 +1584,8 @@ final class _Unlink extends _EntryOp {
 
   /// For the unlink half of a rename between folders: the link half, and the
   /// folder that holds it. Null for a plain unlink.
-  final _Link? link;
-  final _Folder? linkFolder;
+  _Link? link;
+  _Folder? linkFolder;
 
   @override
   void apply(Map<String, _Node> entries) => entries.remove(name);
@@ -1163,11 +1604,15 @@ final class _Rename extends _EntryOp {
   }
 }
 
-final class _HeldLock implements StoreLock {
-  _HeldLock(this._held, this._path);
+/// The count a lock holds a path with when it is exclusive.
+const int _exclusiveHold = -1;
 
-  final Set<String> _held;
+final class _HeldLock implements StoreLock {
+  _HeldLock(this._held, this._path, {required this.shared});
+
+  final Map<String, int> _held;
   final String _path;
+  final bool shared;
   bool _released = false;
 
   @override
@@ -1175,7 +1620,12 @@ final class _HeldLock implements StoreLock {
     await eventLoopTurn();
     if (_released) return;
     _released = true;
-    _held.remove(_path);
+    final count = _held[_path]! - 1;
+    if (shared && count > 0) {
+      _held[_path] = count;
+    } else {
+      _held.remove(_path);
+    }
   }
 }
 
@@ -1186,7 +1636,7 @@ final class _Writer implements FileWriter {
   final _Inode _inode;
 
   @override
-  void add(List<int> bytes) {
+  Future<void> add(List<int> bytes) async {
     _disk._mutate();
     _inode.pending = Uint8List.fromList([..._inode.visible, ...bytes]);
     _inode.modified = _disk._now();
@@ -1196,5 +1646,67 @@ final class _Writer implements FileWriter {
   Future<void> close() async {
     await eventLoopTurn();
     _disk._mutate();
+  }
+}
+
+/// Copies a disk's nodes and their pending entry operations, each once, so the
+/// copy's rename halves point at the copy's own nodes.
+final class _KilledCopy {
+  final Map<_Node, _Node> _nodes = {};
+  final Map<_EntryOp, _EntryOp> _ops = {};
+
+  _Node node(_Node node) {
+    final known = _nodes[node];
+    if (known != null) return known;
+    switch (node) {
+      case _Inode():
+        final copy = _Inode()
+          ..modified = node.modified
+          ..durable = node.durable == null
+              ? null
+              : Uint8List.fromList(node.durable!)
+          ..pending = node.pending == null
+              ? null
+              : Uint8List.fromList(node.pending!);
+        _nodes[node] = copy;
+        return copy;
+      case _Folder():
+        final copy = _Folder()..modified = node.modified;
+        _nodes[node] = copy;
+        node.durable.forEach(
+          (name, child) => copy.durable[name] = this.node(child),
+        );
+        for (final op in node.pending) {
+          copy.pending.add(this.op(op));
+        }
+        return copy;
+    }
+  }
+
+  _EntryOp op(_EntryOp op) {
+    final known = _ops[op];
+    if (known != null) return known;
+    switch (op) {
+      case _Link():
+        final copy = _Link(op.name, node(op.target));
+        _ops[op] = copy;
+        copy.unlink = op.unlink == null ? null : this.op(op.unlink!) as _Unlink;
+        copy.unlinkFolder = op.unlinkFolder == null
+            ? null
+            : node(op.unlinkFolder!) as _Folder;
+        return copy;
+      case _Unlink():
+        final copy = _Unlink(op.name);
+        _ops[op] = copy;
+        copy.link = op.link == null ? null : this.op(op.link!) as _Link;
+        copy.linkFolder = op.linkFolder == null
+            ? null
+            : node(op.linkFolder!) as _Folder;
+        return copy;
+      case _Rename():
+        final copy = _Rename(op.from, op.to);
+        _ops[op] = copy;
+        return copy;
+    }
   }
 }

@@ -5,10 +5,30 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart' show Cellar;
+import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
+    show encryptedBackendQueued;
+import 'package:cellar/testing.dart' show MemoryPartStore;
+
+import '../batteries/age_stamp_battery.dart';
+import '../batteries/ask_law_battery.dart';
+import '../batteries/broken_fakes_battery.dart';
 import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
+import '../batteries/cellar_dispose_open_battery.dart';
 import '../batteries/changes_battery.dart';
+import '../batteries/checksum_battery.dart';
+import '../batteries/checksum_cellar_battery.dart';
+import '../batteries/chunk_drain_race_battery.dart';
+import '../batteries/chunk_guard_battery.dart';
+import '../batteries/chunk_pin_battery.dart';
+import '../batteries/chunk_random_battery.dart';
+import '../batteries/chunk_removal_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
+import '../batteries/chunk_two_instance_battery.dart';
+import '../batteries/chunk_window_battery.dart';
+import '../batteries/compat_driver_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
@@ -16,69 +36,101 @@ import '../batteries/encrypted_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
-import '../batteries/fake_time_battery.dart';
 import '../batteries/eviction_order_model_battery.dart';
+import '../batteries/fake_time_battery.dart';
+import '../batteries/idb_dump_codec_battery.dart';
+import '../batteries/jump_battery.dart';
 import '../batteries/key_hash_battery.dart';
+import '../batteries/key_length_battery.dart';
 import '../batteries/key_namespace_battery.dart';
 import '../batteries/key_queue_battery.dart';
 import '../batteries/legacy_pair_battery.dart';
 import '../batteries/lifecycle_battery.dart';
-import '../batteries/ask_law_battery.dart';
-import '../batteries/trusted_now_battery.dart';
-import '../batteries/age_stamp_battery.dart';
-import '../batteries/jump_battery.dart';
 import '../batteries/list_contract_battery.dart';
+import '../batteries/list_page_keys_battery.dart';
 import '../batteries/move_bucket_battery.dart';
 import '../batteries/move_prefix_battery.dart';
 import '../batteries/move_time_battery.dart';
+import '../batteries/later_minor_part_store_battery.dart';
+import '../batteries/pack_battery.dart';
 import '../batteries/part_store_battery.dart';
+import '../batteries/rev_law_battery.dart';
+import '../format/binary_layout_battery.dart';
+import '../format/door_battery.dart';
+import '../format/file_system_names_battery.dart';
+import '../format/name_check_battery.dart';
+import '../format/part_store_spec_battery.dart';
+import '../format/record_build_battery.dart';
+import '../format/store_validator_battery.dart';
+import '../platform/web/later_minor_indexed_db_battery.dart';
 import '../batteries/persistence_battery.dart';
 import '../batteries/rethrow_battery.dart';
+import '../batteries/same_key_battery.dart';
 import '../batteries/scope_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../batteries/state_record_battery.dart';
 import '../batteries/state_scope_battery.dart';
+import '../batteries/store_access_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
-import '../batteries/broken_fakes_battery.dart';
 import '../batteries/testing_library_battery.dart';
+import '../batteries/trusted_now_battery.dart';
 import '../batteries/two_writers_battery.dart';
 import '../batteries/walk_battery.dart';
 import '../batteries/whole_number_battery.dart';
+import '../harness/checksum_stacks.dart';
 import '../harness/fake_encryptor.dart';
-import '../batteries/checksum_battery.dart';
-import '../batteries/checksum_cellar_battery.dart';
-import '../batteries/same_key_battery.dart';
 import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
-import '../harness/checksum_stacks.dart';
+import '../harness/key_length_stacks.dart';
 import '../harness/part_stacks.dart';
 import '../harness/same_key_stacks.dart';
 import '../platform/web/ask_law_battery.dart';
+import '../platform/web/chunk_two_instance_indexed_db.dart';
+import '../platform/web/compat_driver_web.dart';
+import '../platform/web/compat_fixtures_web_battery.dart';
+import '../platform/web/idb_dump_battery.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
-import '../platform/web/indexed_db_plaintext_handles_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
 import '../platform/web/indexed_db_conditions_battery.dart';
 import '../platform/web/indexed_db_helpers.dart';
+import '../platform/web/indexed_db_key_locks_battery.dart';
 import '../platform/web/indexed_db_migrations_battery.dart';
+import '../platform/web/indexed_db_old_page_battery.dart';
+import '../platform/web/indexed_db_old_tab_battery.dart';
 import '../platform/web/indexed_db_other_writers_battery.dart';
-import '../platform/web/indexed_db_reserved_space_battery.dart';
-import '../platform/web/indexed_db_stranger_battery.dart';
 import '../platform/web/indexed_db_persistence_battery.dart';
+import '../platform/web/indexed_db_plaintext_handles_battery.dart';
+import '../platform/web/indexed_db_repair_battery.dart';
+import '../platform/web/indexed_db_reserved_space_battery.dart';
+import '../platform/web/indexed_db_spec_battery.dart';
 import '../platform/web/indexed_db_storage_battery.dart';
+import '../platform/web/indexed_db_stranger_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
+import '../platform/web/indexed_db_volume_key_path_battery.dart';
 import '../platform/web/support_probe_battery.dart';
 import '../platform/web/volumes_battery.dart';
 
-import 'package:cellar/cellar.dart' show Cellar;
-import 'package:cellar/backend.dart';
-import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
-    show encryptedBackendQueued;
-import 'package:cellar/testing.dart' show MemoryPartStore;
-
 void runWebBatteries() {
+  runPureKeyLengthBatteries();
+  registerPackTests();
+  registerIdbDumpCodecTests();
+  registerIdbDumpTests();
+  registerCompatWebFixturesBattery();
+  registerCompatSharedTests(
+    selection: compatSeedsFromHybrid,
+    replay: compatWebReplay,
+  );
   // ── The same contract runs, byte-identical to the VM ──
   runStorageBackendConformance('InMemoryBackend', create: InMemoryBackend.new);
+  runRevLaw('InMemoryBackend', InMemoryBackend.new);
+  runRevLaw('PartStoreBackend', () => partStoreBackend(partSize: 1024));
+  runRevLaw(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(
+      databaseName: 'cellar_rev_${DateTime.now().microsecondsSinceEpoch}',
+    ),
+  );
   for (final limit in [1024, 400 * 1024, 1024 * 1024]) {
     runStorageBackendConformance(
       'PartStoreBackend on a capped fake of $limit bytes',
@@ -130,6 +182,13 @@ void runWebBatteries() {
   runRethrowBattery();
   runWholeNumberBattery();
   runChunkRungBattery();
+  runChunkDrainRaceBattery();
+  runChunkRemovalBattery();
+  runChunkMemoryLockBatteries();
+  runChunkRandomBattery();
+  runChunkGuardBattery();
+  runChunkPinBattery();
+  runChunkWindowBattery();
   runKeyHashBattery();
   runKeyQueueBattery();
   runPureSameKeyBatteries();
@@ -140,6 +199,15 @@ void runWebBatteries() {
   runPureStoredBytesBatteries();
   runPureStoredTotalModelBatteries(seeds: 5, slowSeeds: 1);
   runPartStoreBattery();
+  registerPartStoreSpecTests();
+  registerLaterMinorPartStoreTests();
+  registerLaterMinorIndexedDbTests();
+  registerRecordBuildTests();
+  registerNameCheckTests();
+  registerFileSystemNamesTests();
+  registerDoorTests();
+  registerBinaryLayoutTests();
+  registerStoreValidatorTests();
   runSameKeyChunkBattery('over MemoryPartStore');
   runScopeBattery();
   runEncryptedBattery();
@@ -152,6 +220,8 @@ void runWebBatteries() {
     () => (store: partStoreBackend(partSize: 1024), close: () async {}),
   );
   runCellarBattery();
+  runCellarDisposeOpenBattery();
+  runStoreAccessBattery();
   runChangesBattery();
   runLifecycleBattery();
   runTrustedNowBattery();
@@ -205,6 +275,24 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  runKeyLengthBattery(
+    'IndexedDbBackend',
+    () async => keyLengthStackOf(
+      IndexedDbBackend(databaseName: 'cellar_key_length_${dbCounter++}'),
+    ),
+  );
+  runKeyLengthBattery(
+    'EncryptedBackend over IndexedDbBackend',
+    () async => keyLengthStackOf(
+      EncryptedBackend(
+        inner: IndexedDbBackend(
+          databaseName: 'cellar_key_length_${dbCounter++}',
+        ),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('key-length-key'),
+      ),
+    ),
+  );
   runWalkBattery(
     'IndexedDbBackend',
     () => IndexedDbBackend(databaseName: 'cellar_walk_${dbCounter++}'),
@@ -507,10 +595,12 @@ void runWebBatteries() {
   });
   runTestingLibraryBattery();
   runBrokenFakesBattery();
+  runListPageKeysBattery();
   runIndexedDbAskLawBattery();
   runIndexedDbBlobBattery();
   runIndexedDbPlaintextHandlesBattery();
   runIndexedDbCommitBattery();
+  runIndexedDbVolumeKeyPathBattery();
   runIndexedDbConditionsBattery();
   runIndexedDbTwoInstancesBattery();
   runIndexedDbOtherWritersBattery();
@@ -518,6 +608,12 @@ void runWebBatteries() {
   runIndexedDbMigrationsBattery();
   runIndexedDbPersistenceBattery();
   runIndexedDbReservedSpaceBattery();
+  registerIndexedDbSpecTests();
+  registerIndexedDbKeyLocksTests();
+  runIndexedDbOldTabBattery();
+  registerOldPageTests();
+  runIndexedDbRepairBattery();
+  registerChunkIndexedDbTwoInstanceTests();
   runIndexedDbStrangerBattery();
   runSupportProbeBattery();
   runTwoWritersBattery('IndexedDbBackend', () {

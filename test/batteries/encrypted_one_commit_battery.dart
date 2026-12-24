@@ -1,16 +1,16 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart' show validateMetadata;
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/testing/list_all.dart';
+import 'package:cellar/cellar.dart' show validateMetadata;
+import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../harness/counting_backend.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/reshaping_encryptor.dart';
-import '../harness/timeouts.dart';
 import '../harness/step_log.dart';
+import '../harness/timeouts.dart';
 
 /// A store under test, and how to release it.
 typedef OneCommitStore = ({

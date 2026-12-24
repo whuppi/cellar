@@ -84,7 +84,7 @@ No AI co-author lines in commits: the maintainer is the author. Never force-push
   validation" and "open" groups in `test/batteries/cellar_battery.dart`.
 - Backends implement `StorageBackend` completely and pass the
   conformance battery — behavior is pinned in
-  `lib/src/testing/storage_backend_conformance.dart`, not in per-backend
+  `lib/src/testing/storage_backend/storage_backend_conformance.dart`, not in per-backend
   tests.
   Platform-bound quirks go in `test/platform/`.
 - Tests are batteries invoked by runners — read the

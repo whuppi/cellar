@@ -1,0 +1,255 @@
+// Writes the committed web fixtures from the release's real web code, in Chrome.
+// Each web stack runs the release's own API over the seeded ops, and every answer
+// is checked against the model that follows the release's known-defect table. A run
+// that disagrees with that model is a finding: it is reported, and nothing is saved
+// for it. Stacks and seeds come from core/fixture_stacks.dart; the VM side names the
+// output folder and writes the files, never over an existing file.
+@TestOn('browser')
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+import 'package:cellar_compat_runner/api/known_defects.dart';
+import 'package:cellar_compat_runner/api/open.dart';
+import 'package:cellar_compat_runner/core/dump.dart';
+import 'package:cellar_compat_runner/core/fixture_plan.dart';
+import 'package:cellar_compat_runner/core/fixture_stacks.dart';
+import 'package:cellar_compat_runner/core/model.dart';
+import 'package:cellar_compat_runner/core/ops.dart';
+import 'package:cellar_compat_runner/core/run.dart';
+import 'package:cellar_compat_runner/core/text.dart';
+import 'package:cellar_compat_runner/core/web_encrypted_plan.dart';
+import 'package:cellar_compat_runner/web/idb_io.dart';
+import 'package:test/test.dart';
+
+/// A stream of two chunks of 64 KiB that fails before its third: an upload cut off.
+Stream<List<int>> _cutOff() async* {
+  yield bodyOf(65536, 3);
+  yield bodyOf(65536, 4);
+  throw StateError('the upload was cut off');
+}
+
+/// The raw records `webRaw` writes: key, size, salt, content type, metadata. The
+/// bodies are `bodyOf(size, salt)`, so a check recomputes them.
+const _rawObjects = <(String, int, int, String?, Map<String, String>)>[
+  ('dir/nested', 7, 1, null, <String, String>{}),
+  ('empty', 0, 2, null, <String, String>{'empty': 'yes'}),
+  ('meta', 50, 3, null, <String, String>{'a': '1', 'b': 'two words'}),
+  (
+    'multi',
+    65636,
+    4,
+    'application/octet-stream',
+    <String, String>{'chunks': 'two'},
+  ),
+  ('small', 12, 5, 'text/plain', <String, String>{'name': 'small'}),
+];
+
+/// The result of one run: what disagreed, the dump bytes, the JSON record, and the
+/// IndexedDB databases the dump holds.
+final class _Run {
+  const _Run(this.problems, this.dump, this.json, this.databases);
+
+  final List<String> problems;
+  final Uint8List dump;
+  final String json;
+  final List<String> databases;
+}
+
+/// One web stack over the seed's ops, with the cut-off uploads after them.
+Future<_Run> _cellarRun(String stack, int seed, String name) async {
+  final problems = <String>[];
+  final ops = stack == 'webEncrypted'
+      ? webEncryptedPlan(seed)
+      : generateOps(seed, fixtureReleaseOps, mix: opMixOfSeed(seed));
+  final model = ModelStore(
+    defects: knownDefectsOfStack(stack),
+    existingKeyOverwrites: stack.startsWith('web'),
+  );
+  final (store, cellar, databases, close) = await openWebStore(stack, name);
+  final answers = <Map<String, Object?>>[];
+  final interrupted = <Map<String, Object?>>[];
+  try {
+    for (var i = 0; i < ops.length; i++) {
+      final expected = model.apply(ops[i]);
+      final Answer actual;
+      try {
+        actual = await runOne(store, ops[i]);
+      } catch (error) {
+        problems.add('op $i (${ops[i].describe()}) threw: $error');
+        break;
+      }
+      if (!expected.matches(actual)) {
+        problems.add(
+          'op $i (${ops[i].describe()}): expected ${expected.text}, the release '
+          'answered ${actual.text}',
+        );
+      }
+      answers.add({'text': actual.text, 'defect': expected.defectId});
+    }
+    if (problems.isEmpty) {
+      final keys = model.keys;
+      final fresh = 'interrupted/new';
+      final existing = keys.isEmpty ? null : keys.first;
+      for (final key in [fresh, ?existing]) {
+        try {
+          await cellar.writeStream(key, _cutOff());
+          problems.add('$key: the cut-off upload was accepted');
+        } catch (error) {
+          interrupted.add({'key': key, 'error': '${error.runtimeType}'});
+        }
+        final read = ReadOp(key);
+        final expected = model.apply(read);
+        final actual = await runOne(store, read);
+        if (!expected.matches(actual)) {
+          problems.add(
+            'after the cut-off upload of $key: expected ${expected.text}, the '
+            'release answered ${actual.text}',
+          );
+        }
+      }
+      if (existing != null && model.keys.length != keys.length) {
+        problems.add('the cut-off upload changed the object list');
+      }
+    }
+    final dumped = await StoreDump.of(store);
+    final modelled = StoreDump.ofModel(model);
+    if (dumped != modelled) {
+      problems.add('the release dump differs from the model');
+    }
+    final dump = await dumpDatabases(databases);
+    final json = const JsonEncoder.withIndent('  ').convert({
+      'seed': seed,
+      'first': 0,
+      'answers': answers,
+      'interrupted': interrupted,
+      'maxBody': stack == 'webEncrypted' ? webEncryptedMaxBody : null,
+      'dump': modelled,
+    });
+    return _Run(problems, dump, '$json\n', databases);
+  } finally {
+    await close();
+  }
+}
+
+/// The raw records of `webRaw`: written through the backing store of an
+/// IndexedDB backend, with no chunk layer, as the release's API allows.
+Future<_Run> _rawRun(String name) async {
+  await writeRawRecords(name, [
+    for (final (key, size, salt, contentType, metadata) in _rawObjects)
+      (key, bodyOf(size, salt), contentType, metadata),
+  ]);
+  final dump = await dumpDatabases([name]);
+  final json = const JsonEncoder.withIndent('  ').convert({
+    'objects': [
+      for (final (key, size, salt, contentType, metadata) in _rawObjects)
+        {
+          'key': key,
+          'size': size,
+          'salt': salt,
+          'contentType': contentType,
+          'metadata': metadata,
+        },
+    ],
+  });
+  return _Run(const [], dump, '$json\n', [name]);
+}
+
+/// Whether the committed record [held] holds the answers and the dump of [fresh]
+/// (the JSON a run writes). The bytes of a store are never compared: its times
+/// differ from run to run.
+bool _sameRecord(String held, String fresh) {
+  final left = jsonDecode(held) as Map<String, Object?>;
+  final right = jsonDecode(fresh) as Map<String, Object?>;
+  return jsonEncode(left['answers']) == jsonEncode(right['answers']) &&
+      jsonEncode(left['dump']) == jsonEncode(right['dump']);
+}
+
+void main() {
+  test('the release writes every web stack; each dump agrees with the model', () async {
+    final channel = spawnHybridUri('hybrid_save.dart');
+    final replies = StreamIterator<Object?>(channel.stream);
+    Future<Map<Object?, Object?>> ask(Map<String, Object?> request) async {
+      channel.sink.add(request);
+      await replies.moveNext();
+      return replies.current! as Map<Object?, Object?>;
+    }
+
+    final settings = await ask({'op': 'settings'});
+    final out = settings['out']! as String;
+    final only = (settings['only']! as String)
+        .split(',')
+        .where((run) => run.isNotEmpty)
+        .toSet();
+    final tag = settings['tag']! as String;
+    final verify = settings['verify']! as bool;
+    final failures = <String>[];
+    final saved = <String>[];
+    final verified = <String>[];
+    for (final stack in compatWebTagStacks[tag] ??
+        (throw StateError('CELLAR_COMPAT_TAG $tag is not in the table'))) {
+      for (final seed in seedsOf(tag, stack)) {
+        final label = '$stack/$seed';
+        if (only.isNotEmpty && !only.contains(label)) continue;
+        final name = 'cellar_gen_${stack}_$seed';
+        await deleteDatabases(await databasesNamed(name));
+        final run = stack == 'webRaw'
+            ? await _rawRun(name)
+            : await _cellarRun(stack, seed, name);
+        if (run.problems.isNotEmpty) {
+          failures.addAll(run.problems.map((p) => '$label: $p'));
+          continue;
+        }
+        // A database the dump does not hold would be lost with the run: it fails.
+        final stray = [
+          for (final held in await databasesNamed(name))
+            if (!run.databases.contains(held)) held,
+        ];
+        if (stray.isNotEmpty) {
+          failures.add(
+            '$label: IndexedDB holds ${stray.join(', ')}, which the dump does not hold',
+          );
+          continue;
+        }
+        final base = '$out/$stack/seed_$seed';
+        if (verify) {
+          final held = await ask({'op': 'read', 'path': '$base.json'});
+          final text = held['text'] as String?;
+          if (text == null) {
+            failures.add('$label: ${held['error']}');
+          } else if (!_sameRecord(text, run.json)) {
+            failures.add('$label: the answers or the dump differ from $base.json');
+          } else {
+            verified.add(label);
+          }
+          continue;
+        }
+        final dumpReply = await ask({
+          'op': 'gzip',
+          'path': '$base.idb.json.gz',
+          'bytes': base64.encode(run.dump),
+        });
+        final jsonReply = await ask({
+          'op': 'text',
+          'path': '$base.json',
+          'bytes': base64.encode(utf8.encode(run.json)),
+        });
+        for (final reply in [dumpReply, jsonReply]) {
+          if (reply['error'] != null) failures.add('$label: ${reply['error']}');
+        }
+        saved.add(label);
+      }
+    }
+    await replies.cancel();
+    print('runs saved: $saved; runs verified: $verified');
+    expect(
+      failures,
+      isEmpty,
+      reason:
+          'runs saved: $saved\nruns verified: $verified\n${failures.join('\n')}',
+    );
+  }, timeout: const Timeout(Duration(minutes: 30)));
+}

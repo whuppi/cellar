@@ -8,13 +8,14 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/src/backends/file_system/os/posix_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:test/test.dart';
 
+import '../../harness/host_win32_calls.dart';
 import '../../harness/timeouts.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);
@@ -38,13 +39,15 @@ mixin _CountsFolders on FileSystemOs {
   }
 }
 
-final class _PosixCountingOs extends PosixFileSystemOs
+final class _PosixCountingOs extends LinuxFileSystemOs
     with _CountsFolders
     implements _CountingOs {}
 
 final class _WindowsCountingOs extends WindowsFileSystemOs
     with _CountsFolders
-    implements _CountingOs {}
+    implements _CountingOs {
+  _WindowsCountingOs() : super(calls: hostWin32Calls());
+}
 
 void registerFileSystemBigFolderTests() {
   group('one folder of 20,000 objects on a real folder', () {
@@ -56,13 +59,13 @@ void registerFileSystemBigFolderTests() {
         final os = _CountingOs();
         final backend = fileSystemBackendWithSeams(root.path, os: os);
         addTearDown(backend.dispose);
-        // The writes are setup, not what this test measures: 32 at a time
-        // keeps their flushes from taking most of the bound.
-        for (var start = 0; start < 20000; start += 32) {
-          await Future.wait([
-            for (var i = start; i < start + 32; i++)
-              backend.write('big/${i.toString().padLeft(5, '0')}', _bytes('x')),
-          ]);
+        // The objects are setup, not what this test measures: the first is
+        // written by the store, the rest are bodies with no sidecar, placed
+        // without the flushes of a write.
+        await backend.write('big/00000', _bytes('x'));
+        for (var i = 1; i < 20000; i++) {
+          File('${root.path}/big/${i.toString().padLeft(5, '0')}')
+              .writeAsBytesSync(_bytes('x'));
         }
         // The port names a folder with its trailing separator.
         bool isBig(String path) => path.replaceAll(r'\', '/').endsWith('/big/');

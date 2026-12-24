@@ -7,7 +7,7 @@ library;
 import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
-import '../fixtures/stores/indexed_db/format_1/at_1.0.0/sha256.dart';
+import 'sha256.dart';
 
 /// One object of a fixture store, as the release that wrote it left it.
 final class ExpectedObject {
