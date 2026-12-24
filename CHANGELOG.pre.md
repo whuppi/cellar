@@ -189,6 +189,7 @@ Data written by any 1.0.0 build opens in 2.0.0 and moves forward in the backgrou
 - Fixed a write to a key that a delete left as an empty folder — it now succeeds, where 1.0.0 refused it with a `FileSystemException`
 - Fixed a copy or move from an object with no content type or metadata onto a key that holds some — the destination now loses them, where 1.0.0 kept the destination's old ones
 - Fixed `deletePrefix` on the filesystem failing with an error when another isolate or process removed something under the same prefix at the same time — what is gone already counts as deleted
+- Fixed a delete on Windows that another program's open file refuses with access denied: it is tried again for a second, as a sharing violation already was, where 1.0.0 gave up at the first refusal and a lifecycle pass could stop before it had evicted everything it meant to
 
 ## 1.0.0-dev.0
 
