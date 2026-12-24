@@ -63,7 +63,7 @@ const _sites = <({String file, String member, String reason})>[
   ),
   (
     file: 'lib/src/backends/indexed_db/store/generation_leases.dart',
-    member: 'putPartBlob',
+    member: 'putPart',
     reason: 'a part of a generation no record names yet: the record that names it counts',
   ),
   (

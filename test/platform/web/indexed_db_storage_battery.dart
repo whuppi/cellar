@@ -19,6 +19,8 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendSettled;
+import 'package:cellar/src/backends/indexed_db/store/part_body.dart'
+    show inlinePartLimit;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
@@ -172,13 +174,11 @@ Future<List<List<Object?>>> _partRows(String name) => _withDb(name, (db) async {
   ];
 });
 
-Future<List<web.Blob>> _partBlobs(String name) => _withDb(name, (db) async {
+Future<List<JSAny>> _partValues(String name) => _withDb(name, (db) async {
   final values = await _result(
     db.transaction('parts'.toJS, 'readonly').objectStore('parts').getAll(),
   );
-  return [
-    for (final value in (values! as JSArray<JSAny?>).toDart) value! as web.Blob,
-  ];
+  return [for (final value in (values! as JSArray<JSAny?>).toDart) value!];
 });
 
 Future<void> _putPartRow(
@@ -204,9 +204,6 @@ Future<void> _putPartRow(
       );
   await done.future;
 });
-
-Future<Uint8List> _blobBytes(web.Blob blob) async =>
-    (await blob.arrayBuffer().toDart).toDart.asUint8List();
 
 Future<Uint8List> _fetchUrl(String url) async {
   final response = await web.window.fetch(url.toJS).toDart;
@@ -512,17 +509,17 @@ void runIndexedDbStorageBattery() {
       expect(info.agedFrom, aged);
     }, timeout: t(30));
 
-    test('a small object is one part and a larger one is parts of 4 MiB, '
-        'every part a Blob', () async {
+    test('a small object is one part and a larger one is parts of 4 MiB: a '
+        'small part is stored as bytes, a large one as a Blob', () async {
       final name = _name('parts');
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
       final small = _bytes(10);
       await backend.write('small', small);
       expect(await _partRows(name), hasLength(1));
-      final smallBlobs = await _partBlobs(name);
-      expect(smallBlobs.single.size, 10);
-      expect(await _blobBytes(smallBlobs.single), small);
+      final smallPart = (await _partValues(name)).single;
+      expect(smallPart.isA<JSUint8Array>(), isTrue);
+      expect((smallPart as JSUint8Array).toDart, small);
 
       final large = _bytes(_partSize + 100);
       await backend.write('large', large);
@@ -530,12 +527,83 @@ void runIndexedDbStorageBattery() {
           .where((k) => k[0] == 'large')
           .toList();
       expect(rows, hasLength(2));
-      final blobs = await _partBlobs(name);
-      final largeBlobs = blobs
-          .where((b) => b.size == _partSize || b.size == 100)
-          .toList();
-      expect(largeBlobs.map((b) => b.size).toSet(), {_partSize, 100});
+      final parts = await _partValues(name);
+      expect((parts[0] as web.Blob).size, _partSize);
+      expect((parts[1] as JSUint8Array).toDart, large.sublist(_partSize));
       expect(await backend.read('large'), large);
+    }, timeout: t(30));
+
+    test('a part of the most bytes that are kept in the row, and one of a byte '
+        'more, read back whole, in ranges, as a stream and by a handle; the row '
+        'keeps no byte of the buffer the caller gave a view of', () async {
+      final name = _name('inline_limit');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      for (final size in [inlinePartLimit, inlinePartLimit + 1]) {
+        final whole = _bytes(size + 5000);
+        final body = Uint8List.sublistView(whole, 2000, 2000 + size);
+        await backend.write(
+          'k$size',
+          body,
+          const WriteOptions(contentType: 'a/b'),
+        );
+        await backend.copy('k$size', 'copy$size');
+        await backend.capabilities.mover!.move('copy$size', 'moved$size');
+        for (final key in ['k$size', 'moved$size']) {
+          expect(await backend.read(key), body);
+          expect(
+            await backend.readRange(key, start: 7, length: 90),
+            body.sublist(7, 97),
+          );
+          expect(
+            await backend.readRange(key, start: size - 3, length: 90),
+            body.sublist(size - 3),
+          );
+          final streamed = BytesBuilder();
+          await backend.readStream(key).forEach(streamed.add);
+          expect(streamed.takeBytes(), body);
+          final handle = await backend.materialize(key);
+          expect(await _fetchUrl('${handle.uri}'), body);
+          await handle.dispose();
+        }
+      }
+      final parts = await _partValues(name);
+      expect(parts, hasLength(4));
+      for (final part in parts) {
+        if (part.isA<web.Blob>()) {
+          expect((part as web.Blob).size, inlinePartLimit + 1);
+        } else {
+          final bytes = (part as JSUint8Array).toDart;
+          expect(bytes, hasLength(inlinePartLimit));
+          expect(bytes.buffer.lengthInBytes, inlinePartLimit);
+        }
+      }
+    }, timeout: t(30));
+
+    test('a part is read whichever of the two it is, at any size', () async {
+      final name = _name('other_choice');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      final small = _bytes(10);
+      final large = _bytes(inlinePartLimit * 2);
+      await backend.write('small', small);
+      await backend.write('large', large);
+      for (final (key, asBlob) in [('small', true), ('large', false)]) {
+        final generation =
+            (await _recordOf(name, key))!['generation']! as String;
+        final bytes = key == 'small' ? small : large;
+        await rawPut(
+          name,
+          'parts',
+          <JSAny>[key.toJS, generation.toJS, 0.toJS].toJS,
+          asBlob ? web.Blob(<web.BlobPart>[bytes.toJS].toJS) : bytes.toJS,
+        );
+        expect(await backend.read(key), bytes);
+        expect(
+          await backend.readRange(key, start: 2, length: 5),
+          bytes.sublist(2, 7),
+        );
+      }
     }, timeout: t(30));
 
     test('a listing reads objects only and no part', () async {
@@ -892,7 +960,8 @@ void runIndexedDbStorageBattery() {
       final other = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
       addTearDown(other.dispose);
-      final old = _bytes(_partSize + 100, 13);
+      // Both parts are Blobs, whose reads the patch below holds.
+      final old = _bytes(_partSize + 2 * inlinePartLimit, 13);
       final tail = old.sublist(old.length - 100);
       await backend.write('k', old);
       final oldGen = (await _recordOf(name, 'k'))!['generation'];

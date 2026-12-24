@@ -138,11 +138,16 @@ Future<List<List<Object?>>> rawPartRows(String databaseName) async => [
     ],
 ];
 
-/// Every part Blob of [databaseName] in key order.
+/// Every part of [databaseName] in key order, as a Blob.
 Future<List<web.Blob>> rawPartBlobs(String databaseName) async => [
   for (final value in await rawAllValues(databaseName, 'parts'))
-    value! as web.Blob,
+    blobOfPart(value!),
 ];
+
+/// The value of a part row as a Blob: a small part is stored as its bytes.
+web.Blob blobOfPart(JSAny value) => value.isA<web.Blob>()
+    ? value as web.Blob
+    : web.Blob(<web.BlobPart>[value as JSUint8Array].toJS);
 
 Future<Uint8List> blobBytesOf(web.Blob blob) async =>
     (await blob.arrayBuffer().toDart).toDart.asUint8List();
@@ -162,7 +167,7 @@ Future<Uint8List> rawPartBytes(
   if (value == null) {
     throw StateError('part [$key, $generation, $index] missing');
   }
-  return blobBytesOf(value as web.Blob);
+  return blobBytesOf(blobOfPart(value));
 }
 
 /// Puts [bytes] as the part row `[key, generation, index]`.
@@ -206,7 +211,7 @@ Future<List<int>> rawPartSizes(
       <JSAny>[key.toJS, generation.toJS, index.toJS].toJS,
     );
     if (value == null) return out;
-    out.add((value as web.Blob).size);
+    out.add(blobOfPart(value).size);
   }
 }
 

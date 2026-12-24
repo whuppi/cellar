@@ -12,12 +12,12 @@ import 'package:cellar/src/backends/indexed_db/store/object_records.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
+import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/key_validation.dart';
-import 'package:web/web.dart' as web;
 
 /// Copies and moves an object.
 final class ObjectTransfers {
@@ -154,9 +154,9 @@ final class ObjectTransfers {
         for (var offset = 0; offset < bytes.length; offset += bodyPartSize) {
           final end = min(offset + bodyPartSize, bytes.length);
           final piece = Uint8List.sublistView(bytes, offset, end);
-          final blob = web.Blob(<web.BlobPart>[piece.toJS].toJS);
+          final part = PartBody.of([piece], piece.length);
           put.add(partCount);
-          await _leases.putPartBlob(destKey, token, partCount++, blob);
+          await _leases.putPart(destKey, token, partCount++, part);
         }
         await _records.queue.run(destKey, () async {
           final found = await _records.find(destKey);
@@ -219,14 +219,11 @@ final class ObjectTransfers {
       final noted = await _host.noteConnection(destKey);
       for (var i = 0; i < v.parts.length; i++) {
         put.add(i);
-        await _leases.putPartBlob(
+        await _leases.putPart(
           destKey,
           token,
           i,
-          await _transactions.read(
-            sourceKey,
-            () => _reads.ownedPart(v.parts[i]),
-          ),
+          await _transactions.read(sourceKey, () => v.parts[i].owned()),
         );
       }
       await _records.queue.run(destKey, () async {
@@ -400,14 +397,11 @@ final class ObjectTransfers {
       try {
         for (var i = 0; i < v.parts.length; i++) {
           put.add(i);
-          await _leases.putPartBlob(
+          await _leases.putPart(
             destKey,
             token,
             i,
-            await _transactions.read(
-              sourceKey,
-              () => _reads.ownedPart(v.parts[i]),
-            ),
+            await _transactions.read(sourceKey, () => v.parts[i].owned()),
           );
         }
         await _records.queue.runAll([sourceKey, destKey], () async {

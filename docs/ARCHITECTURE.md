@@ -1587,7 +1587,7 @@ Each bucket is its own database (`{name}__{bucket}`), at schema version 2, which
 opens database version 2000 (`indexedDbSchemaVersion` in
 `lib/src/backends/indexed_db/format/indexed_db_schema.dart`), with four
 object stores: `objects`, one record per object and the truth of the current
-layout; `parts`, its body as Blobs of 4 MiB (`_partSize`) keyed
+layout; `parts`, its body in parts of 4 MiB (`bodyPartSize`) keyed
 `[key, generation, index]`; `reserved`, every cellar row that is not an object
 or a part, keyed by kind; and `files`, the 1.0.0 layout's store, which the
 1.0.0 reader serves until it has drained and which a database 2.0.0 created
@@ -1606,6 +1606,17 @@ directory volume, `form`), `volumes/.tombstone/ <name>` (with `kind` and
 `putAt`), `commits` (the commit counter), and `format` (the format mark `{"v":
 2, "born": 2}`). A later version adds a kind with no database version change; an
 unknown kind is left byte for byte, never listed and never deleted.
+
+A part of at most 48 KiB (`inlinePartLimit` in
+`lib/src/backends/indexed_db/store/part_body.dart`) is stored as its bytes, a
+larger one as a Blob, and a reader takes both at any size. A browser keeps every
+Blob as a file of its own, and for a small object that file is what costs: a
+write of 1 KiB takes about five times as long with one. Chrome before 120 also
+reads the size of every such file of the origin after each transaction, a read
+included, so with thousands of small objects every call got slower (measured in
+Chromium 92: a read of one row went from 0.2 ms to 12.8 ms beside 4,000 small
+Blobs). The limit is under the 64 KiB from which Chrome moves the bytes of a row
+into a file by itself.
 
 A write fills the parts of a fresh random generation, one part per
 transaction, under an exclusive Web Lock `cellar-gen:<db>:<lease>`, and its

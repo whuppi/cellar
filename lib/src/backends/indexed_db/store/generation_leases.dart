@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
@@ -12,6 +11,7 @@ import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
+import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:web/web.dart' as web;
 
 /// Sixteen random lower-case hex characters: the token of a new generation.
@@ -78,18 +78,14 @@ final class GenerationLeases {
 
   /// Puts the part [index] of the generation [token] of [key], in a transaction
   /// of its own.
-  Future<void> putPartBlob(
-    String key,
-    String token,
-    int index,
-    web.Blob blob,
-  ) => _transactions.write([indexedDbPartsStore], key, (tx) {
-    tx.put(
-      indexedDbPartsStore,
-      blob,
-      <JSAny>[key.toJS, token.toJS, index.toJS].toJS,
-    );
-  }, counts: false);
+  Future<void> putPart(String key, String token, int index, PartBody part) =>
+      _transactions.write([indexedDbPartsStore], key, (tx) {
+        tx.put(
+          indexedDbPartsStore,
+          part.value,
+          <JSAny>[key.toJS, token.toJS, index.toJS].toJS,
+        );
+      }, counts: false);
 
   /// Removes the part [index] of the generation [token] of [key].
   Future<void> deletePart(String key, String token, int index) =>
@@ -275,10 +271,6 @@ final class GenerationLeases {
       await sweep(orphan.key, orphan.generation);
     }
   }
-
-  /// The bytes of [blob].
-  Future<Uint8List> blobBytes(web.Blob blob) async =>
-      (await blob.arrayBuffer().toDart).toDart.asUint8List();
 
   /// The take of [lease] when the page has no lock manager: the page's own
   /// counts decide. A take that waits is woken by the last release, or ends

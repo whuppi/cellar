@@ -12,6 +12,7 @@ import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
+import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:web/web.dart' as web;
 
@@ -140,8 +141,13 @@ final class StoreHost implements OldObjectsHost {
   }
 
   @override
-  Future<void> putPart(String key, String token, int index, web.Blob blob) =>
-      _leases.putPartBlob(key, token, index, blob);
+  Future<void> putPart(
+    String key,
+    String token,
+    int index,
+    List<Uint8List> pieces,
+    int size,
+  ) => _leases.putPart(key, token, index, PartBody.of(pieces, size));
 
   @override
   Future<Uint8List> readParts(String key, String token, int partCount) async {
@@ -157,14 +163,14 @@ final class StoreHost implements OldObjectsHost {
     ]);
     final builder = BytesBuilder(copy: false);
     for (var i = 0; i < replies.length; i++) {
-      final raw = replies[i];
-      if (raw == null || !raw.isA<JSObject>()) {
+      final part = PartBody.stored(replies[i]);
+      if (part == null) {
         throw CorruptedObjectError(
           key,
           cause: 'part $i missing after the move',
         );
       }
-      builder.add(await _leases.blobBytes(raw as web.Blob));
+      builder.add(await part.read());
     }
     return builder.takeBytes();
   }

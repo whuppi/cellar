@@ -4,7 +4,7 @@ library;
 /// The store holding one record per object.
 const String indexedDbObjectsStore = 'objects';
 
-/// The store holding object bodies as Blob parts.
+/// The store holding object bodies in parts.
 const String indexedDbPartsStore = 'parts';
 
 /// The store holding every cellar row that is not an object or a part.

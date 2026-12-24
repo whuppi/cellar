@@ -11,6 +11,7 @@ import 'package:cellar/src/backends/indexed_db/store/object_records.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
+import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/write_options.dart';
@@ -19,7 +20,6 @@ import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
-import 'package:web/web.dart' as web;
 
 /// Writes an object: its parts first, then the record that names them.
 final class ObjectWrites {
@@ -83,12 +83,10 @@ final class ObjectWrites {
     var fill = 0;
 
     Future<void> flushPart() async {
-      final blob = web.Blob(
-        <web.BlobPart>[for (final piece in pieces) piece.toJS].toJS,
-      );
+      final part = PartBody.of(pieces, fill);
       final index = partCount++;
       put.add(index);
-      await _leases.putPartBlob(key, token, index, blob);
+      await _leases.putPart(key, token, index, part);
       pieces = <Uint8List>[];
       fill = 0;
     }

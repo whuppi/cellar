@@ -27,9 +27,9 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects.dart'
     show OldObject, OldObjectReader, OldTx;
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
     show
+        OldMove,
         OldObjectsEngine,
         OldObjectsHost,
-        OldMove,
         debugAfterOldMoveCommit,
         debugBeforeDrain,
         debugBeforeOldLease,
@@ -2458,7 +2458,8 @@ final class _NullLockHost implements OldObjectsHost {
     String key,
     String token,
     int index,
-    web.Blob blob,
+    List<Uint8List> pieces,
+    int size,
   ) async => _write();
 
   @override

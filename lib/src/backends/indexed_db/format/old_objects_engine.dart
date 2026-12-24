@@ -121,9 +121,15 @@ abstract interface class OldObjectsHost {
   /// Takes the shared lock of [lease] and answers the release.
   Future<Future<void> Function()> holdShared(String lease);
 
-  /// Stores [blob] as part [index] of generation [token] of [key], one part
-  /// per transaction.
-  Future<void> putPart(String key, String token, int index, web.Blob blob);
+  /// Stores [pieces], [size] bytes in all, as part [index] of generation
+  /// [token] of [key], one part per transaction.
+  Future<void> putPart(
+    String key,
+    String token,
+    int index,
+    List<Uint8List> pieces,
+    int size,
+  );
 
   /// The bytes of the parts of generation [token] of [key], in order.
   Future<Uint8List> readParts(String key, String token, int partCount);
@@ -505,10 +511,7 @@ final class OldObjectsEngine {
       var fill = 0;
       final partSize = _host.partSize;
       Future<void> flush() async {
-        final blob = web.Blob(
-          <web.BlobPart>[for (final p in pieces) p.toJS].toJS,
-        );
-        await _host.putPart(key, token!, partCount++, blob);
+        await _host.putPart(key, token!, partCount++, pieces, fill);
         pieces = <Uint8List>[];
         fill = 0;
       }

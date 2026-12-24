@@ -34,7 +34,7 @@ import 'package:cellar/src/foundation/background_work.dart';
 import 'package:cellar/src/foundation/clock.dart';
 
 /// The IndexedDB store behind `IndexedDbBackend`: one `objects` record per
-/// object and its body as Blob parts in `parts`, keyed `[key, generation, n]`.
+/// object and its body in parts in `parts`, keyed `[key, generation, n]`.
 /// Each call goes to the part that does it.
 class IndexedDbStore
     with DisposeGuard

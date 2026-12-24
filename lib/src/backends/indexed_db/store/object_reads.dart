@@ -14,6 +14,7 @@ import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_records.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
+import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:cellar/src/backends/indexed_db/whole_number.dart';
 import 'package:cellar/src/contract/capabilities/object_verifier.dart';
 import 'package:cellar/src/contract/errors.dart';
@@ -22,7 +23,7 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:web/web.dart' as web;
 
-/// One pinned version of an object: its record, its part Blobs and the shared
+/// One pinned version of an object: its record, its parts and the shared
 /// lease on its generation, which [release] lets go of.
 final class ObjectVersion {
   /// A version that [release] lets go of.
@@ -32,7 +33,7 @@ final class ObjectVersion {
   final ParsedRecord record;
 
   /// The parts of the body, in order.
-  final List<web.Blob> parts;
+  final List<PartBody> parts;
 
   /// Lets the generation go.
   final Future<void> Function() release;
@@ -58,12 +59,6 @@ final class ObjectReads {
   final IdbTransactions _transactions;
 
   final bool _verifyReads;
-
-  /// A part Blob with its own copy of [blob]'s bytes: a stored Blob put
-  /// into another record shares the first record's on-disk data on Safari,
-  /// which deleting the first record's rows then takes away.
-  Future<web.Blob> ownedPart(web.Blob blob) async =>
-      web.Blob(<web.BlobPart>[(await _leases.blobBytes(blob)).toJS].toJS);
 
   /// What `IndexedDbStore.pin` does.
   Future<ObjectVersion> pin(String key) => _transactions.read(key, () async {
@@ -108,7 +103,7 @@ final class ObjectReads {
     }
   });
 
-  Future<({ParsedRecord? record, List<web.Blob> parts, bool complete})>
+  Future<({ParsedRecord? record, List<PartBody> parts, bool complete})>
   _readUnderLease(String key, ParsedRecord first) =>
       _transactions.read(key, () async {
         final db = await _connection.toRead(key);
@@ -127,27 +122,30 @@ final class ObjectReads {
         final vals = (await readRequest(valsReq, key))! as JSArray<JSAny?>;
         final keys = (await readRequest(keysReq, key))! as JSArray<JSAny?>;
         final record = recRaw == null ? null : _rows.parse(key, recRaw);
-        final indexed = <int, web.Blob>{};
+        final indexed = <int, PartBody>{};
         final dartKeys = keys.toDart;
         final dartVals = vals.toDart;
         for (var i = 0; i < dartKeys.length; i++) {
           final cells = (dartKeys[i]!.dartify()! as List).cast<Object?>();
           final index = wholeNumberOf(cells[2]) ?? (cells[2]! as num).toInt();
-          final value = dartVals[i];
-          if (value == null || !value.isA<JSObject>()) {
-            throw CorruptedObjectError(key, cause: 'part $index is not a Blob');
+          final part = PartBody.stored(dartVals[i]);
+          if (part == null) {
+            throw CorruptedObjectError(
+              key,
+              cause: 'part $index is neither bytes nor a Blob',
+            );
           }
-          indexed[index] = value as web.Blob;
+          indexed[index] = part;
         }
-        final list = <web.Blob>[];
+        final list = <PartBody>[];
         var complete = indexed.length == first.partCount;
         for (var i = 0; i < first.partCount; i++) {
-          final blob = indexed[i];
-          if (blob == null) {
+          final part = indexed[i];
+          if (part == null) {
             complete = false;
             break;
           }
-          list.add(blob);
+          list.add(part);
         }
         return (record: record, parts: list, complete: complete);
       });
@@ -180,8 +178,8 @@ final class ObjectReads {
         final v = await pin(key);
         try {
           final builder = BytesBuilder(copy: false);
-          for (final blob in v.parts) {
-            builder.add(await _leases.blobBytes(blob));
+          for (final part in v.parts) {
+            builder.add(await part.read());
           }
           final bytes = builder.takeBytes();
           if (_verifyReads && v.record.crc32 != null) {
@@ -229,7 +227,14 @@ final class ObjectReads {
       final v = await pin(key);
       try {
         final crc = _verifyReads && v.record.crc32 != null ? Crc32() : null;
-        for (final blob in v.parts) {
+        for (final part in v.parts) {
+          final blob = part.blob;
+          if (blob == null) {
+            final bytes = await part.read();
+            crc?.add(bytes);
+            yield bytes;
+            continue;
+          }
           final JSObject reader = blob.stream().getReader();
           while (true) {
             // A part's bytes may go with its database while the stream reads.
@@ -303,8 +308,7 @@ final class ObjectReads {
                 cause: 'missing part $n of generation ${v.record.generation}',
               );
             }
-            final buffer = await v.parts[n].slice(lo, hi).arrayBuffer().toDart;
-            builder.add(buffer.toDart.asUint8List());
+            builder.add(await v.parts[n].read(lo, hi));
           }
           return builder.takeBytes();
         } finally {
@@ -363,8 +367,8 @@ final class ObjectReads {
       final v = await pin(key);
       try {
         final crc = Crc32();
-        for (final blob in v.parts) {
-          crc.add(await _leases.blobBytes(blob));
+        for (final part in v.parts) {
+          crc.add(await part.read());
         }
         _expectChecksum(key, rec.crc32!, crc.value);
         return VerifyOutcome.verified;
@@ -428,11 +432,11 @@ final class ObjectReads {
       try {
         final blob = v.record.contentType != null
             ? web.Blob(
-                <web.BlobPart>[for (final p in v.parts) p as web.BlobPart].toJS,
+                <web.BlobPart>[for (final part in v.parts) part.blobPart].toJS,
                 web.BlobPropertyBag(type: v.record.contentType!),
               )
             : web.Blob(
-                <web.BlobPart>[for (final p in v.parts) p as web.BlobPart].toJS,
+                <web.BlobPart>[for (final part in v.parts) part.blobPart].toJS,
               );
         final url = web.URL.createObjectURL(blob);
         var released = false;

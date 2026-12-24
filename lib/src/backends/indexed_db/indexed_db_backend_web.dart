@@ -32,8 +32,8 @@ import 'package:meta/meta.dart';
 ///
 /// Each bucket is one database: an `objects` store holding one small record
 /// per object (size, etag, content type, metadata, dates, generation, part
-/// count) and a `parts` store holding its body as Blob parts of 4 MiB, keyed
-/// by generation. A listing reads `objects` only; a read takes the parts of
+/// count) and a `parts` store holding its body in parts of 4 MiB, keyed
+/// by generation: a small part as bytes, a larger one as a Blob. A listing reads `objects` only; a read takes the parts of
 /// one generation under a shared Web Lock on that generation's lease, and a
 /// write fills a fresh generation part by part under its own exclusive lock
 /// and switches the record in its last transaction.
@@ -366,7 +366,7 @@ class IndexedDbBackend
   /// Materialize on IndexedDB — returns a **Blob URL**.
   ///
   /// The handle is the object URL of a composite Blob of the object's stored
-  /// part Blobs: no copy of the bytes, and the URL reads at any size. The
+  /// parts: no copy of the bytes of a large one, and the URL reads at any size. The
   /// handle holds a shared lease on the object's generation until its
   /// `dispose`, so a replace, a delete or a sweep leaves the bytes of the
   /// version taken readable until then. An object an older layout still holds

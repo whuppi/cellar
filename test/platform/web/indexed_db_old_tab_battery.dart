@@ -25,6 +25,7 @@ import '../../harness/sha256.dart';
 import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_fixture_loader.dart';
+import 'indexed_db_helpers.dart' show blobOfPart;
 import 'new_tab_stand_in.dart';
 import 'old_stores.dart' show defaultStackStore, loadOldStores;
 import 'old_tab_stand_in.dart';
@@ -209,7 +210,7 @@ Future<List<String>> _halfObjectProblems(String name) async {
       final partKey =
           '${(id[0]! as JSString).toDart}|'
           '${(id[1]! as JSString).toDart}|${(id[2]! as JSNumber).toDartInt}';
-      sizes[partKey] = (pb[i]! as web.Blob).size;
+      sizes[partKey] = blobOfPart(pb[i]!).size;
     }
 
     final problems = <String>[];

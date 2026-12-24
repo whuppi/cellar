@@ -139,6 +139,8 @@ const indexedDbFormat2_0 = StoreSpec(
       nameClass: NameClass.owned,
       record: _objectsRow,
     ),
+    // The value of a part is its bytes, a Uint8Array, or a Blob of them. The
+    // writer picks one by size; a reader takes both at any size.
     NameRule(
       'part',
       pattern: r'^parts/.+/[0-9a-f]{16}/[0-9]+$',

@@ -115,6 +115,7 @@ Data written by any 1.0.0 build opens in 2.0.0 and moves forward in the backgrou
 - Added `IndexedDbBackend(onNotice:)` — a page that is not a secure context has no Web Locks, and `onNotice` hears once that two tabs on that store are not coordinated
 - Added a sweep on `IndexedDbBackend` and the part-store engine, offered as `capabilities.leftovers` — removes the parts (or middle generation records) no object names and no writer is filling, for every key, including keys that are never written again; a backend starts it at its first operation, and `Cellar` asks for it again during a long run
 - Changed write generations to random numbers from 10^9 to 10^15 — two writers, in one tab or two, never take the same generation
+- Changed a small object on web to be stored as bytes in its record instead of a file of the browser's own — a write of one is several times faster, and in Chrome 92 to 119 calls no longer get slower with every object stored
 - Changed the web backend to reach IndexedDB, Web Locks and `URL` through the global scope, so it loads in a worker
 - Added `Cellar.copyPrefix` and `Cellar.movePrefix` — copy or move a whole key prefix within one bucket or to another, volumes included; `movePrefix` renames within a bucket where its backend offers a mover, and copies then deletes with the copied etag elsewhere
 - Added a sweep of deleted volumes on web, offered as `capabilities.leftovers` — it asks again for the deletion of every volume database a delete left behind, so no open and no delete waits on an engine; a copy in flight is left alone
