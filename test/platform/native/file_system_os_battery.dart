@@ -46,6 +46,68 @@ class _RecordingWindowsFlush extends DartIoWin32Calls {
   }
 }
 
+/// The refusals a test asks for: the next [times] renames or deletes are
+/// refused with [code], or every one when [times] is null.
+class _Refusals {
+  _Refusals(this.code, {this.times});
+
+  final int code;
+  int? times;
+
+  /// How many renames and deletes were refused.
+  int refused = 0;
+
+  FileSystemException? next(String path) {
+    final left = times;
+    if (left != null && left <= 0) return null;
+    times = left == null ? null : left - 1;
+    refused++;
+    return FileSystemException('refused', path, OSError('', code));
+  }
+}
+
+/// A file whose rename and delete are refused as [_Refusals] says. Its exists
+/// check is the real file's; no other member is used by the tests.
+class _RefusingFile implements File {
+  _RefusingFile(this._real, this._refusals);
+
+  final File _real;
+  final _Refusals _refusals;
+
+  @override
+  String get path => _real.path;
+
+  @override
+  Future<bool> exists() => _real.exists();
+
+  @override
+  Future<File> rename(String newPath) {
+    final refusal = _refusals.next(path);
+    if (refusal != null) return Future.error(refusal);
+    return _real.rename(newPath);
+  }
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) {
+    final refusal = _refusals.next(path);
+    if (refusal != null) return Future.error(refusal);
+    return _real.delete(recursive: recursive);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('${invocation.memberName} is not forwarded');
+}
+
+/// Runs [body] with every file it opens refusing as [refusals] says. The real
+/// file is taken from the root zone, which has no overrides.
+Future<T> _underRefusals<T>(_Refusals refusals, Future<T> Function() body) =>
+    IOOverrides.runZoned(
+      body,
+      createFile: (path) =>
+          _RefusingFile(Zone.root.run<File>(() => File(path)), refusals),
+    );
+
 void registerAppleBackupEncodingTest() {
   final apple = Platform.isMacOS || Platform.isIOS;
   test(
@@ -124,6 +186,70 @@ void registerFileSystemOsTests() {
         throwsA(isA<FileSystemException>()),
       );
       expect(calls, 1);
+    });
+  });
+
+  group('WindowsFileSystemOs.deleteFile against refusals', () {
+    late Directory dir;
+    late String path;
+
+    setUp(() async {
+      dir = await makeTempDir('win_delete_refusal_');
+      path = '${dir.path}/held';
+      File(path).writeAsStringSync('held');
+    });
+
+    tearDown(() => dir.delete(recursive: true));
+
+    test('an access denial refused three times is tried again, and the file '
+        'is gone with nothing thrown', () async {
+      final refusals = _Refusals(windowsAccessDenied, times: 3);
+      await _underRefusals(
+        refusals,
+        () => WindowsFileSystemOs(calls: hostWin32Calls()).deleteFile(path),
+      );
+      expect(refusals.refused, 3);
+      expect(File(path).existsSync(), isFalse);
+    });
+
+    test('an access denial refused for the whole wait is thrown with its code, '
+        'and the file is still there', () async {
+      final refusals = _Refusals(windowsAccessDenied);
+      await expectLater(
+        _underRefusals(
+          refusals,
+          () => WindowsFileSystemOs(calls: hostWin32Calls()).deleteFile(path),
+        ),
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.osError?.errorCode,
+            'code',
+            windowsAccessDenied,
+          ),
+        ),
+      );
+      expect(refusals.refused, greaterThan(2));
+      expect(File(path).existsSync(), isTrue);
+    });
+
+    test('a refusal with any other code is thrown at once, after one rename '
+        'and one delete', () async {
+      final refusals = _Refusals(notSameDevice);
+      await expectLater(
+        _underRefusals(
+          refusals,
+          () => WindowsFileSystemOs(calls: hostWin32Calls()).deleteFile(path),
+        ),
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.osError?.errorCode,
+            'code',
+            notSameDevice,
+          ),
+        ),
+      );
+      expect(refusals.refused, 2);
+      expect(File(path).existsSync(), isTrue);
     });
   });
 

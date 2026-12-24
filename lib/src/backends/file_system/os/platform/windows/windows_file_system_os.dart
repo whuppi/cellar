@@ -283,12 +283,16 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
 
   // A delete and a rename over a file are refused while another handle has
   // the file without delete sharing, which is every handle `dart:io` opens:
-  // a read of another process, a virus scanner. Each is tried again for as
-  // long as [retryWhileShared] waits.
+  // a read of another process, a virus scanner. Windows answers that with a
+  // sharing violation, or with access denied. Each is tried again for as
+  // long as [retryWhileShared] waits, and a delete is tried again on both
+  // codes, as a rename over a file is.
 
   @override
-  Future<void> deleteFile(String path) =>
-      retryWhileShared(() => _deleteFileOnce(path));
+  Future<void> deleteFile(String path) => retryWhileShared(
+    () => _deleteFileOnce(path),
+    codes: const {windowsSharingViolation, windowsAccessDenied},
+  );
 
   Future<void> _deleteFileOnce(String path) async {
     final file = File(path);
