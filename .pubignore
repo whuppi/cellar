@@ -21,3 +21,26 @@ example_flutter/
 ci.secrets
 secrets.config
 test-results/
+
+# Secret and credential files, as the root .gitignore names them: a root
+# .pubignore replaces that file for the archive, so they are declared again.
+.env
+.env.local
+.env.production
+.env.development
+.env.test
+.env.*.local
+**/.env
+**/.env.*
+*.token
+*.pem
+*.key
+secrets.json
+secrets*.json
+secrets_*.json
+**/secrets.json
+**/secrets-*.json
+cookies.json
+cookies*.json
+cookies_*.json
+cookies.txt

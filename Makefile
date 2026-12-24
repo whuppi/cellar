@@ -105,8 +105,11 @@ FORMAT_DIRS := lib test example
 format:
 	@$(DART) format $(FORMAT_DIRS)
 
-# analyze_core.sh requires FLUTTER even in a pure-Dart package (it analyzes
-# a Flutter example when one exists; ours is one bare file, EXAMPLE_DIR="").
+# example_flutter is a Flutter package of its own. The shared core resolves it
+# and runs `flutter analyze --fatal-infos` over it; APP_FORMAT_DIRS formats its
+# Dart. lib/tour.dart is a byte copy of example/main.dart, formatted with it.
+APP_FORMAT_DIRS := example_flutter/lib example_flutter/integration_test
+
 analyze:
 	@echo "=== Dart: pub get ==="
 	@$(DART) pub get
@@ -116,12 +119,12 @@ analyze:
 	@cd test/downgrade_100 && $(DART) pub get >/dev/null
 	@echo "=== Dart: format ==="
 	@if [ -n "$$CI" ]; then \
-	  $(DART) format --set-exit-if-changed $(FORMAT_DIRS); \
+	  $(DART) format --set-exit-if-changed $(FORMAT_DIRS) $(APP_FORMAT_DIRS); \
 	else \
-	  $(DART) format $(FORMAT_DIRS); \
+	  $(DART) format $(FORMAT_DIRS) $(APP_FORMAT_DIRS); \
 	fi
 	@echo "=== Dart: analyze (shared core) ==="
-	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="$(FORMAT_DIRS)" EXAMPLE_DIR="" bash tool/ci_tool.sh tool/analyze_core.sh
+	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="$(FORMAT_DIRS)" EXAMPLE_DIR="example_flutter" bash tool/ci_tool.sh tool/analyze_core.sh
 
 analyze-floor:
 	@$(DART) pub get >/dev/null
@@ -445,9 +448,10 @@ test-device:
 	@test -n "$(DEVICE)" || { echo "test-device: no phone is booted; boot an iOS simulator or an Android emulator, or pass DEVICE=<id>"; exit 1; }
 	@echo "=== Device: cellar's suite in example_flutter on $(DEVICE) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	@cd example_flutter && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json
-	@echo "=== Device: the example tour in example_flutter on $(DEVICE) ==="
-	@cd example_flutter && $(FLUTTER) test $(TIMEOUT) integration_test/tour_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device-tour.json
+	@rc=0; cd example_flutter && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json || rc=$$?; \
+	echo "=== Device: the example tour in example_flutter on $(DEVICE) ==="; \
+	$(FLUTTER) test $(TIMEOUT) integration_test/tour_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device-tour.json || rc=$$?; \
+	rm -rf build/test; exit $$rc
 
 # The phone app's copy of the tour: a Flutter app cannot import example/main.dart
 # (a relative import out of lib/ does not resolve), so the app reads this byte

@@ -63,17 +63,14 @@ void main() {
     expect(usesRethrow('/// rethrows the error'), isFalse);
   });
 
-  test(
-    'no Dart under lib, test, example, tool or example_flutter uses rethrow',
-    () {
-      final found = rethrowSites();
-      expect(
-        found,
-        isEmpty,
-        reason:
-            'use Error.throwWithStackTrace(error, stack) instead of rethrow:\n'
-            '${found.join('\n')}',
-      );
-    },
-  );
+  test('no Dart under the guard roots uses rethrow', () {
+    final found = rethrowSites();
+    expect(
+      found,
+      isEmpty,
+      reason:
+          'use Error.throwWithStackTrace(error, stack) instead of rethrow:\n'
+          '${found.join('\n')}',
+    );
+  });
 }
