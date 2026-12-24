@@ -1804,6 +1804,38 @@ void _timer() {
   });
 
   group('Lifecycle runner: the timer', () {
+    test('a sweep that outlasts the interval is not started again beside '
+        'itself, and holds no pass', () async {
+      await runFakeTime((time) async {
+        final backend = _SweepCount(InMemoryBackend())
+          ..held = Completer<void>();
+        final scope = StorageScope(backend);
+        final runner = LifecycleRunner(clock: time.clock(DateTime.utc(2026)))
+          ..register(
+            'cache',
+            scope,
+            const Lifecycle(
+              maxBytes: 10,
+              runInterval: Duration(milliseconds: 20),
+            ),
+          );
+        await time.elapse(const Duration(milliseconds: 100));
+        expect(backend.sweeps, 1, reason: 'the first one still runs');
+
+        await scope.write('old', _bytes(10));
+        await time.elapse(const Duration(milliseconds: 20));
+        await scope.write('new', _bytes(10));
+        await time.elapse(const Duration(milliseconds: 20));
+        expect(await scope.listKeys(''), ['new']);
+
+        backend.held!.complete();
+        backend.held = null;
+        await time.elapse(const Duration(milliseconds: 20));
+        expect(backend.sweeps, 2, reason: 'the next tick sweeps again');
+        await runner.dispose();
+      });
+    });
+
     test('a tick whose listing fails reports the bucket with no key, and a '
         'later tick completes a pass', () async {
       await runFakeTime((time) async {
@@ -1901,8 +1933,14 @@ final class _SweepCount extends ForwardingBackend implements LeftoverSweeper {
 
   int sweeps = 0;
 
+  /// Holds every sweep that starts until it completes; null holds none.
+  Completer<void>? held;
+
   @override
-  Future<void> sweep({DateTime? deletionNow}) async => sweeps++;
+  Future<void> sweep({DateTime? deletionNow}) async {
+    sweeps++;
+    await held?.future;
+  }
 
   @override
   BackendCapabilities get capabilities => BackendCapabilities(

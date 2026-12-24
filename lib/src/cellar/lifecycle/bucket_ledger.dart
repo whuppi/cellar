@@ -108,6 +108,9 @@ class BucketLedger {
   /// that a use of it started, or at its registration.
   Duration sweptAt = Duration.zero;
 
+  /// Whether a sweep of the bucket's leftovers runs now.
+  bool sweeping = false;
+
   /// The stored bytes of the bucket when they are known exactly, else null.
   int? known;
 

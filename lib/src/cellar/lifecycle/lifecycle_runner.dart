@@ -493,13 +493,19 @@ class LifecycleRunner {
     unawaited(_sweepLeftovers(bucket));
   }
 
+  /// Sweeps the leftovers of [bucket], unless a sweep of it still runs: on a
+  /// slow store sweeps started beside each other would only wait for one
+  /// another, and everything else of the bucket for them.
   Future<void> _sweepLeftovers(BucketLedger bucket) async {
     final leftovers = bucket.scope.backend.capabilities.leftovers;
-    if (leftovers == null || _disposing) return;
+    if (leftovers == null || _disposing || bucket.sweeping) return;
+    bucket.sweeping = true;
     try {
       await leftovers.sweep(deletionNow: await _time.of(bucket));
     } catch (e) {
       onEvictionError?.call(bucket.name, null, e);
+    } finally {
+      bucket.sweeping = false;
     }
   }
 
