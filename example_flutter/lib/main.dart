@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'tour.dart' show runShowcase;
 
@@ -11,10 +11,7 @@ class ShowcaseApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
-      title: 'Cellar Example',
-      home: TourPage(),
-    );
+    return const MaterialApp(title: 'Cellar Example', home: TourPage());
   }
 }
 

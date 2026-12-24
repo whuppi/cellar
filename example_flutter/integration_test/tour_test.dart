@@ -1,6 +1,6 @@
 import 'package:cellar_example_flutter/main.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:integration_test/integration_test.dart';
 
 /// The sections of the tour, in the order example/main.dart prints them.
@@ -31,17 +31,36 @@ void main() {
       find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
       frame++
     ) {
-      expect(frame, lessThan(600), reason: 'the tour did not end in 600 frames');
+      expect(
+        frame,
+        lessThan(600),
+        reason: 'the tour did not end in 600 frames',
+      );
       await tester.pump(const Duration(milliseconds: 100));
     }
 
     expect(find.textContaining('The tour failed'), findsNothing);
 
+    // The list builds its lines lazily, so a section's first line is built
+    // only once the list has been dragged near it. Then it is brought into
+    // view and its box is checked against the list's own box.
     final scrollable = find.byType(Scrollable).first;
+    final viewport = tester.getRect(scrollable);
     for (final section in _sections) {
-      final line = find.textContaining('$section.');
-      await tester.scrollUntilVisible(line.first, 300, scrollable: scrollable);
-      expect(line, findsWidgets, reason: 'no line of $section is on screen');
+      final lines = find.textContaining('$section.');
+      for (var drags = 0; lines.evaluate().isEmpty; drags++) {
+        expect(drags, lessThan(60), reason: 'no line of $section in the list');
+        await tester.drag(scrollable, const Offset(0, -300));
+        await tester.pump();
+      }
+      final firstLine = lines.first;
+      await tester.ensureVisible(firstLine);
+      await tester.pump();
+      expect(
+        tester.getRect(firstLine).overlaps(viewport),
+        isTrue,
+        reason: 'no line of $section is on screen',
+      );
     }
   });
 }
