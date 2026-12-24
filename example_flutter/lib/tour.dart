@@ -354,7 +354,7 @@ Future<List<String>> errorShowcase(String path) async {
 
 Future<void> main() async {
   for (final line in await runShowcase()) {
-    print(line);
+    stdout.writeln(line);
   }
 }
 
