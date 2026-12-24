@@ -7,6 +7,8 @@ paths, volumes, a hand-built backend stack and typed errors.
 Everything runs on the VM against a throwaway directory that the tour
 deletes at the end, so it needs no setup and leaves nothing behind.
 
+The same tour runs in a Flutter app on a phone: see `example_flutter/README.md`.
+
 ## Run
 
 ```bash
