@@ -188,6 +188,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
     group('objects never see a volume', () {
       test('listings, reads, counts and the lifecycle pass are as without '
           'volumes', () async {
+        final evictionErrors = <String>[];
         Future<Cellar> open(String root) async {
           final cellar = cellarAtPath(
             root,
@@ -201,6 +202,8 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
               ),
             },
             defaultBucket: 'cache',
+            onEvictionError: (bucket, key, error) =>
+                evictionErrors.add('$bucket/$key: $error'),
           );
           await cellar.open();
           addTearDown(cellar.dispose);
@@ -261,6 +264,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
 
         await plain.runLifecycle();
         await withVolumes.runLifecycle();
+        expect(evictionErrors, isEmpty);
         expect(await withVolumes.listKeys(''), ['k3', 'k4']);
         expect(
           await snapshot(withVolumes, withOther, volumes: 3),

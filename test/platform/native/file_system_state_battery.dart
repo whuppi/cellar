@@ -47,6 +47,7 @@ void registerFileSystemStateTests() {
 
     test('an object that was only materialized is kept by the next pass that '
         'evicts its unread neighbours', () async {
+      final evictionErrors = <String>[];
       final cellar = cellarAtPath(
         folder(),
         name: 'state',
@@ -60,6 +61,8 @@ void registerFileSystemStateTests() {
           ),
         },
         defaultBucket: 'cache',
+        onEvictionError: (bucket, key, error) =>
+            evictionErrors.add('$bucket/$key: $error'),
       );
       await cellar.open();
       addTearDown(cellar.dispose);
@@ -72,6 +75,7 @@ void registerFileSystemStateTests() {
 
       await cellar.runLifecycle(bucket: 'cache');
 
+      expect(evictionErrors, isEmpty);
       expect((await cellar.listKeys('')).toList()..sort(), [
         _key(0),
         for (var i = 11; i < 20; i++) _key(i),
@@ -80,11 +84,14 @@ void registerFileSystemStateTests() {
 
     test('through Cellar.atPath: an object read before a restart is kept, and '
         'the record is no object', () async {
+      final evictionErrors = <String>[];
       Cellar open(Lifecycle lifecycle, String path) => cellarAtPath(
         path,
         name: 'state',
         buckets: {'cache': BucketConfig(lifecycle: lifecycle)},
         defaultBucket: 'cache',
+        onEvictionError: (bucket, key, error) =>
+            evictionErrors.add('$bucket/$key: $error'),
       );
       const read = Lifecycle(
         maxBytes: 100,
@@ -106,6 +113,7 @@ void registerFileSystemStateTests() {
       addTearDown(second.dispose);
       await second.runLifecycle(bucket: 'cache');
 
+      expect(evictionErrors, isEmpty);
       expect((await second.listKeys('')).toList()..sort(), [
         _key(0),
         for (var i = 11; i < 20; i++) _key(i),

@@ -81,6 +81,7 @@ void registerFileSystemEnforceOnWriteTests() {
         await cellar.write(_key(i), _bytes(20));
         expect(await cellar.storedBytes(), lessThanOrEqualTo(600));
       }
+      expect(errors, isEmpty);
       final listed = await _listed(cellar);
       final stored = await cellar.storedBytes();
       await cellar.dispose();
@@ -94,7 +95,6 @@ void registerFileSystemEnforceOnWriteTests() {
       expect(listed, lessThanOrEqualTo(600));
       expect(evicted, isNotEmpty);
       expect(reasons.every((r) => r == EvictionReason.maxBytes), isTrue);
-      expect(errors, isEmpty);
       for (final key in evicted) {
         expect(announced.where((k) => k == key), hasLength(2), reason: key);
       }

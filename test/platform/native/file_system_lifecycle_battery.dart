@@ -20,9 +20,11 @@ String _key(int i) => 'k${i.toString().padLeft(2, '0')}';
 void registerFileSystemLifecycleTests() {
   group('lifecycle on a real folder', () {
     late Directory tempDir;
+    late List<String> evictionErrors;
 
     setUp(() async {
       tempDir = await makeTempDir('cellar_lifecycle_');
+      evictionErrors = <String>[];
     });
 
     tearDown(() async {
@@ -40,6 +42,8 @@ void registerFileSystemLifecycleTests() {
         {'cache': backend},
         defaultBucket: 'cache',
         lifecycles: {'cache': lifecycle},
+        onEvictionError: (bucket, key, error) =>
+            evictionErrors.add('$bucket/$key: $error'),
       );
       await cellar.open();
       return (cellar, backend);
@@ -86,6 +90,7 @@ void registerFileSystemLifecycleTests() {
 
         await cellar.runLifecycle();
 
+        expect(evictionErrors, isEmpty);
         expect(await cellar.listKeys(''), [_key(3), _key(4)]);
       },
     );
@@ -115,6 +120,7 @@ void registerFileSystemLifecycleTests() {
 
       await second.runLifecycle();
 
+      expect(evictionErrors, isEmpty);
       expect(await second.listKeys(''), ['fresh']);
     });
 
@@ -133,6 +139,7 @@ void registerFileSystemLifecycleTests() {
 
       await cellar.runLifecycle();
 
+      expect(evictionErrors, isEmpty);
       expect(asked, contains(_key(0)));
       expect(await cellar.exists(_key(0)), isTrue);
       expect(await cellar.listKeys(''), [_key(0), _key(4)]);
@@ -144,6 +151,7 @@ void registerFileSystemLifecycleTests() {
       );
 
       expect(await cellar.shrinkTo(25), 20);
+      expect(evictionErrors, isEmpty);
       expect(await cellar.listKeys(''), [_key(3), _key(4)]);
       expect(await cellar.shrinkTo(0), 0);
       expect(await cellar.listKeys(''), isEmpty);

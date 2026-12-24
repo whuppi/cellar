@@ -130,6 +130,7 @@ void _registerTrustedNowAsk() {
           return calls == 1 ? now : now.add(const Duration(days: 30));
         };
       }
+      final evictionErrors = <String>[];
       final cellar = Cellar(
         name: 'app',
         roots: StorageRoots(
@@ -146,6 +147,8 @@ void _registerTrustedNowAsk() {
         },
         defaultBucket: 'main',
         trustedNow: source,
+        onEvictionError: (bucket, key, error) =>
+            evictionErrors.add('$bucket/$key: $error'),
       );
       await cellar.open();
       try {
@@ -157,6 +160,7 @@ void _registerTrustedNowAsk() {
         }
         await cellar.write('old', Uint8List(10));
         await cellar.runLifecycle();
+        expect(evictionErrors, isEmpty);
         return AskSeen(await cellar.exists('old') ? 'kept' : 'deleted');
       } finally {
         await cellar.dispose();
@@ -468,14 +472,18 @@ void _registerBucketConfigAsks() {
       Lifecycle(maxBytes: 10, runInterval: const Duration(days: 1)),
     ],
     (value) => _inBase((base) async {
+      final evictionErrors = <String>[];
       final cellar = await _openDefault(
         base,
         buckets: {'main': BucketConfig(lifecycle: value as Lifecycle?)},
+        onEvictionError: (bucket, key, error) =>
+            evictionErrors.add('$bucket/$key: $error'),
       );
       await cellar.runLifecycle();
       await cellar.write('k1', Uint8List(10));
       await cellar.write('k2', Uint8List(10));
       await cellar.runLifecycle();
+      expect(evictionErrors, isEmpty);
       final count = (await cellar.listKeys('')).length;
       await cellar.dispose();
       return AskSeen(count.toString());

@@ -136,6 +136,7 @@ void registerFileSystemHandleTests() {
     });
 
     test('stays readable when a lifecycle pass evicts the key', () async {
+      final evictionErrors = <String>[];
       final cellar = cellarAtPath(
         dir.path,
         name: 'handles',
@@ -145,6 +146,8 @@ void registerFileSystemHandleTests() {
           ),
         },
         defaultBucket: 'cache',
+        onEvictionError: (bucket, key, error) =>
+            evictionErrors.add('$bucket/$key: $error'),
       );
       await cellar.open();
       addTearDown(cellar.dispose);
@@ -156,6 +159,7 @@ void registerFileSystemHandleTests() {
 
       await cellar.runLifecycle();
 
+      expect(evictionErrors, isEmpty, reason: 'the pass reported an error');
       expect(await cellar.listKeys(''), ['new']);
       expect(await File(handle.path).readAsBytes(), bytes('0123456789'));
     });
