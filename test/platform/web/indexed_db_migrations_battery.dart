@@ -82,6 +82,32 @@ List<String> oldRowKeysOf(StoreFixture store, ObjectFixture object) {
   ];
 }
 
+/// [store] with one object of each kind it holds: empty, small, of more than
+/// one chunk, under a nested key. A fault test opens a store twice for every
+/// write of the move, and each kind has every write there is.
+StoreFixture _oneOfEachKind(StoreFixture store) {
+  final kinds = <bool Function(ObjectFixture)>[
+    (o) => o.size == 0,
+    (o) => o.size > 0 && o.size <= 64,
+    (o) => o.size > 65536,
+    (o) => o.key.contains('/'),
+  ];
+  final objects = {
+    for (final isKind in kinds) store.objects.where(isKind).firstOrNull,
+  }.nonNulls.toList()..sort((a, b) => a.key.compareTo(b.key));
+  final rows = {for (final object in objects) ...oldRowKeysOf(store, object)};
+  return StoreFixture.inline(
+    name: '${store.name}, one of each kind',
+    version: store.version,
+    stores: store.stores,
+    records: [
+      for (final record in store.records)
+        if (rows.contains(record.key)) record,
+    ],
+    objects: objects,
+  );
+}
+
 final _chunkKey = RegExp(r'__g\d+__c\d+$');
 
 /// A 1.0.0 record holding [body] in a manifest's chunk or in the row itself,
@@ -583,8 +609,9 @@ void runIndexedDbMigrationsBattery() {
   });
 
   group('G5: a fault at every write leaves every object whole', () {
-    for (final (label, store) in _fixtures) {
+    for (final (label, whole) in _fixtures) {
       test('$label: a fault at each write of a move, then reopen', () async {
+        final store = _oneOfEachKind(whole);
         final cleanName = _name('fault_clean');
         await loadStoreFixture(cleanName, store);
         final counter = _WriteFault(0)..install();
@@ -596,6 +623,7 @@ void runIndexedDbMigrationsBattery() {
         await clean.dispose();
         // A move writes at least each object's row and removes its old rows.
         expect(total, greaterThanOrEqualTo(2 * store.objects.length));
+        printOnFailure('$total writes move ${store.objects.length} objects');
 
         for (var nth = 1; nth <= total; nth++) {
           final name = _name('fault');
