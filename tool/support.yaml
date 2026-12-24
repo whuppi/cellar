@@ -368,8 +368,8 @@ rows:
   - { cell: native/verify-example/linux/x64/floor,  runner: ubuntu-24.04 }
   - { cell: phones/test-device/linux/android/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: phones/test-device/macos/iphone/arm64/pinned,  runner: macos-15 }
-  - { cell: native/test-unit/macos/x64/pinned,     runner: macos-15-intel }
-  - { cell: native/test-unit/macos/x64/floor,      runner: macos-15-intel }
+  - { cell: native/test-unit/macos/x64/pinned,     runner: macos-15-intel, timeout_minutes: 65 }
+  - { cell: native/test-unit/macos/x64/floor,      runner: macos-15-intel, timeout_minutes: 65 }
   - { cell: native/test-unit/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 35 }
   - { cell: native/test-unit/windows/arm64/floor,  runner: windows-11-arm, timeout_minutes: 35 }
   - { cell: native/test-example/macos/x64/pinned,   runner: macos-15-intel }
