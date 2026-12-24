@@ -147,8 +147,34 @@ final class ObjectReads {
           }
           list.add(part);
         }
+        if (complete) _checkSizes(key, first, list);
         return (record: record, parts: list, complete: complete);
       });
+
+  /// Every part but the last is a full one, and together they are the object:
+  /// a range is found by these sizes alone.
+  static void _checkSizes(
+    String key,
+    ParsedRecord record,
+    List<PartBody> parts,
+  ) {
+    var size = 0;
+    for (var i = 0; i < parts.length; i++) {
+      size += parts[i].size;
+      if (i < parts.length - 1 && parts[i].size != bodyPartSize) {
+        throw CorruptedObjectError(
+          key,
+          cause: 'part $i has ${parts[i].size} bytes, not $bodyPartSize',
+        );
+      }
+    }
+    if (size != record.size) {
+      throw CorruptedObjectError(
+        key,
+        cause: 'the parts hold $size bytes, the record says ${record.size}',
+      );
+    }
+  }
 
   void _expectChecksum(String key, String kept, int actual) {
     if (Crc32.text(actual) == kept) return;

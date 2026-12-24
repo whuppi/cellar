@@ -590,7 +590,7 @@ final class ObjectCommit {
             var bytesWritten = 0;
             try {
               await for (final chunk in source) {
-                sink.add(chunk);
+                await sink.add(chunk);
                 crc?.add(chunk);
                 bytesWritten += chunk.length;
                 options.onProgress?.call(bytesWritten, null);

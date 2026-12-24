@@ -37,6 +37,25 @@ void roundTripLaw(Suite s, StorageBackend Function() backend) {
       expect(await drain(backend().readStream('s')), equals(data));
     });
 
+    s.check('a stream that fills one buffer again for each chunk stores the '
+        'bytes each chunk had', () async {
+      // No two chunks are alike, so a buffer that is kept shows.
+      final data = Uint8List.fromList([
+        for (var chunk = 0; chunk < 10; chunk++)
+          for (var i = 0; i < 1024; i++) (chunk * 17 + i) & 0xFF,
+      ]);
+      Stream<List<int>> refilled() async* {
+        final buffer = Uint8List(1024);
+        for (var at = 0; at < data.length; at += buffer.length) {
+          buffer.setRange(0, buffer.length, data, at);
+          yield buffer;
+        }
+      }
+
+      await backend().writeStream('refilled', refilled());
+      expect(await backend().read('refilled'), equals(data));
+    });
+
     s.check('overwrite replaces the prior content', () async {
       await backend().write('k', bytes('first'));
       await backend().write('k', bytes('second'));

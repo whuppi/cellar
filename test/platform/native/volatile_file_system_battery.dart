@@ -78,7 +78,7 @@ void registerVolatileFileSystemTests() {
     test('pending work is visible at once', () async {
       final fs = await diskWithFolder();
       final w = await fs.openWrite('/d/a');
-      w.add(bytes('abc'));
+      await w.add(bytes('abc'));
       await w.close();
       expect(await fs.fileExists('/d/a'), isTrue);
       expect(String.fromCharCodes(await fs.readFile('/d/a')), 'abc');
@@ -212,7 +212,7 @@ void registerVolatileFileSystemTests() {
       await writeDurable(fs, '/d/old', 'AAAA');
       await fs.flushFolder('/d');
       final w = await fs.openWrite('/d/tmp');
-      w.add(bytes('BBBBBBBB'));
+      await w.add(bytes('BBBBBBBB'));
       await w.close();
       await fs.flushFolder('/d');
       await fs.renameOver('/d/tmp', '/d/new');
@@ -324,7 +324,7 @@ void registerVolatileFileSystemTests() {
       await fs.flushFolder('/d');
       final w = await fs.openWrite('/d/a');
       expect((await files(fs))['/d/a'], '');
-      w.add(bytes('ZZ'));
+      await w.add(bytes('ZZ'));
       await w.close();
       final contents = {
         for (final state in fs.crashStates()) (await files(state))['/d/a'],
@@ -416,7 +416,7 @@ void registerVolatileFileSystemTests() {
     test('flushFile makes the data durable and nothing else', () async {
       final fs = await diskWithFolder();
       final w = await fs.openWrite('/d/a');
-      w.add(bytes('data'));
+      await w.add(bytes('data'));
       await w.close();
       await fs.flushFile('/d/a');
       final contents = {
@@ -583,7 +583,7 @@ void registerVolatileFileSystemTests() {
       final fs = await diskWithFolder();
       for (var i = 0; i < 8; i++) {
         final w = await fs.openWrite('/d/f$i');
-        w.add(bytes('data'));
+        await w.add(bytes('data'));
         await w.close();
       }
       expect(fs.crashStates, throwsStateError);
@@ -595,7 +595,7 @@ void registerVolatileFileSystemTests() {
       final fs = await diskWithFolder();
       await fs.writeFile('/d/a', bytes('one'));
       final w = await fs.openWrite('/d/b');
-      w.add(bytes('two'));
+      await w.add(bytes('two'));
       await w.close();
       await fs.renameOver('/d/a', '/d/c');
       final killed = fs.afterKill();
@@ -646,7 +646,7 @@ void registerVolatileFileSystemTests() {
       Future<void> call(VolatileFileSystem fs) async {
         await fs.createFolder('/d');
         final w = await fs.openWrite('/d/t');
-        w.add(bytes('x'));
+        await w.add(bytes('x'));
         await w.close();
         await fs.renameOver('/d/t', '/d/k');
       }

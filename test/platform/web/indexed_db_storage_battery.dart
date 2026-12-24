@@ -19,9 +19,13 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendSettled;
+import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart'
+    show bodyPartSize;
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart'
     show inlinePartLimit;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
+import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
+    show indexedDbFormat2_0;
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
@@ -577,6 +581,39 @@ void runIndexedDbStorageBattery() {
           expect(bytes, hasLength(inlinePartLimit));
           expect(bytes.buffer.lengthInBytes, inlinePartLimit);
         }
+      }
+    }, timeout: t(30));
+
+    test('the limits the code writes by are the ones the format states', () {
+      final constants = indexedDbFormat2_0.constants;
+      expect(bodyPartSize, constants['partSize']);
+      expect(
+        inlinePartLimit,
+        lessThanOrEqualTo(constants['inlinePartCeiling']!),
+      );
+      expect(constants['inlinePartCeiling'], lessThan(bodyPartSize));
+    });
+
+    test('a part of another size than the record says is corruption', () async {
+      final name = _name('part_sizes');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      await backend.write('short', _bytes(10));
+      await backend.write('long', _bytes(_partSize + 10));
+      for (final (key, index, size) in [
+        ('short', 0, 9),
+        ('long', 0, _partSize - 1),
+      ]) {
+        final generation =
+            (await _recordOf(name, key))!['generation']! as String;
+        await _putPartRow(name, key, generation, index, _bytes(size));
+        final corrupted = throwsA(isA<CorruptedObjectError>());
+        await expectLater(backend.read(key), corrupted);
+        await expectLater(
+          backend.readRange(key, start: 0, length: 2),
+          corrupted,
+        );
+        await expectLater(backend.materialize(key), corrupted);
       }
     }, timeout: t(30));
 

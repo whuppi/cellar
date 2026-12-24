@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
@@ -80,6 +81,46 @@ void registerHelperIsolateTests() {
     await io.release();
     expect(io.users, 0);
   });
+
+  test('each chunk of a stream is in its file before the next is asked for, in '
+      'a write and in a handle', () async {
+    final root = await makeTempDir('chunk_by_chunk_');
+    addTearDown(() => root.delete(recursive: true));
+    final backend = FileSystemBackend(root.path);
+    addTearDown(backend.dispose);
+    const chunk = 100 * 1024;
+
+    // The source fills one buffer again and again, and notes before each chunk
+    // the size of the largest file there is: the one being filled.
+    Stream<List<int>> source(List<int> sizes) async* {
+      final buffer = Uint8List(chunk);
+      for (var i = 0; i < 5; i++) {
+        var largest = 0;
+        for (final entry in root.listSync(recursive: true)) {
+          if (entry is File) largest = max(largest, entry.lengthSync());
+        }
+        sizes.add(largest);
+        buffer.fillRange(0, chunk, i + 1);
+        yield buffer;
+      }
+    }
+
+    final whole = [for (var i = 0; i < 5; i++) ...List.filled(chunk, i + 1)];
+    final handled = <int>[];
+    final handle = await backend.capabilities.materializer!.materializeStream(
+      source(handled),
+      key: 'h',
+    );
+    expect(File.fromUri(handle.uri).readAsBytesSync(), whole);
+    await handle.dispose();
+    final written = <int>[];
+    await backend.writeStream('k', source(written));
+    expect(await backend.read('k'), whole);
+    // The first look may find a small file of cellar's own.
+    for (final sizes in [handled, written]) {
+      expect(sizes.skip(1), [for (var i = 1; i < 5; i++) i * chunk]);
+    }
+  }, timeout: t(20));
 
   test('a program that never disposes its Cellar ends', () async {
     final root = await makeTempDir('never_disposed_');

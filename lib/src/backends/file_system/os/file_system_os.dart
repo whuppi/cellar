@@ -54,10 +54,12 @@ final class FolderEntry {
   final bool isFile;
 }
 
-/// A file opened for writing; bytes are buffered until [close] completes.
+/// A file opened for writing.
 abstract interface class FileWriter {
-  /// Append [bytes].
-  void add(List<int> bytes);
+  /// Appends [bytes], and completes when the filesystem has them: a caller that
+  /// waits may fill the same buffer again, and holds one chunk at a time
+  /// however fast its source is.
+  Future<void> add(List<int> bytes);
 
   /// Finish the write; completes when every byte has been handed to the
   /// filesystem.

@@ -1636,7 +1636,7 @@ final class _Writer implements FileWriter {
   final _Inode _inode;
 
   @override
-  void add(List<int> bytes) {
+  Future<void> add(List<int> bytes) async {
     _disk._mutate();
     _inode.pending = Uint8List.fromList([..._inode.visible, ...bytes]);
     _inode.modified = _disk._now();

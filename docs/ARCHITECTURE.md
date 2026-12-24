@@ -1598,18 +1598,21 @@ row codec is `lib/src/backends/indexed_db/format/indexed_db_record.dart`.
 An `objects` record is a JS object map of named fields (F1): `size`, `rev` (the
 record's etag, new on every change; `t` + `writtenAt` when absent),
 `contentType`, `metadata`, `writtenAt` (ms-epoch UTC), `agedFrom` (microseconds
-since the epoch UTC, absent when it has none), `generation`, `lease`,
+since the epoch UTC, null when it has none), `generation`, `lease`,
 `partCount`, and `crc32`. A property a later build adds is kept through an
 in-place change (F3) and dropped by a write over the key. The `reserved` store
 holds the kinds `volumes/<key>` (a record with `databaseName` and, for a
-directory volume, `form`), `volumes/.tombstone/ <name>` (with `kind` and
-`putAt`), `commits` (the commit counter), and `format` (the format mark `{"v":
-2, "born": 2}`). A later version adds a kind with no database version change; an
+directory volume, `form`), `volumes/.tombstone/<name>` (with `kind` and
+`putAt`), `commits` (the commit counter), and `format` (the format mark
+`{"v": 2, "born": 2, "minor": 0}`). A later version adds a kind with no database version change; an
 unknown kind is left byte for byte, never listed and never deleted.
 
 A part of at most 48 KiB (`inlinePartLimit` in
 `lib/src/backends/indexed_db/store/part_body.dart`) is stored as its bytes, a
-larger one as a Blob, and a reader takes both at any size. A browser keeps every
+larger one as a Blob, and a reader takes both. The format allows bytes for a last
+part of up to 1 MiB (`inlinePartCeiling`), so a later build may move the limit; a
+full part is always a Blob, since a read gets every part of the object at once. A
+browser keeps every
 Blob as a file of its own, and for a small object that file is what costs: a
 write of 1 KiB takes about five times as long with one. Chrome before 120 also
 reads the size of every such file of the origin after each transaction, a read

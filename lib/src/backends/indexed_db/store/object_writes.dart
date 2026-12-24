@@ -98,9 +98,8 @@ final class ObjectWrites {
         var offset = 0;
         while (offset < chunk.length) {
           final take = min(bodyPartSize - fill, chunk.length - offset);
-          final piece = chunk is Uint8List
-              ? Uint8List.sublistView(chunk, offset, offset + take)
-              : Uint8List.fromList(chunk.sublist(offset, offset + take));
+          // A copy: the source may fill its buffer again for the next chunk.
+          final piece = Uint8List(take)..setRange(0, take, chunk, offset);
           pieces.add(piece);
           crc?.add(piece);
           fill += take;

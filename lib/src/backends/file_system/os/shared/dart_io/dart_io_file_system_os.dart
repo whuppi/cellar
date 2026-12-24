@@ -209,7 +209,7 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
 
   @override
   Future<FileWriter> openWrite(String path) async =>
-      _IoFileWriter(File(path).openWrite());
+      _IoFileWriter(await File(path).open(mode: FileMode.write));
 
   @override
   Future<void> copyFile(String fromPath, String toPath) async {
@@ -291,13 +291,13 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
 }
 
 class _IoFileWriter implements FileWriter {
-  _IoFileWriter(this._sink);
+  _IoFileWriter(this._file);
 
-  final IOSink _sink;
-
-  @override
-  void add(List<int> bytes) => _sink.add(bytes);
+  final RandomAccessFile _file;
 
   @override
-  Future<void> close() => _sink.close();
+  Future<void> add(List<int> bytes) => _file.writeFrom(bytes);
+
+  @override
+  Future<void> close() => _file.close();
 }

@@ -2,6 +2,7 @@ StorageBackendConformance	round-trip write then read returns the same bytes
 StorageBackendConformance	round-trip empty object round-trips
 StorageBackendConformance	round-trip multi-chunk object round-trips (200 KiB)
 StorageBackendConformance	round-trip writeStream then readStream returns the same bytes
+StorageBackendConformance	round-trip a stream that fills one buffer again for each chunk stores the bytes each chunk had
 StorageBackendConformance	round-trip overwrite replaces the prior content
 StorageBackendConformance	concurrent and cancelled operations parallel writes to distinct keys all land intact
 StorageBackendConformance	concurrent and cancelled operations cancelling a readStream mid-flight corrupts nothing

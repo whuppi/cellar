@@ -120,7 +120,7 @@ const indexedDbFormat2_0 = StoreSpec(
   major: 2,
   minor: 0,
   databaseVersion: 2,
-  constants: {'partSize': 4194304},
+  constants: {'partSize': 4194304, 'inlinePartCeiling': 1048576},
   names: [
     NameRule(
       'objectsStore',
@@ -139,8 +139,13 @@ const indexedDbFormat2_0 = StoreSpec(
       nameClass: NameClass.owned,
       record: _objectsRow,
     ),
-    // The value of a part is its bytes, a Uint8Array, or a Blob of them. The
-    // writer picks one by size; a reader takes both at any size.
+    // A body is cut into parts of exactly `partSize` bytes; the last one holds
+    // the rest, and an empty body has no part. The value of a part is a Blob, or
+    // for a last part of at most `inlinePartCeiling` bytes a Uint8Array of its
+    // bytes, and nothing else. A full part is always a Blob: a reader gets every
+    // part of an object at once, and a Blob is a handle where bytes are memory.
+    // Which of the two a small last part is, is the writer's choice, and a build
+    // may choose otherwise with no new minor.
     NameRule(
       'part',
       pattern: r'^parts/.+/[0-9a-f]{16}/[0-9]+$',

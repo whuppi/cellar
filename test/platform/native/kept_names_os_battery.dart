@@ -337,7 +337,7 @@ Future<List<String>> _everyMember(FileSystemOs os) async {
   await os.copyFile('/s/d/a', '/s/d/c');
   await os.hardLink('/s/d/a', '/s/d/h');
   final writer = await os.openWrite('/s/d/w');
-  writer.add([1, 2]);
+  await writer.add([1, 2]);
   await writer.close();
   await os.overwriteFile('/s/d/c', _b('X'));
   await os.setModified('/s/d/c', DateTime.utc(2001));
@@ -603,7 +603,7 @@ void registerKeptNamesOsTests() {
     _both('an open write into a kept folder writes the file', (folds) async {
       final os = _port(await _store(folds: folds));
       final writer = await os.openWrite('/b/!outer/w');
-      writer.add(utf8.encode('ww'));
+      await writer.add(utf8.encode('ww'));
       await writer.close();
       expect(_s(await os.readFile('/b/!outer/w')), 'ww');
     });

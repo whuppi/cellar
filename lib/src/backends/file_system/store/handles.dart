@@ -112,7 +112,7 @@ final class Handles {
         final sink = await _context.os.openWrite(path);
         try {
           await for (final chunk in stream) {
-            sink.add(chunk);
+            await sink.add(chunk);
           }
           await sink.close();
         } catch (error, stack) {

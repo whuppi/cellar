@@ -10,7 +10,8 @@ import 'package:web/web.dart' as web;
 /// as long, and Chrome before 120 reads the size of every such file of the
 /// origin after each transaction, a read included, so every call gets slower
 /// with every object stored. The limit is under the 64 KiB from which Chrome
-/// moves the bytes of a row into a file by itself.
+/// moves the bytes of a row into a file by itself. It may change in any build,
+/// up to the format's `inlinePartCeiling`.
 const int inlinePartLimit = 48 * 1024;
 
 /// One part of a stored body: the bytes themselves or a Blob of them. Which of
@@ -48,6 +49,9 @@ final class PartBody {
 
   final Uint8List? _bytes;
   final web.Blob? _blob;
+
+  /// How many bytes the part has.
+  int get size => _bytes?.length ?? _blob!.size;
 
   /// The value of the part's row.
   JSAny get value => _bytes?.toJS ?? _blob!;
