@@ -13,3 +13,11 @@ dart_test.yaml
 # but out of the published download — nothing references them on pub.dev.
 assets/cellar-banner-dark-3x.png
 assets/cellar-banner-light-3x.png
+
+# The example Flutter app and the phone suite run from the repo only. The
+# secrets files hold names and settings a consumer never needs, and the phone
+# run's results are a build product.
+example_flutter/
+ci.secrets
+secrets.config
+test-results/
