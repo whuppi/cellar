@@ -19,7 +19,7 @@ const _tablePath = 'tool/timer_sites.tsv';
 const _self = 'test/guards/timer_guard_test.dart';
 
 /// The folders the guard reads.
-const _roots = ['lib', 'test', 'example', 'tool', 'test_app'];
+const _roots = ['lib', 'test', 'example', 'tool', 'example_flutter'];
 
 /// A named pattern of the guard. A [notInLib] pattern is matched everywhere
 /// but lib/, where the clock guard owns `Stopwatch`.

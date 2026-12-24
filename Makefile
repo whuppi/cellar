@@ -432,8 +432,9 @@ test-byob:
 	@cd test/byob_example && $(DART) pub get >/dev/null && $(DART) test test/kit_check.dart
 	@find test -type d -empty -path '*/.dart_tool/*' -exec rmdir {} + 2>/dev/null || true
 
-# cellar's own suite inside a Flutter app on a phone: test_app/ runs
-# integration_test/suite_test.dart on the one phone that is booted. DEVICE is
+# cellar's own suite and the example tour inside a Flutter app on a phone:
+# example_flutter/ runs integration_test/suite_test.dart and
+# integration_test/tour_test.dart on the one phone that is booted. DEVICE is
 # the iOS simulator's UDID, which whuppi/ci's ios-simulator capability exports,
 # or else the serial of the Android emulator that adb lists as ready (the
 # android-emulator capability exports none, and puts adb on the target's path);
@@ -442,9 +443,17 @@ DEVICE ?= $(or $(IOS_SIMULATOR_UDID),$(shell adb devices 2>/dev/null | awk 'NR >
 
 test-device:
 	@test -n "$(DEVICE)" || { echo "test-device: no phone is booted; boot an iOS simulator or an Android emulator, or pass DEVICE=<id>"; exit 1; }
-	@echo "=== Device: cellar's suite in test_app on $(DEVICE) ==="
+	@echo "=== Device: cellar's suite in example_flutter on $(DEVICE) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	@cd test_app && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json
+	@cd example_flutter && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json
+	@echo "=== Device: the example tour in example_flutter on $(DEVICE) ==="
+	@cd example_flutter && $(FLUTTER) test $(TIMEOUT) integration_test/tour_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device-tour.json
+
+# The phone app's copy of the tour: a Flutter app cannot import example/main.dart
+# (a relative import out of lib/ does not resolve), so the app reads this byte
+# copy. test/guards/example_tour_guard_test.dart fails while the two differ.
+example-tour:
+	@cp example/main.dart example_flutter/lib/tour.dart
 
 verify-example:
 	@mkdir -p build

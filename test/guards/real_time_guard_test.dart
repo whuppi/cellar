@@ -15,7 +15,7 @@ const _tablePath = 'tool/real_time_sites.tsv';
 const _self = 'test/guards/real_time_guard_test.dart';
 
 /// The folders the guard reads.
-const _roots = ['lib', 'test', 'example', 'test_app'];
+const _roots = ['lib', 'test', 'example', 'example_flutter'];
 
 /// The two files that declare the named real waits.
 const _declarations = {

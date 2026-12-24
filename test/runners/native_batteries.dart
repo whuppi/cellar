@@ -1,7 +1,7 @@
 /// The batteries every native VM runner registers: the platform-blind
 /// contract, feature and store batteries that run on the VM and on a
 /// phone. The VM runner in native_runner_test.dart and the app in
-/// test_app/integration_test/ both call registerNativeBatteries, so the
+/// example_flutter/integration_test/ both call registerNativeBatteries, so the
 /// list lives here once.
 library;
 

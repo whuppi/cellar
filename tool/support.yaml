@@ -118,8 +118,8 @@ unread:
   - .github/PULL_REQUEST_TEMPLATE.md
   - CONTRIBUTING.md
   - SECURITY.md
-  - test_app/README.md
-  - test_app/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md
+  - example_flutter/README.md
+  - example_flutter/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md
 
 # Each check runs on a runner of its world's cells. A check with no world is
 # hand-written in checks.yml as a static job (the Linux runner alone, no Flutter,

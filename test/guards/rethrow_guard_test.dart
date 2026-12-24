@@ -1,4 +1,4 @@
-// vm-only: reads lib, test, example, tool and test_app sources with dart:io.
+// vm-only: reads lib, test, example, tool and example_flutter sources with dart:io.
 @TestOn('vm')
 library;
 
@@ -16,7 +16,7 @@ import 'package:test/test.dart';
 final _rethrow = RegExp(r'\brethrow\b');
 
 /// The folders the guard reads.
-const _roots = ['lib', 'test', 'example', 'tool', 'test_app'];
+const _roots = ['lib', 'test', 'example', 'tool', 'example_flutter'];
 
 /// This file names the pattern and holds its samples, so it is not scanned.
 const _self = 'test/guards/rethrow_guard_test.dart';
@@ -63,14 +63,17 @@ void main() {
     expect(usesRethrow('/// rethrows the error'), isFalse);
   });
 
-  test('no Dart under lib, test, example, tool or test_app uses rethrow', () {
-    final found = rethrowSites();
-    expect(
-      found,
-      isEmpty,
-      reason:
-          'use Error.throwWithStackTrace(error, stack) instead of rethrow:\n'
-          '${found.join('\n')}',
-    );
-  });
+  test(
+    'no Dart under lib, test, example, tool or example_flutter uses rethrow',
+    () {
+      final found = rethrowSites();
+      expect(
+        found,
+        isEmpty,
+        reason:
+            'use Error.throwWithStackTrace(error, stack) instead of rethrow:\n'
+            '${found.join('\n')}',
+      );
+    },
+  );
 }

@@ -1,5 +1,5 @@
-name: test_app
-description: "Runs cellar's own batteries inside a Flutter app on a device."
+name: cellar_example_flutter
+description: "Shows cellar's example tour in a Flutter app, and runs cellar's own batteries on a device."
 publish_to: 'none'
 version: 0.1.0+1
 
