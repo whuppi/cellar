@@ -211,6 +211,7 @@ test-guards: words-guard
 	@bad=$$(grep -rln "package:web/\|dart:js_interop" test/ --include="*.dart" \
 	  | grep -v "^test/runners/web_runner_test.dart" \
 	  | grep -v "^test/runners/web_no_writable_runner_test.dart" \
+	  | grep -v "^test/runners/web_no_blob_put_runner_test.dart" \
 	  | grep -v "^test/platform/web/" | grep -v "^test/readme_drift/" | grep -v "^test/downgrade_100/" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "browser-only import outside test/platform/web/ or the web"; \
