@@ -757,13 +757,30 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   are still there. Each is gone whole, never corrupt. Only `strict`
   promises a returned write survives, and only on the operating systems
   where a flush reaches the media.
-- Apple documents `F_BARRIERFSYNC` in `man 2 fcntl`: what was flushed with
-  `fsync` before it is "guaranteed to be persisted before any other I/O that
-  would follow the barrier". Its developer page "Reducing disk writes" advises
-  the barrier for an app that needs data persisted "before subsequent
-  operations can proceed". The promise that a rename cannot reach the disk
-  before the data it names rests on these and on the behavior of the disk,
-  which no test here can observe.
+- What orders a step after the one before it at `relaxed`, by system:
+
+  | System | What orders the next step | On the fake disk |
+  |---|---|---|
+  | Apple, APFS or HFS | `fsync` of the files and folders, then the barrier | a flush is a barrier |
+  | Linux, Android | a real `fsync` of the file and of the folder, so the step is on the media | a flush is durable |
+  | Windows, NTFS | no flush of a folder. A rename is written through, so it is on the disk when it returns. The usual delete starts with such a rename, to a tombstone. The fallback, a delete in place where that rename is refused, is not written through: nothing orders it before the next step | a rename is durable, a delete in place is not |
+  | Apple, a volume without the barrier (FAT, exFAT, a network share) | nothing: `relaxed` falls back to a plain `fsync` | no promise, so no test |
+
+- Apple documents `F_BARRIERFSYNC` in `man 2 fcntl`: "The barrier applies to
+  I/O that have been flushed with fsync(2) on the same device before. These
+  operations are guaranteed to be persisted before any other I/O that would
+  follow the barrier". And: "A barrier can be used to order two phases of
+  operations on a set of file descriptors and ensure that no file can possibly
+  get persisted with the effect of the second phase without the effect of the
+  first one. To do so, execute operations of phase one, then fsync(2) each FD
+  and issue a single barrier. Finally execute operations of phase two. This is
+  currently implemented on HFS and APFS." cellar follows that recipe: it
+  flushes the files and the folders of a step and issues one barrier per device
+  before the next step. That an `fsync` of a folder carries the folder's name
+  changes is not stated by Apple; it follows from the recipe and from APFS
+  keeping copies of its superblock that "hold the state of the container at past
+  points in time" (Apple File System Reference). No test here can observe a real
+  disk.
 - Windows has no flush of a folder here, so the order of its renames rests on
   the SDK. In the source of Dart 3.14.0, `File.rename` sets
   `DWORD flags = MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING;`
@@ -789,7 +806,9 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   `FileSystemException`, like every other native file failure.
 - The power-cut tests run on a fake disk (`VolatileFileSystem`) that builds
   every disk state the unflushed work allows. It proves the order of the calls
-  cellar makes, not what a real disk or filesystem does with them. A rename
+  cellar makes, not what a real disk or filesystem does with them. On the fake
+  disk a folder's flush at `relaxed` orders its name changes before every later
+  change on the same device. A rename
   between two folders never removes the old name before the new one is on the
   disk, so a crash leaves the old name, the new name or both; the fake builds
   those three and no state with neither. Windows, iOS and Android run the real
@@ -884,7 +903,11 @@ What keeps a sidecar's removal from reaching the disk before its body's, in
 | a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds: a power cut can leave an object without its metadata, or leave a deleted folder in place |
 
 Held by `test/platform/native/file_system_delete_prefix_battery.dart` and
-`test/platform/native/names_rung_battery.dart`.
+`test/platform/native/names_rung_battery.dart`. That no act at `relaxed`, and no
+copy that then removes its source inside one device, loses a body or its
+metadata on a barrier disk is held by
+`test/platform/native/file_system_order_battery.dart`, which also pins the one
+known loss: the delete in place on Windows.
 
 **A move goes through the same writer.** `FileSystemBackend.move` renames the
 object's body instead of writing a new one: no temp is created, no byte of the
