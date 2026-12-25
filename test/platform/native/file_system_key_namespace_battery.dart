@@ -64,16 +64,22 @@ void registerFileSystemKeyNamespaceTests() {
         disk.resetCounts();
         await backend.write('d1/d2/d3/k', one);
 
-        // The reads: the bucket's clock (readFile 1), and the file lookups of
-        // the write (statFile 2, fileExists 1). No listing: the commit needs no
-        // walk. The folder looks (folderExists 4): the reserved folder and the
-        // bucket, before the pass that flushes their names, and the reserved
-        // and the owners folder, before the owner file is made. The chain of
-        // the key is flushed with no look at it.
+        // The reads, one comment line per number:
+        //   readFile 4: the clock, three times: the fill's permission, the
+        //     commit's permission, and the commit's tick (part 17's rule), and
+        //     the format mark's content, read under the volume lock before the
+        //     first write (P2)
+        //   fileExists 2: the format mark's existence, before its read (P2,
+        //     readFileSystemFormatMark), and the sidecar's existence, before the
+        //     clock is taken (commitLocked's hadSidecar)
+        //   statFile 2, folderExists 4: as before; no listing: the commit needs
+        //     no walk. The folders look: the reserved folder and the bucket,
+        //     before the pass that flushes their names, and the reserved and the
+        //     owners folder, before the owner file is made.
         expect(disk.calls, {
           'statFile': 2,
-          'fileExists': 1,
-          'readFile': 1,
+          'fileExists': 2,
+          'readFile': 4,
           'folderExists': 4,
         });
         // Derived from the commit's mutations, one per call the fake counts (a
