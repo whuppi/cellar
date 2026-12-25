@@ -163,6 +163,8 @@ void runWebBatteries() {
   // ── The same contract runs, byte-identical to the VM ──
   runStorageBackendConformance('InMemoryBackend', create: InMemoryBackend.new);
   runRevLaw('InMemoryBackend', InMemoryBackend.new);
+  runMoveRewritingBattery('InMemoryBackend', InMemoryBackend.new);
+  runCellarNamesStampBattery('InMemoryBackend', InMemoryBackend.new);
   runRevLaw('PartStoreBackend', () => partStoreBackend(partSize: 1024));
   runRevLaw(
     'IndexedDbBackend',
