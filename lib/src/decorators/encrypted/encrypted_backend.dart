@@ -14,6 +14,8 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
+    show readEncryptedFormatMark, writeEncryptedFormatMark;
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
@@ -22,8 +24,7 @@ import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/shared_plaintext.dart';
 import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
-import 'package:cellar/src/rules/key_validation.dart'
-    show encryptedStateKey, isStateKey;
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:meta/meta.dart';
 
 /// Transparent encryption decorator for [StorageBackend].
@@ -94,7 +95,7 @@ import 'package:meta/meta.dart';
 // 3. copy() re-encrypts when source and destination resolve to
 //    different encryption keys (cross-tenant copies, key rotation).
 //    Same-key copies fall through to a raw byte copy.
-class EncryptedBackend
+final class EncryptedBackend
     with DisposeGuard
     implements StorageBackend, ObjectMaterializer {
   /// Wrap `inner` with transparent encryption via `encryptor`, resolving
@@ -402,8 +403,8 @@ Future<void> encryptedBackendQueued(Object backend, String key, int count) {
 }
 
 /// The mover [EncryptedBackend] offers over an inner backend that has one.
-/// Clears the inner store and removes the encryption layer's own mark, so a
-/// fresh opening runs the layer's rung again.
+/// Clears the inner store and writes the encryption layer's mark back with the
+/// facts it read, so the store keeps its birth format and its unknown fields.
 final class _EncryptedClearer implements StoreClearer {
   _EncryptedClearer(this._backend, this._inner);
 
@@ -412,13 +413,16 @@ final class _EncryptedClearer implements StoreClearer {
 
   @override
   Future<void> clear() async {
-    await _backend._opening.ready();
+    await _backend._opening.refuseWrite();
+    final mark = await readEncryptedFormatMark(_backend._inner);
     await _inner.clear();
-    if (await _backend._inner.exists(encryptedStateKey)) {
-      await _backend._inner.delete(encryptedStateKey);
+    if (mark.present) {
+      await writeEncryptedFormatMark(
+        _backend._inner,
+        existing: mark,
+        fresh: false,
+      );
     }
-    _backend._opening.opening = null;
-    _backend._opening.hidesOldTemps = false;
   }
 }
 

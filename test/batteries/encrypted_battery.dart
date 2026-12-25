@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show runEncryptedOpening;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/fake_encryptor.dart';
@@ -108,6 +111,103 @@ void runEncryptedBattery() {
         },
       );
     }
+  });
+
+  group('the gates of the encryption mark', () {
+    Future<void> setMark(StorageBackend inner, Map<String, Object> mark) =>
+        inner.write(
+          encryptedStateKey,
+          Uint8List.fromList(utf8.encode(jsonEncode(mark))),
+        );
+
+    test('a mark whose writer is above this build reads and refuses every '
+        'change, and changes nothing', () async {
+      final inner = InMemoryBackend();
+      final first = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await first.write('a', Uint8List.fromList([1, 2, 3]));
+      await first.dispose();
+      await setMark(inner, {'v': 2, 'born': 2, 'minor': 0, 'writer': 1});
+      final before = await inner.read(encryptedStateKey);
+
+      final ahead = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      expect(await ahead.read('a'), [1, 2, 3]);
+      await expectLater(
+        ahead.write('b', Uint8List.fromList([4])),
+        throwsA(
+          isA<IncompatibleStoreError>().having(
+            (e) => e.readable,
+            'readable',
+            true,
+          ),
+        ),
+      );
+      await expectLater(
+        ahead.delete('a'),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+      expect(await inner.exists('b'), isFalse);
+      expect(await inner.read(encryptedStateKey), before);
+      await ahead.dispose();
+    });
+
+    test('a mark whose reader is above this build refuses every call, '
+        'reads included', () async {
+      final inner = InMemoryBackend();
+      final first = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await first.write('a', Uint8List.fromList([1, 2, 3]));
+      await first.dispose();
+      await setMark(inner, {'v': 2, 'born': 2, 'minor': 0, 'reader': 1});
+
+      final behind = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await expectLater(
+        behind.read('a'),
+        throwsA(
+          isA<IncompatibleStoreError>().having(
+            (e) => e.readable,
+            'readable',
+            false,
+          ),
+        ),
+      );
+      await expectLater(
+        behind.write('b', Uint8List.fromList([4])),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+      await behind.dispose();
+    });
+
+    test('a clear keeps the mark, with the facts it read', () async {
+      final inner = PartStoreBackend(store: MemoryPartStore());
+      final enc = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await enc.write('a', Uint8List.fromList([1, 2, 3]));
+      await setMark(inner, {'v': 2, 'born': 2, 'minor': 1, 'future': 'keep'});
+
+      await enc.capabilities.clearer!.clear();
+      expect(await inner.exists('a'), isFalse, reason: 'the objects are gone');
+      final mark = jsonDecode(utf8.decode(await inner.read(encryptedStateKey)));
+      expect(mark, {'v': 2, 'born': 2, 'minor': 1, 'future': 'keep'});
+      await enc.dispose();
+    });
   });
 
   group('EncryptedBackend', () {

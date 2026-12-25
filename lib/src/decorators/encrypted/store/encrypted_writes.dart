@@ -52,7 +52,7 @@ final class EncryptedWrites {
   ]) async {
     checkNotDisposed();
     _opening.refuseTempKey(key);
-    await _opening.ready();
+    await _opening.refuseWrite();
     _seen.refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
@@ -89,7 +89,7 @@ final class EncryptedWrites {
   ]) async {
     checkNotDisposed();
     _opening.refuseTempKey(key);
-    await _opening.ready();
+    await _opening.refuseWrite();
     _seen.refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
@@ -107,14 +107,14 @@ final class EncryptedWrites {
   /// What `EncryptedBackend.delete` does.
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.refuseWrite();
     return _queue.run(key, () => _inner.delete(key, ifMatch: ifMatch));
   }
 
   /// What `EncryptedBackend.deletePrefix` does.
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.refuseWrite();
     return _inner.deletePrefix(prefix);
   }
 
@@ -122,7 +122,7 @@ final class EncryptedWrites {
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
-    await _opening.ready();
+    await _opening.refuseWrite();
     return _queue.run(destKey, () => _copy(sourceKey, destKey));
   }
 
@@ -188,7 +188,7 @@ final class EncryptedWrites {
   ) async {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
-    await _opening.ready();
+    await _opening.refuseWrite();
     return _queue.runAll([
       sourceKey,
       destKey,
@@ -231,7 +231,7 @@ final class EncryptedWrites {
     String? ifMatch,
   }) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.refuseWrite();
     _seen.refuseOwnNames(key, metadata);
     // Preserve the internal encryption names. metadata is REPLACED, not
     // merged, so passing only user metadata would strip

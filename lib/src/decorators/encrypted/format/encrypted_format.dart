@@ -14,7 +14,7 @@ import 'package:cellar/src/contract/errors.dart'
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/mark_law.dart'
-    show buildMinorOf, encryptionOwner;
+    show buildMinorOf, encryptionOwner, readerField, writerField;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
     show encryptionStateMark2_0;
@@ -34,6 +34,8 @@ final class EncryptedFormatMark {
     required this.version,
     required this.born,
     required this.minor,
+    required this.writer,
+    required this.reader,
     required this.carried,
     required this.present,
   });
@@ -47,6 +49,12 @@ final class EncryptedFormatMark {
   /// The highest minor a build wrote into the mark; 0 when the mark lacks it.
   final int minor;
 
+  /// The lowest minor that may change the store, null when the mark lacks it.
+  final int? writer;
+
+  /// The lowest minor that may use the store, null when the mark lacks it.
+  final int? reader;
+
   /// Fields of the mark this build does not know, kept on a rewrite.
   final Carried carried;
 
@@ -58,6 +66,8 @@ const EncryptedFormatMark _absent = EncryptedFormatMark(
   version: 1,
   born: 1,
   minor: 0,
+  writer: null,
+  reader: null,
   carried: Carried.none,
   present: false,
 );
@@ -99,6 +109,16 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
       cause: 'the mark has a minor that is not a whole number of 0 or more',
     );
   }
+  final writer = raw[writerField];
+  final reader = raw[readerField];
+  for (final gate in [writer, reader]) {
+    if (gate != null && (gate is! int || gate < 0)) {
+      throw CorruptedMetadataError(
+        encryptedStateKey,
+        cause: 'the mark has a gate that is not a whole number of 0 or more',
+      );
+    }
+  }
   if (version > encryptedStoreVersion) {
     throw IncompatibleStoreError(
       key: encryptedStateKey,
@@ -112,6 +132,8 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
     version: version,
     born: born is int && born >= 1 ? born : 1,
     minor: minor is int ? minor : 0,
+    writer: writer as int?,
+    reader: reader as int?,
     carried: decodeRecord(encryptionStateMark2_0, raw).carried,
     present: true,
   );
