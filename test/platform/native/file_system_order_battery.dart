@@ -114,6 +114,7 @@ final class _WithoutMover extends ForwardingBackend {
   BackendCapabilities get capabilities => _capabilities;
 
   late final BackendCapabilities _capabilities = BackendCapabilities(
+    encryption: inner.capabilities.encryption,
     volumes: null,
     mover: null,
     storedBytes: null,
