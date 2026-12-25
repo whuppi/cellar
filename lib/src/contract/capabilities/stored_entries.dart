@@ -14,5 +14,6 @@ abstract interface class StoredEntries {
   /// the store below holds. The key, [ObjectEntry.storedBytes], the times, the
   /// etag and the age stamp are the object's. The size, the metadata and whether
   /// it is encrypted are the stored record's, and no caller may see them.
+  @internal
   Stream<ObjectEntry> walkStored(String prefix);
 }

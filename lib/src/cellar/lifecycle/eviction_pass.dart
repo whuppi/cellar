@@ -337,10 +337,8 @@ final class EvictionPass {
       bucket.walk = walk;
       try {
         bucket.step = 'listing the walk';
-        // With information, so the walk carries each object's age stamp: the
-        // age rule counts from it and size order ranks by it where it exists.
-        // The store's own entries: the pass asks nothing a layer adds, and what
-        // a callback hears of an object comes from a head.
+        // The store's own entries, with each object's age stamp. A callback
+        // hears of an object what a head says, never what the walk listed.
         await for (final entry in bucket.scope.walkStored('')) {
           if (_stopped.isCompleted) return current();
           walk.met(entry);
