@@ -847,7 +847,18 @@ its sidecar would be an object that lost its metadata, so the body goes
 first. `deletePrefix` removes the loose files it finds in two phases, every
 body and then every sidecar, with one flush of each folder after each
 phase, so the cost is two flushes per folder however many objects it
-removes. A prefix that ends with `/` removes a folder in one step.
+removes. A folder that the prefix covers whole goes in one rename into
+`.cellar/trash`; its old parent and the trash are flushed in full at both
+durability levels, and only then is it deleted there, so a power cut leaves
+every object in it whole or removes them all. The sweep removes what a cut
+leaves in the trash. Two cases take the folder's files one by one, in the two
+phases above: a rename the system refuses (Windows, while a file in the folder
+is open), and a store that still holds names an earlier build wrote, whose
+folder can lie in two folders on the disk. For those, for loose files and for
+`delete`, `strict` flushes each step before the next; `relaxed` relies on the
+filesystem keeping the order of a folder's operations. Held by
+`test/platform/native/file_system_delete_prefix_battery.dart` and
+`test/platform/native/names_rung_battery.dart`.
 
 **A move goes through the same writer.** `FileSystemBackend.move` renames the
 object's body instead of writing a new one: no temp is created, no byte of the
@@ -1254,7 +1265,7 @@ sizes and reports. Held by `test/batteries/state_scope_battery.dart`.
 
 A fifth name belongs to cellar on the filesystem: the folder `.cellar` at the
 root of a bucket, which holds the lock files and the clock (**The commit
-lock**), the volumes, their trash and staging, and the handles of
+lock**), the volumes, their staging, the trash, and the handles of
 `materialize`. No key can lie in it, for the same reason, and no walk, listing,
 count, sweep or empty-folder removal reaches it; `deletePrefix('')` leaves it
 and its files in place. Held by

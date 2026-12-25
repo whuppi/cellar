@@ -103,7 +103,7 @@ final class StoreClear {
       } else if (name == StorePaths.volumesFolderName && kept.isNotEmpty) {
         await _pruneVolumeFolder(change, entry.path, kept, changed);
       } else {
-        await _deletes.removeTree(change, entry.path, changed);
+        await _deletes.removeReservedTree(change, entry.path, changed);
       }
     }
     await _deletes.removeFiles(change, files);
@@ -146,7 +146,7 @@ final class StoreClear {
           // Left for the sweep if it cannot be removed.
         }
       } else {
-        await _deletes.removeTree(change, entry.path, changed);
+        await _deletes.removeReservedTree(change, entry.path, changed);
       }
     }
   }

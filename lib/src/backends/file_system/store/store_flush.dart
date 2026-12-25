@@ -6,6 +6,7 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/contract/durability.dart';
 
 /// Makes names durable: the folders of a commit, and once the bucket's own.
 final class StoreFlush {
@@ -106,9 +107,9 @@ final class StoreFlush {
     }
   }
 
-  /// Flushes [folders] at the bucket's level, skipping any that is gone:
-  /// a folder a delete removed has no entries left to flush.
-  Future<void> folders(Set<String> folders) async {
+  /// Flushes [folders] at [level], by default the bucket's, skipping any that
+  /// is gone: a folder a delete removed has no entries left to flush.
+  Future<void> folders(Set<String> folders, {Durability? level}) async {
     final present = [
       for (final folder in folders)
         if (await _context.os.folderExists(folder)) folder,
@@ -118,7 +119,7 @@ final class StoreFlush {
         await _context.os.flush(
           files: const [],
           folders: present,
-          level: _context.durability,
+          level: level ?? _context.durability,
         );
         return;
       } on FileSystemException catch (error, stack) {

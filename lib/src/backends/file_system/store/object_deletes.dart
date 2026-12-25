@@ -10,10 +10,12 @@ import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/object_listing.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
@@ -153,8 +155,7 @@ final class ObjectDeletes {
       await _flusher.folders(changed);
       return;
     }
-    // '/'-terminated prefixes map exactly to a directory subtree —
-    // recursive delete fast path.
+    // A prefix that ends with '/' is exactly one folder.
     if (prefix.endsWith('/')) {
       await removeTree(
         change,
@@ -283,27 +284,72 @@ final class ObjectDeletes {
     }
   }
 
-  /// Recursive directory delete honoring Windows tombstones: try the fast
-  /// whole-tree delete; when held files block it (Windows), fall back to
-  /// per-file safe deletes, and an rmdir whose failure is ignored. Adds [dir]'s
-  /// parent to [changed]; the folders that lost a file in the fallback are
-  /// flushed by [removeFiles].
+  /// Removes the object folder [folder] and everything below it, and adds its
+  /// parent to [changed].
+  ///
+  /// The folder goes into the trash in one rename and is deleted from there: a
+  /// power cut leaves it whole or gone, and the sweep removes what a cut leaves
+  /// in the trash. A recursive delete in place would let the system take a
+  /// sidecar before its body, which leaves an object without its metadata.
+  ///
+  /// Where the rename is refused (Windows, while a file in the folder is open),
+  /// and where an earlier build's names are still kept, the files go one by one
+  /// in the order of [removeFiles]. A folder of kept names can lie in two
+  /// folders on the disk, and a rename would take only one of them.
   Future<void> removeTree(
+    MayChange change,
+    String folder,
+    Set<String> changed,
+  ) async {
+    if (!await _context.os.folderExists(folder)) return;
+    final dir = folder.endsWith('/')
+        ? folder.substring(0, folder.length - 1)
+        : folder;
+    final parent = parentOf(dir);
+    changed.add(parent);
+    if (!_context.kept.isEmpty) return _removeFileByFile(change, dir);
+    final aside = '${_paths.trashFolder}/${Owners.randomName()}';
+    try {
+      await _flusher.namesOf(await change.os.createFolder(_paths.trashFolder));
+      await change.os.renameFolder(dir, aside);
+    } on FileSystemException {
+      return _removeFileByFile(change, dir);
+    }
+    // In full at both levels: a power cut that lost the rename and kept a
+    // removal below would leave a part of the folder at its old name.
+    await _flusher.folders({
+      parent,
+      _paths.trashFolder,
+    }, level: Durability.strict);
+    try {
+      await change.os.deleteFolder(aside, recursive: true);
+      await _flusher.folders({_paths.trashFolder});
+    } on FileSystemException {
+      // Nothing in the trash is an object: the sweep removes what is left.
+    }
+  }
+
+  /// Removes the folder [dir] of the reserved folder in place, and adds its
+  /// parent to [changed]. It holds no object, so the order in which its files
+  /// go does not matter, and it may be the trash itself.
+  Future<void> removeReservedTree(
     MayChange change,
     String dir,
     Set<String> changed,
   ) async {
     if (!await _context.os.folderExists(dir)) return;
-    final parent = parentOf(
-      dir.endsWith('/') ? dir.substring(0, dir.length - 1) : dir,
-    );
-    changed.add(parent);
+    changed.add(parentOf(dir));
     try {
       await change.os.deleteFolder(dir, recursive: true);
-      return;
     } on FileSystemException {
-      // Fall through to per-file deletion with tombstone fallback.
+      await _removeFileByFile(change, dir);
     }
+  }
+
+  /// Removes the files below [dir] in the order of [removeFiles], which flushes
+  /// the folders that lost one, then the folders. A file that is held open
+  /// (Windows) leaves a tombstone, and the folder stays for a later sweep.
+  Future<void> _removeFileByFile(MayChange change, String dir) async {
     await removeFiles(change, [
       await for (final entry in _context.os.listFolder(dir, recursive: true))
         if (entry.isFile) entry.path,
