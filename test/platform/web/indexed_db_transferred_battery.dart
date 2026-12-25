@@ -11,6 +11,7 @@ import 'package:test/test.dart';
 
 import '../../../tool/compat/api_2/encryptor.dart';
 import '../../../tool/compat/web/idb_io.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/transferred_objects.dart';
 import 'indexed_db_helpers.dart';
@@ -69,10 +70,14 @@ void registerIndexedDbTransferredTests() {
       }
     });
     addTearDown(() => deleteDatabases([name]));
-    EncryptedBackend over(IndexedDbBackend backend) => EncryptedBackend(
-      inner: backend,
-      encryptor: const TestObjectEncryptorV2(),
-      keyResolver: const FixedKeyResolver('key'),
+    EncryptedBackend over(IndexedDbBackend backend) => encryptedOver(
+      backend,
+      encryption: testEncryption(
+        legacy: LegacyEncryption(
+          encryptor: const TestObjectEncryptorV2(),
+          keyResolver: const FixedKeyResolver('key'),
+        ),
+      ),
     );
     Future<void> expectEmpty(EncryptedBackend layer) async {
       expect(await layer.read('real'), isEmpty);

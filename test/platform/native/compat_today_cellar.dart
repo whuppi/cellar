@@ -10,6 +10,7 @@ import '../../../tool/compat/api_2/compat_part_store.dart';
 import '../../../tool/compat/api_2/encryptor.dart';
 import '../../../tool/compat/api_2/part_folder.dart';
 import '../../../tool/compat/core/test_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/fake_encryptor.dart';
 
 /// Puts the records and parts of [_store] back into the folder [_dir] on its
@@ -63,9 +64,11 @@ final class _SavePartFolder extends ForwardingBackend {
         Cellar.withBackends(
           {'default': backend},
           defaultBucket: 'default',
-          encryption: CellarEncryption(
-            encryptor: const TestObjectEncryptorV2(),
-            keyResolver: const FixedKeyResolver(testEncryptionKey),
+          encryption: testEncryption(
+            legacy: LegacyEncryption(
+              encryptor: const TestObjectEncryptorV2(),
+              keyResolver: const FixedKeyResolver(testEncryptionKey),
+            ),
           ),
         ),
         [backend, oldStore, current],
@@ -86,9 +89,11 @@ final class _SavePartFolder extends ForwardingBackend {
         Cellar.withBackends(
           {'default': backend},
           defaultBucket: 'default',
-          encryption: CellarEncryption(
-            encryptor: const TestObjectEncryptorV2(),
-            keyResolver: const FixedKeyResolver(testEncryptionKey),
+          encryption: testEncryption(
+            legacy: LegacyEncryption(
+              encryptor: const TestObjectEncryptorV2(),
+              keyResolver: const FixedKeyResolver(testEncryptionKey),
+            ),
           ),
         ),
         [backend],

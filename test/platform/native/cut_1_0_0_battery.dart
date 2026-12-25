@@ -15,7 +15,7 @@ import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_2/encryptor.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/temp_dir.dart';
 
@@ -30,6 +30,14 @@ const _states = {
   'stale': 'an encrypted write over a plain object, killed in between',
   'rev': 'a plain write over an encrypted object, killed in between',
 };
+
+/// This build's layer, which reads what 1.0.0 encrypted with these keys.
+final _encryption = testEncryption(
+  legacy: LegacyEncryption(
+    encryptor: const TestObjectEncryptorV2(),
+    keyResolver: const _KeyPerName(),
+  ),
+);
 
 /// Objects of four chunks that 1.0.0 wrote whole and that lost their last ones,
 /// under an encryptor that does not mark the last chunk, as none of 1.0.0 does.
@@ -75,11 +83,8 @@ void registerShortened100Tests() {
   for (final MapEntry(key: place, value: laid) in stores.entries) {
     group('an object of 1.0.0 that lost its last chunks, on $place:', () {
       for (final key in objects) {
-        EncryptedBackend over(StorageBackend inner) => EncryptedBackend(
-          inner: inner,
-          encryptor: const TestObjectEncryptorV2(),
-          keyResolver: const _KeyPerName(),
-        );
+        EncryptedBackend over(StorageBackend inner) =>
+            encryptedOver(inner, encryption: _encryption);
 
         test('$key, whole, reads as before', () async {
           final layer = over(await laid(key, 248));
@@ -158,11 +163,7 @@ void registerShortened100Tests() {
       hasLength(1),
       reason: 'premise',
     );
-    final layer = EncryptedBackend(
-      inner: inner,
-      encryptor: const TestObjectEncryptorV2(),
-      keyResolver: const _KeyPerName(),
-    );
+    final layer = encryptedOver(inner, encryption: _encryption);
     expect([await for (final entry in layer.walk('')) entry.key], ['secret']);
     expect(await layer.read('secret'), _bytes('the secret text'));
     expect([
@@ -177,10 +178,9 @@ void registerShortened100Tests() {
     // 200 of 248 bytes. 1.0.0 stored a plain object of the size its record names
     // when it moved an encrypted one to a place that does not encrypt.
     for (final MapEntry(key: place, value: laid) in stores.entries) {
-      final layer = EncryptedBackend(
-        inner: await laid('buffered', 200),
-        encryptor: const TestObjectEncryptorV2(),
-        keyResolver: const _KeyPerName(),
+      final layer = encryptedOver(
+        await laid('buffered', 200),
+        encryption: _encryption,
       );
       final corrupt = throwsA(isA<CorruptedObjectError>());
       Future<void> refused(Future<Object?> Function() call, String what) =>
@@ -208,11 +208,10 @@ void registerShortened100Tests() {
         'leaves no file', () async {
       final inner = await stores['the filesystem']!(key, 32 + 136);
       final plain = await folder();
-      final layer = EncryptedBackend(
-        inner: inner,
-        encryptor: const TestObjectEncryptorV2(),
-        keyResolver: const _KeyPerName(),
-        plaintextMaterializer: FileSystemBackend(plain.path),
+      final layer = encryptedOver(
+        inner,
+        encryption: _encryption,
+        plaintextStore: FileSystemBackend(plain.path),
       );
       for (final private in [false, true]) {
         await expectLater(
@@ -265,16 +264,22 @@ void registerCut100Tests() {
           }
         });
 
-        Future<Cellar> opened({bool encryptByDefault = true}) async {
+        Future<Cellar> opened({
+          EncryptionMode mode = EncryptionMode.byDefault,
+        }) async {
           final cellar = Cellar(
             name: 'app',
             roots: StorageRoots(persistent: '$base/p', purgeable: '$base/c'),
-            buckets: const {'main': BucketConfig(), 'other': BucketConfig()},
+            buckets: {
+              'main': BucketConfig(encryptionMode: mode),
+              'other': BucketConfig(encryptionMode: mode),
+            },
             defaultBucket: 'main',
-            encryption: CellarEncryption(
-              encryptor: const TestObjectEncryptorV2(),
-              keyResolver: const FixedKeyResolver('key'),
-              encryptByDefault: encryptByDefault,
+            encryption: testEncryption(
+              legacy: testLegacy(
+                encryptor: const TestObjectEncryptorV2(),
+                key: 'key',
+              ),
             ),
           );
           await cellar.open();
@@ -329,11 +334,14 @@ void registerCut100Tests() {
           expect(await cellar.exists('secret'), isFalse);
         });
 
-        for (final byDefault in [true, false]) {
+        for (final mode in [
+          EncryptionMode.byDefault,
+          EncryptionMode.onRequest,
+        ]) {
           test('a move to a bucket with encryption keeps it readable, and an '
               'encrypted one encrypted '
-              '(encryptByDefault: $byDefault)', () async {
-            final cellar = await opened(encryptByDefault: byDefault);
+              '(${mode.name})', () async {
+            final cellar = await opened(mode: mode);
             await cellar.move('secret', 'secret', toBucket: 'other');
 
             await expectWhole(cellar, 'secret', bucket: 'other');

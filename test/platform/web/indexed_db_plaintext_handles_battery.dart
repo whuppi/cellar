@@ -26,7 +26,7 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import 'refusing_files.dart';
 
 /// The bytes a handle's Blob URL serves.
@@ -105,11 +105,9 @@ final class _Layer {
   final web_backend.IndexedDbBackend inner;
   final web_backend.IndexedDbBackend plain;
 
-  late final EncryptedBackend layer = EncryptedBackend(
-    inner: inner,
-    encryptor: FakeEncryptor(),
-    keyResolver: const FixedKeyResolver('web-key'),
-    plaintextMaterializer: plain,
+  late final EncryptedBackend layer = encryptedOver(
+    inner,
+    plaintextStore: plain,
   );
 }
 

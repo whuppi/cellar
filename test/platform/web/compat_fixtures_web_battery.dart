@@ -27,6 +27,7 @@ import '../../../tool/compat/core/test_encryptor.dart';
 import '../../../tool/compat/core/web_encrypted_plan.dart';
 import '../../../tool/compat/known_defects_of.dart';
 import '../../../tool/compat/web/idb_io.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/timeouts.dart';
 
@@ -49,10 +50,14 @@ Future<dynamic> _ask(
 Cellar _todayCellar(String stack, String name) {
   final backend = IndexedDbBackend(databaseName: name);
   final StorageBackend backing = stack == 'webEncrypted'
-      ? EncryptedBackend(
-          inner: backend,
-          encryptor: const TestObjectEncryptorV2(),
-          keyResolver: const FixedKeyResolver(testEncryptionKey),
+      ? encryptedOver(
+          backend,
+          encryption: testEncryption(
+            legacy: LegacyEncryption(
+              encryptor: const TestObjectEncryptorV2(),
+              keyResolver: const FixedKeyResolver(testEncryptionKey),
+            ),
+          ),
         )
       : backend;
   return Cellar.withBackends({'default': backing}, defaultBucket: 'default');

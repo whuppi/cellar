@@ -17,8 +17,8 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_2/encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/committed_chunked_store.dart';
-import '../../harness/fake_encryptor.dart';
 import '../../harness/header_reads.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
@@ -29,6 +29,15 @@ Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
 
 const _encryptor = TestObjectEncryptorV2();
 final _secret = _bytes('the secret text');
+
+/// The layer of this build over [store], which reads what 1.0.0 encrypted
+/// through its own encryptor, and the plain objects 1.0.0 kept beside them.
+EncryptedBackend _over(StorageBackend store) => encryptedOver(
+  store,
+  encryption: testEncryption(
+    legacy: testLegacy(encryptor: _encryptor, key: 'key'),
+  ),
+);
 
 /// Copies the folder [from] to [to], which it makes, with new file times.
 void _copyFolder(String from, String to) {
@@ -107,15 +116,10 @@ void registerRecordOfBodyTests() {
   ) async {
     final notices = <String>[];
     final reads = HeaderReads(make(notices.add), _encryptor.headerSize);
-    final cellar = Cellar.withBackends(
-      {'main': reads},
-      defaultBucket: 'main',
-      encryption: const CellarEncryption(
-        encryptor: _encryptor,
-        keyResolver: FixedKeyResolver('key'),
-      ),
-    );
+    final layer = _over(reads);
+    final cellar = Cellar.withBackends({'main': layer}, defaultBucket: 'main');
     await cellar.open();
+    addTearDown(layer.dispose);
     addTearDown(cellar.dispose);
     addTearDown(reads.inner.dispose);
     reads.count = 0;
@@ -451,11 +455,7 @@ void registerRecordOfBodyTests() {
     final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
     addTearDown(upgrade.dispose);
     final reads = HeaderReads(upgrade, _encryptor.headerSize);
-    final layer = EncryptedBackend(
-      inner: reads,
-      encryptor: _encryptor,
-      keyResolver: const FixedKeyResolver('key'),
-    );
+    final layer = _over(reads);
     Future<int> headsAndList() async {
       final page = await layer.listPage('', limit: 1000, withInfo: true);
       var encrypted = 0;
@@ -512,11 +512,7 @@ void registerRecordOfBodyTests() {
     /// `cut` an encrypted object whose bytes are then replaced by as many that
     /// hold no header.
     Future<Uint8List> seed(StorageBackend raw) async {
-      final layer = EncryptedBackend(
-        inner: raw,
-        encryptor: _encryptor,
-        keyResolver: const FixedKeyResolver('key'),
-      );
+      final layer = _over(raw);
       final like = await _encryptor.encryptBytes(_bytes('not ours'), 'other');
       await layer.write('enc', _secret);
       await layer.write('enc_stream', _secret);
