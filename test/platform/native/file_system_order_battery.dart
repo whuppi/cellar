@@ -13,6 +13,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show fileSystemBackendWithSeams;
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart'
@@ -224,7 +225,8 @@ Future<bool> _holds(
 Loss? _worst(List<Loss?> losses) =>
     losses.contains(Loss.body) ? Loss.body : losses.nonNulls.firstOrNull;
 
-/// The store in [folder], under an encryption layer when [encrypted].
+/// The store in [folder], under the encryption layer of the bucket named as the
+/// folder is when [encrypted].
 StorageBackend _store(
   VolatileFileSystem disk,
   String folder,
@@ -233,8 +235,9 @@ StorageBackend _store(
 }) {
   final raw = _open(disk, folder, level);
   if (!encrypted) return raw;
-  return encryptedOver(
-    raw,
+  return EncryptedBackend(
+    inner: raw,
+    bucket: folder.substring(1),
     encryption: testEncryption(wrappingKeys: const _KeyPerObject()),
   );
 }
@@ -724,6 +727,43 @@ void registerFileSystemOrderTests() {
         expect(flushes, row.moved);
       }, timeout: t(10));
     }
+
+    test('Cellar.move between buckets a cellar guards, since it seals others: '
+        'one full flush, and no body is lost', () async {
+      Future<Cellar> guarded(VolatileFileSystem disk) async {
+        final cellar = Cellar.withBackends({
+          for (final name in ['a', 'b'])
+            name: await LockedBackend.over(
+              _open(disk, '/$name', Durability.relaxed),
+              bucket: name,
+              onNotice: null,
+              sealsOthers: true,
+            ),
+        }, defaultBucket: 'a');
+        await cellar.open();
+        return cellar;
+      }
+
+      final disk = VolatileFileSystem(flushModel: FlushModel.barrier);
+      await disk.mount('/b');
+      await arranged(disk, _twoDeviceActs.first, Durability.relaxed);
+      var flushes = 0;
+      final counted = await enumerateNameChanges(
+        disk,
+        act: () async {
+          final cellar = await guarded(disk);
+          disk.beforeFullFlush = (_) async => flushes++;
+          await cellar.move('k', 'k', bucket: 'a', toBucket: 'b');
+          disk.beforeFullFlush = null;
+        },
+        lost: (state) =>
+            _eitherBucket(state, Durability.relaxed, ['k'], encrypted: false),
+      );
+      expect(
+        (bodies: counted.bodies, metadata: counted.metadata, flushes: flushes),
+        (bodies: 0, metadata: 0, flushes: 1),
+      );
+    }, timeout: t(30));
 
     test(
       'a move between two buckets of one device flushes nothing in full',
