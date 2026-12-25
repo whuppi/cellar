@@ -206,7 +206,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
                 evictionErrors.add('$bucket/$key: $error'),
           );
           await cellar.open();
-          addTearDown(cellar.dispose);
+          addTearDown(cellar.disposeWithBackends);
           for (var i = 0; i < 5; i++) {
             await cellar.write('k$i', _bytes(10));
             File('$root/cache/k$i')
@@ -293,7 +293,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           defaultBucket: 'one',
         );
         await cellar.open();
-        addTearDown(cellar.dispose);
+        addTearDown(cellar.disposeWithBackends);
       });
 
       test('list answers the keys by raw prefix, sorted', () async {
@@ -532,7 +532,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
             keyPrefix: 'user/u1',
           );
           await scoped.open();
-          addTearDown(scoped.dispose);
+          addTearDown(scoped.disposeWithBackends);
           final volume = await scoped.volumes.create('db/main');
           expect(volume.key, 'db/main');
           expect(
@@ -572,7 +572,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           defaultBucket: 'c',
         );
         await capped.open();
-        addTearDown(capped.dispose);
+        addTearDown(capped.disposeWithBackends);
         final volume = await capped.volumes.create('big');
         await _engineWrites(volume, 'f', _bytes(1000));
         await capped.runLifecycle();
@@ -716,7 +716,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
             defaultBucket: 'main',
           );
           await cellar.open();
-          addTearDown(cellar.dispose);
+          addTearDown(cellar.disposeWithBackends);
 
           final volume = await cellar.volumes.create('db/a', bucket: 'thumbs');
 

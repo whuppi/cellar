@@ -233,7 +233,7 @@ Future<Map<String, List<int>>> _filesUnder(String folder) async {
   final files = <String, List<int>>{};
   await for (final entity in Directory(folder).list(recursive: true)) {
     if (entity is! File) continue;
-    final path = entity.path.substring(folder.length);
+    final path = entity.path.substring(folder.length).replaceAll(r'\', '/');
     if (path.contains('cellar-state-encrypted')) continue;
     if (path.contains('/.cellar/')) continue;
     files[path] = await entity.readAsBytes();

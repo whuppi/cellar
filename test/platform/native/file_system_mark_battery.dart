@@ -25,7 +25,7 @@ Future<Map<String, int>> _tree(String root) async {
   final out = <String, int>{};
   await for (final entity in Directory(root).list(recursive: true)) {
     if (entity is! File) continue;
-    final path = entity.path.substring(root.length);
+    final path = entity.path.substring(root.length).replaceAll(r'\', '/');
     if (path.startsWith('/.cellar/locks/')) continue;
     out[path] = await entity.length();
   }
