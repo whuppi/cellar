@@ -57,10 +57,7 @@ Future<void> _raise(
 }) async {
   final mark = (jsonDecode(utf8.decode(await disk.readFile(_mark))) as Map)
       .cast<String, Object?>();
-  await disk.overwriteFile(
-    _mark,
-    _bytes(jsonEncode({...mark, ...extra})),
-  );
+  await disk.overwriteFile(_mark, _bytes(jsonEncode({...mark, ...extra})));
   if (bumpEpoch) {
     final clock = decodeLayout(
       fileSystemClockLayout2_0,
@@ -133,35 +130,32 @@ void registerFileSystemClockReadTests() {
       },
     );
 
-    test(
-      'a newer writer mark that moves the epoch refuses an age stamp as '
-      'readable, and the sidecar is unchanged',
-      () async {
-        final (disk, backend) = await _open();
-        addTearDown(backend.dispose);
-        await backend.write(
-          's',
-          _bytes('one'),
-          const WriteOptions(metadata: {'m': '1'}),
-        );
-        final etag = (await backend.head('s'))!.etag!;
-        final sidecar = await disk.readFile('/s/s.meta.json');
+    test('a newer writer mark that moves the epoch refuses an age stamp as '
+        'readable, and the sidecar is unchanged', () async {
+      final (disk, backend) = await _open();
+      addTearDown(backend.dispose);
+      await backend.write(
+        's',
+        _bytes('one'),
+        const WriteOptions(metadata: {'m': '1'}),
+      );
+      final etag = (await backend.head('s'))!.etag!;
+      final sidecar = await disk.readFile('/s/s.meta.json');
 
-        await _raise(disk, {'writer': 1}, bumpEpoch: true);
+      await _raise(disk, {'writer': 1}, bumpEpoch: true);
 
-        await expectLater(
-          backend.stamp('s', agedFrom: DateTime.utc(2026), ifMatch: etag),
-          throwsA(
-            isA<IncompatibleStoreError>().having(
-              (e) => e.readable,
-              'readable',
-              isTrue,
-            ),
+      await expectLater(
+        backend.stamp('s', agedFrom: DateTime.utc(2026), ifMatch: etag),
+        throwsA(
+          isA<IncompatibleStoreError>().having(
+            (e) => e.readable,
+            'readable',
+            isTrue,
           ),
-        );
-        expect(await disk.readFile('/s/s.meta.json'), sidecar);
-      },
-    );
+        ),
+      );
+      expect(await disk.readFile('/s/s.meta.json'), sidecar);
+    });
 
     test(
       'a write, a stream and a copy read the clock three times: one fill, one '

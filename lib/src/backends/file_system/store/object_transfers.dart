@@ -53,12 +53,7 @@ final class ObjectTransfers {
           await _commits.replace(
             dest,
             FilledBody((fill, temp, {required wantCrc}) async {
-              await _pairs.copyBody(
-                source,
-                sourceKey,
-                temp,
-                fill.os.copyFile,
-              );
+              await _pairs.copyBody(source, sourceKey, temp, fill.os.copyFile);
               final now = await _context.os.statFile(source);
               if (now == null) throw ObjectNotFoundError(sourceKey);
               if (!_pairs.sameBody(now, sourceFacts)) {
