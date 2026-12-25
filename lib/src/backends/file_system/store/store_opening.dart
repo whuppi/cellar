@@ -237,8 +237,10 @@ final class StoreOpening {
     } finally {
       _inFlight--;
       if (_inFlight == 0) {
-        _idle?.complete();
+        // The bound of a waitIdle may have completed this already.
+        final idle = _idle;
         _idle = null;
+        if (idle != null && !idle.isCompleted) idle.complete();
       }
     }
   }

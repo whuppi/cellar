@@ -82,7 +82,16 @@ void registerFileSystemDisposeTests() {
 
       source.add([1, 2, 3]);
       await source.close();
-      expect(await writeOutcome, isNotNull, reason: 'the write must fail');
+      final outcome = await writeOutcome;
+      expect(
+        outcome,
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('disposed'),
+        ),
+        reason: 'the write must fail as disposed, not with a counter\'s error',
+      );
       expect(File('$bucket/a').existsSync(), isFalse);
     });
 
