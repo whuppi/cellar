@@ -188,6 +188,26 @@ Future<TagRun> runTagStore({
   );
 }
 
+/// Has the release make the states of `runner/bin/states.dart.in`, each in a
+/// folder of its own under [folder], and returns what it answered, by state.
+Future<Map<String, Object?>> runTagStates({
+  required String tag,
+  required String folder,
+  Duration timeout = const Duration(minutes: 10),
+}) async {
+  final line = await _runTagJsonLine([
+    tag,
+    '1',
+    Directory(folder).absolute.path,
+    '0',
+    '0',
+    '0',
+    'states',
+  ], timeout);
+  final json = jsonDecode(line) as Map<String, Object?>;
+  return json['states']! as Map<String, Object?>;
+}
+
 /// Runs the release's encryptor check (`run_tag.sh <tag> 1 . 1 0 0 encrypt-check`)
 /// and returns the decoded JSON it prints: the hex of its bytes for each check
 /// plaintext.

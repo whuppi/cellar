@@ -26,9 +26,9 @@ import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:meta/meta.dart';
 
 /// Clears the whole store of [backend] for `Cellar.clearBucket` and
-/// `Lifecycle.clearOnOpen`: every object and the whole reserved space,
-/// strangers included, when the backend offers `capabilities.clearer`; else
-/// the objects and the known volumes.
+/// `Lifecycle.clearOnOpen` of a cellar with no `keyPrefix`: every object and
+/// the whole reserved space, strangers included, when the backend offers
+/// `capabilities.clearer`; else the objects and the known volumes.
 @internal
 Future<void> clearStore(StorageBackend backend) async {
   final clearer = backend.capabilities.clearer;

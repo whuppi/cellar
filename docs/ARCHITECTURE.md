@@ -2005,8 +2005,9 @@ the part-store kit's mark inside the record space it owns. That set is closed:
 the S3 guard in `test/guards/format_rules_guard_test.dart` refuses a new one.
 S4. **A build changes inside the reserved space only what it knows by name.**
 Anything else there stays byte for byte. The one exception is an explicit
-whole-bucket clear (`clearBucket`, `clearOnOpen`), which removes every object
-and the whole reserved space, strangers included.
+whole-bucket clear (`clearBucket`, and `clearOnOpen` of a cellar with no
+`keyPrefix`), which removes every object and the whole reserved space,
+strangers included.
 S5. **No caller key can enter it.** The key grammar refuses a segment that
 begins with a dot (`.cellar`, `.cellar-state`, every reserved kind).
 S6. **Refusal has one trigger, the format number.** It rises only in the
@@ -2784,8 +2785,11 @@ encrypt them.
 `move` of one key are volume operations and do not look at objects, and the
 object `copy` and `move` do not look at volumes. `deletePrefix`, the empty
 prefix included, deletes objects only and leaves volumes and the reserved
-space alone, at the `Cellar` and scope level and in a backend. `clearBucket`
-and `clearOnOpen` clear the whole store through `capabilities.clearer` when
+space alone, at the `Cellar` and scope level and in a backend. `clearOnOpen` of
+a cellar with a `keyPrefix` removes the objects and the volumes under the
+prefix, and nothing else: other cellars may keep theirs in the same bucket.
+`clearBucket`, and `clearOnOpen` with no `keyPrefix`, clear the whole store
+through `capabilities.clearer` when
 the backend offers one: every object, every volume and the whole reserved
 space, strangers included; a stack without one deletes its objects and the
 volumes it knows. `moveBucket` (its `filter` sees volume keys too) and

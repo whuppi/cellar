@@ -988,7 +988,7 @@ After:
 final rules = Lifecycle.cache(maxBytes: 100 * 1024 * 1024, purgeable: false);
 ```
 
-**`Lifecycle(wipeOnOpen:)`** and the getter `Lifecycle.wipeOnOpen` — The argument and the getter are `clearOnOpen`. A bucket with `clearOnOpen: true` removes its objects every time `Cellar.open` runs, as `Lifecycle.scratch()` did in 1.0.0.
+**`Lifecycle(wipeOnOpen:)`** and the getter `Lifecycle.wipeOnOpen` — The argument and the getter are `clearOnOpen`. A bucket with `clearOnOpen: true` removes its objects every time `Cellar.open` runs, as `Lifecycle.scratch()` did in 1.0.0. A cellar with a `keyPrefix` removes only the objects under its prefix, as in 1.0.0, and the volumes under it.
 
 Before:
 ```dart before:wipeOnOpen

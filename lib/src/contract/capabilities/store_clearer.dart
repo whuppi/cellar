@@ -2,8 +2,9 @@
 ///
 /// A prefix delete, an empty prefix included, touches objects only: it leaves
 /// volumes and the reserved space alone. This capability is how
-/// `Cellar.clearBucket` and `Lifecycle.clearOnOpen` remove every object, every
-/// volume and what else the reserved space holds.
+/// `Cellar.clearBucket`, and `Lifecycle.clearOnOpen` of a cellar with no
+/// `keyPrefix`, remove every object, every volume and what else the reserved
+/// space holds.
 abstract interface class StoreClearer {
   /// Removes every object, every volume and what else the reserved space of
   /// this store holds, strangers in it included.
