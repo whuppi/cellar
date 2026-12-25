@@ -23,7 +23,8 @@ final class StreamCipher {
   final StorageBackend _inner;
   final EncryptionKeyResolver? _keyResolver;
 
-  /// The encrypted streamed write of [key]; the caller holds [key].
+  /// The encrypted streamed write of [key]: one commit of the inner backend,
+  /// when the stream ends. It needs no hold on [key].
   Future<void> write(
     String key,
     Stream<List<int>> byteStream,

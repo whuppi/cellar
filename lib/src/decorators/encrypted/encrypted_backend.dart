@@ -40,22 +40,22 @@ import 'package:meta/meta.dart';
 ///
 /// ## Read behavior
 ///
-/// Reads auto-detect encrypted bytes by checking the magic header. No
-/// WriteOptions needed at read time; the file format is self-describing.
+/// The metadata stored with an object says whether it is encrypted, and the body
+/// of an encrypted object must begin with the encryption header. A read needs no
+/// [WriteOptions].
 ///
 /// ## Streaming
 ///
-/// Write and read paths are truly streaming. Memory is O(chunkSize),
-/// not O(the object's size). Safe for arbitrarily large objects.
+/// `writeStream` and `readStream` hold about one chunk in memory at a time,
+/// whatever the size of the object. `write` and `read` hold the whole object.
 ///
 /// ## Operations on one key at the same time
 ///
 /// Every change of one key runs inside a queue for the key: `write`,
 /// `replaceMetadata`, `delete`, `copy` and `move`. A streamed write holds no
 /// key while its stream runs: it commits once, when the stream ends, and the
-/// last commit wins. `deletePrefix` takes no queue, since it would wait for a
-/// stream: a streamed write that a prefix delete crosses ends as the inner
-/// backend's own streamed write does (over the part-store engine).
+/// last commit wins. `deletePrefix` takes no queue: a write that it crosses
+/// ends as the inner backend's own write does.
 ///
 /// The store is born 2 only when a complete walk finds nothing but cellar's own
 /// state records, and born 1 otherwise. A clear or a delete of everything writes
@@ -74,9 +74,9 @@ import 'package:meta/meta.dart';
 /// starts the read over, at most four attempts, then fails with a [ReadError].
 /// An unchanged object that is plain is read as it is, and a record that says
 /// encrypted over bytes with no header throws [CorruptedObjectError].
-/// `readRange` needs several inner calls, so it compares
-/// the inner head before and after and starts over, at most four times, when
-/// the object changed under it; then it fails with a [ReadError].
+/// `readRange` needs several inner calls, so it compares the inner head before
+/// and after and starts over when the object changed under it, at most four
+/// attempts; then it fails with a [ReadError].
 ///
 /// ## Conditions
 ///
@@ -95,15 +95,13 @@ import 'package:meta/meta.dart';
 //    (metaEncryptionChunkSize) in the one commit. The file header gets a
 //    provisional originalSize=0. head and list take the size from
 //    originalSize (a buffered write), else from the chunk size and the stored
-//    length, else (head only) from the header; readStream and read need
+//    length, else from the header; readStream and read need
 //    none of them, since the end of the stream says which chunk is the last.
 //
-// 2. Reads auto-detect encryption via magic header bytes, not via
-//    metadata. So a file encrypted on one backend is readable on any
-//    other backend that returns the same bytes — no external state
-//    needed to decide "is this encrypted." The metadata is
-//    supplementary (carries the size facts); it is not authoritative for
-//    the encrypted/plaintext decision.
+// 2. The object's record decides whether it is encrypted, and the magic
+//    header bytes confirm it. Bytes alone cannot decide: a caller's plain
+//    object may begin like a ciphertext. So a ciphertext copied into another
+//    backend is read as encrypted only when its metadata is copied with it.
 //
 // 3. copy() re-encrypts an encrypted object whenever its source and
 //    destination keys both resolve, even when they are the same key: the copy
@@ -281,16 +279,18 @@ final class EncryptedBackend
   @override
   Future<Uint8List> read(String key) => _reads.read(key);
 
-  /// One read of the inner object, from its first byte to its last: the
-  /// object stays the one it started on, whatever happens to the key
-  /// meanwhile. Whether the bytes are encrypted is read from the bytes.
+  /// The bytes come from one read of the inner object, from its first byte to
+  /// its last: the object stays the one it started on, whatever happens to the
+  /// key meanwhile. When the first bytes and the object's record disagree on
+  /// whether it is encrypted, the read may start over, always before the
+  /// listener gets a byte.
   @override
   Stream<List<int>> readStream(String key) => _reads.readStream(key);
 
   /// A read of a range takes several calls of the inner backend, so it is
-  /// checked: the inner head before and after must agree in size and
-  /// modification time, or the whole read starts over. After
-  /// [EncryptedReads._rangeAttempts] attempts the read fails with a
+  /// checked: the inner head before and after must have the same etag (the same
+  /// size and modification time on a backend with no etags), or the whole read
+  /// starts over. After four attempts the read fails with a
   /// [ReadError]. A failure that comes with equal heads (a damaged chunk, a
   /// header that does not parse) is rethrown when a second attempt fails the
   /// same way; with different heads it is the object changing, and is retried.
@@ -320,12 +320,12 @@ final class EncryptedBackend
 
   // ── List ──
 
-  /// A page of the inner backend's. An entry's
+  /// The entries of the inner backend, here and in [listPage]. An entry's
   /// [ObjectEntry.storedBytes] is what the inner backend stores, ciphertext
-  /// included. With [withInfo], each entry's information is the inner one made
-  /// as [head] makes it: the plaintext size, this layer's own metadata names
-  /// removed, `encrypted` true. An object whose information cannot be read
-  /// keeps its entry with a null info.
+  /// included. With [withInfo], each entry's information is the one [head]
+  /// answers: for an encrypted object the plaintext size, this layer's own
+  /// metadata names removed, `encrypted` true. An object whose information
+  /// cannot be read keeps its entry with a null info.
   @override
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) =>
       _reads.walk(prefix, withInfo: withInfo);
@@ -420,7 +420,6 @@ Future<void> encryptedBackendQueued(Object backend, String key, int count) {
   return keyQueueWhenWaiting(target._queue, key, count);
 }
 
-/// The mover [EncryptedBackend] offers over an inner backend that has one.
 /// Clears the inner store and writes the encryption layer's mark back with the
 /// facts it read, so the store keeps its birth format and its unknown fields.
 final class _EncryptedClearer implements StoreClearer {
@@ -439,6 +438,7 @@ final class _EncryptedClearer implements StoreClearer {
   }
 }
 
+/// The mover [EncryptedBackend] offers over an inner backend that has one.
 final class _EncryptedMover implements ObjectMover {
   _EncryptedMover(this._backend, this._inner);
 

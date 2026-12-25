@@ -1,6 +1,7 @@
 /// What the stored names of an object say about its encryption, read by one rule.
 ///
-/// 2.0.0 writes `cellar.encrypted` on every object it writes. An object without
+/// 2.0.0 writes `cellar.encrypted` on every object it encrypts, and on a plain
+/// object whose caller sets the bare name `encrypted`. An object without
 /// it is decided by the store's birth: an object of a store born before 2.0.0
 /// is encrypted when its bare name says so (the frozen rule in format/from_1).
 /// No object is rewritten to change this: a name the application sets is its

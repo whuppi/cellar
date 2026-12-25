@@ -9,8 +9,7 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 
 /// One object as the old chunk layout holds it: a manifest naming its
-/// generation, chunk count, size and checksum, and chunk records for its
-/// bytes.
+/// generation, chunk count and size, and chunk records for its bytes.
 final class OldChunkObject {
   /// Builds one old chunk-layout object.
   const OldChunkObject({

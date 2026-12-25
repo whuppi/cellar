@@ -30,13 +30,13 @@ import 'package:meta/meta.dart';
 
 /// Web file storage using IndexedDB.
 ///
-/// Each bucket is one database: an `objects` store holding one small record
-/// per object (size, etag, content type, metadata, dates, generation, part
-/// count) and a `parts` store holding its body in parts of 4 MiB, keyed
-/// by generation: a small part as bytes, a larger one as a Blob. A listing reads `objects` only; a read takes the parts of
-/// one generation under a shared Web Lock on that generation's lease, and a
-/// write fills a fresh generation part by part under its own exclusive lock
-/// and switches the record in its last transaction.
+/// Each bucket is one database: an `objects` store holding one small record per
+/// object (size, etag, content type, metadata, dates, generation, part count)
+/// and a `parts` store holding its body in parts of 4 MiB, keyed by generation:
+/// a small part as bytes, a larger one as a Blob. A listing never reads
+/// `parts`; a read takes the parts of one generation under a shared Web Lock on
+/// that generation's lease, and a write fills a fresh generation part by part
+/// under its own exclusive lock, then switches the record in one transaction.
 ///
 /// The `durability` argument is the durability hint every write transaction is
 /// opened with. Every window and worker of the origin that opens the same
@@ -51,11 +51,11 @@ import 'package:meta/meta.dart';
 /// This backend offers a [VolumeHost] as `capabilities.volumes`. A volume is
 /// not an object: it is a whole IndexedDB database cellar names for the key,
 /// which an engine with an IndexedDB-backed virtual filesystem opens and pages
-/// through. Cellar names, sizes, copies and deletes that database and never
-/// reads what is inside it. The keys live in a registry object store beside
-/// the object records, which no object operation reads, so no listing, count
-/// or lifecycle pass sees a volume. A delete never waits for the engine:
-/// see [sweep].
+/// through, or, for `VolumeForm.directory`, a folder of the origin private file
+/// system. Cellar names, sizes, copies, moves and deletes a volume, and gives
+/// no meaning to what is inside it. The keys live in the `reserved` store,
+/// apart from the object records, so no listing, count or lifecycle pass sees a
+/// volume. A delete never waits for the engine: see [sweep].
 final class IndexedDbBackend
     with DisposeGuard
     implements
@@ -143,9 +143,9 @@ final class IndexedDbBackend
   }
 
   /// Starts the open sweep: tombstone retries, handle folders of gone
-  /// instances, the older-layout check once, and the parts no record names.
-  /// A failure is ignored: the next commit or delete of a key removes what a
-  /// sweep would have.
+  /// instances, the older-layout check once, and the parts no record names. A
+  /// failure of the opening's run is ignored: the next sweep removes what this
+  /// one did not.
   Future<void> _sweepLeftovers({DateTime? deletionNow}) async {
     try {
       await _raw.ensureOlder();
@@ -157,7 +157,14 @@ final class IndexedDbBackend
     }
   }
 
-  /// The same sweep as [sweep], on the long run.
+  /// Removes what dead work left: the databases and folders of deleted volumes,
+  /// those of volume copies that never finished, the handle files of instances
+  /// that are gone, and the parts that no record names. The first operation of
+  /// a backend starts one such sweep by itself.
+  ///
+  /// Web Locks prove what is dead. On a page without them the parts and the
+  /// handle files stay, and an unfinished copy goes only when it began more
+  /// than a day before [deletionNow].
   @override
   Future<void> sweep({DateTime? deletionNow}) async {
     checkNotDisposed();
@@ -172,10 +179,13 @@ final class IndexedDbBackend
   }
 
   /// Removes every object, volume and the whole reserved store, strangers
-  /// included, leaving the database at this build's format mark. A database
-  /// whose format is newer than this build is refused with
-  /// [IncompatibleStoreError] before anything changes: this build does not know
-  /// what a newer major keeps in the reserved store.
+  /// included, leaving the database at this build's format mark. The commit
+  /// counter is kept and counts this clear. The database of a volume that an
+  /// engine holds open goes when the engine closes it: this call waits at most
+  /// one second for a database the browser has not removed. A database whose
+  /// format is newer than this build is refused with [IncompatibleStoreError]
+  /// before anything changes: this build does not know what a newer major keeps
+  /// in the reserved store.
   @override
   Future<void> clear() async {
     checkNotDisposed();

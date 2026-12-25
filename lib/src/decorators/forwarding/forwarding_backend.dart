@@ -14,7 +14,8 @@ import 'package:cellar/src/contract/write_options.dart';
 /// delay, record or transform; the rest of the contract is already
 /// forwarded. A member you override calls [checkNotDisposed] first, as the
 /// forwarded ones do. A decorator that changes which keys exist (hides one,
-/// renames one) overrides `listPage` and renames each entry's `info` key too.
+/// renames one) overrides `listPage` and `walk`, which are forwarded apart from
+/// each other, and renames each entry's `info` key too.
 ///
 /// ## Capabilities
 ///

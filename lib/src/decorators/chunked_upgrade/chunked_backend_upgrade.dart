@@ -55,9 +55,10 @@ import 'package:meta/meta.dart';
 /// `conditions`, a change of a key that has old records holds the key's change
 /// lock, and each open stream of an old object holds a shared pin of its key.
 /// Instances of one store (isolates, processes, tabs) then never interleave a
-/// change with a move or a removal of the same key. Without locks the layer
-/// is safe for one instance only, and a drain run says so once when it finds
-/// old objects.
+/// change with a move or a removal of the same key. The bytes and the commit of
+/// a streamed write are the one exception: they hold no lock. Without locks the
+/// layer is safe for one instance only, and a drain run says so once when it
+/// finds old objects.
 ///
 /// A change that fails to take its lock leaves the store as it was: a
 /// `WriteError` changes nothing, and the caller may try again. A read whose
@@ -68,10 +69,12 @@ import 'package:meta/meta.dart';
 /// version).
 ///
 /// Keep this layer in the stack for as long as anything of yours holds an etag
-/// from before the drain. While the layer is in the stack, an object the drain
-/// moved keeps the etag it had. When you take the layer out, that object shows
-/// the etag its new store gives it, with nothing written; a call with the old
-/// etag fails with `PreconditionFailedError` and changes nothing.
+/// from before the drain, and for as long as the old store holds an object that
+/// was not moved: without the layer nothing reads that object. While the layer
+/// is in the stack, an object the drain moved keeps the etag it had. When you
+/// take the layer out, that object shows the etag its new store gives it, with
+/// nothing written; a call with the old etag fails with
+/// `PreconditionFailedError` and changes nothing.
 final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   /// Serves and drains the old chunk records of `oldStore` into `current`.
   ChunkedBackendUpgrade({
@@ -136,10 +139,11 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   late final StorageBackend _current;
   late final void Function(String)? _onNotice;
 
-  /// One door per key: every operation on a key, and the drain's move of it,
-  /// runs inside it, so a user operation and a move of the same key never
-  /// interleave within this instance. The bytes of a streamed write are the one
-  /// exception: the caller paces them, so they flow with no door held.
+  /// One door per key: every change of a key, and the drain's move of it, runs
+  /// inside it, so a user's change and a move of the same key never interleave
+  /// within this instance. A read takes no door. The bytes of a streamed write
+  /// are the one exception: the caller paces them, so they flow with no door
+  /// held.
   final KeyQueue _doors = KeyQueue();
 
   /// The pins of open streams of old objects, and the removals they owe.

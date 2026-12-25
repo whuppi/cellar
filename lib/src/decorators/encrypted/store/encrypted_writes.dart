@@ -62,8 +62,8 @@ final class EncryptedWrites {
     _seen.refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
-    // Every change of a key waits for the one that holds it, so a write
-    // never lands while a streamed write of the key fills.
+    // A write waits for the change that holds the key. A streamed write holds
+    // no key while it fills, so this write may land before it commits.
     if (!shouldEncrypt) {
       return _queue.run(
         key,

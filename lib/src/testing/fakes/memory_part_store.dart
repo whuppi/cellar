@@ -81,8 +81,8 @@ final class MemoryPartStore implements PartStore, PartHolds {
   }
 
   /// Test hook: stores the object at [key] as written at [when], without
-  /// touching its bytes, synchronously; an age stamp the record carries moves
-  /// with it, as it does on the in-memory backend.
+  /// touching its bytes, synchronously; an age stamp the record carries becomes
+  /// [when] too.
   void restampRecord(String key, DateTime when) {
     final record = _records[key];
     if (record == null) return;
