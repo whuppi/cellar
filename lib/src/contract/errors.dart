@@ -5,6 +5,12 @@
 /// the concrete type for granular handling; catch [StorageError] as a
 /// final fallback.
 ///
+/// A situation that cellar can recover from is recovered without an error. A
+/// failed backup-exclusion change is named to `onNotice`, is retried at the
+/// next open, and never fails a write: the bucket stays backed up when the
+/// exclusion could not be set, and stays excluded when cellar's own exclusion
+/// could not be deleted.
+///
 /// ```dart
 /// try {
 ///   await cellar.read('missing/key');

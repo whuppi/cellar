@@ -22,8 +22,8 @@ abstract interface class ObjectMaterializer {
   ///
   /// [decrypt] — if `true` and the underlying file is encrypted, the
   /// materialized file contains plaintext. If `false`, the raw stored bytes
-  /// (possibly ciphertext) are returned. For unencrypted files the flag has
-  /// no effect. Default: `true` (callers usually want readable content).
+  /// (possibly ciphertext) are returned. For unencrypted files the flag changes
+  /// nothing. Default: `true` (callers usually want readable content).
   ///
   /// [privateCopy] — if `true`, the caller gets a private copy they may
   /// modify or delete. If `false`, the caller gets shared access; on the
@@ -34,12 +34,12 @@ abstract interface class ObjectMaterializer {
   ///
   /// | Backend   | encrypted? | decrypt | privateCopy | Result                        |
   /// |-----------|-----------|---------|-----------|-------------------------------|
-  /// | Local     | no        | any     | false     | Hard link to the stored file (no copy); where links are refused, the path of an open descriptor on Linux and Android, the object's own path elsewhere |
-  /// | Local     | no        | any     | true      | Copy in the bucket's handles folder |
-  /// | Local     | yes       | true    | false     | Decrypted into a handle of the plaintext store's own handles folder, shared by the callers of this instance that hold one version (removed at the last dispose) |
-  /// | Local     | yes       | true    | true      | Decrypted into a handle of the plaintext store's own handles folder, which the caller owns (removed at dispose) |
-  /// | Local     | yes       | false   | false     | Original encrypted path       |
-  /// | Local     | yes       | false   | true      | Copy encrypted to temp        |
+  /// | File      | no        | any     | false     | Hard link to the stored file (no copy); where links are refused, the path of an open descriptor on Linux and Android, the object's own path elsewhere |
+  /// | File      | no        | any     | true      | Copy in the bucket's handles folder |
+  /// | File      | yes       | true    | false     | Decrypted into a handle of the plaintext store's own handles folder, shared by the callers of this instance that hold one version (removed at the last dispose) |
+  /// | File      | yes       | true    | true      | Decrypted into a handle of the plaintext store's own handles folder, which the caller owns (removed at dispose) |
+  /// | File      | yes       | false   | false     | Original encrypted path       |
+  /// | File      | yes       | false   | true      | Copy encrypted to temp        |
   /// | IndexedDB | no        | any     | any       | Blob URL of a file of the origin private file system (a Blob in memory where the page cannot make files) |
   /// | IndexedDB | yes       | true    | any       | Decrypt + the same Blob URL   |
   /// | IndexedDB | yes       | false   | any       | Raw, the same Blob URL        |
@@ -47,13 +47,13 @@ abstract interface class ObjectMaterializer {
   /// ## Lifecycle
   ///
   /// Call [MaterializedObject.dispose] when done.
-  /// - Local, `privateCopy: false`, unencrypted: the link is removed (the
+  /// - File, `privateCopy: false`, unencrypted: the link is removed (the
   ///   stored file stays); where links are refused on Linux and Android, the
   ///   descriptor is closed; on a filesystem with no links elsewhere, nothing.
-  /// - Local, `privateCopy: false`, decrypted: the decrypted copy is shared by
+  /// - File, `privateCopy: false`, decrypted: the decrypted copy is shared by
   ///   the handles of this instance that hold the same version, and removed
   ///   when the last of them is disposed. Another instance decrypts its own.
-  /// - Local, `privateCopy: true`: the copy is removed.
+  /// - File, `privateCopy: true`: the copy is removed.
   /// - IndexedDB: the blob URL is revoked and the file is removed. The file
   ///   uses the origin's storage until then, so dispose every handle.
   ///

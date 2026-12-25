@@ -107,7 +107,7 @@ export 'src/decorators/encrypted/object_encryptor.dart'
 export 'src/decorators/encrypted/encryption_key_resolver.dart'
     show EncryptionKeyResolver;
 
-// ── Errors — typed, sealed; pattern-match in catch blocks ───────────
+// ── Errors — typed, abstract; a switch over StorageError needs a default ──
 export 'src/contract/errors.dart';
 
 // ── Helpers apps may want ───────────────────────────────────────────

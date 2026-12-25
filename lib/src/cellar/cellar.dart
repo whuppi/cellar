@@ -69,7 +69,7 @@ import 'package:meta/meta.dart';
 /// ```
 ///
 /// Both variants run the same [open] sequence — same lifecycle
-/// initialization, same opening sweep, same xattr application. No
+/// initialization, same opening sweep, same backup setting. No
 /// variant "skips" init.
 ///
 /// ## Two structural concepts
@@ -129,7 +129,8 @@ final class Cellar {
   ///
   /// `Cellar.dispose` does not dispose a backend you passed in. Dispose the
   /// cellar first, then each backend you built, a wrapper before the backend
-  /// inside it.
+  /// inside it. On a system that locks an open file, a store's folder cannot be
+  /// deleted or moved until every backend on it is disposed.
   Cellar.withBackends(
     Map<String, StorageBackend> backends, {
     required String defaultBucket,
@@ -228,6 +229,10 @@ final class Cellar {
   /// object written while the clock was wrong ages from the trusted time, and
   /// keeps the date it was given for display. Cellar never contacts a time
   /// service itself.
+  ///
+  /// For example, the time your own server sends with each answer. On Android,
+  /// the system's network time or Google's TrustedTime are others. An answer
+  /// later than 3 seconds counts as none.
   final Future<DateTime?> Function()? trustedNow;
 
   /// Internal variant — which origin this cellar was constructed with.
@@ -340,6 +345,11 @@ final class Cellar {
 
   /// Write [bytes] at [key]. Replaces any existing object.
   ///
+  /// A write is atomic: a crash in the middle leaves the previous object whole,
+  /// and a reader never sees part of the new one. Concurrent writes to one key
+  /// are safe: the last to commit wins, whole, with its own bytes, content type
+  /// and metadata.
+  ///
   /// Use [writeStream] for large files — [write] buffers the entire
   /// body in memory. Progress reporting is a [writeStream] feature: a
   /// buffered write has no intermediate states to report.
@@ -386,6 +396,9 @@ final class Cellar {
   }
 
   /// Stream bytes into [key]. Constant memory regardless of total size.
+  ///
+  /// A write is atomic, as [write] is: a stream that fails leaves the previous
+  /// object untouched.
   ///
   /// [onProgress] reports bytes consumed from [byteStream] as they are
   /// written; the total is null (a stream's length is unknown until it

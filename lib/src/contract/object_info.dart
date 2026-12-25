@@ -5,27 +5,27 @@
 /// everything needed to decide what to do with an object without reading
 /// its body.
 ///
-/// ## Field guarantees (do NOT loosen these casually)
-///
-/// Every field below has a contract that holds **on every backend cellar
-/// ships with** (Local, IndexedDB, FileSystemBackend). If you add a backend
-/// that can't honor a field, you have two choices:
-///
-/// 1. Change the backend so it CAN honor the field (preferred — usually
-///    means cellar-side bookkeeping, e.g. a database stores [lastModified]
-///    in its own record because it has no date of its own).
-/// 2. Reject the backend. If a substrate genuinely cannot deliver one of
-///    these fields, it is not eligible to be a cellar backend.
-///
-/// **Do NOT make a field nullable to "support" a backend that can't deliver
-/// it.** Nullable fields here have a real reason (see per-field notes
-/// below); adding more nullable fields silently breaks the cross-backend
-/// contract callers depend on.
-///
-/// If you find yourself wanting to add an optional field "for one
-/// backend," stop and re-read the architecture doc — the answer is
-/// almost always "the backend stores it itself" not "the contract bends."
 final class ObjectInfo {
+  // Field guarantees (do NOT loosen these casually).
+  //
+  // Every field below has a contract that holds on every backend cellar
+  // ships with (the filesystem, IndexedDB, the part store). If you add a
+  // backend that can't honor a field, you have two choices:
+  //
+  // 1. Change the backend so it CAN honor the field (preferred — usually
+  //    means cellar-side bookkeeping, e.g. a database stores [lastModified]
+  //    in its own record because it has no date of its own).
+  // 2. Reject the backend. If a substrate genuinely cannot deliver one of
+  //    these fields, it is not eligible to be a cellar backend.
+  //
+  // Do NOT make a field nullable to "support" a backend that can't deliver
+  // it. Nullable fields here have a real reason (see per-field notes
+  // below); adding more nullable fields silently breaks the cross-backend
+  // contract callers depend on.
+  //
+  // If you find yourself wanting to add an optional field "for one
+  // backend," stop and re-read the architecture doc: the answer is almost
+  // always "the backend stores it itself", not "the contract bends".
   /// All fields are required except the nullable [contentType].
   ///
   /// A backend states [encrypted] on purpose: `false` unless it is the

@@ -56,6 +56,12 @@ final class Volumes {
   /// It says what can be hosted, never what an engine can open; a form it
   /// leaves out is refused by [create] with [CapabilityMissingError]. Never
   /// empty where the bucket offers volumes.
+  ///
+  /// On the filesystem the folder form is the only one. Where the store is IndexedDB
+  /// the database form is always there, and the folder form is there where the origin
+  /// private file system answers. Ask for the folder when your engine runs in a
+  /// worker and opens files there. Ask for the database when the engine keeps
+  /// its pages in IndexedDB or must run in a page.
   Future<Set<VolumeForm>> forms({String? bucket}) =>
       _scopeFor(bucket).volumeForms();
 

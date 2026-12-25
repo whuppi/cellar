@@ -17,7 +17,7 @@ final class CellarEncryption {
   });
 
   /// The encryption algorithm. Bring your own (e.g. AES via
-  /// `cipher_kit`, libsodium, WebCrypto, …) or implement [ObjectEncryptor]
+  /// libsodium, WebCrypto, …) or implement [ObjectEncryptor]
   /// over any other library.
   final ObjectEncryptor encryptor;
 
