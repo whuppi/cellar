@@ -147,11 +147,21 @@ final class ObjectPairs {
   }
 
   /// What a sidecar names a body with [facts] by.
-  BodyIdentity identityOf(FileFacts facts, {int? crc32}) => BodyIdentity(
-    size: facts.size,
-    modified: facts.modified.microsecondsSinceEpoch,
-    crc32: crc32,
-  );
+  ///
+  /// [was] is the identity the body had in the record this one replaces. While
+  /// it names the same body, by size and time, the fields of it that this build
+  /// does not know are kept; for another body they go with it.
+  BodyIdentity identityOf(FileFacts facts, {int? crc32, BodyIdentity? was}) {
+    final modified = facts.modified.microsecondsSinceEpoch;
+    return BodyIdentity(
+      size: facts.size,
+      modified: modified,
+      crc32: crc32,
+      carried: was != null && was.matches(facts.size, modified)
+          ? was.carried
+          : Carried.none,
+    );
+  }
 
   /// The CRC-32 the committed bytes of [entry]'s body have, whatever time the
   /// disk now gives that body. It answers "which checksum did the commit that

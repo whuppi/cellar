@@ -80,7 +80,9 @@ final class BodyIdentity {
   final int? crc32;
 
   /// Fields of this identity that this build does not know, kept so a rewrite
-  /// writes them back.
+  /// writes them back while the body has this size and time. A body with
+  /// another size or time has another identity, and these fields go with the
+  /// old one.
   final Carried carried;
 
   /// Whether a body of [size] bytes last modified at [modified] is this one.
