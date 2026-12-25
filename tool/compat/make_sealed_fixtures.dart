@@ -4,10 +4,11 @@
 // record of what it holds. The browser's store is written by
 // sealed/web_generate_test.dart. The plan is in sealed/sealed_plan.dart.
 //
-// Run it by hand, once for each format: the bytes come from the code in the tree,
-// and a committed store never changes. A store whose two files are there is
-// skipped, and one with a single file fails. Each new store is unpacked again and
-// read before its files are written.
+// Run it by hand (`make compat-sealed-fixtures TAG=<tag>` runs both), once for
+// each format: the bytes come from the code in the tree, and a committed store
+// never changes. A store whose two files are there is skipped, and one with a
+// single file fails. Each new store is unpacked again and read before its files
+// are written.
 //
 // usage: dart run tool/compat/make_sealed_fixtures.dart <output folder>
 library;
