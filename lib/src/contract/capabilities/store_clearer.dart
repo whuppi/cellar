@@ -4,6 +4,9 @@
 /// volumes and the reserved space alone. This capability is how
 /// `Cellar.clearBucket` and `Lifecycle.clearOnOpen` remove every object, every
 /// volume and what else the reserved space holds.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class StoreClearer {
   /// Removes every object, every volume and what else the reserved space of
   /// this store holds, strangers in it included.

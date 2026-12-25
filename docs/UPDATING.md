@@ -226,6 +226,13 @@ A capability is something only some backends can do, offered as a field of
    wrapper that the wrapper hides the new capability until it offers it. The
    gate is `make check`.
 
+A later ability of a capability that is already there is a second interface
+that extends it, never a new member or parameter: an application implements
+the first one. Cellar asks for the second by type, in one place
+(`AgeKeepingMover` over `ObjectMover`, in `StorageScope.move`, is the shipped
+example). `test/guards/interface_members.txt` holds the members of every such
+interface, and its guard refuses a change of one.
+
 ## S3d — Add a check to the conformance, conditions or same-key suite
 
 1. Write the check in the law file that holds its law: `lib/src/testing/<suite>/<law>_law.dart`. A law file holds one `void xLaw(Suite s, …)` and nothing else; guard T1 refuses another top-level declaration. A new law gets its own file, named for what it proves, and its suite's orchestrator calls it where the check runs: `storageBackendChecks` in `storage_backend_conformance.dart`, `conditionsChecks` in `conditions_conformance.dart`, `sameKeyChecks` in `same_key_conformance.dart`. Write the groups with `s.group`, `s.check` and `s.setUp`, and the law's own `expect` alias (`final expect = s.expect;`). A helper that laws share goes in a file that does not end `_law.dart`.

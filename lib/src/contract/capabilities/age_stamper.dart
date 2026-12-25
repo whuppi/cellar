@@ -18,6 +18,9 @@
 ///
 /// It is conditional on the object's etag: a missing object or another etag
 /// throws `PreconditionFailedError` and changes nothing.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class AgeStamper {
   /// Sets [agedFrom], in UTC, as the time the object at [key] ages from, only
   /// when the object's `ObjectInfo.etag` is [ifMatch].

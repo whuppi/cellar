@@ -75,6 +75,9 @@ import 'package:cellar/src/contract/write_options.dart';
 /// - `IndexedDbBackend` — IndexedDB (web)
 /// - `EncryptedBackend` — transparent encryption decorator
 /// - `PartStoreBackend` — splits objects over a store that caps a value
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 //
 // DESIGN NOTES — read before modifying this interface.
 //

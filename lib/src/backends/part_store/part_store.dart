@@ -37,6 +37,9 @@ final class PartKeyPage {
 /// left to the sweep. Without a [PartHolds] an engine sees no other instance:
 /// its own readers are still protected inside the instance, and another
 /// instance's read ends with a clean error or starts again, never wrong bytes.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class PartHolds {
   /// Holds [generation] shared until the returned function is called. Waits
   /// only while an exclusive hold of that generation is in progress. The
@@ -61,6 +64,9 @@ abstract interface class PartHolds {
 /// generation and index, and the parts of a generation are deleted together,
 /// all unconditionally. The only atomicity asked of the store is that one
 /// conditional write or delete of one record takes effect whole.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class PartStore {
   /// The largest value, in bytes, this store accepts for one record or one
   /// part. The engine never exceeds it.

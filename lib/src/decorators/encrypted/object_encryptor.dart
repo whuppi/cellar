@@ -56,6 +56,9 @@ final class EncryptionHeader {
 ///   the requested byte range.
 /// - **Early corruption detection**: a bad chunk surfaces at read time,
 ///   not after the whole file has been loaded.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 //
 // DESIGN NOTE — interface, not implementation.
 //
