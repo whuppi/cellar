@@ -60,6 +60,7 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
     found: error.found,
     opensOldest: error.opensOldest,
     opensNewest: error.opensNewest,
+    readable: error.readable,
   ),
   PreconditionFailedError() => PreconditionFailedError(
     key,
@@ -72,4 +73,5 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
   ]),
   // A lifecycle stop names a bucket, not a key: there is no key to rename.
   LifecycleStopTimeoutError() => error,
+  _ => throw StateError('rekeyed has no case for ${error.runtimeType}'),
 };
