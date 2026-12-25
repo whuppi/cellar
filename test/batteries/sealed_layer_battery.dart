@@ -912,6 +912,82 @@ void runSealedLayerBattery(
     );
   });
 
+  test('a metadata change with no condition of the caller never fails as a '
+      'condition, and never writes over a record it did not see', () async {
+    final settings = CellarEncryption(
+      suite: testAes256Gcm,
+      wrappingKeys: _Keys(),
+    );
+    final store = InMemoryBackend();
+    EncryptedBackend layer(StorageBackend over) =>
+        EncryptedBackend(inner: over, bucket: 'photos', encryption: settings);
+    await layer(store).write('a', _bytes(10));
+    final before = (await store.head('a'))!;
+    for (final box in <StorageBackend>[
+      layer(_Churning(store)),
+      LockedBackend(_Churning(store), storeBorn: 2),
+    ]) {
+      await expectLater(
+        box.replaceMetadata('a', metadata: {'title': 'new'}),
+        throwsA(isA<WriteError>().having((e) => e.key, 'key', 'a')),
+      );
+      // The caller's own condition fails as one.
+      await expectLater(
+        box.replaceMetadata('a', ifMatch: 'x-y'),
+        throwsA(isA<PreconditionFailedError>()),
+      );
+    }
+    expect(await store.head('a'), before);
+  });
+
+  test('an error names the backend the application gave, also behind the '
+      'guard', () async {
+    final store = InMemoryBackend(conditions: false);
+    final cellar = Cellar.withBackends(
+      {'one': store, 'two': InMemoryBackend()},
+      defaultBucket: 'one',
+      encryption: CellarEncryption(suite: testAes256Gcm, wrappingKeys: _Keys()),
+      encryptionModes: {'one': EncryptionMode.none},
+    );
+    await cellar.open();
+    await cellar.write('a', _bytes(3));
+    await cellar.write('b', _bytes(3), bucket: 'two');
+    for (final (what, call) in <(String, Future<void> Function())>[
+      ('verify', () => cellar.verify('a')),
+      ('materialize', () => cellar.materialize('a')),
+      ('encrypt', () => cellar.write('c', _bytes(3), encrypt: true)),
+      ('patch', () => cellar.patchMetadata('a', ifMatch: 'x-y')),
+      (
+        'copy',
+        () => cellar.copy(
+          'b',
+          'c',
+          bucket: 'two',
+          toBucket: 'one',
+          ifAbsent: true,
+        ),
+      ),
+      (
+        'copy of a sealed object',
+        () => cellar.copy('b', 'c', bucket: 'two', toBucket: 'one'),
+      ),
+      ('volume', () => cellar.volumes.forms()),
+    ]) {
+      await expectLater(
+        Future.sync(call),
+        throwsA(
+          isA<CapabilityMissingError>().having(
+            (e) => e.backend,
+            'backend',
+            'InMemoryBackend',
+          ),
+        ),
+        reason: what,
+      );
+    }
+    await cellar.dispose();
+  });
+
   test('the settings refuse what they cannot use', () {
     final keys = _Keys();
     CellarEncryption make({int chunkSize = 65536, List<CipherSuite>? also}) =>
@@ -937,4 +1013,18 @@ void runSealedLayerBattery(
       throwsArgumentError,
     );
   });
+}
+
+/// A store whose object is another version at each look.
+final class _Churning extends ForwardingBackend {
+  _Churning(super.inner);
+
+  int _heads = 0;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<ObjectInfo?> head(String key) async =>
+      (await inner.head(key))?.copyWith(etag: 'churn-${++_heads}');
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/bucket_transfers.dart';
 import 'package:cellar/src/cellar/cellar_assembly.dart';
@@ -563,7 +564,7 @@ final class Cellar {
       throw CapabilityMissingError(
         key: key,
         capability: 'verifier',
-        backend: scope.backend.runtimeType.toString(),
+        backend: LockedBackend.nameOf(scope.backend),
         needed:
             'bucket "${bucket ?? _defaultBucket}" keeps no checksum, so '
             'nothing can be verified',

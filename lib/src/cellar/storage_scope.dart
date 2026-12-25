@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/scope_errors.dart';
 import 'package:cellar/src/cellar/scope_metadata.dart';
@@ -203,7 +204,7 @@ final class StorageScope {
       throw CapabilityMissingError(
         key: key,
         capability: 'verifier',
-        backend: _backend.runtimeType.toString(),
+        backend: LockedBackend.nameOf(_backend),
         needed: 'it keeps no checksum, so nothing can be verified',
       );
     }
@@ -294,7 +295,7 @@ final class StorageScope {
   /// the backend is called.
   void _refuseEncryptionAsked(String key, WriteOptions options) {
     if (_backend.capabilities.encryption) return;
-    refuseEncryptionAsked(key, options, _backend.runtimeType.toString());
+    refuseEncryptionAsked(key, options, LockedBackend.nameOf(_backend));
   }
 
   /// Validate [key] and the metadata in [options], apply the prefix, write
@@ -790,7 +791,7 @@ final class StorageScope {
       throw CapabilityMissingError(
         key: key,
         capability: 'materializer',
-        backend: _backend.runtimeType.toString(),
+        backend: LockedBackend.nameOf(_backend),
         needed: 'a handle needs a file or a URL to point at',
       );
     }

@@ -98,6 +98,12 @@ final class LockedBackend extends ForwardingBackend
     return LockedBackend(raw, storeBorn: born);
   }
 
+  /// The type of the backend the application gave or chose, for an error that
+  /// says what [backend] cannot do: a guard is no name it knows.
+  static String nameOf(StorageBackend backend) =>
+      (backend is LockedBackend ? backend.inner : backend).runtimeType
+          .toString();
+
   static bool _decrypts(StorageBackend backend) => switch (backend) {
     EncryptedBackend() => true,
     ForwardingBackend(:final inner) => _decrypts(inner),
@@ -312,8 +318,15 @@ final class LockedBackend extends ForwardingBackend
               ifMatch ?? (inner.capabilities.conditions ? info?.etag : null),
         );
       } on PreconditionFailedError catch (error, stack) {
-        if (ifMatch != null || attempt >= _replaceAttempts) {
-          Error.throwWithStackTrace(error, stack);
+        if (ifMatch != null) Error.throwWithStackTrace(error, stack);
+        // Never written without a condition in the end: the record of another
+        // version could take the seal entry of a sealed object away, and with
+        // it the object's content.
+        if (attempt >= _replaceAttempts) {
+          Error.throwWithStackTrace(
+            WriteError(key, cause: 'the object kept being replaced'),
+            stack,
+          );
         }
       }
     }

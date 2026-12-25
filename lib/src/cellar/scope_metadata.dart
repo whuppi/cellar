@@ -1,3 +1,4 @@
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
@@ -107,7 +108,7 @@ final class ScopeMetadata {
     validateMetadata(set);
     final conditions = _backend.capabilities.conditions;
     if (ifMatch != null && !conditions) {
-      throw conditionsMissing(key, _backend.runtimeType.toString());
+      throw conditionsMissing(key, LockedBackend.nameOf(_backend));
     }
     final full = backendKey(key);
     // The stored record, names cellar keeps included: they are not removable
