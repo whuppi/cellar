@@ -5,7 +5,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart'
-    show cutToHeader;
+    show checkChunkSize, cutToHeader;
 
 /// Decrypts, as streams, the bodies the older format encrypted.
 final class StreamCipher {
@@ -14,10 +14,6 @@ final class StreamCipher {
   final LegacyEncryption _legacy;
 
   ObjectEncryptor get _encryptor => _legacy.encryptor;
-
-  String _overLargestChunk(int chunkSize) =>
-      'the header names a chunk size of $chunkSize bytes, above the largest '
-      'one, ObjectEncryptor.maxChunkSize (${ObjectEncryptor.maxChunkSize})';
 
   /// Decrypts the inner object's [source], which is read once.
   ///
@@ -74,15 +70,7 @@ final class StreamCipher {
       final header = _encryptor.parseHeader(
         Uint8List.sublistView(buffer, 0, headerSize),
       );
-      if (header.chunkSize <= 0) {
-        throw InvalidHeaderError(key, cause: 'the chunk size is zero');
-      }
-      if (header.chunkSize > ObjectEncryptor.maxChunkSize) {
-        throw CorruptedObjectError(
-          key,
-          cause: _overLargestChunk(header.chunkSize),
-        );
-      }
+      checkChunkSize(key, header);
       final unit = header.chunkSize + _encryptor.chunkMacSize;
       // An object of an earlier version may have a longer header than the
       // encryptor names; its own size says where the first chunk begins.

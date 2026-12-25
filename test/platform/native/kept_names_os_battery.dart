@@ -83,9 +83,12 @@ final class _Recorder extends VolatileFileSystem {
   }
 
   @override
-  Future<void> sweepTombstones(String baseDir) {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) {
     log.add('sweepTombstones($baseDir)');
-    return super.sweepTombstones(baseDir);
+    return super.sweepTombstones(baseDir, isTombstone: isTombstone);
   }
 
   @override
@@ -356,7 +359,7 @@ Future<List<String>> _everyMember(FileSystemOs os) async {
     folders: const ['/s/e'],
     level: Durability.strict,
   );
-  await os.sweepTombstones('/s');
+  await os.sweepTombstones('/s', isTombstone: (_) => true);
   out.add('${await os.excludeFromBackup('/s/e')}');
   await os.removeOwnExclusion('/s/e');
   await os.createTempFolder('probe');
@@ -664,7 +667,7 @@ void registerKeptNamesOsTests() {
       folds,
     ) async {
       final os = _port(await _store(folds: folds));
-      await os.sweepTombstones('/b');
+      await os.sweepTombstones('/b', isTombstone: (_) => true);
       expect(await os.excludeFromBackup('/b'), isA<bool>());
       await os.removeOwnExclusion('/b');
       expect(await os.createTempFolder('probe'), isNotEmpty);

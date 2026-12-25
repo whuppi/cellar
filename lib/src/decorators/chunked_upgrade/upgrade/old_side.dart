@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart' show isUnreadableInfo;
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
@@ -12,6 +13,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_removal.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
+import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 
 /// The chunk size of a write that replaces an object with one chunk: the
@@ -51,9 +53,33 @@ final class OldSide {
   /// Whether [key] has the shape of a record of the old layout.
   bool isReservedKey(String key) => _reader.isReservedKey(key);
 
-  /// The old object at [key], or null.
+  /// The old object at [key], or null. One whose manifest cannot be read is its
+  /// error, which names [key].
   Future<OldChunkObject?> oldManifest(String key) =>
-      _reader.manifestOf(_old, key);
+      _naming(key, () => _reader.manifestOf(_old, key));
+
+  /// Whether an old object stands at [key], one that cannot be read included.
+  Future<bool> holds(String key) async {
+    try {
+      return await oldManifest(key) != null;
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
+      return true;
+    }
+  }
+
+  /// The record at the manifest key of [key], a manifest or a removal record,
+  /// or null. One that cannot be read is its error, which names [key].
+  Future<ObjectInfo?> oldRecord(String key) =>
+      _naming(key, () => _old.head(_reader.manifestKey(key)));
+
+  Future<T> _naming<T>(String key, Future<T> Function() read) async {
+    try {
+      return await read();
+    } on StorageError catch (error, stack) {
+      Error.throwWithStackTrace(rekeyed(error, key), stack);
+    }
+  }
 
   /// What a caller sees of an old object.
   ObjectInfo oldInfo(String key, OldChunkObject manifest) => ObjectInfo(
@@ -83,16 +109,23 @@ final class OldSide {
   Future<bool> isHiddenRecord(String recordKey) async {
     if (!isReservedKey(recordKey)) return false;
     if (sameStore) return true;
-    return await _old.head(recordKey) != null;
+    return _old.exists(recordKey);
   }
 
   /// The body of an old object.
   Future<Uint8List> oldRead(String key, OldChunkObject manifest) =>
-      _reader.read(_old, manifest);
+      _naming(key, () => _reader.read(_old, manifest));
 
   /// The body of an old object as its chunks, streamed in order.
-  Stream<Uint8List> oldBody(OldChunkObject manifest) =>
-      _reader.body(_old, manifest);
+  Stream<Uint8List> oldBody(OldChunkObject manifest) => _reader
+      .body(_old, manifest)
+      .handleError(
+        (Object error, StackTrace stack) => Error.throwWithStackTrace(
+          rekeyed(error as StorageError, manifest.key),
+          stack,
+        ),
+        test: (error) => error is StorageError,
+      );
 
   /// A range of the body of an old object.
   Future<Uint8List> oldReadRange(
@@ -100,7 +133,7 @@ final class OldSide {
     OldChunkObject manifest,
     int start,
     int length,
-  ) => _reader.readRange(_old, manifest, start, length);
+  ) => _naming(key, () => _reader.readRange(_old, manifest, start, length));
 
   /// Deletes the chunks under [key] that [manifest] does not name, or every
   /// chunk under [key] when [manifest] is null. A pin holds them back, and the
@@ -216,32 +249,50 @@ final class OldSide {
     return chunk.size;
   }
 
-  /// The old objects under [prefix]: those with a live manifest, and those
-  /// with a removal record. One walk of the old store.
-  Future<({List<String> live, List<String> removed})> oldKeys(
-    String prefix,
-  ) async {
+  /// The old objects under [prefix]: those with a live manifest, those with a
+  /// removal record, and those whose record cannot be read, which stand all the
+  /// same. One walk of the old store.
+  Future<({List<String> live, List<String> removed, List<String> unreadable})>
+  oldKeys(String prefix) async {
     final live = <String>[];
     final removed = <String>[];
+    final unreadable = <String>[];
     await for (final entry in _old.walk(prefix, withInfo: true)) {
       final info = entry.info;
       final owner = _reader.keyOfManifest(entry.key);
-      if (info == null || owner == null || !owner.startsWith(prefix)) continue;
-      if (isRemovalRecord(info)) {
+      if (owner == null || !owner.startsWith(prefix)) continue;
+      if (info == null) {
+        unreadable.add(owner);
+      } else if (isRemovalRecord(info)) {
         removed.add(owner);
       } else if (_reader.manifestOfEntry(entry.key, info) != null) {
         live.add(owner);
       }
     }
-    return (live: live, removed: removed);
+    return (live: live, removed: removed, unreadable: unreadable);
   }
 
   /// Step 1 of a removal: the live manifest of [key], if there is one, becomes
   /// a removal record, once the current object that replaces it survives any
-  /// power cut that the record survives. The caller sees a store error.
-  Future<void> markOld(String key) async {
+  /// power cut that the record survives. The caller sees a store error. A damaged
+  /// manifest names no chunks to keep for a reader: it goes, with every chunk
+  /// under the key. One whose read failed ([ReadError]) may be whole, so it stays
+  /// for the sweep unless [evenUnread], for a caller that deletes the object
+  /// itself.
+  Future<void> markOld(String key, {bool evenUnread = false}) async {
     final manifestKey = _reader.manifestKey(key);
-    final info = await _old.head(manifestKey);
+    final ObjectInfo? info;
+    try {
+      info = await oldRecord(key);
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error) || (error is ReadError && !evenUnread)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+      await durablePointOf(_current)?.reach(source: durablePointOf(_old));
+      await _old.delete(manifestKey);
+      await reapOldChunks(key, null);
+      return;
+    }
     if (info == null || isRemovalRecord(info)) return;
     if (_reader.manifestOfEntry(manifestKey, info) == null) return;
     await durablePointOf(_current)?.reach(source: durablePointOf(_old));

@@ -37,6 +37,7 @@ class InMemoryBackend
   final Map<String, DateTime> _lastModified = {};
   final Map<String, DateTime> _agedFrom = {};
   final Map<String, String> _etags = {};
+  final Set<String> _damaged = {};
   int _etagCounter = 0;
 
   @override
@@ -60,8 +61,19 @@ class InMemoryBackend
     storeAccess: null,
   );
 
+  /// Test hook: damages the object at [key]. Every read of it fails until a
+  /// write, a copy or a move replaces it.
+  void damageObject(String key) => _damaged.add(key);
+
+  void _refuseDamaged(String key) {
+    if (_damaged.contains(key)) {
+      throw CorruptedObjectError(key, cause: 'damaged by the test');
+    }
+  }
+
   /// An etag no record has had before.
   void _stamp(String key) {
+    _damaged.remove(key);
     if (conditions) _etags[key] = 'v${++_etagCounter}';
   }
 
@@ -69,6 +81,7 @@ class InMemoryBackend
   /// condition: no record for [ifAbsent], the etag [ifMatch] for that.
   void _check(String key, {required bool ifAbsent, required String? ifMatch}) {
     if (!ifAbsent && ifMatch == null) return;
+    if (!ifAbsent) _refuseDamaged(key);
     final actual = _etags[key];
     if (ifAbsent ? actual == null : actual == ifMatch) return;
     throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
@@ -205,6 +218,7 @@ class InMemoryBackend
     checkNotDisposed();
     final data = _data[key];
     if (data == null) throw ObjectNotFoundError(key);
+    _refuseDamaged(key);
     return Uint8List.fromList(data);
   }
 
@@ -232,6 +246,7 @@ class InMemoryBackend
     checkNotDisposed();
     final data = _data[key];
     if (data == null) return null;
+    _refuseDamaged(key);
     return ObjectInfo(
       key: key,
       size: data.length,
@@ -273,6 +288,7 @@ class InMemoryBackend
     _lastModified.remove(key);
     _agedFrom.remove(key);
     _etags.remove(key);
+    _damaged.remove(key);
     return before;
   }
 
@@ -337,7 +353,7 @@ class InMemoryBackend
         key: key,
         storedBytes: bytes.length,
         lastModified: _lastModified[key]!,
-        info: withInfo ? await head(key) : null,
+        info: withInfo && !_damaged.contains(key) ? await head(key) : null,
       );
     }
   }
@@ -348,6 +364,7 @@ class InMemoryBackend
   Future<void> move(String sourceKey, String destKey) async {
     checkNotDisposed();
     if (!_data.containsKey(sourceKey)) throw ObjectNotFoundError(sourceKey);
+    _refuseDamaged(sourceKey);
     requireFreeKey(destKey);
     final before = _data[destKey]?.length ?? 0;
     _reports.changing(sourceKey, before: _data[sourceKey]!.length);
@@ -376,6 +393,7 @@ class InMemoryBackend
     checkNotDisposed();
     final src = _data[sourceKey];
     if (src == null) throw ObjectNotFoundError(sourceKey);
+    _refuseDamaged(sourceKey);
     requireFreeKey(destKey);
     final before = _data[destKey]?.length ?? 0;
     _reports.changing(destKey, before: before);
@@ -404,6 +422,7 @@ class InMemoryBackend
     if (!_data.containsKey(key)) {
       throw ObjectNotFoundError(key);
     }
+    _refuseDamaged(key);
     _contentType[key] = contentType;
     _metadata[key] = Map.of(metadata);
     _stamp(key);

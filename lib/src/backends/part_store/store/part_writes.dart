@@ -156,7 +156,7 @@ final class PartWrites {
     if (ifAbsent || ifMatch != null) {
       _records.checkCaller(
         key,
-        await _records.read(key),
+        await _records.standing(key),
         ifAbsent: ifAbsent,
         ifMatch: ifMatch,
       );
@@ -176,7 +176,7 @@ final class PartWrites {
         }
       });
       await _queue.run(key, () async {
-        var replaced = await _records.read(key);
+        var replaced = await _records.standing(key);
         for (var round = 0; round < 32; round++) {
           _records.checkCaller(
             key,
@@ -212,9 +212,9 @@ final class PartWrites {
               await _store.writeRecord(leave, key, bytes);
             }
           } on Object catch (error, stack) {
-            final StoredPartRecord? now;
+            final StandingPartRecord? now;
             try {
-              now = await _records.read(key);
+              now = await _records.standing(key);
             } on Object {
               keepParts = true;
               _reports.unknown(key);
@@ -240,7 +240,12 @@ final class PartWrites {
           }
           keepParts = true;
           _reports.changed(key, before: before, after: written.size);
-          await _holds.afterSwapRemove(leave, key, replaced, keep: token);
+          await _holds.afterSwapRemove(
+            leave,
+            key,
+            replaced?.readable,
+            keep: token,
+          );
           return;
         }
         throw WriteError(key, cause: 'the object kept changing');

@@ -56,6 +56,8 @@ void registerDeviceFileSystemBatteries(String folder) {
       'FileSystemBackend on the device',
       create: () => tracked(FileSystemBackend('${root.path}/${counter++}')),
       supportsMaterialize: true,
+      // A device gives a test no way to take a file away from its reader.
+      canDamage: false,
     );
   });
 

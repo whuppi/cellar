@@ -33,6 +33,7 @@ import '../batteries/compat_driver_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
+import '../batteries/damaged_record_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
@@ -86,6 +87,7 @@ import '../platform/web/indexed_db_row_copy_battery.dart';
 import '../platform/web/indexed_db_row_etag_battery.dart';
 import '../platform/web/indexed_db_row_kept_battery.dart';
 import '../platform/web/indexed_db_row_locks_battery.dart';
+import '../platform/web/indexed_db_damaged_old_battery.dart';
 import '../platform/web/indexed_db_row_parts_battery.dart';
 import '../platform/web/indexed_db_row_volume_battery.dart';
 import '../platform/web/indexed_db_row_unknown_battery.dart';
@@ -109,6 +111,7 @@ import '../batteries/trusted_now_battery.dart';
 import '../batteries/two_writers_battery.dart';
 import '../batteries/walk_battery.dart';
 import '../batteries/whole_number_battery.dart';
+import '../harness/damageable_store.dart';
 import '../harness/checksum_stacks.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/faulty_backend.dart';
@@ -170,16 +173,14 @@ void runWebBatteries() {
   for (final limit in [1024, 400 * 1024, 1024 * 1024]) {
     runStorageBackendConformance(
       'PartStoreBackend on a capped fake of $limit bytes',
-      create: () => partStoreBackend(partSize: limit, maxValueBytes: limit),
+      create: () => damageableBackend(
+        damageablePartStore(partSize: limit, maxValueBytes: limit),
+      ),
     );
   }
   runStorageBackendConformance(
     'EncryptedBackend over InMemory',
-    create: () => EncryptedBackend(
-      inner: InMemoryBackend(),
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('conformance-key'),
-    ),
+    create: () => damageableEncrypted(InMemoryBackend(), 'conformance-key'),
   );
 
   // ── What each stack declares, and what a scope does without it ──
@@ -250,6 +251,7 @@ void runWebBatteries() {
   registerIndexedDbMarkBornTests();
   registerIndexedDbRowUnknownTests();
   registerIndexedDbRowPartsTests();
+  registerIndexedDbDamagedOldTests();
   registerIndexedDbRowLocksTests();
   registerIndexedDbRowVolumeTests();
   registerIndexedDbRowKeptTests();
@@ -410,8 +412,9 @@ void runWebBatteries() {
   );
   runStorageBackendConformance(
     'IndexedDbBackend',
-    create: () =>
-        IndexedDbBackend(databaseName: 'cellar_conformance_${dbCounter++}'),
+    create: () => damageableBackend(
+      damageableIndexedDb('cellar_conformance_${dbCounter++}'),
+    ),
     supportsMaterialize: true,
   );
   runCapabilityLaw(
@@ -692,6 +695,18 @@ void runWebBatteries() {
     ),
   );
   runEncryptionAskedUpgradeBattery();
+  runDamagedUpgradeBattery();
+  runNewerPartRecordBattery();
+  for (final conditions in [true, false]) {
+    runDamagedRecordBattery(
+      'PartStoreBackend over MemoryPartStore, conditions $conditions',
+      () => damageablePartStore(conditions: conditions),
+    );
+  }
+  runDamagedRecordBattery('IndexedDbBackend', () {
+    final name = 'cellar_damaged_${dbCounter++}';
+    return damageableIndexedDb(name);
+  });
   runMoveBucketBattery(
     'IndexedDbBackend',
     () => IndexedDbBackend(databaseName: 'cellar_move_bucket_${dbCounter++}'),
