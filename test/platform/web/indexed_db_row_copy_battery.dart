@@ -11,7 +11,6 @@ import 'package:cellar/src/backends/indexed_db/store/object_transfers.dart'
 import 'package:test/test.dart';
 
 import '../../harness/timeouts.dart';
-import 'indexed_db_helpers.dart';
 
 var _databases = 0;
 
@@ -23,8 +22,10 @@ void registerIndexedDbRowCopyTests() {
       final name = 'cellar_row_copy_tear_${_databases++}';
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
-      final oldBytes = Uint8List(5 * 1024 * 1024)..fillRange(0, 5 * 1024 * 1024, 1);
-      final newBytes = Uint8List(5 * 1024 * 1024)..fillRange(0, 5 * 1024 * 1024, 2);
+      final oldBytes = Uint8List(5 * 1024 * 1024)
+        ..fillRange(0, 5 * 1024 * 1024, 1);
+      final newBytes = Uint8List(5 * 1024 * 1024)
+        ..fillRange(0, 5 * 1024 * 1024, 2);
       await backend.write('src', oldBytes);
 
       debugBeforeCopyBody = () async {
