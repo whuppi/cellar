@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/testing.dart';
 
 // The names the guide's snippets assume: the intro's bytes, photoBytes, coverBytes,
 // roots, cellar, myEncryptor and nativeLib, and the others the samples use.
