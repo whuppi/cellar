@@ -339,7 +339,9 @@ final class EvictionPass {
         bucket.step = 'listing the walk';
         // With information, so the walk carries each object's age stamp: the
         // age rule counts from it and size order ranks by it where it exists.
-        await for (final entry in bucket.scope.walk('', withInfo: true)) {
+        // The store's own entries: the pass asks nothing a layer adds, and what
+        // a callback hears of an object comes from a head.
+        await for (final entry in bucket.scope.walkStored('')) {
           if (_stopped.isCompleted) return current();
           walk.met(entry);
           seen++;
@@ -653,6 +655,7 @@ final class EvictionPass {
     // Inside a walk the reports of this head and delete are the walk's own:
     // they settle the entry the walk already counted.
     walk?.holdOwn(entry);
+    final ObjectEntry deleted;
     try {
       bucket.step = 'evicting ${entry.key}';
       if (_stopped.isCompleted) return _Outcome.kept;
@@ -664,6 +667,7 @@ final class EvictionPass {
         return _Outcome.kept;
       }
       if (_stopped.isCompleted) return _Outcome.kept;
+      deleted = _entryOf(current);
       await debugBeforeEvictionDelete?.call(entry.key);
       // The delete is made on that head's etag, so a write since the head is
       // refused by the condition: that is "changed". A backend without
@@ -682,8 +686,8 @@ final class EvictionPass {
     } finally {
       walk?.releaseOwn();
     }
-    tell(() => onEvicted?.call(bucket.name, entry, reason));
-    tell(() => bucket.lifecycle?.onEvicted?.call(bucket.name, entry, reason));
+    tell(() => onEvicted?.call(bucket.name, deleted, reason));
+    tell(() => bucket.lifecycle?.onEvicted?.call(bucket.name, deleted, reason));
     return _Outcome.deleted;
   }
 }

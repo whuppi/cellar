@@ -409,6 +409,9 @@ void registerRecordOfBodyTests() {
     test('many objects that 1.0.0 stored plain tell nothing, and many under an '
         'earlier record tell once', () async {
       final folder = laid('transferDefaultOff');
+      // Its record names the size it had before the application added to it.
+      File('$folder/grown').deleteSync();
+      File('$folder/grown.meta.json').deleteSync();
       final record = File('$folder/copied.meta.json').readAsStringSync();
       for (var i = 0; i < 300; i++) {
         File('$folder/k$i').writeAsBytesSync(_secret);
@@ -504,6 +507,80 @@ void registerRecordOfBodyTests() {
         throwsA(isA<EncryptionKeyMissingError>()),
       );
       expect(await cellar.read('plain'), _bytes('plain bytes'));
+    });
+  });
+
+  group('a lifecycle pass over a store of 1.0.0', () {
+    // What a head says of each object, and its stored bytes: 247 in all.
+    const truth = {
+      'enc': (true, 15),
+      'enc_meta': (true, 15),
+      'enc_stream': (true, 15),
+      'empty': (true, 0),
+      'empty_stream': (true, 0),
+      'plain': (false, 11),
+      'plain_meta': (false, 11),
+    };
+
+    test('reads no header, and its callbacks hear what each object '
+        'is', () async {
+      final folder = laid('whole');
+      final raw = FileSystemBackend(folder);
+      addTearDown(raw.dispose);
+      final reads = HeaderReads(raw, _encryptor.headerSize);
+      final asked = <String, (bool, int)>{};
+      final evicted = <String, (bool, int)>{};
+      var evict = false;
+
+      Future<void> passWith(int maxBytes, {bool asks = true}) async {
+        final cellar = Cellar.withBackends(
+          {'main': reads},
+          defaultBucket: 'main',
+          encryption: const CellarEncryption(
+            encryptor: _encryptor,
+            keyResolver: FixedKeyResolver('key'),
+          ),
+          lifecycles: {
+            'main': Lifecycle(
+              maxBytes: maxBytes,
+              canEvict: asks
+                  ? (entry) {
+                      asked[entry.key] = (
+                        entry.info!.encrypted,
+                        entry.info!.size,
+                      );
+                      return evict;
+                    }
+                  : null,
+              onEvicted: (_, entry, _) => evicted[entry.key] = (
+                entry.info!.encrypted,
+                entry.info!.size,
+              ),
+            ),
+          },
+        );
+        await cellar.open();
+        reads.count = 0;
+        await cellar.runLifecycle();
+        await cellar.dispose();
+      }
+
+      await passWith(1000, asks: false);
+      expect(evicted, isEmpty);
+      expect(reads.count, 0);
+
+      await passWith(100);
+      expect(asked, truth);
+      expect(evicted, isEmpty);
+
+      evict = true;
+      await passWith(100);
+      expect(evicted, isNotEmpty);
+      for (final MapEntry(:key, :value) in evicted.entries) {
+        expect(value, truth[key], reason: key);
+        expect(await raw.exists(key), isFalse, reason: key);
+      }
+      expect(evicted.length, lessThan(truth.length));
     });
   });
 
@@ -621,6 +698,26 @@ void registerRecordOfBodyTests() {
 
       file.writeAsBytesSync(await _encryptor.encryptBytes(_bytes('x'), 'key'));
       expect(await at.cellar.read('k'), _bytes('x'));
+    });
+
+    test('a copy of a damaged object is damaged too', () async {
+      final first = FileSystemBackend('$base/first', checksum: true);
+      await first.write('k', _secret);
+      await first.write('whole', _secret);
+      await first.dispose();
+      final file = File('$base/first/k');
+      file.writeAsBytesSync(file.readAsBytesSync()..[0] ^= 1);
+      _copyFolder('$base/first', '$base/restored');
+
+      final restored = FileSystemBackend('$base/restored', checksum: true);
+      addTearDown(restored.dispose);
+      await restored.copy('k', 'copy');
+      await restored.copy('whole', 'whole_copy');
+      final verifier = restored.capabilities.verifier!;
+      final damaged = throwsA(isA<CorruptedObjectError>());
+      await expectLater(verifier.verify('k'), damaged);
+      await expectLater(verifier.verify('copy'), damaged);
+      expect(await verifier.verify('whole_copy'), VerifyOutcome.verified);
     });
 
     test('has new etags, and keeps its ages, checksums and metadata', () async {

@@ -186,6 +186,13 @@ final class ObjectPairs {
         : null;
   }
 
+  /// The CRC-32 a copy of the body with [facts] is stored with, when the entry
+  /// names one. The time is not asked: a restore may have changed it. A checksum
+  /// taken from the copied bytes instead would call a damaged copy whole. Null
+  /// when the entry has none, or names a body of another size.
+  int? crcOfCopy(SidecarEntry entry, FileFacts facts) =>
+      entry.body?.size == facts.size ? entry.body?.crc32 : null;
+
   /// Whether two stats are of one body: every commit gives its body a
   /// modification time no other commit of the bucket has.
   bool sameBody(FileFacts a, FileFacts b) =>
@@ -256,7 +263,32 @@ final class ObjectPairs {
       damaged: damaged,
       namesAnotherBody: entry.body != null,
       tellStale: () => _tellOfStale(key),
+      firstBytes: (length) => _firstBytesOf(path, stat, length),
     );
+  }
+
+  /// The first [length] bytes of the body at [path], or null when it is not the
+  /// one with [facts] any more: every commit gives its body a time no other of
+  /// the key has, so the same facts after the read are the same body.
+  Future<Uint8List?> _firstBytesOf(
+    String path,
+    FileFacts facts,
+    int length,
+  ) async {
+    final Uint8List first;
+    try {
+      first = await _context.os.readFileRange(path, start: 0, length: length);
+    } on FileSystemException catch (error, stack) {
+      if (await _context.os.fileExists(path)) {
+        Error.throwWithStackTrace(
+          ReadError(_paths.keyOfPath(path), cause: error),
+          stack,
+        );
+      }
+      return null;
+    }
+    final now = await _context.os.statFile(path);
+    return now != null && sameBody(now, facts) ? first : null;
   }
 
   /// Whether [_tellOfStale] has told.

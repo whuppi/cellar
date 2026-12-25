@@ -142,6 +142,19 @@ Future<void> makeTransfers(
     contentType: head.contentType,
     metadata: head.metadata,
   );
+  // The same with more bytes: read, add to it, write it back with the metadata
+  // it had.
+  await cellar.write('grown', _text, encrypt: true);
+  await cellar.write(
+    'grown',
+    Uint8List.fromList([
+      ...await cellar.read('grown'),
+      ...utf8.encode(', and much more of it than a header is long'),
+    ]),
+    partition: 'other',
+    encrypt: false,
+    metadata: (await cellar.head('grown'))!.metadata,
+  );
   try {
     await cellar.writeStream(
       'no_size',

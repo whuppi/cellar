@@ -13,6 +13,7 @@ import 'package:cellar/src/contract/capabilities/object_verifier.dart';
 import 'package:cellar/src/contract/capabilities/other_writers.dart';
 import 'package:cellar/src/contract/capabilities/storage_persistence.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
+import 'package:cellar/src/contract/capabilities/stored_entries.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
@@ -491,20 +492,36 @@ final class StorageScope {
   /// left out.
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
     validatePrefix(prefix);
-    return _backend
-        .walk(backendPrefix(prefix), withInfo: withInfo)
-        .where((entry) => !isStateKey(entry.key))
-        .map(_unscopedEntry)
-        .handleError((Object error, StackTrace stack) {
-          if (error is StorageError) {
-            Error.throwWithStackTrace(
-              ScopeErrors.of(error, const {}, keyPrefix),
-              stack,
-            );
-          }
-          Error.throwWithStackTrace(error, stack);
-        });
+    return _scoped(_backend.walk(backendPrefix(prefix), withInfo: withInfo));
   }
+
+  /// The entries of [walk] under [prefix] for a lifecycle pass, which asks for
+  /// stored bytes and ages: see [StoredEntries.walkStored]. An entry of it never
+  /// reaches a caller.
+  @internal
+  Stream<ObjectEntry> walkStored(String prefix) {
+    validatePrefix(prefix);
+    final full = backendPrefix(prefix);
+    return _scoped(switch (_backend) {
+      final StoredEntries layer => layer.walkStored(full),
+      final backend => backend.walk(full, withInfo: true),
+    });
+  }
+
+  /// [entries] of the backend with scope-relative keys, without the state
+  /// records, and with the scope's errors.
+  Stream<ObjectEntry> _scoped(Stream<ObjectEntry> entries) => entries
+      .where((entry) => !isStateKey(entry.key))
+      .map(_unscopedEntry)
+      .handleError((Object error, StackTrace stack) {
+        if (error is StorageError) {
+          Error.throwWithStackTrace(
+            ScopeErrors.of(error, const {}, keyPrefix),
+            stack,
+          );
+        }
+        Error.throwWithStackTrace(error, stack);
+      });
 
   /// One page of the scoped keys under [prefix] (raw string prefix): see
   /// [StorageBackend.listPage]. Keys are scope-relative, as in [list], and a

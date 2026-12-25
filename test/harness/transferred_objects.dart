@@ -109,7 +109,7 @@ void runTransferredObjects(
       expect(
         {
           for (final entry in page.entries)
-            if (!entry.key.startsWith('.'))
+            if (!entry.key.startsWith('.') && entry.key != 'grown')
               entry.key: (entry.info!.encrypted, entry.info!.size),
         },
         {
@@ -117,6 +117,21 @@ void runTransferredObjects(
             key: (false, content.length),
           'real': (true, _text.length),
         },
+      );
+    }, timeout: t(30));
+
+    test('an object that grew before it was written back reads as its '
+        'bytes', () async {
+      final content = utf8.encode(
+        'the secret text, and much more of it than a header is long',
+      );
+      expect(await layer.read('grown'), content);
+      final streamed = BytesBuilder();
+      await layer.readStream('grown').forEach(streamed.add);
+      expect(streamed.takeBytes(), content);
+      expect(
+        await layer.readRange('grown', start: 10, length: 20),
+        content.sublist(10, 30),
       );
     }, timeout: t(30));
 
