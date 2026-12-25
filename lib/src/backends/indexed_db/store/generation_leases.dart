@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_ranges.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_record.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
@@ -64,6 +65,112 @@ final class GenerationLeases {
 
   final Map<String, _Lease> _leases = {};
 
+  /// On a page with no Web Locks: the generations a change of this page
+  /// un-named while the page still read them, each with its key. The release of
+  /// the last hold removes the parts.
+  ///
+  /// It and [_leases] are asked by generation, which is right while every
+  /// record this build writes has the lease of its generation: a read holds
+  /// the lease.
+  final Map<String, String> _owed = {};
+
+  /// Whether this page reads [generation] now; its removal is owed then.
+  bool _oweIfHeld(String key, String generation) {
+    final entry = _leases[generation];
+    if (entry == null || entry.count == 0) return false;
+    _owed[generation] = key;
+    return true;
+  }
+
+  /// On a page with no Web Locks: removes the parts of [generation] of [key]
+  /// inside [tx], the transaction that removes the record which named it. That
+  /// transaction is the proof that no record names it, and a named generation
+  /// is whole and its token never used again, so no writer fills it. Nothing is
+  /// left to do when the page ends after the commit. A generation this page
+  /// reads is owed to that read's release, and one with a kept row stays.
+  void removeUnnamedIn(WriteTx tx, String key, String generation) {
+    if (_oweIfHeld(key, generation)) return;
+    tx.read(
+      tx
+          .store(indexedDbReservedStore)
+          .get('$indexedDbKeptPrefix$generation'.toJS),
+      (kept) {
+        if (kept == null) _deleteIn(tx, key, generation);
+      },
+    );
+  }
+
+  /// [removeUnnamedIn] for every record whose key begins with [prefix], read
+  /// inside [tx] before the caller deletes them. A record of a shape this build
+  /// cannot read is passed by, so it never fails the change. With
+  /// [reservedCleared] the change removes the kept rows as well, and none is
+  /// honoured.
+  ///
+  /// The parts lie in key order, so each run of parts that all go is one
+  /// request: a request for each object makes the clear of a large store ten
+  /// times as long.
+  void removeAllUnnamedIn(
+    WriteTx tx,
+    String prefix, {
+    bool reservedCleared = false,
+  }) {
+    final objects = tx.store(indexedDbObjectsStore);
+    final range = prefix.isEmpty ? null : keysUnder(prefix);
+    late final List<JSString> keys;
+    final kept = <String>{};
+    final gone = <String, String>{};
+    tx.read(objects.getAllKeys(range), (names) {
+      keys = (names! as JSArray<JSString>).toDart;
+    });
+    if (!reservedCleared) {
+      tx.read(
+        tx
+            .store(indexedDbReservedStore)
+            .getAllKeys(keysUnder(indexedDbKeptPrefix)),
+        (names) {
+          for (final name in (names! as JSArray<JSString>).toDart) {
+            kept.add(name.toDart.substring(indexedDbKeptPrefix.length));
+          }
+        },
+      );
+    }
+    tx.read(objects.getAll(range), (rows) {
+      final values = (rows! as JSArray<JSAny?>).toDart;
+      for (var i = 0; i < keys.length; i++) {
+        final generation = indexedDbObjectRecordGeneration(
+          values[i]?.dartify(),
+        );
+        if (generation == null || kept.contains(generation)) continue;
+        final key = keys[i].toDart;
+        if (!_oweIfHeld(key, generation)) gone[key] = generation;
+      }
+    });
+    tx.read(tx.store(indexedDbPartsStore).getAllKeys(partsUnder(prefix)), (
+      rows,
+    ) {
+      JSArray<JSAny?>? first;
+      JSArray<JSAny?>? last;
+      void endRun() {
+        if (first != null) tx.deletePartRun(first!, last!);
+        first = null;
+      }
+
+      for (final row in (rows! as JSArray<JSArray<JSAny?>>).toDart) {
+        final key = (row[0]! as JSString).toDart;
+        if (gone[key] == (row[1]! as JSString).toDart) {
+          first ??= row;
+          last = row;
+        } else {
+          endRun();
+        }
+      }
+      endRun();
+    });
+  }
+
+  static void _deleteIn(WriteTx tx, String key, String generation) =>
+      tx.deleteGeneration(key, generation, generationRange(key, generation));
+
   /// The keys of the parts of [generation] of [key].
   static web.IDBKeyRange generationRange(String key, String generation) =>
       web.IDBKeyRange.bound(
@@ -111,12 +218,7 @@ final class GenerationLeases {
                   .store(indexedDbReservedStore)
                   .get('$indexedDbKeptPrefix$generation'.toJS),
               (kept) {
-                if (kept != null) return;
-                tx.deleteGeneration(
-                  key,
-                  generation,
-                  generationRange(key, generation),
-                );
+                if (kept == null) _deleteIn(tx, key, generation);
               },
             );
           });
@@ -192,6 +294,8 @@ final class GenerationLeases {
       wake();
     }
     await entry.release?.call();
+    final owedKey = _owed.remove(handle.lease);
+    if (owedKey != null) await sweep(owedKey, handle.lease);
   }
 
   /// Deletes the parts of [generation] of [key] when no reader or writer holds
@@ -200,15 +304,15 @@ final class GenerationLeases {
   /// lock from before its first part until after its record commits; a sweep
   /// that holds the lock therefore sees either no writer or a committed
   /// record, and the recheck under the lock sees that commit. With no Web
-  /// Locks, a generation this instance holds no lease on is rechecked and
-  /// deleted; across instances nothing is proven and the notice already told
-  /// that tabs are not coordinated.
+  /// Locks the caller passes only a generation that a record named and its own
+  /// committed change un-named: it is rechecked and deleted, or owed to the
+  /// release of the last hold of this page. Another tab's reader is not seen,
+  /// and the notice already told that tabs are not coordinated.
   Future<void> sweep(String key, String generation) async {
     if (_connection.isDisposed) return;
     final locks = globalLockManager();
     if (locks == null) {
-      final entry = _leases[generation];
-      if (entry != null && entry.count > 0) return;
+      if (_oweIfHeld(key, generation)) return;
       await _deletePartsIfDead(key, generation);
       return;
     }
