@@ -1028,7 +1028,11 @@ void runIndexedDbCommitBattery() {
           );
           await expectLater(
             _orHang(fresh.exists('k'), 'open'),
-            throwsA(isA<ReadError>()),
+            throwsA(
+              isA<StoreOpenError>()
+                  .having((e) => e.key, 'key', 'k')
+                  .having((e) => e.causeName, 'causeName', 'ConstraintError'),
+            ),
           );
         },
         timeout: patience,

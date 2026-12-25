@@ -35,7 +35,7 @@ final class VolumeRegistry {
   final IdbTransactions _transactions;
 
   Future<web.IDBObjectStore> _readStoreNamed(String name, String key) async {
-    final db = await _connection.toRead(key);
+    final db = await _connection.open(key);
     return transactionOn(db, name.toJS, 'readonly').objectStore(name);
   }
 

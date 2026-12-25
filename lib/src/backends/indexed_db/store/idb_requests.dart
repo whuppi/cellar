@@ -354,6 +354,27 @@ WriteError mapWriteFailure(String key, Object? failure) {
       : WriteError(key, cause: cause);
 }
 
+/// Maps a failed open for a call on [key], reads and writes alike: a full store
+/// when the browser refused for lack of quota, else a [StoreOpenError] with the
+/// browser's own name and message. A failed read of the format mark is a failed
+/// open too. A refusal that is typed already passes as it is.
+StorageError mapOpenFailure(String key, Object? failure) {
+  if (failure is StorageError && failure is! ReadError) return failure;
+  final cause = failure is ReadError ? failure.cause : failure;
+  final mapped = mapWriteFailure(key, cause);
+  if (mapped is StorageFullError) return mapped;
+  final name = jsErrorName(cause);
+  final message = cause != null && cause.isA<JSObject>()
+      ? jsErrorMessage(cause)
+      : null;
+  return StoreOpenError(
+    key: key,
+    causeName: name,
+    causeMessage: name == null && message == null ? cause?.toString() : message,
+    cause: mapped.cause,
+  );
+}
+
 /// Maps a failed read to [key] as a [ReadError] carrying what failed.
 ReadError mapReadFailure(String key, Object? failure) {
   final name = jsErrorName(failure);

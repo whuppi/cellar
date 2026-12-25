@@ -1190,6 +1190,63 @@ void runIndexedDbStorageBattery() {
     }, timeout: t(30));
   });
 
+  group('a store that cannot open names the call', () {
+    for (final (error, thrown) in [
+      ('UnknownError', false),
+      ('UnknownError', true),
+      ('QuotaExceededError', false),
+      ('QuotaExceededError', true),
+    ]) {
+      test('$error ${thrown ? 'thrown by open' : 'of the open request'}: a read '
+          'and a write give the same error, each with its own key and the '
+          'cause, and the next call opens it', () async {
+        final backend = IndexedDbBackend(
+          databaseName: _name('openkey$error$thrown'),
+        );
+        addTearDown(backend.dispose);
+        final proto = _prototype('IDBFactory');
+        final refusing = globalContext
+            .getProperty<JSFunction>('Function'.toJS)
+            .callAsConstructor<JSFunction>(
+              (thrown
+                      ? 'throw new DOMException("no room", "$error");'
+                      : 'var req = { error: new DOMException("no room", "$error") };'
+                            ' queueMicrotask(function () { if (req.onerror) req.onerror({}); });'
+                            ' return req;')
+                  .toJS,
+            );
+        final calls = <String, Future<void> Function()>{
+          'k': () => backend.read('k'),
+          'k2': () => backend.write('k2', _bytes(3)),
+          'k3': () => backend.readStream('k3').drain<void>(),
+          'd/': () => backend.listPage('d/', limit: 1),
+          '': () => backend.capabilities.clearer!.clear(),
+        };
+        for (final MapEntry(key: key, value: call) in calls.entries) {
+          _patch(proto, 'open', refusing);
+          await expectLater(
+            call(),
+            throwsA(
+              error == 'QuotaExceededError'
+                  ? isA<StorageFullError>()
+                        .having((e) => e.key, 'key', key)
+                        .having((e) => e.cause, 'cause', '$error: no room')
+                  : isA<StoreOpenError>()
+                        .having((e) => e.key, 'key', key)
+                        .having((e) => e.causeName, 'causeName', error)
+                        .having((e) => e.causeMessage, 'message', 'no room')
+                        .having((e) => e.cause, 'cause', '$error: no room'),
+            ),
+            reason: key,
+          );
+          _restorePatches();
+        }
+        await backend.write('k', _bytes(3));
+        expect(await backend.read('k'), _bytes(3));
+      }, timeout: t(30));
+    }
+  });
+
   group('a full store', () {
     test('a delete succeeds on a full store and a failed write leaves no '
         'record and the old object whole', () async {

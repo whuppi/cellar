@@ -76,7 +76,7 @@ Each section covers one release that broke something, newest first; a release th
 2.0.0 renames the vocabulary to the object store's own words, changes two methods that a custom `ObjectEncryptor` implements, and changes what a failed read or write throws. Your stored data stays readable, except an object whose key names one of cellar's own files ([Keys](#keys)). On the filesystem the first open renames the files whose names hold a capital letter or are special to a system ([Files on disk](#files-on-disk)); on web the first open upgrades the database in place and moves the old objects to the new layout in the background. These ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
-2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`, and `parseHeader` returns an `EncryptionHeader`.
+2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`, and `parseHeader` returns an `EncryptionHeader` and throws `InvalidHeaderError`.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
 5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write whose metadata name begins `cellar.` throws.
@@ -202,6 +202,59 @@ Future<Uint8List> decryptChunk(
 
 **`ObjectEncryptor.parseHeader`** — It returns an `EncryptionHeader` instead of the record that 1.0.0's `parseHeader` returned. The record had five named fields, `chunkSize`, `originalSize`, `nonce`, `headerSize` and `chunkCount`, and `EncryptionHeader` has the same five. An encryptor of your own that declares the record as its return type no longer compiles: change the return type to `EncryptionHeader`, and keep the values. Code that only calls `parseHeader` and reads its fields needs no change.
 
+Bytes that are no header of your encryptor must now throw an `InvalidHeaderError`. 1.0.0 named no error type, so an encryptor could throw any. The compiler does not point at this:
+
+- **A listing** (`list`) did not call `parseHeader` in 1.0.0. Now it does, for an encrypted object that is stored without its size: 1.0.0 left one when the app stopped at the end of a streamed write. An `InvalidHeaderError` keeps the object in the listing. Any other error ends the listing, so one damaged object hides all the others.
+- **`head` and the reads** throw the error of your encryptor as it is, as they did in 1.0.0. `head` calls `parseHeader` only for an object that is stored without its size.
+- **A streamed write** did not call `parseHeader` in 1.0.0. Now it does, on the header that your encryptor has just made. Any error from it fails the write with a `WriteError`, which has your error in `cause`.
+
+Before:
+```dart before:parseHeader
+@override
+({
+  int chunkSize,
+  int originalSize,
+  Uint8List nonce,
+  int headerSize,
+  int chunkCount,
+}) parseHeader(Uint8List headerBytes) {
+  if (headerBytes.length < 32) {
+    throw const FormatException('not a header of my encryptor');
+  }
+  final fields = ByteData.sublistView(headerBytes);
+  final originalSize = fields.getUint32(8);
+  return (
+    chunkSize: fields.getUint32(4),
+    originalSize: originalSize,
+    nonce: Uint8List.sublistView(headerBytes, 16, 32),
+    headerSize: 32,
+    chunkCount: fields.getUint32(12),
+  );
+}
+```
+After:
+```dart after:parseHeader
+@override
+EncryptionHeader parseHeader(Uint8List headerBytes) {
+  if (headerBytes.length < 32) {
+    // parseHeader does not get the key name, so the error holds a placeholder.
+    throw const InvalidHeaderError(
+      '(unknown)',
+      cause: 'not a header of my encryptor',
+    );
+  }
+  final fields = ByteData.sublistView(headerBytes);
+  final originalSize = fields.getUint32(8);
+  return EncryptionHeader(
+    chunkSize: fields.getUint32(4),
+    originalSize: originalSize,
+    nonce: Uint8List.sublistView(headerBytes, 16, 32),
+    headerSize: 32,
+    chunkCount: fields.getUint32(12),
+  );
+}
+```
+
 ### Web write errors
 
 **`WriteError`** — A write, delete, copy or metadata change that fails in the browser throws a `WriteError`, and a `StorageFullError` (a kind of `WriteError`) when the origin's storage is full. In 1.0.0 such a failure was a `StateError` with a message. The code compiles unchanged, so the compiler will not point at it: search for a `StateError` caught around a web write.
@@ -268,7 +321,7 @@ The future of `writeStream` completes with the error that ended the stream, unch
 
 ### Storage errors
 
-**`StorageError`** — A failure of the store now throws one of the `StorageError` types, on every platform. In 1.0.0 a failed filesystem operation (a full disk, a refused permission, a failed flush, a read error) surfaced as the `FileSystemException` that `dart:io` threw, and a failed web read as a `StateError`. Now a failed write, delete, copy or metadata change throws `WriteError` (`StorageFullError` when the disk is full or over its quota), and a failed read, `head`, `exists` or `list` throws `ReadError`. `materialize` throws `ReadError` when it cannot read the object, and `WriteError` when it cannot write a private or a decrypted copy. On web, a Blob URL that cannot be read later fails in the code that opens the URL, where cellar cannot see it, and a volume that is a folder can still fail with the browser's own error. The original exception is in `cause`. A missing key throws `ObjectNotFoundError`, which was `FileNotFoundError` in 1.0.0, and copying a missing key on the filesystem now throws it too, naming the source key. The code compiles unchanged, so the compiler will not point at it: search for a `FileSystemException` or a `StateError` caught around a cellar call.
+**`StorageError`** — A failure of the store now throws one of the `StorageError` types, on every platform. In 1.0.0 a failed filesystem operation (a full disk, a refused permission, a failed flush, a read error) surfaced as the `FileSystemException` that `dart:io` threw, and a failed web read as a `StateError`. Now a failed write, delete, copy or metadata change throws `WriteError` (`StorageFullError` when the disk is full or over its quota), and a failed read, `head`, `exists` or `list` throws `ReadError`. `materialize` throws `ReadError` when it cannot read the object, and `WriteError` when it cannot write a private or a decrypted copy. On web, a Blob URL that cannot be read later fails in the code that opens the URL, where cellar cannot see it. The original exception is in `cause`. A missing key throws `ObjectNotFoundError`, which was `FileNotFoundError` in 1.0.0, and copying a missing key on the filesystem now throws it too, naming the source key. The code compiles unchanged, so the compiler will not point at it: search for a `FileSystemException` or a `StateError` caught around a cellar call.
 
 Before:
 ```dart before:storageError
@@ -410,7 +463,7 @@ If your 1.0.0 app wrote through `IndexedDbBackend.backing` an object whose key e
 
 **`EncryptedBackend.decryptTempMarker`** — The 1.0.0 leftover marker is removed from the public API. A caller that matched temp keys by the marker has no 1.0.0 leftovers to match once the layer opens: the reader removes them.
 
-**`StoreOpenError`** — A new `StorageError` carrying the browser's own name and message when an IndexedDB database cannot be opened; nothing was read or written.
+**`StoreOpenError`** — A new `StorageError` that any call throws, a read or a write, when the system or the browser refuses to open the store; nothing was read or written. It names the key of the call, carries the system's own name and message, and has the failure underneath in `cause`. When the store cannot open because the disk or the quota is full, the call throws `StorageFullError` instead, also for a read.
 
 **`StoreHeldError`** — A new `StorageError` with `waited`, the time that the open had waited: an open on the web that waits for a database an older tab or build holds gives up with it after `heldStoreWait` (`Cellar(heldStoreWait:)`, 10 seconds by default; `null` for no limit). Nothing was read or written → catch it where a web open can wait, and end any `switch` over `StorageError` with a `default`.
 

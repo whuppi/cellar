@@ -5,6 +5,7 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
 import 'package:cellar/src/foundation/background_work.dart';
+import 'package:cellar/src/rules/error_rekeying.dart';
 
 /// The objects an older build stored, moved by their own engine; see
 /// `old_objects_engine.dart`.
@@ -25,10 +26,10 @@ final class OlderObjects {
   /// it.
   Future<void>? olderInit;
 
-  /// What `IndexedDbStore.ensureOlder` does.
-  Future<void> ensure() {
+  /// What `IndexedDbStore.ensureOlder` does, for a call on [key].
+  Future<void> ensure(String key) {
     if (_connection.isDisposed) return Future<void>.value();
-    return olderInit ??= _openOlder();
+    return namingFailedOpening(key, () => olderInit ??= _openOlder());
   }
 
   /// Takes the rows that a committed change of [key] left of an old object. The

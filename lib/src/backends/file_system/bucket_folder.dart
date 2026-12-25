@@ -3,7 +3,9 @@ import 'dart:io' show FileSystemException;
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
-import 'package:cellar/src/contract/errors.dart' show StoreOpenError;
+import 'package:cellar/src/backends/file_system/store/failure_mapping.dart'
+    show openFailureOf;
+import 'package:cellar/src/contract/errors.dart' show StorageError;
 import 'package:cellar/src/foundation/callbacks.dart';
 
 /// Where the folder of [bucket] lies: its name on the disk, whether a folder
@@ -25,18 +27,14 @@ final class BucketFolders {
   String get _encoded => fsnames.fileNameOf(bucket);
 
   /// Whether there is a folder at [path]. A look that the system refuses is a
-  /// [StoreOpenError] naming the bucket: without it nobody knows which folder is
+  /// failed open that names the bucket: without it nobody knows which folder is
   /// the bucket's.
   Future<bool> _isThere(String path) async {
     try {
       return await os.folderExists(path);
     } on FileSystemException catch (error, stack) {
       Error.throwWithStackTrace(
-        StoreOpenError(
-          key: bucket,
-          causeName: 'FileSystemException',
-          causeMessage: '$error',
-        ),
+        openFailureOf(bucket, error, isFull: os.isStoreFull(error)),
         stack,
       );
     }
@@ -77,10 +75,21 @@ final class BucketFolders {
     return null;
   }
 
+  /// [heldIn], or null when the system refuses the look, for a look made only to
+  /// tell: nothing is known of the folder then, so nothing is told of it.
+  Future<String?> _heldIfKnown(String bucketsFolder) async {
+    try {
+      return await heldIn(bucketsFolder);
+    } on StorageError {
+      return null;
+    }
+  }
+
   /// Tells [onNotice] that the bucket, opened at [opened], is not yet under
   /// [noBackup], when that is given; then of each folder it has in one of
   /// [others]. [noBackup] and [others] are folders that hold buckets. Two
-  /// spellings of one folder are one place.
+  /// spellings of one folder are one place. A folder the system refuses to look
+  /// into is left out: telling never fails an open.
   Future<void> tellOfPlaces(
     void Function(String message) onNotice, {
     required String opened,
@@ -102,7 +111,7 @@ final class BucketFolders {
       );
     }
     for (final other in others) {
-      final held = await heldIn(other);
+      final held = await _heldIfKnown(other);
       if (held == null || !told.add(shown(held))) continue;
       tell(
         () => onNotice(

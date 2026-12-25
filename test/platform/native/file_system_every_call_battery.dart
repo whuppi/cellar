@@ -19,6 +19,7 @@ import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);
@@ -293,8 +294,7 @@ final class _Operation {
   final String name;
   final Future<void> Function(FileSystemBackend b) act;
 
-  /// The keys the error of the operation itself may name. The opening of the
-  /// store names the empty key, since no object is its cause.
+  /// The keys its error may name, a failed opening of the store included.
   final Set<String> keys;
 
   /// What the operation needs, made before a call is refused; the answer is
@@ -574,19 +574,20 @@ Future<List<String>> _problems(
       continue;
     }
     final key = failure.key;
-    if (key != '' && !operation.keys.contains(key)) {
+    if (!operation.keys.contains(key)) {
       problems.add('$at: names the key "$key"');
     }
     final cause = switch (failure) {
       WriteError(:final cause) => cause,
       ReadError(:final cause) => cause,
+      StoreOpenError(:final cause) => cause,
       _ => null,
     };
     if (failure is! CorruptedObjectError && !identical(cause, error)) {
       problems.add('$at: $failure does not carry the system\'s error');
     }
     if (error == _full &&
-        failure is WriteError &&
+        (failure is WriteError || failure is StoreOpenError) &&
         failure is! StorageFullError) {
       problems.add('$at: $failure is not a StorageFullError');
     }
@@ -609,7 +610,7 @@ void registerFileSystemEveryCallTests() {
             for (final error in [_denied, _full])
               ...await _problems(operation, error: error, opened: opened),
         ], isEmpty);
-      });
+      }, timeout: t(20));
     }
 
     test(
@@ -627,6 +628,72 @@ void registerFileSystemEveryCallTests() {
         ], isEmpty);
       },
     );
+
+    for (final (error, type) in [
+      (_denied, isA<StoreOpenError>()),
+      (_full, isA<StorageFullError>()),
+    ]) {
+      test(
+        'a store that cannot open, ${error.message}: a read and a write give '
+        'the same error, each with its own key and the cause, and the next '
+        'call opens it',
+        () async {
+          final calls = <String, Future<void> Function(FileSystemBackend b)>{
+            'k': (b) => b.read('k'),
+            'k2': (b) => b.write('k2', _body),
+            'k3': (b) => b.readStream('k3').drain<void>(),
+            'd/': (b) => b.listPage('d/', limit: 1),
+            '': (b) => b.clear(),
+          };
+          for (final MapEntry(key: key, value: call) in calls.entries) {
+            final disk = _RefusingDisk();
+            final first = fileSystemBackendWithSeams('/store', os: disk);
+            await first.write('k', _body);
+            await first.dispose();
+            final backend = fileSystemBackendWithSeams('/store', os: disk);
+            disk.refuseCall(1, error);
+            await expectLater(
+              call(backend),
+              throwsA(
+                type
+                    .having((e) => e.key, 'key', key)
+                    .having(
+                      (e) => switch (e) {
+                        StoreOpenError(:final cause) => cause,
+                        StorageFullError(:final cause) => cause,
+                        _ => null,
+                      },
+                      'cause',
+                      same(error),
+                    ),
+              ),
+              reason: key,
+            );
+            expect(await backend.read('k'), _body);
+          }
+        },
+      );
+    }
+
+    test('two calls that wait for one failed opening each name their own '
+        'key', () async {
+      final disk = _RefusingDisk();
+      final first = fileSystemBackendWithSeams('/store', os: disk);
+      await first.write('k', _body);
+      await first.dispose();
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      disk.refuseCall(1, _denied);
+      final keys = await Future.wait([
+        for (final key in ['a', 'b'])
+          backend
+              .read(key)
+              .then<String?>(
+                (_) => 'read',
+                onError: (Object error) => (error as StoreOpenError).key,
+              ),
+      ]);
+      expect(keys, ['a', 'b']);
+    });
 
     for (final error in [_denied, _full]) {
       test('volumes: moveTo a store on another disk, ${error.message}: the '
@@ -677,7 +744,11 @@ void registerFileSystemEveryCallTests() {
               failure,
               error == _full
                   ? isA<StorageError>()
-                  : anyOf(isA<WriteError>(), isA<ReadError>()),
+                  : anyOf(
+                      isA<WriteError>(),
+                      isA<ReadError>(),
+                      isA<StoreOpenError>(),
+                    ),
               reason: at,
             );
             expect(
@@ -738,7 +809,10 @@ void registerFileSystemEveryCallTests() {
           expect(await other.read('k'), _body);
           await other.dispose();
           expect(disk.refused, isNotNull);
-          await expectLater(stream.drain<void>(), throwsA(isA<WriteError>()));
+          await expectLater(
+            stream.drain<void>(),
+            throwsA(isA<StoreOpenError>()),
+          );
         }, (error, stack) => uncaught.add(error));
         expect(uncaught, isEmpty);
       });

@@ -222,7 +222,13 @@ void registerBucketFolderTests() {
           throwsA(
             isA<StoreOpenError>()
                 .having((e) => e.key, 'key', 'con')
-                .having((e) => e.causeMessage, 'cause', '$refused'),
+                .having((e) => e.causeName, 'name', 'FileSystemException')
+                .having(
+                  (e) => e.causeMessage,
+                  'message',
+                  startsWith('Permission denied, path = '),
+                )
+                .having((e) => e.cause, 'cause', same(refused)),
           ),
         );
         expect(disk.mutations, 0, reason: 'nothing was made');
@@ -232,6 +238,40 @@ void registerBucketFolderTests() {
         expect(cellar.isOpen, isTrue);
       });
     }
+
+    test('a look at another root, made only to tell of it, skips a root the '
+        'system refuses: the open works and tells of the others', () async {
+      const refused = FileSystemException(
+        'Permission denied',
+        '/closed/app',
+        OSError('Permission denied', 13),
+      );
+      final disk = VolatileFileSystem()
+        ..throwOnRead('/closed/app/main', refused, existence: true);
+      await disk.createFolder('/kept/app/main');
+      final notices = <String>[];
+      final cellar = Cellar(
+        name: 'app',
+        buckets: const {'main': BucketConfig()},
+        defaultBucket: 'main',
+        roots: const StorageRoots(
+          persistent: '/root',
+          purgeable: '/closed',
+          noBackup: '/kept',
+        ),
+        onNotice: notices.add,
+      );
+      addTearDown(cellar.dispose);
+
+      await withFileSystemOs(disk, cellar.open);
+      expect(cellar.isOpen, isTrue);
+      await cellar.write('k', _bytes('v'));
+      expect(await cellar.read('k'), _bytes('v'));
+      expect(notices.where((notice) => notice.contains('Another folder of')), [
+        contains('/kept/app/main'),
+      ]);
+      expect(notices.where((notice) => notice.contains('/closed')), isEmpty);
+    });
 
     test('the plaintext store of con uses its encoded folder and does not '
         'rename a plain one', () async {
