@@ -1,4 +1,6 @@
 /// Whether the system may delete a bucket's bytes on its own.
+///
+/// A minor version may add a value; switch with a default.
 enum StoragePersistence {
   /// The system deletes the bytes only when the user or the application does.
   persistent,

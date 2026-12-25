@@ -6,6 +6,8 @@ import 'dart:async';
 /// `ObjectEntry.storedBytes` for a key, on the same backend at the same
 /// moment. A key that a listing does not return (a sidecar, a write temp, a
 /// part of a body) has none and is never reported.
+///
+/// Closed: no minor adds a subtype.
 sealed class StoredBytesReport {
   /// Base of the two reports.
   const StoredBytesReport();
