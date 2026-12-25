@@ -10,6 +10,10 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_ladder.dart';
+import 'package:cellar/src/backends/file_system/format/file_system_names_rung.dart';
+import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart' show mayChangeForTesting;
+import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart'
     show
         CorruptedMetadataError,
@@ -82,6 +86,87 @@ void registerFileSystemMigrationsTests() {
           reason: 'no gap in the ladder',
         );
       }
+    });
+
+    test('the names rung writes no mark when a flush of its own fails, and the '
+        'names are at their new spelling', () async {
+      Future<VolatileFileSystem> capitalStore() async {
+        final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
+        await disk.createFolder('/store');
+        await disk.writeFile('/store/aA', Uint8List.fromList(utf8.encode('upper')));
+        await disk.writeFile(
+          '/store/aA.meta.json',
+          Uint8List.fromList(
+            utf8.encode(jsonEncode({'contentType': 'text/plain', 'metadata': {'a': '1'}})),
+          ),
+        );
+        return disk;
+      }
+
+      // The rung's own flushes, counted on a disk that never fails.
+      final probe = await capitalStore();
+      final rung = FileSystemNamesRung(
+        os: SpecCheckedFileSystemOs(probe, base: '/store'),
+        folder: '/store',
+        durability: Durability.relaxed,
+      );
+      final beforeRung = probe.flushCount;
+      await rung.renameAll(
+        mayChangeForTesting(SpecCheckedFileSystemOs(probe, base: '/store')),
+      );
+      final n = probe.flushCount - beforeRung;
+      expect(n, greaterThan(0), reason: 'the rung made no flush');
+
+      // The last flush of the rung fails: the open must not write the mark.
+      final disk = await capitalStore();
+      final notices = <String>[];
+      disk.throwAtFlush(n, FileSystemException('injected flush failure', '/store'));
+      final backend = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        onNotice: notices.add,
+      );
+      fileSystemSchemaRungLog.clear();
+      await backend.head('aA');
+      expect(
+        await backend.read('aA'),
+        Uint8List.fromList(utf8.encode('upper')),
+        reason: 'the object does not read back',
+      );
+      expect(
+        await disk.fileExists('/store/.cellar/format'),
+        isFalse,
+        reason: 'the mark was written after the rung\'s last flush failed',
+      );
+      expect(fileSystemSchemaRungLog, ['to:2'], reason: 'the rung did not run');
+      expect(
+        notices.where((notice) => notice.contains('stay under')),
+        isEmpty,
+        reason: 'a notice says names were kept',
+      );
+
+      // A failure at any earlier flush of the rung writes no mark either.
+      for (var k = 1; k < n; k++) {
+        final earlier = await capitalStore();
+        earlier.throwAtFlush(k, FileSystemException('injected flush failure', '/store'));
+        final earlierBackend = fileSystemBackendWithSeams('/store', os: earlier);
+        try {
+          await earlierBackend.head('aA');
+        } on Object {
+          // The failure may fail the open; the mark is what is checked.
+        }
+        expect(
+          await earlier.fileExists('/store/.cellar/format'),
+          isFalse,
+          reason: 'a flush of the rung failed at $k of $n, and a mark was written',
+        );
+      }
+
+      // A later open with no fault writes the mark.
+      final again = fileSystemBackendWithSeams('/store', os: disk);
+      addTearDown(again.dispose);
+      await again.write('probe', Uint8List.fromList(utf8.encode('p')));
+      expect(await disk.fileExists('/store/.cellar/format'), isTrue);
     });
 
     test('G4/G7: a folder with no mark runs rung 2 once on open, a store '
