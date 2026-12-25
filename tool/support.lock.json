@@ -879,6 +879,38 @@
       }
     },
     {
+      "call": "web member DOMException.message",
+      "key": "api.DOMException.message",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "1",
+        "safari_ios": "1",
+        "edge": "12",
+        "opera": "12.1",
+        "samsunginternet_android": "1.0",
+        "webview_android": "4.4",
+        "firefox_android": "4"
+      }
+    },
+    {
+      "call": "web member DOMException.name",
+      "key": "api.DOMException.name",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "1",
+        "safari_ios": "1",
+        "edge": "12",
+        "opera": "12.1",
+        "samsunginternet_android": "1.0",
+        "webview_android": "4.4",
+        "firefox_android": "4"
+      }
+    },
+    {
       "call": "web member DOMStringList.contains",
       "key": "api.DOMStringList.contains",
       "since": {

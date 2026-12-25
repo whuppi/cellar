@@ -140,6 +140,27 @@ enum Fault {
   /// A read after dispose still answers.
   disposeReadsLive,
 
+  /// A listing over a damaged object fails.
+  damagedEndsListing,
+
+  /// A delete of a damaged object fails.
+  damagedKeptByDelete,
+
+  /// A prefix delete passes a damaged object by.
+  damagedKeptByPrefixDelete,
+
+  /// A write over a damaged object fails.
+  damagedRefusesWrite,
+
+  /// A conditional call over a damaged object goes on as if nothing were there.
+  damagedReadsAsAbsent,
+
+  /// A copy or a move onto a damaged object fails.
+  damagedRefusesTransfer,
+
+  /// A copy or a move of a damaged object leaves an empty destination.
+  damagedCopiedAsEmpty,
+
   /// A write that asks for encryption is stored plain, with no error.
   encryptionAskedStoredPlain,
 
@@ -335,6 +356,29 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   }
 
   final InMemoryBackend _memory;
+
+  /// The key [damageObject] damaged last, while its object stands so.
+  String? _damagedKey;
+
+  /// Damages the object at [key], for the kit's `damageObject`.
+  void damageObject(String key) {
+    _memory.damageObject(key);
+    _damagedKey = key;
+  }
+
+  Future<bool> _isDamaged(String key) async {
+    if (key != _damagedKey) return false;
+    try {
+      await _memory.head(key);
+      return false;
+    } on CorruptedObjectError {
+      return true;
+    }
+  }
+
+  Future<void> _refuseDamaged(String key) async {
+    if (await _isDamaged(key)) throw CorruptedObjectError(key, cause: 'broken');
+  }
 
   /// The promise this backend breaks.
   final Fault fault;
@@ -597,6 +641,12 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
             ? Uint8List.fromList([...bytes, ...old.sublist(bytes.length)])
             : bytes;
         await _memory.write(key, torn, options);
+      case Fault.damagedRefusesWrite:
+        await _refuseDamaged(key);
+        await _memory.write(key, bytes, options);
+      case Fault.damagedReadsAsAbsent:
+        if (await _isDamaged(key)) await _memory.delete(key);
+        await _memory.write(key, bytes, options);
       case Fault.encryptionAskedStoredPlain:
         await _memory.write(key, bytes, options.copyWith(encrypt: false));
       case Fault.overwriteKeepsContentType:
@@ -1072,6 +1122,9 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
         await _memory.delete(key);
       case Fault.refusedAcceptsConditions:
         await _memory.delete(key);
+      case Fault.damagedKeptByDelete:
+        await _refuseDamaged(key);
+        await _memory.delete(key, ifMatch: ifMatch);
       case Fault.deleteKeepsGhost:
         if (await _memory.exists(key)) _ghosts.add(key);
         await _memory.delete(key);
@@ -1105,6 +1158,12 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
           for (final key in await _allKeys()) {
             if (key.startsWith(stem)) await _memory.delete(key);
           }
+        case Fault.damagedKeptByPrefixDelete:
+          for (final key in await _allKeys()) {
+            if (key.startsWith(prefix) && !await _isDamaged(key)) {
+              await _memory.delete(key);
+            }
+          }
         default:
           await _memory.deletePrefix(prefix);
       }
@@ -1119,6 +1178,14 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     sourceKey = _stored(sourceKey);
     destKey = _stored(destKey);
     switch (fault) {
+      case Fault.damagedRefusesTransfer:
+        await _refuseDamaged(destKey);
+        await _memory.copy(sourceKey, destKey);
+      case Fault.damagedCopiedAsEmpty:
+        if (await _isDamaged(sourceKey)) {
+          await _memory.write(destKey, Uint8List(0));
+        }
+        await _memory.copy(sourceKey, destKey);
       case Fault.conflictNamesKey:
         try {
           await _memory.copy(sourceKey, destKey);
@@ -1289,6 +1356,8 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     checkNotDisposed();
     prefix = _stored(prefix);
     switch (fault) {
+      case Fault.damagedEndsListing:
+        if (_damagedKey case final damaged?) await _refuseDamaged(damaged);
       case Fault.listLimitZero:
         if (limit < 1) return const ListPage(entries: [], cursor: null);
         return _memory.listPage(

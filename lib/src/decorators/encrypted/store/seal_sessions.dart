@@ -212,9 +212,9 @@ final class SealSessions {
       final OpenSeal seal;
       try {
         seal = await session.seal;
-      } catch (_) {
+      } catch (error, stack) {
         if (identical(_sessions[id], session)) _sessions.remove(id);
-        rethrow;
+        Error.throwWithStackTrace(error, stack);
       }
       return await body(seal);
     } finally {

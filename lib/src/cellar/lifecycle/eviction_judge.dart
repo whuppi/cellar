@@ -1,0 +1,119 @@
+import 'dart:async';
+
+import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
+import 'package:cellar/src/cellar/lifecycle/deletion_now.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/cellar/lifecycle/heads_seen.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
+
+/// Says of one object whether a pass may evict it, from the object as it is
+/// now, never from its listing entry alone.
+final class EvictionJudge {
+  /// Reports what it could not read to [onEvictionError].
+  EvictionJudge(this.onEvictionError);
+
+  /// Hears what a pass could not do.
+  final EvictionErrorCallback? onEvictionError;
+
+  /// Asks `canEvict` about [entry]. When it is asked, the object's head is read
+  /// first and kept in [heads]: the eviction deletes on the etag that head
+  /// carries, so an object rewritten after the question is never evicted. With
+  /// no `canEvict` nothing is read here; the eviction reads the head itself. An
+  /// object whose head cannot be read is reported, kept and added to [failed].
+  Future<bool> mayEvict(
+    BucketLedger bucket,
+    ObjectEntry entry,
+    HeadsSeen heads,
+    Set<String> failed, {
+    DateTime? cutoff,
+    required bool trusted,
+  }) async {
+    final canEvict = bucket.lifecycle?.canEvict;
+    if (canEvict == null) return true;
+    bucket.step = 'asking canEvict about ${entry.key}';
+    ObjectInfo? read;
+    try {
+      read = await headNow(bucket, entry);
+    } on IncompatibleStoreError catch (error, stack) {
+      Error.throwWithStackTrace(error, stack);
+    } catch (error) {
+      keepFailed(bucket, entry, error, failed);
+      return false;
+    }
+    final head = read;
+    heads[entry.key] = head;
+    if (head == null) return true;
+    if (!stillMeets(entry, head, cutoff, trusted: trusted)) return false;
+    return ask(
+      () => canEvict(_entryOf(head)),
+      bound: trustedNowWait,
+      safe: false,
+      report: (error) =>
+          tell(() => onEvictionError?.call(bucket.name, entry.key, error)),
+    );
+  }
+
+  /// Whether the object of [entry], which a listing gave no information for,
+  /// can be read now. One that cannot is reported and added to [failed], so
+  /// the pass names it once; one that is gone is not there to judge.
+  Future<bool> canRead(
+    BucketLedger bucket,
+    ObjectEntry entry,
+    Set<String> failed,
+  ) async {
+    bucket.step = 'reading ${entry.key} again';
+    try {
+      return await headNow(bucket, entry) != null;
+    } catch (error) {
+      keepFailed(bucket, entry, error, failed);
+      return false;
+    }
+  }
+
+  /// Reports that [entry] could not be judged or deleted for [error], and keeps
+  /// it out of the rest of the pass through [failed].
+  void keepFailed(
+    BucketLedger bucket,
+    ObjectEntry entry,
+    Object error,
+    Set<String> failed,
+  ) {
+    failed.add(entry.key);
+    tell(() => onEvictionError?.call(bucket.name, entry.key, error));
+  }
+
+  /// The object now, as one head answers it; null when it is gone.
+  Future<ObjectInfo?> headNow(BucketLedger bucket, ObjectEntry entry) =>
+      bucket.scope.head(entry.key);
+
+  /// The listing entry of the version [head] describes: every field is that
+  /// version's, so `canEvict` judges the object the delete will name.
+  ObjectEntry _entryOf(ObjectInfo head) => ObjectEntry(
+    key: head.key,
+    storedBytes: head.storedBytes,
+    lastModified: head.lastModified,
+    info: head,
+  );
+
+  /// Whether [head], the object now, still meets the rule [entry] was picked
+  /// by. The rule judged the time the walk listed: a time that moved is a fact
+  /// the rule never saw, so the object is not the one that was picked. An equal
+  /// time is the same candidate, and the rule's answer stands. An age rule
+  /// also needs the object still older than [cutoff]: by its age stamp when
+  /// there is a trusted source, and by its stamp or its store date otherwise.
+  bool stillMeets(
+    ObjectEntry entry,
+    ObjectInfo head,
+    DateTime? cutoff, {
+    required bool trusted,
+  }) {
+    if (head.lastModified != entry.lastModified) return false;
+    if (cutoff == null) return true;
+    final stamp = head.agedFrom;
+    if (trusted) return stamp != null && stamp.isBefore(cutoff);
+    return (stamp ?? head.lastModified).isBefore(cutoff);
+  }
+}

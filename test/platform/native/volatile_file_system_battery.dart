@@ -709,7 +709,7 @@ void registerVolatileFileSystemTests() {
     test('the port members for backup and tombstones are inert', () async {
       final fs = VolatileFileSystem();
       expect(await fs.excludeFromBackup('/d'), isFalse);
-      await fs.sweepTombstones('/d');
+      await fs.sweepTombstones('/d', isTombstone: (_) => true);
       expect(fs.mutations, 0);
       expect(fs, isA<FileSystemOs>());
     });

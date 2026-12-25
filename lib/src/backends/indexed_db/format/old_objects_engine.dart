@@ -13,6 +13,7 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects_engine_host.da
 import 'package:cellar/src/backends/indexed_db/format/old_objects_page.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_read.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_tx_views.dart';
+import 'package:cellar/src/backends/indexed_db/format/standing_old_object.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
@@ -111,7 +112,15 @@ final class OldObjectsEngine {
     return out;
   }
 
+  /// The object [reader] holds at [key], for a read or a move: a damaged one
+  /// is its error.
   Future<OldObject?> _findWith(OldObjectReader reader, String key) async {
+    final object = await _standingWith(reader, key);
+    if (object?.damage case final damage?) throw damage;
+    return object;
+  }
+
+  Future<OldObject?> _standingWith(OldObjectReader reader, String key) async {
     final db = await _host.rungDatabase(key);
     final tx = transactionOn(
       db,
@@ -178,16 +187,23 @@ final class OldObjectsEngine {
     agedFrom: null,
   );
 
-  /// The record held for [key], or null.
-  Future<ObjectInfo?> recordOf(String key) async {
-    final found = await _find(key);
-    return found == null ? null : _infoOf(found.object);
+  /// The object held for [key], damaged or not, or null.
+  Future<StandingOldObject?> recordOf(String key) async {
+    for (final reader in _readers) {
+      final object = await _standingWith(reader, key);
+      if (object != null) return StandingOldObject(object, _infoOf);
+    }
+    return null;
   }
 
   /// Places a read of the record held for [key] in [tx]; [then] gets it.
-  void recordIn(OldTx tx, String key, void Function(ObjectInfo? info) then) {
+  void recordIn(
+    OldTx tx,
+    String key,
+    void Function(StandingOldObject? standing) then,
+  ) {
     _findInTx(tx, key, (found) {
-      then(found == null ? null : _infoOf(found.object));
+      then(found == null ? null : StandingOldObject(found.object, _infoOf));
     });
   }
 
@@ -214,7 +230,8 @@ final class OldObjectsEngine {
   }
 
   /// What a listing answers for [object].
-  ObjectInfo infoOf(OldObject object) => _infoOf(object);
+  ObjectInfo? infoOf(OldObject object) =>
+      object.damage == null ? _infoOf(object) : null;
 
   /// The old objects of one page of a listing, placed in [tx] (see
   /// [placeOldPage]).

@@ -90,7 +90,19 @@ final class CellarEncryption {
 /// read what they wrote.
 final class LegacyEncryption {
   /// Reads old objects with [encryptor] under the keys of [keyResolver].
-  const LegacyEncryption({required this.encryptor, required this.keyResolver});
+  ///
+  /// Throws [ArgumentError] for an encryptor whose `headerSize` or
+  /// `chunkMacSize` is not above 0.
+  LegacyEncryption({required this.encryptor, required this.keyResolver}) {
+    for (final (name, size) in [
+      ('headerSize', encryptor.headerSize),
+      ('chunkMacSize', encryptor.chunkMacSize),
+    ]) {
+      if (size < 1) {
+        throw ArgumentError.value(size, 'encryptor.$name', 'must be above 0');
+      }
+    }
+  }
 
   /// The application's old encryptor; only its decrypting members are called.
   final ObjectEncryptor encryptor;

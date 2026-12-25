@@ -63,8 +63,11 @@ const int _infoBatch = 32;
 /// [page] with the [ObjectEntry.info] of each entry, read by [head] in batches
 /// of [_infoBatch] at once. For a backend that has no information at hand when
 /// it walks. An entry whose object [head] no longer finds is left out; one
-/// whose information cannot be read ([CorruptedObjectError]) stays with a null
-/// info, and the walk goes on.
+/// whose information cannot be read stays with a null info, and the walk goes
+/// on. That is an error about the object and what is stored for it: a
+/// [CorruptedObjectError], [CorruptedMetadataError], [InvalidHeaderError],
+/// [ChunkVerificationError], [IncompatibleStoreError] or [ReadError]. Any other
+/// error of [head] ends the call.
 Future<ListPage> fillInfo(
   ListPage page,
   Future<ObjectInfo?> Function(String key) head,
@@ -102,10 +105,26 @@ Future<({bool present, ObjectInfo? info})> _readInfo(
   try {
     final info = await head(key);
     return (present: info != null, info: info);
-  } on CorruptedObjectError {
+  } on StorageError catch (error, stack) {
+    if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
     return (present: true, info: null);
   }
 }
+
+/// Whether [error], thrown by a `head`, says that the information of that one
+/// object cannot be read: a listing then keeps the entry with a null info.
+bool isUnreadableInfo(StorageError error) =>
+    error is CorruptedObjectError ||
+    error is CorruptedMetadataError ||
+    error is InvalidHeaderError ||
+    error is ChunkVerificationError ||
+    error is IncompatibleStoreError ||
+    error is UnsupportedEncryptionError ||
+    error is ReadError;
+
+/// The `lastModified` of an entry whose store cannot tell when the object was
+/// written.
+final DateTime unknownLastModified = DateTime.utc(1970);
 
 /// The key a cursor of [tag] stands for, or null when [cursor] is null (the
 /// start of a walk).
@@ -199,11 +218,13 @@ final class ObjectEntry {
 
   /// The bytes this object occupies in the store, without its metadata. For
   /// an encrypted object this is the size as stored, not the plaintext size;
-  /// [info] gives the plaintext size.
+  /// [info] gives the plaintext size. For a damaged object whose size the
+  /// store cannot tell it is 0, which then means unknown.
   final int storedBytes;
 
   /// The object's `ObjectInfo.lastModified` (UTC): when its bytes were written.
-  /// A change of its metadata does not move it.
+  /// A change of its metadata does not move it. For a damaged object whose time
+  /// the store cannot tell it is 1970-01-01 UTC, which then means unknown.
   final DateTime lastModified;
 
   /// What `head` answers for this object, produced in the same pass as the

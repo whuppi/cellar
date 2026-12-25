@@ -9,10 +9,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
-    show baseForm, nameOf;
+    show baseForm;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/foundation/clock.dart';
-import 'package:cellar/src/rules/reserved_key_names.dart' show tombstoneSuffix;
 import 'package:meta/meta.dart';
 
 /// The behavior every file system class shares: the file operations that use
@@ -123,12 +122,13 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   /// held open at its delete is renamed to a tombstone, and removed here once
   /// the holder lets go.
   @override
-  Future<void> sweepTombstones(String baseDir) async {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) async {
     if (!await folderExists(baseDir)) return;
     await for (final entry in listFolder(baseDir, recursive: true)) {
-      if (!entry.isFile || !nameOf(entry.path).contains(tombstoneSuffix)) {
-        continue;
-      }
+      if (!entry.isFile || !isTombstone(entry.path)) continue;
       try {
         await File(entry.path).delete();
       } on FileSystemException {

@@ -598,7 +598,8 @@ void registerRecordOfBodyTests() {
           at.cellar.readRange('enc', start: 0, length: 4),
           corrupt,
         );
-        expect((await at.cellar.head('enc'))!.encrypted, isTrue);
+        // Its record names 15 bytes, which the 9 stored ones have no room for.
+        await expectLater(at.cellar.head('enc'), corrupt);
       });
     }
 

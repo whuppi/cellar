@@ -62,9 +62,10 @@ final class PartChanges {
     final leave = await _mark.mayChange(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
-        final rec = await _records.read(key);
-        _records.checkCaller(key, rec, ifAbsent: false, ifMatch: ifMatch);
-        if (rec == null) throw ObjectNotFoundError(key);
+        final standing = await _records.standing(key);
+        _records.checkCaller(key, standing, ifAbsent: false, ifMatch: ifMatch);
+        if (standing == null) throw ObjectNotFoundError(key);
+        final rec = standing.whole;
         final rev = PartRecords.newRev();
         final bytes = _records.rewritten(rec, {
           fRev: rev,
@@ -90,10 +91,11 @@ final class PartChanges {
     });
   }
 
-  /// The record at [key] now; `known` is false when it cannot be read.
-  Future<({bool known, StoredPartRecord? rec})> _recordNow(String key) async {
+  /// What stands at [key] now, a damaged record included; `known` is false when
+  /// the store does not tell.
+  Future<({bool known, StandingPartRecord? rec})> _recordNow(String key) async {
     try {
-      return (known: true, rec: await _records.read(key));
+      return (known: true, rec: await _records.standing(key));
     } on Object {
       return (known: false, rec: null);
     }
@@ -102,13 +104,16 @@ final class PartChanges {
   /// Closes the notice of a change of [rec]'s key that failed, with what the
   /// store holds there now. Answers whether the record is gone; a record that
   /// cannot be read is not.
-  Future<bool> _goneAfterFailure(StoredPartRecord rec) async {
+  Future<bool> _goneAfterFailure(StandingPartRecord rec) async {
     final now = await _recordNow(rec.key);
     if (now.known && now.rec == null) {
       _reports.changed(rec.key, before: rec.size, after: 0);
       return true;
     }
-    if (now.rec?.generation == rec.generation) {
+    final same = rec.generation == null
+        ? now.rec?.rev == rec.rev
+        : now.rec?.generation == rec.generation;
+    if (same) {
       _reports.changed(rec.key, before: rec.size, after: rec.size);
     } else {
       _reports.unknown(rec.key);
@@ -129,7 +134,7 @@ final class PartChanges {
     final leave = await _mark.mayChange(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
-        final rec = await _records.read(key);
+        final rec = await _records.standing(key);
         _records.checkCaller(key, rec, ifAbsent: false, ifMatch: ifMatch);
         if (rec == null) return;
         final before = rec.size;
@@ -148,7 +153,7 @@ final class PartChanges {
           Error.throwWithStackTrace(error, stack);
         }
         _reports.changed(key, before: before, after: 0);
-        await _holds.afterSwapRemove(leave, key, rec);
+        await _holds.afterSwapRemove(leave, key, rec.readable);
         return;
       }
       throw WriteError(key, cause: 'the object kept changing');
@@ -165,7 +170,7 @@ final class PartChanges {
         final keys = await _records.listAllKeys(prefix);
         for (final key in keys) {
           if (isReservedRecordName(key)) continue;
-          final rec = await _records.read(key);
+          final rec = await _records.standing(key);
           if (rec == null) continue;
           try {
             if (_conditional) {
@@ -176,7 +181,7 @@ final class PartChanges {
           } on StorageError catch (error) {
             throw rekeyed(error, prefix);
           }
-          await _holds.afterSwapRemove(leave, key, rec);
+          await _holds.afterSwapRemove(leave, key, rec.readable);
         }
       });
     } finally {
@@ -202,7 +207,7 @@ final class PartChanges {
             if (key == partStoreFormatMarkKey) continue;
             // A read of this instance removes the parts it holds as it ends.
             final read = _holds.states.containsKey(key)
-                ? (await _recordNow(key)).rec
+                ? (await _recordNow(key)).rec?.readable
                 : null;
             try {
               await _store.deleteRecord(leave, key, reserved: true);
@@ -291,7 +296,7 @@ final class PartChanges {
           }
           continue;
         }
-        final destOld = await _records.read(destKey);
+        final destOld = await _records.standing(destKey);
         final rev = PartRecords.newRev();
         final bytes = _records.rewritten(source, {
           fRev: rev,
@@ -348,7 +353,7 @@ final class PartChanges {
         } on Object catch (error, stack) {
           // The destination has the object, so with the source gone the move is
           // complete, whoever deleted it.
-          if (!await _goneAfterFailure(source)) {
+          if (!await _goneAfterFailure(StandingPartRecord.of(source))) {
             if (error is! StorageError) {
               Error.throwWithStackTrace(error, stack);
             }
@@ -358,7 +363,7 @@ final class PartChanges {
             await _holds.afterSwapRemove(
               leave,
               destKey,
-              destOld,
+              destOld?.readable,
               keep: source.generation,
             );
             continue;
@@ -367,7 +372,7 @@ final class PartChanges {
         await _holds.afterSwapRemove(
           leave,
           destKey,
-          destOld,
+          destOld?.readable,
           keep: source.generation,
         );
         return;
@@ -392,7 +397,12 @@ final class PartChanges {
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
         final rec = await _records.read(key);
-        _records.checkCaller(key, rec, ifAbsent: false, ifMatch: ifMatch);
+        _records.checkCaller(
+          key,
+          rec == null ? null : StandingPartRecord.of(rec),
+          ifAbsent: false,
+          ifMatch: ifMatch,
+        );
         if (rec == null) throw ObjectNotFoundError(key);
         final metadata = rewrite(Map.of(rec.metadata));
         if (!_sameNames(
@@ -415,7 +425,7 @@ final class PartChanges {
         } on StorageError catch (error, stack) {
           // The rev stays, so the change landed when the record of that rev has
           // the names written for it.
-          final now = (await _recordNow(key)).rec;
+          final now = (await _recordNow(key)).rec?.readable;
           if (now != null &&
               now.rev == rec.rev &&
               _sameNames(now.metadata, metadata)) {

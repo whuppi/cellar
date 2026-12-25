@@ -501,8 +501,10 @@ final class KeptNamesOs implements FileSystemOs {
       _inner.sameFile(await _found(pathA), await _found(pathB));
 
   @override
-  Future<void> sweepTombstones(String baseDir) =>
-      _inner.sweepTombstones(baseDir);
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) => _inner.sweepTombstones(baseDir, isTombstone: isTombstone);
 
   @override
   Future<bool> excludeFromBackup(String directoryPath) =>

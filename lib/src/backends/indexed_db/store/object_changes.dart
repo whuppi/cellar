@@ -65,7 +65,7 @@ final class ObjectChanges {
       var seen = opened;
       var deleted = false;
       var overOld = false;
-      ParsedRecord? removed;
+      StandingRow? removed;
       final bare = globalLockManager() == null;
       try {
         await _transactions.write(
@@ -79,7 +79,7 @@ final class ObjectChanges {
             final objects = tx.store(indexedDbObjectsStore);
             tx.read(objects.get(key.toJS), (raw) {
               if (raw != null) {
-                final now = _rows.parse(key, raw);
+                final now = _rows.standing(key, raw);
                 seen = now.size;
                 _rows.checkCondition(
                   key,
@@ -113,16 +113,7 @@ final class ObjectChanges {
                   return;
                 }
                 seen = info.size;
-                if (ifMatch != null && info.etag != ifMatch) {
-                  tx.fail(
-                    PreconditionFailedError(
-                      key,
-                      expected: ifMatch,
-                      actual: info.etag,
-                    ),
-                  );
-                  return;
-                }
+                info.checkCondition(ifAbsent: false, ifMatch: ifMatch);
                 deleted = true;
                 rung.removeIn(tx, key);
                 overOld = true;
@@ -138,7 +129,9 @@ final class ObjectChanges {
       }
       if (overOld) await _older.reapAfterChange(key);
       final gone = removed;
-      if (gone != null && !bare) await _leases.sweep(key, gone.generation);
+      if (gone != null && !bare) {
+        await _leases.sweepReplaced(key, gone.generation);
+      }
     });
   }
 
@@ -274,7 +267,7 @@ final class ObjectChanges {
     }
     await _records.queue.run(key, () async {
       final found = await _records.find(key);
-      var current = found.current;
+      var current = found.current?.whole;
       if (current == null && found.old != null && rung != null) {
         await _records.makeCurrent(key, rung);
         current = await _records.read(key);
@@ -299,10 +292,16 @@ final class ObjectChanges {
         await _transactions.write([indexedDbObjectsStore], key, (tx) {
           final objects = tx.store(indexedDbObjectsStore);
           tx.read(objects.get(key.toJS), (raw) {
-            final now = raw == null ? null : _rows.parse(key, raw);
+            final standing = raw == null ? null : _rows.standing(key, raw);
             if (ifMatch != null) {
-              _rows.checkCondition(key, now, ifAbsent: false, ifMatch: ifMatch);
+              _rows.checkCondition(
+                key,
+                standing,
+                ifAbsent: false,
+                ifMatch: ifMatch,
+              );
             }
+            final now = standing?.whole;
             if (now == null) {
               tx.fail(ObjectNotFoundError(key));
               return;
@@ -391,8 +390,14 @@ final class ObjectChanges {
       (tx) {
         final objects = tx.store(indexedDbObjectsStore);
         tx.read(objects.get(key.toJS), (raw) {
-          final now = raw == null ? null : _rows.parse(key, raw);
-          _rows.checkCondition(key, now, ifAbsent: false, ifMatch: ifMatch);
+          final standing = raw == null ? null : _rows.standing(key, raw);
+          _rows.checkCondition(
+            key,
+            standing,
+            ifAbsent: false,
+            ifMatch: ifMatch,
+          );
+          final now = standing?.whole;
           if (now == null) {
             tx.fail(ObjectNotFoundError(key));
             return;
